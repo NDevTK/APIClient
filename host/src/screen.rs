@@ -438,12 +438,13 @@ fn area(of: Place) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tab_strip_model::{Opened, TabStripModel};
+    use crate::browser_list::BrowserList;
+    use crate::tab_strip_model::Opened;
 
     fn shown() -> Shown {
-        let mut tabs = TabStripModel::new(());
-        let active = tabs.active();
-        tabs.add((), Opened::ByPerson);
+        let mut tabs = BrowserList::new(());
+        let active = tabs.active(tabs.front());
+        tabs.adds(tabs.front(), (), Opened::ByPerson);
         let of = |id| TabShown {
             id,
             address: "https://a.test/".to_owned(),
@@ -452,7 +453,7 @@ mod tests {
             is_loading: false,
         };
         Shown {
-            tabs: tabs.ids().map(of).collect(),
+            tabs: tabs.tabs().into_iter().map(of).collect(),
             active,
             front: None,
             editing: None,
