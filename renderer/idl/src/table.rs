@@ -48,6 +48,7 @@ pub enum Home {
     ChapterInformation,
     Clipboard,
     ClipboardEvent,
+    ClipboardItem,
     CloseEvent,
     CloseWatcher,
     CommandEvent,
@@ -548,6 +549,7 @@ pub const HOMES: &[Home] = &[
     Home::ChapterInformation,
     Home::Clipboard,
     Home::ClipboardEvent,
+    Home::ClipboardItem,
     Home::CloseEvent,
     Home::CloseWatcher,
     Home::CommandEvent,
@@ -1160,6 +1162,7 @@ pub enum T {
     Clipboard,
     ClipboardEventInit,
     ClipboardItem,
+    ClipboardItemOptions,
     ClipboardUnsanitizedFormats,
     CloseEventInit,
     CloseWatcherOptions,
@@ -1221,6 +1224,7 @@ pub enum T {
     DOMStringOrArrayBufferOrNull,
     DOMStringOrAudioSinkInfo,
     DOMStringOrAudioSinkOptions,
+    DOMStringOrBlob,
     DOMStringOrCallbackOrTrustedScript,
     DOMStringOrCanvasGradientOrCanvasPattern,
     DOMStringOrDouble,
@@ -1679,6 +1683,7 @@ pub enum T {
     PromiseOfCryptoKey,
     PromiseOfCryptoKeyOrCryptoKeyPair,
     PromiseOfDOMString,
+    PromiseOfDOMStringOrBlob,
     PromiseOfEncapsulatedBits,
     PromiseOfEncapsulatedKey,
     PromiseOfFileSystemDirectoryHandle,
@@ -1744,6 +1749,7 @@ pub enum T {
     ReadableStreamType,
     ReadableWritablePair,
     RecordOfByteStringToByteString,
+    RecordOfDOMStringToPromiseOfDOMStringOrBlob,
     RecordOfUSVStringToUSVString,
     RecordOfUSVStringToUSVStringOrSequenceOfUSVString,
     ReferrerPolicy,
@@ -2204,7 +2210,8 @@ pub static TYPES: &[Type] = &[
     Integer(16, false, Clamped),
     Is(Home::Clipboard),
     Fields(&CLIPBOARD_EVENT_INIT),
-    Unbuilt("ClipboardItem"),
+    Is(Home::ClipboardItem),
+    Fields(&CLIPBOARD_ITEM_OPTIONS),
     Fields(&CLIPBOARD_UNSANITIZED_FORMATS),
     Fields(&CLOSE_EVENT_INIT),
     Fields(&CLOSE_WATCHER_OPTIONS),
@@ -2266,6 +2273,7 @@ pub static TYPES: &[Type] = &[
     Nullable(T::DOMStringOrArrayBuffer as _),
     Union(&[T::DOMString as _, T::AudioSinkInfo as _]),
     Union(&[T::DOMString as _, T::AudioSinkOptions as _]),
+    Union(&[T::DOMString as _, T::Blob as _]),
     Union(&[T::DOMString as _, T::Callback as _, T::TrustedScript as _]),
     Union(&[T::DOMString as _, T::CanvasGradient as _, T::CanvasPattern as _]),
     Union(&[T::DOMString as _, T::Double as _]),
@@ -2724,6 +2732,7 @@ pub static TYPES: &[Type] = &[
     Promise(T::CryptoKey as _),
     Promise(T::CryptoKeyOrCryptoKeyPair as _),
     Promise(T::DOMString as _),
+    Promise(T::DOMStringOrBlob as _),
     Promise(T::EncapsulatedBits as _),
     Promise(T::EncapsulatedKey as _),
     Promise(T::FileSystemDirectoryHandle as _),
@@ -2789,6 +2798,7 @@ pub static TYPES: &[Type] = &[
     Enumeration("ReadableStreamType", &["bytes"]),
     Fields(&READABLE_WRITABLE_PAIR),
     Record(T::ByteString as _, T::ByteString as _),
+    Record(T::DOMString as _, T::PromiseOfDOMStringOrBlob as _),
     Record(T::USVString as _, T::USVString as _),
     Record(T::USVString as _, T::USVStringOrSequenceOfUSVString as _),
     Enumeration("ReferrerPolicy", &["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"]),
@@ -3214,6 +3224,8 @@ static CHECK_VISIBILITY_OPTIONS: Dictionary = Dictionary { name: "CheckVisibilit
 ] };
 static CLIPBOARD_EVENT_INIT: Dictionary = Dictionary { name: "ClipboardEventInit", parent: Some(&EVENT_INIT), members: &[
     ("clipboardData", T::DataTransferOrNull as _, Default(Literal::Null)),
+] };
+static CLIPBOARD_ITEM_OPTIONS: Dictionary = Dictionary { name: "ClipboardItemOptions", parent: None, members: &[
 ] };
 static CLIPBOARD_UNSANITIZED_FORMATS: Dictionary = Dictionary { name: "ClipboardUnsanitizedFormats", parent: None, members: &[
     ("unsanitized", T::SequenceOfDOMString as _, Optional),
@@ -5061,6 +5073,17 @@ Interface {
     special: Special { ..Special::NONE },
     members: &[
         Member { name: "clipboardData", flags: 0, what: Attribute(&[(T::DataTransferOrNull as _, Required)], Never, None) },
+    ],
+},
+Interface {
+    name: "ClipboardItem", parent: None, is_callback: false, is_nameless: false, exposed: 1, is_global: false,
+    constructors: &[&[(T::RecordOfDOMStringToPromiseOfDOMStringOrBlob as _, Required), (T::ClipboardItemOptions as _, Default(Literal::Empty))]], factory: None,
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "types", flags: 0, what: Attribute(&[(T::FrozenOfDOMString as _, Required)], Never, None) },
+        Member { name: "getType", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::PromiseOfBlob as _ }]) },
+        Member { name: "supports", flags: flag::STATIC, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::Boolean as _ }]) },
     ],
 },
 Interface {

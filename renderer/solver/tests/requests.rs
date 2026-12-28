@@ -497,3 +497,17 @@ fn what_a_person_would_say_to_a_dialog_is_sought() {
     ];
     assert_eq!(printed, expected);
 }
+
+/// What a person would let a script read is a text that nobody has: whether they let it is two paths, and the text is what the page seeks of it.
+#[test]
+fn what_is_on_a_clipboard_is_sought() {
+    let source = "navigator.clipboard.readText().then(
+            (text) => { print(text === 'admin' ? 'admin' : 'other'); },
+            (why) => print(why.name),
+        );";
+    let run = run(source, echo, false, 1 << 30);
+    let mut printed: Vec<&str> = run.printed.iter().flatten().map(|of| &of[..]).collect();
+    printed.sort();
+    printed.dedup();
+    assert_eq!(printed, ["NotAllowedError", "admin", "other"]);
+}

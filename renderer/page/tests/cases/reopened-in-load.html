@@ -1,0 +1,14 @@
+<!DOCTYPE html><meta charset=utf-8><title>first</title><script>/*print*/</script><body><script>
+// A script opens a document and closes it again while its load event is fired: by the frame's `onload`, by the window's, and by those before and
+// behind.
+const frame = (name, run) => { const f = document.createElement('iframe'); f.srcdoc = '<p>first'; run(f, (...what) => print(name + ':', ...what)); document.body.append(f); };
+const hears = (f, says) => { const w = f.contentWindow, d = f.contentDocument; for (const what of ['DOMContentLoaded', 'readystatechange']) d.addEventListener(what, () => says(what, d.readyState)); for (const what of ['load', 'pageshow']) w.addEventListener(what, () => says(what, d.readyState)); };
+const again = (f, says, text) => { const d = f.contentDocument; says('opens', d.readyState); d.open(); hears(f, says); d.write(text); says('wrote', d.readyState); d.close(); says('closed', d.readyState, d.body.textContent); };
+frame('the frame hears', (f, says) => { let n = 0; f.onload = () => { says('onload', ++n); if (n < 4) again(f, says, 'written ' + n); }; });
+frame('only once', (f, says) => { let n = 0; f.onload = () => { says('onload', ++n); if (n === 1) again(f, says, 'written'); }; });
+frame('the window hears', (f, says) => { let n = 0; f.srcdoc = '<script>onload = () => parent.at(window)<\/script>first'; window.at = (w) => { says('the first load', ++n); if (n < 4) again(f, says, 'written'); }; f.onload = () => says('onload'); });
+frame('as it is shown', (f, says) => { let n = 0; f.srcdoc = '<script>onpageshow = () => parent.shown()<\/script>first'; window.shown = () => { says('shown', ++n); if (n < 4) again(f, says, 'written'); }; f.onload = () => says('onload'); });
+frame('later', (f, says) => { let n = 0; f.onload = () => { says('onload', ++n); if (n === 1) setTimeout(() => again(f, says, 'written'), 50); }; });
+frame('closed later', (f, says) => { let n = 0; f.onload = () => { says('onload', ++n); if (n > 1) return; const d = f.contentDocument; d.open(); hears(f, says); d.write('written'); setTimeout(() => { d.close(); says('closed', d.readyState); }, 50); }; });
+onload = () => print('the page', document.readyState);
+</script></body>

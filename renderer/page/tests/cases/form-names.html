@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset=utf-8>
+<form id=f><input id=one><input name=two><button id=both name=both></button><input name=many id=m1><input name=many id=m2><input type=image name=picture><img name=shot></form>
+<input form=f name=far><div id=host></div><form id=empty></form><iframe></iframe>
+<script>/*print*/</script>
+<script>
+const show = (v) => v === undefined ? 'undefined' : v === null ? 'null' : typeof v !== 'object' ? typeof v + ' ' + String(v).slice(0, 20)
+  : v instanceof RadioNodeList ? `list of ${v.length}` : `${v.localName}#${v.id}.${v.name}`;
+const read = (what, form, ...names) => print(what + ':', ...names.map((name) => `${name}=${show(form[name])}`));
+read('at first', f, 'one', 'two', 'both', 'many', 'picture', 'shot', 'far', 'none', '__own$key', 'id');
+print('in', 'one' in f, 'none' in f, Object.hasOwn(f, 'two'), Object.hasOwn(f, 'none'), Object.hasOwn(f, 'submit'));
+// A key of the page's own, which React keeps on each element that it makes.
+f.__own$key = 7;
+f['own'] = 8;
+read('a key of the page', f, '__own$key', 'own');
+const late = document.createElement('input');
+late.name = '__own$key';
+read('a control that is in no form yet', f, '__own$key');
+f.append(late);
+read('a control of that name', f, '__own$key', 'own');
+late.remove();
+read('and without it', f, '__own$key');
+// Names over what the prototype has.
+f.append(Object.assign(document.createElement('input'), { name: 'submit' }));
+read('a name over a member', f, 'submit', 'reset');
+read('its elements', f.elements, 'one', 'two', 'many', 'shot', 'length', 'none');
+print('namedItem', show(f.elements.namedItem('far')), show(f.elements.namedItem('none')), show(f.elements.namedItem('')));
+// A name comes by an attribute node, by markup, by a clone and from another document.
+const attr = document.createAttribute('name');
+attr.value = 'by-node';
+const third = document.createElement('input');
+third.setAttributeNode(attr);
+empty.append(third);
+read('an attribute node', empty, 'by-node');
+empty.innerHTML = '<div><input id=by-markup></div><textarea name="caf&eacute; 1"></textarea>';
+read('markup', empty, 'by-markup', 'caf\u00e9 1', 'by-node');
+const clone = empty.cloneNode(true);
+read('a clone in no tree', clone, 'by-markup', 'caf\u00e9 1');
+const other = document.querySelector('iframe').contentDocument;
+other.body.innerHTML = '<form><input name=foreign></form>';
+const foreign = other.forms[0];
+read('in another document', foreign, 'foreign');
+read('and here', empty, 'foreign');
+document.body.append(foreign);
+read('adopted', foreign, 'foreign', 'one');
+// HTML §4.10.3 "past names map": a name that was asked for goes on.
+const [two, both] = [f.two, f.both], far = document.querySelector('[name=far]');
+two.name = 'renamed';
+far.name = 'near';
+read('a control by its name of before', f, 'two', 'renamed', 'far');
+print('in', 'two' in f, Object.hasOwn(f, 'two'), Object.getOwnPropertyNames(f).join());
+both.id = 'two';
+read('a control that has the name now', f, 'two');
+both.id = 'both';
+read('and has it no more', f, 'two');
+both.remove();
+read('and is in no form', f, 'two', 'both');
+for (const r of [m1, m2]) r.name = 'more';
+read('names that two had', f, 'many', 'more');
+m1.setAttribute('form', 'empty');
+read('one of them in another form', f, 'many', 'more');
+read('the picture', f, 'shot');
+document.images[0].name = 'other';
+read('a picture by its name of before', f, 'shot', 'other');
+document.body.append(document.images[0]);
+read('and out of the form', f, 'shot', 'other');
+// Trees.
+const root = host.attachShadow({ mode: 'open' });
+root.innerHTML = '<form id=inner><input name=shadowed></form>';
+read('in a shadow tree', root.getElementById('inner'), 'shadowed', 'one');
+read('and out of it', f, 'shadowed');
+// Others that go by names.
+print('document.all', show(document.all['one']), show(document.all['none']), show(document.forms['empty']), show(document.forms['none']));
+print('label', (() => { const l = document.createElement('label'); l.htmlFor = 'one'; document.body.append(l); const at = show(l.control); l.htmlFor = 'nobody'; return `${at} ${show(l.control)}`; })());
+one.setAttribute('form', 'empty');
+read('another form', f, 'one');
+read('which has it', empty, 'one');
+one.setAttribute('form', 'nobody');
+print('no form', show(one.form));
+</script>

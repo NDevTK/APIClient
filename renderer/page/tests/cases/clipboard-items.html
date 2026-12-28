@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 600x500; permit clipboard-read granted; move 30 25; click; down a; up a; down b; up b; down Control; down v; up v; up Control; down c; up c; down Control; down v; up v; up Control; down d; up d; down Control; down v; up v; up Control; down e; up e; down Control; down v; up v; up Control; down f; up f; down Control; down v; up v; up Control; down g; up g; down Control; down v; up v; up Control; down h; up h -->
+<style>#host { position: absolute; top: 0; left: 0; width: 300px; height: 100px }</style>
+<div id=host tabindex=0>x</div>
+<script>
+/*print*/
+  const clipboard = navigator.clipboard;
+  const text = async (of) => of instanceof Blob ? `${of.type}:${await of.text()}` : Array.isArray(of) ? `[${(await Promise.all(of.map(text))).join(', ')}]` : of instanceof ClipboardItem ? `item of ${of.types} ${of.presentationStyle}` : String(of);
+  const says = async (name, does) => {
+    try { const of = does(); const kept = of instanceof Promise ? 'later ' : ''; print(`${name}: ${kept}${await text(await of)}`); } catch (e) { print(`${name}: ${e?.name} ${e?.message ?? e}`); }
+  };
+  const item = (of, how) => new ClipboardItem(of, how);
+  const blob = (type, said = 'of a blob') => new Blob([said], { type });
+  (async () => {
+    print(typeof ClipboardItem, ClipboardItem.length, String(ClipboardItem.prototype), Object.getOwnPropertyNames(ClipboardItem.prototype).sort());
+    await says('nothing', () => item());
+    await says('empty', () => item({}));
+    await says('a number', () => item(1));
+    await says('a string', () => item('ab'));
+    await says('any type', () => item({ 'a/b': 'x', 'text/plain': 1, 'WEB text/html': 'c', 'web text/HTML': 'd' }));
+    await says('style', () => item({ 'text/plain': 'x' }, { presentationStyle: 'inline' }));
+    await says('no style', () => item({ 'text/plain': 'x' }, { presentationStyle: 'none' }));
+    const all = item({ 'text/plain': 'x', 'text/html': blob('text/html'), 'image/png': Promise.resolve('later'), 'a/b': Promise.resolve(blob('c/d')), 'c/d': Promise.reject(new RangeError('no')), 'e/f': Promise.resolve({ toString: () => 'object' }), 'g/h': 5 });
+    print(all.types === all.types, Object.isFrozen(all.types), all.types.join());
+    for (const type of all.types) await says(`get ${type}`, () => all.getType(type));
+    await says('get none', () => all.getType('TEXT/plain'));
+    await says('get twice', () => all.getType('text/html') === all.getType('text/html'));
+    print('supports', ['text/plain', 'text/html', 'image/png', 'image/svg+xml', 'image/jpeg', 'text/uri-list', 'TEXT/PLAIN', '', 'web text/plain', 'web a/b', 'web a', 'Web a/b'].map((of) => `${of} ${ClipboardItem.supports(of)}`).join());
+  })();
+  const DOES = {
+    a: async () => {
+      await says('write none', () => clipboard.write([]));
+      await says('write two', () => clipboard.write([item({ 'text/plain': 'x' }), item({ 'text/plain': 'y' })]));
+      await says('write no item', () => clipboard.write([1]));
+      await says('write no list', () => clipboard.write(item({ 'text/plain': 'x' })));
+      await says('write another type', () => clipboard.write([item({ 'text/plain': 'x', 'a/b': 'x' })]));
+      await says('write a blob of another type', () => clipboard.write([item({ 'text/plain': blob('text/html') })]));
+      await says('write what fails', () => clipboard.write([item({ 'text/plain': Promise.reject(new RangeError('no')) })]));
+      await says('write no blob', () => clipboard.write([item({ 'text/plain': Promise.resolve(blob('')) })]));
+    },
+    b: () => says('write a text', () => clipboard.write([item({ 'text/plain': 'one “漢”' })])),
+    c: () => says('write both', () => clipboard.write([item({ 'text/plain': blob('text/plain;charset=utf-8', 'a < b'), 'text/html': Promise.resolve('<!--c--><title>t</title><p onclick=x()>a &lt; b<a href=/d>c</a><script>x()<\/script><img src=e>') })])),
+    d: () => says('write markup alone', () => clipboard.write([item({ 'text/html': '<b>b</b>' })])),
+    e: () => says('write a text of nothing', () => clipboard.write([item({ 'text/plain': '' })])),
+    f: () => says('write markup of nothing', () => clipboard.write([item({ 'text/plain': 'x', 'text/html': '' })])),
+    g: () => says('write a later one', () => clipboard.write([item({ 'text/html': new Promise((r) => setTimeout(r, 30, blob('text/html', '<i>later</i>'))), 'text/plain': 'later' })])),
+    h: async () => {
+      let [one] = await clipboard.read();
+      print('read', await text(one), one.types === one.types);
+      await says('its text', () => one.getType('text/plain'));
+      await says('its markup', () => one.getType('text/html'));
+      await says('its picture', () => one.getType('image/png'));
+      await clipboard.write([item({ 'text/plain': 'new', 'text/html': '<script>x()<\/script><style>b { color: red }</style><b onclick=x()>n</b><a href="javascript:x()">a</a>' })]);
+      await says('of one that is gone', () => one.getType('text/plain'));
+      [one] = await clipboard.read();
+      await says('the text now', () => one.getType('text/plain'));
+      await says('the markup now', () => one.getType('text/html'));
+      [one] = await clipboard.read({ unsanitized: ['text/html'] });
+      await says('the markup as it is', () => one.getType('text/html'));
+      await says('another as it is', () => clipboard.read({ unsanitized: ['text/plain'] }));
+      print('done');
+    },
+  };
+  addEventListener('paste', (e) => print(`paste ${[...e.clipboardData.types].map((of) => `${of} ${JSON.stringify(e.clipboardData.getData(of))}`).join(' ')}`.replaceAll(location.origin, 'ORIGIN')));
+  addEventListener('keyup', (e) => DOES[e.key]?.());
+</script>

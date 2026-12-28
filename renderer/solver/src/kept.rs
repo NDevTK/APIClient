@@ -40,7 +40,7 @@ pub(crate) struct Visitor {
     done: u64,
     /// How many answers it has since then that are other than those of the path which it parted from.
     parted: u32,
-    /// Whether none did so later.
+    /// Whether it is the one that has most of the turns.
     leads: bool,
 }
 
@@ -49,8 +49,9 @@ impl Visitor {
     pub fn goes_on(&mut self, work: u64, brings: bool) {
         *self = match brings {
             true => Visitor {
-                leads: true,
-                ..Visitor::default()
+                done: 0,
+                parted: 0,
+                ..*self
             },
             false => Visitor {
                 done: self.done + work,
@@ -78,7 +79,7 @@ impl Visitor {
 /// those that part from it. They are a lane among the others, as docs/scheduler-policy.md states.
 #[derive(Default)]
 pub(crate) struct Kept {
-    /// The one that came to something new last.
+    /// The one whose page is drawn now.
     leader: Option<Box<Waiting>>,
     others: BTreeMap<(u64, u64), Box<Waiting>>,
     count: u64,
@@ -91,16 +92,12 @@ pub(crate) struct Kept {
 impl Kept {
     pub fn put(&mut self, path: Box<Waiting>) {
         let of = path.rank.visitors.expect("it is one of the visitor's");
-        let other = match of.leads {
-            true => self.leader.replace(path),
-            false => Some(path),
-        };
-        if let Some(mut other) = other {
-            let of = other.rank.visitors.as_mut().expect("it was put here");
-            of.leads = false;
+        if of.leads && !path.rank.only_ticks() {
+            let other = self.leader.replace(path);
+            debug_assert!(other.is_none(), "two paths lead those of the visitor");
+        } else {
             self.count += 1;
-            let place = (of.place(), self.count);
-            self.others.insert(place, other);
+            self.others.insert((of.place(), self.count), path);
         }
     }
 
@@ -114,16 +111,16 @@ impl Kept {
         self.leader.is_some() || !self.others.is_empty()
     }
 
-    /// The next of them. The one that came to something new last has all turns but one in `LEADS`, however long it goes on without more: a page that
-    /// is drawn takes long, and what the others are there for is mostly over soon.
+    /// The next of them. One leads until it ends or does no more than its clock has it do, with all turns but one in `LEADS`: a page asks for
+    /// what it shows once it is drawn, which takes long, and of two that are half drawn neither asks. Then the one leads that did the least for nothing.
     pub fn take(&mut self) -> Option<Box<Waiting>> {
         self.turns += 1;
-        let is_leaders = !self.turns.is_multiple_of(LEADS);
-        let leader = self.leader.take_if(|_| is_leaders);
-        let first = |all: &mut BTreeMap<_, _>| all.pop_first().map(|(_, path)| path);
-        leader
-            .or_else(|| first(&mut self.others))
-            .or_else(|| self.leader.take())
+        let is_others = self.turns.is_multiple_of(LEADS) && !self.others.is_empty();
+        let leader = self.leader.take_if(|_| !is_others);
+        let mut next = leader.or_else(|| self.others.pop_first().map(|(_, path)| path))?;
+        let of = next.rank.visitors.as_mut().expect("it was put here");
+        of.leads = self.leader.is_none();
+        Some(next)
     }
 
     pub fn paths(&mut self) -> impl DoubleEndedIterator<Item = &mut Waiting> {

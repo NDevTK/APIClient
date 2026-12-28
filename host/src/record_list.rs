@@ -568,7 +568,7 @@ impl RecordList {
                         .collect()
                 })
                 .unwrap_or_default(),
-            open: matches!(row, Some(Row::Finding(f)) if poc_steps::address_to_open(f).is_some()),
+            open: row.is_some_and(|row| poc_steps::to_open(row).is_some()),
             said: self.said.clone(),
             warning: self.form.as_ref().and_then(SendView::warning),
         })
@@ -601,16 +601,11 @@ impl RecordList {
         }
     }
 
-    /// The address the person asked to open, of the shown finding as it stands in `feed`.
-    pub fn take_opened(&mut self, feed: &Feed) -> Option<String> {
-        let key = self
-            .selected
-            .as_ref()
-            .filter(|_| std::mem::take(&mut self.open))?;
-        match feed.get(key)? {
-            Row::Finding(f) => poc_steps::address_to_open(f).map(str::to_owned),
-            _ => None,
-        }
+    /// The address the person asked to open, of the shown row as it stands in `feed`, with what the page sends there that may change something.
+    pub fn take_opened(&mut self, feed: &Feed) -> Option<(String, Option<String>)> {
+        let is_asked = std::mem::take(&mut self.open);
+        let key = self.shown().filter(|_| is_asked)?;
+        poc_steps::to_open(feed.get(key)?)
     }
 
     /// The person went on outside the panel: what they typed is the field's.
@@ -911,6 +906,7 @@ mod tests {
             operations: vec![],
             operations_by_example: false,
             sent_here: Default::default(),
+            attacked: None,
             provenance: Provenance::Observed,
             made_up: vec![],
             uncalled: None,
@@ -1170,6 +1166,34 @@ mod tests {
         l.filter(&Words::default());
         l.act(PanelIntent::Attacker, &v).unwrap();
         assert_eq!(view(&l, &feed).rows.len(), 4);
+    }
+
+    /// Of two requests of one endpoint, the one where the attacker left a part out says nothing that the other does not.
+    #[test]
+    fn an_endpoint_says_once_what_an_attacker_chooses() {
+        let through = vec!["message 1".to_owned()];
+        let of = |body: Vec<String>| {
+            let Row::Api(mut a) = api(1, "/chosen") else {
+                unreachable!()
+            };
+            a.attacker = Some(AttackerRoots {
+                address: through.clone(),
+                headers: vec![],
+                body,
+                victim_act: false,
+            });
+            (a.part.part, a.class) = (PartKind::Shaped, RecordClass::SecurityApi);
+            a
+        };
+        let [less, more] = [of(vec![]), of(through.clone())];
+        for all in [[&*less, &*more], [&*more, &*less]] {
+            let said = crate::row_parts::attacks(&all);
+            let said: Vec<&str> = said.iter().map(|of| &of.said[..]).collect();
+            assert_eq!(
+                said,
+                ["An attacker can shape its address and body, through message"]
+            );
+        }
     }
 
     /// Rows sort by address, or in the order learned; a replaced row keeps its place in that order, and a removed one

@@ -82,6 +82,9 @@ const STATUS: &str = "status of ";
 /// What the name of the arguments of a function that nothing was seen to call has before the function and its place.
 const ARGUMENTS: &str = "arguments of ";
 
+/// What a parameter of the page's query has before its name, where a source is told by that.
+const PARAMETER: &str = "location.search?";
+
 /// What the name of a field has before it, of what a person writes there or chooses.
 const TYPED: &str = "typed in ";
 const CHOSEN: &str = "chosen in ";
@@ -130,6 +133,9 @@ pub fn source(name: &str, origin: &str) -> String {
     if let Some(key) = saved.iter().find_map(|area| name.strip_prefix(area)) {
         return format!("what the page saved in the browser as `{key}`");
     }
+    if let Some(parameter) = name.strip_prefix(PARAMETER) {
+        return format!("`{parameter}` in the query of the page's address");
+    }
     match name {
         "location.hash" => "the text after # in the page's address",
         "location.search" => "the query of the page's address",
@@ -173,6 +179,9 @@ pub fn short_source(name: &str, origin: &str) -> String {
     if let Some(key) = saved.iter().find_map(|area| name.strip_prefix(area)) {
         return format!("saved `{key}`");
     }
+    if let Some(parameter) = name.strip_prefix(PARAMETER) {
+        return format!("?{parameter}=");
+    }
     match name {
         "location.hash" => "# text",
         "location.search" => "?query",
@@ -203,6 +212,7 @@ pub fn read(name: &str, path: &[String], how: How, origin: &str) -> String {
     let from = match (name, path) {
         (_, []) => from,
         ("document.cookie", [cookie]) => format!("the page's cookie `{cookie}`"),
+        ("location.search", [parameter]) => source(&format!("{PARAMETER}{parameter}"), origin),
         _ => format!("{from}, field {}", path.join(".")),
     };
     match how {

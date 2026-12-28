@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 600x500; permit clipboard-read granted; down a; up a; down Enter; up Enter; down Shift; down Enter; up Enter; up Shift; down Backspace; up Backspace; down F2; up F2; down Control; down v; up v; up Control; down F8; up F8; down F4; up F4; down a; up a; down Enter; up Enter; down Shift; down Enter; up Enter; up Shift; down Backspace; up Backspace; down F2; up F2; down Control; down v; up v; up Control; down F8; up F8; down F4; up F4; down a; up a; down Enter; up Enter; down Shift; down Enter; up Enter; up Shift; down Backspace; up Backspace; down F2; up F2; down Control; down v; up v; up Control; down F8; up F8; down F4; up F4; down a; up a; down Enter; up Enter; down Shift; down Enter; up Enter; up Shift; down Backspace; up Backspace; down F2; up F2; down Control; down v; up v; up Control; down F8; up F8; down F4; up F4; down a; up a; down Enter; up Enter; down Shift; down Enter; up Enter; up Shift; down Backspace; up Backspace; down F2; up F2; down Control; down v; up v; up Control; down F8; up F8; down F4; up F4; down a; up a; down Enter; up Enter; down Shift; down Enter; up Enter; up Shift; down Backspace; up Backspace; down F2; up F2; down Control; down v; up v; up Control; down F8; up F8; down F4; up F4 -->
+<style>.t { position: absolute; left: 10px; top: 10px; width: 300px; height: 60px }</style>
+<body>
+<textarea class=t>one</textarea>
+<form onsubmit="print('submits'); return false"><input class=t value="one"></form>
+<input class=t type=number value=1>
+<div class=t contenteditable>one</div>
+<div class=t contenteditable=plaintext-only style="white-space: pre-wrap">one</div>
+<div class=t id=prevents contenteditable>one</div>
+<script>
+/*print*/
+  const all = [...document.querySelectorAll('.t')];
+  let at = -1;
+  const seen = (e) => {
+    const t = all[at];
+    print([e.type, e.constructor.name, e.isComposing ?? '', e.inputType ?? '', JSON.stringify(e.data) ?? '', e.dataTransfer?.types ?? '', e.cancelable, e.bubbles, e.composed, e.view === window, e.target.localName, '|', JSON.stringify(t.value ?? t.innerHTML)].join(' '));
+  };
+  for (const type of ['beforeinput', 'textInput', 'input']) addEventListener(type, seen, true);
+  for (const type of ['keydown', 'keypress', 'keyup']) addEventListener(type, (e) => { if (!/^(F\d|Shift|Control)$/.test(e.key)) print(type, e.key); }, true);
+  const goes = () => {
+    const t = all[++at];
+    if (!t) { print('through'); return; }
+    print(`== ${at} ${t.localName} ${t.type ?? ''} ${t.id}`);
+    all.forEach((of) => { of.style.display = of === t ? '' : 'none'; });
+    t.focus();
+    if (t.setSelectionRange && t.type !== 'number') t.setSelectionRange(1, 1);
+    else if (t.isContentEditable) getSelection().collapse(t.firstChild, 1);
+  };
+  prevents.addEventListener('textInput', (e) => e.preventDefault());
+  let markup = 0;
+  document.addEventListener('copy', (e) => { e.preventDefault(); e.clipboardData.setData('text/plain', 'p q'); if (at > 2) e.clipboardData.setData('text/html', '<b>p</b> q'); });
+  addEventListener('keydown', (e) => {
+    if (e.key === 'F4') goes();
+    if (e.key === 'F2') { e.preventDefault(); document.execCommand('copy'); }
+    if (e.key === 'F8') for (const [name, value] of [['insertText', 'c'], ['insertHTML', '<i>h</i>'], ['insertParagraph'], ['insertLineBreak'], ['delete']]) { print(name); document.execCommand(name, false, value); }
+  });
+  goes();
+</script>

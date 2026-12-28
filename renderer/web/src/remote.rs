@@ -165,6 +165,9 @@ pub fn window(
         let handler = mem.get(r).own_cell(1).as_object().expect("made just now");
         for (name, trap, _) in TRAPS {
             let trap = interpreter.loose(mem, trap, state);
+            // Each script that is refused gets an error of its own realm: §7.2.1.3.5 CrossOriginGet ( O, P, Receiver ).
+            let r = trap.as_object().expect("a function");
+            Interpreter::has_no_realm(mem, r);
             let key = Key::Name(interpreter.store.name(name));
             interpreter.define_own(mem, handler, key, trap, PLAIN);
         }

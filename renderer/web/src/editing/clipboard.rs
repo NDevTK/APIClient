@@ -1,31 +1,28 @@
-//! Clipboard API and events: `copy`, `cut` and `paste` for what the person does with the keys, as Blink's ClipboardCommands, and what
-//! scripts have of the clipboard (§7 Asynchronous Clipboard API). The text goes to the system by who runs the page and comes from there
-//! with the person's paste alone, so no path but theirs has any of it.
+//! Clipboard API and events: `copy`, `cut` and `paste` for what the person does with the keys, as Blink's ClipboardCommands, and the
+//! text goes to the system by who runs the page. It comes from there with the person's paste, and to a script as `clipboard_promise` says, so no
+//! path but theirs has any of it.
 //!
-//! Residual. Not covered: images and files, `read` and `write` of `navigator.clipboard`, and reading for a script, which Chrome asks the person
-//! about. The next diffs build: ClipboardItem; and that question. Absence shows as: an image that is pasted into nothing.
+//! Residual. Not covered: images and files. The next diff builds: those of a DataTransfer. Absence shows as: an image that is pasted into nothing.
 
 use crate::data_transfer;
+use crate::editing::clipboard_item::{cell, row};
+use crate::editing::clipboard_promise;
 use crate::editing::edits::{self, Kind};
 use crate::editing::frame_selection;
 use crate::editing::steps::Place;
 use crate::event;
-use crate::exception;
-use crate::given::GivenText;
 use crate::inner_text::For;
 use crate::member::{Built, does, web};
 use crate::state::States;
 use crate::target::OUTSIDE;
-use crate::typing::Write;
+use crate::typing::{self, Write};
 use crate::visit::{Clip, Happened, happened};
-use crate::{document, pace, page_focus, permissions_policy, platform, tasks, window};
-use csp::permissions::{Feature, To};
+use crate::{document, pace, page_focus, platform, tasks, window};
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
 use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
-use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Early, Next, OWN, Step};
 use renderer_js::need;
@@ -82,7 +79,7 @@ fn event(s: &mut Step<'_, '_>, kind: &str, clip: &Clip) -> [Value; 2] {
 }
 
 /// Has the system have this. A form that is too long for it is left out.
-fn puts(interpreter: &mut Interpreter<'_>, mem: &Mem, clip: Clip) {
+pub(super) fn puts(interpreter: &mut Interpreter<'_>, mem: &mut Mem, clip: Clip) {
     let clip = Clip {
         text: clip.text.filter(|text| text.len() <= MOST),
         html: clip
@@ -91,6 +88,8 @@ fn puts(interpreter: &mut Interpreter<'_>, mem: &Mem, clip: Clip) {
         part: None,
     };
     if clip != Clip::default() {
+        let leave = clipboard_promise::leave(interpreter, mem);
+        mem.edit(leave).writes += 1;
         happened(interpreter, mem, || Happened::Copies(clip));
     }
 }
@@ -101,7 +100,7 @@ fn open_field(s: &Step<'_, '_>, at: Ref<Node>) -> Option<Ref<Node>> {
         store: s.interpreter.store,
         mem: s.mem,
     };
-    crate::typing::is_open(states, at).then_some(at)
+    typing::is_open(states, at).then_some(at)
 }
 
 /// Whether a script may have the clipboard have something: Blink's CanWriteClipboard. The host asks the same of its own record.
@@ -280,14 +279,8 @@ fn writes(s: &mut Step<'_, '_>, mut write: Write, at: Ref<Node>, into: usize, th
 
 /// The person pastes this, which the document that has the focus gets.
 pub fn queue_paste(interpreter: &mut Interpreter<'_>, mem: &mut Mem, clip: &Clip) {
-    let forms = [&clip.text, &clip.html].map(|form| {
-        let form = form.as_deref();
-        form.map_or(Value::NULL, |form| text::of_str(mem, form))
-    });
-    let part = clip.part.map_or([Value::HOLE; 2], |part| {
-        part.map(|at| Value::number(at.into()))
-    });
-    let given = [forms[0], forms[1], part[0], part[1]];
+    let came = clipboard_promise::came(mem, clip);
+    let given = [0, 1, 2, 3].map(|at| cell(mem, came, at));
     page_focus::in_focused(interpreter, mem, |interpreter, mem| {
         tasks::queue_of_person(interpreter, mem, web(interpreter.store).pastes, given);
         pace::is_awaited(interpreter, mem);
@@ -303,6 +296,7 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
     const WRITES: i32 = 2;
     const DONE: i32 = 3;
     const CLEANED: i32 = 4;
+    const HEARS: i32 = 5;
     let store: &Store = s.interpreter.store;
     let dispatch = web(store).dispatch;
     let done = Next::Return(Value::UNDEFINED);
@@ -324,17 +318,26 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
         };
         Some((Write::pasted(states, at, &said), at))
     };
+    if s.stage() == TOLD {
+        let leave = clipboard_promise::leave(s.interpreter, s.mem);
+        s.mem.edit(leave).pasted = Value::HOLE;
+    }
     match s.stage() {
         0 => {
             window::touches(s.interpreter, s.mem);
             let at = need!(target(s, false));
             s.set(AT, Value::object(at));
             let [event, _] = event(s, "paste", &clip);
+            // The person's paste is their leave for scripts too, for as long as they hear of it.
+            let pasted = [A, B, C, D].map(|at| s.at(at));
+            let pasted = row(s.mem, pasted);
+            let leave = clipboard_promise::leave(s.interpreter, s.mem);
+            s.mem.edit(leave).pasted = pasted;
             let given = [event, Value::object(at), Value::int(OUTSIDE)];
             s.run(dispatch, given, GOT, TOLD)
         }
-        TOLD | WRITES if s.at(GOT) == Value::FALSE => done,
-        stage @ (TOLD | WRITES) => {
+        TOLD | HEARS | WRITES if s.at(GOT) == Value::FALSE => done,
+        stage @ (TOLD | HEARS | WRITES) => {
             let Some((write, at)) = write(s, s.object(AT)) else {
                 let Some(host) = edits::host(s.interpreter, s.mem) else {
                     return done;
@@ -351,9 +354,18 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
             if stage == WRITES {
                 return writes(s, write, at, GOT, DONE);
             }
-            let event = write.event(s, "beforeinput", event::flag::CANCELABLE);
+            let (event, then) = match stage {
+                TOLD => {
+                    let flags = event::flag::CANCELABLE;
+                    (write.event(s, "beforeinput", flags), HEARS)
+                }
+                _ => {
+                    let said = text::of_str(s.mem, &said);
+                    (typing::text_event(s, said), WRITES)
+                }
+            };
             let given = [event, Value::object(at), Value::int(OUTSIDE)];
-            s.run(dispatch, given, GOT, WRITES)
+            s.run(dispatch, given, GOT, then)
         }
         // What the page hears of is as it came, and what goes into it is what is left of that.
         CLEANED => {
@@ -369,51 +381,3 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
 pub const NAVIGATOR: &[Built] = &[does("clipboard", |call| {
     platform::same(call, "clipboard", Home::Clipboard)
 })];
-
-/// Clipboard API and events §9.1 "check clipboard read permission" and "check clipboard write permission": why this member of `Clipboard`, which is
-/// for this feature, is refused at once, if it is. As in Chrome 159 the focus comes before the policy.
-fn why_not(call: &Call<'_, '_>, feature: &str) -> Option<&'static str> {
-    if !page_focus::has(call.interpreter, call.mem) {
-        return Some("Document is not focused.");
-    }
-    let feature = Feature::named(feature).expect("Chrome has it");
-    let is_blocked = !permissions_policy::own(call.interpreter, call.mem).allows(feature, To::Own);
-    is_blocked.then_some(
-        "The Clipboard API has been blocked because of a permissions policy applied to the current document. See https://crbug.com/414348233 for more details.",
-    )
-}
-
-fn refused(call: &mut Call<'_, '_>, promise: Value, (member, why): (&str, &str)) {
-    let said = format!("Failed to execute '{member}' on 'Clipboard': {why}");
-    let error = exception::object(call.interpreter, call.mem, "NotAllowedError", &said);
-    call.interpreter
-        .reject(call.mem, promise, Value::object(error));
-}
-
-pub const CLIPBOARD: &[Built] = &[
-    does("writeText", |call| {
-        let promise = call.interpreter.new_promise(call.mem);
-        let said = call.text_of(0).expect("it was converted").to_string();
-        let is_active = window::is_active(call.interpreter, call.mem);
-        let denied = (!is_active).then_some("Write permission denied.");
-        if let Some(why) = why_not(call, "clipboard-write").or(denied) {
-            refused(call, promise, ("writeText", why));
-        } else {
-            let clip = Clip {
-                text: Some(said),
-                html: None,
-                part: None,
-            };
-            puts(call.interpreter, call.mem, clip);
-            call.interpreter.fulfil(call.mem, promise, Value::UNDEFINED);
-        }
-        Ok(promise)
-    }),
-    // Nobody is asked, and nobody said yes.
-    does("readText", |call| -> Result<Value, Stop> {
-        let promise = call.interpreter.new_promise(call.mem);
-        let why = why_not(call, "clipboard-read").unwrap_or("Read permission denied.");
-        refused(call, promise, ("readText", why));
-        Ok(promise)
-    }),
-];

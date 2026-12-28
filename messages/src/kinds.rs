@@ -170,10 +170,11 @@ choice! {
         /// Nobody waits any more for the request of the `Compose` of this number. How far it came is said, if it was not made by now.
         ComposeStops { document: Document, number: u32, } = 45,
         /// The next bytes of a `visit::Clip` that the person pastes into the document, and whether they are the last. Nothing else brings a page what
-        /// is on the system's clipboard.
+        /// is on the system's clipboard, but for the answer to the document's `Did::ReadsClipboard` of the number in `read`.
         Pasted {
             document: Document,
             at: u32,
+            read: Option<u32>,
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 23,

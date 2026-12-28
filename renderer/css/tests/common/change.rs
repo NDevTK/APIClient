@@ -1,7 +1,8 @@
 //! Changes of a small document that are the same at each run.
 
 use super::page::Page;
-use renderer_dom::{Kind, Node, QName, Tree, attributes, node};
+use renderer_dom::{Kind, Node, QName, Tree, attributes, focus, node};
+use renderer_heap::Mem;
 use renderer_heap::Ref;
 use renderer_js::text;
 
@@ -42,6 +43,16 @@ pub fn html() -> String {
     format!("<!doctype html><body>{row}")
 }
 
+/// One leaves its place, and the focus with it where that is in it: HTML §6.6.4 "focus fixup".
+fn goes(mem: &mut Mem, r: Ref<Node>) {
+    let document = mem.get(r).owner();
+    let has_focus = focus::leaves_with(mem, r);
+    node::remove(mem, r);
+    if has_focus {
+        focus::set(mem, document, Ref::NONE, false);
+    }
+}
+
 /// Changes one thing, and says what. `outside`: elements that were taken out.
 pub fn change(page: &mut Page, random: &mut Random, outside: &mut Vec<Ref<Node>>) -> String {
     let elements = page.elements();
@@ -53,7 +64,7 @@ pub fn change(page: &mut Page, random: &mut Random, outside: &mut Vec<Ref<Node>>
     let within = |mem: &renderer_heap::Mem, r: Ref<Node>, other: Ref<Node>| {
         std::iter::successors(Some(other), |r| mem.get(*r).parent().some()).any(|at| at == r)
     };
-    match random.below(12) {
+    match random.below(13) {
         0..=5 => {
             let (name, values): (&str, &[&str]) = random.of(&[
                 ("class", &["a", "b", "c", "a b", "b c", "a b c", ""][..]),
@@ -91,7 +102,7 @@ pub fn change(page: &mut Page, random: &mut Random, outside: &mut Vec<Ref<Node>>
                 node::element(store, mem, document, name, Ref::NONE, 0)
             });
             if mem.get(new).parent().some().is_some() {
-                node::remove(mem, new);
+                goes(mem, new);
             }
             let kids: Vec<_> = node::children(mem, r).collect();
             let before = match random.below(kids.len() + 1) {
@@ -102,9 +113,19 @@ pub fn change(page: &mut Page, random: &mut Random, outside: &mut Vec<Ref<Node>>
             "one goes in".into()
         }
         8..=9 if !elements[..3].contains(&r) => {
-            node::remove(mem, r);
+            goes(mem, r);
             outside.push(r);
             "one goes out".into()
+        }
+        12 => {
+            let document = mem.get(r).owner();
+            focus::set(
+                mem,
+                document,
+                if random.below(4) == 0 { Ref::NONE } else { r },
+                false,
+            );
+            "the focus".into()
         }
         _ => {
             if let Some(text) = mem.get(r).first().some()

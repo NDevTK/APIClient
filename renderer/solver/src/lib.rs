@@ -5,6 +5,7 @@
 
 mod act;
 mod attack;
+mod attacked;
 mod breakout;
 mod compose;
 mod explorer;
@@ -34,6 +35,7 @@ mod units;
 mod way;
 
 pub use attack::{Finding, Sink};
+pub use attacked::Attacked;
 pub use breakout::breakouts;
 pub use compose::{Composed, Input as ComposeInput, Present, Renewed};
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
@@ -45,7 +47,8 @@ pub use renderer_page::picture::{Further, Picture, ScrollArea};
 pub use renderer_page::{
     Act, Aim, Answer, Area, Around, Asks, Became, Bounds, Browser, Choice, Client, Clip, Comes,
     Destination, Disposition, Edit, Ends, Entry, File, Filter, Flags, Framing, Happened, Heard,
-    Hints, How, Images, Inherited, Keys, Load, Navigated, NavigationType, Noted, Pointer, Post,
-    Reply, Says, Sent, Sizes, TextPiece, Timing, Visit, Wants, Window, fragment_of, others, picker,
+    Hints, How, Images, Inherited, Keys, Load, Navigated, NavigationType, Noted, Permits,
+    Permitted, Pointer, Post, Reply, Says, Sent, Sizes, TextPiece, Timing, Visit, Wants, Window,
+    fragment_of, others, picker,
 };
 pub use step::{Key, Step};

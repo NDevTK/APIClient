@@ -1,10 +1,16 @@
 //! What a key writes in a field, and where it leaves the caret: Input Events 2 §4.1.2 "inputType values" for `input` and `textarea`.
 
 use crate::control;
+
 use crate::editing::edits::{self, Kind};
 use crate::editing::frame_selection;
 use crate::event;
+use crate::member::web;
+use crate::number_input;
+use crate::picker::suggestions;
 use crate::state::States;
+use crate::target::OUTSIDE;
+use crate::tasks;
 use crate::visit::Keys;
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
@@ -12,7 +18,7 @@ use renderer_dom::node::Node;
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::Step;
+use renderer_js::machine::{A, B, Next, OWN, Step};
 use renderer_js::object::ObjectValue;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
@@ -70,10 +76,6 @@ fn word(units: &[u16], at: usize, is_on: bool) -> usize {
         }
     }
     at
-}
-
-fn is_of_number(c: char) -> bool {
-    "+-.0123456789Ee".contains(c)
 }
 
 /// HTML §4.10.5.3.1 The maxlength and minlength attributes: what is written goes no further than there is room beside what stays.
@@ -146,12 +148,7 @@ pub fn write_of(
             new: vec![u16::from(b'\n')],
         });
     }
-    let is_number = states.is_input(r, &["number"]);
-    if is_number && !text.chars().all(is_of_number) {
-        return None;
-    }
-    let mut new: Vec<u16> = text.encode_utf16().collect();
-    shorten(states, r, units.len() - (to - from), &mut new);
+    let new = taken(states, r, text, (&units, [from, to]));
     Some(Write {
         kind: "insertText",
         data: Some(text.to_owned()),
@@ -161,15 +158,24 @@ pub fn write_of(
     })
 }
 
-/// What of a text a field takes at a place, where so many units of its own stay. One that is a line has spaces for line feeds.
-fn taken(states: States<'_>, r: Ref<Node>, given: &str, stays: usize) -> Vec<u16> {
-    let is_number = states.is_input(r, &["number"]);
+/// What of a text a field takes in the place of these of its units. One that is a line has spaces for line feeds.
+fn taken(
+    states: States<'_>,
+    r: Ref<Node>,
+    given: &str,
+    (units, [from, to]): (&[u16], [usize; 2]),
+) -> Vec<u16> {
     let is_line = !states.is_one(r, &["textarea"]);
-    let of = |c: char| if is_line && c == '\n' { ' ' } else { c };
-    let text = given.chars().map(of);
-    let text = text.filter(|c| !is_number || is_of_number(*c));
-    let mut new: Vec<u16> = text.collect::<String>().encode_utf16().collect();
-    shorten(states, r, stays, &mut new);
+    let text = match states.is_input(r, &["number"]) {
+        true => {
+            let [left, right] = [&units[..from], &units[to..]].map(String::from_utf16_lossy);
+            number_input::taken(&left, &right, given)
+        }
+        false if is_line => given.replace('\n', " "),
+        false => given.to_owned(),
+    };
+    let mut new: Vec<u16> = text.encode_utf16().collect();
+    shorten(states, r, units.len() - (to - from), &mut new);
     new
 }
 
@@ -185,8 +191,8 @@ impl Write {
             let write = write_of(states, r, key, "", Keys::default());
             return write.expect("the field is open");
         }
-        let length = states.written_in(r).len();
-        let (from, to) = states.chosen(r, length as u32);
+        let units = states.written_in(r);
+        let (from, to) = states.chosen(r, units.len() as u32);
         let (from, to) = (from as usize, to as usize);
         let has_lines = states.is_one(r, &["textarea"]);
         let of = |kind, data, new| Write {
@@ -200,7 +206,7 @@ impl Write {
             Kind::InsertParagraph => of("insertParagraph", None, vec![0x0A]),
             Kind::InsertLineBreak => of("insertLineBreak", None, vec![0x0A]),
             _ => {
-                let new = taken(states, r, given, length - (to - from));
+                let new = taken(states, r, given, (&units, [from, to]));
                 let data = String::from_utf16_lossy(&new);
                 match kind {
                     Kind::InsertHtml if has_lines => of("", None, new),
@@ -234,7 +240,7 @@ impl Write {
             true => &text[..],
             false => text.trim_end_matches('\n'),
         };
-        let new = taken(states, r, text, units.len() - (to - from));
+        let new = taken(states, r, text, (&units, [from, to]));
         Write {
             kind: "insertFromPaste",
             data: Some(given.to_owned()),
@@ -250,17 +256,20 @@ impl Write {
         self.data = Some(written).filter(|written| !written.is_empty());
     }
 
+    /// Whether it writes something, and does no more than take away.
+    pub fn is_text(&self) -> bool {
+        self.data.is_some() || self.is_line()
+    }
+
     pub fn is_line(&self) -> bool {
         self.kind == "insertLineBreak"
     }
 
     pub fn event(&self, s: &mut Step<'_, '_>, kind: &str, flags: u16) -> Value {
         let store: &Store = s.interpreter.store;
-        let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
         let data = self.data.as_ref();
-        let data = data.map_or(Value::NULL, |data| Value::name(store.name(data).0));
+        let data = data.map_or(Value::NULL, |data| text::of_str(s.mem, data));
         let given = [
-            ("view", Value::object(global)),
             ("inputType", Value::name(store.name(self.kind).0)),
             ("data", data),
         ];
@@ -296,12 +305,65 @@ impl Write {
         let new = self.new.iter().copied();
         let old: Vec<u16> = units.splice(self.from..self.to, new).collect();
         let value = text::of_units(mem, &units);
+
         control::set_value(mem, r, value);
         let at = (self.from + self.new.len()) as u32;
         frame_selection::choose(interpreter, mem, r, (at, at), false);
         let change = (self.from, &old[..], &self.new[..]);
         edits::note_field(interpreter, mem, (r, self.kind), change, [was, [at; 2]]);
         true
+    }
+}
+
+/// The event `textInput` of UI Events §A.1 "Legacy UI Events", for a text that is about to be written: by this one React knows it.
+pub fn text_event(s: &mut Step<'_, '_>, data: Value) -> Value {
+    let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+    let given = [("view", Value::object(global)), ("data", data)];
+    let flags = event::flag::BUBBLES | event::flag::CANCELABLE | event::flag::COMPOSED;
+    let home = Home::TextEvent;
+    let kind = "textInput";
+    Value::object(event::create(
+        s.interpreter,
+        s.mem,
+        home,
+        kind,
+        flags,
+        &given,
+    ))
+}
+
+/// Writes the text in `B` in the field in `A`, once no listener of `textInput` kept it from that, and tells of it.
+pub fn writes_text(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    let store: &Store = s.interpreter.store;
+    let dispatch = web(store).dispatch;
+    let at = s.object(A);
+    let given = text::whole(store, s.mem, s.at(B)).to_string();
+    let done = Next::Return(Value::UNDEFINED);
+    match s.stage() {
+        0 => {
+            let said = text::of_str(s.mem, &given.replace('\r', "\n"));
+            let event = text_event(s, said);
+            let given = [event, Value::object(at), Value::int(OUTSIDE)];
+            s.run(dispatch, given, GOT, 1)
+        }
+        1 if s.at(GOT) != Value::FALSE => {
+            // The listener may have changed the field, or taken the focus from it.
+            let states = States { store, mem: s.mem };
+            let write = write_of(states, at, "", &given, Keys::default());
+            let Some(write) = write.filter(|write| !write.new.is_empty()) else {
+                return done;
+            };
+            write.goes_into(s.interpreter, s.mem, at);
+            if suggestions::has(States { store, mem: s.mem }, at) {
+                let given = [Value::object(at), Value::FALSE];
+                tasks::queue(s.interpreter, s.mem, web(store).picker_offers, given);
+            }
+            let event = write.event(s, "input", 0);
+            let given = [event, Value::object(at), Value::int(OUTSIDE)];
+            s.run(dispatch, given, GOT, 2)
+        }
+        _ => done,
     }
 }
 

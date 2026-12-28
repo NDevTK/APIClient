@@ -354,6 +354,15 @@ impl Interpreter<'_> {
         }
     }
 
+    /// The built-in, which no script gets to see, runs in the realm of who calls it, and what it throws is of that.
+    pub fn has_no_realm(mem: &mut Mem, native: Ref<Object>) {
+        debug_assert!(
+            mem.get(native).is(Class::Native),
+            "a page's function has one"
+        );
+        mem.edit(native).set_own_cell(function::REALM, Value::HOLE);
+    }
+
     /// Whether the function is of another realm than the one that runs.
     #[inline(always)]
     pub fn leaves_realm(&self, mem: &Mem, function: &Object) -> bool {
@@ -366,7 +375,8 @@ impl Interpreter<'_> {
             .is_some_and(|realm| realm != self.realm)
     }
 
-    /// ECMAScript §7.3.24 GetFunctionRealm ( obj ), or none for what is no function and for a proxy that was revoked.
+    /// ECMAScript §7.3.24 GetFunctionRealm ( obj ), or none for what is no function, for a proxy that was revoked and for a built-in that
+    /// runs in whichever realm calls it: see `has_no_realm`.
     pub fn realm_of(&self, mem: &Mem, function: &Object) -> Option<Ref<Realm>> {
         let mut at = function;
         loop {
@@ -377,7 +387,7 @@ impl Interpreter<'_> {
                 }
                 Class::Native => {
                     let realm = at.own_cell(function::REALM);
-                    return Some(realm.as_handle::<{ tag::STATE }, _>().expect("a realm"));
+                    return realm.as_handle::<{ tag::STATE }, _>();
                 }
                 Class::Bound | Class::Proxy => at = mem.get(at.own_cell(0).as_object()?),
                 _ => return None,

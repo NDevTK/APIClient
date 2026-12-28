@@ -97,6 +97,7 @@ pub mod named;
 mod navigation;
 pub mod node;
 pub mod notification;
+mod number_input;
 pub mod observer;
 pub mod others;
 pub mod own_page;
@@ -174,7 +175,7 @@ pub mod url;
 pub mod url_record;
 pub mod validity;
 pub mod view;
-mod visibility;
+pub mod visibility;
 pub mod visit;
 pub mod vitals;
 pub mod wasm;
@@ -251,6 +252,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<security_policy::Policy>(),
     Kind::of::<security_policy::Container>(),
     Kind::of::<simple_dialog::Dialog>(),
+    Kind::of::<editing::clipboard_promise::Leave>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),
@@ -332,7 +334,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Blob, &[blob::BLOB]),
     (Home::BroadcastChannel, &[broadcast::CHANNEL]),
     (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
-    (Home::Clipboard, &[editing::clipboard::CLIPBOARD]),
+    (Home::Clipboard, &[editing::clipboard_promise::CLIPBOARD]),
+    (Home::ClipboardItem, &[editing::clipboard_item::ITEM]),
     (Home::CaretPosition, &[view::CARET]),
     (Home::Cache, &[caches::CACHE]),
     (Home::CacheStorage, &[caches::STORAGE]),

@@ -256,6 +256,9 @@ pub struct Web {
     pub picker_chose: Machine,
     pub picker_draws: Machine,
     pub files_chosen: Machine,
+    pub clipboard_settles: Machine,
+    pub clipboard_writes: Machine,
+    pub clipboard_type: Machine,
     pub picker_offers: Machine,
     pub picker_suggests: Machine,
     pub picker_reads: Machine,
@@ -340,6 +343,8 @@ pub struct Web {
     /// `editing::edits`: has the tree have the changes of a command, and does one.
     pub edits: Machine,
     pub does_edit: Machine,
+
+    pub writes_text: Machine,
     /// `editing::field_commands`, and `editing::exec`: does a command of a script.
     pub does_in_field: Machine,
     pub executes: Machine,
@@ -462,8 +467,8 @@ pub struct Thread {
     pub notes: bool,
     /// Whether a person has the page before them, who answers its dialogs.
     pub has_person: bool,
-    /// The frame that shows what the person did last was made, and nobody has a picture of it yet.
-    pub is_answered: bool,
+    /// A frame of a document is over, and nobody has its picture yet.
+    pub has_frame: bool,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -1237,6 +1242,24 @@ pub fn tables(is_asked: bool) -> Tables {
     let picker_offers = machine(&mut tables, "picker_offers", 0, picker::offers);
     let picker_suggests = machine(&mut tables, "picker_suggests", 2, picker::suggests);
     let files_chosen = machine(&mut tables, "files_chosen", 1, file_chooser::has_chosen);
+    let clipboard_settles = machine(
+        &mut tables,
+        "clipboard_settles",
+        1,
+        crate::editing::clipboard_promise::settles,
+    );
+    let clipboard_writes = machine(
+        &mut tables,
+        "clipboard_writes",
+        3,
+        crate::editing::clipboard_promise::has_form,
+    );
+    let clipboard_type = machine(
+        &mut tables,
+        "clipboard_type",
+        1,
+        crate::editing::clipboard_item::has_type,
+    );
     let picker_reads = machine(&mut tables, "picker_reads", 0, picker::reads);
     let picker_sets = machine(&mut tables, "picker_sets", 1, picker::sets);
     let picker_closed = machine(&mut tables, "picker_closed", 1, picker::closed);
@@ -1249,7 +1272,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
-    let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
+    let retires = machine(&mut tables, "retires", 2, crate::frames::retires);
     let is_closing = machine(&mut tables, "is_closing", 1, crate::auxiliary::is_closing);
     let stop = machine(&mut tables, "stop", 0, crate::stopping::stop);
     let ends_load = machine(&mut tables, "ends_load", 0, crate::stopping::ends_load);
@@ -1369,6 +1392,7 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::editing::selection_controller::selects,
     );
     let edits = machine(&mut tables, "edits", 2, crate::editing::edits::applies);
+    let writes_text = machine(&mut tables, "writes_text", 1, crate::typing::writes_text);
     let does_edit = machine(&mut tables, "does_edit", 3, crate::editing::edits::does);
     let does_in_field = machine(
         &mut tables,
@@ -1569,6 +1593,9 @@ pub fn tables(is_asked: bool) -> Tables {
         picker_chosen,
         picker_chose,
         picker_draws,
+        clipboard_settles,
+        clipboard_writes,
+        clipboard_type,
         files_chosen,
         picker_offers,
         picker_suggests,
@@ -1631,6 +1658,7 @@ pub fn tables(is_asked: bool) -> Tables {
         selects,
         edits,
         does_edit,
+        writes_text,
         does_in_field,
         executes,
         turns_back,
@@ -1725,7 +1753,7 @@ pub fn tables(is_asked: bool) -> Tables {
             curves: HashMap::default(),
             notes: false,
             has_person: false,
-            is_answered: false,
+            has_frame: false,
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),

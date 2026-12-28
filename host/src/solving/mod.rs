@@ -39,7 +39,7 @@ use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
     Act as OfPointer, Bounds, Choice, Clip, Content, Did, Input, Key as OfKey, LONGEST, Opens,
-    Owner, Place, Saved, Size, Stores, Target, Window, Zoom,
+    Owner, Permits, Permitted, Place, Saved, Size, Stores, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -53,7 +53,7 @@ use apiclient_net_stack::json_object;
 use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused, platform};
-use apiclient_view::surface::{ApiRow, Construct, FindingRow};
+use apiclient_view::surface::{ApiRow, Construct, FindingRow, Reached};
 use apiclient_window::Cursor;
 use apiclient_window::clipboard::{self, Selection, Stamp};
 use csp::permissions::{Inherited, Policy as Permissions, To};
@@ -176,6 +176,7 @@ pub struct Page {
     pub is_anew: bool,
     /// See `fetch::Response::is_for_own_site`.
     pub is_for_own_site: bool,
+    pub reached: Reached,
 }
 
 /// What the visit of a page did, whose moment has come.
@@ -454,6 +455,7 @@ struct Visited {
     is_anew: bool,
     /// See `Page::is_for_own_site`.
     is_for_own_site: bool,
+    reached: Reached,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
     /// Whether the solver ended for want of memory.
@@ -734,7 +736,12 @@ impl Worker {
             "[host] @RENDERER {}",
             json_object!("url": &opens.address[..], "isVisit": is_visit, "pids": renderer.pids())
         );
-        renderer.open(DOCUMENT, (SLICE, memory), opens);
+        let mut opens = opens.clone();
+        if !is_visit {
+            // Its paths are no person's, and none is another for what the person allowed.
+            opens.permits.clipboard_read = Permitted::Asks;
+        }
+        renderer.open(DOCUMENT, (SLICE, memory), &opens);
         renderer.reads(DOCUMENT, 0, body, whole);
         Ok(Worker {
             renderer,
@@ -1409,6 +1416,7 @@ impl Solving {
             is_told: false,
             is_anew: page.is_anew,
             is_for_own_site: page.is_for_own_site,
+            reached: page.reached,
             written: 0,
             is_full: false,
             is_own: false,
@@ -1823,7 +1831,38 @@ impl Solving {
 
     /// The person pastes into what has their keys.
     pub fn pastes(&mut self, to: Hearer, clip: &Clip) {
-        self.does(to.page, |renderer, at| renderer.pastes(DOCUMENT, at, clip));
+        self.does(to.page, |renderer, at| {
+            renderer.pastes(DOCUMENT, at, None, clip)
+        });
+    }
+
+    /// Whether this document has the keys that what `hearer` names hears.
+    pub fn is_hearer(&self, hearer: Hearer, (page, document): Root) -> bool {
+        let root = hearer.at.ok().and_then(|window| self.root_at(page, window));
+        // A frame whose document its page's renderer has too is no root: the renderer knows which of its own has the focus.
+        hearer.page == page && root.is_none_or(|root| root == document)
+    }
+
+    /// What is on the clipboard, for the document's read of this number, or nothing where it may not have it.
+    pub fn has_clipboard(&mut self, (page, document): Root, number: u32, clip: Option<&Clip>) {
+        match clip {
+            Some(clip) => {
+                self.does(page, |renderer, at| {
+                    renderer.pastes(document, at, Some(number), clip);
+                });
+            }
+            None => _ = self.tells(page, document, Input::ReadsNothing { number }),
+        }
+    }
+
+    /// The person allows the site of each tab of `tabs` this from now on.
+    pub fn permits(&mut self, tabs: &[WindowId], now: Permits) {
+        let of = self.pages.iter();
+        let all = of.flat_map(|(of, page)| page.roots.keys().map(|root| (*of, *root)));
+        let its = |root: &Root| self.tab_of(*root).is_some_and(|tab| tabs.contains(&tab));
+        for (page, document) in all.filter(its).collect::<Vec<_>>() {
+            self.tells(page, document, Input::Permits { now });
+        }
     }
 
     /// What has the keys in the tab of this document, where the document has them.
@@ -2151,9 +2190,11 @@ impl Solving {
 
     /// The document of a page says this of a window.
     fn windows_are(&mut self, by: Root, change: Change, heard: &mut Heard) {
-        if let Change::Leaves { window } = &change {
-            let page = self.pages.get_mut(&by.0).expect("it speaks");
-            page.stands.comes(*window, by.1, None, Instant::now());
+        let page = self.pages.get_mut(&by.0).expect("it speaks");
+        match &change {
+            Change::Enters { window, .. } => page.stands.enters(*window, by.1),
+            Change::Leaves { window } => page.stands.removed(*window, by.1, Instant::now()),
+            _ => {}
         }
         match change {
             Change::Opens {
@@ -2359,6 +2400,7 @@ impl Solving {
             length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
             is_for_own_site: document.is_for_own_site,
+            reached: document.reached,
         };
         let nothing = page_view::first([0; 2]);
         let place = (place, Some(around));
@@ -3560,6 +3602,15 @@ impl Visited {
                     let row = self.solved(|of| rows::record(of, &record, asked, told));
                     Said::Record(self.said_by(who, document, &record, row))
                 }
+                Long::Attacked { record, run } => {
+                    let told = worker.told.get_mut(&document);
+                    let record = told.and_then(|told| told.attacked(record, run).cloned())?;
+                    let asked = record.asked.and_then(|number| self.asked.get(&number));
+                    let worker = if is_visits { &self.visit } else { &self.solver };
+                    let told = &worker.as_ref().expect("just seen").told[&document];
+                    let row = self.solved(|of| rows::record(of, &record, asked, told));
+                    Said::Record(self.said_by(who, document, &record, row))
+                }
                 Long::Composed { number, end } => match self.composed(document, number, &end) {
                     Some(composed) => Said::Composed(number, composed),
                     None => return self.breaks(is_visits, "a request that nobody has made again"),
@@ -3720,6 +3771,7 @@ impl Visited {
             address: self.document.url(),
             partition: &serialized_origin(self.document.origin()),
             is_for_own_site: self.is_for_own_site,
+            reached: self.reached,
         })
     }
 

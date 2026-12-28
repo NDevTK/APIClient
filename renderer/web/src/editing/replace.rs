@@ -462,7 +462,8 @@ impl Command<'_> {
         let begin = self.draft.start_of_content(first);
         if goes_before && !self.draft.is_start_of_paragraph(begin) {
             let new = self.draft.element("br");
-            self.draft.insert(new, begin);
+            let place = self.draft.canonical(begin).unwrap_or(begin);
+            self.draft.insert(new, place);
         }
         if let Some(id) = break_behind.filter(|id| self.draft.is_there(*id)) {
             let place = self.draft.before(id);

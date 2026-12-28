@@ -735,49 +735,6 @@ fn canvases_in(store: &Store, mem: &Mem, mut open: Vec<Ref<Node>>, all: &mut Vec
     }
 }
 
-/// The world that runs has styles of its own for this document from now on, which are as far as these.
-pub fn part(mem: &mut Mem, styled: &Arc<Styled>) {
-    let mut all = taken(mem);
-    let own = Styled {
-        is_staged: styled.is_staged,
-        document: styled.document,
-        seen: styled.seen,
-        rules: styled.rules.clone(),
-        scopes: styled.scopes.clone(),
-        trees: styled.trees.clone(),
-        maker: styled.maker.clone(),
-        boxes: styled.boxes.apart(),
-        resolver: Mutex::new(held(&styled.resolver).clone()),
-        base: styled.base.clone(),
-        is_quirky: styled.is_quirky,
-        schemes: styled.schemes,
-        sizes: styled.sizes,
-        owners: styled.owners.clone(),
-        faces: styled.faces.clone(),
-        fonts: styled.fonts.clone(),
-        adopted: styled.adopted.clone(),
-        tree: styled.tree,
-        ids: Mutex::new(held(&styled.ids).of(styled.document)),
-        canvases: styled.canvases.clone(),
-    };
-    all.retain(|(of, _)| *of != styled.document);
-    all.push((styled.document, Of::Now(Arc::new(own))));
-    mem.keep_derived(Arc::new(All(all)));
-}
-
-/// A world that was forked from this one made these, of the document as it was then: they take the place of older ones.
-pub fn takes(mem: &mut Mem, styled: &Arc<Styled>) {
-    let mut all = taken(mem);
-    let own = all.iter_mut().find(|(of, _)| *of == styled.document);
-    if let Some((_, Of::Now(own))) = own
-        && !own.boxes.is_done()
-        && styled.seen.wrapping_sub(own.seen) < u32::MAX / 2
-    {
-        *own = styled.clone();
-    }
-    mem.keep_derived(Arc::new(All(all)));
-}
-
 /// The styles are made again, by what the path has for an answer then.
 pub fn forget(mem: &mut Mem) {
     let mut all = taken(mem);

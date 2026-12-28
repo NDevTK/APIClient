@@ -10,6 +10,7 @@ use crate::explorer::{Aim, Explorer, Here};
 use crate::fact::{Fact, Learned, Step, steps};
 use crate::program;
 use crate::queue::{Rank, To};
+use crate::record::{self, Record};
 use crate::sources::Source;
 use crate::step::{self, ATTACKER};
 use crate::trail::Trail;
@@ -22,7 +23,7 @@ use renderer_js::origin::Bound;
 use renderer_js::store::Name;
 use renderer_js::unknown;
 use renderer_js::{interpret, text};
-use renderer_page::source::Class;
+use renderer_page::source::{Class, is_item};
 use renderer_page::{Behind, Flags, Gives, Reads, Sent};
 use renderer_string_domain::Place;
 use std::collections::{HashMap, HashSet};
@@ -215,6 +216,8 @@ pub(crate) struct Sites {
     fired: HashSet<Rc<Site>>,
     /// The requests to the attacker's server that were stated.
     sent: HashSet<SentFrom>,
+    /// Those that bring nothing: the method, the source that the address is read from, and where in that it begins.
+    aimed: HashSet<(String, (String, u32))>,
     /// Those that a path came to with nothing in what the attacker sets.
     filled: HashSet<Rc<Site>>,
     /// Those where no program was found to run and nothing proves that none does, with the sink of each.
@@ -543,7 +546,7 @@ impl Explorer<'_> {
     }
 
     /// `None` where a text of the path is none that an attacker sets, or nothing was set at all.
-    fn finding(&self, path: &Unforced<'_>, sink: Sink) -> Option<Finding> {
+    pub(crate) fn finding(&self, path: &Unforced<'_>, sink: Sink) -> Option<Finding> {
         let of = path.attack().filter(|of| !of.is_empty())?;
         let named = |of: &&Source| (self.store.text(of.name).to_string(), of.held.to_string());
         let set: Vec<(String, String)> = of.iter().map(named).collect();
@@ -570,11 +573,28 @@ impl Explorer<'_> {
     }
 
     /// The path has a script ask the attacker's server for something.
-    pub(crate) fn asks_attackers(&mut self, here: &Here, sent: &Sent) {
+    ///
+    /// It is a finding where it brings what the page alone has: something of its storage or its cookies, or a header that authorizes. Else it is a request
+    /// that an attacker aims, as any other that they have a part in.
+    pub(crate) fn asks_attackers(&mut self, here: &Here, asked: renderer_page::Asked, sent: &Sent) {
         let finding = here.way.unforced();
         let Some(finding) = finding.and_then(|path| self.finding(&path, Sink::Request)) else {
             return;
         };
+        let record = self.states_again(here, asked);
+        if !brings_own(&record) {
+            // The page's own scheme may be before what the attacker aims it with, or theirs: that is one request.
+            let is_theirs = |run: &&record::Run| !run.from.is_empty();
+            let aimed = record.address.iter().find(is_theirs);
+            let aimed = aimed.map(|run| (run.from[0].source, run.from[0].from));
+            let aimed =
+                aimed.map(|(source, from)| (record.sources[source as usize].name.clone(), from));
+            if aimed.is_some_and(|aimed| self.sites.aimed.insert((sent.method.clone(), aimed))) {
+                self.record(here, asked, None);
+                self.attacked(here, asked, sent.clone());
+            }
+            return;
+        }
         let names = finding.set.iter().map(|(name, _)| name.clone()).collect();
         let site = SentFrom {
             method: sent.method.clone(),
@@ -623,6 +643,18 @@ fn spelled(payload: &Text, steps: &[Step]) -> Text {
         c => decode::escapes(c).to_string(),
     });
     Text::from(&spelled.collect::<String>()[..])
+}
+
+/// Whether the request holds something that only the page has.
+fn brings_own(record: &Record) -> bool {
+    let authorizes = |name: &str| name.eq_ignore_ascii_case("authorization");
+    let is_own = |of: &record::Place| {
+        let name = &record.sources[of.source as usize].name;
+        name == "document.cookie" || is_item(name)
+    };
+    let mut headers = record.headers.iter();
+    let mut runs = record.runs().into_iter();
+    headers.any(|(name, _)| authorizes(name)) || runs.any(|run| run.from.iter().any(is_own))
 }
 
 fn without_text(step: &Step) -> Step {

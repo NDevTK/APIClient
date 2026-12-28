@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self'">
+<title>query-fetch-connect</title>
+<div id="out"></div>
+<script>
+fetch(new URLSearchParams(location.search).get('api') || 'expression.html').then(r => r.text()).then(t => { out.innerHTML = t; });
+</script>

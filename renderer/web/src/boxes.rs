@@ -186,22 +186,6 @@ impl Making {
         }
     }
 
-    /// Those of the same document in another world, which has yet to make them and has the same of before.
-    pub fn apart(&self) -> Making {
-        // Who goes on with one holds its stage first.
-        let _stage = held(&self.stage);
-        Making {
-            layouts: self.layouts.clone(),
-            stage: Mutex::default(),
-            before: Mutex::new(held(&self.before).clone()),
-            by_examples: AtomicBool::new(false),
-            is_between: AtomicBool::new(false),
-            asked: AtomicBool::new(self.asked.load(Ordering::Relaxed)),
-            places: self.places.clone(),
-            this: Arc::default(),
-        }
-    }
-
     /// Goes on with the boxes of a document. They are made once it is ready with `There::Yes`, and behind `There::Comes` it goes on
     /// where the faces are there. `Until::Styles`: it is ready once each element that is shown has its style.
     fn step(
@@ -702,19 +686,6 @@ pub fn for_picture(
             Err(_) | Ok(Poll::Ready(There::Yes)) => {}
             Ok(step) => return step,
         }
-    }
-}
-
-/// Has a world that was forked from another make its own boxes, unless those of that one are made: the other's go on by its answers. Both go
-/// on from the boxes of before the last changes.
-pub fn part_for_picture(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let styled = sheets::styled(interpreter, mem);
-    if styled.boxes.is_done() {
-        return;
-    }
-    match styled.boxes.took_examples() {
-        true => mem.forget_derived(),
-        false => sheets::part(mem, &styled),
     }
 }
 

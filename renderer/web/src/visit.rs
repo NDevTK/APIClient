@@ -5,7 +5,7 @@ use crate::auxiliary;
 use crate::channel;
 use crate::context_menu;
 use crate::cookie;
-use crate::editing::{clipboard, text_finder};
+use crate::editing::{clipboard, clipboard_promise, text_finder};
 use crate::file_chooser;
 use crate::frames::{self, Frame};
 use crate::history;
@@ -27,7 +27,7 @@ use crate::security_policy;
 use crate::simple_dialog;
 use crate::storage::{self, Kind};
 use crate::tasks;
-use crate::window::{self, Site};
+use crate::window;
 use csp::sandbox::Flags;
 use encoding::Encoding;
 use renderer_dom::node::{self, Node};
@@ -59,6 +59,8 @@ pub struct Visit<'a> {
     pub policies: &'a [(bool, &'a str)],
     /// The value of its header `Permissions-Policy`, or nothing.
     pub permissions: &'a str,
+    /// What the person allows the site of the page.
+    pub permits: Permits,
     pub browser: Browser<'a>,
     pub window: Window,
     /// When it opens, in milliseconds since 1970, or none for the interpreter's own time.
@@ -243,6 +245,29 @@ pub struct Window {
     pub is_popup: bool,
 }
 
+/// What the person said when a site asked them for something.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Permitted {
+    /// Nothing yet: they are to be asked.
+    #[default]
+    Asks,
+    Allowed,
+    Blocked,
+}
+
+impl Permitted {
+    pub fn of(number: u16) -> Permitted {
+        let all = [Permitted::Asks, Permitted::Allowed, Permitted::Blocked];
+        all[usize::from(number)]
+    }
+}
+
+/// That of each thing that a site asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Permits {
+    pub clipboard_read: Permitted,
+}
+
 /// A window's place on the screen and its size, in CSS pixels.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Bounds {
@@ -407,6 +432,9 @@ pub enum Happened {
     /// This goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
     /// page just now.
     Copies(Clip),
+    /// A script wants to read the system's clipboard, under this number: who runs the page asks the person, and answers with
+    /// `Changed::Reads`.
+    ReadsClipboard(u32),
     /// To the search of this number: how many places there are, and which the person is at, from 1 on, or 0.
     Found {
         number: u32,
@@ -536,6 +564,18 @@ pub struct Clip {
 pub enum Changed<'a> {
     /// The person pastes this.
     Pastes(&'a Clip),
+    /// The answer to the `Happened::ReadsClipboard` of this number, in the document of this window: what is there, or none where the person
+    /// allowed no read.
+    Reads {
+        window: u32,
+        number: u32,
+        clip: Option<&'a Clip>,
+    },
+    /// The person allows the site of the page in this window this from now on.
+    Permits {
+        window: u32,
+        now: Permits,
+    },
     /// They look for this text in the documents of this window that are here: see `text_finder`. The answer has the number.
     Finds {
         window: u32,
@@ -698,6 +738,18 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Pastes(clip) => clipboard::queue_paste(interpreter, mem, clip),
+        Changed::Reads {
+            window,
+            number,
+            clip,
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            clipboard_promise::answered(interpreter, mem, number, clip);
+        }),
+        Changed::Permits { window, now } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                clipboard_promise::permits(interpreter, mem, now);
+            })
+        }
         Changed::Finds {
             window,
             number,
@@ -743,8 +795,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             tasks::queue(interpreter, mem, web(interpreter.store).ask_to_leave, [own]);
         }),
         Changed::Retires(window) => at_root(interpreter, mem, window, |interpreter, mem| {
-            let own = frames::value(frames::current(interpreter, mem));
-            tasks::queue(interpreter, mem, web(interpreter.store).retires, [own]);
+            frames::is_to_retire(interpreter, mem);
         }),
         Changed::Content { edits, seen } => own_page::queue(interpreter, mem, edits, seen),
     }
@@ -821,18 +872,23 @@ pub fn joins(
     visit: &Visit<'_>,
 ) {
     let site = window::site(interpreter, mem);
-    let realm = frames::is_joined(interpreter, mem, (frame, number));
+    let (realm, is_kept) = frames::is_joined(interpreter, mem, (frame, number));
+    let at = window::At {
+        frame,
+        site,
+        is_kept,
+    };
     frames::within(interpreter, mem, realm, |interpreter, mem| {
-        finds(interpreter, mem, Some((frame, site)), visit);
+        finds(interpreter, mem, Some(at), visit);
         loading::begin(interpreter, mem, frame);
     });
 }
 
-/// Makes the realm that runs, which is new, one of a Window with a new document. `at`: see `window::open`.
+/// Makes the realm that runs one of a Window with a new document. `at`: see `window::open`.
 fn finds(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    at: Option<(Ref<Frame>, Ref<Site>)>,
+    at: Option<window::At>,
     visit: &Visit<'_>,
 ) -> Ref<Node> {
     let kind = match visit.kind {
@@ -856,6 +912,7 @@ fn finds(
     let withheld = visit.within.map_or(Default::default(), |of| of.withheld);
     let header = Some(visit.permissions).filter(|of| !of.is_empty());
     permissions_policy::begin(interpreter, mem, withheld, header);
+    clipboard_promise::permits(interpreter, mem, visit.permits);
     refresh::plan(interpreter, mem, visit.refresh);
     let address = visit.sources.iter().find(|of| of.0 == "location.href");
     let address = address.map(|of| of.1);

@@ -9,7 +9,8 @@ use std::path::Path;
 
 use apiclient_view::endpoint::GroupKey;
 use apiclient_view::surface::{
-    ApiRow, Construct, Feed, FindingRow, GapRow, RefusedRow, Row, RowKey, SentHere,
+    ApiRow, Construct, Feed, FindingRow, GapRow, PartKind, RecordClass, RefusedRow, Row, RowKey,
+    SentHere,
 };
 
 use crate::groups::{self, Groups, Moved};
@@ -176,6 +177,7 @@ impl RecordStore {
                 self.feed.edit(&at, |row| {
                     if let Row::Api(a) = row {
                         a.sent_here = here.clone();
+                        judge(a);
                     }
                 });
             }
@@ -186,12 +188,15 @@ impl RecordStore {
     /// says nothing new.
     fn api_row(&mut self, mut a: ApiRow) {
         let key = RowKey::Record(a.partition.clone(), a.identity);
-        if let Some(Row::Api(was)) = self.feed.get(&key)
-            && was.rests_on() < a.rests_on()
-        {
-            return;
+        if let Some(Row::Api(was)) = self.feed.get(&key) {
+            if was.rests_on() < a.rests_on() {
+                return;
+            }
+            // The run of an attacker's comes behind the record, and another page that tells of the record has none yet.
+            a.attacked = a.attacked.or_else(|| was.attacked.clone());
         }
         a.sent_here = self.sent_here(&groups::key_of(&a, &self.splits).0);
+        judge(&mut a);
         let moved = self.groups.put(&a, &self.splits);
         self.regroup(moved);
         self.feed.upsert(Row::Api(Box::new(a)));
@@ -282,6 +287,17 @@ impl RecordStore {
     /// The solver panel's rows and their changes.
     pub fn feed(&self) -> &Feed {
         &self.feed
+    }
+}
+
+/// A request that an attacker has the page send, with no part of theirs in it, is a plain one where the page sends it by itself too: docs/spec/tool-output.md,
+/// "Reachable is not relevant".
+fn judge(a: &mut ApiRow) {
+    if a.part.part == PartKind::Triggered {
+        a.class = match a.sent_here.method.as_deref() == Some(&a.method.spelled()) {
+            true => RecordClass::PlainApi,
+            false => RecordClass::SecurityApi,
+        };
     }
 }
 
@@ -384,6 +400,7 @@ mod tests {
             headers: Vec::new(),
             body: None,
             sent_here: SentHere::default(),
+            attacked: None,
             sightings: 1,
         }
     }

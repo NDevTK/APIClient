@@ -47,7 +47,7 @@ const WORK: u32 = 1_000_000;
 const WITNESS: &str = "alert(1)";
 
 /// The rows that the renderer finds today. One that is found and not here is to be added; one that is here and not found is lost.
-const FOUND: [&str; 11] = [
+const FOUND: [&str; 14] = [
     "apart-hash",
     "apart-message-none",
     "apart-name-reports",
@@ -59,6 +59,9 @@ const FOUND: [&str; 11] = [
     "name-attribute",
     "name-write",
     "query-decoded",
+    "query-fetch",
+    "query-fetch-slash",
+    "query-script",
 ];
 
 fn findings_directory() -> PathBuf {
@@ -218,6 +221,7 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
 #[derive(Default, Debug)]
 struct Said {
     findings: Vec<Finding>,
+    attacked: Vec<records::Attacked>,
     gaps: Vec<String>,
     threw: Vec<String>,
     asked: Vec<Asked>,
@@ -259,6 +263,7 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Did { at, did } => said.did.push((at, did)),
                 Long::Finding { finding } => said.findings.push(finding),
                 Long::Sighting { .. } | Long::Better { .. } => {}
+                Long::Attacked { run, .. } => said.attacked.push(run),
                 Long::Question { question } => said.questions.push(question),
                 Long::Text { text } => said.texts.push(text.text),
                 Long::Composed { number, end } => said.composed.push((number, end)),
@@ -302,9 +307,11 @@ fn row(of: &Value) -> (String, Option<Attack>) {
     let mut set = BTreeSet::new();
     set.extend(name.is_some().then_some("window.name"));
     set.extend((!hash.is_empty()).then_some("location.hash"));
-    set.extend(query.contains('W').then_some("location.search"));
+    // What the attacker's server answers is asked for by the address.
+    let is_asked = query.contains('W') || of["serve"].is_string() || of["surface"].is_boolean();
+    set.extend(is_asked.then_some("location.search"));
     let visited = match query {
-        query if query.is_empty() || query.contains('W') => "q=1",
+        query if query.is_empty() || is_asked => "q=1",
         query => query,
     };
     let sent = match query.contains('W') {
@@ -335,6 +342,8 @@ fn row(of: &Value) -> (String, Option<Attack>) {
 struct Visit {
     finding: Vec<(String, String, Option<Attack>)>,
     none: Vec<(String, Option<Attack>)>,
+    /// Whether an attacker has a part in a request of it, where a row says so.
+    surface: Option<bool>,
 }
 
 fn rows_are_as_stated() {
@@ -359,6 +368,7 @@ fn rows_are_as_stated() {
         let id = of["id"].as_str().expect("a row has an id").to_owned();
         let (visit, attack) = row(of);
         let visit = visits.entry(visit).or_default();
+        visit.surface = visit.surface.or(of["surface"].as_bool());
         match of["verdict"].as_str() {
             Some("finding") => {
                 let sink = of["sink"].as_str().expect("a finding has a sink");
@@ -381,7 +391,8 @@ fn rows_are_as_stated() {
         let said = solve(&mut heard, number);
         for finding in &said.findings {
             // Which text runs is the renderer's to choose; that one from these sources does at this sink is the row's to say.
-            let set: BTreeSet<&str> = finding.sources.iter().map(|of| &**of).collect();
+            let set = finding.sources.iter().map(|of| &**of);
+            let set: BTreeSet<&str> = set.filter(|of| !of.starts_with("reply ")).collect();
             let of = visit.finding.iter().find(|(_, sink, attack)| {
                 let same = |attack: &Attack| attack.0 == set;
                 *sink == *finding.sink && attack.as_ref().is_some_and(same)
@@ -412,6 +423,15 @@ fn rows_are_as_stated() {
                     wrong.push(format!("{id}: refused by the row and found"));
                 }
             }
+        }
+        if visit
+            .surface
+            .is_some_and(|is_one| is_one == said.attacked.is_empty())
+        {
+            wrong.push(format!(
+                "{address}: an attacker's part in {:?}",
+                said.attacked
+            ));
         }
         for (id, _, attack) in &visit.finding {
             if !found.contains(id) {

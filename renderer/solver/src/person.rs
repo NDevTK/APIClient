@@ -8,8 +8,8 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Pointer, TextPiece,
-    Visit, Window,
+    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Permits, Pointer,
+    TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -70,6 +70,17 @@ pub enum Input {
     PickerRefused(u32),
     /// See `Changed::Pastes`.
     Pastes(Clip),
+    /// See `Changed::Reads`.
+    HasClipboard {
+        window: u32,
+        number: u32,
+        clip: Option<Clip>,
+    },
+    /// See `Changed::Permits`.
+    Permits {
+        window: u32,
+        now: Permits,
+    },
     /// See `Changed::Finds`, and the two behind it.
     Finds {
         window: u32,
@@ -196,6 +207,19 @@ impl Input {
                 size: *size,
             },
             Input::Pastes(clip) => Changed::Pastes(clip),
+            Input::HasClipboard {
+                window,
+                number,
+                clip,
+            } => Changed::Reads {
+                window: *window,
+                number: *number,
+                clip: clip.as_ref(),
+            },
+            Input::Permits { window, now } => Changed::Permits {
+                window: *window,
+                now: *now,
+            },
             Input::Finds {
                 window,
                 number,
@@ -345,15 +369,22 @@ impl Explorer<'_> {
     /// So much time has gone by outside of the page, in milliseconds since it began: what a person has the visit before them for, and how
     /// long a request may have had no answer.
     pub fn clock(&mut self, at: f64) {
-        self.gone = self.gone.max(at);
+        self.gone = self.gone.max(self.told_as(at));
         match self.person {
             Some(_) => self.wakes(),
             None => self.wakes_late(),
         }
     }
 
+    /// The moment nearest to this one that the page's clock can show: that counts from 1970, and by its numbers what is due now is so by both.
+    fn told_as(&self, at: f64) -> f64 {
+        let start = self.pages.interpreter.start;
+        (start + at) - start
+    }
+
     /// The person does this now, so many milliseconds after the page began.
     pub fn does(&mut self, at: f64, input: Input) {
+        let at = self.told_as(at);
         let person = self.person.as_mut();
         let person = person.expect("a person has the visit before them alone");
         person.told = person.told.max(at);
@@ -379,10 +410,13 @@ impl Explorer<'_> {
     pub(crate) fn goes_on_alone(&mut self, here: &mut Here, passes: Option<f64>) -> bool {
         let now = self.since();
         let answer = self.next_answer(here);
-        let person = self.person.as_mut().expect("the visit is alone");
+        let person = self.person.as_ref().expect("the visit is alone");
+        let input = person.inputs.front();
+        let input = input.filter(|(_, input)| passes.is_none() || !self.is_early(input));
+        let input = input.map(|(at, _)| (*at, Next::Input));
+        let person = self.person.as_mut().expect("just seen");
         let start = self.pages.interpreter.start;
         let answer = answer.map(|given| (given.at - start, Next::Answer(given)));
-        let input = person.inputs.front().map(|(at, _)| (*at, Next::Input));
         let page = passes.map(|passes| (now + passes, Next::Page));
         // In the order in which they came, though the path is behind all of them; and what the stores have now is there before the reply that brought it.
         let all = [input, answer, page].into_iter().flatten();
@@ -390,7 +424,8 @@ impl Explorer<'_> {
         let own = own.map(|(at, next)| (at.max(now), next));
         let due = own.map(|(at, _)| at);
         person.due = due;
-        let moves = self.moves_at().map(|at| (at, Next::Moves));
+        let moves = self.moves_at();
+        let moves = moves.map(|at| (self.told_as(at), Next::Moves));
         let first = moves.or(own);
         let Some((at, next)) = first.filter(|(at, _)| *at <= self.gone) else {
             self.visit_at = due.map_or(self.gone, |due| due.min(self.gone));
@@ -460,10 +495,18 @@ impl Explorer<'_> {
         true
     }
 
+    /// Whether the page has something to do first: a document hears that it goes before the next one is there in its place.
+    fn is_early(&self, input: &Input) -> bool {
+        match input {
+            Input::Joins { window, .. } => self.pages.is_retiring(&self.world, *window),
+            _ => false,
+        }
+    }
+
     /// Whether something that the person did, or an answer, waits for the page.
     pub(crate) fn hears_outside(&mut self, here: &mut Here) -> bool {
         let person = self.person.as_ref().expect("the visit is alone");
-        let is_there = |(at, _): &(f64, Input)| *at <= self.gone;
+        let is_there = |(at, input): &(f64, Input)| *at <= self.gone && !self.is_early(input);
         if person.inputs.front().is_some_and(is_there) {
             return true;
         }
@@ -476,7 +519,9 @@ impl Explorer<'_> {
     /// first, which shows what moves as well: two clocks that count from other moments round it by less than a millisecond.
     pub fn moves_at(&self) -> Option<f64> {
         let due = self.person.as_ref()?.due;
+        // One that is owed is so from when the visit came to rest.
         let at = self.pictures.as_ref()?.moves_at()?;
+        let at = at.max(self.visit_at.min(self.gone));
         due.is_none_or(|due| at + 1.0 < due).then_some(at)
     }
 
