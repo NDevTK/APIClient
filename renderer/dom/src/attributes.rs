@@ -22,6 +22,37 @@ record! {
     }
 }
 
+/// Whether an attribute of an element of HTML is an address: Blink's Element::IsURLAttribute.
+pub fn is_address(element: &str, attribute: &str) -> bool {
+    const ALL: [(&str, &[&str]); 14] = [
+        ("href", &["a", "area", "link", "base"]),
+        (
+            "src",
+            &[
+                "img", "script", "iframe", "frame", "input", "embed", "video", "audio", "source",
+                "track",
+            ],
+        ),
+        ("lowsrc", &["img"]),
+        ("longdesc", &["img", "iframe", "frame"]),
+        ("action", &["form"]),
+        ("formaction", &["input", "button"]),
+        (
+            "background",
+            &["body", "table", "td", "th", "tr", "tbody", "thead", "tfoot"],
+        ),
+        ("cite", &["blockquote", "q", "del", "ins"]),
+        ("data", &["object"]),
+        ("classid", &["object"]),
+        ("codebase", &["object"]),
+        ("poster", &["video"]),
+        ("pluginspage", &["embed"]),
+        ("manifest", &["html"]),
+    ];
+    let mut all = ALL.iter();
+    all.any(|(name, of)| *name == attribute && of.contains(&element))
+}
+
 impl Attributes {
     /// The attributes `pairs`, names and values by turns, and behind them those of `more`; none if there is none. `shared`
     /// says that the record gets another holder than its element.

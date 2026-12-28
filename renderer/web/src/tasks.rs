@@ -14,6 +14,7 @@ use crate::given::Given;
 use crate::import_map::ImportMap;
 use crate::load_timing::{self, Part};
 use crate::member::{Built, does, web};
+use crate::pace::Pace;
 use crate::performance;
 use crate::platform;
 use crate::refresh;
@@ -183,7 +184,9 @@ impl Ready {
 pub fn new(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Loop> {
     let times = load_timing::new(interpreter.store, mem);
     let start = time(interpreter, mem);
-    let (frames, _) = mem.make::<Frames>(0);
+    let (pace, _) = mem.make::<Pace>(0);
+    let (frames, new) = mem.make::<Frames>(0);
+    new.pace = pace;
     let (vitals, _) = mem.make::<Vitals>(0);
     let (r, new) = mem.make::<Loop>(0);
     (new.script, new.times, new.start) = (Value::NULL, times, start);
@@ -281,6 +284,13 @@ fn pop(mem: &mut Mem, r: Ref<Loop>) -> Option<Value> {
     Some(first)
 }
 
+/// Has the path's clock show no less than the person's, where one has the page before them.
+pub fn catches_up(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    if time(interpreter, mem) < interpreter.real {
+        mem.edit(interpreter.path).time = interpreter.real;
+    }
+}
+
 /// What its clock shows, in milliseconds since 1970.
 pub fn time(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     mem.get(interpreter.path).time
@@ -360,9 +370,15 @@ pub fn queue_of_person<const N: usize>(
     mem: &mut Mem,
     machine: Machine,
     given: [Value; N],
-) {
-    let turn = Turn::Blocking;
-    queue_by(interpreter, mem, machine, given, -LAST, turn);
+) -> Value {
+    let r = make(mem, machine, given);
+    wait_at(interpreter, mem, r, -LAST, -LAST);
+    Value::handle::<{ tag::STATE }, _>(r)
+}
+
+/// Whether the next task is one of those, or ahead of the others in another way.
+pub fn is_first(due: f64) -> bool {
+    due < -LAST / 2.0
 }
 
 /// "Queue a global task", which runs the machine on these operands, and what stands for it: `cancel` takes it back.

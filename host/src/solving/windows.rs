@@ -14,7 +14,7 @@ use apiclient_messages::{Bytes, Str};
 use csp::sandbox::Flags;
 
 use super::PageId;
-use super::ports::{Comes, End, Ports};
+use super::ports::{Comes, End, Ports, Waits};
 
 /// A window, by a number that no other has, and that is greater than those of the window around it and of its opener.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -57,6 +57,8 @@ struct Channel {
     news: BTreeSet<Id>,
     /// Messages for its documents, each with who sent it and how many bytes that one said.
     posts: VecDeque<Delivery>,
+    /// How many of these each window posted.
+    speaks: BTreeMap<Id, usize>,
     /// The window that has the focus, until the renderer is told of it, as `Goes::Focus` has it.
     focus: Option<(Id, bool)>,
     /// The windows that are closed for it because they are in another group now: what they show is of nobody's origin for it before that.
@@ -65,11 +67,24 @@ struct Channel {
 
 /// A message that goes to a renderer once that reads what it was sent before.
 struct Delivery {
+    /// See `Post::weight`.
+    weight: u32,
     from: (PageId, Id),
     to: Id,
     origin: Str<1024>,
     value: Bytes<LONGEST>,
     ports: Vec<End>,
+}
+
+impl Channel {
+    /// One of what this window posted waits no more.
+    fn spoke(&mut self, id: Id) {
+        let count = self.speaks.get_mut(&id).expect("it posted one");
+        *count -= 1;
+        if *count == 0 {
+            self.speaks.remove(&id);
+        }
+    }
 }
 
 /// What goes to the renderer of a page now.
@@ -88,12 +103,16 @@ const MOST: usize = 1001;
 pub struct Windows {
     all: BTreeMap<Id, Window>,
     channels: BTreeMap<PageId, Channel>,
+    /// How many windows of each group show a document of each page.
+    pages: BTreeMap<u64, BTreeMap<PageId, usize>>,
     last: u64,
     /// HTML §6.6.2: the window that has the focus among those in an outermost one, which has it itself where nothing is said.
     focused: BTreeMap<Id, Id>,
     /// The roots of pages whose windows are gone, each by its number there.
     gone: Vec<(PageId, Navigable)>,
     pub ports: Ports,
+    /// How much of what each page posted to windows waits for their renderers.
+    waits: Waits,
 }
 
 impl Windows {
@@ -129,12 +148,33 @@ impl Windows {
             around,
             inner: Vec::new(),
             name,
-            shown,
+            shown: None,
             group,
             opener: None,
         };
         self.all.insert(id, window);
+        self.is_shown(id, shown);
         id
+    }
+
+    /// The window shows a document of this page from now on, or of none.
+    fn is_shown(&mut self, id: Id, page: Option<PageId>) {
+        let of = self.all.get_mut(&id).expect("a window that is there");
+        let was = std::mem::replace(&mut of.shown, page);
+        let pages = self.pages.entry(of.group).or_default();
+        if let Some(page) = page {
+            *pages.entry(page).or_default() += 1;
+        }
+        if let Some(was) = was {
+            let count = pages.get_mut(&was).expect("it is counted");
+            *count -= 1;
+            if *count == 0 {
+                pages.remove(&was);
+            }
+        }
+        if pages.is_empty() {
+            self.pages.remove(&of.group);
+        }
     }
 
     /// Whether no other tab is in the group of this one's.
@@ -152,8 +192,10 @@ impl Windows {
 
     /// The pages that have the documents of these.
     pub fn pages(&self, tab: Id) -> BTreeSet<PageId> {
-        self.group(tab)
-            .filter_map(|id| self.all[&id].shown)
+        let pages = self.pages.get(&self.all[&tab].group);
+        pages
+            .into_iter()
+            .flat_map(|of| of.keys().copied())
             .collect()
     }
 
@@ -196,11 +238,12 @@ impl Windows {
             last: 0,
             news: BTreeSet::new(),
             posts: VecDeque::new(),
+            speaks: BTreeMap::new(),
             focus: None,
             apart: BTreeSet::new(),
         };
         self.channels.insert(page, channel);
-        self.all.get_mut(&id).expect("a window that is there").shown = Some(page);
+        self.is_shown(id, Some(page));
     }
 
     fn of(&self, page: PageId, window: Navigable) -> Option<Id> {
@@ -291,7 +334,7 @@ impl Windows {
     /// this one.
     pub fn joins(&mut self, page: PageId, id: Id) {
         self.empties(id);
-        self.all.get_mut(&id).expect("just seen").shown = Some(page);
+        self.is_shown(id, Some(page));
         self.tells(page, id);
         // It hears of the next that is elsewhere, whatever it was told before.
         if let Some(told) = self
@@ -351,7 +394,7 @@ impl Windows {
         let is_its = |id: &Id| self.all.get(id).is_some_and(|of| of.shown == Some(page));
         if let Some(id) = id.filter(is_its) {
             self.empties(id);
-            self.all.get_mut(&id).expect("just seen").shown = container;
+            self.is_shown(id, container);
             self.tells(container.unwrap_or(page), id);
         }
     }
@@ -367,17 +410,25 @@ impl Windows {
         self.gone.pop()
     }
 
-    /// The renderer of the page is told nothing any more. Who posted to it learns that this went on.
+    /// The renderer of the page is told nothing any more. Who posted to it learns that this went on, and what the page posted waits yet.
     pub fn forgets(&mut self, page: PageId) {
         let posts = self.channels.remove(&page).map(|of| of.posts);
         for Delivery {
-            from, value, ports, ..
+            from,
+            weight,
+            ports,
+            ..
         } in posts.unwrap_or_default()
         {
-            self.ports.owed.push((from.0, value.len() as u32));
+            self.waits.is_done(from.0, weight);
+            self.ports.owed.push((from.0, weight));
             self.ports.drops(ports);
         }
         self.ports.closes(page);
+        self.waits.leaves(page);
+        if self.waits.are_too_much() {
+            self.drops_gone();
+        }
     }
 
     /// The document that the window showed is gone, with the windows in it.
@@ -409,6 +460,7 @@ impl Windows {
         }
         for id in gone {
             // Whoever has the container of another said that it goes.
+            self.is_shown(id, None);
             let of = self.all.remove(&id);
             let is_tabs = of.is_some_and(|of| of.around.is_none());
             for channel in self.channels.values_mut() {
@@ -546,12 +598,48 @@ impl Windows {
         self.all.get(&tab).is_some_and(|of| of.opener.is_some())
     }
 
+    /// Has the windows that have the most of what pages posted that are gone have none of that, until it is no more than there may be. All of it is
+    /// weighed once, and as much goes as has to come before it is weighed again.
+    fn drops_gone(&mut self) {
+        let is_gone = |waits: &Waits, of: &Delivery| waits.is_gone(of.from.0);
+        let of = |channel: &Channel| -> u64 {
+            let gone = channel.posts.iter().filter(|of| is_gone(&self.waits, of));
+            gone.map(|of| u64::from(of.weight)).sum()
+        };
+        let mut all = Vec::from_iter(self.channels.iter().map(|(id, channel)| (of(channel), *id)));
+        all.sort_unstable();
+        while !self.waits.are_few()
+            && let Some((_, id)) = all.pop()
+        {
+            let channel = self.channels.get_mut(&id).expect("just seen");
+            let posts = std::mem::take(&mut channel.posts);
+            for post in posts {
+                if !is_gone(&self.waits, &post) {
+                    channel.posts.push_back(post);
+                    continue;
+                }
+                self.waits.is_done(post.from.0, post.weight);
+                channel.spoke(post.from.1);
+                self.ports.drops(post.ports);
+            }
+        }
+    }
+
+    /// Nobody is to have this message of the page, nor the ports that it took along.
+    pub fn refuses(&mut self, page: PageId, post: &Post) {
+        let ports = self.ports.go(page, &post.ports);
+        let weight = Post::weight(post.value.len(), post.ports.len());
+        self.ports.owed.push((page, weight));
+        self.ports.drops(ports);
+    }
+
     /// Takes a message of a document of this page. One that is for no window, or for no such origin, nobody is to have.
     pub fn posts(&mut self, page: PageId, post: Post) {
         let Post { to, ports, value } = post;
+        let weight = Post::weight(value.len(), ports.len());
         let ports = self.ports.go(page, &ports);
         let (from, to, target) = match to {
-            To::Port { port } => return self.ports.posts(page, port, value, ports),
+            To::Port { port } => return self.ports.posts((page, port), weight, value, ports),
             To::Window { from, to, target } => (from, to, target),
         };
         let is_its = |id: &Id| self.all.get(id).is_some_and(|of| of.shown == Some(page));
@@ -569,10 +657,13 @@ impl Windows {
         let (Some(from), Some(to), Some(origin), Some(channel)) =
             (from, to, origin, channel.filter(is_for))
         else {
-            self.ports.owed.push((page, value.len() as u32));
+            self.ports.owed.push((page, weight));
             return self.ports.drops(ports);
         };
+        *channel.speaks.entry(from).or_default() += 1;
+        self.waits.adds(page, weight);
         channel.posts.push_back(Delivery {
+            weight,
             from: (page, from),
             to,
             origin,
@@ -611,6 +702,8 @@ impl Windows {
         let Some(delivery) = channel.posts.pop_front() else {
             return self.next_of_port(page);
         };
+        self.waits.is_done(delivery.from.0, delivery.weight);
+        channel.spoke(delivery.from.1);
         let number = |id| channel.numbers.get(&id).copied();
         // One that is gone by now is no window there.
         let none = Navigable(u32::MAX);
@@ -620,7 +713,7 @@ impl Windows {
             origin: delivery.origin,
         };
         let value = delivery.value;
-        self.ports.owed.push((delivery.from.0, value.len() as u32));
+        self.ports.owed.push((delivery.from.0, delivery.weight));
         let ports = self.ports.gives(page, delivery.ports);
         Some(Goes::Message(Posted { from, ports, value }))
     }
@@ -628,14 +721,7 @@ impl Windows {
     fn next_of_port(&mut self, page: PageId) -> Option<Goes> {
         Some(match self.ports.next(page)? {
             Comes::Closes(port) => Goes::PortCloses(port),
-            Comes::Letter {
-                to,
-                value,
-                ports,
-                by,
-            } => {
-                let bytes = value.len() as u32;
-                self.ports.owed.extend(by.map(|by| (by, bytes)));
+            Comes::Letter { to, value, ports } => {
                 let from = From::Port { port: to };
                 Goes::Message(Posted { from, ports, value })
             }
@@ -646,7 +732,7 @@ impl Windows {
         loop {
             let channel = self.channels.get(&page)?;
             // One that is gone goes behind the messages that it posted.
-            let speaks = |id| channel.posts.iter().any(|of| of.from.1 == id);
+            let speaks = |id| channel.speaks.contains_key(&id);
             let mut news = channel.news.iter().copied();
             let mut id = news.find(|id| self.all.contains_key(id) || !speaks(*id))?;
             // The one that it is in comes before it, or that opened it.
@@ -1095,7 +1181,7 @@ mod tests {
             post(other(1), other(0), "*"),
             post(own, own, "*"),
         ] {
-            assert_eq!(posts(wrong), [(pages[1], 3)]);
+            assert_eq!(posts(wrong), [(pages[1], Post::weight(3, 0))]);
         }
         for (page, from, count) in [(pages[0], Navigable(3), 2), (pages[2], other(0), 1)] {
             for _ in 0..count {
@@ -1109,7 +1195,10 @@ mod tests {
                     origin,
                 };
                 assert_eq!(posted.from, window);
-                assert_eq!(std::mem::take(&mut windows.ports.owed), [(pages[1], 3)]);
+                assert_eq!(
+                    std::mem::take(&mut windows.ports.owed),
+                    [(pages[1], Post::weight(3, 0))]
+                );
             }
         }
         assert_eq!(windows.waiting(), []);

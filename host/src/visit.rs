@@ -17,12 +17,14 @@ use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use mime_sniff::Comes;
 use url::Url;
 
+use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch::{
     DocumentRecord, FetchRequest, Outcome, Response, UNASKED_REDIRECT, address_of, get,
     is_attachment, isomorphic, origin_of_url, stated_policy,
 };
 use crate::opener_policy;
+use crate::page_leave::Whose;
 
 /// The name of the document at the root of the person's page.
 const ROOT: &str = "p1";
@@ -35,8 +37,8 @@ pub struct To<'a> {
     /// The document that asked, now or when the entry was made: HTML §7.4.1.2 "initiator origin" and "request referrer". None for
     /// an address that the person named.
     pub by: Option<&'a DocumentRecord>,
-    /// Whether the person does it now, and no page by itself.
-    pub is_person: bool,
+    /// Who does it now.
+    pub whose: Whose,
     pub form: Option<Form>,
 }
 
@@ -71,7 +73,7 @@ pub fn request(to: To<'_>) -> FetchRequest {
         destination: Destination::Document,
         mode: Mode::Navigate,
         credentials: Credentials::Include,
-        referrer: to.by.map(|by| by.url.clone()),
+        referrer: to.by.map(|by| by.url().to_owned()),
         referrer_policy: to
             .by
             .map_or(ReferrerPolicy::UnsafeUrl, |by| by.referrer_policy),
@@ -83,23 +85,23 @@ pub fn request(to: To<'_>) -> FetchRequest {
             None => Body::None,
         },
         body: form.body,
-        provenance: match to.is_person {
-            true => Reach::Observed,
-            false => Reach::Derived,
+        provenance: match to.whose {
+            Whose::Person => Reach::Observed,
+            Whose::Page { .. } => Reach::Derived,
         },
         pinned: Pinned::Unpinned,
         driven: Driven::Undriven,
         address: Bytes::Concrete,
-        actor: match to.is_person {
-            true => Actor::Tool,
-            false => Actor::Page,
+        actor: match to.whose {
+            Whose::Person => Actor::Tool,
+            Whose::Page { .. } => Actor::Page,
         },
         use_cors_preflight: false,
         integrity: String::new(),
         not_before: Instant::now(),
         is_behind: false,
         client: to.by.cloned(),
-        user_activation: to.is_person,
+        user_activation: to.whose != Whose::Page { is_active: false },
         asker: Role::Person.into(),
         asks_redirects: false,
         is_prefetch: false,
@@ -112,10 +114,10 @@ pub fn request(to: To<'_>) -> FetchRequest {
 /// referrer to give, since the path that found it had none.
 pub fn attackers_page() -> DocumentRecord {
     let url = "https://attacker.test/";
+    let origin = origin_of_url(&Url::parse(url, None).expect("it is an address"));
     DocumentRecord {
         name: ROOT.to_owned(),
-        url: url.to_owned(),
-        origin: origin_of_url(&Url::parse(url, None).expect("it is an address")),
+        place: DocumentPlace::new(url.to_owned(), origin),
         referrer_policy: ReferrerPolicy::NoReferrer,
         record: DocRecord {
             reach: Reach::Observed,
@@ -138,7 +140,7 @@ pub fn file(address: &str, by: &DocumentRecord, is_own: bool) -> FetchRequest {
         address,
         cache_mode: CacheMode::Default,
         by: Some(by),
-        is_person: false,
+        whose: Whose::Page { is_active: false },
         form: None,
     });
     FetchRequest {
@@ -246,6 +248,10 @@ pub fn document(
     let permissions = permissions(&response.headers);
     let own = address_of(&origin).filter(|_| !sandbox.is_alone());
     let permits = Permissions::new(Inherited::default(), own, &permissions);
+    let origin = match origin {
+        origin @ Origin::Tuple { .. } if !sandbox.is_alone() => origin,
+        _ => Origin::Opaque(opaque),
+    };
     Some(Document {
         timing: response
             .timing
@@ -263,11 +269,7 @@ pub fn document(
         is_isolated: embedder_policy::is_isolated(opener_policy, embedder),
         record: DocumentRecord {
             name: ROOT.to_owned(),
-            url,
-            origin: match sandbox.is_alone() {
-                true => Origin::Opaque(opaque),
-                false => origin,
-            },
+            place: DocumentPlace::new(url, origin),
             referrer_policy: stated_policy(&response.headers).unwrap_or_default(),
             record: DocRecord {
                 reach: Reach::Observed,
@@ -331,7 +333,11 @@ mod tests {
             let record = document(address, response, NavigationType::Navigates, 7)
                 .expect("a page")
                 .record;
-            (record.origin, record.is_cross_site, record.sandbox)
+            (
+                record.origin().clone(),
+                record.is_cross_site,
+                record.sandbox,
+            )
         };
         let own = origin_of_url(&Url::parse("https://a.test/", None).expect("an address"));
         let (policy, report) = (

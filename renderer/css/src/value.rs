@@ -108,6 +108,9 @@ impl Values {
             Item::String(at) => Item::String(self.text(from.texts[at as usize].clone())),
             Item::Url(at) => Item::Url(self.text(from.texts[at as usize].clone())),
             Item::Tokens(at) => Item::Tokens(self.text(from.texts[at as usize].clone())),
+            Item::Shorthand(of, at) => {
+                Item::Shorthand(of, self.text(from.texts[at as usize].clone()))
+            }
             item => item,
         });
         copied.collect()

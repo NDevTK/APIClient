@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 600x500; move 30 25; press; release; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control; down Control; down v; up v; up Control -->
+<style>#host { position: absolute; top: 0; left: 0; width: 300px; height: 100px; --main: teal } .card { width: 50%; padding: 10% 2em; color: var(--main); border: 1px solid var(--main); background: url(dot.png) no-repeat, #eee } .card b { color: red; font-size: larger } .flex { display: flex; gap: 4px } .contents { display: contents } .big { font: italic 700 20px/1.2 Ahem, serif } .line { text-decoration: underline dotted red } .strong { font-weight: 500 !important; margin: 0 auto } .strong { color: green } #host .strong { color: purple } .pre { white-space: pre-wrap; tab-size: 4 } .before::before { content: 'x' } .mine { --x: 1px; padding: var(--x) } .auto { caret-color: blue; -webkit-text-stroke: 1px red; -webkit-text-fill-color: green }</style>
+<div id=host>x</div>
+<script>
+/*print*/
+  let host = document.getElementById('host');
+  // `[` and `]` are the anchor and the focus, in texts or between nodes; `|` is both.
+  const put = (html) => {
+    host.innerHTML = html.replaceAll('|', '[]').replace('[', '<!--[-->').replace(']', '<!--]-->');
+    const ends = {}, walk = document.createTreeWalker(host, NodeFilter.SHOW_COMMENT), all = [];
+    while (walk.nextNode()) all.push(walk.currentNode);
+    for (const of of all) {
+      const before = of.previousSibling, behind = of.nextSibling;
+      let at;
+      if (before?.nodeType === 3 && behind?.nodeType === 3) { at = [before, before.length]; for (const k in ends) if (ends[k][0] === behind) ends[k] = [before, ends[k][1] + before.length]; before.data += behind.data; behind.remove(); }
+      else if (before?.nodeType === 3) at = [before, before.length];
+      else if (behind?.nodeType === 3) at = [behind, 0];
+      else at = [of.parentNode, [...of.parentNode.childNodes].indexOf(of)];
+      ends[of.data] = at;
+      of.remove();
+    }
+    getSelection().setBaseAndExtent(...ends['['], ...ends[']']);
+  };
+  const place = (node, at) => {
+    const path = [];
+    for (let r = node; r !== host; r = r.parentNode) { if (!r) return 'away'; path.unshift([...r.parentNode.childNodes].indexOf(r)); }
+    return `${path.join('.')}:${at}`;
+  };
+  const _chosen = () => { const of = getSelection(); return of.rangeCount ? place(of.anchorNode, of.anchorOffset) + (of.isCollapsed ? '' : ' ' + place(of.focusNode, of.focusOffset)) : 'none'; };
+  const _shown = () => JSON.stringify(host.innerHTML.replaceAll('\u00a0', '&nbsp;').replaceAll('&amp;nbsp;', '&nbsp;')) + ' ' + chosen();
+  customElements.define('x-shadow', class extends HTMLElement { connectedCallback() { if (!this.shadowRoot) this.attachShadow({ mode: 'open' }).innerHTML = '<style>em { color: blue }</style><em><slot name=s></slot></em>[<slot></slot>]'; } });
+  const all = ["<p class=card>[ab]</p>c", "<div>x</div>[<p class=card>a<b>b</b></p>]<div>c</div>", "[a<div class=card>b</div>c]", "[a<p class=card style='width: 25%; color: blue'>b</p>c]", "<div class=flex>[<i>a</i> <i>b</i>]</div>", "[a<span class=contents>b</span>c]", "a<span class=big>[b]</span>", "[a<span class=big>b</span>c]", "<span class=line>a[b]c</span>", "[a<span class=line>b</span>c]", "[a<span class=strong>b</span>c]", "<div class=strong>[a</div><div>b]</div>", "<div class=pre>a[  b\n\tc]</div>", "[a<span class=before>b</span>c]", "[a<span class=mine>b</span>c]", "<p class=auto>a[b]c</p>", "<x-y>[a</x-y>b]", "[a<x-shadow><b slot=s>one</b>two</x-shadow>c]", "[a<form action='/go?a=1&amp;b'><input name=q value='\"<'><button formaction=z>s</button></form>b]", "[a<img src='dot.png' srcset='dot.png 2x' alt='\"'>b]", "[<b>a</b><b>b</b>]", "<b>x[a</b><i>b]y</i>", "<b><i>x[a</i>b]</b>", "<ul><li>a[b<ul><li>c]d</ul></ul>", "<ol start=3><li>x<li>[ab]</ol>", "<ul><li><p>[ab]</p></ul>", "<dl><dt>[a<dd>b]</dl>", "<table class=card><caption>[t</caption><tr><th>a<tbody><tr><td>b]</table>", "<table><tr><td><p>[a</p><p>b]</p></table>", "<h2>a[b<a href=#x>c]</a></h2>", "<a href=x><b>a[b]</b></a>", "<a href='javascript:x()'>[a]</a>", "<p>[a</p><p><br></p><p>b]</p>", "<p>[a</p><p></p><p>b]</p>", "<div>[a<br><br>b]</div>", "<p>[a <b> b </b> c]</p>", "[a <b>b</b> <i>c</i>]", "<code>a[b]c</code>", "<p>[a <code>b</code>]</p>", "<div style='background: #ff0'><div style='background: rgba(0,0,0,0)'>a[b]c</div></div>", "<div style='font-size: 13px'>a[b]c</div>", "<div style='font-size: large'>a[b]c</div>", "<div style='font: inherit; font-size: 1.5em'>[ab]</div>", "<label>[a<input type=checkbox checked> b]</label>", "<p>[a<sup>1</sup><q>b</q><mark>c</mark><small>d</small><del>e</del>]</p>", "<p lang=fr class='a b' data-k='1 &lt; 2'>[a</p><p>b]</p>", "[a<iframe></iframe>b]", "[a<video></video><audio></audio>b]", "[a<template>x</template><style>y</style>b]", "<center>[a]</center>", "<p align=right>[a</p><p>b]</p>", "<div style='text-align: center'>a[b]c</div>", "[a<div style='display: none'>b</div><div style='visibility: hidden'>c</div>d]", "[a<div style='float: left; width: 10px'>b</div><div style='position: absolute'>c</div>d]", "[a\n\n b]", "<div>[a</div>\n<div>b</div>\n<ul>\n<li>c</li>\n<li>d]</li>\n</ul>"];
+  let now;
+  addEventListener('keydown', (e) => { if (e.key !== 'Control') return; now = all.shift(); put(now); document.execCommand('copy'); });
+  addEventListener('paste', (e) => {
+    e.preventDefault();
+    const of = e.clipboardData;
+    print(now.replaceAll('\n', '\\n'), JSON.stringify([...of.types]), JSON.stringify(of.getData('text/plain')), of.getData('text/html').replaceAll('\n', '\\n').replaceAll(location.origin, 'ORIGIN'));
+  });
+</script>

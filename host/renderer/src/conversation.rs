@@ -1,12 +1,13 @@
 //! What a renderer may say, by what it was told. It holds no process, so a fuzzer drives it alone.
 
-use crate::requests::{Asked, Asking, is_first_of_worker};
+use crate::requests::{Asked, Asking, is_first_of_worker, stays};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
-use apiclient_messages::picture::{Frame, Ground, TILES, Tile, UNSHOWN};
+use apiclient_messages::picture::{Frame, Ground, TILES, UNSHOWN};
 use apiclient_messages::records::{Composed, Content, Finding, Long, Record, Step, Words};
 use apiclient_messages::streams::Comes;
-use apiclient_messages::visit::Input;
+use apiclient_messages::visit::{Did, Input};
+use apiclient_messages::windows::{Post, ROOM};
 use apiclient_messages::{
     Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
 };
@@ -27,7 +28,7 @@ pub enum Broken {
     /// An attack that it found opens no page.
     Attack(Document),
     /// It gave a request a number that is not greater than all before it, or did not say all of it in its order and nothing else,
-    /// or more than a request may have.
+    /// or more than a request may have, or an address that is none.
     Request(Request),
     /// It gave a question about fonts a number that is not greater than those before it, or asked for a file that it was not given or
     /// has asked for.
@@ -36,6 +37,8 @@ pub enum Broken {
     Frame(u32),
     /// It said more than the zone keeps of one renderer.
     Much,
+    /// It does not read what the zone says.
+    Unread,
     /// It ended its stream inside of a message.
     Cut,
 }
@@ -77,6 +80,8 @@ pub struct Conversation {
     reader: Reader<ToHost>,
     /// How many bytes it said of these.
     kept: usize,
+    /// How much of messages for other renderers it said that it was not told to have gone on: see `windows::ROOM`.
+    posted: u32,
     documents: HashMap<Document, State>,
     /// Those whose bytes are not all there, and those beside another one that were not sent all of what they find.
     reads: HashSet<Document>,
@@ -84,6 +89,8 @@ pub struct Conversation {
     /// Those of which it runs the visit alone, and those of which it runs all paths.
     paths: HashMap<Document, Paths>,
     half: Option<Half>,
+    /// Those of pickers, which say nothing but what is seen of them.
+    pickers: HashSet<Document>,
     /// The page that each other document is in, of a frame or beside its first, by the number of that.
     pages: HashMap<Document, Document>,
     /// The number of the last request, and those that have no answer yet.
@@ -143,20 +150,70 @@ enum Asks {
     Has,
 }
 
+/// Whether each place among the parts of a frame that it names is one that it has: the window looks there without another look. Every field stands
+/// here, so that one more is not forgotten. The others are numbers, of which the window takes any.
+fn names_what_it_has(frame: &Frame) -> bool {
+    let Frame {
+        scrollers,
+        layers,
+        tiles,
+        backdrops,
+        embeds,
+        number: _,
+        at: _,
+        width: _,
+        height: _,
+        left: _,
+        top: _,
+        wheels: _,
+        across: _,
+        down: _,
+        thumb: _,
+        track: _,
+        holds: _,
+        ground: _,
+    } = frame;
+    // Each is moved by one that is before it, so that no two move each other.
+    let stands = |on: &Ground, before: usize| match on {
+        Ground::Window | Ground::Page => true,
+        Ground::Scroller { at } => (*at as usize) < before,
+    };
+    let is_layer = |of: u32| (of as usize) < layers.len();
+    (scrollers.iter().enumerate()).all(|(at, of)| stands(&of.on, at))
+        && layers.iter().all(|of| stands(&of.on, scrollers.len()))
+        && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
+        && backdrops.iter().all(|of| is_layer(of.layer))
+        && embeds.iter().all(|of| is_layer(of.layer))
+}
+
 impl Conversation {
     /// Records what the zone is about to say. The zone's own order is checked: it is this program's.
     pub fn say(&mut self, message: &ToRenderer) {
+        if let ToRenderer::Input {
+            input: Input::PostsTaken { weight },
+            ..
+        } = message
+        {
+            let left = self.posted.checked_sub(*weight);
+            self.posted = left.expect("it posted what went on");
+        }
         let (document, from, to) = match message {
-            ToRenderer::Answered { request, .. }
-            | ToRenderer::AnswerHeader { request, .. }
-            | ToRenderer::AnswerBytes { request, .. }
-            | ToRenderer::Loaded { request, .. } => {
+            ToRenderer::Answered {
+                request, status, ..
+            } => {
                 let open = self.open.get(request).expect("it has its answer");
-                let is_one = open.brings != Brings::Nothing;
+                let is_one = match open.brings {
+                    Brings::Nothing => false,
+                    Brings::Frame => !stays(*status),
+                    Brings::Worker => true,
+                };
                 assert_eq!(is_one, open.comes.is_some(), "{message:?}");
                 return;
             }
-            ToRenderer::Violates { request, .. } => {
+            ToRenderer::AnswerHeader { request, .. }
+            | ToRenderer::AnswerBytes { request, .. }
+            | ToRenderer::Loaded { request, .. }
+            | ToRenderer::Violates { request, .. } => {
                 assert!(self.open.contains_key(request), "it has its answer");
                 return;
             }
@@ -289,7 +346,10 @@ impl Conversation {
                 assert!(is_visit, "{page:?} has no person before it");
                 self.pages.insert(*document, *page);
                 match message {
-                    ToRenderer::Picker { .. } => *self.inputs.entry(*page).or_default() += 1,
+                    ToRenderer::Picker { .. } => {
+                        self.pickers.insert(*document);
+                        *self.inputs.entry(*page).or_default() += 1;
+                    }
                     _ => _ = self.opening.insert(*document),
                 }
                 return;
@@ -565,6 +625,16 @@ impl Conversation {
         if matches!(&long, Long::Finding { finding } if !opens(finding)) {
             return Err(Broken::Attack(document));
         }
+        if let Long::Did {
+            did: Did::Posts { post },
+            ..
+        } = &long
+        {
+            if self.posted >= ROOM {
+                return Err(Broken::Much);
+            }
+            self.posted += Post::weight(post.value.len(), post.ports.len());
+        }
         self.judge_texts(document, &long)?;
         Ok(Some(Heard::Long(document, Box::new(long))))
     }
@@ -637,19 +707,7 @@ impl Conversation {
         let [last, shown] = self.frames.entry(document).or_default();
         let is_next = last.checked_add(1) == Some(frame.number);
         let is_in_time = frame.number.wrapping_sub(*shown) <= UNSHOWN;
-        let layers = frame.layers.len();
-        let is_there =
-            |tile: &Tile| (tile.place as usize) < TILES && (tile.layer as usize) < layers;
-        // Each is moved by one that is before it, so that no two move each other.
-        let stands = |on: &Ground, before: usize| match on {
-            Ground::Window | Ground::Page => true,
-            Ground::Scroller { at } => (*at as usize) < before,
-        };
-        let scrollers = frame.scrollers.iter().enumerate();
-        let is_moved = scrollers.into_iter().all(|(at, of)| stands(&of.on, at))
-            && (frame.layers.iter()).all(|of| stands(&of.on, frame.scrollers.len()))
-            && (frame.embeds.iter()).all(|of| (of.layer as usize) < layers);
-        if !is_next || !is_in_time || !is_moved || !frame.tiles.iter().all(is_there) {
+        if !is_next || !is_in_time || !names_what_it_has(frame) {
             return Err(Broken::Frame(frame.number));
         }
         *last = frame.number;
@@ -668,6 +726,10 @@ impl Conversation {
     }
 
     fn judge(&mut self, document: Document, message: &ToHost) -> Result<(), Broken> {
+        let is_seen = matches!(message, ToHost::Gap { .. } | ToHost::IsDrawn { .. });
+        if self.pickers.contains(&document) && !is_seen {
+            return Err(Broken::Unknown(document));
+        }
         // The document of a frame does not rest by itself.
         let page = match message {
             ToHost::Resting { .. } | ToHost::Moves { .. } => document,
@@ -706,7 +768,7 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::picture::{Area, Layer, Number, Wanted};
+    use apiclient_messages::picture::{Area, Layer, Number, Tile, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
     use apiclient_messages::visit::{Owner, Size, Zoom};
@@ -780,12 +842,36 @@ mod tests {
             waits: Waits::Nothing,
             at: 0,
             inputs,
+            is_awaited: false,
             memory: 0,
             done: 0,
         };
         assert_eq!(hears(rests(1, 1)), Ok(()));
         // It rests with that one, and never by itself.
         assert_eq!(hears(rests(3, 0)), Err(Broken::Unknown(Document(3))));
+    }
+
+    #[test]
+    fn a_picker_is_seen_and_says_nothing() {
+        let mut conversation = conversation();
+        conversation.say(&ToRenderer::Picker {
+            document: Document(3),
+            page: Document(1),
+            at: 0,
+            picker: 1,
+            size: Size {
+                width: 1,
+                height: 1,
+            },
+        });
+        let mut hears = |message| conversation.hear(&frame(&message)).1;
+        let drawn = ToHost::IsDrawn {
+            document: Document(3),
+            number: 0,
+            frame: 0,
+        };
+        assert_eq!(hears(drawn), Ok(()));
+        assert_eq!(hears(ask(3, 1, 0, None)), Err(Broken::Unknown(Document(3))));
     }
 
     fn ask(document: u32, request: u32, headers: u32, bytes: Option<u32>) -> ToHost {
@@ -951,6 +1037,7 @@ mod tests {
             waits: Waits::Nothing,
             at: 0,
             inputs: 0,
+            is_awaited: false,
             memory: 0,
             done: 0,
         }
@@ -1221,6 +1308,7 @@ mod tests {
                     waits: Waits::Nothing,
                     at: 0,
                     inputs: 1,
+                    is_awaited: false,
                     memory: 0,
                     done: 0,
                 }],

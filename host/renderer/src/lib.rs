@@ -5,6 +5,7 @@
 mod conversation;
 mod requests;
 mod sockets;
+mod unread;
 
 pub use conversation::{Broken, Conversation, Heard};
 use requests::is_first_of_worker;
@@ -13,7 +14,7 @@ pub use requests::{Answer, Asked, Comes, Reply};
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::{Compose, Long};
-use apiclient_messages::visit::{Content, Input, Opens, Size, Stores, Window};
+use apiclient_messages::visit::{Clip, Content, Input, Opens, Size, Stores, Window};
 use apiclient_messages::windows::{Navigable, Posted};
 use apiclient_messages::{Bytes, Document, Paths, Request, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
@@ -22,7 +23,8 @@ use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spe
 use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use unread::Unread;
 
 /// What came of a renderer's event.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -40,6 +42,9 @@ pub enum Event {
 pub struct Renderer {
     peer: Peer,
     conversation: Conversation,
+    unread: Unread,
+    /// It does not read what it is sent, which its next event says.
+    is_deaf: bool,
     is_broken: bool,
     /// The greatest number that a document has here.
     last: u32,
@@ -78,11 +83,18 @@ impl Renderer {
         Ok(Renderer {
             peer: pump.add(child, ours),
             conversation: Conversation::default(),
+            unread: Unread::default(),
+            is_deaf: false,
             is_broken: false,
             last: 0,
             paths,
             memory: memory.map(Arc::new),
         })
+    }
+
+    /// The processes of its sandbox, by the system's numbers.
+    pub fn pids(&self) -> Vec<u32> {
+        self.peer.pids()
     }
 
     /// Where it draws its pages. What a frame names there stays until a later one is said to be shown, or the renderer spoils its own.
@@ -98,7 +110,24 @@ impl Renderer {
 
     pub fn say(&mut self, message: &ToRenderer) {
         self.conversation.say(message);
-        self.peer.send(frame(message));
+        if self.is_broken {
+            return;
+        }
+        let bytes = frame(message);
+        let size = bytes.len();
+        self.peer.send(bytes);
+        self.unread.adds(message, size, Instant::now());
+        self.unread();
+    }
+
+    /// How many messages to it the channel has not taken whole. One that does not read is ended.
+    pub fn unread(&mut self) -> usize {
+        let left = self.peer.unsent();
+        if !self.is_broken && !self.unread.is_read(left, Instant::now()) {
+            (self.is_deaf, self.is_broken) = (true, true);
+            self.peer.end(Duration::ZERO);
+        }
+        left
     }
 
     /// Gives it a document whole, with what that finds, to run for as much work within so many bytes of memory.
@@ -225,9 +254,9 @@ impl Renderer {
         });
     }
 
-    /// Brings a document a text that the person pastes.
-    pub fn pastes(&mut self, document: Document, at: u32, text: &str) {
-        self.pieces(text.as_bytes(), |bytes, last| ToRenderer::Pasted {
+    /// Brings a document what the person pastes.
+    pub fn pastes(&mut self, document: Document, at: u32, clip: &Clip) {
+        self.pieces(&clip.bytes(), |bytes, last| ToRenderer::Pasted {
             document,
             at,
             bytes,
@@ -242,11 +271,6 @@ impl Renderer {
             bytes,
             last,
         });
-    }
-
-    /// How many messages to it the channel has not taken whole.
-    pub fn unsent(&self) -> usize {
-        self.peer.unsent()
     }
 
     /// Says bytes in as many messages as they take, one where there are none.
@@ -267,12 +291,15 @@ impl Renderer {
     }
 
     /// Answers a request of this renderer, which took so many milliseconds. The number of the document, where the answer is one, of a frame or a
-    /// worker.
+    /// worker. HTML §7.4.2.2 has a frame keep the document that it has where the reply is a 204 or a 205, so there none comes.
     pub fn answer(&mut self, asked: &Asked, answer: Answer, took: u32) -> Option<Document> {
         let request = asked.request;
-        let brings = asked.frame.is_some() || is_first_of_worker(&asked.destination, &asked.mode);
+        let is_workers = is_first_of_worker(&asked.destination, &asked.mode);
+        let is_frames = asked.frame.is_some();
         let referrer = match &answer {
-            Answer::Reply(reply) if brings => Some(Str::new(&reply.referrer[..])),
+            Answer::Reply(reply) if is_workers || is_frames && !reply.stays() => {
+                Some(Str::new(&reply.referrer[..]))
+            }
             _ => None,
         };
         let document = referrer.map(|referrer| {
@@ -301,7 +328,11 @@ impl Renderer {
     /// What this event of its peer says.
     pub fn hear(&mut self, event: PeerEvent) -> Vec<Event> {
         let heard = match event {
-            PeerEvent::Ended(exit) => return vec![Event::Ended(exit)],
+            PeerEvent::Ended(exit) => {
+                let broken = std::mem::take(&mut self.is_deaf).then_some(Broken::Unread);
+                let broken = broken.map(Event::Broke).into_iter();
+                return broken.chain([Event::Ended(exit)]).collect();
+            }
             _ if self.is_broken => return Vec::new(),
             PeerEvent::Bytes(bytes) => self.conversation.hear(&bytes),
             PeerEvent::Closed => (Vec::new(), self.conversation.closed()),

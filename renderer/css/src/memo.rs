@@ -98,6 +98,25 @@ impl Known {
         self.layers().find_map(|layer| layer.lists.get(text))
     }
 
+    /// The same in one layer, with no rules found for any.
+    fn without_rows(&self) -> Known {
+        let layers: Vec<&Known> = self.layers().collect();
+        let mut all = Known::default();
+        for layer in layers.into_iter().rev() {
+            all.chains.extend(layer.chains.iter().map(|chain| Chain {
+                row: OnceLock::new(),
+                ..chain.clone()
+            }));
+            let numbers = layer.numbers.iter();
+            all.numbers
+                .extend(numbers.map(|(link, number)| (link.clone(), *number)));
+            let lists = layer.lists.iter();
+            all.lists
+                .extend(lists.map(|(text, list)| (text.clone(), list.clone())));
+        }
+        all
+    }
+
     fn weight(&self) -> usize {
         self.chains.len() + self.lists.len()
     }
@@ -146,7 +165,8 @@ pub(crate) struct Own {
 /// That of a document and its `Rules`. It is made anew when they are, or when it held more than it is worth.
 #[derive(Clone)]
 pub struct Memo {
-    of: Derived<Node, ChainId>,
+    /// Whether it is that of now, too: once something around the element is another, its last link still says what it said of itself.
+    of: Derived<Node, (ChainId, bool)>,
     /// The elements that got their chain since `made` was taken.
     pub(crate) made: Vec<Ref<Node>>,
     /// Shared with the worlds that went on from the same styles.
@@ -187,6 +207,15 @@ impl Memo {
         }
     }
 
+    /// The same for other rules, if a chain says to them what it said to those before.
+    pub(crate) fn under(self, rules: &Rules) -> Option<Memo> {
+        let is_same = self.attributes == *rules.asked_around();
+        is_same.then(|| Memo {
+            known: Arc::new(self.known.without_rows()),
+            ..self
+        })
+    }
+
     /// The tree changed, or an attribute or a text in it. What is known of a chain stays.
     pub fn changed(&mut self) {
         self.of = Derived::new(&self.heap);
@@ -204,19 +233,31 @@ impl Memo {
         self.of.remove(r);
     }
 
+    /// What is around the element has another chain, and so it has.
+    pub(crate) fn hangs_elsewhere(&mut self, r: Ref<Node>) {
+        if let Some((chain, _)) = self.of.get(r).copied() {
+            *self.of.entry(r, || unreachable!("it is there")) = (chain, false);
+        }
+    }
+
+    fn now(&self, r: Ref<Node>) -> Option<ChainId> {
+        let (chain, is_now) = self.of.get(r)?;
+        is_now.then_some(*chain)
+    }
+
     /// How many chains it knows.
     pub(crate) fn len(&self) -> usize {
         self.known.len()
     }
 
-    /// The chain that the element was given, if there is one.
+    /// The chain that the element was given last, if there is one: what it said of itself then.
     pub(crate) fn given(&self, r: Ref<Node>) -> Option<&Chain> {
-        self.of.get(r).map(|chain| self.get(*chain))
+        self.of.get(r).map(|(chain, _)| self.get(*chain))
     }
 
     pub fn chain(&mut self, of: Matching<'_>, r: Ref<Node>) -> ChainId {
-        if let Some(chain) = self.of.get(r) {
-            return *chain;
+        if let Some(chain) = self.now(r) {
+            return chain;
         }
         debug_assert!(self.chained, "a query asks its elements themselves");
         let mut links = vec![r];
@@ -224,15 +265,15 @@ impl Memo {
             let Some(parent) = of.parent(links[links.len() - 1]) else {
                 break None;
             };
-            if let Some(chain) = self.of.get(parent) {
-                break Some(*chain);
+            if let Some(chain) = self.now(parent) {
+                break Some(chain);
             }
             links.push(parent);
         };
         // From the outermost in.
         while let Some(r) = links.pop() {
             let id = self.link(of, chain, r);
-            *self.of.entry(r, || id) = id;
+            *self.of.entry(r, || (id, true)) = (id, true);
             self.made.push(r);
             chain = Some(id);
         }

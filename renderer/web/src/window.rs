@@ -44,6 +44,7 @@ use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 use renderer_js::text;
 use renderer_js::unknown::example;
+use std::borrow::Cow;
 use url::Url;
 
 record! {
@@ -438,11 +439,12 @@ pub fn open(
         let text = match (given, address) {
             (None, Some(address)) => {
                 let mut parts = address::parts(address.1).into_iter();
-                parts.find(|of| of.0 == *name).map_or(text, |of| of.1)
+                let part = parts.find(|of| of.0 == *name);
+                part.map_or(Cow::Borrowed(text), |of| of.1)
             }
-            _ => text,
+            _ => Cow::Borrowed(text),
         };
-        held.set(mem, i as u32, Value::name(interpreter.store.name(text).0));
+        held.set(mem, i as u32, Value::name(interpreter.store.name(&text).0));
         held.set(mem, (SOURCES.len() + i) as u32, Value::HOLE);
     }
     held = held.cut(mem, SOURCES.len() as u32 * 2);
@@ -660,7 +662,7 @@ fn placed(
             let part = parts
                 .find(|part| part.0 == of)
                 .expect("a part of an address");
-            Value::name(store.name(part.1).0)
+            Value::name(store.name(&part.1).0)
         }
     });
     List::default().extend(mem, texts.into_iter().chain(texts))
@@ -777,7 +779,7 @@ pub fn takes_address(interpreter: &Interpreter<'_>, mem: &mut Mem, by: Ref<Realm
             .iter()
             .position(|of| of.0 == name)
             .expect("a source");
-        let part = Value::name(interpreter.store.name(part).0);
+        let part = Value::name(interpreter.store.name(&part).0);
         held.set(mem, place as u32, part);
         held.set(mem, (SOURCES.len() + place) as u32, part);
     }

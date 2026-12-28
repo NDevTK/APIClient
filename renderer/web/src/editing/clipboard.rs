@@ -2,9 +2,8 @@
 //! scripts have of the clipboard (§7 Asynchronous Clipboard API). The text goes to the system by who runs the page and comes from there
 //! with the person's paste alone, so no path but theirs has any of it.
 //!
-//! Residual. Not covered: anything but plain text, by which a copy keeps no markup and an image is none, `read` and `write` of
-//! `navigator.clipboard`, and reading for a script, which Chrome asks the person about. The next diffs build: `text/html` beside the text
-//! with ClipboardItem; and that question. Absence shows as: an editor into which a copied list comes as lines.
+//! Residual. Not covered: images and files, `read` and `write` of `navigator.clipboard`, and reading for a script, which Chrome asks the person
+//! about. The next diffs build: ClipboardItem; and that question. Absence shows as: an image that is pasted into nothing.
 
 use crate::data_transfer;
 use crate::editing::edits::{self, Kind};
@@ -13,30 +12,33 @@ use crate::editing::steps::Place;
 use crate::event;
 use crate::exception;
 use crate::given::GivenText;
+use crate::inner_text::For;
 use crate::member::{Built, does, web};
 use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::typing::Write;
-use crate::visit::{Happened, happened};
-use crate::{document, page_focus, permissions_policy, platform, window};
+use crate::visit::{Clip, Happened, happened};
+use crate::{document, pace, page_focus, permissions_policy, platform, tasks, window};
 use csp::permissions::{Feature, To};
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
 use renderer_dom::node::Node;
-use renderer_heap::{Mem, Ref, Value};
+use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, Early, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, D, Early, Next, OWN, Step};
 use renderer_js::need;
-use renderer_js::object::ObjectValue;
+use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
 
 const PLAIN: &str = "text/plain";
+const HTML: &str = "text/html";
 
-/// The most bytes of a text that goes to the system or comes from there: that of the messages for it.
-pub const MOST: usize = 1 << 20;
+/// The most bytes of a text that goes to the system or comes from there, and of markup: those of the messages for it.
+const MOST: usize = 1 << 20;
+const MOST_MARKUP: usize = 1 << 22;
 
 /// What the events are fired at: §8.1.1 "fire a clipboard event", the element that the selection begins in, or the one with the focus.
 /// By a script it is the body where nothing is selected.
@@ -66,13 +68,12 @@ fn target(s: &mut Step<'_, '_>, by_script: bool) -> Early<Ref<Node>> {
     Ok(of.or_else(own).unwrap_or(page))
 }
 
-/// A ClipboardEvent with a DataTransfer, which has this text if there is one. The event and the DataTransfer.
-fn event(s: &mut Step<'_, '_>, kind: &str, text: Option<&str>) -> [Value; 2] {
-    let data = Value::object(data_transfer::with(
-        s.interpreter,
-        s.mem,
-        text.map(|text| (PLAIN, text)),
-    ));
+/// A ClipboardEvent with a DataTransfer, which has this. The event and the DataTransfer.
+fn event(s: &mut Step<'_, '_>, kind: &str, clip: &Clip) -> [Value; 2] {
+    let texts = [(PLAIN, &clip.text), (HTML, &clip.html)];
+    let texts = texts.map(|(kind, text)| Some((kind, text.as_deref()?)));
+    let texts: Vec<_> = texts.into_iter().flatten().collect();
+    let data = Value::object(data_transfer::with(s.interpreter, s.mem, &texts));
     let flags = event::flag::BUBBLES | event::flag::CANCELABLE | event::flag::COMPOSED;
     let given = [("clipboardData", data)];
     let home = Home::ClipboardEvent;
@@ -80,10 +81,17 @@ fn event(s: &mut Step<'_, '_>, kind: &str, text: Option<&str>) -> [Value; 2] {
     [Value::object(new), data]
 }
 
-/// Has the system have a text.
-fn puts(interpreter: &mut Interpreter<'_>, mem: &Mem, text: String) {
-    if text.len() <= MOST {
-        happened(interpreter, mem, || Happened::Copies(text));
+/// Has the system have this. A form that is too long for it is left out.
+fn puts(interpreter: &mut Interpreter<'_>, mem: &Mem, clip: Clip) {
+    let clip = Clip {
+        text: clip.text.filter(|text| text.len() <= MOST),
+        html: clip
+            .html
+            .filter(|html| !html.is_empty() && html.len() <= MOST_MARKUP),
+        part: None,
+    };
+    if clip != Clip::default() {
+        happened(interpreter, mem, || Happened::Copies(clip));
     }
 }
 
@@ -117,7 +125,7 @@ fn has_some(s: &Step<'_, '_>, at: Ref<Node>, is_cut: bool) -> bool {
 
 /// Fires `beforecopy` or `beforecut`, or `copy` or `cut`, at an element. The DataTransfer of it.
 fn tells(s: &mut Step<'_, '_>, name: &str, at: Ref<Node>, into: usize, then: i32) -> (Value, Next) {
-    let [event, data] = event(s, name, None);
+    let [event, data] = event(s, name, &Clip::default());
     let given = [event, Value::object(at), Value::int(OUTSIDE)];
     let dispatch = web(s.interpreter.store).dispatch;
     (data, s.run(dispatch, given, into, then))
@@ -156,6 +164,7 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
     const DELETES: i32 = 2;
     const DONE: i32 = 3;
     const BEGINS: i32 = 4;
+    const WROTE: i32 = 5;
     let (is_cut, by_script) = (s.at(A) == Value::TRUE, s.at(B) == Value::TRUE);
     let done = Next::Return(Value::TRUE);
     let store: &Store = s.interpreter.store;
@@ -182,9 +191,13 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
         // The page says itself what is copied.
         TOLD if s.at(GOT) == Value::FALSE => {
             let data = s.object(DATA);
-            if let Some(text) = data_transfer::text_of(store, s.mem, data, PLAIN) {
-                puts(s.interpreter, s.mem, text);
-            }
+            let has = |kind| data_transfer::text_of(store, s.mem, data, kind);
+            let clip = Clip {
+                text: has(PLAIN),
+                html: has(HTML),
+                part: None,
+            };
+            puts(s.interpreter, s.mem, clip);
             done
         }
         TOLD => {
@@ -197,9 +210,33 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
             if is_cut && !is_host && open_field(s, at).is_none() {
                 return done;
             }
-            let units = need!(frame_selection::text(s, state));
+            // A field has a text alone.
+            let ends = frame_selection::in_order(s.interpreter, s.mem, state);
+            let ends = ends.expect("it is a range");
+            let [Place::Tree(start), Place::Tree(end)] = ends else {
+                s.set(GOT, Value::NULL);
+                return s.to(WROTE);
+            };
+            let ends = [start, end].map(|(r, at)| [Value::object(r), Value::int(at as i32)]);
+            let [[start, from], [end, to]] = ends;
+            s.run(web(store).styled_markup, [start, from, end, to], GOT, WROTE)
+        }
+        WROTE => {
+            let state = frame_selection::of_page(s.interpreter, s.mem);
+            let at = s.object(AT);
+            let is_host = edits::host(s.interpreter, s.mem).is_some();
+            let units = need!(frame_selection::text(s, state, For::Copy));
             let text = String::from_utf16_lossy(&units).replace('\u{A0}', " ");
-            puts(s.interpreter, s.mem, text);
+            let html = Some(s.at(GOT)).filter(|of| text::is_text(*of));
+            let html = html.map(|of| text::whole(store, s.mem, of).to_string());
+            // Something that has no letters is there as markup alone.
+            let html = html.filter(|html| !html.is_empty());
+            let clip = Clip {
+                text: (!text.is_empty()).then_some(text),
+                html,
+                part: None,
+            };
+            puts(s.interpreter, s.mem, clip);
             match is_cut {
                 true if is_host => edit(s, Kind::Cut, Value::HOLE, by_script),
                 // No `beforeinput` tells of what a script does.
@@ -241,25 +278,44 @@ fn writes(s: &mut Step<'_, '_>, mut write: Write, at: Ref<Node>, into: usize, th
     s.run(web(s.interpreter.store).dispatch, given, into, then)
 }
 
-/// The person pastes a text, which the document that has the focus gets.
-pub fn queue_paste(interpreter: &mut Interpreter<'_>, mem: &mut Mem, text: &str) {
-    let text = text::of_str(mem, text);
+/// The person pastes this, which the document that has the focus gets.
+pub fn queue_paste(interpreter: &mut Interpreter<'_>, mem: &mut Mem, clip: &Clip) {
+    let forms = [&clip.text, &clip.html].map(|form| {
+        let form = form.as_deref();
+        form.map_or(Value::NULL, |form| text::of_str(mem, form))
+    });
+    let part = clip.part.map_or([Value::HOLE; 2], |part| {
+        part.map(|at| Value::number(at.into()))
+    });
+    let given = [forms[0], forms[1], part[0], part[1]];
     page_focus::in_focused(interpreter, mem, |interpreter, mem| {
-        crate::tasks::queue(interpreter, mem, web(interpreter.store).pastes, [text]);
+        tasks::queue_of_person(interpreter, mem, web(interpreter.store).pastes, given);
+        pace::is_awaited(interpreter, mem);
     });
 }
 
-/// The command Paste, with the text in `A`.
+/// The command Paste, with the text in `A` and the markup in `B`, or null for what there is none of. `C` and `D`: which part of the markup is
+/// meant, or holes for all of it.
 pub fn pastes(s: &mut Step<'_, '_>) -> Next {
     const AT: usize = OWN;
     const GOT: usize = OWN + 1;
     const TOLD: i32 = 1;
     const WRITES: i32 = 2;
     const DONE: i32 = 3;
+    const CLEANED: i32 = 4;
     let store: &Store = s.interpreter.store;
     let dispatch = web(store).dispatch;
     let done = Next::Return(Value::UNDEFINED);
-    let said = text::whole(store, s.mem, s.at(A)).to_string();
+    let form = |s: &Step<'_, '_>, cell| {
+        let of = Some(s.at(cell)).filter(|of| text::is_text(*of))?;
+        Some(text::whole(store, s.mem, of).to_string())
+    };
+    let clip = Clip {
+        text: form(s, A),
+        html: form(s, B),
+        part: None,
+    };
+    let said = clip.text.clone().unwrap_or_default();
     let write = |s: &Step<'_, '_>, at: Ref<Node>| {
         let at = open_field(s, at)?;
         let states = States {
@@ -273,17 +329,24 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
             window::touches(s.interpreter, s.mem);
             let at = need!(target(s, false));
             s.set(AT, Value::object(at));
-            let [event, _] = event(s, "paste", Some(&said));
+            let [event, _] = event(s, "paste", &clip);
             let given = [event, Value::object(at), Value::int(OUTSIDE)];
             s.run(dispatch, given, GOT, TOLD)
         }
         TOLD | WRITES if s.at(GOT) == Value::FALSE => done,
         stage @ (TOLD | WRITES) => {
             let Some((write, at)) = write(s, s.object(AT)) else {
-                return match edits::host(s.interpreter, s.mem) {
-                    Some(_) => edit(s, Kind::Paste, s.at(A), false),
-                    None => done,
+                let Some(host) = edits::host(s.interpreter, s.mem) else {
+                    return done;
                 };
+                // A host of texts alone has the text.
+                let is_plain = edits::is_plain(States { store, mem: s.mem }, host);
+                if is_plain || clip.html.is_none() {
+                    s.set(GOT, Value::NULL);
+                    return s.to(CLEANED);
+                }
+                let given = [s.at(B), s.at(C), s.at(D)];
+                return s.run(web(store).sanitizes, given, GOT, CLEANED);
             };
             if stage == WRITES {
                 return writes(s, write, at, GOT, DONE);
@@ -291,6 +354,13 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
             let event = write.event(s, "beforeinput", event::flag::CANCELABLE);
             let given = [event, Value::object(at), Value::int(OUTSIDE)];
             s.run(dispatch, given, GOT, WRITES)
+        }
+        // What the page hears of is as it came, and what goes into it is what is left of that.
+        CLEANED => {
+            let given = [s.at(A), s.at(B), s.at(GOT)];
+            let given = List::default().extend(s.mem, given);
+            let given = Row::value(Row::of(s.mem, given));
+            edit(s, Kind::Paste, given, false)
         }
         _ => done,
     }
@@ -329,7 +399,12 @@ pub const CLIPBOARD: &[Built] = &[
         if let Some(why) = why_not(call, "clipboard-write").or(denied) {
             refused(call, promise, ("writeText", why));
         } else {
-            puts(call.interpreter, call.mem, said);
+            let clip = Clip {
+                text: Some(said),
+                html: None,
+                part: None,
+            };
+            puts(call.interpreter, call.mem, clip);
             call.interpreter.fulfil(call.mem, promise, Value::UNDEFINED);
         }
         Ok(promise)

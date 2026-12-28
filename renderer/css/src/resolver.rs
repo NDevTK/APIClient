@@ -18,6 +18,7 @@ use crate::pseudo::Element;
 use crate::recalc::{self, Round};
 use crate::rules::{Found, Rules, context};
 use crate::scopes::{self, Gather, Memos, Scopes};
+use crate::selector::Simple;
 use crate::style::{Computed, Style};
 use crate::styles::{self, Kind as ElementKind, Near, On, Styles};
 use renderer_base::hash::Seeded;
@@ -68,6 +69,13 @@ struct Shared {
     _rules: Vec<Arc<Rules>>,
 }
 
+/// What the rules about an element declare, whatever of it wins: of the page's sheets all, and of the browser's which properties.
+#[derive(Default)]
+pub struct Said {
+    pub by_page: Block,
+    pub by_browser: Vec<Of>,
+}
+
 /// Styles kept. A page that makes more, such as one that writes a `style` for each frame of a movement, has them made again.
 const KEPT: usize = 1 << 15;
 
@@ -89,6 +97,8 @@ pub(crate) struct Entry {
     pub is_host: bool,
     /// How many elements are around it.
     pub depth: u32,
+    /// Each state of it that a rule asks for others than itself, and whether it was in that when its last change was followed up.
+    pub states: Arc<[(Simple, bool)]>,
     /// Its style asked for its place among its siblings.
     pub placed: bool,
     /// Its style, or that of a pseudo-element of it, asks for something of the containers around it.
@@ -241,6 +251,7 @@ impl Resolver {
                 children: recalc::children(of.mem, next),
                 is_host: !node::shadow(of.mem, next).is_none(),
                 depth,
+                states: self.states(rules, of, next),
                 placed: made.placed,
                 asks: asked.get(),
             };
@@ -275,6 +286,27 @@ impl Resolver {
             let mut all = all.iter().flat_map(|own| own.declarations);
             all.any(|own| own.of == of)
         })
+    }
+
+    /// What the rules say of an element that has its style, the later ones over those before them.
+    pub fn said(&self, rules: &Scopes, element: Ref<Node>) -> Said {
+        let mut said = Said::default();
+        let entry = self.entries.get(element).expect("the element's style");
+        for of in declared(rules, &entry.rules) {
+            match of.origin {
+                // As in Chrome 159 those that are important come last of a rule.
+                Origin::Author => {
+                    let all = of.declarations.iter().copied();
+                    let (last, first): (Vec<_>, Vec<_>) = all.partition(|of| of.important);
+                    said.by_page.merge(of.values, &first);
+                    said.by_page.merge(of.values, &last);
+                }
+                _ => said
+                    .by_browser
+                    .extend(of.declarations.iter().map(|of| of.of)),
+            }
+        }
+        said
     }
 
     /// The style of a pseudo-element of an element that has its own.

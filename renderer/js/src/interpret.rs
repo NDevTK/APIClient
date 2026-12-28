@@ -172,6 +172,9 @@ pub struct Interpreter<'s> {
     /// How much later it is, by all that says a date, than the path's clock has it, in milliseconds: for a path that is made again at another
     /// time.
     pub skew: f64,
+    /// Behind what no clock is, on the visit that a person has before them: the person's, as who runs the page told it last. Less than any time
+    /// elsewhere.
+    pub real: f64,
     /// What the draws of a new path begin with.
     pub seed: u64,
     /// The function whose next call a run rests at, as at the first one of any: its number, or -1 for none.
@@ -234,6 +237,7 @@ impl<'s> Interpreter<'s> {
             registers: Vec::new(),
             start: 0.0,
             skew: 0.0,
+            real: f64::NEG_INFINITY,
             seed: 0,
             meets: -1,
         }

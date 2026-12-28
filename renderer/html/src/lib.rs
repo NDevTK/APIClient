@@ -8,6 +8,7 @@ pub mod encoding;
 mod entities;
 mod foreign;
 mod gather;
+mod inert;
 mod kinds;
 mod modes;
 mod names;

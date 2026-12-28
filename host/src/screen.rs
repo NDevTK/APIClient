@@ -6,6 +6,8 @@ use std::cell::RefCell;
 
 use raster::path::{Area, Rect};
 
+use url::Url;
+
 use crate::download_box;
 use crate::downloads;
 use crate::edit_line::{EditLine, Field};
@@ -64,8 +66,8 @@ pub struct Shown {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabShown {
     pub id: TabId,
-    /// The address of its page, or of the one that loads.
-    pub address: String,
+    /// The address of its page, or of the one that loads, without a name and a password. None of a tab that is at none.
+    pub address: Option<Url>,
     /// The page's own title, which is text that it wrote.
     pub title: String,
     /// Which of the lines that another process draws has that, since the toolbar's faces cannot.
@@ -466,7 +468,7 @@ mod tests {
         tabs.adds(tabs.front(), (), Opened::ByPerson);
         let of = |id| TabShown {
             id,
-            address: "https://a.test/".to_owned(),
+            address: Url::parse("https://a.test/", None),
             title: "caf\u{e9}".to_owned(),
             line: None,
             is_loading: false,

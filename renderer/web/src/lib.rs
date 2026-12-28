@@ -100,6 +100,7 @@ pub mod notification;
 pub mod observer;
 pub mod others;
 pub mod own_page;
+pub mod pace;
 mod page_focus;
 mod paint_timing;
 pub mod parent;
@@ -210,6 +211,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
     Kind::of::<rendering::Frames>(),
+    Kind::of::<pace::Pace>(),
     Kind::of::<vitals::Vitals>(),
     Kind::of::<smil::Moving>(),
     Kind::of::<request::Request>(),

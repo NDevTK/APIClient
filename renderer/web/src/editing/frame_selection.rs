@@ -9,6 +9,7 @@ use crate::control;
 use crate::editing::edits;
 use crate::editing::steps::{self, By, Place, Way};
 use crate::editing::undo;
+use crate::inner_text::For;
 use crate::member::web;
 use crate::platform;
 use crate::range::{self, ends};
@@ -580,14 +581,19 @@ pub fn joined(store: &Store, mem: &Mem, anchor: Point, focus: Point) -> Point {
     at
 }
 
-/// What is selected as text: Selection API §3 "stringifier".
-pub fn text(s: &mut Step<'_, '_>, state: State) -> Early<Vec<u16>> {
-    let Some([anchor, focus]) = places(s.interpreter, s.mem, state) else {
-        return Ok(Vec::new());
-    };
-    let [start, end] = match order(s.mem, anchor, focus).is_gt() {
+/// The two ends of what is selected, in the tree's order.
+pub fn in_order(interpreter: &Interpreter<'_>, mem: &Mem, state: State) -> Option<[Place; 2]> {
+    let [anchor, focus] = places(interpreter, mem, state)?;
+    Some(match order(mem, anchor, focus).is_gt() {
         true => [focus, anchor],
         false => [anchor, focus],
+    })
+}
+
+/// What is selected as text: Selection API §3 "stringifier", or that for the clipboard.
+pub fn text(s: &mut Step<'_, '_>, state: State, reads: For) -> Early<Vec<u16>> {
+    let Some([start, end]) = in_order(s.interpreter, s.mem, state) else {
+        return Ok(Vec::new());
     };
     match (start, end) {
         (Place::Field(field, from), Place::Field(_, to)) => {
@@ -602,7 +608,7 @@ pub fn text(s: &mut Step<'_, '_>, state: State) -> Early<Vec<u16>> {
             }
             Ok(units)
         }
-        (Place::Tree(start), Place::Tree(end)) => inner_text::of_range(s, [start, end]),
+        (Place::Tree(start), Place::Tree(end)) => inner_text::of_range(s, [start, end], reads),
         _ => unreachable!("both ends are in one field or in none"),
     }
 }

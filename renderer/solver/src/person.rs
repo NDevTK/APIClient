@@ -8,8 +8,8 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Edit, File, Key, Keys, Pages, Pointer, TextPiece, Visit,
-    Window,
+    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Pointer, TextPiece,
+    Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -69,7 +69,7 @@ pub enum Input {
     },
     PickerRefused(u32),
     /// See `Changed::Pastes`.
-    Pastes(String),
+    Pastes(Clip),
     /// See `Changed::Finds`, and the two behind it.
     Finds {
         window: u32,
@@ -195,7 +195,7 @@ impl Input {
                 document: *document,
                 size: *size,
             },
-            Input::Pastes(text) => Changed::Pastes(text),
+            Input::Pastes(clip) => Changed::Pastes(clip),
             Input::Finds {
                 window,
                 number,
@@ -322,6 +322,8 @@ pub(crate) struct Person {
     /// The path while it waits, and when the page does something by itself, where that is known.
     asleep: Option<Waiting>,
     due: Option<f64>,
+    /// Whether the frame that shows what the person did last is still to come.
+    is_awaited: bool,
     /// What the person did that the page has not come to, with the moment of each.
     inputs: VecDeque<(f64, Input)>,
     /// When the last of all was done.
@@ -458,6 +460,18 @@ impl Explorer<'_> {
         true
     }
 
+    /// Whether something that the person did, or an answer, waits for the page.
+    pub(crate) fn hears_outside(&mut self, here: &mut Here) -> bool {
+        let person = self.person.as_ref().expect("the visit is alone");
+        let is_there = |(at, _): &(f64, Input)| *at <= self.gone;
+        if person.inputs.front().is_some_and(is_there) {
+            return true;
+        }
+        let start = self.pages.interpreter.start;
+        self.next_answer(here)
+            .is_some_and(|given| given.at - start <= self.gone)
+    }
+
     /// When the visit, which rests, has a frame for its animations alone, if the person sees one move. At one moment the page's own frame comes
     /// first, which shows what moves as well: two clocks that count from other moments round it by less than a millisecond.
     pub fn moves_at(&self) -> Option<f64> {
@@ -471,7 +485,9 @@ impl Explorer<'_> {
         self.assumes(&mut here);
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         self.pages.waits_again(&mut self.world);
-        let person = self.person.as_ref().expect("the visit is alone");
+        let is_awaited = self.pages.is_awaited(&mut self.world);
+        let person = self.person.as_mut().expect("the visit is alone");
+        person.is_awaited = is_awaited;
         // It may go on for ever, and what it came to that is not built is said now.
         if person.due.is_none() || here.way.missed.is_some() {
             let thrown = Pages::thrown(&self.world);
@@ -481,6 +497,11 @@ impl Explorer<'_> {
         let stand = Stand::at(self.leave(), here.way);
         let person = self.person.as_mut().expect("just seen");
         person.asleep = Some(Waiting::at(stand));
+    }
+
+    /// Whether the visit, which rests, has yet to make the frame that shows what the person did last.
+    pub fn is_awaited(&self) -> bool {
+        self.person.as_ref().is_some_and(|person| person.is_awaited)
     }
 
     /// What the visit waits for behind a turn.

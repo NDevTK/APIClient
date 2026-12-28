@@ -14,7 +14,7 @@ use crate::state::States;
 use crate::style::tokenized;
 use crate::stylesheet::Adopted;
 use crate::tree::is_connected;
-use crate::visit::Window;
+use crate::visit::{Bounds, Window};
 use crate::{address, body, document, fonts, imports, media};
 use crate::{platform, scheme, script, stylesheet, svg_files, tasks, window};
 use ::fonts::Face;
@@ -32,7 +32,7 @@ use renderer_css::motion;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::recalc::{Moved, Past};
-use renderer_css::resolver::{Maker, Resolver};
+use renderer_css::resolver::{Maker, Resolver, Said};
 use renderer_css::rules::{InLayer, Rules, Used};
 use renderer_css::scheme::Schemes;
 use renderer_css::scopes::Scopes;
@@ -101,6 +101,8 @@ type Changed = (Ref<Node>, Change);
 /// The styles of a world's document, as of one change of it.
 pub struct Styled {
     document: Ref<Node>,
+    /// It is one of `staged`.
+    is_staged: bool,
     seen: u32,
     rules: Arc<Rules>,
     /// Those with the rules of the shadow trees.
@@ -737,6 +739,7 @@ fn canvases_in(store: &Store, mem: &Mem, mut open: Vec<Ref<Node>>, all: &mut Vec
 pub fn part(mem: &mut Mem, styled: &Arc<Styled>) {
     let mut all = taken(mem);
     let own = Styled {
+        is_staged: styled.is_staged,
         document: styled.document,
         seen: styled.seen,
         rules: styled.rules.clone(),
@@ -860,7 +863,10 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     }
     let adopted = Adopted::of(interpreter.store, mem, document);
     let mut all = taken(mem);
-    all.retain(|(of, _)| mem.stands(*of) && window::showing(mem, *of).is_some());
+    all.retain(|(of, what)| {
+        let is_staged = matches!(what, Of::Now(of) if of.is_staged);
+        mem.stands(*of) && (is_staged || window::showing(mem, *of).is_some())
+    });
     let own = all.iter().position(|(of, _)| *of == document);
     let (old, mut before) = match own.map(|own| all.swap_remove(own).1) {
         Some(Of::Now(old)) => (Some(old), None),
@@ -898,12 +904,16 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let schemes = scheme::of_page(interpreter.store, mem, document, sizes.prefers_dark);
     let faces = fonts::of_page(interpreter, mem);
     let fonts = fonts_of(interpreter, &faces);
-    let stand = changed.as_ref().zip(old.as_ref()).filter(|(changed, old)| {
+    // Those that may go on under other rules.
+    let near = changed.as_ref().zip(old.as_ref()).filter(|(_, old)| {
         old.base.as_deref() == base.as_ref()
             && old.is_quirky == is_quirky
             && old.schemes == schemes
             && old.fonts == fonts
-            && old.adopted == adopted
+            && !held(&old.resolver).is_full()
+    });
+    let stand = near.filter(|(changed, old)| {
+        old.adopted == adopted
             && !old.has_other_sheets(mem, None, (&old.owners, &old.adopted.sheets), changed)
     });
     let (rules, maker, base, owners) = match stand {
@@ -926,14 +936,17 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
                 schemes,
                 ..Environment::default()
             };
-            let (rules, maker) = set(interpreter, used, environment, sizes);
+            let near = near.map(|(_, old)| &**old);
+            let (rules, maker) = set(interpreter, used, environment, (sizes, near));
             (rules, maker, base, owners.into())
         }
     };
-    let is_alike =
-        |old: &Arc<Styled>| Arc::ptr_eq(&old.rules, &rules) && !held(&old.resolver).is_full();
+    let by = near.filter(|(_, old)| !Arc::ptr_eq(&old.rules, &rules));
+    let by = by.map(|(_, old)| rules.since(&old.rules));
+    let is_kept = near.is_some() && by.as_ref().is_none_or(Option::is_some);
+    let by = by.flatten();
     let old = match old {
-        Some(old) if changed.is_some() && is_alike(&old) => Some(old),
+        Some(old) if is_kept => Some(old),
         Some(old) => {
             before = Some(Arc::new(held(&old.resolver).past()));
             None
@@ -958,7 +971,11 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let kept = old.as_ref().filter(|old| old.faces == faces);
     let boxes = Making::new(layouts, kept.map(|old| &old.boxes));
     let mut scopes = match &old {
-        Some(old) => old.scopes.clone(),
+        Some(old) => {
+            let mut scopes = old.scopes.clone();
+            scopes.exchange(rules.clone());
+            scopes
+        }
         None => Scopes::new(rules.clone()),
     };
     let mut others = Vec::new();
@@ -985,6 +1002,9 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             }
             resolver.changed(changed.into_iter().map(|(r, _)| r));
             resolver.restyled(restyled);
+            if let Some(by) = &by {
+                resolver.exchange(mem, &scopes, document, by);
+            }
             for (root, renewed) in others {
                 resolver.restyles(mem, root, renewed);
             }
@@ -998,6 +1018,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     };
     let new = Arc::new(Styled {
         document,
+        is_staged: false,
         sizes,
         seen,
         rules,
@@ -1017,6 +1038,78 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         ids: Mutex::new(ids),
         canvases,
     });
+    all.push((document, Of::Now(new.clone())));
+    mem.keep_derived(Arc::new(All(all)));
+    new
+}
+
+/// The window of a document that nobody sees: CreateStagingDocumentForMarkupSanitization, which tells markup nothing of the real one.
+const STAGE: [u32; 2] = [800, 600];
+
+/// The styles of a document that no window shows, by its own sheets alone, as what is pasted has them where it is read: see
+/// `editing::sanitized`. Nothing is asked for that a sheet names.
+pub fn staged(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+) -> Arc<Styled> {
+    let seen = Changes::count(mem, document);
+    if let Some(all) = mem.derived::<All>()
+        && let Some((_, Of::Now(old))) = all.0.iter().find(|(of, _)| *of == document)
+        && old.seen == seen
+    {
+        return old.clone();
+    }
+    let sizes = Window {
+        view: STAGE,
+        bounds: Bounds {
+            at: [0; 2],
+            size: STAGE,
+        },
+        screen: STAGE,
+        ..Window::default()
+    };
+    let is_quirky = mem.get(document).has(flag::QUIRKS);
+    let schemes = scheme::of_page(interpreter.store, mem, document, false);
+    let faces = Arc::<PageFaces>::default();
+    let fonts = fonts_of(interpreter, &faces);
+    let (used, owners) = sheets(interpreter, mem, document, None);
+    let environment = Environment {
+        viewport: sizes.viewport(),
+        zoom: sizes.zoom,
+        scale: sizes.scale,
+        quirks: is_quirky,
+        fonts: fonts.clone(),
+        schemes,
+        ..Environment::default()
+    };
+    let (rules, maker) = set(interpreter, used, environment, (sizes, None));
+    let boxes = Making::new(&mut thread(interpreter).sheets.layouts, None);
+    let resolver = Resolver::new(mem.heap(), interpreter.store);
+    let new = Arc::new(Styled {
+        document,
+        is_staged: true,
+        sizes,
+        seen,
+        scopes: Scopes::new(rules.clone()),
+        rules,
+        trees: Vec::new(),
+        maker,
+        resolver: Mutex::new(resolver),
+        boxes,
+        base: None,
+        is_quirky,
+        schemes,
+        owners: owners.into(),
+        faces,
+        fonts,
+        adopted: Adopted::of(interpreter.store, mem, document),
+        tree: Changes::of_tree(mem, document),
+        ids: Mutex::new(Ids::default()),
+        canvases: Arc::default(),
+    });
+    let mut all = taken(mem);
+    all.retain(|(of, _)| *of != document);
     all.push((document, Of::Now(new.clone())));
     mem.keep_derived(Arc::new(All(all)));
     new
@@ -1201,12 +1294,13 @@ fn shares(face: &Face) -> Shares {
     }
 }
 
-/// The rules of some sheets for a document, and what makes styles of them.
+/// The rules of some sheets for a document, and what makes styles of them: what did for those before, where they are for the same page and
+/// differ by selectors alone, so that a style that says the same is the same.
 fn set(
     interpreter: &mut Interpreter<'_>,
     used: Vec<Used>,
     environment: Environment,
-    sizes: Window,
+    (sizes, near): (Window, Option<&Styled>),
 ) -> (Arc<Rules>, Arc<Mutex<Maker>>) {
     let sheets: Vec<_> = used.iter().map(place).collect();
     let store = interpreter.store;
@@ -1217,12 +1311,16 @@ fn set(
         None => {
             sets.truncate(SETS - 1);
             let rules = Arc::new(Rules::new(used, &media::machine(sizes)));
-            let maker = Maker::new(store, &rules, environment.clone());
+            let near = near.filter(|old| rules.since(&old.rules).is_some());
+            let maker = near.map(|old| old.maker.clone()).unwrap_or_else(|| {
+                let new = Maker::new(store, &rules, environment.clone());
+                Arc::new(Mutex::new(new))
+            });
             Set {
                 sheets,
                 environment,
                 rules,
-                maker: Arc::new(Mutex::new(maker)),
+                maker,
             }
         }
     };
@@ -1276,6 +1374,10 @@ impl Styled {
         });
         canvases_in(store, mem, new.collect(), &mut all);
         all.into()
+    }
+
+    pub fn document(&self) -> Ref<Node> {
+        self.document
     }
 
     pub fn rules(&self) -> &Rules {
@@ -1370,6 +1472,11 @@ impl Styled {
         current: &Computed,
     ) -> bool {
         held(&self.maker).is_continuous(store, name, ends, current)
+    }
+
+    /// See `Resolver::said`.
+    pub fn said(&self, element: Ref<Node>) -> Said {
+        held(&self.resolver).said(&self.scopes, element)
     }
 
     /// See `Resolver::over`.

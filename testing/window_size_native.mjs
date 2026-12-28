@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostArguments, report } from './host_session.mjs';
+import { hostArguments, killsLate, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
 const args = hostArguments('window_size_native.mjs', ['host'], ' [--starts <25>]');
@@ -40,7 +40,7 @@ async function session(profile, extra, acts = []) {
   const sizes = await said;
   clearTimeout(late);
   host.stdin.write([...acts, 'close', ''].join('\n'));
-  const stop = setTimeout(() => host.kill('SIGKILL'), 15000);
+  const stop = killsLate(host, 15000);
   await ended;
   clearTimeout(stop);
   return sizes;

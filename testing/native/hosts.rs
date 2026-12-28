@@ -47,6 +47,11 @@ pub fn is_renderer() -> bool {
 pub struct Programs(PathBuf);
 
 impl Programs {
+    /// The directory of the profile of this name.
+    pub fn profile(&self, name: &str) -> PathBuf {
+        self.0.join(format!("profile-{name}"))
+    }
+
     /// `beside`: a program of the workspace, which the others stand beside.
     pub fn new(beside: &str) -> Programs {
         let beside = Path::new(beside);
@@ -246,7 +251,7 @@ impl Host {
         let (port, seen, sees) = serve(server);
         let directory = &programs.0;
         let program = format!("apiclient-host{}", std::env::consts::EXE_SUFFIX);
-        let profile = directory.join(format!("profile-{name}"));
+        let profile = programs.profile(name);
         if has.grants {
             let origins = ["localhost", "far.test"].map(|host| format!("http://{host}:{port}"));
             grant(&profile, origins);

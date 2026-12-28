@@ -4,7 +4,7 @@ use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
 use apiclient_messages::visit::{
-    self as told, Area, Bounds, Choice, DIALOG, Delta, Dialog, Did, Disposition, Header, How,
+    self as told, Area, Bounds, Choice, Clip, DIALOG, Delta, Dialog, Did, Disposition, Header, How,
     Input as Given, Item, Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes, Zoom,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
@@ -253,7 +253,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             address: address.to_string(),
             replaces: *replaces,
         },
-        Given::PostsTaken { bytes } => Input::PostsTaken(*bytes),
+        Given::PostsTaken { weight } => Input::PostsTaken(*weight),
         Given::PortCloses { port } => Input::PortCloses(port.0),
         Given::Focuses { window, is_left } => Input::Focuses {
             window: window.0,
@@ -623,8 +623,13 @@ fn happened(of: Happened) -> Option<Did> {
                 },
             }
         }
-        Happened::Copies(text) => Did::Copies {
-            text: Str::new(text)?,
+        // Markup that is too long is left out, and its text goes alone.
+        Happened::Copies(clip) => Did::Copies {
+            clip: Clip {
+                text: clip.text.and_then(Str::new),
+                html: clip.html.and_then(Str::new),
+                part: None,
+            },
         },
         Happened::Places(to) => Did::Places {
             bounds: bounds(&to),
@@ -666,6 +671,7 @@ fn happened(of: Happened) -> Option<Did> {
             window: Navigable(window),
         },
         Happened::LeavesKey(act) => Did::LeavesKey { act },
+        Happened::HadKey(act) => Did::HadKey { act },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
         Happened::Stops => Did::Stops,
         Happened::Focuses { window, is_left } => Did::Focuses {
