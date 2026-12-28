@@ -879,7 +879,7 @@ impl SendView {
         }
         for (k, &s) in self.speakers.iter().enumerate() {
             let s = &speakers[s];
-            let url = stripped(&s.record.url);
+            let url = stripped(s.record.url());
             let (label, tone, act) = if k == self.speaker {
                 ("speaks as", Tone::Plain, None)
             } else {
@@ -887,7 +887,7 @@ impl SendView {
             };
             l.acting(label, url, tone, act);
             let mut place = s.place.clone();
-            if s.top_level_site != site_of_origin(&s.record.origin) {
+            if s.top_level_site != site_of_origin(s.record.origin()) {
                 place += &format!(", under {}", s.top_level_site);
             }
             if !url.starts_with("http") {

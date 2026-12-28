@@ -521,6 +521,7 @@ mod tests {
         let page = Solved {
             address: "https://a.test/",
             partition: "https://a.test",
+            is_for_own_site: false,
         };
         rows::record(&page, record, None, &Told::default())
     }

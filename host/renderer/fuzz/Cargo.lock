@@ -12,6 +12,7 @@ version = "0.0.0"
 dependencies = [
  "apiclient-messages",
  "apiclient-sandbox",
+ "url",
 ]
 
 [[package]]
@@ -58,6 +59,10 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "crypto"
+version = "0.0.0"
+
+[[package]]
+name = "encoding"
 version = "0.0.0"
 
 [[package]]
@@ -114,6 +119,18 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "unicode"
+version = "0.0.0"
+
+[[package]]
+name = "url"
+version = "0.0.0"
+dependencies = [
+ "encoding",
+ "unicode",
+]
 
 [[package]]
 name = "windows-link"

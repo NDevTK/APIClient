@@ -311,6 +311,21 @@ fn piece() -> Says {
     }
 }
 
+/// As the document that the zone numbers behind the page's own.
+fn by_next(mut message: ToHost) -> Act {
+    match &mut message {
+        ToHost::Ask { document, .. } | ToHost::Part { document, .. } => *document = Document(2),
+        _ => unreachable!("no other is said here"),
+    }
+    asks(message)
+}
+
+/// A cookie, whichever host it is for.
+fn sets_cookie() -> ToHost {
+    let cookie = Str::new("a=1; Path=/").expect("it is short");
+    did_of(Did::Cookie { cookie })
+}
+
 struct Lie {
     what: &'static str,
     /// Whether the renderer goes on behind it. Of a solver's, whether the visit does.
@@ -482,6 +497,7 @@ fn lies(own: &str) -> Vec<Lie> {
     let post = |of: &mut Shape<'_>| *of.method = Str::new("POST").expect("short");
     let json = [("Content-Type", "application/json")];
     let by_script = |of: &mut Shape<'_>| *of.destination = Destination::None;
+    let far = |path: &str| own(path).replace("localhost", "far.test");
     let of_visits = of_visits.into_iter().chain([
         (
             "deletes elsewhere without CORS",
@@ -584,6 +600,54 @@ fn lies(own: &str) -> Vec<Lie> {
                         *method = Str::new("DELETE").expect("short");
                     }
                 })),
+            ],
+        ),
+        (
+            "has a cookie of a document that a window without a frame would show",
+            false,
+            vec![
+                asks(for_frame(ask(1, &far("bank")))),
+                Hears(1),
+                by_next(sets_cookie()),
+            ],
+        ),
+        (
+            "asks as a document that a window without a frame would show",
+            false,
+            vec![
+                asks(for_frame(ask(1, &far("bank")))),
+                Hears(1),
+                by_next(ask(2, &own("behind"))),
+            ],
+        ),
+        (
+            "has a frame go to an address that is none",
+            false,
+            vec![
+                asks(for_frame(ask(1, "x"))),
+                Hears(1),
+                by_next(sets_cookie()),
+            ],
+        ),
+        (
+            "has a cookie of a document of another site that its server does not send",
+            false,
+            vec![
+                enters(),
+                asks(for_frame(ask(1, &far("nothing")))),
+                Hears(1),
+                by_next(sets_cookie()),
+            ],
+        ),
+        (
+            "has frames whose servers send no document",
+            true,
+            vec![
+                enters(),
+                asks(for_frame(ask(1, &own("nothing")))),
+                Hears(1),
+                asks(for_frame(ask(2, &far("nothing")))),
+                Hears(2),
             ],
         ),
         (
@@ -756,6 +820,12 @@ fn next(
 fn answer(asked: &Asked) -> Sends {
     if asked.path == "/later" {
         std::thread::sleep(Duration::from_millis(200));
+    }
+    if asked.path == "/nothing" {
+        return Sends {
+            bytes: "HTTP/1.1 204 No Content\r\n\r\n".into(),
+            closes: false,
+        };
     }
     let length = if asked.path == "/slow" { 9 } else { 3 };
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ";

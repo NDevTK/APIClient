@@ -811,6 +811,7 @@ impl Session {
             address: address.to_owned(),
             is_typed: by == Named::Typed,
             is_attack: by == Named::Attack,
+            by: (by == Named::Attack).then(visit::attackers_page),
             ..Entry::default()
         };
         self.load(
@@ -1226,9 +1227,9 @@ impl Session {
                 self.unload(tab);
                 self.stands(tab, &document);
                 // A redirect leads to an address that the state was not made for.
-                if document.record.url != entry.address {
+                if document.record.url() != entry.address {
                     entry.state.clear();
-                    entry.address.clone_from(&document.record.url);
+                    entry.address = document.record.url().to_owned();
                 }
                 if !is_posted {
                     entry.form = None;
@@ -1263,7 +1264,7 @@ impl Session {
     /// The document begins once the one before it in the tab has heard that it goes, where that is of the same site: what it writes then is there for this
     /// one, as in Chrome, where one renderer has both.
     fn comes_next(&mut self, next: Follows) {
-        let site = site_of_origin(&next.document.record.origin);
+        let site = site_of_origin(next.document.record.origin());
         let waits = next
             .behind
             .filter(|page| self.solving.is_hiding(Some(*page)));
@@ -1311,7 +1312,7 @@ impl Session {
     /// The tab shows this document from now on: it may leave the tabs that it could reach, and its window its name.
     fn stands(&mut self, tab: TabId, document: &visit::Document) {
         let of = &mut self.tabs[tab];
-        let (policy, origin) = (document.opener_policy, &document.record.origin);
+        let (policy, origin) = (document.opener_policy, document.record.origin());
         let stands = Stands {
             policy,
             origin: origin.clone(),
@@ -1383,7 +1384,7 @@ impl Session {
             return;
         };
         let policy = ReferrerPolicy::named(&to.policy).unwrap_or(document.referrer_policy);
-        let origin = document.origin.clone();
+        let origin = document.origin().clone();
         let by = DocumentRecord {
             referrer_policy: policy,
             ..document
@@ -1545,11 +1546,11 @@ impl Session {
         let essence = document.computed_type.split(';').next().unwrap_or_default();
         let kind = Str::new(essence).filter(|_| Comes::of(essence).is_some());
         let kind = kind.expect("one of another type is a file");
-        let url = document.record.url.clone();
+        let url = document.record.url().to_owned();
         // An address that no message holds is one that no server takes.
         if let Some(opens) = self.opens(tab, &document, (kind, state), None) {
             let page = solving::Page {
-                top_level_site: site_of_origin(&document.record.origin),
+                top_level_site: site_of_origin(document.record.origin()),
                 document: document.record,
                 opens,
                 from,
@@ -1557,6 +1558,7 @@ impl Session {
                 stream: document.stream,
                 length: document.length,
                 is_anew: self.tabs[tab].is_anew,
+                is_for_own_site: document.is_for_own_site,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
@@ -1585,10 +1587,13 @@ impl Session {
         let essence = framed.document.computed_type.split(';').next();
         let kind = Str::new(essence.unwrap_or_default());
         let (page, request) = (framed.around.page, framed.around.request);
-        let (url, stream) = (framed.document.record.url.clone(), framed.document.stream);
+        let (url, stream) = (
+            framed.document.record.url().to_owned(),
+            framed.document.stream,
+        );
         let opens = kind.and_then(|kind| {
             let tab = self.tab_with(self.solving.tab_at(page, framed.around.window)?)?;
-            let origin = &framed.document.record.origin;
+            let origin = framed.document.record.origin();
             let within = Within {
                 opens_alone: self.opens_alone(tab, origin),
                 ..Within::try_from(&framed).ok()?
@@ -1617,8 +1622,8 @@ impl Session {
     /// The key of an origin's storage: Storage Standard §5 "storage key", in which a document within one of another site has the page's too. An
     /// origin that is no one else's has none.
     fn storage_key(document: &DocumentRecord, top_level_site: &str) -> Option<String> {
-        address_of(&document.origin)?;
-        let origin = serialized_origin(&document.origin);
+        address_of(document.origin())?;
+        let origin = serialized_origin(document.origin());
         Some(match document.is_cross_site {
             true => format!("{origin}^{top_level_site}"),
             false => origin,
@@ -1633,7 +1638,7 @@ impl Session {
         (kind, state): (Str<256>, &[u8]),
         of: Option<InFrame<'_>>,
     ) -> Option<Opens> {
-        let own = site_of_origin(&document.record.origin);
+        let own = site_of_origin(document.record.origin());
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
         let items = |of: &StorageAreas| match &origin {
             Some(origin) => of.items(origin),
@@ -1642,7 +1647,7 @@ impl Session {
         let cookies = self.zone.document_cookies(&document.record);
         let (before, behind) = self.tabs[tab].history.around();
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
-        let zoom = self.zooms.factor(&document.record.url);
+        let zoom = self.zooms.factor(document.record.url());
         let window = self.view(tab).and_then(|view| view.window(zoom));
         let told = self.tabs[tab].told.clone();
         let mut window = window.or(told).unwrap_or(Window::COMMON);
@@ -1691,7 +1696,7 @@ impl Session {
             within: within.map(|(within, _)| within),
             seed: solving::random(),
             secret: std::array::from_fn(|_| solving::random()),
-            ..Opens::at(&document.record.url)?
+            ..Opens::at(document.record.url())?
         })
     }
 
@@ -1927,7 +1932,7 @@ impl Session {
                 self.ask_icon(tab, due, &document);
             }
             Did::Loaded => {
-                eprintln!("[host] @LOADED {}", json_object!("url": &document.url));
+                eprintln!("[host] @LOADED {}", json_object!("url": document.url()));
                 self.tabs[tab].is_open = false;
                 self.tabs[tab].budget.is_loaded(Instant::now());
                 self.is_changed(tab);
@@ -1938,7 +1943,12 @@ impl Session {
             Did::Stored { area, key, value } => {
                 // No other site is around it.
                 let origin = Session::storage_key(&document, "");
-                self.stored((Some(tab), page), (area, key, value), origin, &document.url);
+                self.stored(
+                    (Some(tab), page),
+                    (area, key, value),
+                    origin,
+                    document.url(),
+                );
             }
             Did::Entry {
                 address,
@@ -2028,7 +2038,8 @@ impl Session {
             return self.solving.answers(page, number, None);
         }
         let top = self.tabs[tab].stands.as_ref().map(|of| of.origin.clone());
-        let title = page_dialog::title(&document.origin, &top.unwrap_or(document.origin.clone()));
+        let title =
+            page_dialog::title(document.origin(), &top.unwrap_or(document.origin().clone()));
         let mut dialog = PageDialog::new(Asker { root, number }, title, shown);
         if !is_front {
             // It is there once the person comes to the tab, and the page does not wait for that.
@@ -2056,7 +2067,7 @@ impl Session {
         };
         let top = self.tabs[tab].stands.as_ref().map(|of| of.origin.clone());
         let title =
-            page_dialog::for_files(&document.origin, &top.unwrap_or(document.origin.clone()));
+            page_dialog::for_files(document.origin(), &top.unwrap_or(document.origin().clone()));
         let dir = self.files_dir.get_or_insert_with(file_chooser::begins);
         let chooser = FileChooser::new((root, number), title, asked, dir, self.pump.waker());
         let shown = chooser.shown();
@@ -2339,7 +2350,7 @@ impl Session {
             Did::Stored { area, key, value } => {
                 let origin = Session::storage_key(document, site);
                 let tab = tab.and_then(|tab| self.tab_with(tab));
-                self.stored((tab, page), (area, key, value), origin, &document.url);
+                self.stored((tab, page), (area, key, value), origin, document.url());
             }
             did => unreachable!("{did:?} is not taken of such a page"),
         }
@@ -2433,7 +2444,10 @@ impl Session {
     ) {
         match did {
             Did::Loaded => {
-                eprintln!("[host] @FRAMELOADED {}", json_object!("url": &document.url));
+                eprintln!(
+                    "[host] @FRAMELOADED {}",
+                    json_object!("url": document.url())
+                );
                 self.solving.frame_loads(container, request);
             }
             Did::Cookie { cookie } => self.sets_cookie(page, document, &cookie),
@@ -2441,13 +2455,18 @@ impl Session {
                 let site = self.solving.site((page, of));
                 let origin = Session::storage_key(document, &site);
                 if let Some(tab) = self.tab_of((page, of)) {
-                    self.stored((Some(tab), page), (area, key, value), origin, &document.url);
+                    self.stored(
+                        (Some(tab), page),
+                        (area, key, value),
+                        origin,
+                        document.url(),
+                    );
                 }
             }
             Did::Reloads => {
                 let to = Target {
                     method: Str::new("GET").expect("it is short"),
-                    address: Str::new(&document.url[..]).expect("a renderer said it"),
+                    address: Str::new(document.url()).expect("a renderer said it"),
                     headers: List::new(Vec::new()).expect("none"),
                     body: None,
                     replaces: true,
@@ -2492,7 +2511,7 @@ impl Session {
             }
             solving::Leads::Nowhere => eprintln!(
                 "[host] @STAYS {}",
-                json_object!("url": &document.url, "why": "a window that it may not have go")
+                json_object!("url": document.url(), "why": "a window that it may not have go")
             ),
             solving::Leads::Done => {}
         }
@@ -2512,7 +2531,12 @@ impl Session {
                 };
                 view.copied = None;
                 let done = match view.panel_page.is_persons() {
-                    true => view.panel.act(intent, &seen),
+                    true => {
+                        let now = view
+                            .panel
+                            .state(&self.store, &mut self.zone, &self.speakers);
+                        view.panel.act(intent, &seen, &now)
+                    }
                     false => Err("the person did nothing in the panel".to_owned()),
                 };
                 if let Err(why) = done {
@@ -2591,7 +2615,7 @@ impl Session {
             return;
         };
         let request = tab_icon::request(&address, document);
-        let site = Some(site_of_origin(&document.origin));
+        let site = Some(site_of_origin(document.origin()));
         let fetch = self.zone.begin(&mut self.net, request, site);
         self.waiting.insert(fetch, Then::Icon(tab, address));
     }
@@ -2611,7 +2635,7 @@ impl Session {
         if let Some(why) = why {
             eprintln!(
                 "[host] @STAYS {}",
-                json_object!("url": &document.url, "address": address, "why": why)
+                json_object!("url": document.url(), "address": address, "why": why)
             );
             return;
         }
@@ -2657,7 +2681,7 @@ impl Session {
             let why = "a new window without an act of the person";
             return eprintln!(
                 "[host] @STAYS {}",
-                json_object!("url": &document.url, "address": to.address.to_string(), "why": why)
+                json_object!("url": document.url(), "address": to.address.to_string(), "why": why)
             );
         };
         let opened = Opened::ByTab {
@@ -2891,7 +2915,7 @@ impl Session {
             },
         };
         let area = [window.page.width, window.page.height];
-        let origin = opened.document.origin.clone();
+        let origin = opened.document.origin().clone();
         // Its renderer was told that it has no hold on such a window.
         let may = !self.opens_alone(opener, &origin);
         let first = page_view::first(area);
@@ -3267,7 +3291,7 @@ impl Session {
         if let Some(units) = heard.done {
             eprintln!(
                 "[host] @SOLVED {}",
-                json_object!("url": &document.url, "units": units)
+                json_object!("url": document.url(), "units": units)
             );
         }
     }
@@ -3284,7 +3308,7 @@ impl Session {
         };
         eprintln!(
             "[host] @{what}GONE {}",
-            json_object!("url": &document.url, "why": &gone.why)
+            json_object!("url": document.url(), "why": &gone.why)
         );
         for view in self.views.values_mut() {
             view.changed = true;
@@ -3307,7 +3331,7 @@ impl Session {
             solving::Said::Found(row) => {
                 eprintln!(
                     "[host] @FOUND {}",
-                    json_object!("url": &document.url, "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
+                    json_object!("url": document.url(), "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
                                  "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty(),
                                  "isApart": row.is_apart, "isSilent": row.is_silent)
                 );
@@ -3316,13 +3340,13 @@ impl Session {
             solving::Said::Record(row) => {
                 eprintln!(
                     "[host] @RECORD {}",
-                    json_object!("url": &document.url, "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
+                    json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
                                        "provenance": format!("{:?}", row.provenance),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
-                    top_level_site: site_of_origin(&document.origin),
+                    top_level_site: site_of_origin(document.origin()),
                     record: document,
                     place: "the page".to_owned(),
                 };
@@ -3330,26 +3354,26 @@ impl Session {
                 self.store.solved(*row, speaker);
             }
             solving::Said::Gap(construct, on) => {
-                let partition = serialized_origin(&document.origin);
+                let partition = serialized_origin(document.origin());
                 let what = construct.message.clone();
                 let on_visit = matches!(on, On::Visit | On::VisitToo);
                 let is_again = on == On::VisitToo;
                 if self.store.lacks(&partition, construct, on_visit, is_again) {
                     eprintln!(
                         "[host] @GAP {}",
-                        json_object!("url": &document.url, "what": what, "on": format!("{on:?}"))
+                        json_object!("url": document.url(), "what": what, "on": format!("{on:?}"))
                     );
                 }
             }
             solving::Said::Composed(number, of) => {
                 eprintln!(
                     "[host] @COMPOSED {}",
-                    json_object!("url": &document.url, "number": number, "what": format!("{of:?}"))
+                    json_object!("url": document.url(), "number": number, "what": format!("{of:?}"))
                 );
             }
             solving::Said::Threw(what, on) => eprintln!(
                 "[host] @THREW {}",
-                json_object!("url": &document.url, "what": what, "on": format!("{on:?}"))
+                json_object!("url": document.url(), "what": what, "on": format!("{on:?}"))
             ),
         }
     }
@@ -4779,7 +4803,7 @@ fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
                     requester: w
                         .requester
                         .as_ref()
-                        .map(|d| (d.url.clone(), serialized_origin(&d.origin))),
+                        .map(|d| (d.url().to_owned(), serialized_origin(d.origin()))),
                     signals: w.signals(),
                 })
                 .collect(),

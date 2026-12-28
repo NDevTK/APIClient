@@ -14,6 +14,7 @@ mod compose;
 mod confirmation;
 mod context_menu;
 mod data_url;
+mod document_place;
 mod download_box;
 mod download_name;
 mod downloads;
