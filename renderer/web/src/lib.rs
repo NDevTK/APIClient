@@ -64,7 +64,6 @@ pub mod handler;
 pub mod headers;
 pub mod history;
 mod hits;
-mod hover;
 pub mod html_element;
 pub mod hyperlink;
 pub mod image;
@@ -105,6 +104,7 @@ mod page_focus;
 mod paint_timing;
 pub mod parent;
 pub mod performance;
+mod permissions_policy;
 pub mod person;
 pub mod picker;
 pub mod picture_document;
@@ -112,7 +112,6 @@ pub mod platform;
 mod player;
 pub mod plugins;
 mod pointer;
-pub mod policy;
 mod popover;
 pub mod range;
 pub mod referrer;
@@ -401,7 +400,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::LockManager, &[locks::MANAGER]),
     (Home::MediaDevices, &[devices::DEVICES]),
     (Home::Notification, &[notification::MEMBERS]),
-    (Home::PermissionsPolicy, &[policy::MEMBERS]),
+    (Home::PermissionsPolicy, &[permissions_policy::MEMBERS]),
     (Home::Scheduler, &[scheduler::SCHEDULER]),
     (Home::SpeechSynthesis, &[speech::SYNTHESIS]),
     (Home::SpeechSynthesisErrorEvent, &[event::NEW_ONE]),
@@ -450,7 +449,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
                 range::DOCUMENT,
                 fonts::SOURCE,
                 player::DOCUMENT,
-                policy::DOCUMENT,
+                permissions_policy::DOCUMENT,
         selection::DOCUMENT,
         editing::exec::DOCUMENT,
         focus::SCOPE,
@@ -532,7 +531,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
     (Home::HTMLFrameElement, &[frames::CONTENT]),
-    (Home::HTMLIFrameElement, &[frames::CONTAINER, frames::CONTENT]),
+    (Home::HTMLIFrameElement, &[frames::CONTAINER, frames::CONTENT, permissions_policy::FRAME]),
     (Home::HTMLImageElement, &[image::MEMBERS]),
     (Home::HTMLAudioElement, &[player::AUDIO]),
     (Home::HTMLMediaElement, &[player::MEMBERS]),

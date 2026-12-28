@@ -605,11 +605,10 @@ this list in the commit that brings it back.
 |---|---|---|
 | The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | a renderer for the zone's own documents |
 | Drags in a page, the text of an input method, and a page's own image as the pointer | `page_cursor.rs` | input and `Took` |
-| X11's selection, that the middle button pastes, and the clipboard on Windows and macOS | `clipboard_access.rs` | the window's part for each |
+| X11's selection, that the middle button pastes | `clipboard_access.rs` | the window's part for each |
 | The scroll place of an entry whose document loads again, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
 | "Leave site?" and a page's last requests as it ends | `confirmation.rs`, `quit_watch.rs` | leaving a page |
 | What became of a proof opened in the person's own page | `poc_page.rs`, `record_detail.rs` | the solver's payload known on the visit |
-| What a frame may use, as Permissions Policy hands it down from the page around it (not seen, but it guards the person) | `permissions_policy.rs`, `registry.rs` | the record the zone keeps of each frame's document |
 | Solving that goes on in a later session | `park_store.rs` | parks |
 | Events that others can cause, what an input reached without a proof, the acts that lead to a request | `record_row.rs`, `record_detail.rs` | the solver's records of each |
 

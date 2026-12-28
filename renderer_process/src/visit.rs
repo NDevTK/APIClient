@@ -12,9 +12,9 @@ use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
     Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done, Edit,
-    Entry, Flags, Framing, Happened, Hints, How as Entered, Input, Keys, Left, Navigated,
-    NavigationType, Noted, Pointer, Says, Sender, Sent, Sizes as Lengths, Timing, Typed, Visit,
-    Window, others,
+    Entry, Flags, Framing, Happened, Hints, How as Entered, Inherited, Input, Keys, Left,
+    Navigated, NavigationType, Noted, Pointer, Says, Sender, Sent, Sizes as Lengths, Timing, Typed,
+    Visit, Window, others,
 };
 
 /// Units of UTF-16 of a text that a dialog shows, as in Chrome 159.
@@ -117,6 +117,7 @@ impl<'a> Found<'a> {
             refresh: &self.of.refresh,
             status: self.of.status,
             policies: &self.policies,
+            permissions: &self.of.permissions,
             seed: Some(self.of.seed),
             secret: Some(self.of.secret),
             is_plain,
@@ -131,6 +132,7 @@ impl<'a> Found<'a> {
                 origins: &self.origins,
                 windows: &self.windows,
                 sandbox: Flags::held(of.sandbox),
+                withheld: Inherited::of_parts(of.withheld),
                 base: &of.base,
                 own: &of.own,
                 is_cross_site: of.is_cross_site,
@@ -549,10 +551,6 @@ fn happened(of: Happened) -> Option<Did> {
         },
         Happened::Cursor(name) => Did::Cursor {
             name: Str::new(name)?,
-        },
-        Happened::Under { link, title } => Did::Under {
-            link: Str::cut(&link),
-            title: Str::cut(&title),
         },
         Happened::Asks {
             number,

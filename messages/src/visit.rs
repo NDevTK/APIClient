@@ -55,6 +55,8 @@ record! {
         /// The status of its response, and 0 where none brought it.
         pub status: u32,
         pub policies: List<Policy, 1024>,
+        /// The values of its header `Permissions-Policy`, or nothing.
+        pub permissions: Text,
         /// The parameter `charset` of its Content-Type, or empty.
         pub charset: Str<64>,
         /// Whether who opens the page has no hold on its window: no message is posted to it, and nobody gave it a name.
@@ -99,6 +101,8 @@ record! {
         pub windows: List<Navigable, DEEPEST>,
         /// HTML §7.1.5 Sandboxing: what the sandboxes around it forbid, as the number of `csp::sandbox::Flags`.
         pub sandbox: u32,
+        /// Permissions Policy §4.3: which features they withhold from it, as the numbers of `csp::permissions::Inherited`.
+        pub withheld: [u32; 4],
         /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
         pub is_cross_site: bool,
         /// HTML §7.3.1.7 "The rules for choosing a navigable": the windows that it opens are as if by `noopener`, since its origin is another than
@@ -488,8 +492,6 @@ choice! {
         Icon { address: Text, } = 10,
         /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`.
         Cursor { name: Str<16>, } = 11,
-        /// What is under the pointer from now on leads to this address and has these words in its `title`, each empty for none.
-        Under { link: Str<{ DIALOG }>, title: Str<{ DIALOG }>, } = 49,
         /// A window whose container it has is there, or gone, or has another name, or its own has.
         Windows { change: Change, } = 12,
         /// It posts a message to a window or a port of another renderer.
@@ -739,6 +741,7 @@ impl Opens {
             refresh: none(),
             status: 0,
             policies: List::new(Vec::new())?,
+            permissions: none(),
             charset: Str::new("")?,
             apart: false,
             isolated: false,

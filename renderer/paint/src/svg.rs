@@ -366,7 +366,7 @@ impl Walk {
             [Item::Keyword(kw::NONE)] => None,
             [Item::Url(at)] => {
                 let address = style.named("mask-image").values().texts[*at as usize].to_string();
-                if !address.starts_with('#') {
+                if tree.fragment(r, &address).is_none() {
                     canvas.gap("a mask in an SVG that is an image");
                     return None;
                 }

@@ -276,15 +276,11 @@ fn did(chance: &mut Chance) -> Did {
         11 | 12 => {
             let window = Navigable(chance.one(&[0, 1, 2, 1 << 31, (1 << 31) + 1]));
             let is = chance.below(2) == 0;
-            match chance.below(9) {
+            match chance.below(7) {
                 4 => Did::Captures { is_held: is },
                 5 => Did::Closes { window },
                 6 => Did::LeavesKey { act: window.0 },
                 7 => Did::LeavesWheel { act: window.0 },
-                8 => Did::Under {
-                    link: Str::cut(&address),
-                    title: Str::cut("a\u{202e}title\nof two lines"),
-                },
                 0 => Did::Focuses {
                     window,
                     is_left: is,
@@ -657,6 +653,7 @@ fn run(programs: &Programs, name: &str, changes: &Changes, seed: u64) -> Result<
         solver: !seed.is_multiple_of(3),
         grants: seed.is_multiple_of(2),
         window: seed.is_multiple_of(5),
+        by_hand: false,
     };
     let mut host = Host::start(programs, name, answers, path, has);
     let is_shown = said("--changes").is_some();

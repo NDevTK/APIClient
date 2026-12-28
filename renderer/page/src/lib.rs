@@ -45,7 +45,7 @@ pub use renderer_web::request::{
     Sides, SourceGuard, Use, Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
-pub use renderer_web::root::{Around, Flags};
+pub use renderer_web::root::{Around, Flags, Inherited};
 use renderer_web::script::{self, Prepared, Prepares};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::simple_dialog::Kind as Asks;
@@ -1034,6 +1034,11 @@ impl<'s> Pages<'s> {
     /// What scripts threw that nothing caught and no listener canceled since this was asked last, on whatever path.
     pub fn threw(&mut self) -> Vec<String> {
         std::mem::take(&mut thread(&mut self.interpreter).threw)
+    }
+
+    /// How many elements the looks for the largest paint and for shifts of the layout came to so far, on whatever path.
+    pub fn looked(&mut self) -> usize {
+        thread(&mut self.interpreter).looks.came_to
     }
 
     /// Goes on until the page rests.

@@ -13,7 +13,21 @@ softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", 
 
 # The X11 connection the clipboard is owned over (src/clipboard.rs): the version winit already locks.
 [target.'cfg(target_os = "linux")'.dependencies]
-x11rb = { version = "=0.13.2", default-features = false }
+x11rb = { version = "=0.13.2", default-features = false, features = ["xfixes"] }
+
+# Declarations of the systems' own clipboards, of the versions that winit already locks.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.5.3"
+objc2-app-kit = { version = "=0.2.2", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-foundation = { version = "=0.2.2", default-features = false, features = ["std", "NSString"] }
 
 [lints]
 workspace = true

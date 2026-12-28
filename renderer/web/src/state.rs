@@ -281,9 +281,7 @@ impl Elements for States<'_> {
                 let name = self.mem.get(r).name();
                 let svg =
                     name.space() == Space::Svg && *self.store.text(name.local()) == Text::from("a");
-                let href = QName::new(Space::XLink, self.store.name("href"));
-                let linked =
-                    || Attributes::find(self.mem, node::attributes(self.mem, r), href).is_some();
+                let linked = || renderer_dom::attributes::linked(self.store, self.mem, r).is_some();
                 self.is_one(r, &["a", "area"]) && self.has(r, "href")
                     || svg && (self.has(r, "href") || linked())
             }

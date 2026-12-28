@@ -437,6 +437,11 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let address = format!("{origin}/{name}.html");
     let sources = [("location.href", &address[..]), ("location.origin", origin)];
     let headers = headers_of(&bytes);
+    let (permissions, headers): (Vec<_>, Vec<_>) = headers
+        .into_iter()
+        .partition(|(name, _)| name == "Permissions-Policy");
+    let permissions: Vec<String> = permissions.into_iter().map(|(_, value)| value).collect();
+    let permissions = permissions.join(", ");
     let policies: Vec<(bool, &str)> = headers
         .iter()
         .map(|(name, value)| (!name.ends_with("-Only"), &value[..]))
@@ -456,6 +461,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             ..Navigated::default()
         },
         window,
+        permissions: &permissions,
         ..Visit::of(&sources)
     };
     pages.open(&mut world, &visit);
@@ -1540,6 +1546,11 @@ fn a_key_asks_for_the_menu_as_in_chrome() {
 }
 
 #[test]
+fn a_document_may_do_what_is_handed_down_to_it_as_in_chrome() {
+    check("feature-policy");
+}
+
+#[test]
 fn a_scroller_moves_animations_as_in_chrome() {
     check("scroll-timelines");
 }
@@ -1552,6 +1563,11 @@ fn a_selection_beyond_the_edge() {
 #[test]
 fn a_text_is_copied_and_pasted_as_in_chrome() {
     check("clipboard");
+}
+
+#[test]
+fn a_policy_keeps_a_page_from_the_clipboard_as_in_chrome() {
+    check("clipboard-policy");
 }
 
 #[test]
@@ -1834,6 +1850,11 @@ fn a_use_shows_what_another_file_has_as_in_chrome() {
 }
 
 #[test]
+fn a_reference_of_svg_to_the_page_by_its_address_is_its_own_as_in_chrome() {
+    check("svg-own-address");
+}
+
+#[test]
 fn animations_of_svg_are_as_in_chrome() {
     check("svg-smil");
 }
@@ -1851,6 +1872,11 @@ fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
 #[test]
 fn documents_without_a_window_are_as_in_chrome() {
     check("unshown-documents");
+}
+
+#[test]
+fn live_collections_follow_the_changes_as_in_chrome() {
+    check("collection-changes");
 }
 
 #[test]
@@ -2314,6 +2340,7 @@ fn a_person_edits_around_controls_as_in_chrome() {
     check("editing-within");
     check("editing-buttons");
     check("editing-beside");
+    check("editing-outside");
     const APART: Apart = &[(
         "the range moves field DIV0 ",
         "a range that a script had of the selection moves it while a field has the focus: Chrome goes by that range still",
@@ -2367,4 +2394,9 @@ fn commands_write_in_a_field_as_in_chrome() {
         ),
     ];
     check_apart("commands-fields", &MODES, APART);
+}
+
+#[test]
+fn a_line_of_a_field_is_deleted_as_in_chrome() {
+    check("field-lines");
 }

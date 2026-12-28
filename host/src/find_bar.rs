@@ -8,12 +8,12 @@
 
 use raster::path::{Area, Path, Point, Rect};
 
-use crate::edit_line::{EditLine, Field};
 use crate::lettering::{Sheet, plain};
 use crate::page_view::Place;
 use crate::screen::{BLUE, FAINT, INK, MUTED, PAPER};
 use crate::solving::Root;
 use crate::text_edit::TextEdit;
+use crate::toolbar;
 
 /// What the window shows of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -166,7 +166,6 @@ pub struct Layout {
     sheet: Sheet,
     frame: Rect,
     parts: Vec<(Rect, Part)>,
-    pub line: Option<EditLine>,
 }
 
 const WIDTH: f32 = 436.0;
@@ -255,15 +254,16 @@ impl Layout {
             right: until,
             ..frame
         };
-        let line = (field.right > field.left).then(|| {
-            let text = [(&shown.field.text[..], INK)];
-            let edit = if shown.has_keys {
-                Ok(&shown.field)
+        if field.right > field.left {
+            let begins = [field.left, own.baseline(field.top, field.bottom)];
+            sheet.keep_in(Some(field));
+            if shown.has_keys {
+                toolbar::edited(&mut sheet, by, own, (begins, field), &shown.field);
             } else {
-                Err(&text[..])
-            };
-            EditLine::draw(Field::Find, (&mut sheet, by), own, field, edit)
-        });
+                sheet.text(own, begins, &shown.field.text, INK);
+            }
+            sheet.keep_in(None);
+        }
         if shown.has_keys {
             let below = Rect {
                 left: field.left,
@@ -278,7 +278,6 @@ impl Layout {
             sheet,
             frame,
             parts,
-            line,
         }
     }
 

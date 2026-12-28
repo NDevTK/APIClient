@@ -101,14 +101,25 @@ pub fn write_of(
     let (from, to) = states.chosen(r, units.len() as u32);
     let (from, to) = (from as usize, to as usize);
     let is_word = keys.control;
+    // Residual. Not covered: a line that the field's width breaks, whose part before it goes too. The next diff builds: the lines of
+    // `layout/fields.rs` asked here. Absence shows as: more than a line gone by Ctrl+Shift+Backspace in a textarea.
+    let is_line = keys.control && keys.shift;
     let gone = |kinds: [&'static str; 2], is_on: bool| {
         let end = match (from == to, is_word) {
             (false, _) => to,
+            (true, _) if is_line => {
+                let start = units[..from].iter().rposition(|unit| *unit == 0x0A);
+                start.map_or(0, |start| start + 1)
+            }
             (true, false) => beside(&units, from, is_on),
             (true, true) => word(&units, from, is_on),
         };
         Write {
-            kind: kinds[usize::from(is_word && from == to)],
+            kind: match from == to {
+                true if is_line => "deleteSoftLineBackward",
+                true if is_word => kinds[1],
+                _ => kinds[0],
+            },
             data: None,
             from: from.min(end),
             to: to.max(end),
@@ -116,8 +127,13 @@ pub fn write_of(
         }
     };
     match key {
-        "Backspace" => return Some(gone(["deleteContentBackward", "deleteWordBackward"], false)),
-        "Delete" => return Some(gone(["deleteContentForward", "deleteWordForward"], true)),
+        "Delete" if is_line => return None,
+        "Backspace" => {
+            return Some(gone(["deleteContentBackward", "deleteWordBackward"], false));
+        }
+        "Delete" => {
+            return Some(gone(["deleteContentForward", "deleteWordForward"], true));
+        }
         _ if text.is_empty() || keys.control => return None,
         _ => {}
     }

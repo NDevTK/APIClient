@@ -32,12 +32,6 @@ enum Application {
 #[derive(Clone, Debug, Default)]
 pub struct Entry {
     pub address: String,
-    /// What the document called itself last.
-    pub title: String,
-    /// The person typed the address.
-    pub is_typed: bool,
-    /// It is there to show an attack, which nothing keeps beyond the session.
-    pub is_attack: bool,
     /// The "classic history API state" as the page's renderer serialized it, empty for null.
     pub state: Vec<u8>,
     /// The document that asked for this one, as it was then: its "initiator origin" and "request referrer". None for one that the
@@ -241,32 +235,6 @@ impl NavigationController {
     pub fn current_url(&self) -> Option<&str> {
         self.current
             .map(|current| self.entries[current].address.as_str())
-    }
-
-    /// The document at the current entry calls itself so.
-    pub fn is_titled(&mut self, title: &str) {
-        if let Some(current) = self.current {
-            title.clone_into(&mut self.entries[current].title);
-        }
-    }
-
-    pub fn is_attack(&self) -> bool {
-        self.current.is_some_and(|at| self.entries[at].is_attack)
-    }
-
-    /// All of them, and which is the current one, if there is any.
-    pub fn entries(&self) -> Option<(&[Entry], usize)> {
-        self.current.map(|current| (&self.entries[..], current))
-    }
-
-    /// The history of a tab of another session, whose document is not there.
-    pub fn restored(entries: Vec<Entry>, current: usize) -> NavigationController {
-        assert!(current < entries.len(), "one of them is the current one");
-        NavigationController {
-            entries,
-            current: Some(current),
-            ..NavigationController::default()
-        }
     }
 
     /// How many entries are before the current one and behind it.

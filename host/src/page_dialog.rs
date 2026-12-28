@@ -16,7 +16,6 @@ use fetch_metadata::Origin;
 use raster::path::{Area, Rect};
 
 use crate::confirmation::PROTECTION;
-use crate::edit_line::{self, EditLine};
 use crate::fetch::{FetchId, serialized_origin};
 use crate::file_chooser::PAGE;
 use crate::lettering::{Sheet, Type, plain};
@@ -24,6 +23,7 @@ use crate::page_view::Place;
 use crate::screen::{BLUE, CHOSEN, FAINT, INK, MUTED, PAPER};
 use crate::solving::Root;
 use crate::text_edit::TextEdit;
+use crate::toolbar;
 
 /// What the window shows of one.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -262,7 +262,6 @@ pub struct Layout {
     sheet: Sheet,
     frame: Rect,
     parts: Vec<(Rect, Part)>,
-    pub lines: Vec<EditLine>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -406,7 +405,7 @@ impl Layout {
             sheet.text(own, [from, own.baseline(at, at + LINE * by)], line, INK);
             at += LINE * by;
         }
-        let (mut parts, mut lines) = (Vec::new(), Vec::new());
+        let mut parts = Vec::new();
         let labels = shown.fields.iter().map(|field| own.width(field.label));
         let beside = labels.fold(0.0, f32::max);
         let beside = if beside > 0.0 {
@@ -427,11 +426,12 @@ impl Layout {
             let has_keys = place == shown.at;
             let edge = if has_keys { (2.0, BLUE) } else { (1.0, FAINT) };
             sheet.frame_round(area, 8.0 * by, edge.0 * by, edge.1);
-            let hidden = field.edit.hidden('\u{2022}');
-            let edit = if field.is_secret {
-                &hidden
-            } else {
-                &field.edit
+            let edit = match field.is_secret {
+                true => &TextEdit {
+                    text: "\u{2022}".repeat(field.edit.text.chars().count()),
+                    ..field.edit
+                },
+                false => &field.edit,
             };
             let within = Rect {
                 left: area.left + 10.0 * by,
@@ -439,10 +439,13 @@ impl Layout {
                 ..area
             };
             if !within.is_empty() {
-                let text = [(&edit.text[..], INK)];
-                let edit = if has_keys { Ok(edit) } else { Err(&text[..]) };
-                let field = edit_line::Field::Dialog(place);
-                lines.push(EditLine::draw(field, (&mut sheet, by), own, within, edit));
+                let begins = [within.left, own.baseline(area.top, area.bottom)];
+                sheet.keep_in(Some(within));
+                match has_keys {
+                    true => toolbar::edited(&mut sheet, by, own, (begins, within), edit),
+                    false => _ = sheet.text(own, begins, &edit.text, INK),
+                }
+                sheet.keep_in(None);
             }
             at += 48.0 * by;
         }
@@ -489,7 +492,6 @@ impl Layout {
             sheet,
             frame,
             parts,
-            lines,
         }
     }
 
