@@ -193,8 +193,15 @@ impl States<'_> {
             || is(&["embed"]) && (has("src") || has("type"))
             || is(&["audio", "video"]) && has("controls")
             || self.is_summary(r)
-            || self.is_host_of_edits(r);
+            || self.is_host_of_edits(r)
+            || self.is_root_of_design(r);
         if is_able { Able::Shown } else { Able::Scrolls }
+    }
+
+    /// Whether the element is the root of a document whose `designMode` is on.
+    fn is_root_of_design(self, r: Ref<Node>) -> bool {
+        let page = self.mem.get(r).owner();
+        node::is_designed(self.mem, page) && crate::node::document_element(self.mem, page) == r
     }
 
     /// Whether Tab stops at the element where it can have the focus: §6.6.3 "sequential focus navigation".
@@ -522,9 +529,12 @@ pub fn follows(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[Value; 2]> {
         store: interpreter.store,
         mem,
     };
-    // The body of a document that is edited as a whole takes none, and then nothing has it.
-    let to = Some(host).filter(|host| states.is_host_of_edits(*host));
-    let is_new = to != kept::focused(mem, window::document(interpreter, mem));
+    let page = window::document(interpreter, mem);
+    // The body of a document that is edited as a whole takes none, and then nothing has it, and what is outside of the body has the root do.
+    let takes =
+        |host: &Ref<Node>| states.is_host_of_edits(*host) || states.is_root_of_design(*host);
+    let to = Some(host).filter(takes);
+    let is_new = to != kept::focused(mem, page);
     let to = to.map_or(Value::HOLE, Value::object);
     is_new.then_some([to, Value::int(SCRIPTED | PRESSED)])
 }
