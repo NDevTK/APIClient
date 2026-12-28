@@ -1,0 +1,49 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id=host contenteditable></div>
+<script>
+/*print*/
+  // `[` and `]` are the anchor and the focus, in texts or between nodes; `|` is both.
+  const put = (html) => {
+    host.innerHTML = html.replaceAll('|', '[]').replace('[', '<!--[-->').replace(']', '<!--]-->');
+    const ends = {}, walk = document.createTreeWalker(host, NodeFilter.SHOW_COMMENT), all = [];
+    while (walk.nextNode()) all.push(walk.currentNode);
+    for (const of of all) {
+      const before = of.previousSibling, behind = of.nextSibling;
+      let at;
+      if (before?.nodeType === 3 && behind?.nodeType === 3) { at = [before, before.length]; for (const k in ends) if (ends[k][0] === behind) ends[k] = [before, ends[k][1] + before.length]; before.data += behind.data; behind.remove(); }
+      else if (before?.nodeType === 3) at = [before, before.length];
+      else if (behind?.nodeType === 3) at = [behind, 0];
+      else at = [of.parentNode, [...of.parentNode.childNodes].indexOf(of)];
+      ends[of.data] = at;
+      of.remove();
+    }
+    getSelection().setBaseAndExtent(...ends['['], ...ends[']']);
+  };
+  const place = (node, at) => {
+    const path = [];
+    for (let r = node; r !== host; r = r.parentNode) { if (!r) return 'away'; path.unshift([...r.parentNode.childNodes].indexOf(r)); }
+    return `${path.join('.')}:${at}`;
+  };
+  const chosen = () => { const of = getSelection(); return of.rangeCount ? place(of.anchorNode, of.anchorOffset) + (of.isCollapsed ? '' : ' ' + place(of.focusNode, of.focusOffset)) : 'none'; };
+  const shown = () => JSON.stringify(host.innerHTML.replaceAll('\u00a0', '&nbsp;').replaceAll('&amp;nbsp;', '&nbsp;')) + ' ' + chosen();
+  const says = [];
+  for (const kind of ['beforeinput', 'input']) host.addEventListener(kind, (e) => says.push(`${kind} ${e.inputType} ${JSON.stringify(e.data)} ${e.getTargetRanges().map((of) => place(of.startContainer, of.startOffset) + ' ' + place(of.endContainer, of.endOffset)).join()} ${e.cancelable}`));
+  const does = (html, ...commands) => {
+    put(html);
+    print(html.replaceAll('\n', '\\n'));
+    for (const [name, value] of commands.map((of) => [].concat(of))) {
+      says.length = 0;
+      print(`  ${name} ${value ?? ''} ${document.execCommand(name, false, value)} ${shown()} ${says.join('; ')}`.replaceAll('\n', '\\n'));
+    }
+  };
+  const all = (command, ...pages) => pages.forEach((html) => does(html, ...command));
+  const HTML = ['a|b', '|ab', 'ab|', '|', '<br>|', '|<br>', '<p>a|b</p>', '<p>|ab</p>', '<p>ab|</p>', '<p>|<br></p>', '<p class=c id=i>ab|</p>', '<p class=c id=i>a|b</p>', '<div>a|b</div>', '<div>ab|</div>', '<div>|ab</div>', '<h1>a|b</h1>', '<h1>ab|</h1>', '<h1>|ab</h1>', '<h6>ab|</h6>', '<pre>a|b</pre>', '<pre>ab|</pre>',
+    '<p>a<b>b|c</b>d</p>', '<p>a<b>bc|</b></p>', '<p><b>|bc</b></p>', '<p>a<b>bc</b>|</p>', '<p>a <b>|b</b></p>', '<p>a |b</p>', '<p>a| b</p>', '<p>a[b]c</p>', '<p>[ab]</p>', '<p>a[b</p><p>c]d</p>', 'a<br>|b', 'a<br>b|', 'a|<br>b', '<p>a<br>|b</p>', '<p>a<br>b|</p>',
+    '<ul><li>a|b</ul>', '<ul><li>ab|</ul>', '<ul><li>|ab</ul>', '<ul><li>a<li>|</ul>', '<ul><li>a<li>|<br><li>b</ul>', '<ul><li>|<br></ul>', '<ul><li>a<ul><li>|<br></ul></ul>', '<ol><li><p>a|b</p></ol>', '<ol><li><p>ab|</p></ol>', '<ol><li><p>a</p><p>|<br></p></ol>', '<blockquote>a|b</blockquote>', '<blockquote>ab|</blockquote>', '<blockquote><p>a|b</p></blockquote>', '<blockquote><p>a</p><p>|<br></p></blockquote>',
+    '<table><tr><td>a|b</table>', '<a href=x>a|b</a>', '<a href=x>ab|</a>', '<p><a href=x>ab|</a></p>', '<p><a href=x>|ab</a></p>', '<div><div>a|b</div></div>', '<div><div>ab|</div></div>', '<p>a</p>b|c', 'a|b<p>c</p>', '<p>a<img>|b</p>', '<p>|<img></p>', '<hr>|', '<p>a|\n</p>', '<form>a|b</form>', '<span>a|b</span>', '<section>a|b</section>', '<dl><dt>a|b</dl>', '<p style="text-align:center">a|b</p>', '<b>a|b</b>'];
+  all(['insertParagraph', ['insertText', 'x']], ...HTML);
+  all(['insertLineBreak', ['insertText', 'x']], ...HTML);
+  document.execCommand('defaultParagraphSeparator', false, 'p');
+  all(['insertParagraph', 'insertParagraph'], 'a|b', 'ab|', '|', '<h1>ab|</h1>', '<div>a|b</div>', '<ul><li>a<li>|</ul>');
+</script>

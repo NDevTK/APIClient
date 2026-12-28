@@ -1,0 +1,359 @@
+# Google Chrome for Testing 159.0.8154.112
+a|b
+  delete  true "b" 0:0 input deleteContentBackward null  false
+|ab
+  delete  true "ab" :0 0:0 
+ab|
+  delete  true "a" 0:1 input deleteContentBackward null  false
+abc|
+  delete  true "ab" 0:2 input deleteContentBackward null  false
+a|
+  delete  true "<br>" :0 input deleteContentBackward null  false
+|
+  delete  true "" :0 
+<br>|
+  delete  true "<br>" :1 
+<p>|<br></p>
+  delete  true "" :0 input deleteContentBackward null  false
+<p>a|</p>
+  delete  true "<p><br></p>" 0:0 input deleteContentBackward null  false
+<p>ab</p><p>|cd</p>
+  delete  true "<p>abcd</p>" 0.0:2 input deleteContentBackward null  false
+<p>ab|</p><p>cd</p>
+  delete  true "<p>a</p><p>cd</p>" 0.0:1 input deleteContentBackward null  false
+<p>ab</p><p>|<br></p>
+  delete  true "<p>ab</p>" 0.0:2 input deleteContentBackward null  false
+<p><br></p><p>|ab</p>
+  delete  true "<p>ab</p>" 0.0:0 input deleteContentBackward null  false
+<p>ab</p>|cd
+  delete  true "<p>abcd</p>" 0.0:2 input deleteContentBackward null  false
+ab<p>|cd</p>
+  delete  true "abcd" 0:2 input deleteContentBackward null  false
+ab<p>|cd</p>ef
+  delete  true "abcd<br>ef" 0:2 input deleteContentBackward null  false
+<p><b>ab</b></p><p>|c<i>d</i></p>
+  delete  true "<p><b>ab</b>c<i>d</i></p>" 0.0.0:2 input deleteContentBackward null  false
+a<b>b|</b>c
+  delete  true "ac" 0:1 input deleteContentBackward null  false
+a<b>b</b>|c
+  delete  true "ac" 0:1 input deleteContentBackward null  false
+a<b>|b</b>
+  delete  true "<b>b</b>" 0.0:0 input deleteContentBackward null  false
+<b>a</b>|
+  delete  true "<br>" :0 input deleteContentBackward null  false
+a <b>|b</b>
+  delete  true "a<b>b</b>" 0:1 input deleteContentBackward null  false
+a |b
+  delete  true "ab" 0:1 input deleteContentBackward null  false
+a| b
+  delete  true "&nbsp;b" 0:0 input deleteContentBackward null  false
+a b| c
+  delete  true "a&nbsp; c" 0:2 input deleteContentBackward null  false
+a b |c
+  delete  true "a bc" 0:3 input deleteContentBackward null  false
+ab |
+  delete  true "a" 0:1 input deleteContentBackward null  false
+&nbsp;|a
+  delete  true "a" 0:0 input deleteContentBackward null  false
+a<br>|b
+  delete  true "ab" 0:1 input deleteContentBackward null  false
+a|<br>b
+  delete  true "<br>b" :0 input deleteContentBackward null  false
+a<br><br>|b
+  delete  true "a<br>b" 2:0 input deleteContentBackward null  false
+a<img>|b
+  delete  true "ab" 0:1 input deleteContentBackward null  false
+a|<img>b
+  delete  true "<img>b" :0 input deleteContentBackward null  false
+<img>|
+  delete  true "" :0 input deleteContentBackward null  false
+<hr>|a
+  delete  true "a" 0:0 input deleteContentBackward null  false
+<p>a</p><hr><p>|b</p>
+  delete  true "<p>a</p><p>b</p>" 1.0:0 input deleteContentBackward null  false
+<ul><li>|a</ul>
+  delete  true "<ul><li>a</li></ul>" 0.0:0 0.0.0:0 
+<ul><li>a<li>|b</ul>
+  delete  true "<ul><li>ab</li></ul>" 0.0.0:1 input deleteContentBackward null  false
+<ul><li>a<li>|<br></ul>
+  delete  true "<ul><li>a</li></ul>" 0.0.0:1 input deleteContentBackward null  false
+<ul><li>|<br></ul>
+  delete  true "<div><br></div>" 0:0 input deleteContentBackward null  false
+<p>a</p><ul><li>|b<li>c</ul>
+  delete  true "<p>ab</p><ul><li>c</li></ul>" 0.0:1 input deleteContentBackward null  false
+<ul><li>a</ul><p>|b</p>
+  delete  true "<ul><li>ab</li></ul>" 0.0.0:1 input deleteContentBackward null  false
+<ul><li>a|<li>b</ul>
+  delete  true "<ul><li><br></li><li>b</li></ul>" 0.0:0 input deleteContentBackward null  false
+<ul><li>a|</ul><p>b</p>
+  delete  true "<ul><li><br></li></ul><p>b</p>" 0.0:0 input deleteContentBackward null  false
+<ol><li>a<ul><li>|b</ul></ol>
+  delete  true "<ol><li>ab</li></ol>" 0.0.0:1 input deleteContentBackward null  false
+<table><tr><td>a<td>|b</table>
+  delete  true "<table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>" 0.0.0.1:0 0.0.0.1.0:0 
+<blockquote>|a</blockquote>
+  delete  true "<blockquote>a</blockquote>" 0:0 0.0:0 
+<p>a</p><blockquote>|b</blockquote>
+  delete  true "<p>ab</p>" 0.0:1 input deleteContentBackward null  false
+<pre>a\n|b</pre>
+  delete  true "<pre>ab</pre>" 0.0:1 input deleteContentBackward null  false
+<pre>a|\nb</pre>
+  delete  true "<pre>\nb</pre>" 0.0:0 input deleteContentBackward null  false
+<h1>a</h1><p>|b</p>
+  delete  true "<h1>ab</h1>" 0.0:1 input deleteContentBackward null  false
+<p>a</p><table><tr><td>b</table><p>|c</p>
+  delete  true "<p>a</p><table><tbody><tr><td>b</td></tr></tbody></table>c" 2:0 input deleteContentBackward null  false
+<p>a|</p><table><tr><td>b</table>
+  delete  true "<p><br></p><table><tbody><tr><td>b</td></tr></tbody></table>" 0:0 input deleteContentBackward null  false
+<div>a[b<div>c]d</div>e</div>
+  delete  true "ade<br>" 0:1 input deleteContentBackward null  false
+<p>a</p><h1>|b</h1>
+  delete  true "<p>ab</p>" 0.0:1 input deleteContentBackward null  false
+<div>a<div>|b</div></div>
+  delete  true "ab" 0:1 input deleteContentBackward null  false
+<div><div>a</div>|b</div>
+  delete  true "<div>ab</div>" 0.0:1 input deleteContentBackward null  false
+é|x
+  delete  true "ex" 0:1 input deleteContentBackward null  false
+👨‍👩‍👧|x
+  delete  true "x" 0:0 input deleteContentBackward null  false
+x|👨‍👩‍👧
+  delete  true "👨‍👩‍👧" 0:0 input deleteContentBackward null  false
+🇩🇪|
+  delete  true "<br>" :0 input deleteContentBackward null  false
+a<span contenteditable=false>b</span>|c
+  delete  true "ac" 0:1 input deleteContentBackward null  false
+a|<span contenteditable=false>b</span>c
+  delete  true "<span contenteditable=\"false\">b</span>c" :0 input deleteContentBackward null  false
+<a href=x>a|</a>
+  delete  true "<br>" :0 input deleteContentBackward null  false
+<p>a</p>\n<p>|b</p>
+  delete  true "<p>ab</p>" 0.0:1 input deleteContentBackward null  false
+<p>a</p>\n  <p>|b</p>
+  delete  true "<p>ab</p>" 0.0:1 input deleteContentBackward null  false
+a[b]c
+  delete  true "ac" 0:1 input deleteContentBackward null  false
+[abc]
+  delete  true "<br>" :0 input deleteContentBackward null  false
+<p>[ab]</p>
+  delete  true "<p><br></p>" 0:0 input deleteContentBackward null  false
+<p>[ab]</p><p>c</p>
+  delete  true "<p><br></p><p>c</p>" 0:0 input deleteContentBackward null  false
+<p>a[b</p><p>c]d</p>
+  delete  true "<p>ad</p>" 0.0:1 input deleteContentBackward null  false
+<p>[ab</p><p>c]d</p>
+  delete  true "<p>d</p>" 0.0:0 input deleteContentBackward null  false
+<p>a[b</p><p>cd]</p>
+  delete  true "<p>a</p>" 0.0:1 input deleteContentBackward null  false
+<p>[a</p><p>b]</p>
+  delete  true "<p><br></p>" 0:0 input deleteContentBackward null  false
+<p>a[b</p><p>c</p><p>d]e</p>
+  delete  true "<p>ae</p>" 0.0:1 input deleteContentBackward null  false
+<p>a[</p><p>]b</p>
+  delete  true "<p>ab</p>" 0.0:1 input deleteContentBackward null  false
+<p>[a</p><p>]b</p>
+  delete  true "<p>b</p>" 0.0:0 input deleteContentBackward null  false
+<b>[a]</b>b
+  delete  true "b" 0:0 input deleteContentBackward null  false
+a<b>[b]</b>c
+  delete  true "ac" 0:1 input deleteContentBackward null  false
+a[<b>b</b>]c
+  delete  true "ac" 0:1 input deleteContentBackward null  false
+a [b] c
+  delete  true "a&nbsp; c" 0:2 input deleteContentBackward null  false
+a[ b] c
+  delete  true "a c" 0:1 input deleteContentBackward null  false
+a[ ]b
+  delete  true "ab" 0:1 input deleteContentBackward null  false
+<ul><li>a[b<li>c]d</ul>
+  delete  true "<ul><li>ad</li></ul>" 0.0.0:1 input deleteContentBackward null  false
+<ul><li>[a<li>b]</ul>
+  delete  true "<ul><li><br></li></ul>" 0.0:0 input deleteContentBackward null  false
+<p>a[b</p><ul><li>c]d<li>e</ul>
+  delete  true "<p>ad</p><ul><li>e</li></ul>" 0.0:1 input deleteContentBackward null  false
+<ul><li>a[b</ul><p>c]d</p>
+  delete  true "<ul><li>ad</li></ul>" 0.0.0:1 input deleteContentBackward null  false
+<table><tr><td>[a<td>b]</table>
+  delete  true "<br>" :0 input deleteContentBackward null  false
+<table><tr><td>a[b<td>c]d</table>
+  delete  true "<table><tbody><tr><td>a</td><td>d</td></tr></tbody></table>" 0.0.0.0.0:1 input deleteContentBackward null  false
+<p>a[b</p><table><tr><td>c]d<td>e</table>
+  delete  true "<p>a</p><table><tbody><tr><td>d</td><td>e</td></tr></tbody></table>" 0.0:1 input deleteContentBackward null  false
+<p>a[b</p><hr><p>c]d</p>
+  delete  true "<p>ad</p>" 0.0:1 input deleteContentBackward null  false
+<h1>a[b</h1><p>c]d</p>
+  delete  true "<h1>ad</h1>" 0.0:1 input deleteContentBackward null  false
+<p style="color:red">a[b</p><p style="color:blue">c]d</p>
+  delete  true "<p style=\"color:red\">a<span style=\"color: blue;\">d</span></p>" 0.0:1 input deleteContentBackward null  false
+a[b<br>c]d
+  delete  true "ad" 0:1 input deleteContentBackward null  false
+[a<br>]b
+  delete  true "b" 0:0 input deleteContentBackward null  false
+a[<br>]b
+  delete  true "ab" 0:1 input deleteContentBackward null  false
+<p>a[b</p>c]d
+  delete  true "<p>ad</p>" 0.0:1 input deleteContentBackward null  false
+<a href=x>[ab]</a>c
+  delete  true "c" 0:0 input deleteContentBackward null  false
+<span style="color:red">[a]</span>b
+  delete  true "b" 0:0 input deleteContentBackward null  false
+<p><b>[a]</b></p>
+  delete  true "<p><br></p>" 0:0 input deleteContentBackward null  false
+a|b
+  forwardDelete  true "a" 0:1 input deleteContentForward null  false
+|ab
+  forwardDelete  true "b" 0:0 input deleteContentForward null  false
+ab|
+  forwardDelete  true "ab" 0:2 
+abc|
+  forwardDelete  true "abc" 0:3 
+a|
+  forwardDelete  true "a" 0:1 
+|
+  forwardDelete  true "" :0 
+<br>|
+  forwardDelete  true "<br>" :1 
+<p>|<br></p>
+  forwardDelete  true "<p><br></p>" 0:0 
+<p>a|</p>
+  forwardDelete  true "<p>a</p>" 0.0:1 
+<p>ab</p><p>|cd</p>
+  forwardDelete  true "<p>ab</p><p>d</p>" 1.0:0 input deleteContentForward null  false
+<p>ab|</p><p>cd</p>
+  forwardDelete  true "<p>abcd</p>" 0.0:2 input deleteContentForward null  false
+<p>ab</p><p>|<br></p>
+  forwardDelete  true "<p>ab</p><p><br></p>" 1:0 
+<p><br></p><p>|ab</p>
+  forwardDelete  true "<p><br></p><p>b</p>" 1.0:0 input deleteContentForward null  false
+<p>ab</p>|cd
+  forwardDelete  true "<p>ab</p>d" 1:0 input deleteContentForward null  false
+ab<p>|cd</p>
+  forwardDelete  true "ab<p>d</p>" 1.0:0 input deleteContentForward null  false
+ab<p>|cd</p>ef
+  forwardDelete  true "ab<p>d</p>ef" 1.0:0 input deleteContentForward null  false
+<p><b>ab</b></p><p>|c<i>d</i></p>
+  forwardDelete  true "<p><b>ab</b></p><p><i>d</i></p>" 1.0.0:0 input deleteContentForward null  false
+a<b>b|</b>c
+  forwardDelete  true "a<b>b</b>" 1.0:1 input deleteContentForward null  false
+a<b>b</b>|c
+  forwardDelete  true "a<b>b</b>" 1.0:1 input deleteContentForward null  false
+a<b>|b</b>
+  forwardDelete  true "a" 0:1 input deleteContentForward null  false
+<b>a</b>|
+  forwardDelete  true "<b>a</b>" :1 
+a <b>|b</b>
+  forwardDelete  true "a&nbsp;" 0:2 input deleteContentForward null  false
+a |b
+  forwardDelete  true "a&nbsp;" 0:2 input deleteContentForward null  false
+a| b
+  forwardDelete  true "ab" 0:1 input deleteContentForward null  false
+a b| c
+  forwardDelete  true "a bc" 0:3 input deleteContentForward null  false
+a b |c
+  forwardDelete  true "a b&nbsp;" 0:4 input deleteContentForward null  false
+ab |
+  forwardDelete  true "ab " 0:3 
+&nbsp;|a
+  forwardDelete  true "&nbsp;" 0:1 input deleteContentForward null  false
+a<br>|b
+  forwardDelete  true "a<br><br>" :2 input deleteContentForward null  false
+a|<br>b
+  forwardDelete  true "ab" 0:1 input deleteContentForward null  false
+a<br><br>|b
+  forwardDelete  true "a<br><br><br>" :3 input deleteContentForward null  false
+a<img>|b
+  forwardDelete  true "a<img>" :2 input deleteContentForward null  false
+a|<img>b
+  forwardDelete  true "ab" 0:1 input deleteContentForward null  false
+<img>|
+  forwardDelete  true "<img>" :1 
+<hr>|a
+  forwardDelete  true "<hr><br>" :1 input deleteContentForward null  false
+<p>a</p><hr><p>|b</p>
+  forwardDelete  true "<p>a</p><hr><p><br></p>" 2:0 input deleteContentForward null  false
+<ul><li>|a</ul>
+  forwardDelete  true "<ul><li><br></li></ul>" 0.0:0 input deleteContentForward null  false
+<ul><li>a<li>|b</ul>
+  forwardDelete  true "<ul><li>a</li><li><br></li></ul>" 0.1:0 input deleteContentForward null  false
+<ul><li>a<li>|<br></ul>
+  forwardDelete  true "<ul><li>a</li><li><br></li></ul>" 0.1:0 
+<ul><li>|<br></ul>
+  forwardDelete  true "<ul><li><br></li></ul>" 0.0:0 
+<p>a</p><ul><li>|b<li>c</ul>
+  forwardDelete  true "<p>a</p><ul><li><br></li><li>c</li></ul>" 1.0:0 input deleteContentForward null  false
+<ul><li>a</ul><p>|b</p>
+  forwardDelete  true "<ul><li>a</li></ul><p><br></p>" 1:0 input deleteContentForward null  false
+<ul><li>a|<li>b</ul>
+  forwardDelete  true "<ul><li>ab</li></ul>" 0.0.0:1 input deleteContentForward null  false
+<ul><li>a|</ul><p>b</p>
+  forwardDelete  true "<ul><li>ab</li></ul>" 0.0.0:1 input deleteContentForward null  false
+<ol><li>a<ul><li>|b</ul></ol>
+  forwardDelete  true "<ol><li>a<ul><li><br></li></ul></li></ol>" 0.0.1.0:0 input deleteContentForward null  false
+<table><tr><td>a<td>|b</table>
+  forwardDelete  true "<table><tbody><tr><td>a</td><td><br></td></tr></tbody></table>" 0.0.0.1:0 input deleteContentForward null  false
+<blockquote>|a</blockquote>
+  forwardDelete  true "<blockquote><br></blockquote>" 0:0 input deleteContentForward null  false
+<p>a</p><blockquote>|b</blockquote>
+  forwardDelete  true "<p>a</p><blockquote><br></blockquote>" 1:0 input deleteContentForward null  false
+<pre>a\n|b</pre>
+  forwardDelete  true "<pre>a\n<br></pre>" 0:1 input deleteContentForward null  false
+<pre>a|\nb</pre>
+  forwardDelete  true "<pre>ab</pre>" 0.0:1 input deleteContentForward null  false
+<h1>a</h1><p>|b</p>
+  forwardDelete  true "<h1>a</h1><p><br></p>" 1:0 input deleteContentForward null  false
+<p>a</p><table><tr><td>b</table><p>|c</p>
+  forwardDelete  true "<p>a</p><table><tbody><tr><td>b</td></tr></tbody></table><p><br></p>" 2:0 input deleteContentForward null  false
+<p>a|</p><table><tr><td>b</table>
+  forwardDelete  true "<p>a</p><table><tbody><tr><td>b</td></tr></tbody></table>" 0.0:1 :2 input deleteContentForward ""  false
+<p>a</p><h1>|b</h1>
+  forwardDelete  true "<p>a</p><h1><br></h1>" 1:0 input deleteContentForward null  false
+<div>a<div>|b</div></div>
+  forwardDelete  true "a<div><br></div>" 1:0 input deleteContentForward null  false
+<div><div>a</div>|b</div>
+  forwardDelete  true "<div>a</div><br>" :1 input deleteContentForward null  false
+é|x
+  forwardDelete  true "é" 0:2 input deleteContentForward null  false
+👨‍👩‍👧|x
+  forwardDelete  true "👨‍👩‍👧" 0:8 input deleteContentForward null  false
+x|👨‍👩‍👧
+  forwardDelete  true "x" 0:1 input deleteContentForward null  false
+🇩🇪|
+  forwardDelete  true "🇩🇪" 0:4 
+a<span contenteditable=false>b</span>|c
+  forwardDelete  true "a<span contenteditable=\"false\">b</span>" :2 input deleteContentForward null  false
+a|<span contenteditable=false>b</span>c
+  forwardDelete  true "ac" 0:1 input deleteContentForward null  false
+<a href=x>a|</a>
+  forwardDelete  true "<a href=\"x\">a</a>" 0.0:1 
+<p>a</p>\n<p>|b</p>
+  forwardDelete  true "<p>a</p>\n<p><br></p>" 2:0 input deleteContentForward null  false
+<p>a</p>\n  <p>|b</p>
+  forwardDelete  true "<p>a</p>\n  <p><br></p>" 2:0 input deleteContentForward null  false
+<p>ab|</p>
+  delete  true "<p>a</p>" 0.0:1 input deleteContentBackward null  false
+  delete  true "<p><br></p>" 0:0 input deleteContentBackward null  false
+  insertText x true "<p>x</p>" 0.0:1 input insertText "x"  false
+<b>ab|</b>c
+  delete  true "<b>a</b>c" 0.0:1 input deleteContentBackward null  false
+  delete  true "c" 0:0 input deleteContentBackward null  false
+  insertText x true "<b>x</b>c" 0.0:1 input insertText "x"  false
+<p>a</p><p>b|</p>
+  delete  true "<p>a</p><p><br></p>" 1:0 input deleteContentBackward null  false
+  delete  true "<p>a</p>" 0.0:1 input deleteContentBackward null  false
+  insertText x true "<p>ax</p>" 0.0:2 input insertText "x"  false
+<ul><li>ab|</ul>
+  delete  true "<ul><li>a</li></ul>" 0.0.0:1 input deleteContentBackward null  false
+  delete  true "<ul><li><br></li></ul>" 0.0:0 input deleteContentBackward null  false
+  insertText x true "<ul><li>x</li></ul>" 0.0.0:1 input insertText "x"  false
+<p>a<b>b|</b></p>
+  delete  true "<p>a</p>" 0.0:1 input deleteContentBackward null  false
+  delete  true "<p><br></p>" 0:0 input deleteContentBackward null  false
+  insertText x true "<p>x</p>" 0.0:1 input insertText "x"  false
+<p><b>[ab]</b></p>
+  delete  true "<p><br></p>" 0:0 input deleteContentBackward null  false
+  delete  true "" :0 input deleteContentBackward null  false
+  insertText x true "<b>x</b>" 0.0:1 input insertText "x"  false
+<p>a</p><p><b>[b]</b></p>
+  delete  true "<p>a</p><p><br></p>" 1:0 input deleteContentBackward null  false
+  delete  true "<p>a</p>" 0.0:1 input deleteContentBackward null  false
+  insertText x true "<p>ax</p>" 0.0:2 input insertText "x"  false

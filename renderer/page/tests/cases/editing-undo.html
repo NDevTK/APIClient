@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id=host contenteditable></div>
+<script>
+/*print*/
+  // `[` and `]` are the anchor and the focus, in texts or between nodes; `|` is both.
+  const put = (html) => {
+    host.innerHTML = html.replaceAll('|', '[]').replace('[', '<!--[-->').replace(']', '<!--]-->');
+    const ends = {}, walk = document.createTreeWalker(host, NodeFilter.SHOW_COMMENT), all = [];
+    while (walk.nextNode()) all.push(walk.currentNode);
+    for (const of of all) {
+      const before = of.previousSibling, behind = of.nextSibling;
+      let at;
+      if (before?.nodeType === 3 && behind?.nodeType === 3) { at = [before, before.length]; for (const k in ends) if (ends[k][0] === behind) ends[k] = [before, ends[k][1] + before.length]; before.data += behind.data; behind.remove(); }
+      else if (before?.nodeType === 3) at = [before, before.length];
+      else if (behind?.nodeType === 3) at = [behind, 0];
+      else at = [of.parentNode, [...of.parentNode.childNodes].indexOf(of)];
+      ends[of.data] = at;
+      of.remove();
+    }
+    getSelection().setBaseAndExtent(...ends['['], ...ends[']']);
+  };
+  const place = (node, at) => {
+    const path = [];
+    for (let r = node; r !== host; r = r.parentNode) { if (!r) return 'away'; path.unshift([...r.parentNode.childNodes].indexOf(r)); }
+    return `${path.join('.')}:${at}`;
+  };
+  const chosen = () => { const of = getSelection(); return of.rangeCount ? place(of.anchorNode, of.anchorOffset) + (of.isCollapsed ? '' : ' ' + place(of.focusNode, of.focusOffset)) : 'none'; };
+  const shown = () => JSON.stringify(host.innerHTML.replaceAll('\u00a0', '&nbsp;').replaceAll('&amp;nbsp;', '&nbsp;')) + ' ' + chosen();
+  const says = [];
+  for (const kind of ['beforeinput', 'input']) host.addEventListener(kind, (e) => says.push(`${kind} ${e.inputType} ${JSON.stringify(e.data)} ${e.getTargetRanges().map((of) => place(of.startContainer, of.startOffset) + ' ' + place(of.endContainer, of.endOffset)).join()} ${e.cancelable}`));
+  const does = (html, ...commands) => {
+    put(html);
+    print(html.replaceAll('\n', '\\n'));
+    for (const [name, value] of commands.map((of) => [].concat(of))) {
+      says.length = 0;
+      print(`  ${name} ${value ?? ''} ${document.execCommand(name, false, value)} ${shown()} ${says.join('; ')}`.replaceAll('\n', '\\n'));
+    }
+  };
+  const all = (command, ...pages) => pages.forEach((html) => does(html, ...command));
+  const x = ['insertText', 'x'], y = ['insertText', 'y'];
+  const can = () => print(`    undo ${document.queryCommandEnabled('undo')} redo ${document.queryCommandEnabled('redo')}`);
+  can();
+  all([x, y, 'undo', 'undo', 'redo', 'redo'], 'a|b'); can();
+  all([x, 'delete', 'delete', 'undo', 'redo'], 'ab|'); can();
+  all(['delete', 'delete', 'undo', 'undo', 'redo'], '<p>a</p><p>b|</p>', '<p>ab|</p>', '<p>a[b]c</p>');
+  all(['forwardDelete', 'forwardDelete', 'undo', 'redo'], '|abc', '<p>a|</p><p>b</p>');
+  all(['insertParagraph', x, 'undo', 'redo'], '<p>a|b</p>', '|', '<ul><li>a|b</ul>');
+  all(['insertLineBreak', x, 'undo', 'redo'], '<p>a|b</p>');
+  all([x, 'insertParagraph', y, 'delete', 'delete', 'delete', 'undo', 'redo'], '<p>ab|</p>');
+  all([x, 'undo', y, 'redo', 'undo'], 'a|b');
+  all(['delete', 'undo', 'redo', 'undo'], '<p>a[b</p><p>c]d</p>', '<p>[ab]</p>', 'a<b>[b]</b>c');
+  put('a|b'); document.execCommand('insertText', false, 'x'); getSelection().collapse(host.firstChild, 1); document.execCommand('insertText', false, 'y'); print(shown());
+  document.execCommand('undo'); print(shown()); document.execCommand('undo'); print(shown()); can();
+  put('a|b'); document.execCommand('insertText', false, 'x'); host.firstChild.data = 'other'; document.execCommand('undo'); print(shown()); can();
+  put('a|b'); document.execCommand('insertText', false, 'x'); host.innerHTML = ''; document.execCommand('undo'); print(shown()); can();
+</script>

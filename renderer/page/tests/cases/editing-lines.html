@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- Lines with nothing in them, a few and very many. -->
+<div id=h contenteditable></div><script>/*print*/
+const h = document.getElementById('h');
+for (const [html, at] of [['<br><br><br>',1],['<br><br><br><br>',2],['a<br><br>b',2],['<br><br>b',1],['a<br><br><br>b',2],['a<br><br><br>b',3],['<p>a</p><br><br><br>b',2],['a<br><br><br>',2],['<br><br><i>x</i>',1],['<br>a',0],['<br>a',1]]) for (const [name, given] of [['insertLineBreak'], ['insertParagraph']]) {
+  h.innerHTML = html;
+  getSelection().collapse(h, at);
+  const said = document.execCommand(name, false, given);
+  const of = getSelection();
+  print(html, at, name, said, h.innerHTML, of.anchorNode === h ? 'h' : of.anchorNode.nodeName + [...h.childNodes].indexOf(of.anchorNode), of.anchorOffset);
+}
+for (const n of [1, 3000]) for (const where of [0, 0.5, 1]) for (const [name, given] of [['insertLineBreak'], ['insertParagraph'], ['insertText', 'x'], ['delete'], ['forwardDelete']]) {
+  h.innerHTML = '<br>'.repeat(n);
+  getSelection().collapse(h, Math.floor(n * where));
+  const said = document.execCommand(name, false, given);
+  const of = getSelection();
+  print(n, where, name, said, h.childNodes.length, of.anchorNode === h ? 'h' : of.anchorNode.nodeName + [...h.childNodes].indexOf(of.anchorNode), of.anchorOffset);
+}
+</script>

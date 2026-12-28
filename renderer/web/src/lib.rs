@@ -444,6 +444,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
                 player::DOCUMENT,
                 policy::DOCUMENT,
         selection::DOCUMENT,
+        editing::exec::DOCUMENT,
         focus::SCOPE,
         view::SCOPE,
         view::DOCUMENT,
