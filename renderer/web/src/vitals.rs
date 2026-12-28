@@ -11,6 +11,9 @@ use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::map::Map;
 use renderer_js::object::{Class, ObjectValue, Row};
+use renderer_layout::fresh::Before;
+use std::collections::VecDeque;
+use std::hash::{BuildHasher, RandomState};
 
 record! {
     pub struct Vitals = 172 {
@@ -43,10 +46,18 @@ record! {
         pub painted: Ref<Map>,
         /// One more than how many changes the document and its pictures had as `largest_paint` looked last, or 0.
         pub looked: u32,
-        /// The same of `layout_shift`.
+        /// The same of `layout_shift`, with how often something was scrolled.
         pub shifted: u32,
         /// Where each box was in the last frame, as `layout_shift` has it, or none before the first.
         pub places: Ref<Map>,
+        /// The boxes that carried others elsewhere then, as `layout_shift` has them.
+        pub carriers: Ref<Map>,
+        /// How far the window was scrolled then.
+        pub scrolled: [f64; 2],
+        /// By what `Looks` knows the last look of `largest_paint` and that of `layout_shift`: another number is none of theirs.
+        pub names: [f64; 2],
+        /// The elements with a picture on its way as `largest_paint` came to them.
+        pub awaits: List<Value>,
     }
 }
 
@@ -74,6 +85,39 @@ pub const OWN: u32 = 5;
 
 pub fn of(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Vitals> {
     mem.get(tasks::of(interpreter, mem)).vitals
+}
+
+/// What the last looks of the windows of a thread know of the boxes that they saw: see `fresh`. No record names it, so the path that has no
+/// look here goes over all of its boxes, and what it finds is the same.
+#[derive(Default)]
+pub struct Looks {
+    all: VecDeque<(f64, Before)>,
+    last: u64,
+    /// How many elements they came to, for a test of what a frame costs.
+    pub came_to: usize,
+}
+
+impl Looks {
+    /// So many windows of a page change at once, for two looks each.
+    const MOST: usize = 16;
+
+    pub fn take(&mut self, name: f64) -> Before {
+        let at = self.all.iter().position(|(of, _)| *of == name);
+        let found = at.and_then(|at| self.all.remove(at));
+        found.map(|(_, before)| before).unwrap_or_default()
+    }
+
+    /// The name of this one from now on, which no other process gave to one.
+    pub fn keep(&mut self, before: Before) -> f64 {
+        if self.last == 0 {
+            self.last = RandomState::new().hash_one(0) >> 12;
+        }
+        self.last += 1;
+        self.all.truncate(Self::MOST - 1);
+        let name = self.last as f64;
+        self.all.push_front((name, before));
+        name
+    }
 }
 
 pub fn cells(mem: &Mem, entry: Value) -> Cells<Value> {
