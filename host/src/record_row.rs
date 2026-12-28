@@ -307,7 +307,7 @@ pub fn operation(o: &Operation) -> String {
 
 /// The endpoint `g` as one row over its records and what the page itself sent there, as `feed` holds them. Records whose
 /// requests read the same are one of its requests, the one that says most: what an attacker chooses of it first, then the
-/// one the page's code came nearest to sending.
+/// one the page's code came nearest to sending, with the visit's own texts where those lead to one.
 pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
     let mut sent: Vec<(RowKey, &ObservedRow)> = Vec::new();
     for k in &g.observed {
@@ -330,7 +330,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         Provenance::Derived => 1,
         Provenance::Forced => 2,
     };
-    records.sort_by_key(|(_, a)| (a.class != RecordClass::SecurityApi, near(a)));
+    records.sort_by_key(|(_, a)| (a.class != RecordClass::SecurityApi, near(a), a.rests_on()));
     let mut read = BTreeSet::new();
     records.retain(|(_, a)| read.insert(as_read(&RequestText::new(a))));
     let rows: Vec<Record> = records.iter().map(|(_, a)| api(a)).collect();
