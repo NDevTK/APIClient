@@ -2547,3 +2547,52 @@ fn a_module_calls_deeply() {
         &["1800030000 RangeError"],
     );
 }
+
+/// A site that read a global name, or a property beyond the cells of its object's row, reads what is there now, whatever became of the object's
+/// other keys.
+#[test]
+fn what_a_site_remembers_is_there_still() {
+    let source = r#"
+var first = 1;
+for (let i = 0; i < 700; i++) globalThis["g" + i] = i;
+const read = () => { try { return g5; } catch (e) { return e.message; } };
+const has = () => typeof g5;
+print(read(), read(), has());
+g5 = "written";
+print(read(), first);
+delete globalThis.g3;
+print(read(), read());
+delete globalThis.g5;
+print(read(), has());
+for (let i = 0; i < 400; i++) delete globalThis["g" + (i + 100)];
+globalThis.g5 = "again";
+print(read(), read(), has());
+Object.defineProperty(globalThis, "g5", { get() { return "got " + first++; }, configurable: true });
+print(read(), read(), has());
+Object.defineProperty(globalThis, "g5", { value: "fixed", configurable: true });
+print(read(), read());
+delete globalThis.g5;
+const large = () => { const o = {}; for (let i = 0; i < 40; i++) o["k" + i] = i; return o; };
+const far = (o) => o.k39, put = (o, v) => { o.k38 = v; o.other = v; return o.k38 + o.other; };
+const [a, b] = [large(), large()];
+print(far(a), far(b), far(a), put(a, 1), put(b, 2), put(a, 3), a.k38, b.k38, Object.keys(b).length, a.other);
+const heir = Object.create(a);
+const above = (o) => o.k37;
+print(above(heir), above(heir)); a.k37 = "changed"; print(above(heir)); delete a.k36; print(above(heir), a.k39); heir.k37 = 0; print(above(heir));
+"#;
+    let expected = [
+        "5 5 number",
+        "written 1",
+        "written written",
+        "g5 is not defined undefined",
+        "again again string",
+        "got 1 got 2 string",
+        "fixed fixed",
+        "39 39 39 2 4 6 3 2 41 3",
+        "37 37",
+        "changed",
+        "changed 39",
+        "0",
+    ];
+    check(source, &expected);
+}
