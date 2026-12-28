@@ -9,8 +9,8 @@ import { killsLate, report } from './host_session.mjs';
 
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Starts the host at `/` of a server that has `answer(pathname, res)` answer all but `/told`. */
-export async function scripted(program, answer) {
+/** Starts the host at `/` of a server that has `answer(pathname, res)` answer all but `/told`, with these further arguments. */
+export async function scripted(program, answer, more = []) {
   const told = [], rows = [];
   const server = createServer((req, res) => {
     const { pathname, search } = new URL(req.url, 'http://a.test');
@@ -21,7 +21,7 @@ export async function scripted(program, answer) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const origin = `http://127.0.0.1:${server.address().port}`, profile = mkdtempSync(join(tmpdir(), 'scripted-windows-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
-  const host = spawn(program, ['--user-data-dir', profile, '--scripted-window', '-', '--disable-solver', '--seed', `${origin}/`], { stdio: ['pipe', 'ignore', 'pipe'], env });
+  const host = spawn(program, ['--user-data-dir', profile, '--scripted-window', '-', '--disable-solver', '--seed', `${origin}/`, ...more], { stdio: ['pipe', 'ignore', 'pipe'], env });
   let text = '', code = null, last = '';
   host.stdin.on('error', () => { /* it ended */ });
   host.stderr.on('data', (d) => {

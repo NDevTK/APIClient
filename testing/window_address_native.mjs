@@ -6,7 +6,7 @@
 "use strict";
 import { hostArguments } from './host_session.mjs';
 import { scripted } from './scripted_windows.mjs';
-import { BACK, TOP, click, command, type } from './window_places.mjs';
+import { ADDRESS, BACK, TOP, click, command, type } from './window_places.mjs';
 
 const args = hostArguments('window_address_native.mjs', ['host']);
 const link = (top, does) => `<a href="javascript:${does}" style="position:absolute;left:0;top:${top}px;width:400px;height:100px;background:#f00"></a>`;
@@ -20,9 +20,9 @@ const { origin, step, area, holds, ends } = await scripted(args.host, (pathname,
     <a href="${other}" target=_blank rel=noopener style="position:absolute;left:0;top:400px;width:400px;height:100px;background:#0f0"></a><script>${says} says('there')</script>`;
   if (pathname === '/slow') return;
   const named = `http://localhost%20%20:x@${host}/named`;
-  const page = { '/': first, '/named': `<!doctype html><title>x</title><body>${link(0, `location = '${named}'; void 0`)}<script>${says} says('named', document.referrer.split('/').pop())</script>`, '/plain': `<!doctype html><title>x</title><script>${says} says('plain')</script>` }[pathname];
+  const page = { '/': first, '/named': `<!doctype html><title>x</title><body>${link(0, `location = '${named}'; void 0`)}<script>${says} says('named', document.referrer.split('/').pop())</script>`, '/opens': link(0, "open('/plain', '_blank', 'popup,width=300,height=400'); void 0"), '/plain': `<!doctype html><title>x</title><script>${says} says('plain')</script>` }[pathname];
   res.writeHead(page ? 200 : 204, { 'content-type': 'text/html' }).end(page);
-});
+}, ['--host-resolver-rules', 'MAP * 127.0.0.1']);
 const slow = origin.replace('127.0.0.1', 'localhost') + '/slow';
 // Without the sign beside it, which says that something loads.
 const BAR = [130, 44, 700, 76], POPUP = [0, 0, 500, 26];
@@ -50,5 +50,20 @@ holds('and was not above what the page wrote', written !== typed && written !== 
 await area(command("key 1 Digit1 49"), BAR);
 const alone = await area([...click(200, TOP + 450), 'wait 700'], BAR);
 holds('a tab in which nothing stands says where it goes', alone === typed);
-await step('the windows close', ['window 2', 'close', 'window 1', 'close'], ['[window 2] @CLOSED']);
+// Of a page that came by HTTP the bar begins with the words for that, whatever its host is. The way to this machine itself is none that others are on.
+const WORDS = [130, 44, 182, 76], port = new URL(origin).port;
+const goes = (host, path) => [...ADDRESS, ...command('key a KeyA 65'), ...type(`http://${host}:${port}/${path}`), 'key Enter Enter 13 \\r', 'wait 1000', 'drawn', 'wait 600'];
+const [one, other] = [await area([...command('key 1 Digit1 49'), ...goes('127.0.0.1', 'plain')], WORDS), await area(goes('localhost', 'plain'), WORDS)];
+const [far, farther] = [await area(goes('shop.test', 'plain'), WORDS), await area(goes('another.name.test', 'plain'), WORDS)];
+holds('a page that came by HTTP is said to be not secure', one === other && far === farther && far !== one);
+// The words are part of the button, which shows what the site may do.
+const under = [120, 80, 500, 300], page = await area(['wait 300'], under);
+holds('and the words show what the site may do', page !== await area([...click(190, 58), 'wait 900', 'drawn'], under));
+holds('until Escape', page === await area(['key Escape Escape 27', 'wait 700', 'drawn'], under));
+const opens = (host) => [...goes(host, 'opens'), ...click(200, TOP + 50)];
+await step('one of a long name opens a popup', opens('a'.repeat(60) + '.test'), ['[window 3] @OPENED 0 0 300 434', 'plain']);
+const long = await area(['window 3', 'drawn'], [0, 0, 80, 26]);
+await step('and one of a short', ['window 1', ...opens('b.test')], ['[window 4] @OPENED 0 0 300 434', 'plain']);
+holds('above which it is said too, however long the host is', long === await area(['window 4', 'drawn'], [0, 0, 80, 26]));
+await step('the windows close', ['window 4', 'close', 'window 3', 'close', 'window 2', 'close', 'window 1', 'close'], ['[window 2] @CLOSED']);
 await ends();

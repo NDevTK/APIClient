@@ -35,7 +35,7 @@ use apiclient_zone::groups;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
-use fetch_metadata::Origin;
+use fetch_metadata::{Origin, potentially_trustworthy};
 use mime_sniff::Comes;
 use url::Url;
 
@@ -193,6 +193,18 @@ impl Tab {
             None => return None,
         };
         seen_as(address)
+    }
+
+    /// Whether the document that stands there came by a way that others read and write. The way to this machine itself is none, and what the
+    /// browser says in place of a document came by none.
+    fn is_insecure(&self) -> bool {
+        let is_brought = !self.history.shows_ongoing(self.solved.is_none())
+            && !matches!(self.page, Page::Failed(_));
+        let address = self.history.current_url().filter(|_| is_brought);
+        let url = address.and_then(|address| Url::parse(address, None));
+        url.is_some_and(|url| {
+            url.scheme() == "http" && !potentially_trustworthy(&origin_of_url(&url))
+        })
     }
 
     /// The same as a text, which is empty for none.
@@ -4994,6 +5006,7 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
     TabShown {
         id,
         address: tab.address(),
+        is_insecure: tab.is_insecure(),
         title: tab.title.trim().to_owned(),
         line: None,
         is_loading: tab.history.is_loading() || is_open,
