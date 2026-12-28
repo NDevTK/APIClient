@@ -299,7 +299,7 @@ impl Solving {
     fn ends_worker(&mut self, place: usize) {
         let Standing { page, served, .. } = self.standing.there.remove(place);
         if let Some(of) = self.pages.get_mut(&page) {
-            let replay = std::mem::take(&mut of.replay);
+            let replay = of.replay.hands_on();
             self.standing.past.push(Past {
                 page,
                 served,

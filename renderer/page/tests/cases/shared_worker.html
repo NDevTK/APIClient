@@ -49,14 +49,16 @@ const hears = (label, worker) => {
   await hears("no script", new SharedWorker("none.js")).next();
   await hears("wrong syntax", new SharedWorker(at("onconnect = ("))).next();
   const throws = hears("throws", new SharedWorker(at("onconnect = e => e.source.postMessage('goes on'); throw new Error('x')")));
-  await throws.next();
-  await throws.next();
+  // An error and a message go two ways, and either is there first.
+  const sorted = async (label, of, count) => { const all = []; for (let i = 0; i < count; i++) all.push(name([await of.takes()].flat().join(" | "))); print(label, all.sort().join(" and ")); };
+  await sorted("throws", throws, 2);
   const handled = hears("handled", new SharedWorker(at("let said = 'nobody'; onerror = m => { said = m; return true; }; onconnect = e => e.source.postMessage(said); throw new Error('y')")));
   await handled.next();
   await handled.next(200);
   const twice = at("onconnect = e => e.source.postMessage('goes on'); onerror = () => { throw new Error('beside'); }; throw new Error('own')");
   const [first1, second1] = [1, 2].map(i => hears(`twice ${i}`, new SharedWorker(twice)));
-  for (let i = 0; i < 3; i++) { await first1.next(300); await second1.next(300); }
+  await sorted("twice 1", first1, 3);
+  await sorted("twice 2", second1, 3);
   await hears("wrong within", new SharedWorker(at("onconnect = e => e.source.postMessage('goes on'); eval('(')"))).next();
   await hears("wrong module", new SharedWorker(at("import 1"), { type: "module" })).next();
   const module = hears("module", new SharedWorker("shared_worker_module.js", { type: "module" }));

@@ -78,6 +78,8 @@ pub struct Replay {
     /// How many bytes more are kept of what comes one thing after another, of a worker whose solvers have it all from the beginning, or none where the
     /// solver takes it as it comes.
     room: Option<usize>,
+    /// Whether what there was of it is with somebody else, who wants nothing of what comes yet: see `hands_on`.
+    is_handed_on: bool,
 }
 
 /// Whether two renderers ask the same, each by numbers of its own.
@@ -122,6 +124,9 @@ impl Replay {
     }
 
     pub fn answered(&mut self, place: usize, answer: Answer, took: u32, namer: Option<Namer>) {
+        if self.is_handed_on {
+            return;
+        }
         let of = &mut self.made[place];
         of.is_elsewhere = answer == Answer::Elsewhere;
         let was = of.answer.replace((answer, took, namer));
@@ -130,6 +135,9 @@ impl Replay {
 
     /// This came of a request of the visit's that has more than one answer.
     pub fn hears(&mut self, place: usize, came: Came, took: u32) {
+        if self.is_handed_on {
+            return;
+        }
         let of = &mut self.made[place];
         if came == Came::FrameLoaded && std::mem::replace(&mut of.is_loaded, true) {
             // `ends` said it: a visit that rested for good goes on where a message of another page comes.
@@ -150,6 +158,15 @@ impl Replay {
             room: Some(room),
             ..Replay::default()
         }
+    }
+
+    /// All that there is of it, of a page that ends: what it asked for may have its answer behind that.
+    pub fn hands_on(&mut self) -> Replay {
+        let handed_on = Replay {
+            is_handed_on: true,
+            ..Replay::default()
+        };
+        std::mem::replace(self, handed_on)
     }
 
     /// Whether what comes of its requests is kept for solvers that ask later.
@@ -281,6 +298,18 @@ mod tests {
     fn numbers(known: &[(Box<Asked>, Has)]) -> Vec<(u32, bool)> {
         let one = |(asked, has): &(Box<Asked>, Has)| (asked.request.0, *has != Has::Nothing);
         known.iter().map(one).collect()
+    }
+
+    /// A worker ends with requests that have no answer yet.
+    #[test]
+    fn what_was_handed_on_takes_no_more() {
+        let mut replay = Replay::with_room(9);
+        let place = replay.makes(at(3, "https://a.test/1"));
+        let kept = replay.hands_on();
+        replay.answered(place, Answer::Failed, 9, None);
+        replay.hears(place, Came::FrameLoaded, 9);
+        assert_eq!(kept.answer_at(place), None);
+        assert!(kept.heard_at(place).is_empty());
     }
 
     /// Whichever of the two renderers comes to it first.

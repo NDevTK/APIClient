@@ -30,16 +30,11 @@ another credentials error | Event | true | true | false |  |  |  |  | false
 another lifetime error | Event | true | true | false |  |  |  |  | false
 no script error | Event | true | true | false |  |  |  |  | false
 wrong syntax error | Event | true | true | false |  |  |  |  | false
-throws error | ErrorEvent | true | true | false | Uncaught Error: x | blob:UUID | 1 |  | true
-throws goes on
+throws error | ErrorEvent | true | true | false | Uncaught Error: x | blob:UUID | 1 |  | true and goes on
 handled Uncaught Error: y
 handled nothing
-twice 1 error | ErrorEvent | true | true | false | Uncaught Error: own | blob:UUID | 1 |  | true
-twice 2 error | ErrorEvent | true | true | false | Uncaught Error: own | blob:UUID | 1 |  | true
-twice 1 goes on
-twice 2 goes on
-twice 1 error | ErrorEvent | true | true | false | Uncaught Error: beside | blob:UUID | 1 |  | true
-twice 2 error | ErrorEvent | true | true | false | Uncaught Error: beside | blob:UUID | 1 |  | true
+twice 1 error | ErrorEvent | true | true | false | Uncaught Error: beside | blob:UUID | 1 |  | true and error | ErrorEvent | true | true | false | Uncaught Error: own | blob:UUID | 1 |  | true and goes on
+twice 2 error | ErrorEvent | true | true | false | Uncaught Error: beside | blob:UUID | 1 |  | true and error | ErrorEvent | true | true | false | Uncaught Error: own | blob:UUID | 1 |  | true and goes on
 wrong within error | Event | true | true | false |  |  |  |  | false
 wrong module error | Event | true | true | false |  |  |  |  | false
 module string | OWN/shared_worker_module.js | true | 
