@@ -343,6 +343,8 @@ pub struct Web {
     /// `editing::edits`: has the tree have the changes of a command, and does one.
     pub edits: Machine,
     pub does_edit: Machine,
+
+    pub writes_text: Machine,
     /// `editing::field_commands`, and `editing::exec`: does a command of a script.
     pub does_in_field: Machine,
     pub executes: Machine,
@@ -465,8 +467,8 @@ pub struct Thread {
     pub notes: bool,
     /// Whether a person has the page before them, who answers its dialogs.
     pub has_person: bool,
-    /// The frame that shows what the person did last was made, and nobody has a picture of it yet.
-    pub is_answered: bool,
+    /// A frame of a document is over, and nobody has its picture yet.
+    pub has_frame: bool,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -1390,6 +1392,7 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::editing::selection_controller::selects,
     );
     let edits = machine(&mut tables, "edits", 2, crate::editing::edits::applies);
+    let writes_text = machine(&mut tables, "writes_text", 1, crate::typing::writes_text);
     let does_edit = machine(&mut tables, "does_edit", 3, crate::editing::edits::does);
     let does_in_field = machine(
         &mut tables,
@@ -1655,6 +1658,7 @@ pub fn tables(is_asked: bool) -> Tables {
         selects,
         edits,
         does_edit,
+        writes_text,
         does_in_field,
         executes,
         turns_back,
@@ -1749,7 +1753,7 @@ pub fn tables(is_asked: bool) -> Tables {
             curves: HashMap::default(),
             notes: false,
             has_person: false,
-            is_answered: false,
+            has_frame: false,
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),

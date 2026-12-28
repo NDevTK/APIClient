@@ -159,7 +159,15 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
         "Escape" => (27, name),
         "PageUp" => (33, name),
         "PageDown" => (34, name),
+        "F2" => (113, name),
         "F4" => (115, name),
+        "F8" => (119, name),
+        "F9" => (120, name),
+        "-" => (189, "Minus"),
+        "." => (190, "Period"),
+        "@" => (50, "Digit2"),
+        "," => (188, "Comma"),
+        "+" => (187, "Equal"),
         "F10" => (121, name),
         "ContextMenu" => (93, name),
         "Shift" => (16, "ShiftLeft"),
@@ -456,6 +464,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             "clipboard",
             "clipboard-items",
             "clipboard-reads",
+            "text-input",
+            "typed-numbers",
             "clipboard-commands",
             "commands-clipboard",
             "copy-markup",
@@ -1620,6 +1630,16 @@ fn a_script_reads_what_the_person_allows_it_as_in_chrome() {
 }
 
 #[test]
+fn a_text_is_told_of_before_it_is_written_as_in_chrome() {
+    check("text-input");
+}
+
+#[test]
+fn what_is_no_number_yet_stands_in_its_field_as_in_chrome() {
+    check("typed-numbers");
+}
+
+#[test]
 fn a_script_writes_and_reads_items_as_in_chrome() {
     const APART: Apart = &[(
         "supports text/plain true,text/html true,image/png true,image/svg+xml true,image/jpeg false,text/uri-list false,TEXT/PLAIN false, false,web text/plain true,web a/b true,web a false,Web a/b false",
@@ -1950,6 +1970,11 @@ fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
 #[test]
 fn documents_without_a_window_are_as_in_chrome() {
     check("unshown-documents");
+}
+
+#[test]
+fn a_form_has_its_controls_by_name_as_in_chrome() {
+    check("form-names");
 }
 
 #[test]

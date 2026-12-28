@@ -9,12 +9,13 @@ use crate::stand::Stand;
 use crate::way::Way;
 use renderer_base::{Text, json};
 use renderer_heap::Value;
-use renderer_js::spot::{self, Spot};
+use renderer_js::spot::{self, Sort, Spot};
 use renderer_js::store::Name;
 use renderer_js::unknown::{self, Question, as_unknown};
 use renderer_page::source::is_item;
 use renderer_string_domain::Test;
 use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 /// What a setting holds that a page leaves empty until it has one: a text that is also a token of who signed in, as RFC 7519 §3 "JSON Web Token
@@ -22,57 +23,112 @@ use std::rc::Rc;
 const SIGNED: &str =
     "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwIjo0MTAyNDQ0ODAwfQ.c2lnbmF0dXJl";
 
-/// The path that has every item which it asks for, where it can go on. It has a share of the turns, as docs/scheduler-policy.md states.
+/// How much work a path that parted from another of the visitor's is behind one that parted from none.
+///
+/// A placeholder: docs/scheduler-policy.md.
+const ASIDE: u64 = 50_000;
+
+/// Of how many turns of these paths one is the others'.
+///
+/// A placeholder: docs/scheduler-policy.md.
+const LEADS: u32 = 4;
+
+/// Where a path of the visitor stands among those of [`Kept`].
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Visitor {
+    /// How much it did since it, or the one that it parted from, last came to code or to a request that no path had.
+    done: u64,
+    /// How many answers it has since then that are other than those of the path which it parted from.
+    parted: u32,
+    /// Whether none did so later.
+    leads: bool,
+}
+
+impl Visitor {
+    /// It had a turn of so much work.
+    pub fn goes_on(&mut self, work: u64, brings: bool) {
+        *self = match brings {
+            true => Visitor {
+                leads: true,
+                ..Visitor::default()
+            },
+            false => Visitor {
+                done: self.done + work,
+                ..*self
+            },
+        };
+    }
+
+    /// The path which has the other answer to a question that this one was asked.
+    pub fn beside(self) -> Visitor {
+        Visitor {
+            parted: self.parted + 1,
+            leads: false,
+            ..self
+        }
+    }
+
+    /// The one that did the least for nothing goes first.
+    fn place(self) -> u64 {
+        self.done + u64::from(self.parted) * ASIDE
+    }
+}
+
+/// The paths of the visitor, where they can go on: that which has every item that the page asks for and takes to be there what it asks of them, and
+/// those that part from it. They are a lane among the others, as docs/scheduler-policy.md states.
 #[derive(Default)]
 pub(crate) struct Kept {
-    path: Option<Box<Waiting>>,
+    /// The one that came to something new last.
+    leader: Option<Box<Waiting>>,
+    others: BTreeMap<(u64, u64), Box<Waiting>>,
+    count: u64,
     has_begun: bool,
-    /// How many turns others had since, and how much work it had done when it last came to code or to a request that no path had.
-    others: u64,
-    brought: u64,
-    /// It waits for its own clock and brought nothing since.
-    is_idle: bool,
+    turns: u32,
+    /// The answers that one of these went on with beside another: where in the code each was asked for, and of which member.
+    parted: HashSet<((u32, u32), Option<Name>, bool)>,
 }
 
 impl Kept {
-    /// Gives it back where it has the share of a lane.
-    pub fn put(&mut self, path: Box<Waiting>) -> Option<Box<Waiting>> {
-        if self.is_idle {
-            return Some(path);
+    pub fn put(&mut self, path: Box<Waiting>) {
+        let of = path.rank.visitors.expect("it is one of the visitor's");
+        let other = match of.leads {
+            true => self.leader.replace(path),
+            false => Some(path),
+        };
+        if let Some(mut other) = other {
+            let of = other.rank.visitors.as_mut().expect("it was put here");
+            of.leads = false;
+            self.count += 1;
+            let place = (of.place(), self.count);
+            self.others.insert(place, other);
         }
-        let other = self.path.replace(path);
-        debug_assert!(other.is_none(), "two paths have every item");
-        None
+    }
+
+    /// Whether none of these went on with this answer there yet. Another that would, and differs from the one that did by what it was asked before,
+    /// waits for the arm as any other path does: a page that asks ten things in a row has a thousand such.
+    pub fn parts(&mut self, place: (u32, u32), member: Option<Name>, answer: bool) -> bool {
+        self.parted.insert((place, member, answer))
     }
 
     pub fn waits(&self) -> bool {
-        self.path.is_some()
+        self.leader.is_some() || !self.others.is_empty()
     }
 
-    /// Takes it where the turn is its own: every second one until it did as much work as the visit had done when that brought something last,
-    /// and then the fewer the longer it brings nothing new itself.
-    pub fn take(&mut self, visit: u64, is_alone: bool) -> Option<Box<Waiting>> {
-        let done = self.path.as_ref()?.stand.way.work;
-        let brought = self.brought.max(visit);
-        let is_due = self.others > done.saturating_sub(brought) / brought.max(1);
-        if !is_due && !is_alone {
-            self.others += 1;
-            return None;
-        }
-        self.others = 0;
-        self.path.take()
+    /// The next of them. The one that came to something new last has all turns but one in `LEADS`, however long it goes on without more: a page that
+    /// is drawn takes long, and what the others are there for is mostly over soon.
+    pub fn take(&mut self) -> Option<Box<Waiting>> {
+        self.turns += 1;
+        let is_leaders = !self.turns.is_multiple_of(LEADS);
+        let leader = self.leader.take_if(|_| is_leaders);
+        let first = |all: &mut BTreeMap<_, _>| all.pop_first().map(|(_, path)| path);
+        leader
+            .or_else(|| first(&mut self.others))
+            .or_else(|| self.leader.take())
     }
 
-    pub fn brings(&mut self, work: u64) {
-        (self.brought, self.is_idle) = (work, false);
-    }
-
-    pub fn idles(&mut self) {
-        self.is_idle = true;
-    }
-
-    pub fn path(&mut self) -> Option<&mut Waiting> {
-        self.path.as_deref_mut()
+    pub fn paths(&mut self) -> impl DoubleEndedIterator<Item = &mut Waiting> {
+        let all = self.leader.iter_mut().chain(self.others.values_mut());
+        all.map(|path| &mut **path)
     }
 }
 
@@ -85,7 +141,7 @@ impl Explorer<'_> {
     /// builds: the same for the first member that a page's own code asks an item for by its name. Absence shows as: a page that reads its token
     /// out of an item without settings of its own has no view behind the sign-in on this path.
     pub(crate) fn fills_item(&mut self, here: &Here, question: Question) -> bool {
-        if !here.rank.is_kept(&here.way) {
+        if !here.way.is_kept || here.aim.is_some() {
             return false;
         }
         let filled =
@@ -149,6 +205,20 @@ impl Explorer<'_> {
         })
     }
 
+    /// Whether nothing on the path says yet if the member of JSON is there that a question is about.
+    pub(crate) fn asks_first(&self, question: Question) -> bool {
+        let (store, mem) = (self.store, &self.world.mem);
+        let of = match unknown::behind(store, mem, question).0 {
+            Question::Truth(v) | Question::Nullish(v) | Question::Is(v, _) => [v, Value::HOLE],
+            Question::Compare(_, a, b) => [a, b],
+            Question::Match(..) | Question::Json(_) => return false,
+        };
+        of.into_iter().any(|v| {
+            let is_none = Question::Is(v, Sort::Nothing);
+            spot::of(mem, v).is_some() && unknown::fixed(store, mem, is_none).is_none()
+        })
+    }
+
     /// The page asks its storage for an item that is not there, which a visit that was here before may have left: what the page does for who
     /// signed in stands behind such an item. What it says is made up, and is sought by what the page asks of it, as that of a reply that nobody
     /// sent. Another path goes on from here with one. The first of them that parts from the visit is the page as such a visitor has it: it has
@@ -158,19 +228,20 @@ impl Explorer<'_> {
         if !is_new || self.person.is_some() || !is_item(&self.store.text(source).to_string()) {
             return;
         }
-        let has_all = here.rank.is_kept(&here.way);
+        let has_all = here.way.is_kept;
         let begins = here.is_visits() && !std::mem::replace(&mut self.kept.has_begun, true);
         let other = self.world.fork();
         let mine = self.world.switch(other);
         let mut way = here.way.clone();
         way.printed = self.pages.interpreter.printed.clone();
+        way.is_kept |= begins;
         if !has_all {
             self.finds_item(&mut way, source, Text::from(MADE));
         }
         self.pages.waits_again(&mut self.world);
         let other = self.world.switch(mine);
         let rank = match begins {
-            true => Rank::of([].into(), &way),
+            true => Rank::of_visitor(Visitor::default(), &way),
             false => {
                 let arm = self.queue.arm(To::Item(source));
                 here.rank.behind(arm, &way)
@@ -178,7 +249,10 @@ impl Explorer<'_> {
         };
         let mut path = Waiting::at(Stand::at(other, way));
         path.rank = rank;
-        self.queue.put(Item::World(path.into()));
+        match begins {
+            true => self.kept.put(path.into()),
+            false => self.queue.put(Item::World(path.into())),
+        }
         if has_all {
             self.finds_item(&mut here.way, source, Text::from(MADE));
         }

@@ -98,6 +98,8 @@ pub(crate) struct Round {
     climbed: HashSet<Ref<Node>, Seeded>,
     asked: Vec<Ref<Node>>,
     changed: Asks,
+    /// Those that came into the tree by a change that was looked at.
+    come: HashSet<Ref<Node>, Seeded>,
     /// Those whose children were all asked what they are by a change beside them.
     beside: HashSet<Ref<Node>, Seeded>,
     /// Elements whose boxes may be others, or none where all may be.
@@ -514,6 +516,7 @@ impl Resolver {
         self.round.climbed.clear();
         self.round.beside.clear();
         self.round.changed = Asks::default();
+        self.round.come.clear();
         Poll::Ready(())
     }
 
@@ -587,6 +590,12 @@ impl Resolver {
         self.look_within(rules, of, r);
         let parent = of.parent(r);
         let Some(entry) = self.entries.get(r).cloned() else {
+            if let Some(is_told) = self.came(of, r) {
+                if is_told {
+                    self.has_now(rules, of, r);
+                }
+                return;
+            }
             // One that stood there already without being asked for: what it said of itself is not known, nor what it had in it.
             self.round.changed.any = true;
             let siblings = parent.and_then(|parent| self.entries.get(parent));
@@ -619,7 +628,10 @@ impl Resolver {
             for other in &others {
                 match entry.children.contains(other) {
                     true => self.had(rules, of, *other),
-                    false => self.has_now(rules, of, *other),
+                    false => {
+                        self.has_now(rules, of, *other);
+                        self.round.come.insert(*other);
+                    }
                 }
             }
             self.round.gone.extend(others);
@@ -675,6 +687,22 @@ impl Resolver {
         self.look_by_states(rules, of, r);
     }
 
+    /// Whether an element without a style came into the tree by one of the changes, and if so whether that one was looked at: else it will be,
+    /// and finds all that came with it.
+    fn came(&self, of: Matching<'_>, r: Ref<Node>) -> Option<bool> {
+        let mut at = r;
+        loop {
+            if self.round.come.contains(&at) {
+                return Some(true);
+            }
+            let parent = of.parent(at)?;
+            if let Some(entry) = self.entries.get(parent) {
+                return (!entry.children.contains(&at)).then_some(false);
+            }
+            at = parent;
+        }
+    }
+
     /// The element is or was the first of the children of another, or the last one, and these are others.
     fn look_at_end(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
         if !of.mem.stands(r) || self.entries.get(r).is_none() {
@@ -696,14 +724,19 @@ impl Resolver {
         }
     }
 
-    /// Whom the element reaches by the states that it is in, where these are others than when its last change was followed up. Whether they are.
-    fn look_by_states(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) -> bool {
-        let was = self.entries.get(r).expect("it has a style").states.clone();
+    /// Whom the element reaches by the states that it is in, itself among them, where these are others than when its last change was followed up.
+    /// Of one without a style nobody knows that. It is asked for what comes up to it from below.
+    fn look_by_states(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
+        let was = self.entries.get(r).map(|entry| entry.states.clone());
         let now = self.states(rules, of, r);
-        if now == was {
-            return false;
+        if was.as_ref() == Some(&now) {
+            return;
         }
+        self.mark(r, true);
         let is_new = |of: &Simple| {
+            let Some(was) = &was else {
+                return *of == Simple::State(State::FocusWithin);
+            };
             let was = was.iter().find(|(state, _)| state == of);
             now.iter().any(|new| new.0 == *of && was != Some(new))
         };
@@ -721,8 +754,9 @@ impl Resolver {
             add(ways.map(|(_, ways)| ways), &mut below, &mut beside);
             self.begin(of, r, below, beside);
         }
-        self.entries.entry(r, || unreachable!("it is there")).states = now;
-        true
+        if was.is_some() {
+            self.entries.entry(r, || unreachable!("it is there")).states = now;
+        }
     }
 
     /// See `Entry::states`.
@@ -896,12 +930,11 @@ impl Resolver {
     fn asks(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
         // Those beside one that nobody asked for may have a style by it.
         let has_style = |r: &Ref<Node>| self.entries.get(*r).is_some();
-        let is_styled = has_style(&r);
-        if is_styled || of.parent(r).as_ref().is_some_and(has_style) {
+        if has_style(&r) || of.parent(r).as_ref().is_some_and(has_style) {
             let sets = rules.of(of.mem, r);
             let asks_focus = sets.iter().any(|set| rules.get(set).invalidation.focus);
-            if is_styled && asks_focus && self.look_by_states(rules, of, r) {
-                self.mark(r, true);
+            if asks_focus {
+                self.look_by_states(rules, of, r);
             }
             for set in sets.iter() {
                 let own = rules.get(set);
@@ -925,10 +958,10 @@ impl Resolver {
         if !sets.iter().any(|set| asks(&set)) || !self.round.beside.insert(row) {
             return;
         }
-        for child in children(of.mem, row).iter() {
-            if self.entries.get(*child).is_none() {
-                continue;
-            }
+        let row = children(of.mem, row);
+        // One that nobody asked for may be what a style behind it goes by.
+        let last = row.iter().rposition(|r| self.entries.get(*r).is_some());
+        for child in &row[..last.map_or(0, |last| last + 1)] {
             for set in sets.iter().filter(asks) {
                 let own = rules.get(set);
                 let before = &own.invalidation.before;

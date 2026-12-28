@@ -1,0 +1,33 @@
+# Google Chrome for Testing 159.0.8154.112
+at first: one=input#one. two=input#.two both=button#both.both many=list of 2 picture=undefined shot=img#.shot far=input#.far none=undefined __own$key=undefined id=string f
+in true false true false false
+a key of the page: __own$key=number 7 own=number 8
+a control that is in no form yet: __own$key=number 7
+a control of that name: __own$key=input#.__own$key own=number 8
+and without it: __own$key=number 7
+a name over a member: submit=input#.submit reset=function function reset() { [
+its elements: one=input#one. two=input#.two many=list of 2 shot=undefined length=number 7 none=undefined
+namedItem input#.far null null
+an attribute node: by-node=input#.by-node
+markup: by-markup=input#by-markup. café 1=textarea#.café 1 by-node=undefined
+a clone in no tree: by-markup=input#by-markup. café 1=textarea#.café 1
+in another document: foreign=input#.foreign
+and here: foreign=undefined
+adopted: foreign=input#.foreign one=undefined
+a control by its name of before: two=input#.renamed renamed=input#.renamed far=input#.near
+in true true 0,1,2,3,4,5,6,__own$key,own
+a control that has the name now: two=button#two.both
+and has it no more: two=button#both.both
+and is in no form: two=undefined both=undefined
+names that two had: many=input#m1.more more=list of 2
+one of them in another form: many=undefined more=input#m2.more
+the picture: shot=img#.shot
+a picture by its name of before: shot=img#.other other=img#.other
+and out of the form: shot=undefined other=undefined
+in a shadow tree: shadowed=input#.shadowed one=undefined
+and out of it: shadowed=undefined
+document.all input#one. undefined form#empty. undefined
+label input#one. null
+another form: one=undefined
+which has it: one=input#one.
+no form null

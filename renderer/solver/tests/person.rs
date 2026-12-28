@@ -287,6 +287,34 @@ addEventListener('keydown', (e) => { e.preventDefault(); fetch(e.key); });
     assert_eq!(names.next(), Some("second"), "{asked:?}");
 }
 
+/// The page's clock counts from 1970, where two doubles are a quarter of a microsecond apart. Who waits until the page rests takes it that it is
+/// through with what was done.
+#[test]
+fn a_page_that_rests_is_through_with_a_press() {
+    let store = renderer_page::asked_store();
+    let visit = Visit {
+        is_plain: true,
+        time: Some(1_798_474_983_123.0),
+        ..Visit::of(&[("location.href", "https://a.test/"), ("window.name", "")])
+    };
+    let page =
+        "<!doctype html><button style='position: fixed; inset: 0; width: 100px'></button><script>
+let presses = 0;
+addEventListener('pointerdown', () => fetch('pressed' + ++presses))</script>";
+    let mut page = Explorer::new(&store, page, &visit);
+    page.measures_with(Box::new(Shared::default()));
+    page.clock(5.0);
+    runs(&mut page);
+    for turn in 1..200 {
+        let at = f64::from(turn) * 7.0 + f64::from(turn) / 300.0;
+        page.does(at, button(Act::Press(0, 1), 1));
+        let waits = runs(&mut page);
+        assert_eq!(asks(&mut page).len(), 1, "at {at} {waits:?}");
+        page.does(at, button(Act::Release(0, 1), 0));
+        runs(&mut page);
+    }
+}
+
 /// A page that always has a frame due, each of which takes longer than a beat, has its timers and its answers too.
 #[test]
 fn frames_without_end_leave_time_to_timers_and_answers() {
