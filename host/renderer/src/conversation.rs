@@ -451,9 +451,18 @@ impl Conversation {
     }
 
     fn take(&mut self, message: ToHost) -> Result<Option<Heard>, Broken> {
-        if let ToHost::Drawn { document, frame } = &message {
-            self.judge_frame(*document, frame)?;
-            return Ok(Some(Heard::Said(Box::new(message))));
+        // The thread that draws says these, so they stand between the parts of what the page's says too.
+        match &message {
+            ToHost::Drawn { document, frame } => {
+                self.judge_frame(*document, frame)?;
+                return Ok(Some(Heard::Said(Box::new(message))));
+            }
+            ToHost::IsDrawn { document, .. } => {
+                self.judge(*document, &message)?;
+                self.judge_paths(*document, Paths::Visit)?;
+                return Ok(Some(Heard::Said(Box::new(message))));
+            }
+            _ => {}
         }
         let half = match (self.half.take(), message) {
             (Some(Half::Asking(mut asking)), message) => {
@@ -570,8 +579,10 @@ impl Conversation {
                     self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
-                ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
-                ToHost::Moves { document, .. } | ToHost::IsDrawn { document, .. } => {
+                ToHost::Drawn { .. } | ToHost::IsDrawn { .. } => {
+                    unreachable!("it was taken before")
+                }
+                ToHost::Moves { document, .. } => {
                     self.judge(document, &message)?;
                     self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
@@ -877,6 +888,25 @@ mod tests {
         };
         assert_eq!(hears(drawn), Ok(()));
         assert_eq!(hears(ask(3, 1, 0, None)), Err(Broken::Unknown(Document(3))));
+    }
+
+    /// Two threads of a renderer speak, and each says whole messages.
+    #[test]
+    fn what_the_drawing_thread_says_stands_anywhere() {
+        let drawn = ToHost::IsDrawn {
+            document: Document(1),
+            number: 1,
+            frame: 0,
+        };
+        let messages = [ask(1, 1, 1, Some(3)), header(1, 0), bytes(1, b"abc")];
+        for at in 0..=messages.len() {
+            let mut conversation = conversation();
+            let mut said = messages.to_vec();
+            said.insert(at, drawn.clone());
+            let all: Vec<u8> = said.iter().flat_map(frame).collect();
+            let (heard, result) = conversation.hear(&all);
+            assert_eq!((heard.len(), result), (2, Ok(())), "before {at}");
+        }
     }
 
     fn ask(document: u32, request: u32, headers: u32, bytes: Option<u32>) -> ToHost {
