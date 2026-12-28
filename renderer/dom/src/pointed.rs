@@ -15,6 +15,10 @@ record! {
         has_moved: u16,
         /// 1 while a task waits that looks what is under the pointer, since that is there no more.
         pub is_sought: u16,
+        /// 1 where `over` is what was around the element that the pointer was on, which left the document.
+        is_lost: u16,
+        /// 1 once a wheel scrolled something of it by which nobody looks for the pointer anew: see `is_turned`.
+        is_turned: u16,
         /// Which buttons were down as the document heard of the pointer last.
         pub buttons: u32,
         /// Whether it has all that the pointer does until its last button is up, over what another renderer shows as well: its page did not cancel the
@@ -28,8 +32,6 @@ record! {
         /// How many it had without these as it was laid out last, and as it had been before the pointer was looked for under last.
         laid: u32,
         looked: u32,
-        /// 1 where `over` is what was around the element that the pointer was on, which left the document.
-        is_lost: u32,
         /// What is under the pointer, or none.
         over: Ref<Node>,
         /// What the button went down on that is down: what is `:active`.
@@ -182,7 +184,21 @@ pub fn is_laid(mem: &mut Mem, document: Ref<Node>) {
     }
 }
 
-/// Whether that was so since the pointer was looked for last.
+/// A wheel scrolled something in a document whose container another renderer has. Chrome 159 looks for the pointer there no sooner than by
+/// another layout, scroll or move.
+pub fn is_turned(mem: &mut Mem, document: Ref<Node>) {
+    if of(mem, document).is_some() {
+        edit(mem, document).is_turned = 1;
+    }
+}
+
+/// Whether that was so, once.
+pub fn takes_turned(mem: &mut Mem, document: Ref<Node>) -> bool {
+    let is = of(mem, document).is_some_and(|of| of.is_turned != 0);
+    is && std::mem::take(&mut edit(mem, document).is_turned) != 0
+}
+
+/// Whether it was laid out anew since the pointer was looked for last.
 pub fn is_other(mem: &Mem, document: Ref<Node>) -> bool {
     of(mem, document).is_some_and(|of| of.laid != of.looked)
 }
