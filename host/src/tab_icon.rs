@@ -78,7 +78,6 @@ pub fn request(address: &str, document: &DocumentRecord) -> FetchRequest {
         driven: Driven::Undriven,
         address: Bytes::Concrete,
         actor: Actor::Page,
-        unsafe_request: false,
         use_cors_preflight: false,
         integrity: String::new(),
         cache_mode: CacheMode::Default,

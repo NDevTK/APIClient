@@ -4,10 +4,9 @@
 //! Who answers is the egress decision's answerer: the visit's own acts are fetched, and the tool's act that is identical to one
 //! already sent is answered from that one's record.
 //!
-//! Residual. Not covered: Fetch §4.3 Scheme fetch for other schemes than HTTP(S), §2.10's opaque-response blocking beyond the
-//! MIME-type and nosniff checks, the page's cache mode, a `fetch()`'s use-CORS-preflight flag, the use-URL-credentials flag, and
-//! an HTTP/1.x status message, which net::Reply does not carry. The next diff takes the cache mode and the flag from `Ask`.
-//! Absence shows as a `fetch(u, {cache: "no-store"})` answered from the HTTP cache and an empty `statusText` over HTTP/1.1.
+//! Residual. Not covered: Fetch §4.3 Scheme fetch for other schemes than HTTP(S), the use-CORS-preflight flag of an XMLHttpRequest whose upload has
+//! listeners, and the use-URL-credentials flag. The next diff builds: the first flag as a part of `ToHost::Ask`. Absence shows as: no `OPTIONS`
+//! before such a request, where Chrome 159 sends one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -32,9 +31,7 @@ use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, SUBPROTOCOLS, WebSocketComposition,
     compose, compose_preflight, compose_websocket,
 };
-use apiclient_zone::cors::{
-    cors_check, has_unsafe_request_header, safelisted_method, unsafe_request_header_names,
-};
+use apiclient_zone::cors::cors_check;
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     ALL_SIGNALS, Actor, Admission, Answerer, Asker, Body, Bytes, Decision, DocRecord, Driven,
@@ -43,6 +40,7 @@ use apiclient_zone::egress_policy::{
 };
 use apiclient_zone::egress_url::{NoAddress, origin_serialization, widenable};
 use apiclient_zone::observed;
+use apiclient_zone::orb;
 use apiclient_zone::subresource_integrity::Integrity;
 
 use crate::answer_record::AnswerRecord;
@@ -55,6 +53,7 @@ use csp::permissions::Policy as Permissions;
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use http_cache::{Field, HttpCache, Key, Plan, Stale, Transaction};
+use request_headers::{has_unsafe_request_header, safelisted_method, unsafe_request_header_names};
 
 /// The zone's own record of a document it provisioned: its name, its URL, its origin and how it was reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,8 +134,6 @@ pub struct FetchRequest {
     pub driven: Driven,
     pub address: Bytes,
     pub actor: Actor,
-    /// Fetch's unsafe-request flag: set by `fetch()` and XMLHttpRequest, which are the empty destination.
-    pub unsafe_request: bool,
     /// Fetch §2.2.5's use-CORS-preflight flag: XHR §3.5.6 step 6 sets it when the upload listener is true.
     pub use_cors_preflight: bool,
     /// Fetch §2.2.5's integrity metadata, empty for none.
@@ -2328,13 +2325,13 @@ impl ZoneFetch {
         } else if r.mode == Mode::NoCors {
             Tainting::Opaque
         } else {
-            // Fetch §4.1 Main fetch step 12: the use-CORS-preflight flag, or the unsafe-request flag with a
-            // method that is not CORS-safelisted or a CORS-unsafe request-header name.
+            // Fetch §4.1 Main fetch: the use-CORS-preflight flag, or a method that is not CORS-safelisted or a CORS-unsafe request-header name. The
+            // unsafe-request flag, which has the standard look at these, is one that only what asks with neither lacks: `solving::shapes`.
             // The person's send is the one request they were shown, so it asks no permission first.
             preflight = r.asker != Asker::PersonSend
                 && (r.use_cors_preflight
-                    || (r.unsafe_request
-                        && (!safelisted_method(&f.method) || has_unsafe_request_header(&pairs))));
+                    || !safelisted_method(&f.method)
+                    || has_unsafe_request_header(&pairs));
             Tainting::Cors
         };
         // Fetch §3.7: "cross-origin-embedder-policy allows credentials".
@@ -2805,6 +2802,27 @@ impl ZoneFetch {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
             });
         }
+        // A `fetch()` hears no less of one that is blocked, since it has nothing of an opaque body anyway.
+        let is_far = |client: &DocumentRecord| client.origin != from;
+        if f.tainting == Tainting::Opaque
+            && destination != Destination::None
+            && f.r.client.as_ref().is_some_and(is_far)
+        {
+            let mut ranges = headers.iter();
+            let range = ranges.find(|of| of.name.eq_ignore_ascii_case(b"content-range"));
+            let opaque = orb::Opaque {
+                status: reply.status,
+                essence,
+                is_nosniff: nosniff,
+                content_range: range.map(|of| &of.value[..]),
+                body: &reply.body,
+            };
+            if let Some(why) = opaque.is_blocked() {
+                return Some(Outcome::NetworkError {
+                    why: format!("{current} is blocked as an opaque response: {why}"),
+                });
+            }
+        }
         // HTML §7.1.4.2 "check a global object's embedder policy".
         if f.r.destination == Destination::Worker
             && embedder.isolates()
@@ -3223,7 +3241,6 @@ pub(crate) mod tests {
         let mut z = zone_fetch();
         let mut f = forced_at("https://b.test/x");
         f.r.mode = Mode::Cors;
-        f.r.unsafe_request = true;
         f.method = "DELETE".to_owned();
         let Ok((h, preflight)) = z.hop_facts(&mut f) else {
             panic!("a solving world's request was not judged");

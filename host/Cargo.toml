@@ -40,6 +40,7 @@ cookie_jar.workspace = true
 fetch_metadata.workspace = true
 http_cache.workspace = true
 mime_sniff.workspace = true
+request_headers.workspace = true
 public_suffix.workspace = true
 fonts.workspace = true
 unicode.workspace = true
