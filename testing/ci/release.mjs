@@ -1,5 +1,5 @@
-/* The nightly releases: the browser for each system as one file, which .github/workflows/packages.yml writes, and which README.md and the
- * results page (testing/ci/results_site.mjs) name by an address that leads to the newest. The repository's releases are immutable: none is
+/* The nightly releases: the browser for each system as one file, which .github/workflows/packages.yml writes, and which the project's page
+ * (testing/ci/results_site.mjs) names, the one place that sends a person to them, by an address that leads to the newest. The repository's releases are immutable: none is
  * changed once it is there, so each night has one of its own, whole from the start.
  *
  *   node testing/ci/release.mjs ask <sha>             `run=false` where the newest has a package of the programs of <sha>, else `run=true`
@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const SYSTEMS = { 'linux-x64': 'Linux (x64)', 'windows-x64': 'Windows 10 and 11 (x64)', 'macos-arm64': 'macOS (Apple silicon)' };
-const KEPT = 14, REPO = process.env.GITHUB_REPOSITORY || 'NDevTK/APIClient';
+const KEPT = 14, REPO = process.env.GITHUB_REPOSITORY || 'NDevTK/APIClient', PAGE = 'https://ndevtk.github.io/APIClient/';
 export const address = (file) => `https://github.com/${REPO}/releases/latest/download/${file}`;
 const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'inherit'] });
 /* Those of the nights that have packages, the newest first. */
@@ -37,9 +37,9 @@ const said = (all) => `Built each night from \`main\`, and opened on its own sys
 
 | System | File | Revision | Built | SHA-256 |
 |---|---|---|---|---|
-${Object.entries(all).map(([system, of]) => `| ${SYSTEMS[system]} | [${of.file}](${address(of.file)}) | ${of.revision.slice(0, 9)} | ${of.at.slice(0, 10)} | \`${of.sha256}\` |`).join('\n')}
+${Object.entries(all).map(([system, of]) => `| ${SYSTEMS[system]} | ${of.file} | ${of.revision.slice(0, 9)} | ${of.at.slice(0, 10)} | \`${of.sha256}\` |`).join('\n')}
 
-[How to start it](https://github.com/${REPO}#running-a-downloaded-build)
+[Download](${PAGE}) and [how to start it](https://github.com/${REPO}#running-a-downloaded-build)
 `;
 
 function publish(sha, dir) {
