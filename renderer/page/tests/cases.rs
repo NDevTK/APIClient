@@ -419,7 +419,15 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
     let is_served = name.starts_with("picker") || name.starts_with("file");
-    pages.notes = is_served || ["clipboard", "editing-cuts", "editing-paste"].contains(&name);
+    pages.notes = is_served
+        || [
+            "clipboard",
+            "clipboard-commands",
+            "commands-clipboard",
+            "editing-cuts",
+            "editing-paste",
+        ]
+        .contains(&name);
     let mut clipboard = String::new();
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
@@ -2283,4 +2291,41 @@ fn markup_for_what_is_edited_is_trusted_as_in_chrome() {
 #[test]
 fn what_is_selected_has_the_lines_that_chrome_gives_it() {
     check("range-lines");
+}
+
+#[test]
+fn a_script_copies_and_cuts_by_commands_as_in_chrome() {
+    check("clipboard-commands");
+    check("commands-clipboard");
+    const APART: Apart = &[(
+        "copy true, cut true, paste false, selectAll true, unselect true, insertText true, delete true, forwardDelete true, print true, findString true, indent true, justifyLeft true, transpose true, nothing false",
+        "the commands that are not built: see editing/exec.rs",
+    )];
+    check_apart("commands-nested", &MODES, APART);
+}
+
+#[test]
+fn commands_write_in_a_field_as_in_chrome() {
+    const GONE: &str = "steps in a field that is gone, of which Chrome counts two";
+    const ALL: &str =
+        "a selection of the whole document, which Chrome keeps when all in it is another";
+    const APART: Apart = &[
+        (
+            r#"<textarea>abcd</textarea> 1,1 undo undefined true false "" true "abcd" 1,1,forward textarea "#,
+            GONE,
+        ),
+        (
+            r#"<textarea>abcd</textarea> 1,3 undo undefined true false "" true "abcd" 1,3,forward textarea "#,
+            GONE,
+        ),
+        (
+            r#"<input disabled value=abcd> 1,3 unselect undefined true false "" true "abcd" 1,3,forward body "#,
+            ALL,
+        ),
+        (
+            r#"<input type=checkbox> 1,3 unselect undefined true false "" true "on" ,, input "#,
+            ALL,
+        ),
+    ];
+    check_apart("commands-fields", &MODES, APART);
 }

@@ -11,7 +11,7 @@ own copy of the page that can be paused and resumed. One run gives two views:
 - **Security findings**: cross-site scripting and requests an attacker can redirect, each proven by running the attack
   the engine built.
 
-![The window: the sign-in page of a NocoDB without an account on the left, and the requests that its code can make on the right](docs/screenshots/solver-panel-surface.png)
+![The window: the sign-in page of a Directus without an account on the left, and on the right the requests of its code that have to do with "auth", with their fields](docs/screenshots/solver-panel-surface.png)
 
 By default it sends only what the page itself would send. A request it worked out by exploring is listed, not sent,
 until you allow it for that origin. `SECURITY.md` has the full model.
@@ -24,7 +24,7 @@ Below stand back, forward, reload or stop, and the address, which you can type i
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
 Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. Of images it draws PNG, JPEG, GIF,
-WebP, AVIF, BMP, ICO and SVG, the first picture of an animation alone.
+WebP, AVIF, JPEG XL, BMP, ICO and SVG, the first picture of an animation alone.
 
 | Tab | What it lists |
 |---|---|
@@ -33,9 +33,13 @@ WebP, AVIF, BMP, ICO and SVG, the first picture of an animation alone.
 | Not sent | The requests that were worked out and not sent, by origin and reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
 | Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |
 
-A record opens to its details: the request with the values to fill in, where each value comes from, what an attacker
-can choose, and the steps that lead there. A request can be copied as an address, `curl`, `fetch()` or HTTP, or filled in and
-sent from the panel.
+A record opens to its details: what the request needs, such as a key, cookies or its origin, each field with a value to use and
+where that comes from, what an attacker can choose, and the questions of the page that lead there. A value that nobody has is
+marked as made up. A request can be copied as an address, `curl`, `fetch()` or HTTP. **Send…** opens it as a form with a field for
+each value; what you send goes out as the page would send it, after the window has shown it to you where it takes your cookies or
+may change something.
+
+![One of these requests as a form: the email, the password and the mode that the page's code sends with it, each with a value, and below what goes out](docs/screenshots/solver-panel-request.png)
 
 **PoC page** copies the steps as one HTML file an attacker would host. Its buttons open the page and post the messages. What
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under

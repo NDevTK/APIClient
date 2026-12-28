@@ -73,12 +73,12 @@ async function shown(name) {
   const server = createServer((_, res) => res.writeHead(200, { 'Content-Type': 'text/html' }).end(all[name]));
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const profile = mkdtempSync(join(tmpdir(), 'moving-')), pictures = [0, 1].map((at) => join(profile, `${at}.ppm`));
-  const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', join(profile, 'profile'), '--scripted-window', '-',
+  const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', join(profile, 'profile'), '--scripted-window', '-', '--window-size=1000,700',
     '--seed', `http://127.0.0.1:${server.address().port}/`], { stdio: ['pipe', 'ignore', 'ignore'] });
   host.stdin.on('error', () => { /* the host ended, which its code says */ });
   const ended = new Promise((done) => host.on('close', done)), wait = (time) => new Promise((done) => setTimeout(done, time));
   const late = setTimeout(() => host.kill('SIGKILL'), 60000);
-  host.stdin.write(['resize 1000 700', 'wait 2500', `picture ${pictures[0]}`, ...(ACTS[name] ?? []), 'wait 500', `picture ${pictures[1]}`, ''].join('\n'));
+  host.stdin.write(['wait 2500', `picture ${pictures[0]}`, ...(ACTS[name] ?? []), 'wait 500', `picture ${pictures[1]}`, ''].join('\n'));
   await wait(5000);
   const before = taken(host.pid);
   await wait(2000);

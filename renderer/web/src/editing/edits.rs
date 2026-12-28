@@ -281,7 +281,9 @@ struct Plan {
 /// What the three questions about a command give: see `Command::asked`.
 pub fn asks(s: &mut Step<'_, '_>, kind: Kind) -> Early<(bool, bool, String)> {
     let Some((host, chosen)) = host(s.interpreter, s.mem).zip(chosen(s)) else {
-        return Ok((false, false, String::new()));
+        // Those that are on or off are off.
+        let is_off = Kind::Bold as u8 <= kind as u8 && kind as u8 <= Kind::Superscript as u8;
+        return Ok((false, false, if is_off { "false" } else { "" }.to_owned()));
     };
     let found = with(s, host, chosen, |command| command.asked(kind))?;
     Ok(found.unwrap_or_default())
@@ -318,6 +320,14 @@ fn with<R>(
             && let Some(caret) = draft.canonical(at[0])
         {
             at = [caret; 2];
+        } else {
+            // One between nodes is at what is seen first or last in the selection.
+            if let (Spot::Gap(..), Some(start)) = (at[0], draft.canonical(at[0])) {
+                at[0] = draft.downstream(start);
+            }
+            if let (Spot::Gap(..), Some(end)) = (at[1], draft.canonical(at[1])) {
+                at[1] = draft.upstream(end);
+            }
         }
         does(Command {
             draft,

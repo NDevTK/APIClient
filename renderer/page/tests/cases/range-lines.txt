@@ -1,4 +1,10 @@
 # Google Chrome for Testing 159.0.8154.112
+a[b<textarea>cd</textarea>e]f "be"
+[<textarea>cd</textarea>] ""
+a[b<input value=cd>e]f "be"
+a[b<select><option>cd</select>e]f "be"
+a[b<button>cd</button>e]f "bcde"
+a[b<img alt=cd>e]f "be"
 <h1>[ab</h1><p>c]d</p> "ab\nc"
 <h1>[ab</h1><h1>c]d</h1> "ab\nc"
 <p>[ab</p><h1>c]d</h1> "ab\n\nc"

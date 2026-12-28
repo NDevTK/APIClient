@@ -752,6 +752,8 @@ pub fn framed(s: &mut Step<'_, '_>) -> Next {
     let ends = Next::Return(Value::UNDEFINED);
     if s.at(A) != Value::TRUE {
         let Some(found) = kept::focused(s.mem, page) else {
+            // It left without a word, and no later frame has more to say of it.
+            kept::see(s.mem, page);
             return ends;
         };
         let is_able = need!(is_focusable(s, found));

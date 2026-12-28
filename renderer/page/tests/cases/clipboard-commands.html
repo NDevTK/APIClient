@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- person size 600x400; move 5 5; press; release; move 5 105; press; release; down Control; down v; up Control; move 5 5; press; release; move 5 105; press; release; down Control; down v; up Control;
+  move 5 5; press; release; move 5 105; press; release; down Control; down v; up Control; move 5 5; press; release; move 5 105; press; release; down Control; down v; up Control;
+  move 5 5; press; release; move 5 105; press; release; down Control; down v; up Control; move 5 5; press; release; move 5 105; press; release; down Control; down v; up Control;
+  move 5 5; press; release; move 5 105; press; release; down Control; down v; up Control; move 5 5; press; release; move 5 105; press; release; down Control; down v; up Control;
+  move 5 5; press; release; move 5 105; press; release; down Control; down v; up Control -->
+<style>body { margin: 0 } button, input, p, textarea { position: absolute; left: 0; margin: 0 } button { top: 0; width: 100px; height: 40px } textarea { top: 300px } #shows { top: 100px; width: 300px; height: 30px }</style>
+<button>go</button><input id="shows"><p id="text" style="top: 150px">some <b>bold</b> text</p><p id="edited" contenteditable style="top: 180px">one two</p>
+<input id="field" style="top: 200px" value="in a field"><input id="secret" type="password" style="top: 230px" value="secret"><input id="read" style="top: 260px" value="read" readonly>
+<script>/*print*/
+const COMMANDS = ["copy", "cut", "paste", "selectAll"];
+const about = name => print("  " + name, document.queryCommandSupported(name), document.queryCommandEnabled(name), document.queryCommandState(name), document.queryCommandIndeterm(name), JSON.stringify(document.queryCommandValue(name)));
+const says = event => print("  " + event.type, event.target.id || event.target.nodeName, event.constructor.name, event.bubbles, event.cancelable, event.composed, event.clipboardData && event.clipboardData.types.length, event.isTrusted);
+for (const kind of ["beforecopy", "beforecut", "beforepaste", "copy", "cut"]) addEventListener(kind, says);
+for (const kind of ["beforeinput", "input"]) edited.addEventListener(kind, event => print("  " + kind, event.inputType, event.data, event.cancelable, edited.innerHTML)), field.addEventListener(kind, event => print("  " + kind, event.inputType, event.data, event.cancelable, field.value));
+shows.addEventListener("input", () => { print("  pasted", JSON.stringify(shows.value)); shows.value = ""; });
+const all = what => getSelection().selectAllChildren(what);
+const does = {
+  "nothing selected": () => {}, "a text": () => all(text), "a field": () => field.select(),
+  "a secret": () => secret.select(), "an edited one": () => all(edited), "one to read": () => read.select(),
+  "a field of its own": () => { const own = document.createElement("textarea"); own.value = "of its own"; document.body.append(own); own.select(); },
+  "a page that says it": () => { all(text); addEventListener("copy", event => { event.clipboardData.setData("text/plain", "said"); event.preventDefault(); }, { once: true }); },
+  "nothing and a page that says it": () => { getSelection().removeAllRanges(); for (const kind of ["beforecopy", "copy"]) addEventListener(kind, event => { event.clipboardData.setData("text/plain", "said too"); event.preventDefault(); }, { once: true }); },
+};
+print("before anything"); for (const name of COMMANDS) { about(name); }
+all(text); for (const name of ["copy", "cut", "paste"]) { about(name); print("  does", document.execCommand(name)); } getSelection().removeAllRanges();
+const names = Object.keys(does); let at = 0;
+document.querySelector("button").onclick = () => {
+  const name = names[at++]; print(name); does[name]();
+  about("copy"); about("cut");
+  print("  copies", document.execCommand("copy"), String(getSelection()));
+  if (["a field", "an edited one", "one to read"].includes(name)) { print("  cuts", document.execCommand("CUT")); print("  left", field.value, edited.innerHTML, read.value); }
+  if (name === "a text") { print("  pastes", document.execCommand("paste")); print("  selects", document.execCommand("selectAll"), JSON.stringify(String(getSelection()))); field.focus(); print("  selects", document.execCommand("selectAll"), field.selectionStart, field.selectionEnd); }
+};
+</script>

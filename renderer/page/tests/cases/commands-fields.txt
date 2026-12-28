@@ -1,0 +1,211 @@
+# Google Chrome for Testing 159.0.8154.112
+<textarea>abcd</textarea> 1,1 insertText "xy" true false "" true "axybcd" 3,3,forward textarea input textarea insertText "xy" false
+<textarea>abcd</textarea> 1,3 insertText "xy" true false "" true "axyd" 3,3,forward textarea input textarea insertText "xy" false
+<textarea>abcd</textarea> 0,4 insertText "xy" true false "" true "xy" 2,2,forward textarea input textarea insertText "xy" false
+<textarea>abcd</textarea> 1,1 insertText "x\ny" true false "" true "ax\nybcd" 4,4,forward textarea input textarea insertText "x" false; input textarea insertText null false; input textarea insertText "y" false
+<textarea>abcd</textarea> 1,3 insertText "x\ny" true false "" true "ax\nyd" 4,4,forward textarea input textarea insertText "x" false; input textarea insertText null false; input textarea insertText "y" false
+<textarea>abcd</textarea> 0,4 insertText "x\ny" true false "" true "x\ny" 3,3,forward textarea input textarea insertText "x" false; input textarea insertText null false; input textarea insertText "y" false
+<textarea>abcd</textarea> 1,1 insertText "" true false "" true "abcd" 1,1,forward textarea 
+<textarea>abcd</textarea> 1,3 insertText "" true false "" true "ad" 1,1,forward textarea input textarea insertText "" false
+<textarea>abcd</textarea> 0,4 insertText "" true false "" true "" 0,0,forward textarea input textarea insertText "" false
+<textarea>abcd</textarea> 1,1 insertText undefined true false "" true "abcd" 1,1,forward textarea 
+<textarea>abcd</textarea> 1,3 insertText undefined true false "" true "ad" 1,1,forward textarea input textarea insertText "" false
+<textarea>abcd</textarea> 0,4 insertText undefined true false "" true "" 0,0,forward textarea input textarea insertText "" false
+<textarea>abcd</textarea> 1,1 delete undefined true false "" true "bcd" 0,0,forward textarea input textarea deleteContentBackward null false
+<textarea>abcd</textarea> 1,3 delete undefined true false "" true "ad" 1,1,forward textarea input textarea deleteContentBackward null false
+<textarea>abcd</textarea> 0,4 delete undefined true false "" true "" 0,0,forward textarea input textarea deleteContentBackward null false
+<textarea>abcd</textarea> 1,1 forwardDelete undefined true false "" true "acd" 1,1,forward textarea input textarea deleteContentForward null false
+<textarea>abcd</textarea> 1,3 forwardDelete undefined true false "" true "ad" 1,1,forward textarea input textarea deleteContentForward null false
+<textarea>abcd</textarea> 0,4 forwardDelete undefined true false "" true "" 0,0,forward textarea input textarea deleteContentForward null false
+<textarea>abcd</textarea> 1,1 insertParagraph undefined true false "" true "a\nbcd" 2,2,forward textarea input textarea insertParagraph null false
+<textarea>abcd</textarea> 1,3 insertParagraph undefined true false "" true "a\nd" 2,2,forward textarea input textarea insertParagraph null false
+<textarea>abcd</textarea> 0,4 insertParagraph undefined true false "" true "\n" 1,1,forward textarea input textarea insertParagraph null false
+<textarea>abcd</textarea> 1,1 insertLineBreak undefined true false "" true "a\nbcd" 2,2,forward textarea input textarea insertLineBreak null false
+<textarea>abcd</textarea> 1,3 insertLineBreak undefined true false "" true "a\nd" 2,2,forward textarea input textarea insertLineBreak null false
+<textarea>abcd</textarea> 0,4 insertLineBreak undefined true false "" true "\n" 1,1,forward textarea input textarea insertLineBreak null false
+<textarea>abcd</textarea> 1,1 insertHTML "<b>x</b>y" true false "" true "axybcd" 3,3,forward textarea input textarea  null false
+<textarea>abcd</textarea> 1,3 insertHTML "<b>x</b>y" true false "" true "axyd" 3,3,forward textarea input textarea  null false
+<textarea>abcd</textarea> 0,4 insertHTML "<b>x</b>y" true false "" true "xy" 2,2,forward textarea input textarea  null false
+<textarea>abcd</textarea> 1,1 selectAll undefined true false "" true "abcd" 0,4,forward textarea selectstart textarea  null true; select textarea  null false
+<textarea>abcd</textarea> 1,3 selectAll undefined true false "" true "abcd" 0,4,forward textarea selectstart textarea  null true; select textarea  null false
+<textarea>abcd</textarea> 0,4 selectAll undefined true false "" true "abcd" 0,4,forward textarea selectstart textarea  null true; select textarea  null false
+<textarea>abcd</textarea> 1,1 bold undefined false false "false" false "abcd" 1,1,forward textarea 
+<textarea>abcd</textarea> 1,3 bold undefined false false "false" false "abcd" 1,3,forward textarea 
+<textarea>abcd</textarea> 0,4 bold undefined false false "false" false "abcd" 0,4,forward textarea 
+<textarea>abcd</textarea> 1,1 undo undefined true false "" true "abcd" 1,1,forward textarea 
+<textarea>abcd</textarea> 1,3 undo undefined true false "" true "abcd" 1,3,forward textarea 
+<textarea>abcd</textarea> 0,4 undo undefined false false "" false "abcd" 0,4,forward textarea 
+<textarea>abcd</textarea> 1,1 paste "x" false false "" false "abcd" 1,1,forward textarea 
+<textarea>abcd</textarea> 1,3 paste "x" false false "" false "abcd" 1,3,forward textarea 
+<textarea>abcd</textarea> 0,4 paste "x" false false "" false "abcd" 0,4,forward textarea 
+<textarea>abcd</textarea> 1,1 unselect undefined true false "" true "abcd" 0,0,forward textarea 
+<textarea>abcd</textarea> 1,3 unselect undefined true false "" true "abcd" 0,0,forward textarea 
+<textarea>abcd</textarea> 0,4 unselect undefined true false "" true "abcd" 0,0,forward textarea 
+<input value=abcd> 1,1 insertText "xy" true false "" true "axybcd" 3,3,forward input input input insertText "xy" false
+<input value=abcd> 1,3 insertText "xy" true false "" true "axyd" 3,3,forward input input input insertText "xy" false
+<input value=abcd> 0,4 insertText "xy" true false "" true "xy" 2,2,forward input input input insertText "xy" false
+<input value=abcd> 1,1 insertText "x\ny" true false "" true "ax ybcd" 4,4,forward input input input insertText "x y" false
+<input value=abcd> 1,3 insertText "x\ny" true false "" true "ax yd" 4,4,forward input input input insertText "x y" false
+<input value=abcd> 0,4 insertText "x\ny" true false "" true "x y" 3,3,forward input input input insertText "x y" false
+<input value=abcd> 1,1 insertText "" true false "" true "abcd" 1,1,forward input 
+<input value=abcd> 1,3 insertText "" true false "" true "ad" 1,1,forward input input input insertText "" false
+<input value=abcd> 0,4 insertText "" true false "" true "" 0,0,forward input input input insertText "" false
+<input value=abcd> 1,1 insertText undefined true false "" true "abcd" 1,1,forward input 
+<input value=abcd> 1,3 insertText undefined true false "" true "ad" 1,1,forward input input input insertText "" false
+<input value=abcd> 0,4 insertText undefined true false "" true "" 0,0,forward input input input insertText "" false
+<input value=abcd> 1,1 delete undefined true false "" true "bcd" 0,0,forward input input input deleteContentBackward null false
+<input value=abcd> 1,3 delete undefined true false "" true "ad" 1,1,forward input input input deleteContentBackward null false
+<input value=abcd> 0,4 delete undefined true false "" true "" 0,0,forward input input input deleteContentBackward null false
+<input value=abcd> 1,1 forwardDelete undefined true false "" true "acd" 1,1,forward input input input deleteContentForward null false
+<input value=abcd> 1,3 forwardDelete undefined true false "" true "ad" 1,1,forward input input input deleteContentForward null false
+<input value=abcd> 0,4 forwardDelete undefined true false "" true "" 0,0,forward input input input deleteContentForward null false
+<input value=abcd> 1,1 insertParagraph undefined true false "" true "abcd" 1,1,forward input 
+<input value=abcd> 1,3 insertParagraph undefined true false "" true "abcd" 1,3,forward input 
+<input value=abcd> 0,4 insertParagraph undefined true false "" true "abcd" 0,4,forward input 
+<input value=abcd> 1,1 insertLineBreak undefined true false "" true "abcd" 1,1,forward input 
+<input value=abcd> 1,3 insertLineBreak undefined true false "" true "abcd" 1,3,forward input 
+<input value=abcd> 0,4 insertLineBreak undefined true false "" true "abcd" 0,4,forward input 
+<input value=abcd> 1,1 insertHTML "<b>x</b>y" true false "" true "axybcd" 3,3,forward input input input insertText "xy" false
+<input value=abcd> 1,3 insertHTML "<b>x</b>y" true false "" true "axyd" 3,3,forward input input input insertText "xy" false
+<input value=abcd> 0,4 insertHTML "<b>x</b>y" true false "" true "xy" 2,2,forward input input input insertText "xy" false
+<input value=abcd> 1,1 selectAll undefined true false "" true "abcd" 0,4,forward input selectstart input  null true; select input  null false
+<input value=abcd> 1,3 selectAll undefined true false "" true "abcd" 0,4,forward input selectstart input  null true; select input  null false
+<input value=abcd> 0,4 selectAll undefined true false "" true "abcd" 0,4,forward input selectstart input  null true; select input  null false
+<input value=abcd> 1,1 bold undefined false false "false" false "abcd" 1,1,forward input 
+<input value=abcd> 1,3 bold undefined false false "false" false "abcd" 1,3,forward input 
+<input value=abcd> 0,4 bold undefined false false "false" false "abcd" 0,4,forward input 
+<input value=abcd> 1,1 undo undefined false false "" false "abcd" 1,1,forward input 
+<input value=abcd> 1,3 undo undefined false false "" false "abcd" 1,3,forward input 
+<input value=abcd> 0,4 undo undefined false false "" false "abcd" 0,4,forward input 
+<input value=abcd> 1,1 paste "x" false false "" false "abcd" 1,1,forward input 
+<input value=abcd> 1,3 paste "x" false false "" false "abcd" 1,3,forward input 
+<input value=abcd> 0,4 paste "x" false false "" false "abcd" 0,4,forward input 
+<input value=abcd> 1,1 unselect undefined true false "" true "abcd" 0,0,forward input 
+<input value=abcd> 1,3 unselect undefined true false "" true "abcd" 0,0,forward input 
+<input value=abcd> 0,4 unselect undefined true false "" true "abcd" 0,0,forward input 
+<input value=abcd maxlength=5> 1,3 insertText "xy" true false "" true "axyd" 3,3,forward input input input insertText "xy" false
+<input value=abcd maxlength=5> 1,3 insertText "x\ny" true false "" true "ax yd" 4,4,forward input input input insertText "x y" false
+<input value=abcd maxlength=5> 1,3 insertText "" true false "" true "ad" 1,1,forward input input input insertText "" false
+<input value=abcd maxlength=5> 1,3 insertText undefined true false "" true "ad" 1,1,forward input input input insertText "" false
+<input value=abcd maxlength=5> 1,3 delete undefined true false "" true "ad" 1,1,forward input input input deleteContentBackward null false
+<input value=abcd maxlength=5> 1,3 forwardDelete undefined true false "" true "ad" 1,1,forward input input input deleteContentForward null false
+<input value=abcd maxlength=5> 1,3 insertParagraph undefined true false "" true "abcd" 1,3,forward input 
+<input value=abcd maxlength=5> 1,3 insertLineBreak undefined true false "" true "abcd" 1,3,forward input 
+<input value=abcd maxlength=5> 1,3 insertHTML "<b>x</b>y" true false "" true "axyd" 3,3,forward input input input insertText "xy" false
+<input value=abcd maxlength=5> 1,3 selectAll undefined true false "" true "abcd" 0,4,forward input selectstart input  null true; select input  null false
+<input value=abcd maxlength=5> 1,3 bold undefined false false "false" false "abcd" 1,3,forward input 
+<input value=abcd maxlength=5> 1,3 undo undefined false false "" false "abcd" 1,3,forward input 
+<input value=abcd maxlength=5> 1,3 paste "x" false false "" false "abcd" 1,3,forward input 
+<input value=abcd maxlength=5> 1,3 unselect undefined true false "" true "abcd" 0,0,forward input 
+<textarea readonly>abcd</textarea> 1,3 insertText "xy" false false "" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 insertText "x\ny" false false "" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 insertText "" false false "" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 insertText undefined false false "" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 delete undefined false false "" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 forwardDelete undefined false false "" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 insertParagraph undefined false false "" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 insertLineBreak undefined false false "" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 insertHTML "<b>x</b>y" false false "" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 selectAll undefined true false "" true "abcd" 0,4,forward textarea selectstart textarea  null true; select textarea  null false
+<textarea readonly>abcd</textarea> 1,3 bold undefined false false "false" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 undo undefined false false "" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 paste "x" false false "" false "abcd" 1,3,forward textarea 
+<textarea readonly>abcd</textarea> 1,3 unselect undefined true false "" true "abcd" 0,0,forward textarea 
+<input disabled value=abcd> 1,3 insertText "xy" false false "" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 insertText "x\ny" false false "" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 insertText "" false false "" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 insertText undefined false false "" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 delete undefined false false "" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 forwardDelete undefined false false "" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 insertParagraph undefined false false "" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 insertLineBreak undefined false false "" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 insertHTML "<b>x</b>y" false false "" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 selectAll undefined true false "" true "abcd" 1,3,forward body selectstart body  null true
+<input disabled value=abcd> 1,3 bold undefined false false "false" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 undo undefined false false "" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 paste "x" false false "" false "abcd" 1,3,forward body 
+<input disabled value=abcd> 1,3 unselect undefined true false "" true "abcd" 1,3,forward body 
+<input type=number value=12> 1,3 insertText "xy" true false "" true "" ,, input input input insertText "" false
+<input type=number value=12> 1,3 insertText "x\ny" true false "" true "" ,, input input input insertText "" false
+<input type=number value=12> 1,3 insertText "" true false "" true "" ,, input input input insertText "" false
+<input type=number value=12> 1,3 insertText undefined true false "" true "" ,, input input input insertText "" false
+<input type=number value=12> 1,3 delete undefined true false "" true "" ,, input input input deleteContentBackward null false
+<input type=number value=12> 1,3 forwardDelete undefined true false "" true "" ,, input input input deleteContentForward null false
+<input type=number value=12> 1,3 insertParagraph undefined true false "" true "12" ,, input 
+<input type=number value=12> 1,3 insertLineBreak undefined true false "" true "12" ,, input 
+<input type=number value=12> 1,3 insertHTML "<b>x</b>y" true false "" true "" ,, input input input insertText "" false
+<input type=number value=12> 1,3 selectAll undefined true false "" true "12" ,, input selectstart input  null true; select input  null false
+<input type=number value=12> 1,3 bold undefined false false "false" false "12" ,, input 
+<input type=number value=12> 1,3 undo undefined false false "" false "12" ,, input 
+<input type=number value=12> 1,3 paste "x" false false "" false "12" ,, input 
+<input type=number value=12> 1,3 unselect undefined true false "" true "12" ,, input 
+<input type=email value=abcd> 1,3 insertText "xy" true false "" true "xy" ,, input input input insertText "xy" false
+<input type=email value=abcd> 1,3 insertText "x\ny" true false "" true "x y" ,, input input input insertText "x y" false
+<input type=email value=abcd> 1,3 insertText "" true false "" true "" ,, input input input insertText "" false
+<input type=email value=abcd> 1,3 insertText undefined true false "" true "" ,, input input input insertText "" false
+<input type=email value=abcd> 1,3 delete undefined true false "" true "" ,, input input input deleteContentBackward null false
+<input type=email value=abcd> 1,3 forwardDelete undefined true false "" true "" ,, input input input deleteContentForward null false
+<input type=email value=abcd> 1,3 insertParagraph undefined true false "" true "abcd" ,, input 
+<input type=email value=abcd> 1,3 insertLineBreak undefined true false "" true "abcd" ,, input 
+<input type=email value=abcd> 1,3 insertHTML "<b>x</b>y" true false "" true "xy" ,, input input input insertText "xy" false
+<input type=email value=abcd> 1,3 selectAll undefined true false "" true "abcd" ,, input selectstart input  null true; select input  null false
+<input type=email value=abcd> 1,3 bold undefined false false "false" false "abcd" ,, input 
+<input type=email value=abcd> 1,3 undo undefined false false "" false "abcd" ,, input 
+<input type=email value=abcd> 1,3 paste "x" false false "" false "abcd" ,, input 
+<input type=email value=abcd> 1,3 unselect undefined true false "" true "abcd" ,, input 
+<input type=password value=abcd> 1,3 insertText "xy" true false "" true "axyd" 3,3,forward input input input insertText "xy" false
+<input type=password value=abcd> 1,3 insertText "x\ny" true false "" true "ax yd" 4,4,forward input input input insertText "x y" false
+<input type=password value=abcd> 1,3 insertText "" true false "" true "ad" 1,1,forward input input input insertText "" false
+<input type=password value=abcd> 1,3 insertText undefined true false "" true "ad" 1,1,forward input input input insertText "" false
+<input type=password value=abcd> 1,3 delete undefined true false "" true "ad" 1,1,forward input input input deleteContentBackward null false
+<input type=password value=abcd> 1,3 forwardDelete undefined true false "" true "ad" 1,1,forward input input input deleteContentForward null false
+<input type=password value=abcd> 1,3 insertParagraph undefined true false "" true "abcd" 1,3,forward input 
+<input type=password value=abcd> 1,3 insertLineBreak undefined true false "" true "abcd" 1,3,forward input 
+<input type=password value=abcd> 1,3 insertHTML "<b>x</b>y" true false "" true "axyd" 3,3,forward input input input insertText "xy" false
+<input type=password value=abcd> 1,3 selectAll undefined true false "" true "abcd" 0,4,forward input selectstart input  null true; select input  null false
+<input type=password value=abcd> 1,3 bold undefined false false "false" false "abcd" 1,3,forward input 
+<input type=password value=abcd> 1,3 undo undefined false false "" false "abcd" 1,3,forward input 
+<input type=password value=abcd> 1,3 paste "x" false false "" false "abcd" 1,3,forward input 
+<input type=password value=abcd> 1,3 unselect undefined true false "" true "abcd" 0,0,forward input 
+<input type=checkbox> 1,3 insertText "xy" false false "" false "on" ,, input 
+<input type=checkbox> 1,3 insertText "x\ny" false false "" false "on" ,, input 
+<input type=checkbox> 1,3 insertText "" false false "" false "on" ,, input 
+<input type=checkbox> 1,3 insertText undefined false false "" false "on" ,, input 
+<input type=checkbox> 1,3 delete undefined false false "" false "on" ,, input 
+<input type=checkbox> 1,3 forwardDelete undefined false false "" false "on" ,, input 
+<input type=checkbox> 1,3 insertParagraph undefined false false "" false "on" ,, input 
+<input type=checkbox> 1,3 insertLineBreak undefined false false "" false "on" ,, input 
+<input type=checkbox> 1,3 insertHTML "<b>x</b>y" false false "" false "on" ,, input 
+<input type=checkbox> 1,3 selectAll undefined true false "" true "on" ,, input selectstart body  null true
+<input type=checkbox> 1,3 bold undefined false false "false" false "on" ,, input 
+<input type=checkbox> 1,3 undo undefined false false "" false "on" ,, input 
+<input type=checkbox> 1,3 paste "x" false false "" false "on" ,, input 
+<input type=checkbox> 1,3 unselect undefined true false "" true "on" ,, input 
+<form><input value=abcd></form> 1,3 insertText "xy" true false "" true "axyd" 3,3,forward input input input insertText "xy" false
+<form><input value=abcd></form> 1,3 insertText "x\ny" true false "" true "ax yd" 4,4,forward input input input insertText "x y" false
+<form><input value=abcd></form> 1,3 insertText "" true false "" true "ad" 1,1,forward input input input insertText "" false
+<form><input value=abcd></form> 1,3 insertText undefined true false "" true "ad" 1,1,forward input input input insertText "" false
+<form><input value=abcd></form> 1,3 delete undefined true false "" true "ad" 1,1,forward input input input deleteContentBackward null false
+<form><input value=abcd></form> 1,3 forwardDelete undefined true false "" true "ad" 1,1,forward input input input deleteContentForward null false
+<form><input value=abcd></form> 1,3 insertParagraph undefined true false "" true "abcd" 1,3,forward input 
+<form><input value=abcd></form> 1,3 insertLineBreak undefined true false "" true "abcd" 1,3,forward input 
+<form><input value=abcd></form> 1,3 insertHTML "<b>x</b>y" true false "" true "axyd" 3,3,forward input input input insertText "xy" false
+<form><input value=abcd></form> 1,3 selectAll undefined true false "" true "abcd" 0,4,forward input selectstart input  null true; select input  null false
+<form><input value=abcd></form> 1,3 bold undefined false false "false" false "abcd" 1,3,forward input 
+<form><input value=abcd></form> 1,3 undo undefined false false "" false "abcd" 1,3,forward input 
+<form><input value=abcd></form> 1,3 paste "x" false false "" false "abcd" 1,3,forward input 
+<form><input value=abcd></form> 1,3 unselect undefined true false "" true "abcd" 0,0,forward input 
+insertText true "abxcd" 3,3,forward textarea
+insertText true "abxycd" 4,4,forward textarea
+undo true "abcd" 2,2,forward textarea
+redo true "abxycd" 4,4,forward textarea
+undo true "abcd" 2,2,forward textarea
+undo false "abcd" 2,2,forward textarea
+delete true "acd" 1,1,forward textarea
+delete true "cd" 0,0,forward textarea
+undo true "abcd" 2,2,forward textarea
+selectAll true "abcd" 0,4,forward textarea
+insertText true "z" 1,1,forward textarea
+undo true "abcd" 0,4,forward textarea
+blurred true "w" 1,1,forward textarea blur input; focus textarea; input textarea insertText "x" false; input textarea insertText "y" false; input textarea historyUndo null false; input textarea historyRedo null false; input textarea historyUndo null false; input textarea deleteContentBackward null false; input textarea deleteContentBackward null false; input textarea historyUndo null false; selectstart textarea  null true; select textarea  null false; input textarea insertText "z" false; input textarea historyUndo null false; blur textarea; focus textarea; input textarea insertText "w" false
+nothing false false true true ""

@@ -50,6 +50,9 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | libyuv | 1e2e3a35993609da1d89ac170b907719d555f4b3, at Chromium 159.0.8154.112 | `host/images/src/avif/rgb.rs`'s constants and arithmetic of whole numbers, from `source/{row_common,scale_common}.cc` | BSD-3-Clause |
 | libavif | as CrabbyAvif c6cd4481e0da25645fdaa5cfa8c76ebfbd7c3b66 at Chromium 159.0.8154.112 follows it | `host/images/src/avif/rgb.rs`'s arithmetic of floats and its choice between the two, after `src/{reformat,reformat_libyuv}.c` | BSD-2-Clause |
 | image (image-rs) | 0.25.10, as Chromium 159.0.8154.112 carries it | `host/images/src/bmp.rs` and `bmp/field.rs`, whose reading of headers, masks, runs and damaged files follows `src/codecs/bmp/decoder.rs` | MIT OR Apache-2.0; used under MIT |
+| jxl-rs | 0.8, as Chromium 159.0.8154.112 carries it | `host/images/src/jxl.rs` and `jxl`: how a file is read, the order and the arithmetic of what makes its samples, and the limits past which a file is none, after the crates `jxl` and `jxl_transforms`; the tables that ISO/IEC 18181-1 states are as they stand there | BSD-3-Clause |
+| "Perfect best blue noise" 32 by 32 (PBBN_32T, by DZgas) | as jxl-rs 0.8 carries it | `host/images/src/jxl/grain.bin` | CC BY, of a version that jxl-rs does not state; credited here and at the use |
+| web-platform-tests, `jpegxl/resources` | as Chromium 159.0.8154.112 carries it | the cases `wpt-` of `host/images/src/jxl/testdata/cases.txt`, whole and cut, and some of `host/net_stack/fuzz/corpus/jxl_decoder` | BSD-3-Clause |
 | libwebp, as Chromium carries it | 68dd1c3040d500f56fe7ffb754b1813fb64b5887, at Chromium 159.0.8154.112 | `host/images/src/webp`, whose arithmetic and reading of damaged and cut files follow `src/dec`, `src/dsp`, `src/utils` and `src/demux/demux.c`, and `tables.rs`, whose numbers are those files' | BSD-3-Clause, with its patent grant |
 | Zstandard (zstd, with its xxHash), as Chromium's DEPS pins it | 10da6ba6de05e29169261fa4b68eb99239f770dd, at Chromium 159.0.8154.112 | `host/compression/src/zstd` | BSD-3-Clause OR GPL-2.0-only; used under BSD-3-Clause |
 | serde_json_lenient | 0.2.4 (ec5b6e7782647f8e165e3d2e619dbe4541071cf7) | `host/net_stack/src/third_party/serde_json_lenient` | MIT OR Apache-2.0 |
@@ -1626,6 +1629,38 @@ list of conditions and the following disclaimer.
 2. Redistributions in binary form must reproduce the above copyright notice,
 this list of conditions and the following disclaimer in the documentation
 and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### jxl-rs
+
+```text
+Copyright (c) the JPEG XL Project Authors.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
 AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE

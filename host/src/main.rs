@@ -89,6 +89,22 @@ fn has(name: &str) -> bool {
     std::env::args().any(|arg| arg == name)
 }
 
+/// `--window-size=<width>,<height>`, as Chromium has it: the window's inner area in its own pixels, the toolbar in it.
+fn window_size() -> Option<[u32; 2]> {
+    let given =
+        std::env::args().find_map(|arg| Some(arg.strip_prefix("--window-size=")?.to_owned()))?;
+    let sides = given.split_once(',').and_then(|(width, height)| {
+        let sides = [width.parse().ok()?, height.parse().ok()?];
+        (!sides.contains(&0)).then_some(sides)
+    });
+    Some(sides.unwrap_or_else(|| panic!("--window-size={given} is no width and height")))
+}
+
+/// Whether the solver panel stands beside the first page: as the person left it, and not where nothing solves.
+fn panel_opens(kept: &panel_width::PanelWidth) -> bool {
+    !has("--disable-solver") && !kept.is_shut()
+}
+
 /// A program of the browser, which stands beside this one.
 pub fn beside(name: &str) -> PathBuf {
     let host = std::env::current_exe().expect("a program has a path");
@@ -182,10 +198,11 @@ fn open_window<S: apiclient_window::Shell>(
     make: impl FnOnce(apiclient_window::Waker) -> S,
 ) {
     match script {
-        Some(s) => apiclient_window::run_scripted(s, make),
+        Some(s) => apiclient_window::run_scripted(s, window_size(), make),
         None => apiclient_window::run(
             apiclient_window::Spec {
                 title: "APIClient".to_owned(),
+                size: window_size(),
             },
             make,
         ),
@@ -209,11 +226,12 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
     });
     let dir = option("--user-data-dir").expect(USAGE);
     let width = profile::Profile::open(Path::new(&dir)).panel_width();
-    let width = panel_width::PanelWidth::at(&width).read();
+    let kept = panel_width::PanelWidth::at(&width);
+    let (width, is_panel_open) = (kept.read(), panel_opens(&kept));
     let mut zone = None;
     open_window(script, |waker| {
         let closer = waker.clone();
-        let (ui, link, confirm) = ui::ends(waker, width);
+        let (ui, link, confirm) = ui::ends(waker, width, is_panel_open);
         let session = move || {
             host_main(Some((link, confirm)), held);
             // A session that never began has not closed it.
@@ -333,7 +351,7 @@ pub fn refused(r: &Refused) -> ! {
     std::process::exit(1);
 }
 
-const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
+const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--window-size=<width>,<height>] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
 
 /// `link`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where it has it
 /// already.
@@ -388,8 +406,9 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
     session.stand_on(singleton);
     if let Some((link, confirm)) = link {
         let width = panel_width::PanelWidth::at(&profile.panel_width());
-        session.show(link, confirm, width);
+        let is_panel_open = panel_opens(&width);
+        session.show(link, confirm, (width, is_panel_open));
     }
-    session.navigate(&seed);
+    session.starts(seed);
     session.run();
 }

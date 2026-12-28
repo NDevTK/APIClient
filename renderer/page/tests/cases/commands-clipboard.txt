@@ -1,0 +1,40 @@
+# Google Chrome for Testing 159.0.8154.112
+without the person copy true,false false area ["one two","eight"] 
+a textarea copy true,true true area ["one two","eight"] beforecopy [] area true true; beforecopy [] area true true; copy [] area true true
+  has "one two"
+a part of an input copy true,true true line ["one two","eight"] beforecopy [] line true true; beforecopy [] line true true; copy [] line true true
+  has "hr"
+a text of the page copy true,true true button ["one two","eight"] beforecopy [] said true true; beforecopy [] said true true; copy [] said true true
+  has "ix s"
+nothing copy true,false true button ["one two","eight"] beforecopy [] body true true; beforecopy [] body true true; copy [] body true true
+  has "ix s"
+nothing with a listener copy true,false true button ["one two","eight"] beforecopy [] body true true; beforecopy [] body true true; copy [] body true true
+  has "by a listener"
+nothing with a listener before copy true,true true button ["one two","eight"] beforecopy [] body true true; beforecopy [] body true true; copy [] body true true
+  has "by a listener"
+a caret in the host copy true,false true host ["one two","eight"] beforecopy [] host true true; beforecopy [] host true true; copy [] host true true
+  has "by a listener"
+a part of the host COPY true,true true host ["one two","eight"] beforecopy [] host true true; beforecopy [] host true true; copy [] host true true
+  has "ig"
+a secret copy true,false true secret ["one two","eight"] 
+  has "ig"
+a cut in a textarea cut true,true true area ["o two","eight"] beforecut [] area true true; beforecut [] area true true; cut [] area true true; input deleteByCut area true false
+  has "ne"
+a cut with a caret in a textarea cut true,false true area ["o two","eight"] beforecut [] area true true; beforecut [] area true true; cut [] area true true
+  has "ne"
+a cut in what is only read cut true,false true shut ["o two","eight"] beforecut [] shut true true; beforecut [] shut true true; cut [] shut true true
+  has "ne"
+a cut of the page cut true,false true button ["o two","eight"] beforecut [] said true true; beforecut [] said true true; cut [] said true true
+  has "ne"
+a cut of the page with a listener cut true,false true button ["o two","eight"] beforecut [] said true true; beforecut [] said true true; cut [] said true true
+  has "cut by a listener"
+a cut of the host cut true,true true host ["o two","eht"] beforecut [] host true true; beforecut [] host true true; cut [] host true true; input deleteByCut host true false
+  has "ig"
+a paste paste false,false false area ["o two","eht"] 
+  has "ig"
+a copy of a field that lost the focus copy true,true true body ["o two","eht"] beforecopy [] area true true; beforecopy [] area true true; copy [] area true true
+  has "o two"
+later copy true,true true line ["o two","eht"] beforecopy [] line true true; beforecopy [] line true true; copy [] line true true
+  has "three"
+a letter that is no text copy true,true true button ["o two","eht"] beforecopy [] said true true; beforecopy [] said true true; copy [] said true true
+  has "six seven"

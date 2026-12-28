@@ -406,8 +406,10 @@ impl Shown<'_> {
             && !is_item
             && (is_inner || matches!(display, "inline" | "contents" | "ruby" | "ruby-text"));
         let is_flexible = matches!(display, "flex" | "grid" | "inline-flex" | "inline-grid");
-        if REPLACED[..11].contains(&&states.html_name(r)[..]) {
-            if !self.is_inside {
+        // Of a select a selection has nothing, and a box out of the flow parts no lines in it.
+        let is_part = self.part.is_some();
+        if REPLACED[..11].contains(&&states.html_name(r)[..]) || is_part && is(&["select"]) {
+            if !self.is_inside || is_part && (is_out || is_floating) {
             } else if is_inline {
                 self.settle();
                 self.is_apart = true;

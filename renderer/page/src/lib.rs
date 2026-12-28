@@ -34,6 +34,7 @@ pub use renderer_web::markup::Gives;
 pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::others::{self, Became, Post};
+pub use renderer_web::own_page::Edit;
 pub use renderer_web::person::By;
 pub use renderer_web::picker;
 use renderer_web::reopen::{Ended, Opened};
@@ -702,7 +703,7 @@ impl<'s> Pages<'s> {
         };
         let machine = web(self.store).clicked;
         self.at_top(world, |interpreter, mem| {
-            tasks::queue(interpreter, mem, machine, [Value::object(r)])
+            tasks::queue_of_person(interpreter, mem, machine, [Value::object(r)])
         });
         self.waits_again(world);
         true
@@ -758,7 +759,7 @@ impl<'s> Pages<'s> {
         let machine = web(self.store).fills;
         self.at_top(world, |interpreter, mem| {
             let fields = filling::given(mem, &fields);
-            tasks::queue(interpreter, mem, machine, [fields, button])
+            tasks::queue_of_person(interpreter, mem, machine, [fields, button])
         });
         self.waits_again(world);
         true
