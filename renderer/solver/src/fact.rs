@@ -80,6 +80,18 @@ pub(crate) enum Asks {
     Compare(Compare, Option<Text>),
 }
 
+impl Wanted {
+    /// Whether the value is one that the page has, and not none.
+    pub fn is_literal(&self) -> bool {
+        let Asks::Compare(compare, Some(other)) = &self.what else {
+            return false;
+        };
+        let equal = matches!(compare, Compare::Equal | Compare::StrictEqual);
+        let unequal = matches!(compare, Compare::NotEqual | Compare::StrictNotEqual);
+        (self.yes && equal || !self.yes && unequal) && *other != Text::from("null")
+    }
+}
+
 /// What a path learns from an answer.
 #[derive(Clone, Debug)]
 pub(crate) enum Learned {
@@ -215,6 +227,11 @@ pub(crate) struct Fact {
 }
 
 impl Fact {
+    /// Whether the text is one that the page has.
+    pub fn is_literal(&self) -> bool {
+        self.yes && matches!(self.test, Test::Equal(_))
+    }
+
     /// Whether no text of any source has the answer, since the page's own units that the text begins with decide it.
     pub fn is_refuted(&self) -> bool {
         let is_whole = |step: &Step| {
