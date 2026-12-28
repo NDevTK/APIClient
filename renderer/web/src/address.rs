@@ -43,10 +43,15 @@ pub fn fallback(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<
     // Of a document that has its origin from the one around it, that one's base URL.
     let creators =
         window::showing(mem, document).map_or(Vec::new(), |of| window::creators(mem, of));
-    let last = creators.last().copied().unwrap_or(document);
-    let mut own = root::base(interpreter, mem)
-        .unwrap_or_else(|| Value::name(store.intern(of_document(store, mem, last)).0));
-    for around in creators.into_iter().rev() {
+    let mut own = root::base(interpreter, mem).unwrap_or_else(|| {
+        let own = match creators.last() {
+            // As that one had it: a script may have opened it since.
+            Some((_, address)) => text::whole(store, mem, *address),
+            None => of_document(store, mem, document),
+        };
+        Value::name(store.intern(own).0)
+    });
+    for (around, _) in creators.into_iter().rev() {
         own = base_in(interpreter, mem, around, own).0;
     }
     own

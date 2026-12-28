@@ -6,6 +6,7 @@
 //! Residual. Not covered: a node that has another `display` or `white-space` where a command puts it than where it stood. The next diff builds:
 //! the style of a moved node, from the resolver, for the new place. Absence shows as: a space that goes missing in a moved text.
 
+use crate::editing::commands::TAB_STYLE;
 use crate::state::States;
 use renderer_dom::attributes::Attributes;
 use renderer_dom::node::Node;
@@ -387,6 +388,16 @@ impl<'a> Draft<'a> {
         }
     }
 
+    pub fn is_inline_host(&self) -> bool {
+        let style = self.computed(self.host);
+        style.is_some_and(|style| word(&style, "display") == "inline")
+    }
+
+    /// Whether it is a block that is not edited, which no caret stands beside.
+    pub fn is_island(&self, id: Id) -> bool {
+        self.show(id) == Show::Atom(true) && self.first(id).is_some()
+    }
+
     pub fn is_block(&self, id: Id) -> bool {
         self.show(id) == Show::Block
     }
@@ -423,6 +434,10 @@ impl<'a> Draft<'a> {
 
     /// Whether spaces of a text collapse, and whether its line feeds are kept.
     pub fn spaces(&self, id: Id) -> (bool, bool) {
+        let around = self.parent(id).filter(|_| matches!(id, Id::New(_)));
+        if around.is_some_and(|id| self.attribute(id, "style").as_deref() == Some(TAB_STYLE)) {
+            return (false, true);
+        }
         let Some(style) = self.computed(id) else {
             return (true, false);
         };
