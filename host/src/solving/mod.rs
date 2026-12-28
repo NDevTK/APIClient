@@ -250,6 +250,8 @@ pub struct Heard {
     left: Vec<Root>,
     /// The dialogs of documents that are gone, which nobody sees.
     unasked: Vec<u32>,
+    /// Their messages, which nobody is to have.
+    unposted: Vec<Post>,
     /// What came behind the opening of a window, for which `goes_on` is owed once the tab is there: it may be about that one.
     pub rest: Vec<Event>,
 }
@@ -1551,6 +1553,11 @@ impl Solving {
         let gone: VecDeque<_> = gone;
         page.acts = stay;
         page.acts_size -= gone.iter().map(|(_, _, did, _)| size(did)).sum::<usize>();
+        for (_, _, did, _) in gone {
+            if let Did::Posts { post } = did {
+                self.windows.refuses(id, &post);
+            }
+        }
         self.tells(id, document, Input::Retires);
         let container = of.around.map(|around| around.page);
         self.windows.is_near((id, of.window), container);
@@ -2079,6 +2086,9 @@ impl Solving {
         for root in std::mem::take(&mut heard.left) {
             self.retires(root);
         }
+        for post in std::mem::take(&mut heard.unposted) {
+            self.windows.refuses(who.page, &post);
+        }
         for number in std::mem::take(&mut heard.unasked) {
             self.answers(who.page, number, None);
         }
@@ -2501,15 +2511,9 @@ impl Solving {
         let mut is_all = true;
         for page in self.windows.waiting() {
             loop {
-                let is_live = |of: &Visited| of.visit.as_ref().map(|of| of.renderer.unsent());
-                let unsent = self.pages.get(&page).and_then(is_live);
+                let visit = self.pages.get_mut(&page).and_then(|of| of.visit.as_mut());
+                let unsent = visit.map(|of| of.renderer.unread());
                 if unsent.is_some_and(|unsent| unsent > UNREAD) {
-                    if self.windows.is_unread(page)
-                        && let Some(visit) =
-                            self.pages.get_mut(&page).and_then(|of| of.visit.as_mut())
-                    {
-                        visit.renderer.is_unread();
-                    }
                     is_all = false;
                     break;
                 }
@@ -3568,12 +3572,12 @@ impl Visited {
                 self.answers(true, &asked, Answer::Failed, 0);
             }
             Event::Long(_, long) => {
-                if let Long::Did {
-                    did: Did::Asks { number, .. },
-                    ..
-                } = *long
-                {
-                    heard.unasked.push(number);
+                if let Long::Did { did, .. } = *long {
+                    match did {
+                        Did::Asks { number, .. } => heard.unasked.push(number),
+                        Did::Posts { post } => heard.unposted.push(post),
+                        _ => {}
+                    }
                 }
             }
             _ => unreachable!("no other is a document's"),
