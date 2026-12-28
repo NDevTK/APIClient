@@ -97,7 +97,7 @@ window without a screen, `window_history_native` where Back and Forward lead in 
 and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
-way, and `window_zoom_native` what a page has of the zoom that the person gives it.
+way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again.
 `testing/ci/wire_beside_chrome.sh` runs all of these, as `programs.yml` does for each landing on main, and for a lane's revision by

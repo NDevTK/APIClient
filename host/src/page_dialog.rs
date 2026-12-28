@@ -3,9 +3,8 @@
 //! TabModalDialogManager (components/javascript_dialogs/tab_modal_dialog_manager.cc, 159.0.8154.112), measured in Chrome 159: a frame of
 //! another origin may ask too, a later dialog takes the place of the one that stands, and none offers to keep a page from asking again.
 //!
-//! Residual. Not covered: a text that the product's faces lack, which is hollow boxes (lettering.rs), and one longer than the page's area, whose
-//! end is not seen. The next diff builds: the text as a document of its own as titles are (title_page.rs), which turns. Absence shows as: an alert in
-//! Chinese that is a row of boxes.
+//! Residual. Not covered: a text longer than the page's area, whose end is not seen. The next diff builds: the text as a document of its own that
+//! turns, as Chrome's scrolls. Absence shows as: a long alert that ends with three dots.
 
 use crate::permission_store::PermittedOrigin;
 use std::time::{Duration, Instant};
@@ -20,7 +19,8 @@ use crate::confirmation::PROTECTION;
 use crate::edit_line::{self, EditLine};
 use crate::fetch::{FetchId, serialized_origin};
 use crate::file_chooser::PAGE;
-use crate::lettering::{Sheet, Type, plain};
+use crate::lettering::{self, Sheet, Type, plain};
+use crate::own_text::{Found, OwnTexts, Writer};
 use crate::page_view::Place;
 use crate::screen::{BLUE, CHOSEN, FAINT, INK, MUTED, PAPER};
 use crate::solving::{PageId, Root};
@@ -266,7 +266,7 @@ pub struct PageDialog {
     pub by: By,
     /// The script behind it goes on already.
     pub is_answered: bool,
-    /// Whose the answer is, where it is kept.
+    /// Writer the answer is, where it is kept.
     pub origin: Option<PermittedOrigin>,
     /// Since when it stands before the person.
     since: Option<Instant>,
@@ -341,7 +341,7 @@ pub fn for_files(origin: &Origin, top: &Origin) -> String {
     format!("{whose} asks for files")
 }
 
-/// Whose it is, in Chrome's words. `top`: the origin of the page that it stands over.
+/// Writer it is, in Chrome's words. `top`: the origin of the page that it stands over.
 pub fn title(origin: &Origin, top: &Origin) -> String {
     let name = |origin: &Origin| {
         let whole = serialized_origin(origin);
@@ -407,7 +407,7 @@ const OVER: f32 = 5.0;
 
 /// Draws so many of the rows into their area, with the one that the keys are at among them.
 fn listed(
-    sheet: &mut Sheet,
+    (sheet, texts): (&mut Sheet, &mut OwnTexts),
     by: f32,
     (rows, seen): (&Rows, usize),
     whole: Rect,
@@ -466,15 +466,19 @@ fn listed(
         left += 26.0 * by;
         let note = small.width(&row.note);
         let ends = area.right - 10.0 * by - note;
-        let name = own.cut(&row.name, (ends - 10.0 * by - left).max(1.0));
         let line = own.baseline(area.top, area.bottom);
-        sheet.text(own, [left, line], &name, INK);
+        let within = Rect {
+            left,
+            right: (ends - 10.0 * by).max(left),
+            ..area
+        };
+        texts.says((sheet, own), Writer::Page, within, (&row.name, INK));
         sheet.text(small, [ends, line], &row.note, MUTED);
     }
 }
 
 impl Layout {
-    pub fn of(shown: &Shown, page: Place, scale: f64) -> Layout {
+    pub fn of(shown: &Shown, page: Place, scale: f64, texts: &mut OwnTexts) -> Layout {
         let by = scale as f32;
         let side = |v: u32| v as f32;
         let (left, right) = (side(page.left), side(page.left + page.width));
@@ -502,13 +506,29 @@ impl Layout {
         }
         let most = ((bottom - top - rest) / (LINE * by)).floor().max(1.0) as usize;
         let own = plain(14.0 * by);
-        let mut said = lines(own, &shown.said, room);
-        if said.len() > most {
-            said.truncate(most);
-            let last = said.last_mut().expect("one at least");
-            last.push('\u{2026}');
-        }
-        let height = rest + said.len() as f32 * LINE * by;
+        let is_plain = lettering::draws(&shown.said.replace(char::is_control, " "));
+        let drawn = match is_plain {
+            true => Found::Never,
+            false => {
+                let text = (&shown.said[..], INK);
+                texts.lines(own, Writer::Page, text, [LINE * by, room], most)
+            }
+        };
+        let (said, high) = match &drawn {
+            Found::There(line) => (Vec::new(), line.size[1] as f32),
+            Found::Comes => (Vec::new(), LINE * by),
+            Found::Never => {
+                let mut said = lines(own, &shown.said, room);
+                if said.len() > most {
+                    said.truncate(most);
+                    let last = said.last_mut().expect("one at least");
+                    last.push('\u{2026}');
+                }
+                let high = said.len() as f32 * LINE * by;
+                (said, high)
+            }
+        };
+        let height = rest + high;
         let frame = Rect {
             left,
             top,
@@ -523,10 +543,14 @@ impl Layout {
         let title = head.cut(&shown.title, room - beside);
         sheet.text(head, [from, head.baseline(at, at + 24.0 * by)], &title, INK);
         at += 30.0 * by;
-        for line in &said {
-            sheet.text(own, [from, own.baseline(at, at + LINE * by)], line, INK);
-            at += LINE * by;
+        if let Found::There(line) = &drawn {
+            line.draw(&mut sheet, [from, at]);
         }
+        for (line, k) in said.iter().zip(0u16..) {
+            let top = at + f32::from(k) * LINE * by;
+            sheet.text(own, [from, own.baseline(top, top + LINE * by)], line, INK);
+        }
+        at += high;
         let (mut parts, mut lines) = (Vec::new(), Vec::new());
         let labels = shown.fields.iter().map(|field| own.width(field.label));
         let beside = labels.fold(0.0, f32::max);
@@ -563,7 +587,7 @@ impl Layout {
                 let text = [(&edit.text[..], INK)];
                 let edit = if has_keys { Ok(edit) } else { Err(&text[..]) };
                 let field = edit_line::Field::Dialog(place);
-                let mut line = EditLine::draw(field, (&mut sheet, by), own, within, edit);
+                let mut line = EditLine::draw(field, (&mut sheet, texts), (own, by), within, edit);
                 // No input method hears of a secret.
                 line.caret.take_if(|_| shown.fields[place].is_secret);
                 lines.push(line);
@@ -577,7 +601,7 @@ impl Layout {
                 right: from + room,
                 bottom: (at + (10.0 + seen as f32 * ROW) * by).round(),
             };
-            listed(&mut sheet, by, (rows, seen), area, &mut parts);
+            listed((&mut sheet, texts), by, (rows, seen), area, &mut parts);
             if let Some(other) = &rows.other {
                 let area = Rect {
                     left: from,
@@ -721,7 +745,12 @@ mod tests {
     #[test]
     fn its_buttons_are_seen_however_long_the_text_is() {
         for said in ["", "one\ntwo", &"word ".repeat(5000), &"x".repeat(9000)] {
-            let of = Layout::of(&shown(said, Some(TextEdit::of_all("y"))), PAGE, 1.0);
+            let of = Layout::of(
+                &shown(said, Some(TextEdit::of_all("y"))),
+                PAGE,
+                1.0,
+                &mut OwnTexts::default(),
+            );
             assert!(of.frame.bottom <= 580.0, "{}", of.frame.bottom);
             let [_, (ok, _), (cancel, _)] = of.parts[..] else {
                 panic!("a field and two buttons");
