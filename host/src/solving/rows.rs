@@ -3,7 +3,7 @@
 
 use apiclient_messages::Credentials;
 use apiclient_messages::records::{
-    self, Bound, Class, Content, Finding, Key, Record, Run, SourceOf, Step, Value,
+    self, Bound, Class, Content, Finding, Key, Place, Record, Run, SourceOf, Step, Value,
 };
 use apiclient_view::attack;
 use apiclient_view::body::{Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue};
@@ -164,6 +164,25 @@ pub fn way(pointer: &str) -> Vec<String> {
         .collect()
 }
 
+/// The name of the cookie that the place is in, where the source is the page's cookies: RFC 6265 §4.2.1 has a `;` between two.
+fn cookie_at(source: &SourceOf, place: &Place) -> Option<String> {
+    let held = source.texts.as_ref().map(|of| &of.held)?;
+    let units: Vec<u16> = held.begin.encode_utf16().collect();
+    let (from, to) = (place.from as usize, place.to as usize);
+    if &*source.name != "document.cookie" || held.behind.is_some() || to > units.len() || from > to
+    {
+        return None;
+    }
+    let is_end = |unit: &u16| *unit == u16::from(b';');
+    let begin = units[..from]
+        .iter()
+        .rposition(is_end)
+        .map_or(0, |at| at + 1);
+    let pair = String::from_utf16_lossy(&units[begin..to]);
+    let (name, value) = pair.split_once('=')?;
+    (!value.contains(';')).then(|| name.trim_start().to_owned())
+}
+
 /// What a part that is not the page's own was read from.
 fn unknown(record: &Record, run: &Run) -> Option<Unknown> {
     if run.from.is_empty() && run.text.is_some() {
@@ -177,7 +196,10 @@ fn unknown(record: &Record, run: &Run) -> Option<Unknown> {
         of.add(Read {
             source: source.name.to_string(),
             is_attackers: is_attackers(source),
-            path: place.path.as_deref().map(way).unwrap_or_default(),
+            path: match &place.path {
+                Some(path) => way(path),
+                None => cookie_at(source, place).into_iter().collect(),
+            },
             how: how(&place.kept),
         });
     }
@@ -693,6 +715,43 @@ fn operations(body: Option<&apiclient_view::surface::Body>, params: &[Param]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_messages::Str;
+    use apiclient_messages::records::{Kept, TextsOf, Words};
+
+    #[test]
+    fn a_part_of_the_cookies_has_its_cookies_name() {
+        let held = "a=1; xsrf=tok=41; b=2";
+        let words = || Words {
+            begin: Str::new(held).unwrap(),
+            length: held.len() as u32,
+            behind: None,
+        };
+        let source = SourceOf {
+            name: Str::new("document.cookie").unwrap(),
+            class: Class::Other,
+            is_visits: true,
+            texts: Some(TextsOf {
+                visit: words(),
+                held: words(),
+            }),
+            bound: Bound::Nothing,
+        };
+        let of = |text: &str| {
+            let from = held.find(text).unwrap() as u32;
+            let place = Place {
+                source: 0,
+                from,
+                to: from + text.len() as u32,
+                kept: Kept::Same,
+                path: None,
+            };
+            cookie_at(&source, &place)
+        };
+        assert_eq!(of("tok=41").as_deref(), Some("xsrf"));
+        assert_eq!(of("1").as_deref(), Some("a"));
+        assert_eq!(of("41; b=2"), None);
+        assert_eq!(of(held), None);
+    }
 
     #[test]
     fn the_text_of_no_value_is_no_segment() {
