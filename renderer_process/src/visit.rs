@@ -121,6 +121,7 @@ impl<'a> Found<'a> {
             is_plain,
             is_apart: self.of.apart,
             is_isolated: self.of.isolated,
+            opens_freely: self.of.popups,
             encoding,
             others: &self.others,
             by: self.navigated(),

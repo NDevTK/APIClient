@@ -61,6 +61,8 @@ record! {
         pub apart: bool,
         /// Whether its scripts may share memory: HTML §8.1.3.5 "cross-origin isolated capability".
         pub isolated: bool,
+        /// Whether they open windows without an act of the person: the host's `--disable-popup-blocking`.
+        pub popups: bool,
         /// Of a document that a frame shows what is around it, or none of the page's own.
         pub within: Option<Within>,
         /// The other windows that it can reach, each as it is there, and who opened its own.
@@ -670,6 +672,7 @@ impl Opens {
             charset: Str::new("")?,
             apart: false,
             isolated: false,
+            popups: false,
             within: None,
             others: List::new(Vec::new())?,
             seed: 0,
