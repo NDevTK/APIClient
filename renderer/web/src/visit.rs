@@ -385,6 +385,11 @@ pub enum Happened {
     Loaded,
     /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`. Said at each act of it.
     Cursor(&'static str),
+    /// What is under the pointer from now on leads there and has these words, each empty for none.
+    Under {
+        link: String,
+        title: String,
+    },
     /// A text goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
     /// page just now.
     Copies(String),
