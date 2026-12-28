@@ -45,7 +45,8 @@ fn run(s: &mut Step<'_, '_>) -> Next {
             let words = Bytes::of(s.mem, WORDS * 8, None);
             s.set(SUM, Value::handle::<STATE, _>(words));
             s.set(STATE_OF, Value::int(NOTHING));
-            s.run(Machine::GetIterator, [s.at(A), Value::FALSE], ITERATOR, 1)
+            let given = [s.at(A), Value::FALSE, Value::TRUE];
+            s.run(Machine::GetIterator, given, ITERATOR, 1)
         }
         1 => s.get_name(s.at(ITERATOR), Name::NEXT, NEXT, 2),
         2 => s.run(Machine::StepIterator, [s.at(ITERATOR), s.at(NEXT)], NOW, 3),

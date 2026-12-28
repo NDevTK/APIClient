@@ -160,6 +160,18 @@ fn of_text(s: &mut Step<'_, '_>, text: Value) -> Value {
     Value::object(iterator)
 }
 
+/// The stage of `get_iterator` with a message in `OWN`.
+const NO_ITERATOR: i32 = 9;
+
+fn not_iterable(s: &mut Step<'_, '_>, of: Value) -> Next {
+    if s.at(C) == Value::TRUE {
+        let of = s.show(of);
+        return s.type_error(&format!("{of} is not iterable"));
+    }
+    s.enter(NO_ITERATOR);
+    Next::NotIterable { of, into: OWN }
+}
+
 /// ECMAScript §7.4.4 GetIterator ( obj, kind ) and §7.4.3 GetIteratorFromMethod ( obj, method ).
 pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
     let from = s.at(A);
@@ -183,8 +195,7 @@ pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
                 return Next::Return(of_text(s, from));
             }
             if from == Value::UNDEFINED || from == Value::NULL {
-                let v = s.show(from);
-                return s.type_error(&format!("{v} is not iterable"));
+                return not_iterable(s, from);
             }
             let name = if is_async {
                 Name::ASYNC_ITERATOR
@@ -193,14 +204,11 @@ pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
             };
             s.get_name(from, name, OWN, 1)
         }
-        1 => match need!(s.method(OWN)) {
-            Some(method) => s.call(method, from, &[], OWN, 2),
-            None if is_async => s.run(Machine::GetIterator, [from, Value::FALSE], OWN, 3),
-            None => {
-                let v = s.show(from);
-                s.type_error(&format!("{v} is not iterable"))
-            }
-        },
+        1 if operate::is_callable(s.mem, s.at(OWN)) => s.call(s.at(OWN), from, &[], OWN, 2),
+        1 if is_async && matches!(s.at(OWN), Value::UNDEFINED | Value::NULL) => {
+            s.run(Machine::GetIterator, [from, Value::FALSE], OWN, 3)
+        }
+        1 => not_iterable(s, from),
         2 => {
             if s.at(OWN).as_object().is_none() {
                 return s.type_error("Result of the Symbol.iterator method is not an object");
@@ -209,6 +217,10 @@ pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
         }
         // §27.1.6.1 CreateAsyncFromSyncIterator ( syncIteratorRecord ).
         3 => s.get_name(s.at(OWN), Name::NEXT, OWN + 1, 4),
+        NO_ITERATOR => {
+            let text = s.show(s.at(OWN));
+            s.type_error(&text)
+        }
         _ => {
             let above = s
                 .interpreter

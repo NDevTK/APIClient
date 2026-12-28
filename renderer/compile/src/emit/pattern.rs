@@ -40,7 +40,10 @@ impl Emitter<'_> {
         let free = self.free;
         match self.node(pattern) {
             Node::ObjectPattern(list) => {
+                let place = self.place;
+                self.place = self.script.apart_place(self.script.bare(pattern));
                 self.emit(Op::TakesApart { a: value });
+                self.place = place;
                 let last = list
                     .count
                     .checked_sub(1)
@@ -275,7 +278,11 @@ impl Emitter<'_> {
         tasks: &mut Vec<Task>,
     ) {
         tasks.push(if declares && object == 0 {
-            Task::Initialize { target, value }
+            Task::Initialize {
+                target,
+                value,
+                from: 0,
+            }
         } else {
             Task::Store {
                 target,
@@ -306,11 +313,21 @@ impl Emitter<'_> {
         }
     }
 
+    /// The number that a BigInt is, as its digits by ten.
     fn bigint_key(&mut self, name: Name) -> Name {
         let text = self.store.text(name).to_string();
-        if text.starts_with("0x") || text.starts_with("0o") || text.starts_with("0b") {
-            self.fail("a key that is a BigInt in another radix than ten is not compiled yet");
+        let radix = match text.get(..2) {
+            Some("0x") => 16,
+            Some("0o") => 8,
+            Some("0b") => 2,
+            _ => return name,
+        };
+        match u128::from_str_radix(&text[2..], radix) {
+            Ok(value) => self.store.name(&value.to_string()),
+            Err(_) => {
+                self.fail("a key that is a BigInt of more than 128 bits in another radix than ten is not compiled yet");
+                name
+            }
         }
-        name
     }
 }

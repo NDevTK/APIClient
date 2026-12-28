@@ -154,7 +154,9 @@ impl<U: Unit> Parser<U> {
         if !named {
             return Ok(());
         }
-        if part == Part::Expression {
+        // The function that `Function()` makes is called `anonymous`, and nothing in it is.
+        let is_made = matches!(self.entry, Entry::Function { .. }) && self.context.function == 1;
+        if part == Part::Expression && !is_made {
             self.names
                 .declare(&mut self.tree, name, Declared::Itself, at, false)
                 .map_err(|c| Self::conflict(store, &c))?;
@@ -233,7 +235,29 @@ impl<U: Unit> Parser<U> {
         function.parameters = parameters;
         function.simple = simple;
         function.length = super::number(length);
+        if !simple {
+            self.parameters_are_ready(parameters);
+        }
         Ok(())
+    }
+
+    /// ECMAScript §8.6.3 Runtime Semantics: IteratorBindingInitialization, of a `FormalParameter`: its names have a value once all of it was read.
+    fn parameters_are_ready(&mut self, parameters: List) {
+        let (end, tree) = (self.at(), &mut self.tree);
+        let items = &tree.lists[parameters.first as usize..][..parameters.count as usize];
+        // A parameter's own node is the last of those that it has.
+        let ends = items.iter().map(|at| tree.places.get(*at as usize + 1));
+        let mut ends: Vec<u32> = ends.map(|place| place.copied().unwrap_or(end)).collect();
+        *ends.last_mut().expect("none is simple") = end;
+        debug_assert!(ends.is_sorted(), "parameters stand one behind the other");
+        let scope = tree.functions[self.context.function as usize].scope;
+        for binding in &tree.scopes[scope as usize].bindings {
+            let of = &mut tree.bindings[*binding as usize];
+            if of.declared == Declared::Parameter {
+                let own = ends.partition_point(|end| *end <= of.ready);
+                of.ready = ends.get(own).copied().unwrap_or(end);
+            }
+        }
     }
 
     pub(super) fn body_open(&mut self, store: &Store) -> Step {

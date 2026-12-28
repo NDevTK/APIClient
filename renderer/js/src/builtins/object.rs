@@ -6,10 +6,10 @@ use crate::bytes::Window;
 use crate::convert::{Unary, descriptor_of, from_descriptor};
 use crate::keys::{self, ALL, SYMBOLS, TEXTS, VISIBLE};
 use crate::machine::native::{A, B, C, CALLEE, NEW_TARGET, OWN, THIS};
-use crate::machine::{Machine, Next, Step};
+use crate::machine::{Early, Machine, Next, Step};
 use crate::map::Map;
 use crate::need;
-use crate::object::{Class, ObjectValue, Row, flag};
+use crate::object::{Class, Object, ObjectValue, Row, flag};
 use crate::operate::{self, Kind};
 use crate::property::{Descriptor, Key};
 use crate::proxy;
@@ -21,7 +21,7 @@ use crate::store::{ENUMERABLE, Name, PLAIN};
 use crate::text;
 use crate::unknown::{self, Question};
 use renderer_content::code::Compare;
-use renderer_heap::{List, Value};
+use renderer_heap::{List, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
     steps(Intrinsic::Global, "Object", 1, 1, construct).constructor(OF, PROTOTYPE),
@@ -101,7 +101,7 @@ pub const NATIVES: &[Native] = &[
     steps(PROTOTYPE, "toLocaleString", 0, 1, to_locale_text),
     steps(PROTOTYPE, "toString", 0, 2, to_text).is(ObjectToText),
     steps(PROTOTYPE, "valueOf", 0, 0, |s| {
-        let r = need!(s.to_object(s.frame[THIS], "Object.prototype.valueOf"));
+        let r = need!(s.to_object(s.frame[THIS]));
         Next::Return(Value::object(r))
     }),
     steps(PROTOTYPE, "__proto__", 0, 1, get_proto).getter(),
@@ -128,7 +128,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         let above = s.mem.get(s.interpreter.realm).object_prototype;
         return Next::Return(Value::object(s.interpreter.new_object(s.mem, above)));
     }
-    Next::Return(Value::object(need!(s.to_object(value, "Object"))))
+    Next::Return(Value::object(need!(s.to_object(value))))
 }
 
 /// §20.1.2.1 Object.assign ( target, ...sources ).
@@ -139,7 +139,7 @@ fn assign(s: &mut Step<'_, '_>) -> Next {
     // The stage counts the sources and the keys of one, three stages for each.
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[A], "Object.assign"));
+            let r = need!(s.to_object(s.frame[A]));
             s.set(A, Value::object(r));
             s.set(SOURCE, Value::int(1));
             s.to(1)
@@ -154,7 +154,7 @@ fn assign(s: &mut Step<'_, '_>) -> Next {
                 s.set_number(SOURCE, at as f64 + 1.0);
                 return Next::More;
             }
-            let from = need!(s.to_object(from, "Object.assign"));
+            let from = need!(s.to_object(from));
             s.set(NOW, Value::object(from));
             let target = s.object(A);
             keys::covers(s, target, from);
@@ -272,7 +272,7 @@ pub fn define_all(s: &mut Step<'_, '_>) -> Next {
     let key = |s: &Step<'_, '_>, at| s.mem.get(s.row(KEYS)).cells.get(s.mem, at);
     match s.stage() {
         0 => {
-            let from = need!(s.to_object(s.frame[B], "Object.defineProperties"));
+            let from = need!(s.to_object(s.frame[B]));
             s.set(B, Value::object(from));
             let found = Row::of(s.mem, List::default());
             s.set(FOUND, Row::value(found));
@@ -361,7 +361,7 @@ fn enumerable(s: &mut Step<'_, '_>, wanted: Wanted) -> Next {
     const FROM: usize = OWN + 4;
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[A], "Object.keys"));
+            let r = need!(s.to_object(s.frame[A]));
             s.set(FROM, Value::object(r));
             s.set(AT, Value::int(0));
             let of = Value::int(i32::from(TEXTS | VISIBLE));
@@ -545,7 +545,7 @@ fn from_entries(s: &mut Step<'_, '_>) -> Next {
 fn own_property(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[A], "Object.getOwnPropertyDescriptor"));
+            let r = need!(s.to_object(s.frame[A]));
             s.set(A, Value::object(r));
             s.name_among(A, B, Machine::OwnNameIn, Assumed::In, 3)
                 .unwrap_or_else(|| s.convert(Unary::Key, B, 1))
@@ -575,7 +575,7 @@ fn own_properties(s: &mut Step<'_, '_>) -> Next {
     const NOW: usize = OWN + 3;
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[A], "Object.getOwnPropertyDescriptors"));
+            let r = need!(s.to_object(s.frame[A]));
             s.set(A, Value::object(r));
             let above = s.mem.get(s.interpreter.realm).object_prototype;
             let out = Value::object(s.interpreter.new_object(s.mem, above));
@@ -621,7 +621,7 @@ fn own_properties(s: &mut Step<'_, '_>) -> Next {
 fn own_keys(s: &mut Step<'_, '_>, wanted: u8) -> Next {
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[A], "Object.getOwnPropertyNames"));
+            let r = need!(s.to_object(s.frame[A]));
             s.run(
                 Machine::Keys,
                 [Value::object(r), Value::int(i32::from(wanted))],
@@ -669,7 +669,7 @@ fn own_symbols(s: &mut Step<'_, '_>) -> Next {
 fn prototype_of(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[A], "Object.getPrototypeOf"));
+            let r = need!(s.to_object(s.frame[A]));
             proxy::prototype_of(s, Value::object(r), OWN, 1)
         }
         _ => Next::Return(s.at(OWN)),
@@ -756,7 +756,7 @@ fn group_by(s: &mut Step<'_, '_>) -> Next {
 fn has_own(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[A], "Object.hasOwn"));
+            let r = need!(s.to_object(s.frame[A]));
             s.set(A, Value::object(r));
             s.name_among(A, B, Machine::OwnNameIn, Assumed::In, 3)
                 .unwrap_or_else(|| s.convert(Unary::Key, B, 1))
@@ -794,7 +794,7 @@ fn has_own_property(s: &mut Step<'_, '_>) -> Next {
     const OF: usize = OWN;
     match s.stage() {
         0 if unknown::known(s.mem, s.at(A)).is_none() => {
-            let r = need!(s.to_object(s.frame[THIS], "Object.prototype.hasOwnProperty"));
+            let r = need!(s.to_object(s.frame[THIS]));
             s.set(OF, Value::object(r));
             s.name_among(OF, A, Machine::OwnNameIn, Assumed::In, 3)
                 .unwrap_or_else(|| s.convert(Unary::Key, A, 1))
@@ -803,7 +803,7 @@ fn has_own_property(s: &mut Step<'_, '_>) -> Next {
         3 if s.at(A) == Value::HOLE => Next::Return(Value::FALSE),
         3 => s.to(1),
         1 => {
-            let r = need!(s.to_object(s.frame[THIS], "Object.prototype.hasOwnProperty"));
+            let r = need!(s.to_object(s.frame[THIS]));
             let kept = s.key(A).kept();
             proxy::own_of(s, Value::object(r), kept, OWN, 2)
         }
@@ -828,7 +828,7 @@ fn is_prototype_of(s: &mut Step<'_, '_>) -> Next {
             if s.at(A).as_object().is_none() {
                 return Next::Return(Value::FALSE);
             }
-            let r = need!(s.to_object(s.frame[THIS], "Object.prototype.isPrototypeOf"));
+            let r = need!(s.to_object(s.frame[THIS]));
             s.give(THIS, Value::object(r), 1)
         }
         1 => {
@@ -852,8 +852,25 @@ fn to_locale_text(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// §7.2.2 IsArray ( argument ) of a proxy.
+fn is_array_behind(s: &mut Step<'_, '_>, mut r: Ref<Object>) -> Early<bool> {
+    while s.mem.get(r).is(Class::Proxy) {
+        let of = s.mem.get(r);
+        let target = of.own_cell(0).as_object();
+        let Some(target) = target.filter(|_| of.own_cell(1) != Value::NULL) else {
+            let why = "Cannot perform 'Object.prototype.toString' on a proxy that has been revoked";
+            return Err(s.type_error(why));
+        };
+        r = target;
+        s.work.charge(1);
+    }
+    Ok(s.mem.get(r).is(Class::Array))
+}
+
 /// §20.1.3.6 Object.prototype.toString ( ).
 fn to_text(s: &mut Step<'_, '_>) -> Next {
+    /// Of a proxy, whether an array is behind it.
+    const IS_ARRAY: usize = OWN + 1;
     let this = s.at(THIS);
     let answer = |s: &mut Step<'_, '_>, tag: &str| {
         let text = format!("[object {tag}]");
@@ -864,8 +881,12 @@ fn to_text(s: &mut Step<'_, '_>) -> Next {
             Value::UNDEFINED => answer(s, "Undefined"),
             Value::NULL => answer(s, "Null"),
             _ => {
-                let r = need!(s.to_object(this, "Object.prototype.toString"));
+                let r = need!(s.to_object(this));
                 s.set(THIS, Value::object(r));
+                if s.mem.get(r).is(Class::Proxy) {
+                    let is_array = need!(is_array_behind(s, r));
+                    s.set(IS_ARRAY, Value::boolean(is_array));
+                }
                 s.get_name(Value::object(r), Name::TO_STRING_TAG, OWN, 1)
             }
         },
@@ -876,31 +897,11 @@ fn to_text(s: &mut Step<'_, '_>) -> Next {
                 let v = need!(s.join(before, tag));
                 return Next::Return(need!(s.join(v, after)));
             }
-            let mut r = s.object(THIS);
-            // §7.2.2 IsArray ( argument ) looks through proxies.
-            let callable = s.mem.get(r).is_callable();
-            while s.mem.get(r).is(Class::Proxy) {
-                match s
-                    .mem
-                    .get(r)
-                    .own_cell(0)
-                    .as_object()
-                    .filter(|_| s.mem.get(r).own_cell(1) != Value::NULL)
-                {
-                    Some(target) => r = target,
-                    None => {
-                        return s.type_error(
-                            "Cannot perform 'IsArray' on a proxy that has been revoked",
-                        );
-                    }
-                }
-            }
-            let proxy = r != s.object(THIS);
-            let object = s.mem.get(r);
+            let object = s.mem.get(s.object(THIS));
             let name = match object.class() {
                 Class::Array => "Array",
-                _ if callable => "Function",
-                _ if proxy => "Object",
+                Class::Proxy if s.at(IS_ARRAY) == Value::TRUE => "Array",
+                _ if object.is_callable() => "Function",
                 Class::Arguments => "Arguments",
                 Class::Error => "Error",
                 Class::Text => "String",
@@ -922,7 +923,7 @@ fn to_text(s: &mut Step<'_, '_>) -> Next {
 fn get_proto(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[THIS], "Object.prototype.__proto__"));
+            let r = need!(s.to_object(s.frame[THIS]));
             proxy::prototype_of(s, Value::object(r), OWN, 1)
         }
         _ => Next::Return(s.at(OWN)),
@@ -950,7 +951,7 @@ fn set_proto(s: &mut Step<'_, '_>) -> Next {
 fn define_accessor(s: &mut Step<'_, '_>, getter: bool) -> Next {
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[THIS], "Object.prototype.__defineGetter__"));
+            let r = need!(s.to_object(s.frame[THIS]));
             s.set(THIS, Value::object(r));
             let v = s.at(B);
             need!(s.callable(v));
@@ -983,7 +984,7 @@ fn define_setter(s: &mut Step<'_, '_>) -> Next {
 fn look_up(s: &mut Step<'_, '_>, getter: bool) -> Next {
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[THIS], "Object.prototype.__lookupGetter__"));
+            let r = need!(s.to_object(s.frame[THIS]));
             s.set(THIS, Value::object(r));
             s.convert(Unary::Key, A, 1)
         }
