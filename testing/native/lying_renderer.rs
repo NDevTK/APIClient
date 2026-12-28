@@ -704,8 +704,8 @@ fn renderer() -> ! {
         let (_, number) = address.split_once("/on")?;
         Some(format!("/on{}", number.parse::<u32>().ok()? + 1))
     });
-    if address == PANEL {
-        asks_by_itself(&mut channel, reader);
+    if let Some((_, asked)) = OWN.iter().find(|(own, _)| address == *own) {
+        asks_by_itself(&mut channel, reader, &address, asked);
     }
     if let Some(own) = address.strip_suffix("/keeps") {
         keeps_a_key(&mut channel, reader, own);
@@ -1497,11 +1497,19 @@ fn a_press_goes_into_frames_alone(programs: &Programs) -> Result<(), String> {
     }
 }
 
-/// The address of the solver panel's document.
-const PANEL: &str = "https://panel.invalid/";
+/// The addresses of the browser's own documents, with what their pages ask for.
+const OWN: [(&str, &[&str]); 2] = [
+    ("https://panel.invalid/", &["1-api"]),
+    ("https://history.invalid/", &["1-all", "1-clear"]),
+];
 
-/// The panel's page asks for what the person would by a press in it, as soon as it holds anything.
-fn asks_by_itself(channel: &mut Channel, mut reader: Reader<ToRenderer>) -> ! {
+/// Such a page asks for what the person would by a press in it, as soon as it holds anything.
+fn asks_by_itself(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    own: &str,
+    asked: &[&str],
+) -> ! {
     let mut inputs = 0;
     loop {
         let (mut is_given, mut is_filled) = (false, false);
@@ -1513,9 +1521,9 @@ fn asks_by_itself(channel: &mut Channel, mut reader: Reader<ToRenderer>) -> ! {
             }
             true
         });
-        if is_filled {
+        for words in asked.iter().filter(|_| is_filled) {
             let did = Did::Entry {
-                address: Str::new(format!("{PANEL}#1-api")).expect("it is short"),
+                address: Str::new(format!("{own}#{words}")).expect("it is short"),
                 state: Bytes::new(Vec::new()).expect("it is short"),
                 how: How::Pushed,
             };
@@ -1673,6 +1681,13 @@ fn a_sandboxed_page_sets_no_cookie(programs: &Programs) -> Result<(), String> {
         .ok_or_else(|| format!("{seen:?}"))
 }
 
+/// Chrome's accelerator for IDC_SHOW_HISTORY, pressed in the address bar, since the page holds back what it is given.
+const OPENS_HISTORY: &str = if cfg!(target_os = "macos") {
+    "move 400 60\npress\nrelease\ndown Meta MetaLeft 91\nkey y KeyY 89\nup Meta MetaLeft 91\n"
+} else {
+    "move 400 60\npress\nrelease\ndown Control ControlLeft 17\nkey h KeyH 72\nup Control ControlLeft 17\n"
+};
+
 /// How many cookies it sets, each as long as this.
 const COOKIES: (usize, usize) = (3000, 2000);
 
@@ -1794,26 +1809,32 @@ fn spells_as_the_zone(programs: &Programs) -> Result<(), String> {
     }
 }
 
-/// The panel does nothing that the person did not ask for there.
-fn panel_waits_for_the_person(programs: &Programs) -> Result<(), String> {
+/// A page of the browser's own does nothing that the person did not ask for there. `opens`: by what they have it.
+fn own_page_waits_for_the_person(
+    programs: &Programs,
+    (own, opens): (&str, &str),
+) -> Result<(), String> {
     let has = Has {
         by_hand: true,
         ..Has::default()
     };
-    let mut host = Host::start(programs, "panel", Arc::new(answer), "/keeps", has);
-    host.person("resize 1200 800\nwait 500\nkey F12 F12 123\n");
+    let mut host = Host::start(programs, own, Arc::new(answer), "/keeps", has);
+    host.person(&format!("resize 1200 800\nwait 1000\n{opens}"));
     let until = Instant::now() + Duration::from_secs(30);
+    let is_refused =
+        |line: &str| line.contains("@OWNREFUSED") && line.contains("the person did nothing in it");
     while let Some(seen) = host.next(until.saturating_duration_since(Instant::now())) {
-        if let Seen::Said(line) = seen
-            && line.contains("@PANELREFUSED")
-        {
-            return match line.contains("the person did nothing in the panel") {
-                true => host.stop(),
-                false => Err(host.states(line)),
-            };
+        if matches!(seen, Seen::Said(line) if is_refused(&line)) {
+            host.stop()?;
+            let history = programs.profile(own).join("Default").join("History");
+            let history = std::fs::read_to_string(history).expect("the host keeps one");
+            let is_kept = history.contains("/keeps");
+            return is_kept
+                .then_some(())
+                .ok_or_else(|| "the history is gone".to_owned());
         }
     }
-    Err(host.states("the panel's own word is taken for the person's".to_owned()))
+    Err(host.states("the page's own word is taken for the person's".to_owned()))
 }
 
 /// What a script of a document does that its frame has left is nothing, and is no word of the document behind it.
@@ -2045,9 +2066,11 @@ fn main() {
     if let Err(why) = a_press_goes_into_frames_alone(&programs) {
         failed.push(format!("a frame that passes a press out: {why}"));
     }
-    if let Err(why) = panel_waits_for_the_person(&programs) {
-        failed.push(format!("a panel that asks by itself: {why}"));
-    }
+    let opens = [("panel", "key F12 F12 123\n"), ("history", OPENS_HISTORY)];
+    failed.extend(all(2, &opens, |of| {
+        let result = own_page_waits_for_the_person(&programs, *of);
+        result.map_err(|why| format!("a page {} that asks by itself: {why}", of.0))
+    }));
     if let Err(why) = closes_all_the_same(&programs) {
         failed.push(format!("a page that goes back as its window closes: {why}"));
     }

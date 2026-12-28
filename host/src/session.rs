@@ -57,7 +57,7 @@ use crate::history_store::{self, Budget, HistoryStore};
 use crate::lettering;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
 use crate::opener_policy::{self, Stands};
-use crate::own_page::OwnPage;
+use crate::own_page::{Own, OwnPage};
 use crate::page_dialog::{self, Asker, By, PageDialog, SignIn};
 use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
@@ -276,6 +276,14 @@ enum Named {
     Otherwise,
 }
 
+/// The documents of the browser's own that a window has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OwnOf {
+    Panel,
+    Title,
+    History,
+}
+
 /// What the window shows, and what the person does in it.
 struct View {
     link: Link,
@@ -487,12 +495,31 @@ impl View {
 
     /// The browser's own document that this page is, if it is one.
     fn own(&self, page: solving::PageId) -> Option<&OwnPage> {
+        Some(match self.own_of(page)? {
+            OwnOf::Panel => &self.panel_page.own,
+            OwnOf::Title => &self.title_page.own,
+            OwnOf::History => &self.history_page.own,
+        })
+    }
+
+    /// Which document of the browser's own the page has, if it has one of this window.
+    fn own_of(&self, page: solving::PageId) -> Option<OwnOf> {
         let all = [
-            &self.panel_page.own,
-            &self.title_page.own,
-            &self.history_page.own,
+            (&self.panel_page.own, OwnOf::Panel),
+            (&self.title_page.own, OwnOf::Title),
+            (&self.history_page.own, OwnOf::History),
         ];
-        all.into_iter().find(|own| own.page() == Some(page))
+        let found = all.into_iter().find(|(own, _)| own.page() == Some(page));
+        found.map(|(_, of)| of)
+    }
+
+    /// The person let a button go in a page, or pressed Enter there: what a link of one of the browser's own is followed by.
+    fn is_acted(&mut self, page: solving::PageId) {
+        match self.own_of(page) {
+            Some(OwnOf::Panel) => self.panel_page.own.is_acted(),
+            Some(OwnOf::History) => self.history_page.own.is_acted(),
+            Some(OwnOf::Title) | None => {}
+        }
     }
 
     /// How many pixels of the screen one of the window's own is wide.
@@ -1778,13 +1805,7 @@ impl Session {
         } = act;
         self.sees_hearer();
         if let Some(at) = self.owner(page) {
-            // The title's has nothing that the person can act on.
-            if self.views[&at].panel_page.own.page() == Some(page) {
-                self.panel_did(at, did);
-            } else if self.views[&at].history_page.own.page() == Some(page) {
-                self.history_did(at, did);
-            }
-            return;
+            return self.own_did(at, page, did);
         }
         if matches!(
             did,
@@ -2526,63 +2547,51 @@ impl Session {
         }
     }
 
-    /// The panel's document did something. A link in it that the person followed is what they ask of the panel, and nothing else that a page
-    /// may do is anything to do here.
-    fn panel_did(&mut self, at: BrowserId, did: Did) {
-        let view = self.views.get_mut(&at).expect("the panel is in a window");
-        match did {
-            Did::Entry { address, .. } => {
-                let Some((intent, seen)) = view.panel_page.asked(&address) else {
-                    let address = address.to_string();
-                    let why = "no state that is kept offered it";
-                    let said = json_object!("address": address, "why": why);
-                    return eprintln!("[host] @PANELREFUSED {said}");
-                };
-                view.copied = None;
-                let done = match view.panel_page.is_persons() {
-                    true => {
-                        let now = view
-                            .panel
-                            .state(&self.store, &mut self.zone, &self.speakers);
-                        view.panel.act(intent, &seen, &now)
-                    }
-                    false => Err("the person did nothing in the panel".to_owned()),
-                };
-                if let Err(why) = done {
-                    eprintln!(
-                        "[host] @PANELREFUSED {}",
-                        json_object!("intent": format!("{intent:?}"), "why": why)
-                    );
-                }
-                view.changed = true;
-            }
-            Did::Cursor { name } => {
-                let cursor = solving::cursor(&name).expect("no other was heard");
-                (view.link.point)(pointer::Area::Panel, cursor);
-            }
-            _ => {}
+    /// A document of the browser's own did something. The title's has nothing that the person can act on.
+    fn own_did(&mut self, at: BrowserId, page: solving::PageId, did: Did) {
+        let view = self.views.get_mut(&at).expect("it is in a window");
+        let of = view.own_of(page).expect("it is one of the window's");
+        let (own, area) = match of {
+            OwnOf::Panel => (&mut view.panel_page.own, pointer::Area::Panel),
+            OwnOf::History => (&mut view.history_page.own, pointer::Area::Page),
+            OwnOf::Title => return,
+        };
+        match (own.did(did), of) {
+            (None, _) => {}
+            (Some(Own::Points(cursor)), _) => (view.link.point)(area, cursor),
+            (Some(Own::Asks(words)), OwnOf::Panel) => self.panel_asks(at, &words),
+            (Some(Own::Asks(words)), _) => self.history_asks(at, &words),
         }
     }
 
-    fn history_did(&mut self, at: BrowserId, did: Did) {
+    /// The person followed a link of the panel.
+    fn panel_asks(&mut self, at: BrowserId, words: &str) {
+        let view = self.views.get_mut(&at).expect("the panel is in a window");
+        let Some((intent, seen)) = view.panel_page.asked(words) else {
+            let why = "no state that is kept offered it";
+            return view.panel_page.own.refuses(words, why);
+        };
+        view.copied = None;
+        let now = (view.panel).state(&self.store, &mut self.zone, &self.speakers);
+        if let Err(why) = view.panel.act(intent, &seen, &now) {
+            view.panel_page.own.refuses(&format!("{intent:?}"), &why);
+        }
+        view.changed = true;
+    }
+
+    /// The person followed a link of the list.
+    fn history_asks(&mut self, at: BrowserId, words: &str) {
         let tab = self.tabs.active(at);
         let view = self.views.get_mut(&at).expect("the list is in a window");
-        match did {
-            Did::Entry { address, .. } => match view.history_page.asked(&address) {
-                Some(history_page::Asked::Goes(address)) => return self.navigate(tab, &address),
-                Some(history_page::Asked::Forgets(address)) => self.visited.forgets(&address),
-                Some(history_page::Asked::Turns) => {}
-                Some(history_page::Asked::Clears) => {
-                    self.visited.clears();
-                    self.kept.forgets_last();
-                }
-                None => return,
-            },
-            Did::Cursor { name } => {
-                let cursor = solving::cursor(&name).expect("no other was heard");
-                return (view.link.point)(pointer::Area::Page, cursor);
+        match view.history_page.asked(words) {
+            Some(history_page::Asked::Goes(address)) => return self.navigate(tab, &address),
+            Some(history_page::Asked::Forgets(address)) => self.visited.forgets(&address),
+            Some(history_page::Asked::Turns) => {}
+            Some(history_page::Asked::Clears) => {
+                self.visited.clears();
+                self.kept.forgets_last();
             }
-            _ => return,
+            None => return,
         }
         self.is_changed(tab);
     }
@@ -4210,7 +4219,12 @@ impl Session {
             }
         } else if is_in_page {
             let or = command.filter(is_done);
-            let left = match (self.front(at), keyed(key)) {
+            let front = self.front(at);
+            if let Some(root) = front.filter(|_| is_enter(key)) {
+                let view = self.views.get_mut(&at).expect("just seen");
+                view.is_acted(root.0);
+            }
+            let left = match (front, keyed(key)) {
                 (Some(root), Some(key)) => self.solving.key(root, key, or),
                 _ => or,
             };
@@ -4238,9 +4252,9 @@ impl Session {
             .expect("the person acts in a window");
         if is_button && view.panel_page.own.page() == Some(root.0) {
             view.pressed = Some(self.solving.inputs(root.0));
-            if is_released {
-                view.panel_page.is_released();
-            }
+        }
+        if is_released {
+            view.is_acted(root.0);
         }
     }
 
@@ -4268,9 +4282,12 @@ impl Session {
                     view.changed = true;
                     // One that the panel has no use for scrolls its document.
                     if !(key.pressed && view.panel.key(&key))
-                        && let (Some(page), Some(key)) = (page, keyed(&key))
+                        && let (Some(page), Some(given)) = (page, keyed(&key))
                     {
-                        self.solving.key((page, solving::DOCUMENT), key, None);
+                        if is_enter(&key) {
+                            view.is_acted(page);
+                        }
+                        self.solving.key((page, solving::DOCUMENT), given, None);
                     }
                 }
                 InPanel::Pointer(root, pointer) => self.has_pointer(at, root, pointer),
@@ -4743,6 +4760,11 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
         line: None,
         is_loading: tab.history.is_loading() || is_open,
     }
+}
+
+/// Whether it is a press by which a link is followed.
+fn is_enter(key: &Key) -> bool {
+    key.pressed && !key.repeat && key.key == "Enter"
 }
 
 /// The key as the page is told it, or none for one whose names are longer than there are any.
