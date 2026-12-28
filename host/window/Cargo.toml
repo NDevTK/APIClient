@@ -1,5 +1,5 @@
-# The platform layer's windowing: one native window whose pixels the zone's compositor writes, and the
-# person's input to it. winit's backends (X11, Wayland, Win32, AppKit) and softbuffer's CPU presentation keep
+# The platform layer's windowing: native windows whose pixels the zone's compositor writes, and the
+# person's input to them. winit's backends (X11, Wayland, Win32, AppKit) and softbuffer's CPU presentation keep
 # every OS windowing call inside these two established crates, behind this crate's portable API.
 [package]
 name = "apiclient-window"
@@ -28,6 +28,14 @@ windows-sys = { workspace = true, features = [
 objc2 = "=0.5.3"
 objc2-app-kit = { version = "=0.2.2", default-features = false, features = ["std", "NSPasteboard"] }
 objc2-foundation = { version = "=0.2.2", default-features = false, features = ["std", "NSString"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "=0.13.2", default-features = false, features = ["xtest"] }
+
+# The system's own loop, which macOS has on the first thread alone.
+[[test]]
+name = "system"
+harness = false
 
 [lints]
 workspace = true
