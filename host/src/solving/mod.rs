@@ -119,7 +119,7 @@ fn most(all: u64) -> usize {
 const QUIET: u64 = 2 * SLICE as u64;
 
 /// HTML §6.4.1 "transient activation duration": 5 seconds in Chrome. What a page asks for so soon behind a press is the person's.
-const ACTIVE: Duration = Duration::from_secs(5);
+pub const ACTIVE: Duration = Duration::from_secs(5);
 
 /// How many such pages one line of them has solvers for.
 const BEHIND: usize = 8;
@@ -555,6 +555,8 @@ pub struct Hearer {
 struct GivenKey {
     page: PageId,
     act: u32,
+    /// See `Solving::inputs`, with this one.
+    inputs: u32,
     command: Command,
     /// When the person pressed it, and what the clipboard had then.
     pressed: Instant,
@@ -1715,6 +1717,14 @@ impl Solving {
         Hearer { tab, page, at }
     }
 
+    /// Until when the key that the person presses next waits, as the last one may be the browser's: until its page has said so or is through with
+    /// it, and no longer than what it would lead to may come.
+    pub fn next_key(&self, now: Instant) -> Option<Instant> {
+        let last = self.keys.back()?;
+        let until = last.pressed + ACTIVE;
+        (until > now && !self.is_through(last.page, last.inputs)).then_some(until)
+    }
+
     /// Something else has the keys now: what a page says of those that it was given before does nothing any more.
     pub fn forgets_keys(&mut self) {
         self.keys.clear();
@@ -1738,9 +1748,11 @@ impl Solving {
         if self.keys.len() == KEYS {
             self.keys.pop_front();
         }
+        let inputs = self.inputs(page);
         self.keys.extend(or.map(|command| GivenKey {
             page,
             act,
+            inputs,
             command,
             pressed: Instant::now(),
             clipboard: match command {

@@ -504,7 +504,7 @@ const KEYS: [(&str, bool); 4] = [
     ("more time than an act has", false),
 ];
 
-/// It holds the key back until the person presses another, or is back from another tab.
+/// It holds the key back until the window has another size, or until the person is back from another tab.
 fn keeps_a_key(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
     let (mut request, mut kept, mut was_hidden) = (0, None, false);
     let mut asks = |channel: &mut Channel, path: &str| {
@@ -523,9 +523,9 @@ fn keeps_a_key(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str)
                         kept = Some(key.act);
                         says = Some("given");
                     }
-                    Input::Key { key } if key.is_down && &*key.key == "a" => leaves = kept.take(),
                     Input::Window { window } => {
-                        if was_hidden && !window.is_hidden {
+                        let is_back = was_hidden && !window.is_hidden;
+                        if is_back || kept.is_some() && window.page.width == 900 {
                             leaves = kept.take();
                         }
                         was_hidden = window.is_hidden;
@@ -592,12 +592,12 @@ fn pastes_as_pressed(programs: &Programs, place: usize, is_pasted: bool) -> Resu
     host.person(&format!("down {CONTROL}\nkey v KeyV 86\nup {CONTROL}\n"));
     comes(&mut host, "/given")?;
     match place {
-        1 => host.person("copied two\nkey a KeyA 65 a\n"),
+        1 => host.person("copied two\nresize 900 800\n"),
         2 => host.person(&format!(
             "down {CONTROL}\nkey t KeyT 84\nup {CONTROL}\nwait 300\ndown {CONTROL}\nkey w KeyW 87\nup {CONTROL}\n"
         )),
-        3 => host.person("wait 5100\nkey a KeyA 65 a\n"),
-        _ => host.person("key a KeyA 65 a\n"),
+        3 => host.person("wait 5100\nresize 900 800\n"),
+        _ => host.person("resize 900 800\n"),
     }
     comes(&mut host, "/left")?;
     let found = waits_for(&mut host, "/pasted", Duration::from_millis(700))?;

@@ -281,6 +281,10 @@ pub struct Session {
     view: Option<View>,
     /// What of a page had the keys of the person when that was last seen: see `sees_hearer`.
     hearer: Option<Hearer>,
+    /// The keys that the person pressed since one whose page has not said yet whether it is the browser's, or since a paste that is on its way, and
+    /// how long that is waited for.
+    typed: VecDeque<Key>,
+    pasting: Option<Instant>,
     downloads: Downloads,
     /// Where the person chose files last, and those that are on their way to pages.
     files_dir: Option<PathBuf>,
@@ -476,6 +480,8 @@ impl Session {
             cookies_told: 0,
             view: None,
             hearer: None,
+            typed: VecDeque::new(),
+            pasting: None,
             sign_ins: Vec::new(),
             next: Vec::new(),
             room: None,
@@ -2646,6 +2652,7 @@ impl Session {
             }
             self.fold();
             self.take_person();
+            let next_key = self.gives_keys();
             self.aborts();
             self.show_panel();
             if let Some(view) = &mut self.view {
@@ -2661,6 +2668,7 @@ impl Session {
                 next_send,
                 next_run,
                 next_leave,
+                next_key,
                 self.ends_by,
                 self.view.as_ref().and_then(View::news_at),
             ];
@@ -2909,25 +2917,25 @@ impl Session {
                     self.menu_does(root, asked, does);
                 }
             }
-            PersonAct::Pastes(Some(to), text) => {
-                if self.hearer == Some(to) {
-                    self.solving.pastes(to, &text);
+            PersonAct::Pastes(to, contents) => {
+                self.pasting = None;
+                match (to, contents.text) {
+                    (Some(to), Some(text)) if self.hearer == Some(to) => {
+                        self.solving.pastes(to, &text);
+                    }
+                    (None, Some(text)) if !self.page_has_keys() => self.pastes_in_field(&text),
+                    _ => {}
                 }
             }
-            // A field of the window's own is one line.
-            PersonAct::Pastes(None, text) => {
-                let text = text
-                    .trim_end_matches(['\r', '\n'])
-                    .replace(['\r', '\n'], " ");
-                if !text.is_empty() && !self.page_has_keys() {
-                    self.act(PersonAct::Key(Key {
-                        pressed: true,
-                        text,
-                        ..Key::default()
-                    }));
+            PersonAct::Key(key) => {
+                // No page has a say in what is the browser's own before all.
+                if self.is_reserved(&key) {
+                    self.key(&key);
+                } else {
+                    self.typed.push_back(key);
+                    self.gives_keys();
                 }
             }
-            PersonAct::Key(key) => self.key(&key),
             PersonAct::MovesTab(tab, to) => self.tabs.moves(tab, to),
             PersonAct::On(Act::Tab(tab)) => self.selects(tab),
             PersonAct::On(Act::CloseTab(tab)) => self.closes(tab, true),
@@ -3145,18 +3153,30 @@ impl Session {
         }
     }
 
-    /// Has the text of the clipboard come as `PersonAct::Pastes`, for a paste of the person's into what has the keys, if that is there still which
+    /// A field of the window's own is one line.
+    fn pastes_in_field(&mut self, text: &str) {
+        let text = text
+            .trim_end_matches(['\r', '\n'])
+            .replace(['\r', '\n'], " ");
+        if !text.is_empty() {
+            self.key(&Key {
+                pressed: true,
+                text,
+                ..Key::default()
+            });
+        }
+    }
+
+    /// Has what is on the clipboard come as `PersonAct::Pastes`, for a paste of the person's into what has the keys, if that is there still which
     /// they had before them as they asked.
-    fn asks_clipboard(&self, of: Stamp) {
+    fn asks_clipboard(&mut self, of: Stamp) {
         let to = self.hearer;
+        self.pasting = Some(Instant::now() + solving::ACTIVE);
         let view = self.view.as_ref().expect("the person acts in a window");
         let (later, waker) = (view.link.later.clone(), self.pump.waker());
         clipboard::read(Selection::Clipboard, of, move |contents| {
             // A session that has ended takes nothing.
-            if contents
-                .text
-                .is_some_and(|text| later.send(PersonAct::Pastes(to, text)).is_ok())
-            {
+            if later.send(PersonAct::Pastes(to, contents)).is_ok() {
                 waker.wake();
             }
         });
@@ -3173,6 +3193,27 @@ impl Session {
         if let Some(why) = refused {
             eprintln!("[host] @COPYREFUSED {}", json_object!("why": why));
         }
+    }
+
+    fn is_reserved(&self, key: &Key) -> bool {
+        let is_full = self.view.as_ref().is_some_and(|view| view.is_full);
+        Command::of(key).is_some_and(|of| self.page_has_keys() && of.is_reserved(is_full))
+    }
+
+    /// The person's keys go on in their order, each to what has the keys once the one before it did what it does: Ctrl and 2, and at once Ctrl and
+    /// 1, are two changes of the tab. When a key that waits goes on at the latest.
+    fn gives_keys(&mut self) -> Option<Instant> {
+        while !self.typed.is_empty() {
+            let now = Instant::now();
+            let paste = self.pasting.filter(|until| *until > now);
+            if let Some(until) = paste.or_else(|| self.solving.next_key(now)) {
+                return Some(until);
+            }
+            let key = self.typed.pop_front().expect("just seen");
+            self.sees_hearer();
+            self.key(&key);
+        }
+        None
     }
 
     fn key(&mut self, key: &Key) {
