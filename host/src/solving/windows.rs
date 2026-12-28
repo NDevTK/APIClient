@@ -246,6 +246,19 @@ impl Windows {
         way.filter_map(|id| self.all[&id].shown).collect()
     }
 
+    /// The windows of a tab whose documents are the first of theirs in a renderer: the page of each and its number there, each before those that
+    /// are in it.
+    pub fn roots(&self, tab: Id) -> Vec<(PageId, Navigable)> {
+        let (mut all, mut next) = (Vec::new(), vec![(tab, None)]);
+        while let Some((id, around)) = next.pop() {
+            let of = &self.all[&id];
+            let number = |page| Some((page, *self.channels.get(&page)?.numbers.get(&id)?));
+            all.extend(of.shown.filter(|_| of.shown != around).and_then(number));
+            next.extend(of.inner.iter().rev().map(|id| (*id, of.shown)));
+        }
+        all
+    }
+
     /// The window with all that is in it, the outer ones first.
     fn below(&self, id: Id) -> Vec<Id> {
         let mut all = vec![id];
