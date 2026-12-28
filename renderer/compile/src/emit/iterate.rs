@@ -172,6 +172,11 @@ impl Emitter<'_> {
                 value,
                 from: 0,
             },
+            Node::Using { target, .. } => Task::Initialize {
+                target,
+                value,
+                from: 0,
+            },
             _ => Task::Assign { target, value },
         }
     }
@@ -252,11 +257,13 @@ impl Emitter<'_> {
                 at: leave,
             }));
         }
-        tasks.extend([
-            self.turn(target, value),
-            Task::Statement(body),
-            Task::Jump(Op::Jump { at: next }),
-        ]);
+        let mut turn = vec![self.turn(target, value), Task::Statement(body)];
+        if let Node::Using { is_await, .. } = self.node(target) {
+            let is_async = is_await;
+            turn.insert(0, Task::Use { value, is_async });
+        }
+        tasks.extend(self.disposing(scope, turn));
+        tasks.push(Task::Jump(Op::Jump { at: next }));
         tasks.extend(self.closes(iterator, is_async, [to, at], saved, thrown));
         tasks.extend([
             Task::Place(leave),

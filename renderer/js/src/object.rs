@@ -196,6 +196,9 @@ classes! {
     DataView = 4,
     /// ECMAScript §26.1.5 and §26.2.4: what it holds weakly.
     WeakRef = 1,
+    /// Explicit Resource Management §12.3.4 and §12.4.4: the `Row` of what it disposes of, or null once it did.
+    DisposableStack = 1,
+    AsyncDisposableStack = 1,
     /// A `Row` of a call as `trace::Call` has it.
     CallSite = 1,
     /// WebAssembly JavaScript Interface §5: the number of a module in the store, the `wasm::Instance` and the object of its exports, and what
