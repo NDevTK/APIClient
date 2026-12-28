@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>#host { position: absolute; top: 0; left: 0; width: 300px; height: 100px } .red { color: red } .big { font-size: 200%; line-height: 1.5; padding: 1em } .half { width: 50%; background: yellow } .off { user-select: none } .up { text-transform: uppercase; letter-spacing: 2px }</style>
+<div id=host>x</div>
+<script>
+/*print*/
+  let host = document.getElementById('host');
+  // `[` and `]` are the anchor and the focus, in texts or between nodes; `|` is both.
+  const put = (html) => {
+    host.innerHTML = html.replaceAll('|', '[]').replace('[', '<!--[-->').replace(']', '<!--]-->');
+    const ends = {}, walk = document.createTreeWalker(host, NodeFilter.SHOW_COMMENT), all = [];
+    while (walk.nextNode()) all.push(walk.currentNode);
+    for (const of of all) {
+      const before = of.previousSibling, behind = of.nextSibling;
+      let at;
+      if (before?.nodeType === 3 && behind?.nodeType === 3) { at = [before, before.length]; for (const k in ends) if (ends[k][0] === behind) ends[k] = [before, ends[k][1] + before.length]; before.data += behind.data; behind.remove(); }
+      else if (before?.nodeType === 3) at = [before, before.length];
+      else if (behind?.nodeType === 3) at = [behind, 0];
+      else at = [of.parentNode, [...of.parentNode.childNodes].indexOf(of)];
+      ends[of.data] = at;
+      of.remove();
+    }
+    getSelection().setBaseAndExtent(...ends['['], ...ends[']']);
+  };
+  const place = (node, at) => {
+    const path = [];
+    for (let r = node; r !== host; r = r.parentNode) { if (!r) return 'away'; path.unshift([...r.parentNode.childNodes].indexOf(r)); }
+    return `${path.join('.')}:${at}`;
+  };
+  const _chosen = () => { const of = getSelection(); return of.rangeCount ? place(of.anchorNode, of.anchorOffset) + (of.isCollapsed ? '' : ' ' + place(of.focusNode, of.focusOffset)) : 'none'; };
+  const _shown = () => JSON.stringify(host.innerHTML.replaceAll('\u00a0', '&nbsp;').replaceAll('&amp;nbsp;', '&nbsp;')) + ' ' + chosen();
+  const all = ["[ab ]c", "a[ b]", "[ab ]<br>c", "<p>ab[</p><p>cd]</p>", "<b>[ab ]</b>c", "<b>[ab </b>]c", "[ab  ]c", "<b>ab</b>[ <i>c]</i>", "[ab] c", "a [b]", "a [ b]", "<p>[ab ]</p><p>c</p>", "<p>a</p><p>[ b]</p>", "[ab\n]c", "<p>[ab</p><p>]cd</p>", "<p>a[b</p> <p>c]d</p>", "a[<br>]b", "a<br>[<br>]b", "<p>ab[</p><hr><p>cd]</p>", "ab [<img src=dot.png> c]", "[ab <img src=dot.png>] c"];
+  for (const of of all) { put(of); print(of.replaceAll('\n', '\\n'), JSON.stringify(getSelection().toString())); }
+</script>

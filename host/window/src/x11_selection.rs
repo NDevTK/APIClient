@@ -1,5 +1,5 @@
-//! The X11 selections (ICCCM §2 Peer-to-Peer Communication by Means of Selections) CLIPBOARD and PRIMARY: a text owned is
-//! held here and handed to each client that asks, and one another client owns is asked of it. x11rb is the connection winit
+//! The X11 selections (ICCCM §2 Peer-to-Peer Communication by Means of Selections) CLIPBOARD and PRIMARY: what is owned is
+//! held here and handed to each client that asks, and what another client owns is asked of it. x11rb is the connection winit
 //! already links.
 //!
 //! One thread waits on a connection and a window of its own for as long as the process runs. A command reaches it as an
@@ -24,14 +24,16 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{Contents, Done, MOST, Selection, Stamp};
+use super::{Contents, Done, MOST, MOST_MARKUP, Markup, Selection, Stamp};
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
         CLIPBOARD, TARGETS, TIMESTAMP, UTF8_STRING, INCR,
         MIME: b"text/plain;charset=utf-8",
+        HTML: b"text/html",
         COMMAND: b"_APICLIENT_COMMAND",
         TRANSFER: b"_APICLIENT_TRANSFER",
+        MARKUP: b"_APICLIENT_MARKUP",
     }
 }
 
@@ -216,6 +218,28 @@ pub fn read(on: Selection, of: Stamp, done: Done) {
     ));
 }
 
+const TEXTS: usize = 3;
+
+/// The most bytes that the conversion of this place among `Selections::targets` brings.
+fn most(target: usize) -> usize {
+    match target {
+        TEXTS => MOST_MARKUP,
+        _ => MOST,
+    }
+}
+
+/// Markup of any program, as Chrome reads it from UTF-8, or by the mark of UTF-16 at its beginning, which older programs write.
+fn markup(bytes: &[u8]) -> String {
+    let text = match bytes {
+        [0xFF, 0xFE, units @ ..] => {
+            let units = units.as_chunks().0.iter().map(|of| u16::from_le_bytes(*of));
+            String::from_utf16_lossy(&units.collect::<Vec<_>>())
+        }
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    text.trim_end_matches('\0').to_owned()
+}
+
 /// A `Done` answered with nothing where it is dropped unanswered, as when the X server goes.
 struct Once(Option<Done>);
 
@@ -242,13 +266,16 @@ struct Held {
     since: Timestamp,
 }
 
-/// A text another client was asked for.
+/// What another client was asked for: its text, and its markup then.
 struct Read {
     n: u64,
     on: Selection,
     done: Done,
     /// The conversion asked, in `Selections::targets`' order.
     target: usize,
+    found: Contents,
+    /// How often the selection had changed its owner as the read began.
+    changes: u64,
     /// What came of a text sent in parts (ICCCM §2.7.2 INCR Properties); None until its first.
     parts: Option<Vec<u8>>,
     /// How often its owner was heard, and u64::MAX once the read has ended.
@@ -295,12 +322,26 @@ impl Selections {
     }
 
     /// The conversions a text is asked for in, the best first.
-    fn targets(&self) -> [Atom; 3] {
+    fn texts(&self) -> [Atom; TEXTS] {
         [
             self.atoms.UTF8_STRING,
             self.atoms.MIME,
             AtomEnum::STRING.into(),
         ]
+    }
+
+    /// Those, and the one of markup.
+    fn targets(&self) -> [Atom; TEXTS + 1] {
+        let [first, second, third] = self.texts();
+        [first, second, third, self.atoms.HTML]
+    }
+
+    /// The property that the first read's answer comes in: another one for markup, as the parts of a text that was given up go on coming in its own.
+    fn transfer(&self) -> Atom {
+        match self.reads.front() {
+            Some(r) if r.target == TEXTS => self.atoms.MARKUP,
+            _ => self.atoms.TRANSFER,
+        }
     }
 
     fn event(&mut self, event: &Event) -> Result<(), Failed> {
@@ -349,24 +390,31 @@ impl Selections {
                 Command::Read(on, _, done) => self.read(on, done, e.time)?,
                 Command::Silent(n) => {
                     if self.reads.front().is_some_and(|r| r.n == n) {
-                        self.end(None, e.time)?;
+                        self.end(e.time)?;
                     }
                 }
             }
             return Ok(());
         }
         let parted = self.reads.front().is_some_and(|r| r.parts.is_some());
-        if e.atom == self.atoms.TRANSFER && parted {
+        if e.atom == self.transfer() && parted {
             return self.part(e.time);
         }
         Ok(())
     }
 
-    fn own(&mut self, on: Selection, contents: Contents, time: Timestamp) -> Result<(), Failed> {
-        let longest = contents.text.as_ref().map_or(0, String::len);
-        if longest + REQUEST_HEAD > self.c.maximum_request_bytes() {
+    fn own(
+        &mut self,
+        on: Selection,
+        mut contents: Contents,
+        time: Timestamp,
+    ) -> Result<(), Failed> {
+        let room = self.c.maximum_request_bytes();
+        let fits = |length: usize| length + REQUEST_HEAD <= room;
+        if !fits(contents.text.as_ref().map_or(0, String::len)) {
             return Err("the text is longer than one request to the X server holds".into());
         }
+        contents.html = contents.html.filter(|html| fits(html.text.len()));
         let selection = self.atom(on);
         self.c.set_selection_owner(self.window, selection, time)?;
         if self.c.get_selection_owner(selection)?.reply()?.owner != self.window {
@@ -398,16 +446,18 @@ impl Selections {
             let bytes = text.chars().map(|c| u8::try_from(c).ok());
             bytes.collect()
         });
+        let html = held.and_then(|h| h.contents.html.as_ref());
         let made = match held {
             Some(_) if ask.target == self.atoms.TARGETS => {
                 let mut targets = vec![self.atoms.TARGETS, self.atoms.TIMESTAMP];
-                let texts = self.targets();
+                let texts = self.texts();
                 let count = match (text, &latin) {
                     (None, _) => 0,
                     (_, None) => 2,
                     _ => 3,
                 };
                 targets.extend(&texts[..count]);
+                targets.extend(html.map(|_| self.atoms.HTML));
                 self.atoms_property(ask.requestor, property, AtomEnum::ATOM, &targets)?;
                 property
             }
@@ -417,11 +467,12 @@ impl Selections {
             }
             Some(_) if self.targets().contains(&ask.target) => {
                 let latin_asked = ask.target == Atom::from(AtomEnum::STRING);
-                match if latin_asked {
-                    latin.as_deref()
-                } else {
-                    text.map(String::as_bytes)
-                } {
+                let bytes = match ask.target {
+                    _ if latin_asked => latin.as_deref(),
+                    target if target == self.atoms.HTML => html.map(|html| html.text.as_bytes()),
+                    _ => text.map(String::as_bytes),
+                };
+                match bytes {
                     Some(bytes) => {
                         self.c.change_property8(
                             PropMode::REPLACE,
@@ -476,6 +527,8 @@ impl Selections {
             on,
             done,
             target: 0,
+            found: Contents::default(),
+            changes: self.changes[on as usize],
             parts: None,
             heard: Arc::new(AtomicU64::new(0)),
         });
@@ -510,13 +563,8 @@ impl Selections {
                 })?;
         }
         let target = self.targets()[r.target];
-        self.c.convert_selection(
-            self.window,
-            self.atom(r.on),
-            target,
-            self.atoms.TRANSFER,
-            time,
-        )?;
+        self.c
+            .convert_selection(self.window, self.atom(r.on), target, self.transfer(), time)?;
         self.c.flush()?;
         Ok(())
     }
@@ -533,12 +581,7 @@ impl Selections {
         }
         r.heard.fetch_add(1, Ordering::Relaxed);
         if e.property == x11rb::NONE {
-            r.target += 1;
-            return if r.target < targets.len() {
-                self.ask(e.time)
-            } else {
-                self.end(None, e.time)
-            };
+            return self.next(None, e.time);
         }
         let (kind, bytes) = self.taken()?;
         if kind == self.atoms.INCR {
@@ -546,14 +589,15 @@ impl Selections {
             r.parts = Some(Vec::new());
             return Ok(());
         }
-        self.end(Some(bytes), e.time)
+        self.next(Some(bytes), e.time)
     }
 
     /// The transfer's property, which reading it deletes: of a text in parts, the word for the next.
     fn taken(&self) -> Result<(Atom, Vec<u8>), Failed> {
         // One word past the most, so a longer text is known to be.
-        let most = u32::try_from(MOST / 4 + 1).expect("a bound of 32 bits");
-        let property = self.atoms.TRANSFER;
+        let target = self.reads.front().map_or(0, |r| r.target);
+        let most = u32::try_from(most(target) / 4 + 1).expect("a bound of 32 bits");
+        let property = self.transfer();
         let p = self
             .c
             .get_property(true, self.window, property, AtomEnum::ANY, 0, most)?
@@ -570,31 +614,54 @@ impl Selections {
         let r = self.reads.front_mut().expect("a part is of the first read");
         r.heard.fetch_add(1, Ordering::Relaxed);
         let parts = r.parts.as_mut().expect("a text in parts");
-        if !bytes.is_empty() && parts.len() + bytes.len() <= MOST {
+        if !bytes.is_empty() && parts.len() + bytes.len() <= most(r.target) {
             parts.extend(bytes);
             return Ok(());
         }
         // An empty part is the last.
         let whole = bytes.is_empty().then(|| std::mem::take(parts));
-        self.end(whole, time)
+        if whole.is_none() {
+            // It is as long in every other encoding.
+            r.target = r.target.max(TEXTS - 1);
+        }
+        self.next(whole, time)
     }
 
-    /// The first read answered with `bytes`, in the encoding its target names, and the next one asked.
-    fn end(&mut self, bytes: Option<Vec<u8>>, time: Timestamp) -> Result<(), Failed> {
-        let latin = self.targets().len() - 1;
+    /// What one conversion of the first read brought, or that it brought nothing, and the next one asked, or the read's end.
+    fn next(&mut self, bytes: Option<Vec<u8>>, time: Timestamp) -> Result<(), Failed> {
+        let bytes = bytes.filter(|bytes| bytes.len() <= most(TEXTS));
+        let r = self.reads.front_mut().expect("the read just answered");
+        r.parts = None;
+        // Its bytes in the encoding that the target names, and Latin-1 can grow past the bound as UTF-8.
+        let latin = TEXTS - 1;
+        match (r.target, bytes) {
+            (TEXTS, Some(bytes)) => {
+                let text = Some(markup(&bytes)).filter(|text| text.len() <= MOST_MARKUP);
+                r.found.html = text.map(|text| Markup { text, part: None });
+            }
+            (target, Some(bytes)) => {
+                let text = match target == latin {
+                    true => Some(bytes.into_iter().map(char::from).collect()),
+                    false => String::from_utf8(bytes).ok(),
+                };
+                r.found.text = text.filter(|text: &String| text.len() <= MOST);
+                r.target = latin;
+            }
+            _ => {}
+        }
+        r.target += 1;
+        match r.target {
+            0..=TEXTS => self.ask(time),
+            _ => self.end(time),
+        }
+    }
+
+    /// The first read answered with what was found, and the next one asked. What two programs put there is nothing.
+    fn end(&mut self, time: Timestamp) -> Result<(), Failed> {
         let r = self.reads.pop_front().expect("a read that ends was asked");
         r.heard.store(u64::MAX, Ordering::Relaxed);
-        let text = bytes.filter(|b| b.len() <= MOST).and_then(|b| {
-            if r.target == latin {
-                Some(b.into_iter().map(char::from).collect())
-            } else {
-                String::from_utf8(b).ok()
-            }
-        });
-        // Latin-1 can grow past the bound as UTF-8.
-        (r.done)(Contents {
-            text: text.filter(|t: &String| t.len() <= MOST),
-        });
+        let is_one = r.changes == self.changes[r.on as usize];
+        (r.done)(if is_one { r.found } else { Contents::default() });
         self.ask(time)
     }
 }
@@ -641,6 +708,48 @@ mod tests {
             Some("taken over")
         );
         assert_eq!(read(&b, Selection::Primary).as_deref(), Some("selected"));
+    }
+
+    #[test]
+    #[ignore = "needs an X server"]
+    fn markup_goes_with_its_text() {
+        let _held = SERVER.lock().unwrap_or_else(PoisonError::into_inner);
+        let (a, b) = (open().expect("a client"), open().expect("another"));
+        let long = "<b>é</b>".repeat(MOST_MARKUP / 9);
+        for (text, html) in [
+            (Some("é"), Some("<b>é</b>")),
+            (None, Some("<b>é</b>")),
+            (Some("a"), Some(&long[..])),
+            (Some("a"), None),
+        ] {
+            let html = html.map(|html| Markup {
+                text: html.to_owned(),
+                part: None,
+            });
+            let contents = Contents {
+                text: text.map(str::to_owned),
+                html,
+            };
+            let (to, answer) = channel();
+            let command = Command::Write(Selection::Clipboard, contents.clone(), to);
+            a.send(command).expect("sent");
+            answer.recv().expect("answered").expect("owned");
+            let (to, answer) = channel();
+            let done = move |c: Contents| to.send(c).expect("the reader waits");
+            let read = Command::Read(Selection::Clipboard, Stamp::default(), Box::new(done));
+            b.send(read).expect("sent");
+            assert!(answer.recv().expect("answered") == contents);
+        }
+    }
+
+    #[test]
+    fn markup_of_an_older_program_is_read_by_its_mark() {
+        let units = "\u{FEFF}<b>é</b>\0".encode_utf16();
+        let bytes: Vec<u8> = units.flat_map(u16::to_le_bytes).collect();
+        assert_eq!(markup(&bytes), "<b>é</b>");
+        assert_eq!(markup("<b>é</b>\0".as_bytes()), "<b>é</b>");
+        assert_eq!(markup(b"\xFF\xFEa"), "");
+        assert_eq!(markup(b"<b>\xE9"), "<b>\u{FFFD}");
     }
 
     #[test]

@@ -9,9 +9,9 @@ use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use apiclient_messages::visit::{
-    Act as OfPointer, Area, Bounds, Brand, Browser, Delta, Dialog, Did, Disposition, Hints, How,
-    Input, Key as OfKey, Keys, LONGEST, Menu, NavigationType, Opens, Owner, Picks, Pointer, Policy,
-    Size, Stores, Target, Window, Within, Zoom,
+    Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Delta, Dialog, Did, Disposition, Hints,
+    How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType, Opens, Owner, Picks,
+    Pointer, Policy, Size, Stores, Target, Window, Within, Zoom,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -25,7 +25,7 @@ use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
-use apiclient_window::clipboard::{self, Contents, Selection, Stamp};
+use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
 use apiclient_window::{Display, Key, Modifiers, Rect, Spec, Windows};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
@@ -1875,7 +1875,7 @@ impl Session {
             }
             Did::Captures { is_held } => return self.solving.captures((page, of), is_held),
             Did::Cursor { name } => return self.points((page, of), &name),
-            Did::Copies { text } => return self.copies((page, of), &text),
+            Did::Copies { clip } => return self.copies((page, of), clip),
             Did::Menu { asked } => return self.opens_menu((page, of), asked),
             Did::Found {
                 number,
@@ -3833,12 +3833,23 @@ impl Session {
             }
             PersonAct::Pastes(to, contents) => {
                 self.pasting = None;
-                match (to, contents.text) {
-                    (Some(to), Some(text)) if self.hearer == Some(to) => {
-                        self.solving.pastes(to, &text);
+                match (to, &contents.text) {
+                    (Some(to), _) if self.hearer == Some(to) => {
+                        // The markup is any program's, and only the renderer that gets it reads it.
+                        let html = contents.html.unwrap_or_default();
+                        let clip = Clip {
+                            text: contents.text.and_then(Str::new),
+                            html: Some(html.text)
+                                .filter(|of| !of.is_empty())
+                                .and_then(Str::new),
+                            part: html.part,
+                        };
+                        if clip.text.is_some() || clip.html.is_some() {
+                            self.solving.pastes(to, &clip);
+                        }
                     }
                     (None, Some(text)) if !self.page_has_keys(at) => {
-                        self.pastes_in_field(at, &text);
+                        self.pastes_in_field(at, text);
                     }
                     _ => {}
                 }
@@ -4114,12 +4125,22 @@ impl Session {
         });
     }
 
-    /// The page that the person has before them puts a text on the clipboard, for what they did in it just now.
-    fn copies(&mut self, root: solving::Root, text: &str) {
+    /// The page that the person has before them puts this on the clipboard, for what they did in it just now.
+    fn copies(&mut self, root: solving::Root, clip: Clip) {
         let tab = self.tab_of(root).filter(|_| !self.views.is_empty());
         let is_shown = tab.is_some_and(|tab| self.tabs.is_active(tab));
         let refused = match is_shown && self.solving.is_active(root.0) {
-            true => clipboard::write(Selection::Clipboard, Contents::of_text(text)).err(),
+            true => {
+                let markup = |html: Str<MARKUP>| Markup {
+                    text: html.to_string(),
+                    part: None,
+                };
+                let contents = Contents {
+                    text: clip.text.map(|text| text.to_string()),
+                    html: clip.html.map(markup),
+                };
+                clipboard::write(Selection::Clipboard, contents).err()
+            }
             false => Some("no act of the person's is behind it".to_owned()),
         };
         if let Some(why) = refused {

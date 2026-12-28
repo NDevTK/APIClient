@@ -4,6 +4,8 @@
 //! once their styles are there. The next diff builds: the walk over the lines that layout made, which has all three. Absence shows as: a
 //! `text-transform` of `::first-letter` that the text does not have, and one step as long as the element has nodes.
 
+use crate::editing::frame_selection;
+use crate::editing::styled_markup::Flats;
 use crate::focus::Rendering;
 use crate::given::Given;
 use crate::member::{Act, Built, attribute_of_steps};
@@ -12,7 +14,6 @@ use crate::sheets;
 use crate::state::States;
 use crate::tree::{self, Mode, is_connected};
 use crate::{computed, exception, markup, node as nodes, range, window};
-use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Node};
@@ -50,16 +51,41 @@ pub fn read(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// What a range that has something in it shows: the stringification of a selection.
-pub fn of_range(s: &mut Step<'_, '_>, [start, end]: [Point; 2]) -> Early<Vec<u16>> {
+/// Whom the text of a range is for: Blink's TextIteratorBehavior.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum For {
+    /// The stringification of a selection.
+    Script,
+    /// The clipboard: with the words for its pictures and what is written in its fields, and no letter in another case than it was written in.
+    Copy,
+}
+
+/// What a range that has something in it shows.
+pub fn of_range(s: &mut Step<'_, '_>, ends: [Point; 2], reads: For) -> Early<Vec<u16>> {
+    let [start, end] = ends;
     let above = |r: &Ref<Node>| s.mem.get(*r).parent().some();
     let includes = |r: &Ref<Node>| std::iter::successors(Some(end.0), above).any(|of| of == *r);
     let is_one = |r: &Ref<Node>| s.mem.get(*r).is_a(Kind::Element) && includes(r);
     let around = std::iter::successors(Some(start.0), above).find(is_one);
     let root = nodes::document_element(s.mem, s.mem.get(start.0).owner()).some();
-    let Some(around) = around.or(root) else {
+    let Some(mut around) = around.or(root) else {
         return Ok(Vec::new());
     };
+    // Whether a space at an end is seen goes by the line that it is in.
+    while let Some(parent) = shadow::around(s.interpreter.store, s.mem, around) {
+        let styled = computed::ready(s, around)?;
+        let answers = Answers::new(s.interpreter.store, s.mem);
+        let style = styled.whole_style(&answers, around, None);
+        let is_in_line = matches!(word(&style, "display"), "inline" | "contents");
+        if let Err(question) = answers.settled() {
+            sheets::forget(s.mem);
+            return Err(Next::Ask(question));
+        }
+        if !is_in_line {
+            break;
+        }
+        around = parent;
+    }
     let part = Part {
         start,
         end,
@@ -73,6 +99,7 @@ pub fn of_range(s: &mut Step<'_, '_>, [start, end]: [Point; 2]) -> Early<Vec<u16
         },
         is_before: !node::has_data(s.mem.get(end.0))
             && (end.1 == 0 || node::children(s.mem, end.0).nth(end.1 as usize).is_some()),
+        reads,
     };
     Ok(rendered(s, around, Some(part))?.unwrap_or_default())
 }
@@ -85,10 +112,17 @@ struct Part {
     stop: Option<Ref<Node>>,
     /// It ends before something in an element, so the lines that end before that are in it.
     is_before: bool,
+    reads: For,
 }
 
 /// What the element shows, or a part of that, or none for one that is not rendered, once the styles of all in it are there.
 fn rendered(s: &mut Step<'_, '_>, this: Ref<Node>, part: Option<Part>) -> Early<Option<Vec<u16>>> {
+    let is_flat = part.as_ref().is_some_and(|part| part.reads == For::Copy);
+    let states = States {
+        store: s.interpreter.store,
+        mem: s.mem,
+    };
+    let end = is_flat.then(|| Flats(states).behind(this)).flatten();
     let mut at = Some(this);
     let mut count = 0;
     while let Some(now) = at {
@@ -96,7 +130,14 @@ fn rendered(s: &mut Step<'_, '_>, this: Ref<Node>, part: Option<Part>) -> Early<
             computed::ready(s, now)?;
         }
         count += 1;
-        at = node::after(s.mem, this, now).map(|found| found.0);
+        let states = States {
+            store: s.interpreter.store,
+            mem: s.mem,
+        };
+        at = match is_flat {
+            true => Flats(states).after(now).filter(|r| Some(*r) != end),
+            false => node::after(s.mem, this, now).map(|found| found.0),
+        };
     }
     s.work.charge(count);
     let store: &Store = s.interpreter.store;
@@ -109,10 +150,12 @@ fn rendered(s: &mut Step<'_, '_>, this: Ref<Node>, part: Option<Part>) -> Early<
         style: &style,
         units: Vec::new(),
         breaks: 0,
-        space: false,
+        space: None,
         starts: true,
         spaced: false,
         is_apart: false,
+        is_ended: false,
+        has_text: false,
         tasks: vec![Task::Element(this, false)],
         is_inside: part.is_none(),
         part,
@@ -141,14 +184,18 @@ struct Shown<'a> {
     units: Vec<u16>,
     /// The greatest "required line break count" since the last unit.
     breaks: usize,
-    /// A space that may collapse waits for what comes behind it.
-    space: bool,
+    /// A space that may collapse waits for what comes behind it: whether it is asked for.
+    space: Option<bool>,
     /// Nothing is in the line yet.
     starts: bool,
     /// The last unit is a space that may collapse with one behind it.
     spaced: bool,
     /// A box or a picture stands between the last unit and the next one.
     is_apart: bool,
+    /// The last unit is a line's end that is no block's.
+    is_ended: bool,
+    /// The walk was in a text that is asked for, be it with nothing of it.
+    has_text: bool,
     /// What is still to be done, the last first.
     tasks: Vec<Task>,
     /// What alone is asked for, and whether the walk is in it.
@@ -159,8 +206,9 @@ struct Shown<'a> {
 enum Task {
     /// An element, which is a box of a row or a grid if so.
     Element(Ref<Node>, bool),
-    /// The children of an element from one on.
+    /// The children of an element from one on, and one of the flat tree.
     Children(Ref<Node>, Within),
+    Child(Ref<Node>, Within),
     Requires(usize),
     /// Behind an inner box of a line, a cell, a row, and a box that is out of the flow.
     Inner,
@@ -199,34 +247,44 @@ const SPACE: u16 = 0x20;
 impl Shown<'_> {
     fn put(&mut self, unit: u16) {
         let breaks = std::mem::take(&mut self.breaks);
-        if !self.units.is_empty() {
-            self.units.extend(std::iter::repeat_n(NEW_LINE, breaks));
-        }
+        let breaks = match self.units.is_empty() {
+            true if self.has_text && self.part.is_some() => breaks.min(1),
+            true => 0,
+            false => breaks,
+        };
+        self.units.extend(std::iter::repeat_n(NEW_LINE, breaks));
         self.units.push(unit);
-        self.spaced = false;
+        (self.spaced, self.is_ended) = (false, false);
     }
 
     /// Something stands in the line, so that the space before it does not collapse.
     fn settle(&mut self) {
-        if std::mem::take(&mut self.space) {
-            self.put(SPACE);
+        if let Some(is_inside) = self.space.take() {
+            if is_inside {
+                self.put(SPACE);
+            }
             self.spaced = true;
         }
     }
 
     /// A line ends here, and what is behind it goes that many lines down.
     fn requires(&mut self, breaks: usize) {
-        self.breaks = self.breaks.max(breaks);
-        (self.space, self.starts, self.spaced) = (false, true, false);
+        // Of a range there is no line's end before its first text, and one that a `br` or a kept line feed ended has none by its block too.
+        let is_part = self.part.is_some();
+        let less = usize::from(is_part && self.is_ended);
+        if self.is_inside && (!is_part || self.has_text) {
+            self.breaks = self.breaks.max(breaks - less.min(breaks));
+        }
+        (self.space, self.starts, self.spaced) = (None, true, false);
     }
 
     /// A line break or a tab that belongs to the text.
     fn ends_with(&mut self, unit: u16) {
-        if !self.is_inside {
-            return;
+        self.space = None;
+        if self.is_inside {
+            self.put(unit);
+            self.is_ended = unit == NEW_LINE;
         }
-        self.space = false;
-        self.put(unit);
         self.starts = true;
     }
 
@@ -259,51 +317,65 @@ impl Shown<'_> {
         if is_inside && ends.is_some_and(|[_, end]| end == (r, 0)) {
             self.ends();
         }
-        if !flow.is_seen || !is_inside {
+        if !flow.is_seen {
             return;
         }
+        self.has_text |= is_inside;
         let States { store, mem } = self.states;
-        let mut given = text::whole(store, mem, mem.get(r).data());
-        let mut before = match self.space || self.breaks > 0 {
+        let given = text::whole(store, mem, mem.get(r).data());
+        let mut before = match self.space.is_some() || self.breaks > 0 {
             true => SPACE,
             false => self.units.last().copied().unwrap_or(SPACE),
         };
         if std::mem::take(&mut self.is_apart) {
             before = SPACE;
         }
-        if let Some([start, end]) = ends.filter(|ends| ends.iter().any(|end| end.0 == r)) {
-            let from = if start.0 == r { start.1 as usize } else { 0 };
-            let to = if end.0 == r {
-                end.1 as usize
-            } else {
-                usize::MAX
-            };
-            before = from
-                .checked_sub(1)
-                .map_or(before, |at| given.unit(at).unwrap_or(SPACE));
-            let units: Vec<u16> = given.units().take(to).skip(from).collect();
-            given = Text::from_units(&units);
+        let units: Vec<u16> = given.units().collect();
+        // What is asked for of it, and what is around that, which says whether a space at an end is seen.
+        let from = |end: Point| (end.0 == r).then_some(end.1 as usize);
+        let [start, end] = ends.map_or([None; 2], |ends| ends.map(from));
+        let end = if is_inside {
+            end.unwrap_or(units.len())
+        } else {
+            0
+        };
+        let end = end.min(units.len());
+        let start = start.unwrap_or(0).min(end);
+        for (piece, is_inside) in [
+            (0..start, false),
+            (start..end, true),
+            (end..units.len(), false),
+        ] {
+            if piece.is_empty() {
+                continue;
+            }
+            let before = piece.start.checked_sub(1).map_or(before, |at| units[at]);
+            for unit in transformed(&units[piece], Some(flow.case), before) {
+                self.unit(unit, flow, is_inside);
+            }
         }
-        let given: Vec<u16> = given.units().collect();
-        let given = transformed(&given, Some(flow.case), before);
-        for unit in given {
-            match unit {
-                NEW_LINE if flow.keeps_breaks => {
-                    if !flow.keeps_spaces {
-                        self.space = false;
-                    }
-                    self.space = false;
-                    self.put(NEW_LINE);
-                    self.starts = true;
+    }
+
+    fn unit(&mut self, unit: u16, flow: Flow, is_inside: bool) {
+        let puts = |this: &mut Self| match is_inside {
+            true => this.put(unit),
+            false => this.spaced = false,
+        };
+        match unit {
+            NEW_LINE if flow.keeps_breaks => {
+                self.space = None;
+                puts(self);
+                self.starts = true;
+            }
+            SPACE | 0x09 | NEW_LINE | 0x0D if !flow.keeps_spaces => {
+                if !self.starts && !self.spaced && self.space.is_none() {
+                    self.space = Some(is_inside);
                 }
-                SPACE | 0x09 | NEW_LINE | 0x0D if !flow.keeps_spaces => {
-                    self.space |= !self.starts && !self.spaced;
-                }
-                _ => {
-                    self.settle();
-                    self.put(unit);
-                    self.starts = false;
-                }
+            }
+            _ => {
+                self.settle();
+                puts(self);
+                self.starts = false;
             }
         }
     }
@@ -313,31 +385,33 @@ impl Shown<'_> {
         match task {
             Task::Element(r, is_item) => self.element(r, is_item),
             Task::Children(at, within) => {
-                let Some(at) = at.some() else { return };
-                self.tasks.push(Task::Children(mem.get(at).next(), within));
-                match mem.get(at).kind() {
-                    _ if within.only.is_some_and(|only| only != at) => {}
-                    Kind::Text | Kind::CDataSection if within.is_select => {}
-                    Kind::Text | Kind::CDataSection if within.is_flexible => {
-                        let units = text::units(self.states.store, mem, mem.get(at).data());
-                        if units.iter().any(|unit| !crate::reflect::is_space(*unit)) {
-                            self.requires(1);
-                            self.text(at, within.flow);
-                            self.requires(1);
-                        }
-                    }
-                    Kind::Text | Kind::CDataSection => self.text(at, within.flow),
-                    Kind::Element => self.tasks.push(Task::Element(at, within.is_flexible)),
-                    _ => {}
+                if let Some(at) = at.some() {
+                    self.tasks.push(Task::Children(mem.get(at).next(), within));
+                    self.tasks.push(Task::Child(at, within));
                 }
             }
+            Task::Child(at, within) => match mem.get(at).kind() {
+                _ if within.only.is_some_and(|only| only != at) => {}
+                Kind::Text | Kind::CDataSection if within.is_select => {}
+                Kind::Text | Kind::CDataSection if within.is_flexible => {
+                    let units = text::units(self.states.store, mem, mem.get(at).data());
+                    if units.iter().any(|unit| !crate::reflect::is_space(*unit)) {
+                        self.requires(1);
+                        self.text(at, within.flow);
+                        self.requires(1);
+                    }
+                }
+                Kind::Text | Kind::CDataSection => self.text(at, within.flow),
+                Kind::Element => self.tasks.push(Task::Element(at, within.is_flexible)),
+                _ => {}
+            },
             Task::Requires(breaks) => self.requires(breaks),
             Task::Inner => {
-                (self.space, self.starts, self.spaced) = (false, false, false);
+                (self.space, self.starts, self.spaced) = (None, false, false);
                 self.is_apart = true;
             }
             Task::Cell(r) => {
-                self.space = false;
+                self.space = None;
                 if follows(mem, r, |of| {
                     word(&(self.style)(of), "display") == "table-cell"
                 }) {
@@ -362,7 +436,15 @@ impl Shown<'_> {
                 .is_folded(r)
                 .then(|| shadow::summary_of(self.states.mem, r).unwrap_or(Ref::NONE)),
         };
-        let first = self.states.mem.get(r).first();
+        let States { store, mem } = self.states;
+        let is_copy = self.part.as_ref().is_some_and(|of| of.reads == For::Copy);
+        if is_copy && node::has_shadows(mem, mem.get(r).owner()) {
+            let from = self.tasks.len();
+            let all = shadow::flat_children(store, mem, r);
+            self.tasks.extend(all.map(|r| Task::Child(r, within)));
+            return self.tasks[from..].reverse();
+        }
+        let first = mem.get(r).first();
         self.tasks.push(Task::Children(first, within));
     }
 
@@ -387,13 +469,21 @@ impl Shown<'_> {
         ];
 
         let collapse = of("white-space-collapse");
+        let is_copy = self
+            .part
+            .as_ref()
+            .is_some_and(|part| part.reads == For::Copy);
         // css-ui-4 §6.1: what cannot be selected is no part of a selection's text.
         let is_off = self.part.is_some() && of("user-select") == "none";
         let flow = Flow {
             is_seen: of("visibility") == "visible" && !is_off,
             keeps_spaces: matches!(collapse, "preserve" | "break-spaces"),
             keeps_breaks: collapse != "collapse",
-            case: of("text-transform"),
+            case: if is_copy {
+                "none"
+            } else {
+                of("text-transform")
+            },
         };
         let is_out = matches!(of("position"), "absolute" | "fixed");
         let is_floating = of("float") != "none" && !is_item;
@@ -408,8 +498,24 @@ impl Shown<'_> {
         let is_flexible = matches!(display, "flex" | "grid" | "inline-flex" | "inline-grid");
         // Of a select a selection has nothing, and a box out of the flow parts no lines in it.
         let is_part = self.part.is_some();
-        if REPLACED[..11].contains(&&states.html_name(r)[..]) || is_part && is(&["select"]) {
-            if !self.is_inside || is_part && (is_out || is_floating) {
+        if is_copy && flow.is_seen && self.is_inside {
+            let words = states.mem.get(r).name() == QName::html(Name::IMG);
+            let words = words.then(|| states.value(r, "alt")).flatten();
+            let words = words.map(|of| text::whole(states.store, states.mem, of).to_string());
+            if let Some(words) = words {
+                self.settle();
+                words.encode_utf16().for_each(|unit| self.put(unit));
+                self.starts &= words.is_empty();
+                return;
+            }
+            if frame_selection::takes(states, r) {
+                return self.written(r);
+            }
+        }
+        if REPLACED[..11].contains(&&states.html_name(r)[..])
+            || is_part && !is_copy && is(&["select"])
+        {
+            if is_part && (is_out || is_floating) {
             } else if is_inline {
                 self.settle();
                 self.is_apart = true;
@@ -430,7 +536,7 @@ impl Shown<'_> {
             return self.inside(r, flow, is_flexible);
         }
         if display == "table-cell" && !is_out && !is_floating {
-            (self.space, self.starts) = (false, true);
+            (self.space, self.starts) = (None, true);
             self.tasks.push(Task::Cell(r));
             return self.inside(r, flow, false);
         }
@@ -464,6 +570,19 @@ impl Shown<'_> {
         if of("content-visibility") != "hidden" {
             self.inside(r, flow, is_flexible);
         }
+    }
+
+    /// What is written in a field stands in lines of its own, and the spaces around the field stay.
+    fn written(&mut self, r: Ref<Node>) {
+        let mut units = self.states.written_in(r).to_vec();
+        if self.states.is_input(r, &["password"]) {
+            units.fill(0x2022);
+        }
+        self.settle();
+        self.requires(1);
+        units.into_iter().for_each(|unit| self.put(unit));
+        self.requires(1);
+        self.starts = false;
     }
 
     /// HTML §15.5.4: whether it is a details element whose content is skipped, as `::details-content` says.

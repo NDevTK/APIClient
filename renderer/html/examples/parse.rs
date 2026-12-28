@@ -25,6 +25,7 @@ fn parse(html: &mut Html, store: &Store, heap: &Arc<Heap>, bytes: &[u8]) -> (Wor
         scripting: true,
         keeps_mode: false,
         shadow_roots: true,
+        is_inert: false,
     };
     let parser = Parser::new(&mut world.mem, start);
     world.set_anchor(parser);

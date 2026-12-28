@@ -2,6 +2,7 @@
 
 use crate::Rest;
 use crate::gather::Source;
+use crate::inert;
 use crate::kinds::{self, FORMATTING, IMPLIED, IMPLIED_THOROUGHLY, SCOPE, TABLE_SCOPE, TEMPLATE};
 use crate::state::{Mode, Step, flag};
 use crate::unit::{LF, REPLACEMENT, Unit, is_space};
@@ -660,7 +661,23 @@ impl Step<'_> {
     }
 
     /// The token's attributes, as `space` names them.
-    fn token_attributes(&mut self, space: Space) -> Ref<Attributes> {
+    fn token_attributes(&mut self, name: QName) -> Ref<Attributes> {
+        let space = name.space();
+        // The list of active formatting elements holds the token's attributes beside the element.
+        let shared = kinds::has(QName::html(self.tag), FORMATTING);
+        let all = self.all_attributes(space, shared && space == Space::Html);
+        self.allowed(name, all, shared)
+    }
+
+    /// Those of an element of this name that this parser gives one.
+    pub fn allowed(&mut self, name: QName, all: Ref<Attributes>, shared: bool) -> Ref<Attributes> {
+        match self.has(flag::INERT) && !all.is_none() {
+            true => inert::without_scripts(self.store, self.mem, name, all, shared),
+            false => all,
+        }
+    }
+
+    fn all_attributes(&mut self, space: Space, shared: bool) -> Ref<Attributes> {
         if space != Space::Html {
             let adjusted: Vec<Value> = self
                 .token_values()
@@ -674,8 +691,6 @@ impl Step<'_> {
                 .collect();
             return Attributes::of(self.mem, &adjusted, Cells::default(), false);
         }
-        // The list of active formatting elements holds the token's attributes beside the element.
-        let shared = kinds::has(QName::html(self.tag), FORMATTING);
         Attributes::of(self.mem, &self.attributes, *self.more_attributes, shared)
     }
 
@@ -883,7 +898,7 @@ impl Step<'_> {
 
     /// HTML §13.2.6.1 "insert a foreign element", and of HTML's space an HTML one, for the current start tag token.
     pub fn insert_token(&mut self, name: QName) -> Ref<Node> {
-        let attributes = self.token_attributes(name.space());
+        let attributes = self.token_attributes(name);
         let origin = self.origin;
         let node = self.insert_with(name, attributes);
         if origin != Value::HOLE {
@@ -940,7 +955,9 @@ impl Step<'_> {
                 if let Some(definition) = definition {
                     self.upgrade(node, definition);
                 }
-                self.insert_at(node, place);
+                if !(self.has(flag::INERT) && inert::is_script(name)) {
+                    self.insert_at(node, place);
+                }
             }
         }
         self.push(node, name);

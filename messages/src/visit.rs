@@ -17,8 +17,9 @@ pub const PIECE: usize = 1 << 20;
 /// The most bytes of what a person looks for in a page.
 pub const WORDS: usize = 4096;
 
-/// The most bytes of a text that a page puts on the system's clipboard or gets from there.
+/// The most bytes of a text that a page puts on the system's clipboard or gets from there, and of markup.
 pub const CLIPBOARD: usize = 1 << 20;
+pub const MARKUP: usize = 1 << 22;
 
 type Text = Str<LONGEST>;
 
@@ -545,8 +546,8 @@ choice! {
         Places { bounds: Bounds, } = 49,
         /// The person asked for the menu of the browser, and the page kept nothing back.
         Menu { asked: Menu, } = 44,
-        /// A text is to go to the system's clipboard, which it does for something that the person did in the page just now.
-        Copies { text: Str<CLIPBOARD>, } = 45,
+        /// This is to go to the system's clipboard, which it does for something that the person did in the page just now.
+        Copies { clip: Clip, } = 45,
         /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
         MayLeave { asks: bool, } = 22,
         /// A control asks for files of the person's, or for one, under this number: HTML §4.10.5.1.17 File Upload state. `accept`: its attribute of
@@ -562,6 +563,16 @@ choice! {
         LeavesWheel { act: u32, } = 48,
         /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.
         Stops = 43,
+    }
+}
+
+record! {
+    /// What is copied or pasted, in each of the forms that it has.
+    pub struct Clip {
+        pub text: Option<Str<CLIPBOARD>>,
+        pub html: Option<Str<MARKUP>>,
+        /// From which unit of UTF-16 of the markup to which another program copied it, where that says so.
+        pub part: Option<[u32; 2]>,
     }
 }
 
@@ -800,6 +811,19 @@ impl Opens {
     }
 
     pub fn of(bytes: &[u8]) -> Result<Opens, Wrong> {
+        Piece::whole(bytes)
+    }
+}
+
+impl Clip {
+    /// The bytes that its parts carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Clip, Wrong> {
         Piece::whole(bytes)
     }
 }
