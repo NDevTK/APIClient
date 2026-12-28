@@ -497,6 +497,91 @@ person chose reaches the page in the field's renderer alone, and is an input of 
    beside the first, forced worlds' messages and relays.
 4. What the first left out.
 
+### Workers that outlive their page
+
+A service worker answers for its origin's pages and a SharedWorker serves several of them, and both go on where the page that began them is gone.
+So neither is an agent of a page's world, as a dedicated worker is: the zone keeps them. Of all page loads 18.6% are controlled by a service
+worker and 3.2% start a SharedWorker, 30.4% touch `caches` and 19.9% read one (Chrome's counters of 24 December 2026, fetched on the 26th).
+
+**What both kinds share** is a *standing worker* (`host/src/solving/standing.rs`): a renderer that the zone begins for a script, whose world has that
+one agent and no document, no picture and no window. It is known by its storage key (origin, and the site of the tab where it is another), its
+script's address and what its kind adds; it has a record of its own (`DocumentRecord`: the script's address, its response's policies and embedder
+policy, the key's origin), and clients, each a document or a worker of the zone's records. It counts against the memory that visits have. It
+ends when its kind says so, or as a page's renderer does, and who waited for it is told. Its `fetch`, sockets, caches, ports and timers are those of
+any worker. A `SharedWorker` is this with a name, a `connect` for each client by a port of the zone's, and its end behind the last client's.
+
+**What the zone keeps of a service worker**, in the profile and for each storage key: the registrations by scope, each with its installing, waiting
+and active version; of a version the address, type and bytes of its script and of all that it imported while it was installed, its state, and
+whether it hears `fetch`; and the caches. The jobs of a scope (register, update, unregister) run one behind the other
+(Service Workers, Appendix A). A worker that was installed never asks the network for its scripts again but for an update.
+
+| To the zone | From | What the zone checks, by its own records |
+|---|---|---|
+| `Registers`: number, script, scope, type, how the cache is used | a document | that the document is a secure context of an origin that is not opaque; that script and scope are of that origin; that the script comes without a redirect, as JavaScript, and that the scope is below its directory or what `Service-Worker-Allowed` says |
+| `Registration`: number, and what is asked of one: for this address, all, update, unregister | a document or its worker | that it is of the same storage key |
+| `Kept`, a request: open, delete, put, take out, and the body of an entry | either | the key and its quota; of a put, below |
+| `Post` to a worker, or to a client by its id | either | that both are of one key; the origin is the zone's stamp, as for windows |
+| `Answers`: which event, then the head and the body in pieces; or that it leaves the request alone | a worker | that this event waits in it, and once |
+| `Extended`: which event, and whether what it waited for came to be | a worker | the same |
+| `Clients`, `Claims`, `SkipsWaiting` | a worker | that it is the active or the waiting version; what it is told of a client is what the zone has, and only those of its key |
+
+| From the zone | To |
+|---|---|
+| `Registered`, `Clients`: what came of the asking of this number | who asked |
+| `Registration`: its versions and their states have changed; `Controller`: this version has the document from now on | each document of the key that knows of it |
+| `Extends`: an event of this number: `install`, `activate`, `fetch` with the request and the ids of its clients, `message`, `connect` for the other kind | the worker, begun for it where it does not run |
+
+**The caches.** What stands in them, but the bodies, each document finds as it opens, as it finds its storage, and has in its own world, and it is told of
+each change of another before anything that this one says later. So one algorithm finds an entry, on every path. A change, and a body that a script
+wants, is a request to the zone that never leaves (`Destination::Kept`): a change holds once it is answered. So the solver's unforced path has the
+visit's answers as it has all others, and the change of another path is not made and stays in its world.
+- A put of a server's reply names the request that the zone answered with it. Its address, type, status and headers are those of the zone's
+  record of that answer, so no renderer keeps words of its own as those of a server. The bytes are the renderer's, which could read them.
+- Of an opaque reply the renderer never has the body, its length, status or type. The zone keeps the body beside the request, up to a budget for
+  each page, and a put moves it. It counts for the quota with a random addition below 14,431 KiB, as in Chrome (`padding_key.cc`, 159.0.8154.112), so
+  that `estimate()` does not tell its length. A worker that answers with one names it too, and the client gets it from the zone.
+- What a script made is kept as made by it, with the type `default`.
+- In the profile a body is a file that a page filled: its name is a number of the zone's, never a word of a page, and it is nothing but bytes
+  that are read back. Each key has a quota and all have one. An entry stands in the list only once its file is whole and written, and a file that no
+  entry names is deleted as the profile is opened.
+
+**Which requests a worker has.** The zone decides it, by its record of the client and never by what a renderer says: for a navigation the active
+version of the longest scope that the address begins with, unless the person loads it past the cache; for all else of a document the version that
+controls it, and of a dedicated worker that of its own address. None has a request of a service worker itself, nor a script or an import of
+one, a socket, a request of the solver, or one that the person sends from the panel.
+- One that the worker answers never leaves. It is judged by no egress policy, has no cookie, and stands in the records at the page's
+  endpoint, which says so in a field of its own; where the worker asks the same endpoint of the server, that is one with both facts. A document so
+  answered has its origin and address by the request, and its policies by the head that the worker gave.
+- One that it leaves alone goes on as if there were no worker, from the zone's own copy. So it does where the worker does not begin, or there is
+  no room for it; where the worker breaks behind the event, it fails.
+- One that the worker sends is the worker's, whatever it was made from: judged by the worker's record, with the referrer of the request that it
+  passes on where that is of its own origin. What Chrome sends then (`Sec-Fetch-*`, cookies with SameSite, the referrer) is measured first.
+- So requests leave with no tab of that site open: `waitUntil` goes on behind an event, and an update is looked for after a navigation. They are the
+  page's own acts on its unforced run, since an event that a client of the visit caused began them, and end with the time of that event. A worker
+  that nothing woke sends nothing. The script is asked for again, past the HTTP cache once that was a day ago, on `register`, on `update`, and
+  behind a navigation below the scope, and at no other time (`service_worker_consts.h`).
+- What the person takes away takes these along: "Remove all" of the history, and what they remove of one site, ends the workers of those keys and
+  deletes their registrations and caches, before it says that it is done.
+- An event has five minutes, an idle worker 30 seconds, a new one five minutes to begin (`service_worker_version.h`, 159.0.8154.112).
+
+**On a path.** All of these come from the visit's unforced run (`Did`), and the conversation refuses them from a renderer of all paths, so what a
+forced path registers, stores or answers stays in its world.
+- A worker has a solver of its own beside its visit, one for each script by its bytes, as a document of Level 1 under its own origin. Its unforced path has
+  the events that the visit had, as a page's has its messages. Its handlers are entries of their own: much of an app's API stands in one, and a
+  page that never goes offline never comes to it.
+- What others reach of it: `fetch` of a navigation below its scope, whose address a link sets, so that a text of it in an answer that is
+  HTML is a finding with that link as its proof; `message` from documents of its own origin, behind what reaches those; `push` from its server.
+- The page's own solver has for each request the reply that its visit had, whoever gave it. A `register` of another path names a script that is
+  recorded as code to be had, and is not begun.
+
+**In which order it is built.** Nothing of `navigator.serviceWorker` is there before 3, since a page that finds it waits for `ready`.
+1. The caches in the zone, which pages have at once.
+2. The standing worker, by a test that has the zone begin one.
+3. Registration, `install`, `activate`, `ready`, the controller, and `fetch` for documents and all that they ask for, over WPT `/service-workers/`.
+4. Messages, clients, update, unregister, navigation preload (3.4%).
+5. Its solver, with what others reach of it.
+6. SharedWorker. Then static routes (2.3%); push, sync and notifications stay absent until something can send one.
+
 ### Two loops
 
 - The renderer has one thread for the channel. Its loop takes the person's input first, then a frame that is due, then the page's tasks.
