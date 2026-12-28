@@ -164,6 +164,9 @@ fn of_all(
         Key::Name(name) => name,
     };
     let (root, names) = (root_of(mem, r), [Value::name(name.0), Value::HOLE]);
+    if !node::has_name(store, mem, mem.get(root).owner(), name) {
+        return None;
+    }
     let all = make_of(
         interpreter,
         mem,
@@ -597,7 +600,8 @@ pub fn item(store: &Store, mem: &mut Mem, r: Ref<Object>, index: u32) -> Ref<Nod
 
 /// §4.2.10.2 namedItem(): the first with this ID, or this name if it is an HTML element.
 fn named(store: &Store, mem: &mut Mem, r: Ref<Object>, name: Name) -> Ref<Node> {
-    if name == Name::EMPTY {
+    let document = mem.get(root_of(mem, r)).owner();
+    if name == Name::EMPTY || !node::has_name(store, mem, document, name) {
         return Ref::NONE;
     }
     let mut index = 0;
