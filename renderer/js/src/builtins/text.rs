@@ -20,6 +20,7 @@ use crate::realm::Intrinsic::{
 use crate::spot::Sort;
 use crate::store::{HIDDEN, Name, Store};
 use crate::text;
+use crate::unknown;
 use renderer_heap::{Mem, Value};
 use unicode::normal::{Form, normalized};
 use unicode::texts::{Beside, FINAL_SIGMA, SIGMA, beside, lowercase, uppercase};
@@ -392,6 +393,9 @@ fn find_last_in(store: &Store, mem: &Mem, of: Value, what: &[u16], last: u32) ->
 }
 
 fn this_text(call: &mut Call<'_, '_>, method: &str) -> Result<Value, Stop> {
+    if unknown::sort(call.mem, call.this) == Some(Sort::Text) {
+        return Ok(call.this);
+    }
     let v = this_primitive(call)?;
     if text::is_text(v) {
         return Ok(v);

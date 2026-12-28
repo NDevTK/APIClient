@@ -311,15 +311,3 @@ pub fn rows(picture: &Picture<Box<List>>, width: i32, [top, bottom]: [i32; 2]) -
     picture.draw(&mut tile);
     tile.take()
 }
-
-/// A pixel with its colours no longer multiplied by its alpha, as SkRasterPipeline's `unpremul` has it.
-pub fn straight([r, g, b, a]: Pixel) -> Pixel {
-    const PART: f32 = 1.0 / 255.0;
-    if a == 0 {
-        return [0; 4];
-    }
-    let by = 1.0 / (f32::from(a) * PART);
-    let of = |v: u8| (f32::from(v) * PART * by).clamp(0.0, 1.0) * 255.0;
-    let [r, g, b] = [r, g, b].map(|v| of(v).round_ties_even() as u8);
-    [r, g, b, a]
-}

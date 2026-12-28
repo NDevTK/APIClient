@@ -477,6 +477,12 @@ fn solves(
                     let long = records::composed(*number, composed, &mut of.texts);
                     of.texts.before(long).for_each(&mut say_long);
                 }
+                // Behind the records, which they name.
+                let attacked = of.attacked();
+                attacked
+                    .iter()
+                    .map(records::attacked)
+                    .for_each(&mut say_long);
                 let findings = of.findings();
                 findings.iter().map(records::finding).for_each(say_long);
                 if of.runs {

@@ -157,7 +157,7 @@ impl Composing {
 }
 
 /// How a value is spelled in JSON.
-fn literal(kind: Kind, text: &str) -> Vec<u16> {
+pub(crate) fn literal(kind: Kind, text: &str) -> Vec<u16> {
     let units: Vec<u16> = text.encode_utf16().collect();
     match kind {
         Kind::Text => json::quoted(&units),
@@ -178,7 +178,7 @@ fn with_cookie(cookies: &str, path: &str, value: &str) -> String {
 }
 
 /// The JSON with this value there, and with what has to hold it where nothing does: a value that nobody had is written as nothing.
-fn with(json: &[u16], path: &str, value: Vec<u16>) -> Option<Vec<u16>> {
+pub(crate) fn with(json: &[u16], path: &str, value: Vec<u16>) -> Option<Vec<u16>> {
     let (mut path, mut value) = (path, value);
     loop {
         if let Some(with) = json::with(json, path, Some(&value)) {
@@ -453,7 +453,7 @@ fn is_long(of: &Waiting) -> bool {
 }
 
 /// The method and the path of the address, but for what is not the page's own there.
-fn own(record: &Record) -> String {
+pub(crate) fn own(record: &Record) -> String {
     let mut out = String::new();
     for run in record.method.iter().chain(&record.address) {
         match (&run.text, run.from.is_empty()) {

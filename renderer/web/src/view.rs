@@ -18,6 +18,7 @@ use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_dom::Node;
 use renderer_dom::node as dom;
+use renderer_dom::pointed;
 use renderer_dom::raised;
 use renderer_dom::ranges::{Point, index};
 use renderer_dom::shadow;
@@ -772,7 +773,12 @@ pub fn turn(s: &mut Step<'_, '_>, over: Ref<Node>, by: [f64; 2]) -> Early<bool> 
     };
     let goal =
         |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis] * port.zoom));
-    scroll(s, r, goal, "instant").map(|_| true)
+    scroll(s, r, goal, "instant")?;
+    let top = frames::top(s.interpreter, s.mem);
+    if !s.mem.get(top).outer.is_none() {
+        pointed::is_turned(s.mem, document);
+    }
+    Ok(true)
 }
 
 /// §5 elementsFromPoint ( x, y ) of a document or a shadow root: what the point lies in, as it is seen from there, the one on top first.
@@ -1184,6 +1190,21 @@ pub fn content_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 
         let inner = [border[0] + left, border[1] + top];
         Some([0, 1].map(|axis| at[axis] + view.pixels(inner[axis])))
     })?;
+    Ok(found.flatten())
+}
+
+/// Where a point of the window is in an element's content box, through what turns it.
+pub fn in_content(s: &mut Step<'_, '_>, r: Ref<Node>, at: [f64; 2]) -> Early<Option<[f64; 2]>> {
+    let mut looked = Work::new(u32::MAX);
+    let found = asked(s, r, |view| {
+        let own = view.own(r)?;
+        let border = corner(own.style);
+        let [top, _, _, left] = own.fragment.padding;
+        let inner = [border[0] + left, border[1] + top];
+        view.in_box(r, at, &mut looked)
+            .map(|at| [0, 1].map(|axis: usize| at[axis] - view.pixels(inner[axis])))
+    })?;
+    s.work.charge(looked.charged());
     Ok(found.flatten())
 }
 

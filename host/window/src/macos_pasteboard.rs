@@ -1,14 +1,24 @@
 //! macOS's general pasteboard (AppKit, NSPasteboard), as Chromium's ui/base/clipboard/clipboard_mac.mm uses it. objc2-app-kit has the
 //! declarations that winit already links.
+//!
+//! Residual. Not covered: a picture that a program puts there as a TIFF alone, which is another program's bytes and so nothing for this process to
+//! decode. The next diff builds: a decoder of TIFF beside those of `host/images`. Absence shows as: such a picture that is pasted into nothing.
 
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypeString};
-use objc2_foundation::NSString;
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypePNG, NSPasteboardTypeString,
+};
+use objc2_foundation::{NSData, NSString};
 
-use super::{Contents, Done, MOST, MOST_MARKUP, Markup, Selection, Stamp};
+use super::{
+    Contents, Done, MOST, MOST_CUSTOM, MOST_MARKUP, MOST_PICTURE, Markup, Picture, Selection, Stamp,
+};
 
 /// What Chrome writes before the markup, for those who read it as Latin-1.
 const CHARSET: &str = "<meta charset='utf-8'>";
+
+/// kUTTypeChromiumDataTransferCustomData
+const CUSTOM: &str = "org.chromium.web-custom-data";
 
 pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
     if on != Selection::Clipboard {
@@ -23,6 +33,14 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
             let html = contents.html.map(|html| format!("{CHARSET}{}", html.text));
             html.is_none_or(|html| puts(&html, NSPasteboardTypeHTML))
                 && (contents.text).is_none_or(|text| puts(&text, NSPasteboardTypeString))
+                && (contents.picture).is_none_or(|picture| {
+                    let file = NSData::with_bytes(&picture.file);
+                    board.setData_forType(Some(&file), NSPasteboardTypePNG)
+                })
+                && (contents.custom).is_none_or(|custom| {
+                    let custom = NSData::with_bytes(&custom);
+                    board.setData_forType(Some(&custom), &NSString::from_str(CUSTOM))
+                })
         };
         match is_there {
             true => Ok(()),
@@ -45,11 +63,20 @@ pub fn read(on: Selection, of: Stamp, done: Done) {
         if on == Selection::Clipboard && of.stands(Stamp(stamp(on))) {
             autoreleasepool(|_| {
                 // SAFETY: as in `write`.
-                let forms = unsafe {
+                let (forms, file, custom) = unsafe {
                     let board = NSPasteboard::generalPasteboard();
-                    [NSPasteboardTypeString, NSPasteboardTypeHTML]
-                        .map(|form| board.stringForType(form))
+                    let forms = [NSPasteboardTypeString, NSPasteboardTypeHTML];
+                    let forms = forms.map(|form| board.stringForType(form));
+                    let custom = board.dataForType(&NSString::from_str(CUSTOM));
+                    (forms, board.dataForType(NSPasteboardTypePNG), custom)
                 };
+                let custom = custom.filter(|of| of.len() <= MOST_CUSTOM);
+                contents.custom = custom.map(|of| of.bytes().to_vec());
+                let file = file.filter(|file| (1..=MOST_PICTURE).contains(&file.len()));
+                contents.picture = file.map(|file| Picture {
+                    file: file.bytes().to_vec(),
+                    bitmap: None,
+                });
                 let [text, html] = forms;
                 let text = text.filter(|text| text.len() <= MOST);
                 contents.text = text.map(|text| text.to_string());

@@ -51,12 +51,13 @@ impl Unknown {
         self.reads.iter().any(|read| read.is_attackers)
     }
 
-    /// The member that it was read from last, where it is one of a reply or a message.
+    /// The member that it was read from last, where it is one of a reply or a message, and the same in each.
     pub fn member(&self) -> Option<&str> {
-        let [read] = &self.reads[..] else {
-            return None;
-        };
-        read.path.last().map(String::as_str)
+        let mut names = self.reads.iter().map(|read| read.path.last());
+        let first = names.next()??;
+        names
+            .all(|name| name == Some(first))
+            .then_some(first.as_str())
     }
 
     /// The names of its sources, in braces: what stands for it in an address that is shown whole, and in the identity of its record.

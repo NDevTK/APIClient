@@ -31,7 +31,7 @@ use renderer_css::resolved::{self, Resolved, Used};
 use renderer_css::resolver::Said;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind as Node_, QName, Tree, flag, raised};
+use renderer_dom::{Kind as Node_, QName, Tree, flag, pointed, raised};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
@@ -248,7 +248,7 @@ impl Making {
                     }
                     let window = Window {
                         size: source.view.map(|side| LayoutUnit::whole(side as i32)),
-                        bar: bar_width(BAR, source.scale),
+                        bar: boxes.bar.unwrap_or(bar_width(BAR, source.scale)),
                         overflow: match source.has_bars {
                             true => boxes.window,
                             false => [Overflow::Hidden; 2],
@@ -631,6 +631,7 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     let changes = u64::from(count.wrapping_sub(node::laid(s.mem, document)));
     if changes != 0 {
         node::set_laid(s.mem, document, count);
+        pointed::is_laid(s.mem, document);
         s.work.charge(changes * CHANGE);
     }
     if styled.boxes.took_examples() {
@@ -1356,6 +1357,13 @@ impl<'a> View<'a> {
     pub fn on_page(&self, point: [f64; 2]) -> [f64; 2] {
         let at = self.window().at;
         [0, 1].map(|axis: usize| point[axis] * self.zoom + at[axis].pixels())
+    }
+
+    /// Where a point of the window is from the corner of an element's box, in that box's space.
+    pub fn in_box(&self, r: Ref<Node>, point: [f64; 2], work: &mut Work) -> Option<[f64; 2]> {
+        let hits = self.hits(work);
+        let at = hits.places.in_box(r, self.on_page(point), work)?;
+        Some(at.map(|side| side / self.zoom))
     }
 
     /// The place in the document that is next to a point of the window: `renderer_layout::caret`.

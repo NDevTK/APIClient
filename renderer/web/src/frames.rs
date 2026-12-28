@@ -1628,6 +1628,10 @@ fn comes_in(
     let is_kept = mem.get(frame).is_initial & KEPT != 0;
     if !is_kept {
         is_left(mem, frame);
+        let of = mem.get(frame);
+        if of.reply.is_none() && of.element.some().is_some() {
+            others::is_local(interpreter, mem, frame);
+        }
     }
     leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);

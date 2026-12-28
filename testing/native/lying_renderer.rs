@@ -9,7 +9,7 @@
 mod hosts;
 
 use apiclient_messages::picture::{
-    Area, Backdrop, Cut, Embed, Frame, Ground, Layer, Number, Scroller, Step, Tile,
+    Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile,
 };
 use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::Long;
@@ -19,7 +19,7 @@ use apiclient_messages::visit::{
     Act as PointerAct, Delta, Did, Disposition, Header, How, Input, Menu, Opens, Owner, Place,
     Size, Target, Zoom,
 };
-use apiclient_messages::windows::{Navigable, Post, To};
+use apiclient_messages::windows::{Change, Navigable, Post, To};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -259,6 +259,8 @@ fn drawn(number: u32) -> ToHost {
             tiles: none(),
             backdrops: none(),
             embeds: none(),
+            map: None,
+            groups: none(),
         },
     }
 }
@@ -1068,12 +1070,28 @@ fn speaks_as_a_left_one(channel: &mut Channel, mut reader: Reader<ToRenderer>, o
             left == 0
         });
     }
-    let owed = with(ask(7, &format!("{own}/owed")), |message| {
-        if let ToHost::Ask { at, .. } = message {
-            *at = 400;
+    // Then the frame shows a document that nothing was asked for, and the second one is gone too, half a second later.
+    let blank = Change::Local {
+        window: Navigable(1),
+    };
+    did_so(channel, Did::Windows { change: blank });
+    let all = [
+        (PAGE, "owed", 400),
+        (second, "blank", 1200),
+        (PAGE, "end", 1300),
+    ];
+    for (request, (by, what, moment)) in (7..).zip(all) {
+        let asked = with(ask(request, &format!("{own}/{what}")), |message| {
+            if let ToHost::Ask { document, at, .. } = message {
+                (*document, *at) = (by, moment);
+            }
+        });
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_millis(600) {
+            std::hint::spin_loop();
         }
-    });
-    channel.write_all(&frame(&owed)).expect("the zone hears");
+        channel.write_all(&frame(&asked)).expect("the zone hears");
+    }
     loop {
         next(channel, &mut reader, |_| false);
     }
@@ -1302,7 +1320,7 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
     let embed = |layer: u32, at: Number| Embed {
         layer,
         window: Navigable(1),
-        at: [at; 2],
+        map: [Number(1.0), at, at, most, at, at],
         width: u32::MAX,
         height: u32::MAX,
         cut: far.clone(),
@@ -1343,6 +1361,13 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
             });
             frame.tiles = List::new(tiles.collect()).expect("as many as there may be");
             frame.backdrops = all(backdrop(number % 32));
+            frame.map = Some([most; 6]);
+            let groups = (0..32).map(|first| Group {
+                first,
+                end: first + 1,
+                opacity: most,
+            });
+            frame.groups = List::new(groups.collect()).expect("as many as there may be");
             frame.embeds = all(embed(
                 31,
                 if number % 2 == 0 {
@@ -1965,6 +1990,9 @@ fn a_left_document_is_not_heard(programs: &Programs) -> Result<(), String> {
         let why = "what the left document posted is held against the page";
         return Err(host.states(why.to_owned()));
     }
+    if !waits_for(&mut host, "/end", Duration::from_secs(20))? {
+        return Err(host.states("the page does not go on behind a blank frame".to_owned()));
+    }
     host.stop()?;
     let seen = cookies.lock().expect("no other died");
     let has = |path: &str| seen.iter().find(|(of, _)| of == path).map(|of| &of.1[..]);
@@ -1972,6 +2000,7 @@ fn a_left_document_is_not_heard(programs: &Programs) -> Result<(), String> {
     let is_right = has("/last").is_some()
         && has("/next").is_some()
         && has("/late").is_none()
+        && has("/blank").is_none()
         && ["last=1", "next=1"].iter().all(|of| after.contains(of))
         && !after.contains("late");
     is_right.then_some(()).ok_or_else(|| format!("{seen:?}"))
