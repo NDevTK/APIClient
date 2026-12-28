@@ -1,6 +1,6 @@
 //! ECMAScript §20.2 Function Objects.
 
-use crate::builtins::{Home, Native, Role, Run, now, steps, tail};
+use crate::builtins::{Home, Native, Role, now, passing, steps, tail};
 use crate::call::{Args, Invoke};
 use crate::convert::{Unary, integer};
 use crate::environment;
@@ -93,19 +93,9 @@ pub const NATIVES: &[Native] = &[
         }
     })
     .is(Intrinsic::Eval),
-    Native::of(
-        PROTOTYPE as Home,
-        "apply",
-        2,
-        Run::Passes(apply_passes, 1, apply),
-    ),
+    passing(PROTOTYPE, "apply", 2, apply_passes, 1, apply),
     steps(PROTOTYPE, "bind", 1, 3, bind),
-    Native::of(
-        PROTOTYPE as Home,
-        "call",
-        1,
-        Run::Passes(call_passes, 0, call),
-    ),
+    passing(PROTOTYPE, "call", 1, call_passes, 0, call),
     now(PROTOTYPE, "toString", 0, to_text),
     steps(PROTOTYPE, "arguments", 0, 1, |s| {
         activation(s, Of::Arguments)
