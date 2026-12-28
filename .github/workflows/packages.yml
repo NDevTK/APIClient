@@ -14,10 +14,6 @@ on:
         required: true
         default: main
 
-concurrency:
-  group: packages
-  cancel-in-progress: false
-
 permissions:
   contents: read
 
@@ -161,6 +157,10 @@ jobs:
     if: always() && needs.ask.outputs.run == 'true' && needs.ask.outputs.on_main == 'true' && needs.opens.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # One release after the other. Not so the run: of those that wait in one group, GitHub keeps the last alone and cancels the others.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write   # the release
     steps:
