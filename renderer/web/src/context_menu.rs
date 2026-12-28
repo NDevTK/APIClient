@@ -84,7 +84,10 @@ fn image_of(s: &mut Step<'_, '_>, at: Ref<Node>) -> Option<Value> {
         mem: s.mem,
     };
     let is_one = image::may_show(s.mem, at) && !states.is_one(at, &["video"]);
-    let request = image::request_of(s.interpreter, s.mem, Some(at).filter(|_| is_one)?)?;
+    if !is_one {
+        return None;
+    }
+    let request = image::request_of(s.interpreter, s.mem, at)?;
     let of = s.mem.get(request);
     (of.answer != Value::HOLE).then_some(of.address)
 }

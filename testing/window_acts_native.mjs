@@ -23,6 +23,7 @@ for (const kind of ${JSON.stringify(KINDS)}) addEventListener(kind, (e) => tell(
 const selected = () => { const of = document.activeElement; let own = ''; try { own = of.value.slice(of.selectionStart, of.selectionEnd); } catch {} return own || getSelection().toString(); };
 addEventListener('scroll', () => tell('scroll', scrollX > 0 ? 'across' : 'down'), true);
 document.addEventListener('selectionchange', () => tell('selected', selected()));
+document.addEventListener('visibilitychange', () => tell(document.visibilityState));
 addEventListener('resize', () => tell('resize', innerWidth, devicePixelRatio));
 tell('ready');
 </script>`;
@@ -62,7 +63,7 @@ const ROWS = [
   ['a selection by Shift and an arrow', FIELD, [...click(180, 90), ...shift(key('ArrowLeft', 'ArrowLeft', 37))], /told selected o/],
   ['a copied address in the address bar', "<p id=to class='at a'></p><script>to.textContent = `http://127.0.0.1:${location.port}/two`</script>",
     [...click(60, 90), 'press', 'release', 'press', 'release', ...control('c'), ...ADDRESS, ...control('v'), key('Enter', 'Enter', 13, '\\r')], /GET \/two/],
-  ['a cut and a paste', FIELD, [...click(180, 90), ...control('a'), ...control('x'), ...control('v')], /told paste/, 'the paste into a page'],
+  ['a cut and a paste', FIELD, [...click(180, 90), ...control('a'), ...control('x'), ...control('v')], /told paste[^]*told input/],
   ['a link in a tab of its own by the menu', '<a class="at a" href="/two">link</a>', [...click(30, 90, 'secondary'), 'wait 300', ...click(60, 109)], /GET \/two/],
   ['the address of a link by the menu', '<a class="at a" href="/two">link</a>', [...click(30, 90, 'secondary'), 'wait 300', ...click(60, 156), 'wait 200', ...ADDRESS, ...control('v'), key('Enter', 'Enter', 13, '\\r')], /GET \/two/],
   ['a copy by the menu', '', [...drag(TEXT, [100, 30], END), ...click(100, 30, 'secondary'), 'wait 300', ...click(130, 49)], /told copy/],
@@ -72,14 +73,18 @@ const ROWS = [
   ['undoing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x'), ...control('z')], /told input[^]*told input/, 'undo'],
   ['typing in what is edited', EDITED, [...click(40, 90), key('x', 'KeyX', 88, 'x')], /told input/, 'editing'],
   ['a select by the pointer', '<select class="at a" size=1><option>first<option>second</select>', [...click(30, 90), 'wait 300', key('ArrowDown', 'ArrowDown', 40), key('Enter', 'Enter', 13, '\\r')], /told change/],
-  ['an answer to a question', '<button class="at a" onclick="tell(\'answer\', confirm(\'?\'))">ask</button>', [...click(30, 90), 'wait 300', key('Enter', 'Enter', 13)], /told answer true/, 'the questions of scripts'],
+  ['an answer to a question', '<button class="at a" onclick="tell(\'answer\', confirm(\'?\'))">ask</button>', [...click(30, 90), 'wait 800', key('Enter', 'Enter', 13)], /told answer true/],
   ['full screen', '<button class="at a" onclick="document.documentElement.requestFullscreen()">full</button>', click(30, 90), /told fullscreenchange/, 'full screen'],
   ['reloading by the button', '', RELOAD, /GET \/page[^]*GET \/page/],
-  ['reloading by F5', '', [key('F5', 'F5', 116)], /GET \/page[^]*GET \/page/, "the browser's keys"],
-  ['reloading by Ctrl+R', '', control('r'), /GET \/page[^]*GET \/page/, "the browser's keys"],
-  ['going back by a key', '<a class="at a" href="/two">link</a>', [...click(30, 90), 'wait 500', ...held('Alt', 18, key('ArrowLeft', 'ArrowLeft', 37))], /GET \/two[^]*GET \/page/, "the browser's keys"],
+  ['reloading by F5', '', [key('F5', 'F5', 116)], /GET \/page[^]*GET \/page/],
+  ['reloading by Ctrl+R', '', control('r'), /GET \/page[^]*GET \/page/],
+  ['going back by a key', '<a class="at a" href="/two">link</a>', [...click(30, 90), 'wait 500', ...held('Alt', 18, key('ArrowLeft', 'ArrowLeft', 37))], /GET \/two[^]*GET \/page/],
+  ['the address by a key', '', [...click(300, 300), ...control('l'), key('End', 'End', 35), key('x', 'KeyX', 88, 'x'), key('Enter', 'Enter', 13)], /GET \/pagex/],
+  ['another tab by its number', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...held('Control', 17, key('1', 'Digit1', 49))], /told hidden[^]*told visible/],
+  ['the whole screen by F11', '', [key('F11', 'F11', 122)], /told resize 1280 \S+$/m],
+  ['a load stopped by Escape', '<a class="at a" href="/slow">link</a>', [...click(30, 90), 'wait 500', key('Escape', 'Escape', 27)], /gone \/slow/],
   ['larger by a key', '', held('Control', 17, key('=', 'Equal', 187)), /told resize \d+ 1\.1/, 'zoom'],
-  ['the last tab opened again', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...control('w'), ...held('Control', 17, ...shift(key('T', 'KeyT', 84)))], /GET \/two[^]*GET \/two/, 'closed tabs'],
+  ['the last tab opened again', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...control('w'), ...held('Control', 17, ...shift(key('T', 'KeyT', 84)))], /GET \/two[^]*GET \/two/],
 ];
 
 /** Runs one row: whether it came to what it has to within a while, and all that was told. */
@@ -87,6 +92,7 @@ async function run([, body, does, wanted]) {
   const all = [];
   const server = createServer((req, res) => {
     if (req.url === '/favicon.ico') { res.writeHead(404); return res.end(); }
+    if (req.url === '/slow') { all.push('GET /slow'); return res.on('close', () => all.push('gone /slow')); }
     let told = '';
     req.on('data', (d) => { told += d; }).on('end', () => all.push(req.url === '/told' ? `told ${told}` : `${req.method} ${req.url}`));
     res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });

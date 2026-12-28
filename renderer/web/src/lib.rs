@@ -115,6 +115,7 @@ pub mod reopen;
 pub mod request;
 pub mod resize;
 pub mod root;
+pub mod saving;
 pub mod scan;
 pub mod scheduler;
 pub mod scheme;
@@ -134,6 +135,7 @@ pub mod smil;
 pub mod source_set;
 pub mod speech;
 pub mod state;
+pub mod stopping;
 pub mod storage;
 pub mod streams;
 pub mod style;
@@ -705,6 +707,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         media::WINDOW,
         computed::WINDOW,
         history::WINDOW,
+        stopping::WINDOW,
         navigation::WINDOW,
                 ambient::VIEWS,
         focus::WINDOW,

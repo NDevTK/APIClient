@@ -224,8 +224,8 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "t.append('x')",
         "document.body.style.color = 'navy'",
         "g.firstElementChild.setAttribute('fill', 'lime')",
-        "stop.setAttribute('stop-color', 'yellow')",
-        "stop.style.stopColor = 'blue'",
+        "end.setAttribute('stop-color', 'yellow')",
+        "end.style.stopColor = 'blue'",
         "s.firstElementChild.setAttribute('x', '3')",
         "s.append(s.firstElementChild.cloneNode())",
         "s.id = 'other'",
@@ -263,7 +263,7 @@ fn parts_of_a_picture_are_those_of_the_next() {
             #cut {{ width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }}
         </style>
         <svg width=0 height=0><symbol id=s viewBox='0 0 9 9'><rect width=5 height=5 fill=url(#grad) /></symbol>
-            <linearGradient id=grad><stop stop-color=red /><stop id=stop offset=1 stop-color=lime /></linearGradient></svg>
+            <linearGradient id=grad><stop stop-color=red /><stop id=end offset=1 stop-color=lime /></linearGradient></svg>
         <p><u id=u>xx <a id=a href=#>x x</a> x<b style='display: inline-block; width: 9px; border: 1px solid'>x</b> x</u> <span id=t>x</span></p>
         <p id=cut>xxxxx <i>xx</i> xx</p>
         <svg id=g width=20 height=20><rect width=9 height=9 /><use href=#s /></svg><svg width=20 height=20><use href=#s /></svg>

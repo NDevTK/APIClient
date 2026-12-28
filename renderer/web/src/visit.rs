@@ -19,6 +19,7 @@ use crate::picker;
 use crate::pointer;
 use crate::refresh;
 use crate::root::{self, Around};
+use crate::saving::Piece;
 use crate::security_policy;
 use crate::simple_dialog;
 use crate::storage::{self, Kind};
@@ -220,6 +221,8 @@ pub struct Keys {
 /// UI Events §3.5.1 Interface KeyboardEvent, of a key that the person presses or lets go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Key<'a> {
+    /// See `Happened::LeavesKey`.
+    pub act: u32,
     pub is_down: bool,
     pub key: &'a str,
     pub code: &'a str,
@@ -299,6 +302,10 @@ pub enum Happened {
         said: String,
         first: String,
     },
+    /// The page has the person keep a file whose bytes it has itself.
+    Saves(Piece),
+    /// The answer to `Changed::AsksToLeave`: whether the person is to be asked first.
+    MayLeave(bool),
     /// A script wrote an item, or took it away where there is no value, or all items where there is no key.
     Stored {
         kind: Kind,
@@ -321,6 +328,10 @@ pub enum Happened {
     },
     /// A script closes this window, which is a tab's.
     Closes(u32),
+    /// The page let the keydown of this `Key::act` go, and had no use of its own for it.
+    LeavesKey(u32),
+    /// The document of the page's own window, or of one whose container is in another renderer, is loaded no further.
+    Stops,
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
     Turns([f64; 2]),
     /// The act of this number is for the document that another renderer has in this window, at this place of the container's content box.
@@ -455,6 +466,10 @@ pub enum Changed<'a> {
         number: u32,
         sizes: Window,
     },
+    /// Another document is to take the place of the one of this window, which is asked whether it wants the person to be asked before that: `unload`.
+    AsksToLeave(u32),
+    /// The person stops the document of this window: see `stopping`.
+    Stops(u32),
     /// The document of this window, whose container is in another renderer, is to go: another renderer has the next, or none is left.
     Retires(u32),
     /// A page of the browser's own holds this markup in its body, of which the element of this id is seen: see `own_page`.
@@ -520,12 +535,19 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             size,
         } => picker::is_shown(interpreter, mem, number, (window, document), size),
         Changed::PickerRefused(number) => picker::is_refused(interpreter, mem, number),
+        Changed::Stops(window) => at_root(interpreter, mem, window, |interpreter, mem| {
+            tasks::queue(interpreter, mem, web(interpreter.store).stop, []);
+        }),
         Changed::Retires(window @ picker::WINDOWS..) => picker::retires(interpreter, mem, window),
         Changed::Stands {
             window,
             number,
             sizes,
         } => auxiliary::stands(interpreter, mem, (window, number), sizes),
+        Changed::AsksToLeave(window) => at_root(interpreter, mem, window, |interpreter, mem| {
+            let own = frames::value(frames::current(interpreter, mem));
+            tasks::queue(interpreter, mem, web(interpreter.store).ask_to_leave, [own]);
+        }),
         Changed::Retires(window) => at_root(interpreter, mem, window, |interpreter, mem| {
             let own = frames::value(frames::current(interpreter, mem));
             tasks::queue(interpreter, mem, web(interpreter.store).retires, [own]);

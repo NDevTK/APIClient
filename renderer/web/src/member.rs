@@ -205,6 +205,8 @@ pub struct Web {
     pub frame_loads: Machine,
     pub retires: Machine,
     pub is_closing: Machine,
+    pub stop: Machine,
+    pub ends_load: Machine,
     pub frame_told: Machine,
     /// Those of `url_record` and `search_params`.
     pub parse_address: Machine,
@@ -367,6 +369,7 @@ pub struct Web {
     pub raised: toggling::Machines,
     /// Those of `unload` and of `refresh`.
     pub ask_to_leave: Machine,
+    pub saves: Machine,
     pub hide: Machine,
     pub refresh: Machine,
     /// Those of `submission` and of `validity`.
@@ -1120,6 +1123,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let validate = machine(&mut tables, "validate", 3, crate::validity::validate);
     let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);
     let hide = machine(&mut tables, "hide", 2, crate::unload::hide);
+    let saves = machine(&mut tables, "saves", 4, crate::saving::saves);
     let refresh = machine(&mut tables, "refresh", 0, crate::refresh::refresh);
     let toggle = machine(&mut tables, "toggle", 0, crate::details::toggle);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
@@ -1194,6 +1198,8 @@ pub fn tables(is_asked: bool) -> Tables {
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
     let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
     let is_closing = machine(&mut tables, "is_closing", 1, crate::auxiliary::is_closing);
+    let stop = machine(&mut tables, "stop", 0, crate::stopping::stop);
+    let ends_load = machine(&mut tables, "ends_load", 0, crate::stopping::ends_load);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
     let applied = machine(&mut tables, "applied", 4, crate::fragment::applied);
@@ -1443,6 +1449,8 @@ pub fn tables(is_asked: bool) -> Tables {
         frame_loads,
         retires,
         is_closing,
+        stop,
+        ends_load,
         frame_told,
         parse_address,
         encode,
@@ -1565,6 +1573,7 @@ pub fn tables(is_asked: bool) -> Tables {
         toggle,
         raised,
         ask_to_leave,
+        saves,
         hide,
         refresh,
         submit,

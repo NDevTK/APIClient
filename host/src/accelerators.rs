@@ -1,0 +1,216 @@
+//! The browser's own keys: chrome/browser/ui/accelerator_table.cc of 159.0.8154.112, for Windows and Linux, and what a page may hold back of them
+//! (BrowserCommandController::IsReservedCommandOrKey).
+//!
+//! Residual. Not covered: Command in the place of Ctrl on macOS, a second window, and the commands of what this browser does not have: bookmarks,
+//! printing, saving a page, its source, the list of downloads. The next diff builds: each with the thing itself. Absence shows as: a key that does what
+//! the page does with it and nothing more.
+
+use apiclient_window::{Key, Modifiers};
+
+/// What the browser does by a key, or by a place in one of its menus.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Command {
+    NewTab,
+    CloseTab,
+    CloseWindow,
+    RestoreTab,
+    /// The tab so many beside the one before the person.
+    Beside(isize),
+    /// The one at this place, or the last.
+    At(Option<usize>),
+    /// Puts the tab so many places on.
+    MovesTab(isize),
+    Back,
+    Forward,
+    Reload,
+    /// The same past the cache.
+    ReloadAnew,
+    Stop,
+    Location,
+    /// The text of the clipboard into what has the keys: the browser's part of an editing command, since no page reads that.
+    Paste,
+    FullScreen,
+    /// The solver panel, which stands where Chrome's developer tools do.
+    Panel,
+}
+
+impl Command {
+    /// What this key is for.
+    pub fn of(key: &Key) -> Option<Command> {
+        let Modifiers {
+            alt,
+            control,
+            meta,
+            shift,
+            alt_graph,
+            ..
+        } = key.modifiers;
+        if meta || alt_graph {
+            return None;
+        }
+        let code = &key.code[..];
+        // A letter is where the person's layout has it, and a digit the one of the row or of the pad.
+        let letter = &key.key.to_ascii_lowercase()[..];
+        let digit = code.strip_prefix("Digit").or(code.strip_prefix("Numpad"));
+        let digit = digit.and_then(|digit| digit.parse::<usize>().ok());
+        let at = |digit: usize| match digit {
+            0 => None,
+            9 => Some(Command::At(None)),
+            digit => Some(Command::At(Some(digit - 1))),
+        };
+        Some(match (control, alt, shift) {
+            (true, false, false) => match (letter, code) {
+                ("t", _) => Command::NewTab,
+                ("w", _) | (_, "F4") => Command::CloseTab,
+                ("r", _) => Command::Reload,
+                ("l", _) => Command::Location,
+                ("v", _) => Command::Paste,
+                (_, "F5" | "BrowserRefresh") => Command::ReloadAnew,
+                (_, "Tab" | "PageDown") => Command::Beside(1),
+                (_, "PageUp") => Command::Beside(-1),
+                _ => at(digit?)?,
+            },
+            (true, false, true) => match (letter, code) {
+                ("t", _) => Command::RestoreTab,
+                ("v", _) => Command::Paste,
+                ("w", _) => Command::CloseWindow,
+                ("r", _) => Command::ReloadAnew,
+                (_, "Tab") => Command::Beside(-1),
+                (_, "PageDown") => Command::MovesTab(1),
+                (_, "PageUp") => Command::MovesTab(-1),
+                _ => return None,
+            },
+            (false, true, false) => match (letter, code) {
+                ("d", _) => Command::Location,
+                (_, "ArrowLeft") => Command::Back,
+                (_, "ArrowRight") => Command::Forward,
+                _ if cfg!(target_os = "linux") => at(digit?)?,
+                _ => return None,
+            },
+            (false, false, true) => match code {
+                "Insert" => Command::Paste,
+                "F5" | "BrowserRefresh" => Command::ReloadAnew,
+                _ => return None,
+            },
+            (false, false, false) => match code {
+                "Escape" => Command::Stop,
+                "F5" | "BrowserRefresh" => Command::Reload,
+                "BrowserBack" => Command::Back,
+                "BrowserForward" => Command::Forward,
+                "F11" => Command::FullScreen,
+                "F12" => Command::Panel,
+                _ => return None,
+            },
+            (true, true, _) | (false, true, true) => return None,
+        })
+    }
+
+    /// Whether the browser does it before a page hears of the key: kReservedCommandIds. In full screen the way out of it alone is so. No page keeps
+    /// the person from the solver panel either, where Chrome lets one hold F12 back from the developer tools.
+    pub fn is_reserved(self, is_full_screen: bool) -> bool {
+        match self {
+            Command::Panel => true,
+            Command::FullScreen => is_full_screen,
+            Command::NewTab
+            | Command::CloseTab
+            | Command::CloseWindow
+            | Command::RestoreTab
+            | Command::Beside(_) => !is_full_screen,
+            _ => false,
+        }
+    }
+
+    /// Whether a key that is held down does it again and again: kRepeatableCommandIds.
+    pub fn repeats(self) -> bool {
+        matches!(
+            self,
+            Command::Beside(_) | Command::MovesTab(_) | Command::Paste
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(chord: &str) -> Key {
+        let mut parts: Vec<&str> = chord.split('+').collect();
+        let code = parts.pop().expect("a key");
+        let has = |name| parts.contains(&name);
+        let letter = code.strip_prefix("Key").map(str::to_owned);
+        Key {
+            pressed: true,
+            key: letter.unwrap_or(code.to_owned()),
+            code: code.to_owned(),
+            location: 0,
+            repeat: false,
+            modifiers: Modifiers {
+                control: has("Ctrl"),
+                shift: has("Shift"),
+                alt: has("Alt"),
+                ..Modifiers::default()
+            },
+            key_code: 0,
+            text: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_key_does_what_it_does_in_chrome() {
+        let all = [
+            ("Ctrl+KeyT", Some(Command::NewTab)),
+            ("Ctrl+Shift+KeyT", Some(Command::RestoreTab)),
+            ("Ctrl+F4", Some(Command::CloseTab)),
+            ("Ctrl+Shift+Tab", Some(Command::Beside(-1))),
+            ("Ctrl+Digit1", Some(Command::At(Some(0)))),
+            ("Ctrl+Numpad8", Some(Command::At(Some(7)))),
+            ("Ctrl+Digit9", Some(Command::At(None))),
+            ("Ctrl+Digit0", None),
+            ("Ctrl+KeyV", Some(Command::Paste)),
+            ("Shift+Insert", Some(Command::Paste)),
+            ("F5", Some(Command::Reload)),
+            ("Shift+F5", Some(Command::ReloadAnew)),
+            ("Ctrl+F5", Some(Command::ReloadAnew)),
+            ("Alt+ArrowLeft", Some(Command::Back)),
+            ("ArrowLeft", None),
+            ("Ctrl+Alt+KeyT", None),
+            ("Shift+F11", None),
+            ("KeyT", None),
+        ];
+        for (chord, does) in all {
+            assert_eq!(Command::of(&key(chord)), does, "{chord}");
+        }
+    }
+
+    #[test]
+    fn a_page_may_hold_back_what_it_may_in_chrome() {
+        let is = |chord: &str, is_full| Command::of(&key(chord)).map(|of| of.is_reserved(is_full));
+        for chord in [
+            "Ctrl+KeyT",
+            "Ctrl+KeyW",
+            "Ctrl+Shift+KeyT",
+            "Ctrl+Tab",
+            "Ctrl+PageUp",
+        ] {
+            assert_eq!(
+                (is(chord, false), is(chord, true)),
+                (Some(true), Some(false)),
+                "{chord}"
+            );
+        }
+        for chord in [
+            "F5",
+            "Ctrl+KeyR",
+            "Alt+ArrowLeft",
+            "Ctrl+KeyL",
+            "Ctrl+Digit1",
+            "Escape",
+        ] {
+            assert_eq!(is(chord, false), Some(false), "{chord}");
+        }
+        assert_eq!(
+            (is("F11", false), is("F11", true)),
+            (Some(false), Some(true))
+        );
+    }
+}

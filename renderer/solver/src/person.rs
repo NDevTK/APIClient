@@ -49,7 +49,9 @@ pub enum Input {
     Windows(Became),
     PostsTaken(u32),
     Window(u32, Window),
+    AsksToLeave(u32),
     Retires(u32),
+    Stops(u32),
     /// See `Changed::Picker`.
     Picker {
         number: u32,
@@ -122,6 +124,7 @@ pub enum Input {
 /// A `Key` with its texts.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Typed {
+    pub act: u32,
     pub is_down: bool,
     pub key: String,
     pub code: String,
@@ -153,7 +156,9 @@ impl Input {
     fn changes(&self) -> Changed<'_> {
         match self {
             Input::Window(window, sizes) => Changed::Window(*window, *sizes),
+            Input::AsksToLeave(window) => Changed::AsksToLeave(*window),
             Input::Retires(window) => Changed::Retires(*window),
+            Input::Stops(window) => Changed::Stops(*window),
             Input::Picker {
                 number,
                 window,
@@ -170,6 +175,7 @@ impl Input {
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
             Input::Pointer(window, pointer) => Changed::Pointer(*window, *pointer),
             Input::Key(of) => Changed::Key(Key {
+                act: of.act,
                 is_down: of.is_down,
                 key: &of.key,
                 code: &of.code,
@@ -266,6 +272,8 @@ pub(crate) struct Person {
     due: Option<f64>,
     /// What the person did that the page has not come to, with the moment of each.
     inputs: VecDeque<(f64, Input)>,
+    /// When the last of all was done.
+    pub(crate) told: f64,
 }
 
 /// What comes to the page next.
@@ -294,6 +302,7 @@ impl Explorer<'_> {
     pub fn does(&mut self, at: f64, input: Input) {
         let person = self.person.as_mut();
         let person = person.expect("a person has the visit before them alone");
+        person.told = person.told.max(at);
         let is_told = person
             .inputs
             .back_mut()

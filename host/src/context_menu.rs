@@ -11,6 +11,7 @@ use raster::path::{Area, Rect};
 
 use apiclient_messages::visit::{Choice, Menu};
 
+use crate::accelerators::Command;
 use crate::embeds::TabView;
 use crate::lettering::{Sheet, plain};
 use crate::screen::{FAINT, INK, MUTED, PAPER};
@@ -19,12 +20,9 @@ use crate::solving::Root;
 /// What a row does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Does {
-    Back,
-    Forward,
-    Reload,
+    Browser(Command),
     CopiesLink,
     CopiesImageAddress,
-    Pastes,
     /// The page does it itself.
     Asks(Choice),
 }
@@ -68,7 +66,7 @@ pub fn rows(asked: &Menu, ways: [bool; 2]) -> Vec<Option<Row>> {
         parts.push(vec![
             row("Cut", "Ctrl+X", cut, asked.has_text),
             copy(asked.has_text),
-            row("Paste", "Ctrl+V", Does::Pastes, true),
+            row("Paste", "Ctrl+V", Does::Browser(Command::Paste), true),
             row("Select all", "Ctrl+A", all, has_any),
         ]);
     } else if asked.has_text {
@@ -77,9 +75,14 @@ pub fn rows(asked: &Menu, ways: [bool; 2]) -> Vec<Option<Row>> {
     if parts.is_empty() {
         let [back, forward] = ways;
         parts.push(vec![
-            row("Back", "Alt+Left Arrow", Does::Back, back),
-            row("Forward", "Alt+Right Arrow", Does::Forward, forward),
-            row("Reload", "Ctrl+R", Does::Reload, true),
+            row("Back", "Alt+Left Arrow", Does::Browser(Command::Back), back),
+            row(
+                "Forward",
+                "Alt+Right Arrow",
+                Does::Browser(Command::Forward),
+                forward,
+            ),
+            row("Reload", "Ctrl+R", Does::Browser(Command::Reload), true),
         ]);
     }
     parts.join(&None)
@@ -402,7 +405,10 @@ mod tests {
         // The button that asked for it goes up.
         assert_eq!(of.button((10.0, 10.0), false), Came::Stays);
         assert!(of.moves(on(0)));
-        assert_eq!(of.button(on(0), false), Came::Closes(Some(Does::Back)));
+        assert_eq!(
+            of.button(on(0), false),
+            Came::Closes(Some(Does::Browser(Command::Back)))
+        );
         // There is nothing to go forward to.
         assert_eq!(of.button(on(1), true), Came::Stays);
         assert_eq!(of.button(on(1), false), Came::Stays);
@@ -412,9 +418,15 @@ mod tests {
         assert_eq!(of.key("Enter"), Came::Stays);
         assert_eq!(of.key("ArrowDown"), Came::Stays);
         assert_eq!(of.key("ArrowDown"), Came::Stays);
-        assert_eq!(of.key("Enter"), Came::Closes(Some(Does::Reload)));
+        assert_eq!(
+            of.key("Enter"),
+            Came::Closes(Some(Does::Browser(Command::Reload)))
+        );
         assert_eq!(of.key("ArrowDown"), Came::Stays);
-        assert_eq!(of.key(" "), Came::Closes(Some(Does::Back)));
+        assert_eq!(
+            of.key(" "),
+            Came::Closes(Some(Does::Browser(Command::Back)))
+        );
         assert_eq!(of.key("Escape"), Came::Closes(None));
     }
 }

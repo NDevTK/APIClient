@@ -2,9 +2,6 @@
 //!
 //! Where nobody has the page before them an alert is told to who runs it and is over, and what a person says to the others is a source of
 //! theirs, that no attacker sets: both answers of a confirm are paths.
-//!
-//! Residual. Not covered: a dialog that a listener of `pagehide` or `beforeunload` asks for, which Chrome does not show. The next diff builds: a mark
-//! of the document that is left (`unload`). Absence shows as: such a dialog over the page that the person goes to.
 
 use crate::given::Given;
 use crate::member::{Built, steps, thread};
@@ -73,10 +70,11 @@ fn asks(s: &mut Step<'_, '_>, kind: Kind) -> Next {
                 let name = Value::name(store.name("alert").0);
                 return s.run(Machine::Host, [name, said], GOT, READ);
             }
-            if !frames::flags(s.interpreter, s.mem).may_show_dialogs() {
+            let site = window::site(s.interpreter, s.mem);
+            let is_left = s.mem.get(site).leaving != 0;
+            if is_left || !frames::flags(s.interpreter, s.mem).may_show_dialogs() {
                 return Next::Return(nothing);
             }
-            let site = window::site(s.interpreter, s.mem);
             let of = s.mem.edit(site);
             of.dialogs += 1;
             let number = of.dialogs;

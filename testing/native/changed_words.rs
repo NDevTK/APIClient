@@ -276,9 +276,10 @@ fn did(chance: &mut Chance) -> Did {
         11 | 12 => {
             let window = Navigable(chance.one(&[0, 1, 2, 1 << 31, (1 << 31) + 1]));
             let is = chance.below(2) == 0;
-            match chance.below(6) {
+            match chance.below(7) {
                 4 => Did::Captures { is_held: is },
                 5 => Did::Closes { window },
+                6 => Did::LeavesKey { act: window.0 },
                 0 => Did::Focuses {
                     window,
                     is_left: is,
@@ -307,7 +308,7 @@ fn did(chance: &mut Chance) -> Did {
                 replaces: chance.below(2) == 0,
                 window: Text::new(chance.one(&["", "", "_blank"])).expect("short"),
                 policy: Str::new(chance.one(&["", "a", "no-referrer"])).expect("short"),
-                is_download: chance.below(4) == 0,
+                download: (chance.below(4) == 0).then(|| Str::new("a.txt").expect("it is short")),
                 is_behind: chance.below(2) == 0,
                 other: chance
                     .one(&[None, Some(0), Some(1), Some(1 << 31), Some((1 << 31) + 1)])

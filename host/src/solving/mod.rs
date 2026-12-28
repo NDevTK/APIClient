@@ -30,8 +30,8 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Act as OfPointer, Choice, Content, Did, Input, LONGEST, Opens, Owner, Place, Size, Stores,
-    Target, Window,
+    Act as OfPointer, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place,
+    Saved, Size, Stores, Target, Window,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -50,12 +50,14 @@ use csp::sandbox::Flags;
 use fetch_metadata::Origin;
 use url::Url;
 
+use crate::accelerators::Command;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin, stated_policy,
 };
 use crate::font_service;
 use crate::page_view::{self, Picture, Sees};
 use crate::visit;
+use apiclient_zone::chrome_request::CacheMode;
 
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
@@ -150,6 +152,8 @@ pub struct Page {
     /// The bytes that are there, and the send that the others come of, or none for one that has all.
     pub body: Vec<u8>,
     pub stream: Option<u64>,
+    /// The person loaded it past the cache, as all that it asks for before it is loaded.
+    pub is_anew: bool,
 }
 
 /// What the visit of a page did, whose moment has come.
@@ -217,6 +221,8 @@ pub struct Heard {
     windows: Vec<(Document, Change)>,
     /// The tabs that its documents opened, for each of which `opens_tab` is owed.
     pub opened: Vec<Opened>,
+    /// The pieces of files that its documents had the person keep.
+    saved: Vec<(Document, Saved)>,
     /// Those that show one and have another size now.
     sized: Vec<(Root, (Size, Owner))>,
     /// Those that no frame shows any more.
@@ -338,6 +344,8 @@ struct Visited {
     pressed: Option<Instant>,
     /// The press that it opened a window by.
     opened: Option<Instant>,
+    /// The press behind which it had the person keep a file last, where it had: none is one before the first.
+    kept_by: Option<Option<Instant>>,
     /// Whether its scripts asked for another page last without an act of the person, and whether that led away from it.
     goes_itself: bool,
     is_left_so: bool,
@@ -351,6 +359,8 @@ struct Visited {
     fates: BTreeMap<(bool, u32), (String, &'static str)>,
     /// Whether it was told that the solver has nothing left.
     is_told: bool,
+    /// The person loads it past the cache, until it is loaded.
+    is_anew: bool,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
     /// Whether the solver ended for want of memory.
@@ -384,6 +394,12 @@ impl Owed {
     /// Whether it is this one of that renderer.
     pub fn is_of(&self, who: Who, request: Request) -> bool {
         self.who == who && self.asked.request == request
+    }
+
+    /// The document of a visit that asked it, where one did.
+    pub fn visits(&self) -> Option<Root> {
+        let root = (self.who.page, self.asked.document);
+        self.who.is_visits.then_some(root)
     }
 
     /// Whether the visit of this page made it.
@@ -444,12 +460,20 @@ pub struct Solving {
     goes: u32,
     /// The documents that frames showed and show no more, of which the window was not told yet.
     lost: Vec<Root>,
+    /// What pages of these numbers had for frames that is a file, and pieces of files that pages have themselves.
+    kept: Vec<(PageId, Response)>,
+    saved: Vec<(Root, Saved)>,
     /// The number of the last act of the pointer, and the last ones that pages were given, which they may say are for their frames.
     acts_at: u32,
     hand: VecDeque<Passing>,
     held: Option<Held>,
     picker: Option<Picker>,
+    /// What the browser does by the keys that pages were given last, by the page and the key's `act`, where the page has no use for them.
+    keys: VecDeque<(PageId, u32, Command)>,
 }
+
+/// More keys than a page is behind with where it answers at all.
+const KEYS: usize = 64;
 
 /// Where a navigation of a page's document leads.
 pub enum Leads {
@@ -1153,6 +1177,7 @@ impl Solving {
             acts_size: 0,
             pressed: None,
             opened: None,
+            kept_by: None,
             goes_itself: false,
             is_left_so: false,
             frames: VecDeque::new(),
@@ -1160,6 +1185,7 @@ impl Solving {
             namers: BTreeMap::new(),
             fates: BTreeMap::new(),
             is_told: false,
+            is_anew: page.is_anew,
             written: 0,
             is_full: false,
             is_own: false,
@@ -1190,6 +1216,26 @@ impl Solving {
             page.opened = pressed;
         }
         is_new
+    }
+
+    /// Whether the person did something in the page since it had them keep a file, or it had not yet: it has from now on.
+    pub fn may_keep(&mut self, page: PageId) -> bool {
+        let Some(page) = self.pages.get_mut(&page) else {
+            return false;
+        };
+        let is_new = page.kept_by != Some(page.pressed);
+        page.kept_by = Some(page.pressed);
+        is_new
+    }
+
+    /// The files that came for frames since this was asked last.
+    pub fn kept(&mut self) -> Vec<(PageId, Response)> {
+        std::mem::take(&mut self.kept)
+    }
+
+    /// The pieces of files that pages had since then.
+    pub fn saved(&mut self) -> Vec<(Root, Saved)> {
+        std::mem::take(&mut self.saved)
     }
 
     /// HTML §6.4.1 "transient activation" by what the person did here, whatever the page says of it.
@@ -1405,16 +1451,6 @@ impl Solving {
             self.acts_at += 1;
             pointer.number = self.acts_at;
         }
-        if let (Input::Key { .. }, Some((id, picker))) =
-            (&input, self.picker_with_keys((id, document)))
-        {
-            return self.tells(id, picker, input);
-        }
-        // The keys go to the document that has the focus.
-        if let Input::Key { .. } = &input {
-            let (id, window) = self.focused((id, document));
-            return self.person_at(id, (window, DOCUMENT), input);
-        }
         if let Input::Pointer { pointer } = &input
             && let Some(is_taken) = self.holds((id, document), pointer)
         {
@@ -1451,6 +1487,38 @@ impl Solving {
     pub fn pastes(&mut self, root: Root, text: &str) {
         let (id, _) = self.focused(root);
         self.does(id, |renderer, at| renderer.pastes(DOCUMENT, at, text));
+    }
+
+    /// A key of the person's in the tab of this document goes to the one that has the focus. `or`: what the browser does by it where no page has a use
+    /// for it, which is to be done at once where there is no page to ask.
+    pub fn key(&mut self, root: Root, mut key: OfKey, or: Option<Command>) -> Option<Command> {
+        self.acts_at += 1;
+        let act = self.acts_at;
+        key.act = act;
+        let input = Input::Key { key };
+        let (page, is_taken) = match self.picker_with_keys(root) {
+            Some((page, picker)) => (page, self.tells(page, picker, input)),
+            None => {
+                let (page, window) = self.focused(root);
+                (page, self.person_at(page, (window, DOCUMENT), input))
+            }
+        };
+        if !is_taken {
+            return or;
+        }
+        if self.keys.len() == KEYS {
+            self.keys.pop_front();
+        }
+        self.keys.extend(or.map(|or| (page, act, or)));
+        None
+    }
+
+    /// The page leaves the key of this number. What the browser does by it, where it was given that one. Those before it are held back.
+    pub fn leaves_key(&mut self, page: PageId, act: u32) -> Option<Command> {
+        let is_it = |of: &(PageId, u32, Command)| (of.0, of.1) == (page, act);
+        let found = self.keys.iter().find(|of| is_it(of)).map(|of| of.2);
+        self.keys.retain(|of| of.0 != page || of.1 > act);
+        found
     }
 
     /// The document of a tab has such a window from now on, and what is in its frames is seen where that is.
@@ -1596,6 +1664,16 @@ impl Solving {
                 for (of, change) in std::mem::take(&mut heard.windows) {
                     self.windows_are((who.page, of), change, &mut heard);
                 }
+                let page = self.pages.get(&who.page).expect("just seen");
+                let may = |document| {
+                    let visit = page.visit.as_ref();
+                    let record = visit.map(|visit| visit.record(document, &page.document));
+                    record.is_some_and(|record| record.sandbox.may_download())
+                };
+                let saved = std::mem::take(&mut heard.saved).into_iter();
+                let saved = saved.filter(|(document, _)| may(*document));
+                let saved = saved.map(|(document, file)| ((who.page, document), file));
+                self.saved.extend(saved);
             }
         }
         let page = self.pages.get_mut(&who.page).expect("just seen");
@@ -1822,6 +1900,7 @@ impl Solving {
             from: None,
             body: document.body,
             stream: document.stream,
+            is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
         };
         let nothing = page_view::first([0; 2]);
         let place = (place, Some(around));
@@ -2065,6 +2144,17 @@ impl Solving {
         })
     }
 
+    /// Another document is to take the place of the one in the tab, or none: it and those in its frames are asked whether they want the person to be
+    /// asked before. Those that will say it.
+    pub fn asks_to_leave(&mut self, tab: WindowId) -> BTreeSet<Root> {
+        let of = self.pages.iter();
+        let all = of.flat_map(|(of, page)| page.roots.keys().map(|root| (*of, *root)));
+        let its = all.filter(|root| self.tab_of(*root) == Some(tab));
+        let its: Vec<Root> = its.collect();
+        let tells = |root: &Root| self.tells(root.0, root.1, Input::AsksToLeave);
+        its.into_iter().filter(tells).collect()
+    }
+
     /// The person said OK to the dialog of this number, with what they wrote, or did not.
     pub fn answers(&mut self, page: PageId, number: u32, answer: Option<&str>) {
         let text = Str::new(answer.unwrap_or_default());
@@ -2238,6 +2328,13 @@ impl Solving {
             match came.unwrap_or(frames::Came::Nothing) {
                 frames::Came::Near(near) => outcome = near,
                 came => {
+                    let came = match came {
+                        frames::Came::File(response) => {
+                            self.kept.push((owed.who.page, response));
+                            frames::Came::Stays
+                        }
+                        came => came,
+                    };
                     let took = took(owed.since);
                     return page.shows_far(owed.who, (&owed.asked, place), came, took);
                 }
@@ -2286,6 +2383,45 @@ impl Solving {
             Some(page) if page.root_of(send).is_some() => page.root_reads(send, &event, zone),
             Some(page) => page.streams_on(send, event, zone),
             None => {}
+        }
+    }
+
+    /// The person stops what stands in the tab.
+    pub fn stops(&mut self, tab: WindowId) {
+        let is_its = |(page, of): (&PageId, &Visited)| {
+            let its = of
+                .roots
+                .iter()
+                .filter(|(_, shown)| self.windows.tab_of(*page, shown.window) == Some(tab));
+            its.map(|(document, _)| (*page, *document))
+                .collect::<Vec<_>>()
+        };
+        let all: Vec<Root> = self.pages.iter().flat_map(is_its).collect();
+        for (page, document) in all {
+            self.tells(page, document, Input::Stops);
+        }
+    }
+
+    /// The document was stopped: what is still to come of its text is not wanted, and ends for the page as one that is cut off does.
+    pub fn is_stopped(&mut self, (id, document): Root, zone: &mut Zone<'_>) {
+        let Some(page) = self.pages.get_mut(&id) else {
+            return;
+        };
+        let end = FromStream::Ended(Ok(()));
+        let send = match document {
+            DOCUMENT => page.stream,
+            document => page.roots.get(&document).and_then(|of| of.stream),
+        };
+        if let Some(send) = send {
+            match document {
+                DOCUMENT => page.reads_on(send, &end, zone),
+                _ => page.root_reads(send, &end, zone),
+            }
+            zone.fetch.drop_stream(zone.net, send);
+        }
+        let around = page.roots.get(&document).and_then(|of| of.around.as_ref());
+        if let Some((container, request)) = around.map(|of| (of.page, of.request)) {
+            self.frame_loads(container, request);
         }
     }
 
@@ -2522,7 +2658,7 @@ impl Visited {
             frames::Came::Far(framed) => (Answer::Elsewhere, Some(Far::Comes(framed))),
             frames::Came::Nothing => (Answer::Failed, None),
             frames::Came::Stays => (requests::stays(asked), None),
-            frames::Came::Near(_) => unreachable!("it is its own"),
+            frames::Came::Near(_) | frames::Came::File(_) => unreachable!("it was taken before"),
         };
         self.far.extend(far.map(|far| (asked.request, far)));
         self.replay.answered(place, answer.clone(), took, None);
@@ -2868,6 +3004,14 @@ impl Visited {
                     heard.windows.push((document, change));
                     return None;
                 }
+                // Nor do the pieces of a file, which goes on when the page is left.
+                Long::Did {
+                    did: Did::Saves { file },
+                    ..
+                } => {
+                    heard.saved.push((document, file));
+                    return None;
+                }
                 Long::Did { at, did } => {
                     let done = self.did(document, at, did);
                     return done.err().and_then(|why| self.breaks(is_visits, &why));
@@ -2947,6 +3091,7 @@ impl Visited {
         {
             return Err(format!("the cursor {:?}", &name[..]));
         }
+        self.is_anew &= document != DOCUMENT || did != Did::Loaded;
         self.comes(at);
         self.acts_size += size(&did);
         if self.acts_size > AHEAD_BYTES {
@@ -3078,6 +3223,10 @@ impl Visited {
         let from = (by.as_ref().unwrap_or(record), self.namer_of(who, &asked)?);
         let request = requests::request(&asked, from, who.is_visits, since)?;
         let mut request = request;
+        // Chrome's FrameLoadType::kReloadBypassingCache, whose documents ask for all with FetchCacheMode::kBypassCache until they are loaded.
+        if self.is_anew && who.is_visits && request.cache_mode == CacheMode::Default {
+            request.cache_mode = CacheMode::Reload;
+        }
         request.is_behind = who.is_visits && !self.acts.is_empty();
         if let (Destination::Socket, Some(place)) = (&asked.destination, place) {
             let Some(delay) = self.sockets.delay(since, random()) else {

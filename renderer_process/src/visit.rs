@@ -154,6 +154,7 @@ pub fn sizes(of: &Sizes) -> Window {
 pub fn done(own: u32, input: &Given) -> Input {
     match input {
         Given::Window { window } => Input::Window(own, sizes(window)),
+        Given::AsksToLeave => Input::AsksToLeave(own),
         Given::Retires => Input::Retires(own),
         Given::Menu { choice } => Input::Menu(match choice {
             Choice::Copies => Chosen::Copies,
@@ -194,6 +195,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             delta: [by.0, by.1],
         },
         Given::Touches => Input::Touched,
+        Given::Stops => Input::Stops(own),
         Given::Answers {
             number,
             is_ok,
@@ -205,6 +207,7 @@ pub fn done(own: u32, input: &Given) -> Input {
         },
         Given::Stands { .. } => unreachable!("the document takes it: `Document::stands`"),
         Given::Key { key } => Input::Key(Typed {
+            act: key.act,
             is_down: key.is_down,
             key: key.key.to_string(),
             code: key.code.to_string(),
@@ -485,6 +488,18 @@ fn happened(of: Happened) -> Option<Did> {
             said: shown(said),
             first: shown(first),
         },
+        Happened::Saves(of) => Did::Saves {
+            file: told::Saved {
+                number: of.number,
+                from: of.from,
+                whole: of.whole,
+                name: Str::new(of.name)?,
+                address: Str::new(of.address)?,
+                kind: Str::new(of.kind)?,
+                bytes: Bytes::new(of.bytes)?,
+            },
+        },
+        Happened::MayLeave(asks) => Did::MayLeave { asks },
         Happened::Menu(of) => {
             // One whose address is longer than any may be is none here.
             let address = |of: Option<String>| of.and_then(Str::new);
@@ -538,6 +553,8 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Closes(window) => Did::Closes {
             window: Navigable(window),
         },
+        Happened::LeavesKey(act) => Did::LeavesKey { act },
+        Happened::Stops => Did::Stops,
         Happened::Focuses { window, is_left } => Did::Focuses {
             window: Navigable(window),
             is_left,
@@ -644,7 +661,10 @@ fn target(sent: Sent, aim: Aim) -> Option<Target> {
         window: Str::new(aim.window)?,
         is_behind: aim.is_behind,
         policy: Str::new(aim.policy)?,
-        is_download: aim.download.is_some(),
+        download: match aim.download {
+            Some(name) => Some(Str::new(name)?),
+            None => None,
+        },
         other: (aim.other != 0).then_some(Navigable(aim.other)),
     })
 }

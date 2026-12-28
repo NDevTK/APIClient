@@ -70,6 +70,8 @@ pub struct Link {
     pub point: Box<dyn Fn(Area, Cursor) + Send>,
     /// Brings the window to the person's front.
     pub raise: Box<dyn Fn() + Send>,
+    /// Gives it the whole screen, or as much as it had before.
+    pub full_screen: Box<dyn Fn(bool) + Send>,
     /// Closes it, or lets it go where the zone's thread is held.
     pub quit: Arc<QuitWatch>,
     pub acts: Receiver<PersonAct>,
@@ -195,7 +197,8 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
     };
     let (shows, says, confirms) = (teller(), teller(), teller());
     let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
-    let (goes, raises, picks) = (teller(), window.clone(), teller());
+    let (goes, picks) = (teller(), teller());
+    let (raises, fills) = (window.clone(), window.clone());
     let menus = teller();
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
@@ -209,6 +212,9 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
         raise: Box::new(move || {
             raises.raise();
+        }),
+        full_screen: Box::new(move |is_full| {
+            fills.fills_screen(is_full);
         }),
         quit: quit.clone(),
         acts,
@@ -285,7 +291,8 @@ impl Ui {
     }
 
     fn lay_out(&mut self, width: u32, height: u32) {
-        let parts = Parts::of([width, height], self.scale, self.panel_width);
+        let is_full = self.shown.as_ref().is_some_and(|(shown, _)| shown.is_full);
+        let parts = Parts::of([width, height], self.scale, self.panel_width, is_full);
         (self.width, self.height) = (width, height);
         if parts != self.parts {
             self.parts = parts;
@@ -358,6 +365,11 @@ impl Ui {
         shown.is_some_and(|(_, screen)| screen.has_dialog())
     }
 
+    fn is_over_page(&self, at: (f64, f64)) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|(_, screen)| screen.is_over_page(at))
+    }
+
     fn is_panel_open(&self) -> bool {
         let shown = self.shown.as_ref();
         shown.is_none_or(|(shown, _)| shown.is_panel_open)
@@ -378,7 +390,8 @@ impl Ui {
     fn over(&self, at: (f64, f64)) -> Area {
         let page = self.front.and_then(|of| self.pages.get(&of));
         // One that asks something hears nothing before it is answered.
-        if self.shows_page() && !self.has_dialog() && page.is_some_and(|of| of.page.holds(at)) {
+        let is_covered = self.has_dialog() || self.is_over_page(at);
+        if self.shows_page() && !is_covered && page.is_some_and(|of| of.page.holds(at)) {
             return Area::Page;
         }
         let is_shown = self.is_panel_open() && !self.panel.is_empty();
@@ -791,7 +804,7 @@ impl Shell for Ui {
                         self.cursors[0] = PLAIN;
                     }
                     self.shown = Some((shown, screen));
-                    self.place_pages();
+                    self.lay_out(self.width, self.height);
                 }
                 Told::Page(picture) => {
                     let is_front = self.front == Some(picture.top);
@@ -852,9 +865,10 @@ impl Shell for Ui {
     }
 
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part> {
-        let has_dialog = self.has_dialog();
+        let shown = self.shown.as_ref();
+        let is_covered = shown.is_some_and(|(_, screen)| screen.covers());
         let has_last = has_last && !std::mem::take(&mut self.is_other);
-        let has_last = has_last && self.confirming.is_none() && !has_dialog;
+        let has_last = has_last && self.confirming.is_none() && !is_covered;
         let has_last = has_last && self.menu.is_none();
         self.lay_out(width, height);
         let mut others = Vec::new();
@@ -893,8 +907,8 @@ impl Shell for Ui {
                 sheet.draw(target, width, whole);
             }
         }
-        if let Some((_, screen)) = self.shown.as_ref().filter(|_| has_dialog) {
-            screen.paint_dialog(target, self.places[0]);
+        if let Some((_, screen)) = self.shown.as_ref().filter(|_| is_covered) {
+            screen.paint_over(target, self.places[0]);
             self.is_other = true;
         }
         if let Some(menu) = &self.menu {
