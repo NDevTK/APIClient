@@ -5,9 +5,9 @@
 //! selects as it goes, a release chooses, and the keys go to it while it is open, wherever the focus is.
 //!
 //! Residual. Not covered: the fonts that the page brings, which its own document alone has; an option that a script adds, changes or takes
-//! away while the list is open; a select of several that drops down; and the pickers of files and suggestions. The next diffs
-//! build: the faces of the field's document for the picker's; its document made again behind a change in the select; and the documents of
-//! the others. Absence shows as: a list in another font than its field, and a click on the button of a file that opens nothing.
+//! away while the list is open; a select of several that drops down; and the options of a date. The next diffs build:
+//! the faces of the field's document for the picker's; its document made again behind a change in the select; and those options.
+//! Absence shows as: a list in another font than its field.
 
 mod colours;
 mod dates;
@@ -95,17 +95,6 @@ enum Panel {
     Dates(Ref<Dates>),
     Colours(Ref<Colours>),
     Suggested(Ref<Suggested>),
-}
-
-impl Panel {
-    /// How large it is, or none for one that is as large as what is in it.
-    fn size(self, mem: &Mem) -> Option<[u32; 2]> {
-        match self {
-            Panel::Dates(r) => Some(mem.get(r).size()),
-            Panel::Colours(r) => Some(mem.get(r).size()),
-            Panel::Suggested(_) => None,
-        }
-    }
 }
 
 /// The numbers of the windows of pickers begin here, behind those of all others: see `others`.
@@ -561,18 +550,9 @@ pub fn fits(s: &mut Step<'_, '_>) -> Next {
     let picker = open(s.interpreter, s.mem).filter(|_| is_own(s.interpreter, s.mem));
     if let (Some(picker), Some(panel)) = (picker, panel(s)) {
         let is_loose = matches!(panel, Panel::Suggested(_));
-        let (size, bar) = match panel.size(s.mem) {
-            Some(size) => (size, 0),
-            None => (need!(size_of_all(s)), BAR as u32),
-        };
-        let least = match panel {
-            Panel::Suggested(r) => s.mem.get(r).wide,
-            _ => 0,
-        };
-        let size = [size[0].max(least), size[1]];
-        if s.mem.get(picker).size != size {
-            need!(wants(s, picker, size, (bar, false, is_loose)));
-        }
+        let size = need!(fitting(s, panel));
+        let bar = if is_loose { BAR as u32 } else { 0 };
+        need!(wants(s, picker, size, (bar, false, is_loose)));
         return Next::Return(Value::UNDEFINED);
     }
     let (Some(picker), Some(list)) = (picker, list(s)) else {
@@ -624,13 +604,20 @@ pub fn fits(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// How large the element is that all suggestions are in, with the border around it.
-fn size_of_all(s: &mut Step<'_, '_>) -> Early<[u32; 2]> {
+/// How large the window of a picker that is no list is to be: for suggestions as the element that all of them are in with the border around it,
+/// and no narrower than their field.
+fn fitting(s: &mut Step<'_, '_>, panel: Panel) -> Early<[u32; 2]> {
+    let suggested = match panel {
+        Panel::Dates(r) => return Ok(s.mem.get(r).size()),
+        Panel::Colours(r) => return Ok(s.mem.get(r).size()),
+        Panel::Suggested(r) => r,
+    };
     let document = window::document(s.interpreter, s.mem);
     let all = by_id(states_of(s.interpreter, s.mem), document, "all");
     let all = all.expect("the markup has it");
     let [_, _, width, height] = view::rect_of(s, all)?.unwrap_or_default();
-    Ok([width, height].map(|side| (side + 2.0 * BORDER).ceil() as u32))
+    let [width, height] = [width, height].map(|side| (side + 2.0 * BORDER).ceil() as u32);
+    Ok([width.max(s.mem.get(suggested).wide), height])
 }
 
 /// Asks who runs the page for a window of this size by the field. `bar`: how much narrower the list is where it is not cut.
@@ -1205,6 +1192,11 @@ pub fn reads(s: &mut Step<'_, '_>) -> Next {
     };
     let typed = control::value(store, s.mem, field);
     let said = text::whole(store, s.mem, typed).to_string();
+    // A press that brings the focus leaves all of it selected.
+    if s.mem.get(colours).field() != Some(number) {
+        let length = said.encode_utf16().count() as u32;
+        control::place(s.mem, field, Some((0, length)));
+    }
     let does = s.mem.edit(colours).reads(number, &said, typed, s.work);
     happens(s, does, web(store).types)
 }
@@ -1276,8 +1268,14 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
         return tree::fill(s, new, body, GOT, DRAWN);
     }
     if s.stage() == SIZES {
-        let given = [Value::int(0)];
-        tasks::queue(s.interpreter, s.mem, web(store).picker_fits, given);
+        let size = need!(fitting(s, panel));
+        if s.mem.get(picker).size != size {
+            need!(wants(s, picker, size, (BAR as u32, false, true)));
+        }
+        let all = by_id(states_of(s.interpreter, s.mem), document, "all");
+        let class = QName::plain(store.name("class"));
+        let all = all.expect("the markup has it");
+        crate::element::change_of(s.interpreter, s.mem, all, class, None);
         return s.to(LOOKS);
     }
     if s.stage() == LOOKS {
@@ -1296,12 +1294,17 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
         }
         return s.to(SIZES);
     }
-    let (part, is_field) = match panel {
-        Panel::Dates(r) => (s.mem.get(r).focus, false),
+    let (part, is_field, is_told) = match panel {
+        Panel::Dates(r) => (s.mem.get(r).focus, false, false),
         Panel::Colours(r) => {
             dresses(s, r, document);
             let of = s.mem.get(r);
-            (of.focus, of.field().is_some())
+            // Blink's gives all but that button the focus by a script, which shows it.
+            (
+                of.focus,
+                of.field().is_some(),
+                of.focus != colours::part::OTHER,
+            )
         }
         Panel::Suggested(_) => unreachable!("they have no focus"),
     };
@@ -1311,7 +1314,7 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
         &format!("p{part}"),
     );
     // It is to be seen from the first key on, and of a field always.
-    let is_seen = is_field || !focus::is_pointed(s.mem, document);
+    let is_seen = is_told || !focus::is_pointed(s.mem, document);
     let is_other = focus::focused(s.mem, document) != found;
     if is_other || is_seen && !focus::is_visible(s.mem, document) {
         focus::set(s.mem, document, found.unwrap_or(Ref::NONE), is_seen);
