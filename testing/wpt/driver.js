@@ -1,7 +1,7 @@
 // Stands in place of WPT's resources/testdriver-vendor.js: what a page asks for as of a person becomes lines of the host's window script
 // (host/window/src/scripted.rs), sent to a server of testing/wpt/run.mjs, which hands them to that window and answers once they are made.
 //
-// Residual. Not covered: what a person does not do at the page (permissions, cookies, windows), and touch and pen, which the window has no
+// Residual. Not covered: what a person does not do at the page (cookies, windows, a permission that the browser has none of), and touch and pen, which the window has no
 // act for: such a test fails. The next diff has these acts in the window. Absence shows as failed tests of /touch-events/.
 (() => {
   const { fetch, setTimeout, Error, JSON, Math } = window, later = setTimeout.bind(window), frame = requestAnimationFrame.bind(window);
@@ -91,5 +91,12 @@
       await does([...said, ...[...held].map((c) => [`up ${key(c)}`])]);
     },
     action_sequence: async (sources) => does(lines(sources)),
+    /* Of a page that sets none a read asks the person, and nobody answers, as in the runs of Chrome that wpt.fyi has. */
+    async set_permission({ descriptor: { name }, state }) {
+      // Every page may write there by an act of the person's, which nobody takes from it.
+      if (name === 'clipboard-write' && state === 'granted') return;
+      if (name !== 'clipboard-read' || location.origin === 'null') throw new Error(`the person can say nothing of ${name} as ${state}`);
+      await does([[`permits ${location.origin} ${name} ${state}`]]);
+    },
   });
 })();

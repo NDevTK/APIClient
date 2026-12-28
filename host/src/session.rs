@@ -4085,6 +4085,10 @@ impl Session {
                     _ => {}
                 }
             }
+            PersonAct::Permits([origin, name, state]) => {
+                let site = self.permissions.is_told(&origin, &name, &state);
+                self.is_permitted_anew(&site.expect("a permission of a site"));
+            }
             PersonAct::Clipboard(root, contents) => self.has_clipboard(root, Some(contents)),
             PersonAct::Key(key) => {
                 // No page has a say in what is the browser's own before all.
