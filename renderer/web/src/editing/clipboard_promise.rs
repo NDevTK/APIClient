@@ -339,7 +339,7 @@ pub fn has_form(s: &mut Step<'_, '_>) -> Next {
             let mut clip = Copied {
                 text: said(s.at(PLAIN_TEXT)),
                 html: said(s.at(GOT)),
-                picture: None,
+                ..Copied::default()
             };
             if s.at(PICTURE) != Value::NULL {
                 // The clipboard gets the pixels, made anew, and never the bytes that the page has.
@@ -445,13 +445,8 @@ fn reads(s: &mut Step<'_, '_>, what: What) -> Next {
             s.run(Machine::ReadSource, given, GOT, READ)
         }
         _ => {
-            let forms = [
-                s.at(GOT),
-                Value::NULL,
-                Value::HOLE,
-                Value::HOLE,
-                Value::NULL,
-            ];
+            let none = Value::NULL;
+            let forms = [s.at(GOT), none, Value::HOLE, Value::HOLE, none, none];
             let came = row(s.mem, forms);
             let given = [s.at(PROMISE), came, Value::int(what as i32)];
             tasks::queue(s.interpreter, s.mem, web(store).clipboard_settles, given);
@@ -488,7 +483,7 @@ pub fn answered(
     if mem.get(leave).reads != number {
         return;
     }
-    let came = clip.map_or(Value::NULL, |clip| came(mem, clip));
+    let came = clip.map_or(Value::NULL, |clip| came(interpreter.store, mem, clip));
     let all = std::mem::take(&mut mem.edit(leave).awaits);
     for at in 0..all.len() {
         let waits = all.get(mem, at).expect("one of them");
@@ -502,9 +497,9 @@ pub fn answered(
     }
 }
 
-/// The text and the markup of a clipboard, which part of the markup is meant, and the bytes of the picture: null for each form that there is
-/// none of.
-pub fn came(mem: &mut Mem, clip: &Clip) -> Value {
+/// The text and the markup of a clipboard, which part of the markup is meant, the bytes of the picture, and a `Row` of the types of a site's own, each with
+/// its data: null for each form that there is none of.
+pub fn came(store: &Store, mem: &mut Mem, clip: &Clip) -> Value {
     let forms = [&clip.text, &clip.html].map(|form| {
         let form = form.as_deref().filter(|form| !form.is_empty());
         form.map_or(Value::NULL, |form| text::of_str(mem, form))
@@ -514,7 +509,18 @@ pub fn came(mem: &mut Mem, clip: &Clip) -> Value {
     });
     let picture = clip.picture.as_deref().filter(|file| !file.is_empty());
     let picture = picture.map_or(Value::NULL, |file| text::of_latin1(mem, file));
-    row(mem, [forms[0], forms[1], part[0], part[1], picture])
+    let custom = match &clip.custom[..] {
+        [] => Value::NULL,
+        all => {
+            let own = |[kind, data]: &[Vec<u16>; 2]| {
+                let kind = store.name(&String::from_utf16_lossy(kind));
+                [Value::name(kind.0), text::of_units(mem, data)]
+            };
+            let all: Vec<_> = all.iter().flat_map(own).collect();
+            row(mem, all)
+        }
+    };
+    row(mem, [forms[0], forms[1], part[0], part[1], picture, custom])
 }
 
 /// The promise in `A` has what came, as `came` has it in `B`, for the `What` in `C`, or is refused where that is null.

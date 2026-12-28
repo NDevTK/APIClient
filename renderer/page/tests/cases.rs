@@ -328,6 +328,7 @@ fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
         html: None,
         part: None,
         picture: None,
+        custom: Vec::new(),
     };
     let is_paste = |act: &Changed<'_>| matches!(act, Changed::Key(key) if key.is_down && key.keys.control && key.key == "v");
     for at in (0..all.len()).rev() {
@@ -412,6 +413,7 @@ fn held(of: Copied) -> Clip {
         html: of.html,
         part: None,
         picture,
+        custom: of.custom,
     }
 }
 
@@ -500,6 +502,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             "clipboard",
             "clipboard-items",
             "clipboard-pictures",
+            "clipboard-types",
             "clipboard-reads",
             "text-input",
             "typed-numbers",
@@ -513,7 +516,13 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             "editing-paste",
         ]
         .contains(&name);
-    pages.has_person = ["clipboard-items", "clipboard-pictures", "clipboard-reads"].contains(&name);
+    pages.has_person = [
+        "clipboard-items",
+        "clipboard-pictures",
+        "clipboard-reads",
+        "clipboard-types",
+    ]
+    .contains(&name);
     let mut clipboard = Clip::default();
     let mut allows = Permitted::Asks;
     let mut world = World::new(&renderer_page::heap(1 << 32));
@@ -1674,6 +1683,11 @@ fn a_text_is_told_of_before_it_is_written_as_in_chrome() {
 #[test]
 fn what_is_no_number_yet_stands_in_its_field_as_in_chrome() {
     check("typed-numbers");
+}
+
+#[test]
+fn what_a_site_has_types_of_its_own_for_is_pasted_as_in_chrome() {
+    check("clipboard-types");
 }
 
 #[test]

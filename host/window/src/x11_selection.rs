@@ -24,7 +24,9 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{Contents, Done, MOST, MOST_MARKUP, MOST_PICTURE, Markup, Picture, Selection, Stamp};
+use super::{
+    Contents, Done, MOST, MOST_CUSTOM, MOST_MARKUP, MOST_PICTURE, Markup, Picture, Selection, Stamp,
+};
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -32,10 +34,12 @@ x11rb::atom_manager! {
         MIME: b"text/plain;charset=utf-8",
         HTML: b"text/html",
         PNG: b"image/png",
+        CUSTOM: b"chromium/x-web-custom-data",
         COMMAND: b"_APICLIENT_COMMAND",
         TRANSFER: b"_APICLIENT_TRANSFER",
         MARKUP: b"_APICLIENT_MARKUP",
         PICTURE: b"_APICLIENT_PICTURE",
+        OWN: b"_APICLIENT_CUSTOM",
         OFFERS: b"_APICLIENT_OFFERS",
     }
 }
@@ -219,18 +223,21 @@ pub fn read(on: Selection, of: Stamp, done: Done) {
     ));
 }
 
-/// The places among `Selections::targets`: what the owner has at all, the texts, the best first, the markup and the picture.
+/// The places among `Selections::targets`: what the owner has at all, the texts, the best first, the markup, the picture and the types
+/// of a site's own.
 const OFFERS: usize = 0;
 const FIRST: usize = 1;
 const LATIN: usize = 3;
 const MARKUP: usize = 4;
 const PICTURE: usize = 5;
+const CUSTOM: usize = 6;
 
 /// The most bytes that the conversion of this place among `Selections::targets` brings.
 fn most(target: usize) -> usize {
     match target {
         MARKUP => MOST_MARKUP,
         PICTURE => MOST_PICTURE,
+        CUSTOM => MOST_CUSTOM,
         _ => MOST,
     }
 }
@@ -345,7 +352,7 @@ impl Selections {
     }
 
     /// The conversions that are asked for, one after the other.
-    fn targets(&self) -> [Atom; PICTURE + 1] {
+    fn targets(&self) -> [Atom; CUSTOM + 1] {
         [
             self.atoms.TARGETS,
             self.atoms.UTF8_STRING,
@@ -353,6 +360,7 @@ impl Selections {
             AtomEnum::STRING.into(),
             self.atoms.HTML,
             self.atoms.PNG,
+            self.atoms.CUSTOM,
         ]
     }
 
@@ -362,6 +370,7 @@ impl Selections {
             Some(OFFERS) => self.atoms.OFFERS,
             Some(MARKUP) => self.atoms.MARKUP,
             Some(PICTURE) => self.atoms.PICTURE,
+            Some(CUSTOM) => self.atoms.OWN,
             _ => self.atoms.TRANSFER,
         }
     }
@@ -521,6 +530,7 @@ impl Selections {
         });
         let html = held.and_then(|h| h.contents.html.as_ref());
         let picture = held.and_then(|h| h.contents.picture.as_ref());
+        let custom = held.and_then(|h| h.contents.custom.as_deref());
         let made = match held {
             Some(_) if ask.target == self.atoms.TARGETS => {
                 let mut targets = vec![self.atoms.TARGETS, self.atoms.TIMESTAMP];
@@ -532,6 +542,7 @@ impl Selections {
                 targets.extend(&self.targets()[FIRST..end]);
                 targets.extend(html.map(|_| self.atoms.HTML));
                 targets.extend(picture.map(|_| self.atoms.PNG));
+                targets.extend(custom.map(|_| self.atoms.CUSTOM));
                 self.atoms_property(ask.requestor, property, AtomEnum::ATOM, &targets)?;
                 property
             }
@@ -545,6 +556,7 @@ impl Selections {
                     _ if latin_asked => latin.as_deref(),
                     target if target == self.atoms.HTML => html.map(|html| html.text.as_bytes()),
                     target if target == self.atoms.PNG => picture.map(|of| &of.file[..]),
+                    target if target == self.atoms.CUSTOM => custom,
                     _ => text.map(String::as_bytes),
                 };
                 match bytes.map(<[u8]>::to_vec) {
@@ -721,6 +733,7 @@ impl Selections {
             (PICTURE, Some(file)) if !file.is_empty() => {
                 r.found.picture = Some(Picture { file, bitmap: None });
             }
+            (CUSTOM, bytes) => r.found.custom = bytes,
             (PICTURE, _) => {}
             (MARKUP, Some(bytes)) => {
                 let text = Some(markup(&bytes)).filter(|text| text.len() <= MOST_MARKUP);
@@ -738,11 +751,9 @@ impl Selections {
         }
         let offers = r.offers.as_ref();
         let is_there = |at: &usize| offers.is_none_or(|all| all.contains(&targets[*at]));
-        r.target = (r.target + 1..=PICTURE)
-            .find(is_there)
-            .unwrap_or(PICTURE + 1);
+        r.target = (r.target + 1..=CUSTOM).find(is_there).unwrap_or(CUSTOM + 1);
         match r.target {
-            0..=PICTURE => self.ask(time),
+            0..=CUSTOM => self.ask(time),
             _ => self.end(time),
         }
     }
@@ -825,6 +836,7 @@ mod tests {
                     file: (0..length).map(|at| (at % 251) as u8).collect(),
                     bitmap: None,
                 }),
+                custom: picture.map(|length| vec![7; length.min(MOST_CUSTOM)]),
             };
             let (to, answer) = channel();
             let command = Command::Write(Selection::Clipboard, contents.clone(), to);
