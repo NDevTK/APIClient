@@ -198,6 +198,7 @@ pub struct Web {
     pub largest: Machine,
     pub shifts: Machine,
     pub buffer_full: Machine,
+    pub load_ends: Machine,
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
@@ -1089,6 +1090,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
     let buffer_full = machine(&mut tables, "buffer full", 2, crate::performance::full);
+    let load_ends = machine(&mut tables, "load ends", 0, crate::load_timing::load_ends);
     let paints = machine(&mut tables, "paints", 2, crate::paint_timing::marks);
     let largest = machine(&mut tables, "largest", 2, crate::largest_paint::looks);
     let shifts = machine(&mut tables, "shifts", 4, crate::layout_shift::looks);
@@ -1551,6 +1553,7 @@ pub fn tables(is_asked: bool) -> Tables {
         largest,
         shifts,
         buffer_full,
+        load_ends,
         tells,
         fire,
         becomes,
