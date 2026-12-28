@@ -271,6 +271,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                 text: None,
                 html: Some(markup_of(s, at, to)),
                 picture,
+                custom: Vec::new(),
             };
             clipboard::puts(s.interpreter, s.mem, clip);
             Next::Return(Value::UNDEFINED)

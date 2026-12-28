@@ -1,6 +1,7 @@
 //! What the host gives a page as it opens, and what of it the host hears while the person has it before them. Both are longer than
 //! a message may be, and go in parts of it.
 
+use crate::custom_data::CUSTOM;
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
 use crate::timing::Timing;
@@ -619,6 +620,8 @@ record! {
         pub html: Option<Str<MARKUP>>,
         /// `CopiesRows` said the picture.
         pub has_picture: bool,
+        /// What `custom_data` writes.
+        pub custom: Option<Bytes<CUSTOM>>,
     }
 }
 
@@ -643,6 +646,8 @@ record! {
         pub part: Option<[u32; 2]>,
         /// The file of a picture, as the program that put it there made it.
         pub picture: Option<Bytes<PICTURE>>,
+        /// What `custom_data` reads, if it is that.
+        pub custom: Option<Bytes<CUSTOM>>,
     }
 }
 

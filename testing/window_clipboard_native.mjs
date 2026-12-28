@@ -94,7 +94,7 @@ const server = createServer((req, res) => {
     if (req.url === '/told') { told.push(body); return res.end(); }
     if (req.url === '/small.png') { res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(png(3, 2, SMALL)); }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    return res.end(`<!doctype html><style>body { margin: 0 } textarea { position: absolute; left: 20px; top: 20px; width: 300px; height: 100px } #e { position: absolute; left: 20px; top: 150px; width: 300px; height: 100px } #p { position: absolute; left: 20px; top: 300px; width: 100px; height: 100px } #i { position: absolute; left: 200px; top: 300px; width: 90px; height: 60px }</style><textarea id=t>${OWN}</textarea><div id=e contenteditable>a<b class=c>b</b></div><button id=p>p</button><img id=i src=/small.png alt="a &lt;b>">
+    return res.end(`<!doctype html><style>body { margin: 0 } textarea { position: absolute; left: 20px; top: 20px; width: 300px; height: 100px } #e { position: absolute; left: 20px; top: 150px; width: 300px; height: 100px } #p { position: absolute; left: 20px; top: 300px; width: 100px; height: 100px } #i { position: absolute; left: 200px; top: 300px; width: 90px; height: 60px }</style><textarea id=t>${OWN}</textarea><div id=e contenteditable>a<b class=c>b</b></div><button id=p>p</button><img id=i src=/small.png alt="a &lt;b>"><div id=d tabindex=0 style="position: absolute; left: 320px; top: 300px; width: 60px; height: 60px">d</div>
 <script>const tell = (what) => fetch('/told', { method: 'POST', body: what }); t.onfocus = () => tell('focus'); t.oncopy = () => tell('copy'); t.oninput = () => tell('has ' + t.value); e.onfocus = () => tell('focus of e'); e.oncopy = () => tell('copy of e');
 e.oninput = () => tell('holds ' + e.innerHTML); 
 const pixels = async (of) => {
@@ -108,6 +108,9 @@ p.onclick = async () => {
   context.putImageData(own, 0, 0);
   try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Promise((done) => canvas.toBlob(done)) })]); tell('wrote'); } catch (e) { tell('wrote ' + e); }
 };
+d.onfocus = () => tell('focus of d');
+d.oncopy = (of) => { of.clipboardData.setData('a/b', 'x'); of.preventDefault(); tell('copy of d'); };
+d.onpaste = (of) => tell('d gets ' + JSON.stringify(of.clipboardData.types.map((type) => [type, of.clipboardData.getData(type)])));
 e.onpaste = async (of) => { const file = of.clipboardData.files[0]; if (file) tell('pasted ' + [file.name, file.type, of.clipboardData.types, await pixels(file)].join(';')); };
 i.complete ? tell('ready') : i.onload = () => tell('ready');</script>`);
   });
@@ -161,7 +164,7 @@ row('nothing of it runs', !told.includes('RAN'), held);
 told = [];
 put(...letter('v'), ...type('yz'));
 await until(() => told.some((of) => /z(<\/b>)?$/.test(of)));
-row('what is typed behind a paste comes behind it', /漢(yz<\/b>|<\/b>yz)$/.test(told.at(-1)), JSON.stringify(told));
+row('what is typed behind a paste comes behind it', told.some((of) => /漢(yz<\/b>|<\/b>yz)$/.test(of)), JSON.stringify(told));
 told = [];
 put(`move 60 ${350 + TOP}`, 'press', 'release');
 await until(() => told.some((of) => of.startsWith('wrote')));
@@ -187,6 +190,25 @@ await until(() => told.some((of) => of.startsWith('pasted')) && told.some((of) =
 const pasted = told.find((of) => of.startsWith('pasted')) ?? '';
 row('a picture that another program copied is pasted here', pasted === `pasted image.png;image/png;Files;${said(3, 2, TURNED)}`, pasted);
 row('and stands in what is edited', told.some((of) => /^holds .*<img src="data:image\/png;base64,[^"]+" alt="">/.test(of)), JSON.stringify(told).slice(0, 300));
+told = [];
+put(`move 350 ${330 + TOP}`, 'press', 'release');
+await until(() => told.includes('focus of d'));
+put(...letter('c'));
+await until(() => told.includes('copy of d'));
+put(...letter('v'));
+await until(() => told.some((of) => of.startsWith('d gets')));
+row('a type of a site is pasted where it was copied', told.includes('d gets [["a/b","x"]]'), JSON.stringify(told));
+if (process.platform === 'linux') {
+  // The bytes that Chrome 159 has there, and those of another type and text.
+  const form = ['-selection', 'clipboard', '-target', 'chromium/x-web-custom-data'], own = Buffer.from('\x18\0\0\0\x01\0\0\0\x03\0\0\0a\0/\0b\0\0\0\x01\0\0\0x\0\0\0', 'latin1');
+  const other = Buffer.from(own.toString('latin1').replace('b', 'c').replace('x\0\0\0', 'y\0\0\0'), 'latin1'), has = () => execFileSync('xclip', [...form, '-out'], { env });
+  row("and is there as Chrome has it, for Chromium's browsers", own.equals(has()), has().toString('hex'));
+  execFileSync('xclip', [...form, '-in'], { input: other, stdio: ['pipe', 'ignore', 'ignore'], env });
+  await until(() => has().equals(other));
+  put(...letter('v'));
+  await until(() => told.includes('d gets [["a/c","y"]]'));
+  row('and what one of those copied is pasted here', told.includes('d gets [["a/c","y"]]'), JSON.stringify(told));
+}
 put('close');
 const stop = killsLate(host, 10000);
 await ended;

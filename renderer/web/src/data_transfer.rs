@@ -21,11 +21,42 @@ use url::Url;
 
 const PNG: &str = "image/png";
 
+/// Blink's DataTransferAccessPolicy, §6.11.2 "drag data store mode", and what a script made itself, which has no effects to say.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Own,
+    /// That of a copy.
+    Writes,
+    /// That of a paste.
+    Reads,
+    /// The event is over.
+    Over,
+}
+
+/// What a clipboard has: the text, the markup and the bytes of the picture, and a `Row` of each type of a site's own with its data. Null for
+/// each that there is none of.
+#[derive(Clone, Copy)]
+pub struct Forms {
+    pub text: Value,
+    pub html: Value,
+    pub picture: Value,
+    pub custom: Value,
+}
+
+impl Forms {
+    pub const NONE: Forms = Forms {
+        text: Value::NULL,
+        html: Value::NULL,
+        picture: Value::NULL,
+        custom: Value::NULL,
+    };
+}
+
 record! {
     /// §6.11.2 "drag data store".
     pub struct Transfer = 136 {
-        /// It is that of an act, which may say its effects, and not one that a script made.
-        is_of_act: u16,
+        /// The number of a `Mode`.
+        mode: u16,
         gap: u32,
         /// The "drag data store item list": of each a `Row` of its type and its data, a text or a File, and whether that is the clipboard's.
         entries: List<Value>,
@@ -104,19 +135,41 @@ fn make(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Object> {
     platform::make(interpreter, mem, Home::DataTransfer, state)
 }
 
-/// The one of an act of the person's, with the text, the markup and the bytes of the picture of a clipboard, each null for none.
-pub fn with(interpreter: &mut Interpreter<'_>, mem: &mut Mem, forms: [Value; 3]) -> Ref<Object> {
+/// The one of an act of the person's, with these.
+pub fn with(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    mode: Mode,
+    forms: Forms,
+) -> Ref<Object> {
     let object = make(interpreter, mem);
     let r = of(mem, object);
-    mem.edit(r).is_of_act = 1;
+    mem.edit(r).mode = mode as u16;
+    let store = interpreter.store;
+    let empty = Value::name(Name::EMPTY.0);
+    let name = |of: &str| Value::name(store.name(of).0);
+    let Forms { text, html, .. } = forms;
+    let mut given = vec![
+        (name("text/plain"), text),
+        (name("text/html"), html),
+        (name(PNG), forms.picture),
+    ];
+    given.retain(|of| of.1 != Value::NULL);
+    if forms.custom != Value::NULL {
+        let cells = *mem.get(Row::at(forms.custom)).cells;
+        let pairs: Vec<_> = cells.iter(mem).collect();
+        // Chrome looks for these two in the forms that the system has for them, where there is nothing of a site's own.
+        given.extend(pairs.as_chunks().0.iter().map(|[kind, data]| {
+            let is_other = [name(PNG), name("text/rtf")].contains(kind);
+            (*kind, if is_other { empty } else { *data })
+        }));
+    }
     let mut all = Vec::new();
-    for (kind, data) in ["text/plain", "text/html", PNG].into_iter().zip(forms) {
-        let data = match data {
-            Value::NULL => continue,
-            bytes if kind == PNG => picture(interpreter, mem, bytes),
-            text => text,
+    for (kind, data) in given {
+        let data = match kind == name(PNG) {
+            true => picture(interpreter, mem, data),
+            false => data,
         };
-        let kind = Value::name(interpreter.store.name(kind).0);
         let row = List::default().extend(mem, [kind, data, Value::TRUE]);
         all.push(Row::value(Row::of(mem, row)));
     }
@@ -142,6 +195,20 @@ pub fn closes(mem: &mut Mem, object: Ref<Object>) {
         mem.edit(Row::at(entry)).cells = cells;
     }
     becomes(mem, r, &[]);
+    mem.edit(r).mode = Mode::Over as u16;
+}
+
+/// The types of a site's own that it has, each with its data, in the order that Chrome writes them in.
+pub fn custom(store: &Store, mem: &Mem, object: Ref<Object>) -> Vec<[Vec<u16>; 2]> {
+    let all = entries(mem, of(mem, object)).into_iter();
+    let all = all.filter(|entry| {
+        let own = ["text/plain", "text/html", "downloadurl"];
+        !is_file(mem, *entry) && !own.iter().any(|of| is_text_of(store, mem, *entry, of))
+    });
+    let all = all.map(|entry| parts(mem, entry).map(|of| text::units(store, mem, of)));
+    let mut all: Vec<_> = all.collect();
+    all.sort();
+    all
 }
 
 /// The text of a type that it has.
@@ -192,9 +259,9 @@ pub const TRANSFER: &[Built] = &[
     attribute("dropEffect", no_effect, stays),
     attribute(
         "effectAllowed",
-        |call| match call.mem.get(this(call)).is_of_act {
-            0 => no_effect(call),
-            _ => Ok(Value::name(call.store().name("uninitialized").0)),
+        |call| match call.mem.get(this(call)).mode == Mode::Own as u16 {
+            true => no_effect(call),
+            false => Ok(Value::name(call.store().name("uninitialized").0)),
         },
         stays,
     ),
@@ -237,6 +304,9 @@ pub const TRANSFER: &[Built] = &[
         }
     }),
     does("setData", |call| {
+        if !is_written(call) {
+            return Ok(Value::UNDEFINED);
+        }
         let (kind, _) = format(call);
         removes(call, Some(&kind));
         let (r, data) = (this(call), call.given(1));
@@ -245,12 +315,23 @@ pub const TRANSFER: &[Built] = &[
         Ok(Value::UNDEFINED)
     }),
     does("clearData", |call| {
+        if !is_written(call) {
+            return Ok(Value::UNDEFINED);
+        }
         let kind = (call.given(0) != Value::HOLE).then(|| format(call).0);
         removes(call, kind.as_deref());
         Ok(Value::UNDEFINED)
     }),
     does("files", |call| Ok(call.mem.get(this(call)).files)),
 ];
+
+/// CanWriteData
+fn is_written(call: &Call<'_, '_>) -> bool {
+    let mode = call.mem.get(this(call)).mode;
+    [Mode::Own, Mode::Writes]
+        .iter()
+        .any(|of| *of as u16 == mode)
+}
 
 /// Takes the text of the type out of the store, or every text.
 fn removes(call: &mut Call<'_, '_>, kind: Option<&str>) {
@@ -283,6 +364,9 @@ pub const LIST: &[Built] = &[
         Ok(Value::number(count(call.mem, call.this_node()).into()))
     }),
     does("add", |call| {
+        if !is_written(call) {
+            return Ok(Value::NULL);
+        }
         let (r, data) = (this(call), call.given(0));
         if data.as_object().is_some() {
             let file = blob::of(call.store(), call.mem, data);
@@ -299,6 +383,13 @@ pub const LIST: &[Built] = &[
         Ok(push(call, r, kind, data))
     }),
     does("remove", |call| {
+        if !is_written(call) {
+            return Err(exception::throw(
+                call,
+                "InvalidStateError",
+                "The list is not writable.",
+            ));
+        }
         let (r, index) = (this(call), call.number(0) as usize);
         let mut all = entries(call.mem, r);
         if index < all.len() {
@@ -308,6 +399,9 @@ pub const LIST: &[Built] = &[
         Ok(Value::UNDEFINED)
     }),
     does("clear", |call| {
+        if !is_written(call) {
+            return Ok(Value::UNDEFINED);
+        }
         let r = this(call);
         becomes(call.mem, r, &[]);
         Ok(Value::UNDEFINED)

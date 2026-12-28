@@ -14,7 +14,7 @@ use apiclient_messages::visit::{
     Opens, Owner, Permission, Permits, Permitted, Picks, Pointer, Policy, Rows, Size, Stores,
     Target, Window, Within, Zoom,
 };
-use apiclient_messages::{Bytes, Document, List, On, Request, Str};
+use apiclient_messages::{Bytes, Document, List, On, Request, Str, custom_data};
 use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
 use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
@@ -2491,6 +2491,7 @@ impl Session {
             clip.text.as_ref().map_or(0, |text| text.len())
                 + clip.html.as_ref().map_or(0, |html| html.len())
                 + clip.picture.as_ref().map_or(0, |file| file.len())
+                + clip.custom.as_ref().map_or(0, |of| of.len())
         });
         if let Some(number) = self.clipboard_reads.is_there(root, bytes, Instant::now()) {
             self.solving.has_clipboard(root, number, clip.as_ref());
@@ -4529,6 +4530,10 @@ impl Session {
                     text: clip.text.map(|text| text.to_string()),
                     html: clip.html.map(markup),
                     picture: picture.filter(|_| clip.has_picture),
+                    // Other programs read the bytes, so they are what they say.
+                    custom: (clip.custom)
+                        .filter(|of| custom_data::read(of).is_some())
+                        .map(|of| of.to_vec()),
                 };
                 match contents == Contents::default() {
                     true => Some("nothing of it came whole".to_owned()),
@@ -5160,6 +5165,7 @@ fn clip_of(contents: Contents) -> Clip {
             .and_then(Str::new),
         part: html.part,
         picture: contents.picture.and_then(|of| Bytes::new(of.file)),
+        custom: contents.custom.and_then(Bytes::new),
     }
 }
 

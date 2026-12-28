@@ -568,6 +568,8 @@ pub struct Copied {
     pub text: Option<String>,
     pub html: Option<String>,
     pub picture: Option<Pixels>,
+    /// The types that the site gave more of it, each with its data, in units of UTF-16.
+    pub custom: Vec<[Vec<u16>; 2]>,
 }
 
 /// What is on the clipboard, in each of the forms that it has.
@@ -580,6 +582,8 @@ pub struct Clip {
     pub part: Option<[u32; 2]>,
     /// The file of `image/png`.
     pub picture: Option<Vec<u8>>,
+    /// See `Copied::custom`.
+    pub custom: Vec<[Vec<u16>; 2]>,
 }
 
 /// What changed outside of the page.

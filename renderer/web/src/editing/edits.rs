@@ -759,14 +759,21 @@ pub fn applies(s: &mut Step<'_, '_>) -> Next {
 fn carried(
     s: &mut Step<'_, '_>,
     data: Value,
-    pasted: Option<[Value; 4]>,
+    pasted: Option<[Value; 5]>,
     is_plain: bool,
 ) -> [Value; 2] {
     let (Some(pasted), false) = (pasted, is_plain) else {
         return [data, Value::NULL];
     };
-    let [plain, html, _, picture] = pasted;
-    let made = data_transfer::with(s.interpreter, s.mem, [plain, html, picture]);
+    let [text, html, _, picture, custom] = pasted;
+    let forms = data_transfer::Forms {
+        text,
+        html,
+        picture,
+        custom,
+    };
+    let mode = data_transfer::Mode::Reads;
+    let made = data_transfer::with(s.interpreter, s.mem, mode, forms);
     [Value::NULL, Value::object(made)]
 }
 
@@ -826,10 +833,11 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
         data => data,
     };
     let mut nodes = Vec::new();
-    // What a paste brings: the text, the markup as it came, what goes in of that, and the bytes of a picture, or null for what there is none of.
+    // What a paste brings: the text, the markup as it came, what goes in of that, the bytes of a picture and the types of a site's
+    // own, or null for what there is none of.
     let pasted = (kind == Kind::Paste).then(|| {
         let cells = *s.mem.get(Row::at(data)).cells;
-        [0, 1, 2, 3].map(|at| cells.get(s.mem, at).expect("each form"))
+        [0, 1, 2, 3, 4].map(|at| cells.get(s.mem, at).expect("each form"))
     });
     let data = pasted.map_or(data, |forms| forms[0]);
     let mut given = match (data, kind) {
@@ -872,6 +880,12 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                 Kind::InsertText => data,
                 Kind::InsertParagraph | Kind::InsertLineBreak => text::of_str(s.mem, "\n"),
                 Kind::Paste if is_plain && data != Value::NULL => data,
+                // What a site has a type of its own for is nothing for a host.
+                Kind::Paste
+                    if !is_plain && pasted.is_some_and(|of| [of[0], of[2]] == [Value::NULL; 2]) =>
+                {
+                    return Next::Return(Value::TRUE);
+                }
                 Kind::Paste => Value::name(Name::EMPTY.0),
                 _ => return s.to(STARTS),
             };
