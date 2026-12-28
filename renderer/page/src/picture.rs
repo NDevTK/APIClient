@@ -28,7 +28,7 @@ use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
 use renderer_web::editing::text_finder;
 use renderer_web::select::Answers;
-use renderer_web::sheets::Styled;
+pub use renderer_web::sheets::Styled;
 use renderer_web::{
     canvas, document, frames, member, node, picker, rendering, scheme, sheets, window,
 };
@@ -115,6 +115,8 @@ pub struct Painting {
     beside: Shows,
     count: u32,
     scrolled: u32,
+    /// See `Pages::takes`.
+    ahead: Option<Arc<Styled>>,
     /// See `One`: of the first of all.
     next: Option<f64>,
     motion: Option<Motion>,
@@ -405,6 +407,12 @@ impl Pages<'_> {
         self.at_root(world, number, shows)?
     }
 
+    /// The page goes on from the styles and the boxes that a picture of it made, unless it has made its own: the next picture then makes no more
+    /// than what changed since.
+    pub fn takes(&mut self, world: &mut World, number: u32, ahead: &Arc<Styled>) {
+        self.at_root(world, number, |_, mem| sheets::takes(mem, ahead));
+    }
+
     /// Goes on with the picture of a document. Ready with none where a font comes first, or where there is none at all.
     pub fn paint(
         &mut self,
@@ -561,6 +569,10 @@ impl Painting {
                 ..motion
             });
             if own == 0 {
+                let document = window::document(interpreter, mem);
+                let is_same = Changes::count(mem, document) == painting.count;
+                let styled = motion.as_ref().map(|motion| motion.styled.clone());
+                painting.ahead = styled.filter(|of| is_same && of.boxes.is_whole());
                 painting.motion = motion;
             } else if one.next.is_some() {
                 // What moves in a frame has the page painted.
@@ -570,6 +582,11 @@ impl Painting {
         }
         painting.parts.turn();
         Poll::Ready(painting.whole())
+    }
+
+    /// The styles and boxes that it made of the document as it was when it began, where nothing was another since.
+    pub fn ahead(&mut self) -> Option<Arc<Styled>> {
+        self.ahead.take()
     }
 
     /// How many milliseconds after what it shows something of that is another by an animation alone, and what the pictures up to another

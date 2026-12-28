@@ -716,6 +716,20 @@ fn taken(mem: &mut Mem) -> Vec<(Ref<Node>, Of)> {
     all.unwrap_or_default()
 }
 
+/// Each canvas of these trees and of the shadow trees in them that is not among all yet.
+fn canvases_in(store: &Store, mem: &Mem, mut open: Vec<Ref<Node>>, all: &mut Vec<Ref<Node>>) {
+    let name = QName::html(store.name("canvas"));
+    while let Some(root) = open.pop() {
+        let next = |at: &Ref<Node>| node::after(mem, root, *at).map(|next| next.0);
+        for r in std::iter::successors(Some(root), next) {
+            if mem.get(r).name() == name && !all.contains(&r) {
+                all.push(r);
+            }
+            open.extend(node::shadow(mem, r).some());
+        }
+    }
+}
+
 /// The world that runs has styles of its own for this document from now on, which are as far as these.
 pub fn part(mem: &mut Mem, styled: &Arc<Styled>) {
     let mut all = taken(mem);
@@ -742,6 +756,19 @@ pub fn part(mem: &mut Mem, styled: &Arc<Styled>) {
     };
     all.retain(|(of, _)| *of != styled.document);
     all.push((styled.document, Of::Now(Arc::new(own))));
+    mem.keep_derived(Arc::new(All(all)));
+}
+
+/// A world that was forked from this one made these, of the document as it was then: they take the place of older ones.
+pub fn takes(mem: &mut Mem, styled: &Arc<Styled>) {
+    let mut all = taken(mem);
+    let own = all.iter_mut().find(|(of, _)| *of == styled.document);
+    if let Some((_, Of::Now(own))) = own
+        && !own.boxes.is_done()
+        && styled.seen.wrapping_sub(own.seen) < u32::MAX / 2
+    {
+        *own = styled.clone();
+    }
     mem.keep_derived(Arc::new(All(all)));
 }
 
@@ -843,7 +870,11 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     // The other trees may be gone, and have others in their places.
     let is_styled = changed.as_ref().is_some_and(Vec::is_empty);
     let ids = old.as_ref().filter(|old| old.tree == tree || is_styled);
-    let canvases = ids.map_or(Arc::default(), |old| old.canvases.clone());
+    let canvases = match (&old, &changed) {
+        _ if ids.is_some() => ids.expect("it is there").canvases.clone(),
+        (Some(old), Some(changed)) => Arc::new(old.canvases_since(interpreter.store, mem, changed)),
+        _ => Arc::default(),
+    };
     let ids = ids.map_or(Ids::default(), |old| held(&old.ids).of(document));
     let base = address::base_of(interpreter, mem, document);
     let base = text::whole(interpreter.store, mem, base).to_string();
@@ -1204,17 +1235,32 @@ impl Styled {
 
     pub fn canvases(&self, store: &Store, mem: &Mem) -> &[Ref<Node>] {
         self.canvases.get_or_init(|| {
-            let name = QName::html(store.name("canvas"));
-            let (mut all, mut open) = (Vec::new(), vec![self.document]);
-            while let Some(root) = open.pop() {
-                let next = |at: &Ref<Node>| node::after(mem, root, *at).map(|next| next.0);
-                for r in std::iter::successors(Some(root), next) {
-                    all.extend(Some(r).filter(|r| mem.get(*r).name() == name));
-                    open.extend(node::shadow(mem, r).some());
-                }
-            }
+            let mut all = Vec::new();
+            canvases_in(store, mem, vec![self.document], &mut all);
             all
         })
+    }
+
+    /// Those that there are once these nodes changed, if it was asked for them: one that is new stands in what had no style.
+    fn canvases_since(
+        &self,
+        store: &Store,
+        mem: &Mem,
+        changed: &[Changed],
+    ) -> OnceLock<Vec<Ref<Node>>> {
+        let Some(known) = self.canvases.get() else {
+            return OnceLock::new();
+        };
+        let is_there = |r: &Ref<Node>| mem.stands(*r) && is_connected(mem, *r);
+        let mut all: Vec<Ref<Node>> = known.iter().copied().filter(is_there).collect();
+        let resolver = held(&self.resolver);
+        let changed = changed.iter().map(|(r, _)| *r).filter(is_there);
+        let new = changed.flat_map(|r| {
+            let inside = node::children(mem, r).filter(|r| !resolver.has(*r));
+            inside.chain(node::shadow(mem, r).some())
+        });
+        canvases_in(store, mem, new.collect(), &mut all);
+        all.into()
     }
 
     pub fn rules(&self) -> &Rules {

@@ -9,7 +9,7 @@
 //! button of a group.
 
 use crate::computed;
-use crate::editing::frame_selection;
+use crate::editing::{edits, frame_selection, steps};
 use crate::event;
 use crate::frames;
 use crate::given::Given;
@@ -633,7 +633,19 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
                 && (flags & SCRIPTED == 0
                     || !kept::is_pointed(s.mem, page)
                     || is_always_seen(states, new));
+            // Blink's Element::UpdateSelectionOnFocus: a selection that is in it stays.
+            let is_given = flags & PRESSED == 0
+                && states.is_host_of_edits(new)
+                && edits::host(s.interpreter, s.mem) != Some(new);
+            let caret = match is_given {
+                true => Some(need!(steps::canonical(s, steps::Place::Tree((new, 0))))),
+                false => None,
+            };
             kept::set(s.mem, page, new, is_seen);
+            if let Some(caret) = caret {
+                let state = frame_selection::of_page(s.interpreter, s.mem);
+                frame_selection::put(s.interpreter, s.mem, state, [caret; 2]);
+            }
             navigation::focus_moves(s.interpreter, s.mem);
             kept::see(s.mem, page);
             if flags & SCROLLS == 0 {

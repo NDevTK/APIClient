@@ -16,7 +16,7 @@ use renderer_js::machine::{A, B, Next, OWN, Step};
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
 
-/// In the child of the body with the id `of`, or in the body itself where that is empty, so many children go behind the first `at`, and what
+/// In the first element of the body with the id `of`, or in the body itself where that is empty, so many children go behind the first `at`, and what
 /// this markup says comes in their place.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Edit {
@@ -84,7 +84,11 @@ pub fn fill(s: &mut Step<'_, '_>) -> Next {
     // The page is made by who writes the edits.
     let element = |s: &Step<'_, '_>, of: Value| match text::len(store, s.mem, of) {
         0 => body,
-        _ => named(s, node::children(s.mem, body), of).expect("an element of the page"),
+        _ => {
+            let next = |at: &Ref<Node>| node::after(s.mem, body, *at).map(|(next, _)| next);
+            let all = std::iter::successors(next(&body), next);
+            named(s, all, of).expect("an element of the page")
+        }
     };
     match s.stage() {
         0 => {

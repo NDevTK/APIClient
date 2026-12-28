@@ -24,7 +24,7 @@ Below stand back, forward, reload or stop, and the address, which you can type i
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
 Ctrl+F, the menu of the second button, downloads, and the shortcuts of Chrome. Of images it draws PNG, JPEG, GIF,
-WebP and SVG, the first picture of an animation alone; AVIF is not built.
+WebP, AVIF and SVG, the first picture of an animation alone.
 
 | Tab | What it lists |
 |---|---|
@@ -33,16 +33,18 @@ WebP and SVG, the first picture of an animation alone; AVIF is not built.
 | Not sent | The requests that were worked out and not sent, by origin and reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
 | Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |
 
-A record opens to its details: the request with the values to fill in, where each value comes from, what an attacker
-can choose, and the steps that lead there. A request can be copied as an address, `curl`, `fetch()` or HTTP, or filled in and
-sent from the panel.
+A record opens to its details: what the request needs, such as a key, cookies or its origin, each field with a value to use and
+where that comes from, what an attacker can choose, and the questions of the page that lead there. A value that nobody has is
+marked as made up. A request can be copied as an address, `curl`, `fetch()` or HTTP. **Send…** opens it as a form with a field for
+each value; what you send goes out as the page would send it, after the window has shown it to you where it takes your cookies or
+may change something.
 
 **PoC page** copies the steps as one HTML file an attacker would host. Its buttons open the page and post the messages. What
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
 Not built yet: a value for each field of a request that the page never sent (many say "no value known"), writing in a page's
-editors, dragging, full screen, zoom, sound, AVIF images, printing, the clipboard and a choice of files on Windows and macOS, the
+editors, dragging, full screen, zoom, sound, printing, the clipboard and a choice of files on Windows and macOS, the
 places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build

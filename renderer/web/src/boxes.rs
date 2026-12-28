@@ -401,6 +401,11 @@ impl Making {
         self.by_examples.store(true, Ordering::Relaxed);
     }
 
+    /// Whether they are made, and by nothing that the path has not settled.
+    pub fn is_whole(&self) -> bool {
+        self.is_done() && !self.took_examples()
+    }
+
     pub fn took_examples(&self) -> bool {
         self.by_examples.load(Ordering::Relaxed)
     }

@@ -1139,6 +1139,12 @@ impl Session {
         self.solving.is_disabled = true;
     }
 
+    /// `--disable-popup-blocking`.
+    pub fn disable_popup_blocking(&mut self) {
+        self.solving.has_tabs = true;
+        self.solving.opens_freely = true;
+    }
+
     /// Gives the page that the person has in a tab from now on to a renderer, where it is one that runs code. `from`: the page whose own act
     /// led to it, or that is loaded again.
     fn solve(
@@ -1280,6 +1286,7 @@ impl Session {
             charset: charset(&document.computed_type),
             apart: document.opener_policy != opener_policy::Policy::UnsafeNone,
             isolated: document.is_isolated,
+            popups: self.solving.opens_freely,
             name,
             within: within.map(|(within, _)| within),
             seed: solving::random(),
@@ -2138,7 +2145,7 @@ impl Session {
     ///
     /// It is one that knows nothing of who opened it: `is_opened` has the others.
     fn opens_tab(&mut self, root: Root, to: &Target, document: DocumentRecord) {
-        let opener = self.tab_of(root).filter(|_| self.view.is_some());
+        let opener = self.tab_of(root);
         let opener = opener.filter(|_| self.solving.opens_window(root));
         let Some(opener) = opener else {
             let why = "a new window without an act of the person";
@@ -3295,7 +3302,9 @@ impl Session {
         let own = (&self.pump, &mut self.solving);
         let is_due = view.is_panel_due && view.is_panel_open;
         if is_due && view.panel_page.is_ready(own, view.areas[1]) {
-            let state = view.panel.state(&self.store, &self.zone, &self.speakers);
+            let state = view
+                .panel
+                .state(&self.store, &mut self.zone, &self.speakers);
             view.panel_page.show(&mut self.solving, state);
             view.is_panel_due = false;
         }

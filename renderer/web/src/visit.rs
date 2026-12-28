@@ -70,6 +70,8 @@ pub struct Visit<'a> {
     pub is_apart: bool,
     /// See `window::is_isolated`.
     pub is_isolated: bool,
+    /// See `window::may_open`.
+    pub opens_freely: bool,
     /// What its bytes were in.
     pub encoding: Encoding,
     /// What is around it, where a frame of another renderer shows it.

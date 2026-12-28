@@ -12,21 +12,22 @@ use apiclient_zone::record_store::RecordStore;
 use apiclient_window::clipboard;
 use url::Url;
 
-use crate::fetch::site_host;
+use crate::fetch::{ZoneFetch, site_host};
 use crate::panel_state::{
     self, Detail, Heading, PanelIntent, PanelState, RowRef, RowTone, RowView, Section, Site, Sort,
     Tab,
 };
-use crate::person_send::Speaker;
+use crate::person_send::{self, Adds, Speaker};
 use crate::poc_steps;
 use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines, Opened};
 use crate::record_row::{self, Record};
+use crate::request_text::RequestText;
 use crate::send_form::{SendForm, SendView};
 use crate::text_filter::Words;
 
-/// A row's place in the list: its heading, whether it rests on a claim about the server and whether it waits for the person, its sort value (its address where
+/// A row's place in the list: its heading, whether its address says nothing (where that sorts), whether it rests on a claim about the server and whether it waits for the person, its sort value (its address where
 /// that sorts, and the order the product learned it in), and the row.
-type Place = (Heading, [bool; 2], (String, u64), RowKey);
+type Place = (Heading, [bool; 3], (String, u64), RowKey);
 
 /// Of a part of an endpoint's path, by its place, the endpoint that likely lists its values: `RecordStore::list_of`.
 pub type ListOf<'a> = &'a dyn Fn(&GroupKey, usize) -> Option<GroupKey>;
@@ -211,13 +212,19 @@ impl RecordList {
 
     /// The row's place under the current sort. A finding stands where it was learned.
     fn place(&self, key: &RowKey, r: &Record) -> Place {
-        let by = if self.tab == Tab::Api && self.sort == Sort::Address {
-            format!("{}\n{}", r.view.main, r.view.lead)
-        } else {
-            String::new()
+        let is_by_address = self.tab == Tab::Api && self.sort == Sort::Address;
+        let by = match is_by_address {
+            true => format!("{}\n{}", r.view.main, r.view.lead),
+            false => String::new(),
         };
+        let says_nothing = is_by_address && r.says_nothing();
         let h = self.heading_of(key, r);
-        (h, [r.not_asked, r.waits], (by, r.learned), key.clone())
+        (
+            h,
+            [says_nothing, r.not_asked, r.waits],
+            (by, r.learned),
+            key.clone(),
+        )
     }
 
     /// Whether the person's filter and the attacker's one let `r` stand in the list.
@@ -425,6 +432,8 @@ impl RecordList {
             && members.len() > 1
         {
             l.heading(&format!("Request {} of {} here", at + 1, members.len()));
+            // Those that read the same are one, which leads to the first of them.
+            let mut all: Vec<(&str, String, usize, u64)> = Vec::new();
             for (k, m) in members.iter().enumerate().filter(|(k, _)| *k != at) {
                 let (by, row) = match feed.get(m) {
                     Some(Row::Api(a)) => ("the solver's", record_row::api(a)),
@@ -439,7 +448,18 @@ impl RecordList {
                 what.extend(row.view.mark.as_ref().map(record_row::marked));
                 what.extend(row.view.attacks.into_iter().map(|of| of.said));
                 what.extend(row.said);
-                l.link(by, &what.join(" \u{B7} "), Act::Member(k));
+                let what = what.join(" \u{B7} ");
+                match all.iter_mut().find(|of| (of.0, &of.1) == (by, &what)) {
+                    Some(of) => of.3 += 1,
+                    None => all.push((by, what, k, 1)),
+                }
+            }
+            for (by, what, k, count) in all {
+                let said = match count {
+                    1 => what,
+                    _ => format!("{what} \u{B7} {count} that read the same"),
+                };
+                l.link(by, &said, Act::Member(k));
             }
         }
         l.0
@@ -473,7 +493,12 @@ impl RecordList {
     }
 
     /// The selected row's detail from `feed`.
-    fn detail(&self, feed: &Feed, speakers: &[Speaker], list_of: ListOf<'_>) -> Option<Detail> {
+    fn detail(
+        &self,
+        feed: &Feed,
+        (speakers, adds): (&[Speaker], Option<Adds>),
+        list_of: ListOf<'_>,
+    ) -> Option<Detail> {
         if !self.detail {
             return None;
         }
@@ -486,7 +511,7 @@ impl RecordList {
                 let (from, rows) = self.lists(list_of);
                 l.splice(0..0, from);
                 lists = rows;
-                let own = row.map(|r| record_detail::lines(r, self.opened));
+                let own = row.map(|r| record_detail::lines(r, self.opened, adds));
                 l.extend(own.unwrap_or_default());
                 let of = self.selected.as_ref().and_then(|k| feed.get(k));
                 l.splice(0..0, of.map(record_detail::guesses).unwrap_or_default());
@@ -526,7 +551,7 @@ impl RecordList {
                     COPY_FORMS
                         .iter()
                         .map(|(f, _)| *f)
-                        .filter(|f| record_detail::copy(r, *f).is_some())
+                        .filter(|f| record_detail::copy(r, *f, None).is_some())
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -537,8 +562,14 @@ impl RecordList {
     }
 
     /// The panel's state, with a selected row's detail read from `feed`.
-    pub fn view(&self, feed: &Feed, speakers: &[Speaker], list_of: ListOf<'_>) -> PanelState {
-        let detail = self.detail(feed, speakers, list_of);
+    /// `adds`: see `adds`.
+    pub fn view(
+        &self,
+        feed: &Feed,
+        (speakers, adds): (&[Speaker], Option<Adds>),
+        list_of: ListOf<'_>,
+    ) -> PanelState {
+        let detail = self.detail(feed, (speakers, adds), list_of);
         // The list stands behind it as it was.
         let rows = match detail {
             Some(_) => Vec::new(),
@@ -618,13 +649,15 @@ impl RecordList {
             return;
         };
         let form = match store.feed().get(&key) {
-            Some(Row::Api(a)) => {
-                SendForm::new(a).map(|f| SendView::new(f, store.seen_in(&key).to_vec()))
-            }
+            Some(Row::Api(a)) => SendForm::new(a).map(|f| {
+                let mut v = SendView::new(f, store.seen_in(&key).to_vec());
+                v.cookies = record_row::has_cookies(a);
+                v
+            }),
             // The first of its requests, which a copy takes too.
             Some(Row::Observed(o)) => SendForm::sent(&o.key.method, &o.requests[0]).map(|f| {
                 let mut v = SendView::new(f, store.sent_by(&o.key, 0).to_vec());
-                v.cookies = !o.requests[0].cookies.is_empty();
+                v.cookies = o.requests[0].credentialed;
                 v
             }),
             _ => None,
@@ -634,12 +667,51 @@ impl RecordList {
         }
     }
 
+    /// What the browser has beside what the page states of the request whose detail is shown, by the first document that sent it or would.
+    pub fn adds(
+        &self,
+        store: &RecordStore,
+        zone: &mut ZoneFetch,
+        speakers: &[Speaker],
+    ) -> Option<Adds> {
+        let key = self
+            .shown()
+            .filter(|_| self.detail && self.form.is_none())?;
+        let (text, of, has_cookies) = match store.feed().get(key)? {
+            Row::Api(a) => {
+                let has_cookies = record_row::has_cookies(a);
+                (RequestText::new(a), store.seen_in(key), has_cookies)
+            }
+            Row::Observed(o) => {
+                let first = &o.requests[0];
+                let text = RequestText::observed(&o.key.method, first);
+                (text, store.sent_by(&o.key, 0), first.credentialed)
+            }
+            _ => return None,
+        };
+        let speaker = &speakers[*of.first()?];
+        person_send::adds(zone, speaker, (&text.method, &text.address), has_cookies)
+    }
+
+    /// The same where the person asked for a copy since.
+    pub fn adds_to_copy(
+        &self,
+        store: &RecordStore,
+        zone: &mut ZoneFetch,
+        speakers: &[Speaker],
+    ) -> Option<Adds> {
+        self.copy?;
+        self.adds(store, zone, speakers)
+    }
+
     /// The copy the person asked for put on the clipboard, as the row stands in `feed`; whether there was one.
-    pub fn copied(&mut self, feed: &Feed) -> bool {
+    pub fn copied(&mut self, feed: &Feed, adds: Option<Adds>) -> bool {
         let (Some(form), Some(key)) = (self.copy.take(), self.shown()) else {
             return false;
         };
-        let text = feed.get(key).and_then(|row| record_detail::copy(row, form));
+        let text = feed
+            .get(key)
+            .and_then(|row| record_detail::copy(row, form, adds));
         self.said = match text.map(|t| clipboard::write_text(clipboard::Selection::Clipboard, &t)) {
             Some(Ok(())) => "copied".to_owned(),
             Some(Err(why)) => format!("not copied: {why}"),
@@ -795,7 +867,7 @@ mod tests {
 
     /// With no endpoint that lists another's values.
     fn view(l: &RecordList, feed: &Feed) -> PanelState {
-        l.view(feed, &[], &|_, _| None)
+        l.view(feed, (&[], None), &|_, _| None)
     }
 
     fn api(digest: u128, address: &str) -> Row {
@@ -1035,7 +1107,7 @@ mod tests {
             victim_act: None,
         };
         (a.safe_method, a.class) = (false, RecordClass::SecurityApi);
-        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), Opened::default())
+        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), Opened::default(), None)
             .iter()
             .map(|l| format!("{} {}", l.label, l.value))
             .collect();
@@ -1077,10 +1149,20 @@ mod tests {
         for (d, a) in [(1, "/c"), (2, "/a"), (3, "/b")] {
             put(&mut feed, api(d, a));
         }
+        let Row::Api(mut bare) = api(4, "/") else {
+            unreachable!()
+        };
+        bare.provenance = Provenance::Forced;
+        put(&mut feed, Row::Api(bare));
         assert!(l.fold(&feed));
         assert!(!l.fold(&feed), "an unchanged feed is no change");
         let shown = view(&l, &feed);
-        assert_eq!(mains(&shown)[1..], ["/a", "/b", "/c"]);
+        assert_eq!(
+            mains(&shown)[1..],
+            ["/a", "/b", "/c", "/"],
+            "what names nothing is last"
+        );
+        gone(&mut feed, api(4, "/"));
         l.act(PanelIntent::Sort, &shown).unwrap();
         put(&mut feed, api(1, "/z"));
         gone(&mut feed, api(2, "/a"));
@@ -1185,7 +1267,7 @@ mod tests {
         assert_eq!(q, ["b%20c", "a"], "the last value and an earlier one");
         has("status", "200");
         has("cookies", "session");
-        let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl);
+        let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl, None);
         assert_eq!(
             copied.as_deref(),
             Some("curl --globoff 'https://a.test/orders?q=b%20c' \\\n  -H 'x-key: k1'")
@@ -1212,11 +1294,11 @@ mod tests {
         feed.upsert(Row::Observed(dag));
         l.fold(&feed);
         let list_of = |_: &GroupKey, at: usize| (at > 0).then(|| list.clone());
-        let shown = l.view(&feed, &[], &list_of);
+        let shown = l.view(&feed, (&[], None), &list_of);
         let is_dag = |row: &RowView| matches!(&row.key, RowRef::Row(RowKey::Observed(k)) if k.template.len() > 1);
         let at = shown.rows.iter().position(is_dag).expect("it is listed");
         l.act(PanelIntent::Row(at), &shown).unwrap();
-        let shown = l.view(&feed, &[], &list_of);
+        let shown = l.view(&feed, (&[], None), &list_of);
         let d = shown.detail.as_ref().expect("the detail is shown");
         let said = |line: &DetailLine| (line.label.clone(), line.value.clone());
         let at = d

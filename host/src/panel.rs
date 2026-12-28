@@ -187,8 +187,9 @@ impl PanelView {
         if let Some((endpoint, part, split)) = self.api.take_split() {
             store.split(&endpoint, part, split);
         }
+        let adds = self.api.adds_to_copy(store, zone, speakers);
         let feed = store.feed();
-        turned |= self.findings.copied(feed) | self.api.copied(feed);
+        turned |= self.findings.copied(feed, None) | self.api.copied(feed, adds);
         turned |= page.is_some_and(|url| self.api.on_page(url));
         turned |= self.findings.fold(feed) | self.api.fold(feed);
         turned | self.egress.fold(feed) | self.gaps.fold(feed)
@@ -398,14 +399,18 @@ impl PanelView {
     pub fn state(
         &mut self,
         store: &RecordStore,
-        zone: &ZoneFetch,
+        zone: &mut ZoneFetch,
         speakers: &[Speaker],
     ) -> PanelState {
+        let adds = match self.tab {
+            Tab::Api => self.api.adds(store, zone, speakers),
+            _ => None,
+        };
         let feed = store.feed();
         let list_of = |key: &GroupKey, at| store.list_of(key, at).cloned();
         let mut state = match self.tab {
-            Tab::Findings => self.findings.view(feed, speakers, &list_of),
-            Tab::Api => self.api.view(feed, speakers, &list_of),
+            Tab::Findings => self.findings.view(feed, (speakers, None), &list_of),
+            Tab::Api => self.api.view(feed, (speakers, adds), &list_of),
             Tab::NotSent => self.egress.view(&|o, s, v| zone.grant(o, s, v)),
             Tab::Gaps => self.gaps.view(),
         };

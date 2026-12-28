@@ -1,6 +1,9 @@
 //! What the functions of a page ask for that nothing in it calls.
 
-use renderer_solver::{Came, Explorer, Visit, Waits};
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
+use renderer_solver::{Answer, Came, Explorer, Visit, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -448,5 +451,37 @@ fn a_hole_has_what_may_stand_there() {
     ];
     for of in expected {
         assert!(all.iter().any(|one| one == of), "{of}: {all:#?}");
+    }
+}
+
+/// What stands behind a reply that never came is there on the path that has one made up, and is clicked, whether the request was held back or failed.
+/// What its listener asks for has the page's own values.
+#[test]
+fn a_click_behind_no_reply_sends_what_the_page_has() {
+    let script = "const box = document.createElement('input'); box.id = 'mail'; document.body.append(box);
+        const invite = (email, role) => fetch('invite', { method: 'POST', body: JSON.stringify({ email, role: role || 'viewer' }) });
+        fetch('me').then(r => r.json()).then(me => { if (me.admin) {
+            const b = document.createElement('button'); b.textContent = 'Invite';
+            b.onclick = () => invite(document.querySelector('#mail').value); document.body.append(b); } });";
+    let failed = || Came::Answer {
+        answer: Answer::Failed,
+        took: 5.0,
+    };
+    for came in [failed, || Came::Unsent] {
+        let store = renderer_page::asked_store();
+        let markup = format!("<!doctype html><body><script>{script}</script>");
+        let mut explorer =
+            Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
+        explorer.measures_with(Box::new(ahem::Ahem::read()));
+        for _ in 0..200 {
+            explorer.turn(1000);
+            for ask in explorer.asks() {
+                explorer.came(ask.number, came());
+            }
+        }
+        let sent = explorer.records.iter();
+        let mut sent = sent.filter(|of| of.uncalled.is_none() && of.body.is_some());
+        let sent = parts(sent.next().expect("the click leads there"));
+        assert_eq!(sent[2], r#"{"email":"","role":"viewer"}"#);
     }
 }

@@ -14,6 +14,7 @@ use apiclient_view::surface::{
 };
 use apiclient_view::unknown::{Span, Stands, Unknown, Why};
 
+use crate::person_send::Adds;
 use crate::{plain_words, wire_body};
 
 /// What a value of the request is.
@@ -170,6 +171,8 @@ pub struct RequestText {
     /// The members of a body that has some, and else nothing.
     pub members: Vec<Member>,
     pub inputs: Vec<Input>,
+    /// What the browser has beside that, where a document is known that it is of.
+    pub adds: Option<Adds>,
     known: Mark,
     origin: String,
     /// What each input was to be called and what it is, beside `inputs`.
@@ -838,6 +841,7 @@ impl RequestText {
             body_lines: Vec::new(),
             members: Vec::new(),
             inputs: Vec::new(),
+            adds: None,
             known,
             origin: origin.to_owned(),
             asked: Vec::new(),
@@ -924,6 +928,38 @@ impl RequestText {
             .map(|(n, v, _)| (n, v))
     }
 
+    /// The headers that the browser has beside those of the page: the values of its cookies are the person's own, and no part of a copy.
+    fn added(&self) -> Vec<(&'static str, String)> {
+        let Some(adds) = &self.adds else {
+            return Vec::new();
+        };
+        let named = |name: &String| match &name[..] {
+            "" => "<value>".to_owned(),
+            name => format!("{name}=<value of {name}>"),
+        };
+        let cookies: Vec<String> = adds.cookies.iter().map(named).collect();
+        let all = [
+            ("Origin", adds.origin.clone()),
+            ("Referer", adds.referer.clone()),
+            ("Cookie", (!cookies.is_empty()).then(|| cookies.join("; "))),
+        ];
+        let all = all.into_iter();
+        all.filter_map(|(name, value)| Some((name, value?)))
+            .collect()
+    }
+
+    /// Fetch §5.4 Request class's `credentials`, where the page's is not what a script has that states none.
+    fn credentials(&self) -> Option<&'static str> {
+        let adds = self.adds.as_ref()?;
+        let rest = self.address.strip_prefix(&adds.page_origin);
+        let is_own = rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '?', '#']));
+        match (adds.is_credentialed, is_own) {
+            (true, false) => Some("include"),
+            (false, true) => Some("omit"),
+            _ => None,
+        }
+    }
+
     pub fn curl(&self) -> String {
         let mut c = format!("curl --globoff {}", shell(&self.address));
         if self.method != "GET" || self.body.is_some() {
@@ -937,6 +973,9 @@ impl RequestText {
                 format!("{name}: {value}")
             };
             let _ = write!(c, " \\\n  -H {}", shell(&header));
+        }
+        for (name, value) in self.added() {
+            let _ = write!(c, " \\\n  -H {}", shell(&format!("{name}: {value}")));
         }
         match &self.body {
             None => {}
@@ -955,11 +994,23 @@ impl RequestText {
     }
 
     pub fn fetch(&self) -> String {
-        let mut c = format!(
+        // The address is a page's text, which ends no comment that has it as a literal.
+        let mut c = match &self.adds {
+            Some(adds) => format!(
+                "// Run it on a page of {}, by which the browser sets Origin, Referer and the cookies.\n",
+                script(&adds.page_origin)
+            ),
+            None => String::new(),
+        };
+        let _ = write!(
+            c,
             "fetch({}, {{\n  method: {}",
             script(&self.address),
             script(&self.method)
         );
+        if let Some(credentials) = self.credentials() {
+            let _ = write!(c, ",\n  credentials: \"{credentials}\"");
+        }
         let headers: Vec<String> = self
             .sendable()
             .map(|(n, v)| format!("    [{}, {}]", script(n), script(v)))
@@ -1001,6 +1052,9 @@ impl RequestText {
         );
         for (n, v) in self.sendable() {
             let _ = write!(m, "{n}: {}\r\n", line(v));
+        }
+        for (name, value) in self.added() {
+            let _ = write!(m, "{name}: {}\r\n", line(&value));
         }
         let Some(Payload::Text(t)) = &self.body else {
             return self.body.is_none().then(|| m + "\r\n");
