@@ -119,9 +119,14 @@ impl Pump {
 
     /// The next event of any peer, every peer with an event served in turn, or the person's stop request
     /// once it arrives, or Due once `until` has passed with neither; None when no peer is left to report one. A
-    /// peer read here is not also read by its handle.
+    /// peer read here is not also read by its handle. Each call reads the peers, so that none waits for a caller
+    /// who always has something due.
     pub fn next_any(&self, until: Option<Instant>) -> Option<Next> {
-        self.0.borrow_mut().next_any(until)
+        let mut pump = self.0.borrow_mut();
+        if until.is_some_and(|until| Instant::now() >= until) {
+            pump.poll();
+        }
+        pump.next_any(until)
     }
 
     /// The person's stop or a `Waker`'s wake, for a zone whose window still takes the person's acts once
