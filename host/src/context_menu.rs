@@ -51,7 +51,11 @@ pub fn rows(asked: &Menu, ways: [bool; 2]) -> Vec<Option<Row>> {
     let mut parts: Vec<Vec<Option<Row>>> = Vec::new();
     if asked.link.is_some() {
         let opens = Does::Asks(Choice::OpensLink);
-        parts.push(vec![on("Open link in new tab", opens)]);
+        let apart = Does::Asks(Choice::OpensLinkApart);
+        parts.push(vec![
+            on("Open link in new tab", opens),
+            on("Open link in new window", apart),
+        ]);
         parts.push(vec![on("Copy link address", Does::CopiesLink)]);
     }
     if asked.image.is_some() {
@@ -370,6 +374,7 @@ mod tests {
         };
         let link = [
             "Open link in new tab",
+            "Open link in new window",
             "-",
             "Copy link address",
             "-",

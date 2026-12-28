@@ -35,7 +35,8 @@ back once and confirms it once, and compares what the server was asked with that
 stands before the person, what the server was asked and what each page knows of whether it is seen.
 
 `testing/window_popups_native.mjs` has a page open popups, move, size, raise and close them, and does with each window what a person does, so that
-one goes on when another is closed and the session ends with the last.
+one goes on when another is closed and the session ends with the last. `testing/window_browsers_native.mjs` opens windows as the person does, takes a tab
+off its strip and into that of another window, and looks that its page goes on as it stood.
 
 `testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
 another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before

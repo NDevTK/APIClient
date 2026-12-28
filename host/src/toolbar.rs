@@ -18,7 +18,7 @@ const SELECTED: u32 = 0x00b9_d6fb;
 const ALARM: u32 = 0x00fc_e8e6;
 
 /// In logical pixels: how high the strip and the toolbar are, how far a button is from the next, and how wide a tab may be.
-const STRIP_HEIGHT: f32 = 36.0;
+pub const STRIP_HEIGHT: f32 = 36.0;
 const BAR_HEIGHT: f32 = 44.0;
 const STEP: f32 = 34.0;
 const TAB_WIDTH: f32 = 260.0;

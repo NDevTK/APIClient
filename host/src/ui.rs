@@ -24,6 +24,7 @@ use crate::quit_watch::{QuitWatch, Rests};
 use crate::screen::{Above, Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
 use crate::solving::{Hearer, Root};
 use crate::tab_strip_model::TabId;
+use crate::toolbar;
 
 /// What the person did in the window.
 pub enum PersonAct {
@@ -39,6 +40,8 @@ pub enum PersonAct {
     Page(Root, visit::Pointer),
     /// The person took a tab to another place among the others.
     MovesTab(TabId, usize),
+    /// Lets a tab go beside the strip, there on the screen.
+    TakesTab(TabId, (f64, f64)),
     /// The person gave the panel this width, in logical pixels.
     PanelWidth(u32),
     /// The window is so large now, and on this screen.
@@ -72,6 +75,10 @@ pub struct Link {
     pub open_menu: Box<dyn Fn(context_menu::Offer) + Send>,
     /// This document, of a tab or of a frame in one, is there no more.
     pub lets_go: Box<dyn Fn(Root) + Send>,
+    /// Another window shows this page from now on.
+    pub hands: Box<dyn Fn(Root, Takes) + Send>,
+    /// Has this one show such a page.
+    pub takes: Takes,
     /// The document has what `PersonAct::Draws` asked by the first number in its frame of the second.
     pub is_drawn: Box<dyn Fn(Root, u32, u32) + Send>,
     /// Says why nothing else is shown yet.
@@ -95,6 +102,9 @@ pub struct Link {
     pub waker: Sender<Waker>,
 }
 
+/// Hands a window what another had of a page.
+pub type Takes = Arc<dyn Fn(Root, Box<TabView>) + Send + Sync>;
+
 /// What the zone hands the window's thread.
 enum Told {
     Shows(Arc<Shown>),
@@ -104,6 +114,9 @@ enum Told {
     Picks(Option<Offer>),
     Menu(context_menu::Offer),
     Gone(Root),
+    /// The page of this document is shown by another window from now on, which takes what is here of it.
+    Hands(Root, Takes),
+    Takes(Root, Box<TabView>),
     Drawn(Root, u32, u32),
     Says(&'static str),
     /// The pointer looks so over the page or the panel.
@@ -232,6 +245,7 @@ pub fn ends(
     let (shows, says, confirms) = (teller(), teller(), teller());
     let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
     let (goes, picks) = (teller(), teller());
+    let (hands, takes) = (teller(), teller());
     let (raises, fills) = (window.clone(), window.clone());
     let (stands, names) = (window.clone(), window.clone());
     let (menus, drawn) = (teller(), teller());
@@ -243,6 +257,8 @@ pub fn ends(
         pick: Box::new(move |offer| picks(Told::Picks(offer))),
         open_menu: Box::new(move |offer| menus(Told::Menu(offer))),
         lets_go: Box::new(move |root| goes(Told::Gone(root))),
+        hands: Box::new(move |root, to| hands(Told::Hands(root, to))),
+        takes: Arc::new(move |root, of| takes(Told::Takes(root, of))),
         is_drawn: Box::new(move |root, number, frame| drawn(Told::Drawn(root, number, frame))),
         say: Box::new(move |text| says(Told::Says(text))),
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
@@ -523,7 +539,11 @@ impl Ui {
                 pressed: false,
                 ..
             } => {
-                self.held = None;
+                if let Some(tab) = self.held.take().filter(|_| self.is_off_strip()) {
+                    let [x, y] = [self.pointer.0, self.pointer.1].map(|at| at / self.scale);
+                    let at = (self.origin.0 + x, self.origin.1 + y);
+                    self.act(PersonAct::TakesTab(tab, at));
+                }
                 if let (Some(_), Some(width)) = (self.dragged.take(), self.panel_width) {
                     self.act(PersonAct::PanelWidth(width.round() as u32));
                 }
@@ -593,8 +613,20 @@ impl Ui {
         self.lay_out(self.width, self.height);
     }
 
-    /// The tab that the pointer holds goes where that is.
+    /// Whether the pointer is so far from the tab strip that a tab it holds comes off (tab_drag_controller.cc, `GetDetachY`).
+    fn is_off_strip(&self) -> bool {
+        const MAGNETISM: f64 = 15.0;
+        let [x, y] = [self.pointer.0, self.pointer.1].map(|at| at / self.scale);
+        let width = f64::from(self.width) / self.scale;
+        let is_on = |at: f64, most: f64| (-MAGNETISM..most + MAGNETISM).contains(&at);
+        !(is_on(x, width) && is_on(y, f64::from(toolbar::STRIP_HEIGHT)))
+    }
+
+    /// The tab that the pointer holds goes where that is, on the strip.
     fn drag_tab(&mut self, held: TabId) {
+        if self.is_off_strip() {
+            return;
+        }
         let tabs = self.tabs();
         let is = tabs.iter().position(|of| of.id == held);
         let to = self.parts.tab_at(self.pointer.0, tabs.len());
@@ -926,6 +958,23 @@ impl Shell for Ui {
                     let is_its = |_: &Root, of: &mut TabView| of.page.root() == Some(root);
                     self.pages.extract_if(.., is_its).for_each(drop);
                     self.pages.values_mut().for_each(|of| of.gone(root));
+                }
+                Told::Hands(root, to) => {
+                    if let Some(mut of) = self.pages.remove(&root) {
+                        of.picker = None;
+                        to(root, Box::new(of));
+                    }
+                }
+                Told::Takes(root, mut of) => {
+                    // A picture of it may have come here before.
+                    let newer = self.pages.remove(&root);
+                    newer
+                        .iter()
+                        .flat_map(TabView::pictures)
+                        .for_each(|new| of.show(new));
+                    self.pages.insert(root, *of);
+                    self.is_other = true;
+                    self.place_pages();
                 }
                 Told::Drawn(root, number, frame) => {
                     if number == self.asks

@@ -12,7 +12,7 @@ use crate::history;
 use crate::member::{Built, steps, web};
 use crate::mouse;
 use crate::picture_document;
-use crate::request::Aim;
+use crate::request::{Aim, Disposition};
 use crate::smil;
 use crate::state::{self, States};
 use crate::window;
@@ -394,12 +394,16 @@ fn click_on(s: &mut Step<'_, '_>, r: Ref<Node>, event: Ref<Object>, then: i32) -
 fn go(s: &mut Step<'_, '_>, this: Ref<Node>, event: Ref<Object>) -> Next {
     let store: &Store = s.interpreter.store;
     let member = |name| event::member(s.mem, event, Home::MouseEvent, name);
-    let keys = ["ctrlKey", "metaKey", "shiftKey"].map(|key| member(key) == Value::TRUE);
-    let [control, meta, shift] = keys;
-    let is_middle = button(store, s.mem, event) == Some(1);
+    let keys = ["ctrlKey", "metaKey", "shiftKey", "altKey"].map(|key| member(key) == Value::TRUE);
+    let [control, meta, shift, alt] = keys;
+    let is_tab = control || meta || button(store, s.mem, event) == Some(1);
     // Blink's NavigationPolicyFromEventModifiers.
-    let is_behind = (control || meta || is_middle) && !shift;
-    let is_elsewhere = is_behind || shift;
+    let stands = match (is_tab, shift) {
+        (true, true) => Some(Disposition::Front),
+        (true, false) => Some(Disposition::Behind),
+        (false, true) => Some(Disposition::Window),
+        (false, false) => None,
+    };
     let Some(href) = link(store, s.mem, this) else {
         return Next::Return(Value::UNDEFINED);
     };
@@ -416,9 +420,11 @@ fn go(s: &mut Step<'_, '_>, this: Ref<Node>, event: Ref<Object>) -> Next {
         return Next::Return(Value::UNDEFINED);
     };
     let mut aim = aim_of(s, this, None);
-    if is_elsewhere {
+    if let Some(stands) = stands {
         (aim.window, aim.is_alone) = ("_blank".to_owned(), true);
-        aim.is_behind = is_behind;
+        aim.stands = stands;
+    } else if alt {
+        aim.download.get_or_insert_default();
     }
     let is_persons = event::flags(s.mem, event) & event::flag::TRUSTED != 0;
     history::follow(s, to, aim, (Value::object(this), is_persons))
@@ -456,7 +462,7 @@ pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
     Aim {
         replaces: false,
         is_alone: has("noopener") || has("noreferrer") || window == "_blank" && !has("opener"),
-        is_behind: false,
+        stands: Disposition::Front,
         popup: None,
         window,
         policy,
