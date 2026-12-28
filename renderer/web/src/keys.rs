@@ -127,6 +127,22 @@ impl Given {
         ))
     }
 
+    /// WebFrameWidgetImpl::HandleKeyEvent: whether it asks for the menu of the browser.
+    fn is_of_menu(&self) -> bool {
+        let Keys {
+            alt,
+            control,
+            meta,
+            shift,
+        } = self.keys;
+        let is_one = match &self.key[..] {
+            "ContextMenu" => !shift,
+            "F10" => shift,
+            _ => false,
+        };
+        self.is_down && is_one && !(alt || control || meta)
+    }
+
     /// Whether it is a key of the commands Copy or Cut, and then whether of the second. That of Paste comes back with the text.
     fn copies(&self) -> Option<bool> {
         let Keys {
@@ -166,7 +182,7 @@ impl Given {
 }
 
 /// The element that the keys go to: what has the focus, or else the body or the root.
-fn target(s: &Step<'_, '_>) -> Ref<Node> {
+pub fn target(s: &Step<'_, '_>) -> Ref<Node> {
     let of = window::document(s.interpreter, s.mem);
     let body = || document::body(s.mem, of).some();
     let root = || crate::node::document_element(s.mem, of).some();
@@ -244,6 +260,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             )
         }
         DOWN | PRESSED if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
+        DOWN if of.is_of_menu() => s.run_last(web(store).menu_by_key, []),
         // §6.10.1 "close request".
         DOWN if of.key == "Escape" => {
             let machine = web(store).raised.escapes;

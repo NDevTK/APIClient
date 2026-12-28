@@ -11,9 +11,9 @@ use crate::style::Blocks;
 use crate::trusted_types::{self, Takes};
 use crate::visit::Noted;
 use crate::{
-    BUILT, canvas, collection, custom_elements, event, handler, intersection, iterable, module,
-    named, picker, platform, popover, reflect, rendering, resize, script, search_params, sheets,
-    storage, svg, tasks, toggling, url_record, window,
+    BUILT, canvas, collection, context_menu, custom_elements, event, handler, intersection,
+    iterable, module, named, picker, platform, popover, reflect, rendering, resize, script,
+    search_params, sheets, storage, svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_base::Text;
@@ -233,6 +233,10 @@ pub struct Web {
     pub choice_tells: Machine,
     pub choice_shows: Machine,
     /// See `picker`.
+    /// See `context_menu`.
+    pub menu_opens: Machine,
+    pub menu_by_key: Machine,
+    pub menu_does: Machine,
     pub picker_opens: Machine,
     pub picker_fits: Machine,
     pub picker_shows: Machine,
@@ -1171,6 +1175,9 @@ pub fn tables(is_asked: bool) -> Tables {
         1,
         crate::select_type::shows_end,
     );
+    let menu_opens = machine(&mut tables, "menu_opens", 0, context_menu::opens);
+    let menu_by_key = machine(&mut tables, "menu_by_key", 4, context_menu::by_key);
+    let menu_does = machine(&mut tables, "menu_does", 0, context_menu::does);
     let picker_opens = machine(&mut tables, "picker_opens", 0, picker::opens);
     let picker_fits = machine(&mut tables, "picker_fits", 0, picker::fits);
     let picker_shows = machine(&mut tables, "picker_shows", 1, picker::shows_chosen);
@@ -1457,6 +1464,9 @@ pub fn tables(is_asked: bool) -> Tables {
         refocus,
         choice_tells,
         choice_shows,
+        menu_opens,
+        menu_by_key,
+        menu_does,
         picker_opens,
         picker_fits,
         picker_shows,

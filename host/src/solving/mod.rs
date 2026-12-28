@@ -30,8 +30,8 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Act as OfPointer, Content, Did, Input, LONGEST, Opens, Owner, Place, Size, Stores, Target,
-    Window,
+    Act as OfPointer, Choice, Content, Did, Input, LONGEST, Opens, Owner, Place, Size, Stores,
+    Target, Window,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -1431,6 +1431,20 @@ impl Solving {
         let tab = self.windows.tab_of(id, own);
         let focused = tab.and_then(|tab| self.windows.focused(tab));
         focused.unwrap_or((id, own))
+    }
+
+    /// They chose this in the menu for a document, which is an act of theirs in it as a key is.
+    pub fn chooses(&mut self, (page, document): Root, choice: Choice) {
+        if let Some(page) = self.pages.get_mut(&page) {
+            page.pressed = Some(Instant::now());
+        }
+        self.tells(page, document, Input::Menu { choice });
+    }
+
+    /// The document that this one is seen in a window with: its own, or that around it.
+    pub fn outer(&self, (page, document): Root) -> Option<Root> {
+        let of = self.pages.get(&page)?;
+        Some((page, of.outer_of(document)))
     }
 
     /// The person pastes a text into the document of a tab: into that which has the focus there.

@@ -124,7 +124,7 @@ fn is_of_mouse(kind: &str) -> bool {
 }
 
 /// The event of this type at the target, for the act.
-fn event_of(s: &mut Step<'_, '_>, kind: &str, act: &Pointer, related: Value) -> Value {
+pub fn event_of(s: &mut Step<'_, '_>, kind: &str, act: &Pointer, related: Value) -> Value {
     let number = |of: f64| Value::number(of);
     let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
     let mouse = Value::name(s.interpreter.store.name("mouse").0);
@@ -619,6 +619,12 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     if temporal::opens_by(states, node::of_value(at), part) {
                         return s.run(web(store).picker_opens, [at], GOT, TELLS);
                     }
+                }
+                "contextmenu" if !is_canceled => {
+                    let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
+                    let [left, top] = act.at.map(Value::number);
+                    let given = [at.expect("a target"), left, top, Value::FALSE];
+                    return s.run(web(store).menu_opens, given, GOT, TELLS);
                 }
                 "wheel" if !is_canceled => return s.to(SCROLLS),
                 "mousemove" if !is_canceled && act.buttons & 1 != 0 => return s.to(DRAGS),
