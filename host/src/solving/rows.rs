@@ -14,7 +14,7 @@ use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
     ApiRow, AttackerPart, AttackerRoots, Body, BodyContent, Construct, Domain, Example, FindingRow,
-    Header, InputClass, LeftRequest, Location, Param, PartKind, Provenance, RecordClass,
+    Header, InputClass, LeftRequest, Location, Param, PartKind, Provenance, RecordClass, RequestOf,
     RequestPart, SentHere, SourceInput, UrlAuthority,
 };
 use apiclient_view::unknown::{Read, Span, Stands, Unknown, Why, spelled};
@@ -419,6 +419,23 @@ fn credentials(of: &Credentials) -> &'static str {
     }
 }
 
+/// The requests that values of it came of the replies to.
+fn replies(record: &Record, told: &Told) -> Vec<(String, RequestOf)> {
+    let runs = record.runs();
+    let read: BTreeSet<u32> = (runs.iter())
+        .flat_map(|run| run.from.iter().map(|place| place.source))
+        .collect();
+    let read = read
+        .into_iter()
+        .filter_map(|source| record.sources.get(source as usize));
+    let of = read.filter_map(|of| {
+        let record = of.reply_to?;
+        let row = told.row_of(record)?;
+        Some((of.name.to_string(), RequestOf { record, row }))
+    });
+    of.collect()
+}
+
 /// `told`: what the paths of its document were asked.
 pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told: &Told) -> ApiRow {
     let is_forced = record.given > 0;
@@ -528,6 +545,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         strays: record.sources.iter().filter(|of| !of.is_visits).count() as u32 + record.given,
         asked: told.trail(record.needs),
         made: None,
+        replies: replies(record, told),
         door: match asked.map(|asked| asked.destination) {
             Some(Destination::None) | None => "fetch".to_owned(),
             Some(destination) => destination.name().to_owned(),
@@ -797,6 +815,7 @@ mod tests {
                 held: words(),
             }),
             bound: Bound::Nothing,
+            reply_to: None,
         };
         let of = |text: &str| {
             let from = held.find(text).unwrap() as u32;

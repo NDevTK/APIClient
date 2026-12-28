@@ -35,6 +35,7 @@ use renderer_dom::shadow::{self, Fold};
 use renderer_dom::{Kind, QName, Space, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
+use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Early, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
@@ -510,6 +511,24 @@ pub const PRESSED: i32 = 16;
 /// It came by its key, for which the text of an input is chosen as a whole.
 pub const TABBED: i32 = 8;
 
+/// What `refocus` is asked once the selection went elsewhere, as Blink's FrameSelection::SetFocusedNodeIfNeeded: a host of edits takes the
+/// focus from another when the selection comes into it, also from a control that stands in it.
+pub fn follows(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[Value; 2]> {
+    if !page_focus::has(interpreter, mem) {
+        return None;
+    }
+    let host = edits::host(interpreter, mem)?;
+    let states = States {
+        store: interpreter.store,
+        mem,
+    };
+    // The body of a document that is edited as a whole takes none, and then nothing has it.
+    let to = Some(host).filter(|host| states.is_host_of_edits(*host));
+    let is_new = to != kept::focused(mem, window::document(interpreter, mem));
+    let to = to.map_or(Value::HOLE, Value::object);
+    is_new.then_some([to, Value::int(SCRIPTED | PRESSED)])
+}
+
 /// §6.6.6 focus ( options ), whose members lie in the order of their names.
 fn focus(s: &mut Step<'_, '_>) -> Next {
     const FOUND: usize = OWN;
@@ -733,6 +752,8 @@ pub fn framed(s: &mut Step<'_, '_>) -> Next {
     let ends = Next::Return(Value::UNDEFINED);
     if s.at(A) != Value::TRUE {
         let Some(found) = kept::focused(s.mem, page) else {
+            // It left without a word, and no later frame has more to say of it.
+            kept::see(s.mem, page);
             return ends;
         };
         let is_able = need!(is_focusable(s, found));

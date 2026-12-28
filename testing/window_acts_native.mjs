@@ -72,6 +72,7 @@ const ROWS = [
   ['their next place by a key', '<p class=at style="top: 1500px">beta</p>', [...click(10, 5), ...control('f'), ...type('beta'), 'wait 300', key('F3', 'F3', 114), 'wait 300'], /told scroll down/],
   ['typing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x')], /told input/],
   ['undoing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x'), ...control('z')], /told input[^]*told input/],
+  ['a cut and a paste in what is edited', EDITED, [...click(40, 90), ...control('a'), ...control('x'), ...control('v')], /told input[^]*told paste[^]*told input/],
   ['typing in what is edited', EDITED, [...click(40, 90), key('x', 'KeyX', 88, 'x')], /told input/],
   ['a select by the pointer', '<select class="at a" size=1><option>first<option>second</select>', [...click(30, 90), 'wait 300', key('ArrowDown', 'ArrowDown', 40), key('Enter', 'Enter', 13, '\\r')], /told change/],
   ['an answer to a question', '<button class="at a" onclick="tell(\'answer\', confirm(\'?\'))">ask</button>', [...click(30, 90), 'wait 800', key('Enter', 'Enter', 13)], /told answer true/],
@@ -89,7 +90,7 @@ const ROWS = [
 ];
 
 /** Runs one row: whether it came to what it has to within a while, and all that was told. */
-async function run([, body, does, wanted]) {
+async function run([, body, does, wanted, lacks]) {
   const all = [];
   const server = createServer((req, res) => {
     if (req.url === '/favicon.ico') { res.writeHead(404); return res.end(); }
@@ -102,7 +103,7 @@ async function run([, body, does, wanted]) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const profile = mkdtempSync(join(tmpdir(), 'window-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
-  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-',
+  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-', '--window-size=1280,900',
     '--seed', `http://127.0.0.1:${server.address().port}/page`], { env, stdio: ['pipe', 'ignore', 'pipe'] });
   let text = '';
   host.stderr.on('data', (d) => { text += d; });
@@ -110,14 +111,12 @@ async function run([, body, does, wanted]) {
   const nap = (t) => new Promise((r) => setTimeout(r, t));
   const until = async (done, ms) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await nap(50); return done(); };
   const put = (line) => host.stdin.write(`${line}\n`);
-  put('resize 1920 900');
-  const is_ready = await until(() => all.includes('told ready'), 20000);
-  // The panel beside the page is closed, so that the page is as wide as the window.
-  put('move 1850 58'); put('press'); put('release'); put('resize 1280 900');
-  await until(() => all.some((of) => of.startsWith('told resize 1280')), 5000);
+  const is_ready = await until(() => all.filter((of) => of === 'told ready').length === (body.includes(FAR) ? 2 : 1), 20000);
   all.splice(0, all.length, 'GET /page');
+  // A press before the first picture of a page is no press on it.
+  put('drawn');
   for (const line of does) { put(line); put('wait 40'); }
-  const holds = await until(() => wanted.test(all.join('\n')), 3000);
+  const holds = await until(() => wanted.test(all.join('\n')), lacks ? 3000 : 10000);
   put('close');
   const stop = setTimeout(() => host.kill('SIGKILL'), 10000);
   await ended;

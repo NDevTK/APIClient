@@ -2,20 +2,22 @@
 //! worked out as the tree has them, and the way back, Blink's UndoStack. The state of all of it lies in the page's own records, so a path has
 //! its own.
 //!
-//! Residual. Not covered: cutting and pasting by a person, and a text that is composed. The next diffs build: `clipboard` over `does`, and the
-//! composition events with the host's input method. Absence shows as: a paste that writes nothing, and a Japanese text that cannot be
-//! written.
+//! Residual. Not covered: a text that is composed. The next diff builds: the composition events with the host's input method. Absence shows as:
+//! a Japanese text that cannot be written.
 
 use crate::character_data;
 use crate::control;
+use crate::data_transfer;
 use crate::editing::commands::{Command, Separator};
 use crate::editing::draft::{Change, Draft, Id, New, Spot};
 use crate::editing::frame_selection;
+use crate::editing::replace::How;
 use crate::editing::steps::{self, By, Place, Way};
 use crate::editing::style::{PROPS, Prop, Styles};
 use crate::editing::undo;
 use crate::element;
 use crate::event;
+use crate::focus;
 use crate::member::web;
 use crate::state::States;
 use crate::target::OUTSIDE;
@@ -53,6 +55,9 @@ pub enum Kind {
     Paste,
     Undo,
     Redo,
+    InsertHtml,
+    InsertRule,
+    InsertImage,
     Bold,
     Italic,
     Underline,
@@ -68,7 +73,7 @@ pub enum Kind {
     Unlink,
 }
 
-const KINDS: [(Kind, &str); 26] = [
+const KINDS: [(Kind, &str); 29] = [
     (Kind::InsertText, "insertText"),
     (Kind::InsertParagraph, "insertParagraph"),
     (Kind::InsertLineBreak, "insertLineBreak"),
@@ -82,13 +87,16 @@ const KINDS: [(Kind, &str); 26] = [
     (Kind::Paste, "insertFromPaste"),
     (Kind::Undo, "historyUndo"),
     (Kind::Redo, "historyRedo"),
+    // Chrome 159 has no type for these.
+    (Kind::InsertHtml, ""),
+    (Kind::InsertRule, ""),
+    (Kind::InsertImage, ""),
     (Kind::Bold, "formatBold"),
     (Kind::Italic, "formatItalic"),
     (Kind::Underline, "formatUnderline"),
     (Kind::StrikeThrough, "formatStrikeThrough"),
     (Kind::Subscript, "formatSubscript"),
     (Kind::Superscript, "formatSuperscript"),
-    // Chrome 159 has no type for these.
     (Kind::ForeColor, ""),
     (Kind::BackColor, ""),
     (Kind::FontName, ""),
@@ -169,7 +177,7 @@ const TEXT: i32 = 2;
 const SAYS: i32 = 3;
 const FIELD: i32 = 4;
 
-/// The host whose content the selection is in.
+/// The host whose content the selection begins in.
 pub fn host(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Node>> {
     let state = frame_selection::found(interpreter, mem)?;
     let places = frame_selection::places(interpreter, mem, state)?;
@@ -177,7 +185,8 @@ pub fn host(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Node>> {
         store: interpreter.store,
         mem,
     };
-    host_of(states, places[0])
+    let is_back = frame_selection::order(mem, places[0], places[1]).is_gt();
+    host_of(states, places[usize::from(is_back)])
 }
 
 /// The host that a place is in, or the root of a document that is edited.
@@ -317,9 +326,18 @@ fn with<R>(
             typing,
             by_css,
             removes: &[],
+            keeps_texts: false,
+            is_exact: false,
             link: None,
         })
     })
+}
+
+/// What a command is given: a text, or the nodes of a fragment.
+#[derive(Default)]
+struct Given {
+    text: Vec<u16>,
+    nodes: Vec<Ref<Node>>,
 }
 
 /// Works a command out in the host.
@@ -328,7 +346,7 @@ fn plan(
     kind: Kind,
     host: Ref<Node>,
     chosen: [Point; 2],
-    given: &[u16],
+    given: &Given,
 ) -> Early<Option<Plan>> {
     let to = far(s, kind, chosen)?;
     let mut work = 0;
@@ -361,6 +379,7 @@ impl Command<'_> {
     /// Has the caret be where one stands.
     fn rests(&mut self) {
         if self.is_caret()
+            && !self.is_exact
             && let Some(at) = self.draft.canonical(self.at[0])
         {
             self.at = [at, at];
@@ -368,7 +387,8 @@ impl Command<'_> {
     }
 
     /// Does one, and says whether there was anything to do it at.
-    fn does(&mut self, kind: Kind, given: &[u16], to: Option<Spot>) -> bool {
+    fn does(&mut self, kind: Kind, given: &Given, to: Option<Spot>) -> bool {
+        let Given { text: given, nodes } = given;
         if self.draft.canonical(self.at[0]).is_none() {
             return false;
         }
@@ -390,7 +410,25 @@ impl Command<'_> {
             Kind::CreateLink => return self.create_link(given),
             Kind::Unlink => return self.unlink(),
             Kind::Cut => self.delete_selection(),
-            Kind::Paste => self.insert_text(given),
+            Kind::Paste => {
+                let fragment = self.fragment_of(given);
+                let how = How {
+                    matches: true,
+                    is_paste: true,
+                };
+                self.replaces(fragment, how);
+            }
+            Kind::InsertHtml | Kind::InsertRule | Kind::InsertImage => {
+                let fragment = match kind {
+                    Kind::InsertHtml => self.fragment_from(nodes),
+                    _ => self.fragment_with(kind == Kind::InsertRule, given),
+                };
+                let how = How {
+                    matches: false,
+                    is_paste: false,
+                };
+                self.replaces(fragment, how);
+            }
             Kind::Undo | Kind::Redo => unreachable!("they are of `turns_back`"),
             _ => {
                 match kind.deletes().expect("the others are above").1 {
@@ -668,12 +706,22 @@ pub fn applies(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// The `data` and the `dataTransfer` of its events: Input Events Level 2 §4.1.3 and §4.1.4.
+fn carried(s: &mut Step<'_, '_>, kind: Kind, data: Value, is_plain: bool) -> [Value; 2] {
+    if kind != Kind::Paste || is_plain {
+        return [data, Value::NULL];
+    }
+    let text = text::whole(s.interpreter.store, s.mem, data).to_string();
+    let made = data_transfer::with(s.interpreter, s.mem, Some(("text/plain", &text)));
+    [Value::NULL, Value::object(made)]
+}
+
 /// An InputEvent of a command.
 fn event(
     s: &mut Step<'_, '_>,
     name: &str,
     kind: &str,
-    data: Value,
+    [data, transfer]: [Value; 2],
     flags: u16,
     of: Option<[Point; 2]>,
 ) -> Value {
@@ -685,6 +733,7 @@ fn event(
         ("view", Value::object(global)),
         ("inputType", Value::name(store.name(kind).0)),
         ("data", data),
+        ("dataTransfer", transfer),
     ];
     if let Some([start, end]) = of {
         let state = Row::value(ranges::fixed(s.mem, start, end));
@@ -714,7 +763,8 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
     const BEGINS: i32 = 1;
     const PLANS: i32 = 2;
     const CHOOSES: i32 = 3;
-    const DONE: i32 = 4;
+    const TELLS: i32 = 4;
+    const DONE: i32 = 5;
     const LINE_FEED: u16 = 0x0A;
     let store: &Store = s.interpreter.store;
     let kind = Kind::of(s.at(A).as_int().expect("a command"));
@@ -723,9 +773,14 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
         Value::HOLE => Value::NULL,
         data => data,
     };
-    let mut given = match data {
-        Value::NULL => Vec::new(),
-        data => text::units(store, s.mem, data),
+    let mut nodes = Vec::new();
+    let mut given = match (data, kind) {
+        (Value::NULL, _) => Vec::new(),
+        (data, Kind::InsertHtml) => {
+            nodes = node::children(s.mem, node::of_value(data)).collect();
+            Vec::new()
+        }
+        (data, _) => text::units(store, s.mem, data),
     };
     let (mut kind, mut data) = (kind, data);
     let input_type = kind.input_type();
@@ -764,6 +819,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
             if is_plain && kind == Kind::InsertParagraph {
                 kind = Kind::InsertLineBreak;
             }
+            let given = Given { text: given, nodes };
             let Some(plan) = need!(plan(s, kind, host, chosen, &given)) else {
                 return Next::Return(Value::FALSE);
             };
@@ -772,23 +828,43 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                     Some(_) => plan.takes.map(|(id, at)| Place::Tree((real(&[], id), at))),
                     None => chosen.map(Place::Tree),
                 };
-                let takes = need!(frame_selection::adjusted(s, takes)).map(point_of);
+                // Ends between which nothing is seen are those of a caret.
+                let takes = match plan.from {
+                    [start, end] if start == end && kind.deletes().is_none() => {
+                        [Place::Tree((real(&[], start.0), start.1)); 2]
+                    }
+                    _ => takes,
+                };
+                let is_caret = takes[0] == takes[1];
+                let mut takes = need!(frame_selection::adjusted(s, takes)).map(point_of);
+                if is_caret {
+                    takes[0] = takes[1];
+                }
                 let cancelable = event::flag::CANCELABLE;
+                let carried = carried(s, kind, data, is_plain);
                 let event = event(
                     s,
                     "beforeinput",
                     kind.input_type(),
-                    data,
+                    carried,
                     cancelable,
                     // What has texts alone tells of no nodes.
                     (!is_plain).then_some(takes),
                 );
-                let given = [event, Value::object(host), Value::int(OUTSIDE)];
-                return s.run(dispatch, given, GOT, BEGINS);
+                // A control in the host that has the keys hears of it.
+                let page = window::document(s.interpreter, s.mem);
+                let is_in = |r: &Ref<Node>| {
+                    let states = States { store, mem: s.mem };
+                    host_of(states, Place::Tree((*r, 0))) == Some(host)
+                };
+                let at = renderer_dom::focus::focused(s.mem, page).filter(is_in);
+                let at = Value::object(at.unwrap_or(host));
+                return s.run(dispatch, [event, at, Value::int(OUTSIDE)], GOT, BEGINS);
             }
             // A look that is given to a text is told of though the text had it.
-            let is_quiet =
-                plan.changes.is_empty() && !(kind.gives_look() && chosen[0] != chosen[1]);
+            let is_told =
+                matches!(kind, Kind::InsertHtml) || kind.gives_look() && chosen[0] != chosen[1];
+            let is_quiet = plan.changes.is_empty() && !is_told;
             if !plan.did || is_quiet {
                 if plan.did {
                     set_typing(s.interpreter, s.mem, chosen[0], &plan.typing);
@@ -844,7 +920,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                 let (r, offset) = (node::of_value(at(i)), at(i + 1).as_int().expect("a place"));
                 (r, offset as u32)
             };
-            let (ends, told) = ([point(0), point(2)], at(4));
+            let ends = [point(0), point(2)];
             if ends.iter().all(|(r, at)| {
                 node::is_connected(s.mem, *r) && *at <= ranges::length(store, s.mem, *r)
             }) {
@@ -853,6 +929,14 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                 // The changes moved it already, and a script hears of that.
                 frame_selection::schedule(s.interpreter, s.mem, state);
             }
+            match focus::follows(s.interpreter, s.mem) {
+                Some(given) => s.run(web(store).refocus, given, GOT, TELLS),
+                None => s.to(TELLS),
+            }
+        }
+        TELLS => {
+            let cells = *s.mem.get(s.row(NODES)).cells;
+            let told = cells.get(s.mem, 4).expect("what a script hears");
             let host = s.object(HOST);
             if !node::is_connected(s.mem, host) {
                 return Next::Return(Value::TRUE);
@@ -863,11 +947,14 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                     .to_string(),
                 _ => input_type.to_owned(),
             };
-            let data = match kind {
-                Kind::InsertText | Kind::Paste | Kind::CreateLink => data,
-                _ => Value::NULL,
+            let is_plain = is_plain(States { store, mem: s.mem }, host);
+            let carried = match kind {
+                Kind::InsertText | Kind::Paste | Kind::CreateLink => {
+                    carried(s, kind, data, is_plain)
+                }
+                _ => [Value::NULL; 2],
             };
-            let event = event(s, "input", &told, data, 0, None);
+            let event = event(s, "input", &told, carried, 0, None);
             let given = [event, Value::object(host), Value::int(OUTSIDE)];
             s.run(dispatch, given, GOT, DONE)
         }
@@ -927,7 +1014,7 @@ pub fn turns_back(s: &mut Step<'_, '_>) -> Next {
             let at = host.or_else(|| renderer_dom::focus::focused(s.mem, page));
             let ends = host.and_then(|_| chosen(s));
             let (name, flags) = (kind.input_type(), event::flag::CANCELABLE);
-            let event = event(s, "beforeinput", name, Value::NULL, flags, ends);
+            let event = event(s, "beforeinput", name, [Value::NULL; 2], flags, ends);
             let given = [
                 event,
                 Value::object(at.unwrap_or(page)),
@@ -963,7 +1050,7 @@ pub fn turns_back(s: &mut Step<'_, '_>) -> Next {
             if !node::is_connected(s.mem, host) {
                 return Next::Return(Value::TRUE);
             }
-            let event = event(s, "input", kind.input_type(), Value::NULL, 0, None);
+            let event = event(s, "input", kind.input_type(), [Value::NULL; 2], 0, None);
             let given = [event, Value::object(host), Value::int(OUTSIDE)];
             s.run(dispatch, given, GOT, DONE)
         }

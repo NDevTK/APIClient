@@ -4,8 +4,10 @@
 use renderer_faces::Shared;
 use renderer_page::ImageFile;
 use renderer_solver::{
-    Act, Did, Explorer, Happened, Input, Keys, Noted, Picture, Pointer, Shown, Visit, Waits, Window,
+    Act, Did, Edit, Explorer, Happened, Input, Keys, Noted, Picture, Pointer, Shown, Visit, Waits,
+    Window,
 };
+use std::ops::Range;
 
 fn click(at: [f64; 2]) -> [Input; 2] {
     let act = |act, buttons| {
@@ -56,35 +58,48 @@ fn it_holds_what_it_is_given() {
         },
         ..Visit::of(&sources)
     };
-    let own =
-        "<!doctype html><style>body { margin: 0 } a { display: block; height: 50px }</style><body>";
+    let own = "<!doctype html><style>body { margin: 0 } a { display: block; height: 50px }</style><body><div id=list></div>";
     let mut page = Explorer::new(&store, own, &visit);
     let faces = Shared::default();
     page.measures_with(Box::new(faces.clone()));
     page.paints_with(faces);
     let mut at = 0.0;
     runs(&mut page, &mut at);
-    let links = |rows: u32| {
-        let rows = (0..rows).map(|k| format!("<a id=r{k} href='#{k}'></a>"));
+    let links = |rows: Range<u32>| {
+        let rows = rows.map(|k| format!("<a id=r{k} href='#{k}'></a>"));
         rows.collect::<String>()
     };
-    let content = |markup: String, seen: &str| Input::Content {
-        markup,
+    let edit = |at, drops, puts: &str| Edit {
+        of: "list".to_owned(),
+        at,
+        drops,
+        puts: puts.to_owned(),
+    };
+    let content = |edits, seen: &str| Input::Content {
+        edits,
         seen: seen.to_owned(),
     };
-    page.does(at, content(links(3), ""));
+    page.does(at, content(vec![edit(0, 0, &links(0..3))], ""));
     let picture = runs(&mut page, &mut at).expect("it was filled");
     assert_eq!(picture.scrolled, [0, 0]);
     for act in click([10.0, 60.0]) {
         page.does(at, act);
     }
-    page.does(at, content(links(100), "r9"));
+    // The first two go one after the other, and come again with those behind them. The second has the focus then, which is no reason for a frame
+    // without end.
+    let edits = vec![
+        edit(0, 1, ""),
+        edit(0, 1, &links(0..2)),
+        edit(3, 0, &links(3..100)),
+    ];
+    page.does(at, content(edits, "r9"));
     let picture = runs(&mut page, &mut at).expect("it was filled again");
     assert_eq!(
         picture.scrolled,
         [0, 300],
         "the tenth row is at the window's lower edge"
     );
+    assert!(!matches!(page.turn(100_000), Waits::Time(_)));
     let entries: Vec<String> = page
         .did
         .drain(..)

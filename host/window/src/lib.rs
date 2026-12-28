@@ -17,16 +17,18 @@ use std::rc::Rc;
 use keys::Keys;
 pub use scripted::run_scripted;
 use winit::application::ApplicationHandler;
-use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::monitor::MonitorHandle;
 pub use winit::window::CursorIcon;
 use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 
-/// The window the host opens, maximised on the primary monitor.
+/// The window the host opens on the primary monitor.
 pub struct Spec {
     pub title: String,
+    /// Its inner area in logical pixels. None: it is maximised.
+    pub size: Option<[u32; 2]>,
 }
 
 /// A rectangle in logical pixels (CSS pixels at a zoom of 1), its origin at the top left, in the coordinate
@@ -205,6 +207,8 @@ pub trait Shell {
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part>;
     /// What the pointer looks like where it is.
     fn cursor(&self) -> Cursor;
+    /// Whether the page before the person is there, with all that is in it. Before its first picture a press reaches no page.
+    fn is_whole(&self) -> bool;
     /// The person asked to close the window; it stays open, and the loop ends once `Waker::close` closes it.
     fn closed(&mut self);
 }
@@ -314,9 +318,11 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
         // Maximised; the size and position are the monitor's for a platform with no window manager to maximise it.
         let attrs = Window::default_attributes()
             .with_title(self.spec.title.clone())
-            .with_position(monitor.position())
-            .with_inner_size(monitor.size())
-            .with_maximized(true);
+            .with_position(monitor.position());
+        let attrs = match self.spec.size {
+            Some([width, height]) => attrs.with_inner_size(LogicalSize::new(width, height)),
+            None => attrs.with_inner_size(monitor.size()).with_maximized(true),
+        };
         let window = Rc::new(
             el.create_window(attrs)
                 .unwrap_or_else(|e| panic!("the platform refused the host's window: {e}")),

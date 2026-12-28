@@ -261,6 +261,39 @@ pub struct Gone {
     pub why: String,
 }
 
+/// How many inputs a page is through with: what they lead to at once is done, as the tasks and the next frame of a click.
+#[derive(Default)]
+struct Settled {
+    inputs: u32,
+    /// How many it had at a rest with more due soon, and when by its own clock that was.
+    open: Option<(u32, u32)>,
+}
+
+impl Settled {
+    /// It rests at this time of its own with so many inputs. A page that has a frame due without end is through with them all the same once so
+    /// much of its time has gone by.
+    fn rests(&mut self, waits: &Waits, inputs: u32, at: u32) {
+        const SOON: u32 = 50;
+        let is_open = match waits {
+            Waits::Paths => return,
+            Waits::Time { at: next } => *next <= at.saturating_add(SOON),
+            _ => false,
+        };
+        if !is_open {
+            (self.inputs, self.open) = (inputs, None);
+            return;
+        }
+        let (had, from) = *self.open.get_or_insert((inputs, at));
+        if at >= from.saturating_add(SOON) {
+            (self.inputs, self.open) = (had, (had != inputs).then_some((inputs, at)));
+        }
+    }
+
+    fn has(&self, inputs: u32) -> bool {
+        self.inputs.wrapping_sub(inputs) < u32::MAX / 2
+    }
+}
+
 /// One of the two renderers of a page.
 struct Worker {
     renderer: Renderer,
@@ -272,6 +305,8 @@ struct Worker {
     inputs: u32,
     /// How many of these it had when it rested last.
     taken: u32,
+    /// The same that it is through with.
+    settled: Settled,
     /// How many bytes of memory it had as it rested last, and how far the visit was in it, by the page's clock.
     holds: u64,
     at: u32,
@@ -631,6 +666,7 @@ impl Worker {
             at: 0,
             inputs: 0,
             taken: 0,
+            settled: Settled::default(),
             open: whole.is_none().into(),
             is_told: false,
             moves: None,
@@ -1764,6 +1800,28 @@ impl Solving {
             }
         }
         is_taken
+    }
+
+    /// How much was done to the page's visit so far.
+    pub fn inputs(&self, id: PageId) -> u32 {
+        let visit = self.pages.get(&id).and_then(|page| page.visit.as_ref());
+        visit.map_or(0, |visit| visit.inputs)
+    }
+
+    /// Whether the zone has heard all that the first so many of what was done to the page led to, whatever was done to it since. So it is where it
+    /// has no visit any more.
+    pub fn is_through(&self, id: PageId, inputs: u32) -> bool {
+        let Some(page) = self.pages.get(&id) else {
+            return true;
+        };
+        let went = |acts: &VecDeque<_>| {
+            let mut all = acts.iter();
+            all.any(|(_, _, did, _): &(u32, Document, Did, DocumentRecord)| {
+                matches!(did, Did::Entry { .. })
+            })
+        };
+        let is_so = |visit: &Worker| visit.settled.has(inputs);
+        page.visit.as_ref().is_none_or(is_so) && !went(&page.acts)
     }
 
     /// Whether the page has rested behind all that was done to it.
@@ -3107,6 +3165,7 @@ impl Visited {
                 }
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 worker.taken = inputs;
+                worker.settled.rests(&waits, inputs, at);
                 let has_all = inputs == worker.inputs;
                 (worker.holds, worker.at, worker.done) = (memory, at, done);
                 worker.rests(if has_all { waits } else { Waits::Paths });
@@ -3495,7 +3554,23 @@ impl Visited {
 
 #[cfg(test)]
 mod tests {
-    use super::{most, share};
+    use super::{Settled, Waits, most, share};
+
+    #[test]
+    fn a_page_with_a_frame_due_without_end_is_through_with_a_press_too() {
+        let mut of = Settled::default();
+        let time = |at| Waits::Time { at };
+        of.rests(&Waits::Paths, 1, 1000);
+        of.rests(&time(1016), 2, 1000);
+        of.rests(&time(1032), 3, 1016);
+        assert!(!of.has(2), "its next frame is due soon");
+        of.rests(&time(1066), 3, 1050);
+        assert!(of.has(2) && !of.has(3), "the third came later");
+        of.rests(&time(1200), 3, 1066);
+        assert!(of.has(3), "nothing is due soon");
+        of.rests(&Waits::Nothing, 5, 1070);
+        assert!(of.has(5) && !of.has(6));
+    }
 
     #[test]
     fn the_solvers_share_a_part_of_the_machine_and_no_more_than_it_has_left() {

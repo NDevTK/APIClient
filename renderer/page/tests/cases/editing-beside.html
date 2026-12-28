@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- A person presses buttons that stand in hosts, and writes there. -->
+<!-- person size 600x500; move 550 480; press; release; move 30 15; press; release; move 70 15; press; release; move 30 15; press; release; move 150 15; press; release; move 190 15; press; release; move 100 15; press; release; move 30 15; press; drag 50 15; release; move 70 15; press; release; move 110 15; press; release; move 30 115; press; release; move 70 65; press; release; move 30 65; press; release; move 70 65; press; release; move 30 115; press; release; move 70 215; press; release; move 30 215; press; release; move 30 115; press; drag 50 115; release; move 110 15; press; release; move 30 15; press; release; move 100 165; press; release -->
+<style>body { margin: 0; font: 20px/20px Ahem } p { margin: 0 } div.h { position: absolute; left: 20px; width: 500px; height: 45px; outline: none } button, input, select, textarea { font: 20px/20px Ahem; width: 100px; height: 30px; box-sizing: border-box; padding: 0; margin: 0; border: 1px solid; vertical-align: top; resize: none }</style>
+<div class=h style="top:0px" contenteditable>ab<button>cd</button>ef</div>
+<div class=h style="top:50px" contenteditable>ab<span tabindex=0>cd</span>ef</div>
+<div class=h style="top:100px" contenteditable>ab</div>
+<div class=h style="top:150px" contenteditable>abc<button>ef</button></div>
+<div class=h style="top:200px" contenteditable><div tabindex=0>abcdefgh</div></div>
+<div style="position:absolute;top:310px;left:20px">not edited here</div>
+<script>
+/*print*/
+  const hosts = [...document.querySelectorAll('.h')];
+  const place = (node, at) => { const path = []; let r = node;
+    for (; r && !hosts.includes(r); r = r.parentNode) path.unshift([...r.parentNode?.childNodes ?? []].indexOf(r));
+    return `${hosts.indexOf(r)} ${path.join('.')}:${at}`; };
+  const says = [];
+  for (const kind of ['beforeinput', 'input', 'click', 'change']) addEventListener(kind, (e) => says.push(`${kind} ${e.target.localName} ${e.inputType ?? ''}`));
+  for (const kind of ['mouseup', 'keyup']) addEventListener(kind, (e) => setTimeout(() => {
+    const of = getSelection(), at = document.activeElement, host = hosts.find((of) => of.contains(at));
+    print(e.key ?? `${e.clientX} ${e.clientY}`, of.rangeCount ? place(of.anchorNode, of.anchorOffset) + ' ' + place(of.focusNode, of.focusOffset) : 'none', at.localName, JSON.stringify(at.value ?? null), at.selectionStart, at.selectionEnd, JSON.stringify(host?.innerHTML ?? null), says.splice(0).join('; '));
+  }));
+</script>

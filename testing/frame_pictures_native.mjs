@@ -136,8 +136,8 @@ const moved = (act) => {
   return [kind === 'move' ? `move ${x} ${Number(y) + TOP}` : act];
 };
 const lines = STEPS.flatMap(([, acts], i) => [...acts.flatMap((act) => [...moved(act), 'wait 300']), 'wait 1200', `picture ${file(i)}`]);
-writeFileSync(script, ['wait 500', 'key F12 F12 123', `resize ${SIZE[0]} ${SIZE[1] + TOP}`, 'wait 8000', ...lines, 'key q KeyQ 81 q', 'wait 60000'].join('\n') + '\n');
-const last = await hostSession(args, seed, { done: ended, ms: 90000, extra: ['--scripted-window', script] });
+writeFileSync(script, ['wait 500', 'key F12 F12 123', 'wait 8000', ...lines, 'key q KeyQ 81 q', 'wait 60000'].join('\n') + '\n');
+const last = await hostSession(args, seed, { done: ended, ms: 90000, extra: ['--scripted-window', script, `--window-size=${SIZE[0]},${SIZE[1] + TOP}`] });
 server.close();
 
 const rows = [];

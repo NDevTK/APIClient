@@ -212,6 +212,8 @@ pub struct ApiRow {
     pub asked: Trail,
     /// The path that said it last, where a page of this session did.
     pub made: Option<MadeBy>,
+    /// The requests whose replies it has values of, by the names of those sources (`Read::source`): a person who wants new ones sends these first.
+    pub replies: Vec<(String, RequestOf)>,
     pub door: String,
     pub attacker: Option<AttackerRoots>,
     /// Each Fetch credentials mode a sighting's producer stated; None for one whose producer stated none.
@@ -234,6 +236,13 @@ pub struct ApiRow {
     pub sent_here: SentHere,
     /// How many times the runs asked for it, as of the row's last statement: at least so many.
     pub sightings: u64,
+}
+
+/// A request of the same page: its number there, and what it is known as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RequestOf {
+    pub record: u32,
+    pub row: Identity,
 }
 
 /// Where a request can be made again: a page, a document of its solver, and the number of the record there. It names nothing to anybody else.

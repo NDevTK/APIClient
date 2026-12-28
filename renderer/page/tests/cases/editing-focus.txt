@@ -1,0 +1,27 @@
+# Google Chrome for Testing 159.0.8154.112
+collapse one one #text1 focus one
+again one #text1 
+collapse two two #text1 blur one; focus two
+focus in in #text1 blur two; focus in
+again two in #text1 
+other two two #text2 blur in; focus two
+focus in in #text2 blur two; focus in
+one one #text2 blur in; focus one
+in the button one #text1 
+none one #text1 
+two two DIV0 blur one; focus two
+deep two #text1 
+field field BODY8 blur two; focus field
+from none to two two #text1 blur field; focus two
+two two #text1 
+field field BODY8 blur two; focus field
+a range two DIV0 blur field; focus two
+field field BODY8 blur two; focus field
+the range moves field DIV0 
+nothing field 0 
+field field 0 
+extends one #text1 blur field; focus one
+modifies field BODY8 blur one; focus field
+button writes one #text1 blur field; focus one; blur one; focus in; blur in; focus one
+gone one #text1 
+a frame one #text1 body

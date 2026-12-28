@@ -1,0 +1,22 @@
+# Google Chrome for Testing 159.0.8154.112
+550 480 none body null undefined undefined null click html 
+30 15 0 0:1 0 0:1 div null undefined undefined "ab<button>cd</button>ef" click div 
+70 15 0 0:1 0 0:1 button "" undefined undefined "ab<button>cd</button>ef" click button 
+30 15 0 0:1 0 0:1 div null undefined undefined "ab<button>cd</button>ef" click div 
+150 15 0 0:1 0 0:1 button "" undefined undefined "ab<button>cd</button>ef" click button 
+190 15 0 2:2 0 2:2 div null undefined undefined "ab<button>cd</button>ef" click div 
+100 15 0 1.0:1 0 1.0:1 div null undefined undefined "ab<button>cd</button>ef" click button 
+50 15 0 0:1 0 0:2 div null undefined undefined "ab<button>cd</button>ef" click div 
+70 15 0 0:1 0 0:2 button "" undefined undefined "ab<button>cd</button>ef" click button 
+110 15 0 1.0:1 0 1.0:1 div null undefined undefined "ab<button>cd</button>ef" click button 
+30 115 2 0:1 2 0:1 div null undefined undefined "ab" click div 
+70 65 1 1.0:1 1 1.0:1 div null undefined undefined "ab<span tabindex=\"0\">cd</span>ef" click span 
+30 65 1 0:1 1 0:1 div null undefined undefined "ab<span tabindex=\"0\">cd</span>ef" click div 
+70 65 1 1.0:1 1 1.0:1 div null undefined undefined "ab<span tabindex=\"0\">cd</span>ef" click span 
+30 115 2 0:1 2 0:1 div null undefined undefined "ab" click div 
+70 215 4 0.0:3 4 0.0:3 div null undefined undefined "<div tabindex=\"0\">abcdefgh</div>" click div 
+30 215 4 0.0:1 4 0.0:1 div null undefined undefined "<div tabindex=\"0\">abcdefgh</div>" click div 
+50 115 2 0:1 2 0:2 div null undefined undefined "ab" click div 
+110 15 0 1.0:1 0 1.0:1 div null undefined undefined "ab<button>cd</button>ef" click button 
+30 15 0 0:1 0 0:1 div null undefined undefined "ab<button>cd</button>ef" click div 
+100 165 0 0:1 0 0:1 button "" undefined undefined "abc<button>ef</button>" click button 
