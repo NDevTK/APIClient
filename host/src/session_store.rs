@@ -135,11 +135,12 @@ impl SessionStore {
         self.due
     }
 
-    pub fn writes(&mut self, window: Window) {
+    /// With no window that could be there again the file stays as it was.
+    pub fn writes(&mut self, window: Option<Window>) {
         self.due = None;
-        if window == self.written {
+        let Some(window) = window.filter(|of| *of != self.written) else {
             return;
-        }
+        };
         let new = self.path.with_extension("new");
         std::fs::write(&new, window.text())
             .and_then(|()| std::fs::rename(&new, &self.path))
@@ -172,7 +173,7 @@ mod tests {
             active: 1,
         };
         assert_eq!(SessionStore::at(&path).take_last(), None);
-        SessionStore::at(&path).writes(window.clone());
+        SessionStore::at(&path).writes(Some(window.clone()));
         let mut next = SessionStore::at(&path);
         assert_eq!(next.take_last(), Some(window.clone()));
         assert_eq!(next.take_last(), None);

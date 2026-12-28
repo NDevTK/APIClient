@@ -156,6 +156,11 @@ impl PanelView {
         }
     }
 
+    /// Whether the person is asked to confirm something in this window.
+    pub fn asks(&self) -> bool {
+        self.asked.is_some() || self.asked_send.is_some()
+    }
+
     /// What follows from the person's acts and answers since the last turn, and what is new in the store and of the solver.
     /// `page`: the address before the person. Whether another state is to be shown.
     pub fn turn(
