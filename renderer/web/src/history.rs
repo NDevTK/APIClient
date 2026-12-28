@@ -356,6 +356,11 @@ pub const WINDOW: &[Built] = &[
 pub fn open(s: &mut Step<'_, '_>) -> Next {
     let (given, target, features) = (s.given(0), s.given(1), s.given(2));
     let store: &Store = s.interpreter.store;
+    // Step 1, the "termination nesting level".
+    let site = window::site(s.interpreter, s.mem);
+    if s.mem.get(site).leaving != 0 {
+        return Next::Return(Value::NULL);
+    }
     if s.stage() == 0 && text::has_parts(store, s.mem, given) {
         return tell_host(s, "open", given, OWN, 1);
     }
