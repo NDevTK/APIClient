@@ -1,7 +1,9 @@
 //! The browser's own keys: chrome/browser/ui/accelerator_table.cc of 159.0.8154.112, for Windows and Linux, and what a page may hold back of them
 //! (BrowserCommandController::IsReservedCommandOrKey).
 //!
-//! Residual. Not covered: Command in the place of Ctrl on macOS, a second window, and the commands of what this browser does not have: bookmarks,
+//! On macOS Command stands for Ctrl, by the same table.
+//!
+//! Residual. Not covered: the keys that macOS alone has (chrome/browser/global_keyboard_shortcuts_mac.mm), a second window, and the commands of what this browser does not have: bookmarks,
 //! printing, saving a page, its source, the list of downloads. The next diff builds: each with the thing itself. Absence shows as: a key that does what
 //! the page does with it and nothing more.
 
@@ -51,7 +53,11 @@ impl Command {
             alt_graph,
             ..
         } = key.modifiers;
-        if meta || alt_graph {
+        let (control, is_other) = match cfg!(target_os = "macos") {
+            true => (control || meta, false),
+            false => (control, meta),
+        };
+        if is_other || alt_graph {
             return None;
         }
         let code = &key.code[..];

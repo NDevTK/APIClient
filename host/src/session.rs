@@ -25,7 +25,7 @@ use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
-use apiclient_window::clipboard::{self, Selection};
+use apiclient_window::clipboard::{self, Contents, Selection};
 use apiclient_window::{Display, Key, Modifiers, Rect};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
@@ -3118,7 +3118,7 @@ impl Session {
     fn menu_does(&mut self, root: solving::Root, asked: Menu, does: Does) {
         let copies = |address: Option<Str<_>>| {
             let address = address.expect("the row is there with it");
-            if let Err(why) = clipboard::write_text(Selection::Clipboard, &address) {
+            if let Err(why) = clipboard::write(Selection::Clipboard, Contents::of_text(&*address)) {
                 eprintln!("[host] @COPYREFUSED {}", json_object!("why": why));
             }
         };
@@ -3134,9 +3134,12 @@ impl Session {
     fn asks_clipboard(&self, to: Option<solving::Root>) {
         let view = self.view.as_ref().expect("the person acts in a window");
         let (later, waker) = (view.link.later.clone(), self.pump.waker());
-        clipboard::read_text(Selection::Clipboard, move |text| {
+        clipboard::read(Selection::Clipboard, move |contents| {
             // A session that has ended takes nothing.
-            if text.is_some_and(|text| later.send(PersonAct::Pastes(to, text)).is_ok()) {
+            if contents
+                .text
+                .is_some_and(|text| later.send(PersonAct::Pastes(to, text)).is_ok())
+            {
                 waker.wake();
             }
         });
@@ -3147,7 +3150,7 @@ impl Session {
         let shown = self.tabs[self.tabs.active()].window;
         let is_shown = self.view.is_some() && self.solving.tab_of(root) == Some(shown);
         let refused = match is_shown && self.solving.is_active(root.0) {
-            true => clipboard::write_text(Selection::Clipboard, text).err(),
+            true => clipboard::write(Selection::Clipboard, Contents::of_text(text)).err(),
             false => Some("no act of the person's is behind it".to_owned()),
         };
         if let Some(why) = refused {
