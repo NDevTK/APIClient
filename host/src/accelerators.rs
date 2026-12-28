@@ -4,7 +4,7 @@
 //! On macOS (chrome/browser/global_keyboard_shortcuts_mac.mm and the menu bar's keys) Command goes with the letters and digits of that table,
 //! and Ctrl with Tab, Page Up and Page Down alone. The page hears of each as it is.
 //!
-//! Residual. Not covered: Command with a comma, H, M and Q, which are the menu bar's, a second window, and the commands of what this browser does not have: bookmarks,
+//! Residual. Not covered: Command with a comma, H, M and Q, which are the menu bar's, and the commands of what this browser does not have: bookmarks,
 //! printing, saving a page, its source, the list of downloads. The next diff builds: each with the thing itself. Absence shows as: a key that does what
 //! the page does with it and nothing more.
 
