@@ -11,7 +11,7 @@ mod hosts;
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Did, Header, How, Input, Opens, Target};
+use apiclient_messages::visit::{Did, Disposition, Header, How, Input, Opens, Target};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -183,7 +183,7 @@ fn leaves(own: &str, method: &str, headers: &[(&str, &str)]) -> Vec<Act> {
             window: short(""),
             policy: Str::new("").expect("it is short"),
             download: None,
-            is_behind: false,
+            stands: Disposition::Front,
             popup: None,
             other: None,
         },
@@ -992,7 +992,7 @@ fn goes_round(
                 window: short(""),
                 policy: Str::new("").expect("it is short"),
                 download: None,
-                is_behind: false,
+                stands: Disposition::Front,
                 popup: None,
                 other: None,
             },

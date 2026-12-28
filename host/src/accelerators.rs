@@ -15,6 +15,7 @@ use crate::zoom_levels::Zooms;
 /// What the browser does by a key, or by a place in one of its menus.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Command {
+    NewWindow,
     NewTab,
     CloseTab,
     CloseWindow,
@@ -120,6 +121,7 @@ impl Command {
         };
         Some(match (control, alt, shift) {
             (true, false, false) => match (letter, code) {
+                ("n", _) => Command::NewWindow,
                 ("t", _) => Command::NewTab,
                 ("w", _) | (_, "F4") => Command::CloseTab,
                 ("r", _) => Command::Reload,
@@ -184,6 +186,7 @@ impl Command {
             Command::Panel => true,
             Command::FullScreen => is_full_screen,
             Command::NewTab
+            | Command::NewWindow
             | Command::CloseTab
             | Command::CloseWindow
             | Command::RestoreTab
@@ -256,6 +259,7 @@ mod tests {
     #[test]
     fn a_key_does_what_it_does_in_chrome() {
         let all = [
+            ("Ctrl+KeyN", Some(Command::NewWindow)),
             ("Ctrl+KeyT", Some(Command::NewTab)),
             ("Ctrl+Shift+KeyT", Some(Command::RestoreTab)),
             ("Ctrl+F4", Some(Command::CloseTab)),
