@@ -318,6 +318,7 @@ fn became(of: &Change) -> Became {
             name: name.to_string(),
         },
         Change::Leaves { window } => Became::Leaves { window: window.0 },
+        Change::Local { window } => Became::Local { window: window.0 },
         Change::Shows { window, origin } => Became::Shows {
             window: window.0,
             origin: origin.to_string(),
@@ -369,6 +370,9 @@ fn change(of: Became) -> Change {
             name: Str::cut(&name),
         },
         Became::Leaves { window } => Change::Leaves {
+            window: Navigable(window),
+        },
+        Became::Local { window } => Change::Local {
             window: Navigable(window),
         },
         Became::Opens {

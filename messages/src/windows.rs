@@ -52,6 +52,9 @@ choice! {
         Opens { window: Navigable, opener: Option<Navigable>, name: Name, popup: Option<Bounds>, } = 5,
         /// Its "opener browsing context" is that of this window, which is told of one that the renderer has the document of, or is null from now on.
         Opener { window: Navigable, opener: Option<Navigable>, } = 6,
+        /// It shows a document that no answer brought, an `about:blank` or that of a `srcdoc`, which speaks as the document that led there. A renderer
+        /// alone says it, of a frame of its own whose document before that is gone.
+        Local { window: Navigable, } = 7,
     }
 }
 
