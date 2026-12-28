@@ -25,7 +25,7 @@ use crate::root;
 use crate::saving;
 use crate::security_policy;
 use crate::tasks;
-use crate::visit::{self, Entry, Happened, How};
+use crate::visit::{self, Happened, How};
 use crate::window;
 use crate::window_features::Features;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -45,11 +45,11 @@ record! {
     pub struct Past = 63 {
         /// Whether the document had the place of an entry given back: see `fragment`.
         has_restored: u16,
-        /// How many entries of other documents are before and behind those of this one.
+        /// How many entries of other documents were before the first of this one, of the outermost window.
         pub before: u32,
-        behind: u32,
         /// The active one.
         index: u32,
+        gap: u32,
         /// A `Stay` each.
         entries: List<Value>,
         /// History's "state".
@@ -123,24 +123,13 @@ impl Stay {
 }
 
 /// Makes the entry that a new window is at the one that the visit brings: its state as it is kept and as scripts get it.
-pub fn stands(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    state: [Value; 2],
-    entry: Entry<'_>,
-) {
-    let [kept, given] = state.map(|state| told(interpreter, mem, state));
+pub fn stands(interpreter: &mut Interpreter<'_>, mem: &mut Mem, state: [Value; 2]) {
+    let [kept, given] = state;
+    let given = told(interpreter, mem, given);
     let r = past(interpreter, mem);
-    let of = mem.edit(r);
-    (of.before, of.behind) = (entry.before, entry.behind);
-    of.state = given.map_or(Value::NULL, |parts| parts[0]);
-    if let Some([state, key, id, kept]) = kept {
-        let r = current(interpreter, mem);
-        let of = mem.edit(r);
-        (of.state, of.kept) = (state, kept);
-        let name = |v: Value| if text::is_text(v) { v } else { Value::HOLE };
-        (of.key, of.id) = (name(key), name(id));
-    }
+    mem.edit(r).state = given.map_or(Value::NULL, |parts| parts[0]);
+    let r = current(interpreter, mem);
+    gets(interpreter, mem, r, kept);
 }
 
 /// What `tells` laid out of an entry, but for something that it did not.
@@ -228,15 +217,63 @@ pub fn has_restored(interpreter: &Interpreter<'_>, mem: &mut Mem) -> bool {
     std::mem::replace(&mut mem.edit(r).has_restored, 1) != 0
 }
 
-/// Whether the window has no session history entry but the active one.
+/// Whether the page has no session history entry but the active one.
 pub fn is_only(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    mem.get(past(interpreter, mem)).count() == 1
+    used(interpreter, mem).count == 1
 }
 
-impl Past {
-    fn count(&self) -> u32 {
-        self.before + self.entries.len() + self.behind
+/// How many entries a page has at the most: blink::kMaxSessionHistoryEntries.
+pub const MOST: u32 = 50;
+
+/// §7.4.1.4 "used history steps" of the page that the documents are in: they are of all its documents together, and lie in the record of the
+/// outermost window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Steps {
+    /// The place of the current one.
+    pub at: u32,
+    pub count: u32,
+}
+
+impl Steps {
+    /// Behind a new one, where those that were ahead go.
+    pub fn pushed(self) -> Steps {
+        let count = (self.at + 2).min(MOST);
+        Steps {
+            at: count - 1,
+            count,
+        }
     }
+
+    /// The place so many from the current one, if there is one.
+    fn to(self, delta: f64) -> Option<u32> {
+        let to = f64::from(self.at) + delta;
+        (0.0 <= to && to < f64::from(self.count)).then_some(to as u32)
+    }
+}
+
+pub fn used(interpreter: &Interpreter<'_>, mem: &Mem) -> Steps {
+    let [at, count] = mem.get(frames::outermost(interpreter, mem)).steps;
+    // A window that a script opened has none said of it, and one that it is at.
+    let count = count.max(1);
+    Steps { at, count }
+}
+
+pub fn set_used(interpreter: &Interpreter<'_>, mem: &mut Mem, steps: Steps) {
+    let outermost = frames::outermost(interpreter, mem);
+    mem.edit(outermost).steps = [steps.at, steps.count];
+}
+
+/// Whether who runs the page alone knows what is between the entries of this document: some are of other documents, by [`Changed::History`], or it
+/// is one in a frame.
+///
+/// Residual. Not covered: a path that nobody has before them, on which a frame keeps none of the documents that it had. The next diff builds:
+/// the places of each frame in the world of its path, as the zone has them. Absence shows as: `history.back()` in such a frame that does nothing.
+///
+/// [`Changed::History`]: visit::Changed::History
+fn is_joint(interpreter: &mut Interpreter<'_>, mem: &Mem) -> bool {
+    let outermost = frames::outermost(interpreter, mem);
+    thread(interpreter).notes
+        && (mem.get(outermost).is_joint != 0 || frames::current(interpreter, mem) != outermost)
 }
 
 /// Makes an entry the active one: in the place of the one that is, or behind it, where those that were go. Returns those that went.
@@ -274,9 +311,15 @@ pub fn enter(
     let of = mem.edit(r);
     (of.entries, of.state) = (entries, states[1]);
     if !replaces {
-        (of.index, of.behind) = (of.index + 1, 0);
+        of.index += 1;
+        let steps = used(interpreter, mem).pushed();
+        set_used(interpreter, mem, steps);
     }
     window::set_address(interpreter, mem, address);
+    if !replaces && is_told(interpreter, mem) {
+        let outermost = frames::outermost(interpreter, mem);
+        mem.edit(outermost).pushed += 1;
+    }
     gone.into_iter().map(stay).collect()
 }
 
@@ -284,9 +327,18 @@ pub fn enter(
 pub fn goes_to(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: Ref<Stay>, state: Value) {
     save(interpreter, mem);
     let index = entries(interpreter, mem).iter().position(|of| *of == to);
+    let index = index.expect("one of the document's");
     let r = past(interpreter, mem);
     let of = mem.edit(r);
-    (of.index, of.state) = (index.expect("one of the document's") as u32, state);
+    let by = index as f64 - f64::from(of.index);
+    (of.index, of.state) = (index as u32, state);
+    // Where some are of other documents, who runs the page says it.
+    if !is_joint(interpreter, mem)
+        && let Some(at) = used(interpreter, mem).to(by)
+    {
+        let count = used(interpreter, mem).count;
+        set_used(interpreter, mem, Steps { at, count });
+    }
     let address = mem.get(to).address;
     window::set_address(interpreter, mem, address);
 }
@@ -308,6 +360,12 @@ fn how_of(v: Value) -> How {
     }
 }
 
+/// Whether who runs the page hears of the entries of this document: one that no server sent is in a frame, and that one has no record of its own
+/// for it (`frames::number`).
+fn is_told(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    window::visited(interpreter, mem, "location.href").starts_with("http")
+}
+
 /// Tells who shows the page that the active entry has this address and state now, and came to be so as `A` says. What of the state goes there
 /// is an array of the classic state, the key, the ID and the navigation API state: see `told`.
 pub fn tells(s: &mut Step<'_, '_>) -> Next {
@@ -315,9 +373,7 @@ pub fn tells(s: &mut Step<'_, '_>) -> Next {
         if !thread(s.interpreter).notes {
             return Next::Return(Value::UNDEFINED);
         }
-        // One that no server sent is in a frame, and who runs the page has no record of its own for it: see `frames::number`.
-        let address = window::visited(s.interpreter, s.mem, "location.href");
-        if !address.starts_with("http") {
+        if !is_told(s.interpreter, s.mem) {
             return Next::Return(Value::UNDEFINED);
         }
         let of = s.mem.get(current(s.interpreter, s.mem));
@@ -443,8 +499,7 @@ fn depart_now(s: &mut Step<'_, '_>, to: Value, aim: Aim) {
 
 pub const HISTORY: &[Built] = &[
     does("length", |call| {
-        let past = past(call.interpreter, call.mem);
-        Ok(Value::int(call.mem.get(past).count() as i32))
+        Ok(Value::int(used(call.interpreter, call.mem).count as i32))
     }),
     attribute(
         "scrollRestoration",
@@ -475,7 +530,9 @@ fn delta(call: &mut Call<'_, '_>, delta: f64) -> Result<Value, Stop> {
     if delta == 0.0 {
         return Err(reloads(call.interpreter, call.mem));
     }
-    go_on(call.interpreter, call.mem, delta, false);
+    let given = [Value::number(delta), Value::FALSE];
+    let machine = web(call.interpreter.store).traverse;
+    tasks::queue(call.interpreter, call.mem, machine, given);
     Ok(Value::UNDEFINED)
 }
 
@@ -485,16 +542,55 @@ fn reloads(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Stop {
     Stop::Run(web(interpreter.store).goes, operands([going]))
 }
 
-/// Goes so many entries on, or loads the document again where it is none. `by_person`: by what the browser shows around the page.
-pub fn go_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem, delta: f64, by_person: bool) {
-    let store = interpreter.store;
-    if delta == 0.0 {
-        let going = Going::to_here(interpreter, mem);
-        tasks::queue(interpreter, mem, web(store).goes, [going, Value::TRUE]);
+/// Who runs the page has the document whose realm runs go so many of its own entries on, to the one with this address and these states and names,
+/// which it may not have: it is made of these then.
+pub fn goes_within(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    delta: i32,
+    address: &str,
+    state: &[u8],
+) {
+    let index = index(interpreter, mem) as i64 + i64::from(delta);
+    let own = entries(interpreter, mem);
+    let own = usize::try_from(index).ok().and_then(|at| own.get(at));
+    let to = own.copied().unwrap_or_else(|| {
+        let state = kept::read(interpreter, mem, state).unwrap_or(Value::NULL);
+        let address = text::of_str(mem, address);
+        let new = Stay::new(mem, address, Value::NULL);
+        gets(interpreter, mem, new, state);
+        let r = past(interpreter, mem);
+        let mut all: Vec<Value> = mem.get(r).entries.iter(mem).collect();
+        let at = if delta < 0 { 0 } else { all.len() };
+        all.insert(at, Value::handle::<{ tag::STATE }, _>(new));
+        let all = List::default().extend(mem, all);
+        let of = mem.edit(r);
+        of.entries = all;
+        of.index += u32::from(delta < 0);
+        new
+    });
+    let given = [Value::handle::<{ tag::STATE }, _>(to), Value::TRUE];
+    let machine = web(interpreter.store).traverse;
+    tasks::queue(interpreter, mem, machine, given);
+}
+
+/// The entry has what `tells` laid out of one, which is in this value.
+fn gets(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Stay>, state: Value) {
+    let Some([state, key, id, kept]) = told(interpreter, mem, state) else {
         return;
+    };
+    let of = mem.edit(r);
+    (of.state, of.kept) = (state, kept);
+    let name = |v: Value| if text::is_text(v) { v } else { Value::HOLE };
+    (of.key, of.id) = (name(key), name(id));
+}
+
+/// The document stays where a traversal of who runs the page has it go.
+pub fn stays(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    if thread(interpreter).notes {
+        let machine = web(interpreter.store).entered;
+        tasks::queue(interpreter, mem, machine, [how_as(How::Went(0))]);
     }
-    let given = [Value::number(delta), Value::boolean(by_person)];
-    tasks::queue(interpreter, mem, web(store).traverse, given);
 }
 
 /// The page's address as it is now, parsed.
@@ -588,12 +684,12 @@ pub fn traverse(s: &mut Step<'_, '_>) -> Next {
     let index = index(s.interpreter, s.mem);
     let to = match s.at(A).as_number() {
         Some(delta) => {
-            let (of, to) = (s.mem.get(past(s.interpreter, s.mem)), index as f64 + delta);
-            let (first, end) = (-f64::from(of.before), f64::from(of.count() - of.before));
-            if to < first || to >= end {
+            if used(s.interpreter, s.mem).to(delta).is_none() {
                 return Next::Return(Value::UNDEFINED);
             }
-            if to < 0.0 || to >= all.len() as f64 {
+            let to = index as f64 + delta;
+            let is_own = 0.0 <= to && to < all.len() as f64;
+            if !is_own || is_joint(s.interpreter, s.mem) {
                 tasks::leave(s.interpreter, s.mem, delta as i32);
                 return Next::Return(Value::UNDEFINED);
             }

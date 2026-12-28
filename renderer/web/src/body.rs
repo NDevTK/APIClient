@@ -354,7 +354,7 @@ pub fn shown_address(store: &Store, mem: &mut Mem, r: Ref<Response>, asked: Valu
     let (url, whole) = (mem.get(r).url, text::whole(store, mem, asked).to_string());
     let url = text::whole(store, mem, url).to_string();
     let (bare, fragment) = whole.split_at(whole.find('#').unwrap_or(whole.len()));
-    if url.is_empty() || url.split('#').next() == Some(bare) {
+    if url.is_empty() || url == whole || url == bare {
         return asked;
     }
     let fragment = if url.contains('#') { "" } else { fragment };
