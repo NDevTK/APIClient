@@ -197,6 +197,40 @@ pub enum Overflow {
     Auto,
 }
 
+/// css-overflow-4 §3.2 `overflow-clip-margin`: the edge that `clip` cuts at, by the box that it is of and how far it is outside of that.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct ClipEdge {
+    pub of: ClipBox,
+    pub more: LayoutUnit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum ClipBox {
+    Border,
+    #[default]
+    Padding,
+    Content,
+}
+
+impl ClipEdge {
+    fn of(style: &Style) -> ClipEdge {
+        let own = style.named("overflow-clip-margin");
+        let of = |word: &&str| match *word {
+            "border-box" => Some(ClipBox::Border),
+            "content-box" => Some(ClipBox::Content),
+            _ => None,
+        };
+        let length = own
+            .items()
+            .iter()
+            .find_map(|item| own.values().number(*item));
+        ClipEdge {
+            of: words(own).iter().find_map(of).unwrap_or_default(),
+            more: LayoutUnit::of(length.map_or(0.0, |(length, _)| length as f32)),
+        }
+    }
+}
+
 /// CSS 2 §9.5 Floats: the side that the box goes to.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Side {
@@ -267,6 +301,8 @@ impl Moves {
 /// The values that a box itself is laid out by.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct BoxStyle {
+    /// `Style::zoom`, for what has a size that no style says. 1 for an anonymous box.
+    pub zoom: Float,
     pub outer: Outer,
     pub inner: Inner,
     pub is_list_item: bool,
@@ -292,6 +328,8 @@ pub struct BoxStyle {
     pub by_border: bool,
     /// Across and down.
     pub overflow: [Overflow; 2],
+    /// Where it cuts what both axes have `Overflow::Clip` for.
+    pub clip_edge: ClipEdge,
     /// css-scrollbars-1 §3: how wide a scroll bar is.
     pub bar: LayoutUnit,
     pub ratio: Option<(Float, bool)>,
@@ -972,6 +1010,13 @@ pub fn ellipsis(style: &Style) -> Option<Arc<[u16]>> {
     Some(units.into())
 }
 
+/// How wide a scroll bar is, and one that is so wide on a screen with so many pixels for each of its own: at any zoom.
+pub const BAR: f64 = 15.0;
+
+pub fn bar_width(width: f64, scale: f64) -> LayoutUnit {
+    LayoutUnit::whole((width * scale).round() as i32)
+}
+
 impl BoxStyle {
     pub fn of(style: &Style) -> BoxStyle {
         let display = words(style.named("display"));
@@ -984,6 +1029,7 @@ impl BoxStyle {
         };
         let zero = |value: Option<Length>| value.unwrap_or(Length::ZERO);
         BoxStyle {
+            zoom: Float::of(style.zoom),
             outer,
             inner,
             is_list_item: display.contains(&"list-item"),
@@ -1023,12 +1069,19 @@ impl BoxStyle {
                 "clip" => Overflow::Clip,
                 _ => Overflow::Visible,
             }),
+            clip_edge: match overflow == ["clip"; 2] {
+                true => ClipEdge::of(style),
+                false => ClipEdge::default(),
+            },
             // As Chrome 159 has them on Linux.
-            bar: LayoutUnit::whole(match word(style, "scrollbar-width") {
-                "none" => 0,
-                "thin" => 10,
-                _ => 15,
-            }),
+            bar: bar_width(
+                match word(style, "scrollbar-width") {
+                    "none" => 0.0,
+                    "thin" => 10.0,
+                    _ => BAR,
+                },
+                style.scale,
+            ),
             ratio: ratio(own("aspect-ratio")),
             fills: false,
             is_anonymous: false,
@@ -1144,8 +1197,14 @@ impl BoxStyle {
         }
     }
 
+    /// CSS 2 §10.3.2 and §10.6.2: the width or the height of what shows something and has none by itself.
+    pub fn unsaid(&self, axis: usize) -> LayoutUnit {
+        LayoutUnit::of([300.0, 150.0][axis] * self.zoom.get())
+    }
+
     pub fn anonymous() -> BoxStyle {
         BoxStyle {
+            zoom: Float::of(1.0),
             outer: Outer::Block,
             inner: Inner::Flow,
             is_list_item: false,
@@ -1164,6 +1223,7 @@ impl BoxStyle {
             most: [Size::Auto, Size::Auto],
             by_border: false,
             overflow: [Overflow::Visible; 2],
+            clip_edge: ClipEdge::default(),
             bar: LayoutUnit::ZERO,
             ratio: None,
             fills: false,

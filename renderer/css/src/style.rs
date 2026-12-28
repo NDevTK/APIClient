@@ -7,10 +7,12 @@ use crate::keywords::{Keyword, kw};
 use crate::properties::{LONGHANDS, longhand};
 use crate::value::{Item, Values};
 use crate::variables::Variables;
+use crate::zoom::Copy;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
+use std::ops::Deref;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -190,7 +192,42 @@ pub fn is_inherited(row: usize) -> bool {
     row < INHERITED
 }
 
-pub type Row = Vec<Computed>;
+#[derive(Clone, Default, Debug)]
+pub struct Row {
+    values: Vec<Computed>,
+    pub(crate) copy: Copy<Row>,
+}
+
+impl From<Vec<Computed>> for Row {
+    fn from(values: Vec<Computed>) -> Row {
+        Row {
+            values,
+            copy: Copy::default(),
+        }
+    }
+}
+
+impl Deref for Row {
+    type Target = [Computed];
+
+    fn deref(&self) -> &[Computed] {
+        &self.values
+    }
+}
+
+impl PartialEq for Row {
+    fn eq(&self, other: &Row) -> bool {
+        self.values == other.values
+    }
+}
+
+impl Eq for Row {}
+
+impl Hash for Row {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.values.hash(state);
+    }
+}
 
 /// The computed values of an element.
 #[derive(Clone, Debug)]
@@ -213,6 +250,13 @@ pub struct Style {
     pub is_styled: bool,
     /// css-color-adjust-1 §2.3: its used colour scheme is the dark one.
     pub is_dark: bool,
+    /// css-viewport-1 §6 "used zoom": that of the document times its own and those of all around it, or 1 in a drawing, whose root has it.
+    pub zoom: f64,
+    /// `Environment::scale`.
+    pub scale: f64,
+    /// For one that `laid` made: what it is of.
+    pub(crate) own: Option<Arc<Style>>,
+    pub(crate) copy: Copy<Style>,
     pub facts: Facts,
 }
 
@@ -290,6 +334,8 @@ impl Style {
             && self.size_keyword == other.size_keyword
             && self.is_sized == other.is_sized
             && self.is_dark == other.is_dark
+            && self.zoom.to_bits() == other.zoom.to_bits()
+            && self.scale.to_bits() == other.scale.to_bits()
             && self.is_styled == other.is_styled
             && self.blockifies == other.blockifies
             && self.was_inline == other.was_inline
@@ -337,8 +383,8 @@ pub struct Rows {
 }
 
 impl Rows {
-    pub fn put(&mut self, row: usize, values: Row) -> Arc<Row> {
-        let values = Arc::new(values);
+    pub fn put(&mut self, row: usize, values: Vec<Computed>) -> Arc<Row> {
+        let values = Arc::new(Row::from(values));
         if let Some(found) = self.found[row].get(&values) {
             return found.clone();
         }

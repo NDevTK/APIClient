@@ -27,11 +27,21 @@ impl Colors {
     };
 }
 
-/// How wide a bar is for the numbers below.
+/// How wide a bar is for the numbers below. One that is wider is that of a screen whose own pixels are so many times as large.
 pub const WIDTH: f32 = 15.0;
 /// What the arrow at each end has of the length, and the least that is left for the thumb.
-pub const END: f32 = 18.0;
+const END: f32 = 18.0;
 const LEAST: f32 = 17.0;
+
+/// How many times as large as here the parts of a bar are that is so wide.
+fn scale(width: f32) -> f32 {
+    (width / WIDTH).max(1.0)
+}
+
+/// How long the part at each end is that has the arrow, of a bar that is so wide.
+pub fn end(width: f32) -> f32 {
+    (END * scale(width)).round()
+}
 
 /// A box as its bar sees it along one axis.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -42,24 +52,26 @@ pub struct Range {
     pub at: f32,
 }
 
-/// Where the thumb is along a bar of this length, if there is room for one and something to scroll.
-pub fn thumb(length: f32, range: Range) -> Option<[f32; 2]> {
-    let room = length - 2.0 * END;
-    if range.whole <= range.seen || room < LEAST {
+/// Where the thumb is along a bar of this length and width, if there is room for one and something to scroll.
+pub fn thumb([length, width]: [f32; 2], range: Range) -> Option<[f32; 2]> {
+    let (end, least) = (end(width), (LEAST * scale(width)).round());
+    let room = length - 2.0 * end;
+    if range.whole <= range.seen || room < least {
         return None;
     }
-    let size = (range.seen / range.whole * room).round().max(LEAST);
+    let size = (range.seen / range.whole * room).round().max(least);
     let most = range.whole - range.seen;
     let at = ((room - size) * (range.at / most).clamp(0.0, 1.0)).floor();
-    Some([END + at, END + at + size])
+    Some([end + at, end + at + size])
 }
 
-/// How long a bar is, and what is so far along it and over it: as if it went across, where one that goes down has the two sides the other
+/// How long and how wide a bar is, and what is so far along it and over it: as if it went across, where one that goes down has the two sides the other
 /// way round.
-fn laid(area: Rect, is_down: bool) -> (f32, impl Fn(f32, f32) -> Point) {
-    let (length, corner) = match is_down {
-        true => (area.bottom - area.top, [area.top, area.left]),
-        false => (area.right - area.left, [area.left, area.top]),
+fn laid(area: Rect, is_down: bool) -> ([f32; 2], impl Fn(f32, f32) -> Point) {
+    let [wide, high] = [area.right - area.left, area.bottom - area.top];
+    let (size, corner) = match is_down {
+        true => ([high, wide], [area.top, area.left]),
+        false => ([wide, high], [area.left, area.top]),
     };
     let place = move |along: f32, over: f32| {
         let (along, over) = (corner[0] + along, corner[1] + over);
@@ -68,16 +80,19 @@ fn laid(area: Rect, is_down: bool) -> (f32, impl Fn(f32, f32) -> Point) {
             false => Point::new(along, over),
         }
     };
-    (length, place)
+    (size, place)
 }
 
 /// The thumb of a bar at this place, if it has one.
 pub fn thumb_shape(area: Rect, is_down: bool, range: Range) -> Option<Shape> {
-    let (length, place) = laid(area, is_down);
-    let [from, to] = thumb(length, range)?;
-    let (start, end) = (place(from, 3.0), place(to, 12.0));
+    let (size, place) = laid(area, is_down);
+    let ([from, to], by) = (thumb(size, range)?, scale(size[1]));
+    let (start, end) = (place(from, 3.0 * by), place(to, 12.0 * by));
     let mut path = Path::new();
-    path.add_rounded(Rect::new(start.x, start.y, end.x, end.y), [[4.5; 2]; 4]);
+    path.add_rounded(
+        Rect::new(start.x, start.y, end.x, end.y),
+        [[4.5 * by; 2]; 4],
+    );
     Some(Shape::Path(path, Rule::NonZero))
 }
 
@@ -94,20 +109,27 @@ pub fn below(
     is_down: bool,
     Colors { thumb: ink, track }: Colors,
 ) -> Vec<(Shape, [u8; 4])> {
-    let (length, place) = laid(area, is_down);
+    let ([length, width], place) = laid(area, is_down);
     let mut all = vec![(Shape::Rect(area), track)];
     // The part at each end that has an arrow, and where that begins in it.
-    let end = END.min(length / 2.0);
-    let begin = (end - 5.0) / 2.0;
+    let by = scale(width);
+    let end = end(width).min(length / 2.0);
+    // So many rows of whole pixels, each a pixel longer at both ends than the one before.
+    let high = (5.0 * by).round();
+    let begin = (end - high) / 2.0;
     let starts = match is_down {
         true => [begin.floor(), (length - end + begin).floor()],
         false => [begin.floor() - 1.0, (length - end + begin).floor() + 1.0],
     };
-    let rows = if end < 13.0 { 0 } else { 5 };
-    for row in (0..rows).map(|row| row as f32) {
+    let rows = if end < 13.0 * by { 0 } else { high as u8 };
+    let middle = (width.max(WIDTH) / 2.0).floor();
+    for row in (0..rows).map(f32::from) {
         // Chrome draws them without smooth edges: rows of whole pixels, the shortest at the end of the bar.
-        for along in [starts[0] + row, starts[1] + 4.0 - row] {
-            let (start, end) = (place(along, 7.0 - row), place(along + 1.0, 8.0 + row));
+        for along in [starts[0] + row, starts[1] + high - 1.0 - row] {
+            let (start, end) = (
+                place(along, middle - row),
+                place(along + 1.0, middle + 1.0 + row),
+            );
             let row = Rect::new(start.x, start.y, end.x, end.y);
             all.push((Shape::Rect(row), ink));
         }

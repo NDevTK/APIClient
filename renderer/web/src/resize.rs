@@ -129,13 +129,21 @@ fn sizes(view: &View<'_>, r: Ref<Node>) -> Sizes {
     let (inner, [top, right, bottom, left]) = (client_size(&own), own.fragment.padding);
     let content = [inner[0] - left - right, inner[1] - top - bottom].map(|side| side.or_zero());
     let is_down = renderer_layout::style::word(&view.style(r), "writing-mode") != "horizontal-tb";
-    let of = [own.area[1], content, content.map(|side| side.round())];
+    // ResizeObserverUtilities: in the 64 parts of a pixel that a layout has.
+    let pixels = |side| LayoutUnit::of(view.own_pixels(r, side) as f32).pixels();
+    // `device-pixel-content-box` is what a content box in the corner of the element would fill on the screen.
+    let corner = view.resting_rects(r).first().copied().unwrap_or_default();
+    let on_screen = [0, 1].map(|axis: usize| {
+        let from = LayoutUnit::of(corner[axis] as f32);
+        ((from + content[axis]).round() - from.round()).pixels()
+    });
+    let of = [own.area[1].map(pixels), content.map(pixels), on_screen];
     Sizes {
         of: of.map(|[width, height]| match is_down {
-            true => [height.pixels(), width.pixels()],
-            false => [width.pixels(), height.pixels()],
+            true => [height, width],
+            false => [width, height],
         }),
-        rect: [left, top, content[0], content[1]].map(LayoutUnit::pixels),
+        rect: [left, top, content[0], content[1]].map(pixels),
     }
 }
 

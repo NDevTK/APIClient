@@ -59,6 +59,11 @@ impl Profile {
         self.dir.join("Panel Width")
     }
 
+    /// The zoom that the person gave each site (zoom_levels.rs).
+    pub fn zoom_levels(&self) -> PathBuf {
+        self.dir.join("Zoom Levels")
+    }
+
     /// What is in the machine's font files, as they were last read (apiclient_fonts).
     pub fn font_list(&self) -> PathBuf {
         self.dir.join("Font List")

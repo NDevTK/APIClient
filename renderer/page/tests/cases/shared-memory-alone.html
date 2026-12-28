@@ -4,6 +4,7 @@
 const tries=(f)=>{try{const v=f();return v&&typeof v==='object'?Object.prototype.toString.call(v):v}catch(e){return `${e.name}: ${e.message}`}};
 const m=new WebAssembly.Memory({initial:1,maximum:2,shared:true}),b=m.buffer,S=b.constructor;
 print(crossOriginIsolated,typeof SharedArrayBuffer,'SharedArrayBuffer' in window,typeof Atomics,isSecureContext);
+print(performance.measure("a", { start: 0, end: 0.123 }).duration);
 print(tries(()=>structuredClone(b)),'|',tries(()=>structuredClone(new Int32Array(b))),'|',tries(()=>structuredClone(m)),'|',tries(()=>structuredClone(b,{transfer:[b]})),'|',tries(()=>structuredClone(new S(4,{maxByteLength:8})).growable));
 print(tries(()=>{const c=structuredClone(b);new Uint8Array(b)[60]=7;return new Uint8Array(c)[60]+' '+(c===b)+' '+Object.isFrozen(c)+' '+c.byteLength}),'|',tries(()=>{const c=structuredClone(m);return c.buffer.byteLength+' '+c.grow(1)+' '+m.buffer.byteLength}));
 print(tries(()=>new MessageChannel().port1.postMessage(new S(1))),'|',tries(()=>window.postMessage(new S(1),'*')),'|',tries(()=>history.replaceState(new S(1),'')),'|',tries(()=>new BroadcastChannel('x').postMessage(new S(1))));
