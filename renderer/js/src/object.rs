@@ -122,6 +122,13 @@ macro_rules! classes {
         pub enum Class { $($(#[$doc])* $name,)* }
         const OWN: &[u32] = &[$($own,)*];
         const CLASSES: &[Class] = &[$(Class::$name,)*];
+
+        impl Class {
+            /// By the number that it is as a `u8`.
+            pub fn of(number: u8) -> Class {
+                CLASSES[usize::from(number)]
+            }
+        }
     };
 }
 classes! {

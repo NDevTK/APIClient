@@ -1,0 +1,95 @@
+ReferenceError: Cannot access 'x' before initialization 3 ReferenceError: Cannot access 'x' before initialization ReferenceError: Cannot access 'a' before initialization 4 false 1,1,1 ReferenceError: Cannot access 'b' before initialization ReferenceError: Cannot access 'a' before initialization 7 ReferenceError: Cannot access 'a' before initialization 1,1,1 ReferenceError: Cannot access 'a' before initialization ReferenceError: Cannot access 'x' before initialization 2,2
+ReferenceError: Cannot access 'x' before initialization ReferenceError: Cannot access 'x' before initialization ReferenceError: Cannot access 'v' before initialization
+TypeError: object.constructor[Symbol.species] is not a constructor | TypeError: object.constructor[Symbol.species] is not a constructor | TypeError: object.constructor[Symbol.species] is not a constructor
+TypeError: object.constructor[Symbol.species] is not a constructor | TypeError: object.constructor[Symbol.species] is not a constructor | TypeError: object.constructor[Symbol.species] is not a constructor
+TypeError: object.constructor[Symbol.species] is not a constructor | TypeError: object.constructor[Symbol.species] is not a constructor | TypeError: object.constructor[Symbol.species] is not a constructor
+TypeError: object.constructor[Symbol.species] is not a constructor | TypeError: object.constructor[Symbol.species] is not a constructor | TypeError: object.constructor[Symbol.species] is not a constructor
+1 | 1 | 1
+TypeError: object.constructor[Symbol.species] is not a constructor | TypeError: object.constructor[Symbol.species] is not a constructor | TypeError: object.constructor[Symbol.species] is not a constructor
+1 | 1 | 1
+[object Array] [object T] [object Function] [object Number]
+NaN
+Error: p TypeError: FinalizationRegistry: cleanup must be callable TypeError: FinalizationRegistry: cleanup must be callable
+Error: p TypeError: WeakRef: invalid target TypeError: WeakRef: invalid target
+[object Object]
+TypeError: 'get' on proxy: property 'prototype' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '[object Object]' but got 'undefined') TypeError: Cannot perform 'get' on a proxy that has been revoked
+[object Array]
+threw 7 TypeError: String.prototype.replaceAll called on null or undefined threw 7 threw 7 TypeError: String.prototype.replaceAll called with a non-global RegExp argument TypeError: Cannot convert a Symbol value to a string
+undefined 1
+0.0000e+0 0e+0 -5e-1 0.00 0.00
+\n\u2028\x20\t\x2da
+2,3
+use ok
+for await ( a ;;) ; SyntaxError: Unexpected token ';'
+for await (let a;;); SyntaxError: Unexpected token ';'
+for await(a of b, c); SyntaxError: Unexpected token ','
+3,10,16
+1 TypeError: Assignment to constant variable. 1 TypeError: Assignment to constant variable.
+TypeError: String.prototype.replaceAll called with a non-global RegExp argument TypeError: String.prototype.matchAll called with a non-global RegExp argument TypeError: The .flags property of the argument to String.prototype.matchAll cannot be null or undefined TypeError: String.prototype.matchAll called with a non-global RegExp argument b TypeError: String.prototype.replaceAll called on null or undefined TypeError: The .flags property of the argument to String.prototype.matchAll cannot be null or undefined
+TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma
+TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma
+TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma
+TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma
+TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma
+0get caller1set callerfalse
+fn g fn g null fn top null
+[true,0,1]
+null
+fn ar
+fn m fn get p
+null
+fn gen
+fn N
+ReferenceError: f is not defined ReferenceError: f is not defined
+length,name,constructor,apply,bind,call,toString,arguments,caller length,name true TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma TypeError: 'caller', 'callee', and 'arguments' properties ma {"value":"","writable":false,"enumerable":false,"configurable":false} fn 
+"\\n" "\\n" "[\\n]" "\\u2028" "/\\r/" "\\\\\\n"
+undefined 3 1 SyntaxError: Unexpected token '||' SyntaxError: Unexpected token '&&' 3 4 4 undefined
+"catch" undefined 3 1 undefined undefined undefined
+"" "" "abc" 9 "undefined"
+"inner" "innerinner"
+ 11,22
+2,3 9
+1,2,3
+"undefined" "anonymous"
+lC01
+lC0m1m
+1,2
+1
+8
+0,0,1,1,2
+5 5 6 6 undefined 5 5 undefined 7 "undefined"
+undefinedundefined undefinedundefined undefinedundefined undefinedundefined undefinedundefined undefinedundefined undefinedundefined undefinedundefined undefinedundefined stringuse strict undefinedundefined
+true undefined
+run run run run run
+null h  null
+get g valueOf toString null null
+it [Symbol.iterator] null
+
+run get g 0 undefined
+ null null B 
+null
+null  get g 0  null
+Cannot destructure property 'x' of 'u' as it is undefined. 15
+Cannot destructure property 'x' of 'o.a' as it is null. 18
+Cannot destructure property 'x' of 'o.a' as it is null. 22
+Cannot destructure property 'x' of 'u' as it is undefined. 18
+Cannot destructure property 'x' of 'o.a' as it is null. 18
+Cannot read properties of null (reading 'x') 21
+Cannot destructure 'u' as it is undefined. 15
+Cannot destructure 'u' as it is undefined. 15
+Cannot destructure property 'x' of 'undefined' as it is unde 23
+Cannot destructure property 'x' of '(intermediate value)(int 23
+Cannot destructure property 'x' of '.for' as it is null. 22
+Cannot read properties of undefined (reading 'x') 18
+u is not iterable 25
+object null is not iterable (cannot read property Symbol(Sym 25
+F is not a function or its return value is not iterable 25
+number 1 is not iterable (cannot read property Symbol(Symbol 18
+undefined is not iterable (cannot read property Symbol(Symbo 23
+u is not iterable 26
+o.a is not iterable 28
+u is not iterable 18
+u is not iterable (cannot read property undefined) 10
+o.a is not iterable (cannot read property null) 10
+Cannot access 'x' before initialization
+null

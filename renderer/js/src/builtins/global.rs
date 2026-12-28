@@ -29,9 +29,7 @@ pub const NATIVES: &[Native] = &[
     // HTML §8.4.3 document.write().
     now(Global, "write", 1, |call| host(call, Name::WRITE)),
     now(Global, "", 0, |call| {
-        Err(call.type_error(
-            "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",
-        ))
+        Err(call.type_error(crate::builtins::function_::RESTRICTED))
     })
     .role(Role::Loose)
     .is(Intrinsic::ThrowTypeError),

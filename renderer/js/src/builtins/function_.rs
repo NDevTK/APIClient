@@ -4,8 +4,8 @@ use crate::builtins::{Home, Native, Role, now, steps, tail};
 use crate::call::Args;
 use crate::convert::{Unary, integer};
 use crate::environment;
-use crate::machine::native::{A, B, NEW_TARGET, OWN, THIS};
-use crate::machine::{Machine, Next, Step};
+use crate::machine::native::{self, A, B, NEW_TARGET, OWN, THIS};
+use crate::machine::{Early, Machine, Next, Step};
 use crate::need;
 use crate::object::{Class, Environment, Object, ObjectValue, Row, function};
 use crate::operate;
@@ -13,12 +13,52 @@ use crate::property::Key;
 use crate::realm::Intrinsic::{self, FunctionPrototype as PROTOTYPE, *};
 use crate::store::{CONFIGURABLE, Name};
 use crate::text;
-use crate::trace;
+use crate::trace::{self, Of};
+use crate::unknown::as_unknown;
 use renderer_compile::compiler;
 use renderer_content::code::Form;
 use renderer_content::source::{Around, Entry, Site};
+use renderer_content::tree::FunctionKind;
 use renderer_heap::{List, Ref, Value};
 use std::sync::Arc;
+
+/// What Chrome says of the two properties, and of `callee`, where they are not to be read.
+pub const RESTRICTED: &str = "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
+
+/// Function.prototype.caller and .arguments, which the standard allows of plain functions of sloppy code (§17.1 Forbidden Extensions) and of no other
+/// (§20.2.3): of the last call of the function that has not ended. Chrome 159 writes nothing there.
+fn activation(s: &mut Step<'_, '_>, asked: Of) -> Next {
+    if s.stage() == 0 {
+        need!(plain(s));
+        s.enter(1);
+        let function = s.at(THIS);
+        return Next::Activation {
+            function,
+            asked,
+            into: OWN,
+        };
+    }
+    match s.at(OWN) {
+        Value::HOLE => Next::Gap("the `arguments` of a function that does not name them itself"),
+        found => Next::Return(found),
+    }
+}
+
+/// Whether `this` is a function that has the two.
+fn plain(s: &mut Step<'_, '_>) -> Early<()> {
+    let r = s.frame[THIS].as_object().map(|r| s.mem.get(r));
+    let of = r.filter(|of| of.is(Class::Function));
+    let is_plain = of.is_some_and(|of| {
+        let number = of.own_cell(function::CODE).as_int().expect("its code") as u32;
+        let (source, number) = s.interpreter.store.source_of(number);
+        let of = &source.tree.functions[number as usize];
+        of.kind == FunctionKind::Normal && !of.strict && !of.generator && !of.is_async
+    });
+    match is_plain {
+        true => Ok(()),
+        false => Err(s.type_error(RESTRICTED)),
+    }
+}
 
 pub const NATIVES: &[Native] = &[
     steps(Global, "Function", 1, 3, |s| dynamic(s, "", Form::Normal))
@@ -56,6 +96,21 @@ pub const NATIVES: &[Native] = &[
     steps(PROTOTYPE, "bind", 1, 3, bind),
     steps(PROTOTYPE, "call", 1, 0, call),
     now(PROTOTYPE, "toString", 0, to_text),
+    steps(PROTOTYPE, "arguments", 0, 1, |s| {
+        activation(s, Of::Arguments)
+    })
+    .getter(),
+    steps(PROTOTYPE, "arguments", 1, 0, |s| {
+        need!(plain(s));
+        Next::Return(Value::UNDEFINED)
+    })
+    .role(Role::Setter),
+    steps(PROTOTYPE, "caller", 0, 1, |s| activation(s, Of::Caller)).getter(),
+    steps(PROTOTYPE, "caller", 1, 0, |s| {
+        need!(plain(s));
+        Next::Return(Value::UNDEFINED)
+    })
+    .role(Role::Setter),
     // §20.2.3.6 Function.prototype [ %Symbol.hasInstance% ] ( V ).
     steps(PROTOTYPE, "@@hasInstance", 1, 1, |s| match s.stage() {
         0 => s.run(Machine::HasInstance, [s.at(THIS), s.at(A)], OWN, 1),
@@ -360,11 +415,31 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
     }
 }
 
+/// The function that `apply` and `call` are called on.
+fn called(s: &mut Step<'_, '_>) -> Early<Value> {
+    let v = s.at(THIS);
+    if operate::is_callable(s.mem, v) || as_unknown(v).is_some() {
+        return s.callable(v);
+    }
+    let name = s.interpreter.method_name(s.mem, s.at(native::CALLEE));
+    let kind = s.show(operate::type_of(s.mem, v));
+    let kind = match &kind[..] {
+        _ if v == Value::NULL => "null".to_owned(),
+        "undefined" => kind,
+        "object" => format!("an {kind}"),
+        _ => format!("a {kind}"),
+    };
+    let v = s.show(v);
+    Err(s.type_error(&format!(
+        "{name} was called on {v}, which is {kind} and not a function"
+    )))
+}
+
 /// §20.2.3.1 Function.prototype.apply ( thisArg, argArray ).
 fn apply(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            let callee = need!(s.callable(s.frame[THIS]));
+            let callee = need!(called(s));
             if s.at(B) == Value::UNDEFINED || s.at(B) == Value::NULL {
                 return tail(callee, s.at(A), Args::NONE);
             }
@@ -487,7 +562,7 @@ fn bind(s: &mut Step<'_, '_>) -> Next {
 
 /// §20.2.3.3 Function.prototype.call ( thisArg, ...args ).
 fn call(s: &mut Step<'_, '_>) -> Next {
-    let callee = need!(s.callable(s.frame[THIS]));
+    let callee = need!(called(s));
     let arguments = s.arguments_from(1);
     tail(callee, s.at(A), arguments)
 }

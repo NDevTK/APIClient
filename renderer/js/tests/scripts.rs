@@ -2547,3 +2547,17 @@ fn a_module_calls_deeply() {
         &["1800030000 RangeError"],
     );
 }
+
+/// What an algorithm does at its edges, and where an error stands; made by Chrome 159, which printed the lines of `texts/edges.txt`.
+#[test]
+fn edges_are_as_in_chrome() {
+    let expected: Vec<&str> = include_str!("texts/edges.txt").lines().collect();
+    check(include_str!("texts/edges.js"), &expected);
+}
+
+/// What the messages of errors say; made by Chrome 159, which printed the lines of `texts/errors.txt`.
+#[test]
+fn errors_say_what_chrome_says() {
+    let expected: Vec<&str> = include_str!("texts/errors.txt").lines().collect();
+    check(include_str!("texts/errors.js"), &expected);
+}

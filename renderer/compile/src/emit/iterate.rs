@@ -167,7 +167,11 @@ impl Emitter<'_> {
     /// Gives a turn's value to the target.
     fn turn(&self, target: At, value: Reg) -> Task {
         match self.node(target) {
-            Node::Declare { target, .. } => Task::Initialize { target, value },
+            Node::Declare { target, .. } => Task::Initialize {
+                target,
+                value,
+                from: 0,
+            },
             _ => Task::Assign { target, value },
         }
     }
@@ -225,9 +229,9 @@ impl Emitter<'_> {
         let [from, to, at, next, leave] = [(); 5].map(|()| self.label());
         let iterator = self.iterator();
         let (value, saved, thrown) = (self.take(), self.take(), self.take());
-        let mut tasks = vec![Task::OpenScope(scope), Task::Value(object, value)];
-        tasks.extend(self.iterate(iterator, value, is_async, true));
-        tasks.extend([
+        let begins = [Task::OpenScope(scope), Task::Value(object, value)];
+        let iterates = self.iterate(iterator, value, is_async, true);
+        let mut tasks = Vec::from([
             self.save(saved),
             Task::Iterating {
                 iterator,
@@ -262,6 +266,11 @@ impl Emitter<'_> {
         ]);
         self.loops(scope, jump, leave, next);
         self.plan(&tasks);
+        let place = self.place;
+        self.place = self.script.places[self.script.bare(object) as usize];
+        self.plan(&iterates);
+        self.place = place;
+        self.plan(&begins);
     }
 
     /// The next value of an asynchronous iterator. A throw meanwhile finds it done.

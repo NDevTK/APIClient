@@ -6,7 +6,7 @@ use crate::map::Map;
 use crate::object::{Class, Object, ObjectValue, function};
 use crate::operate::{self, Kind};
 use crate::property::{attributes_of, names_of};
-use crate::realm::Intrinsic;
+use crate::realm::{INTRINSICS, Intrinsic};
 use crate::store::{ACCESSOR, DICTIONARY, Name};
 use crate::text;
 use crate::unknown;
@@ -170,6 +170,27 @@ impl Interpreter<'_> {
         }
         let (source, number) = self.store.source_of(number);
         Value::name(source.tree.functions[number as usize].name.0)
+    }
+
+    /// What V8 calls a built-in method: `Array.prototype.map`.
+    pub fn method_name(&self, mem: &Mem, r: Value) -> String {
+        let r = r.as_object().expect("a built-in function");
+        let number = mem.get(r).own_cell(function::CODE).as_int();
+        let native = self.store.tables.native(number.expect("its number") as u32);
+        let home = match INTRINSICS.get(usize::from(native.home)) {
+            Some((of, ..)) => format!("{of:?}"),
+            None => String::new(),
+        };
+        let home = home.strip_suffix("Constructor").unwrap_or(&home);
+        let home = match home.strip_suffix("Prototype") {
+            Some("Text") => "String.prototype".to_owned(),
+            Some(of) => format!("{of}.prototype"),
+            None => home.to_owned(),
+        };
+        match native.name.strip_prefix("@@") {
+            Some(symbol) => format!("{home}[Symbol.{symbol}]"),
+            None => format!("{home}.{}", native.name),
+        }
     }
 
     /// ECMAScript §20.2.3.5 Function.prototype.toString ( ) of a function made of source text: that text.

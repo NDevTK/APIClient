@@ -253,7 +253,7 @@ pub const NATIVES: &[Native] = &[
             radix
         };
         if !(2.0..=36.0).contains(&radix) {
-            return Err(call.range_error("toString() radix must be between 2 and 36"));
+            return Err(call.range_error("toString() radix argument must be between 2 and 36"));
         }
         let text = if radix == 10.0 {
             number::text(v)
@@ -297,7 +297,7 @@ pub const NATIVES: &[Native] = &[
         let r = this_bigint(call, "toString")?;
         let radix = call.argument(0).as_number().unwrap_or(10.0);
         if !(2.0..=36.0).contains(&radix) {
-            return Err(call.range_error("toString() radix must be between 2 and 36"));
+            return Err(call.range_error("toString() radix argument must be between 2 and 36"));
         }
         let text = bigint::text(call.mem, r, radix as u32);
         Ok(call.text(&text))
@@ -745,7 +745,8 @@ fn exponential(v: f64, count: usize) -> String {
 
 /// The same with as many digits as tell the number from every other.
 fn shortest_exponential(v: f64) -> String {
-    let text = number::shortest(v);
+    // -0 has no sign.
+    let text = number::shortest(v + 0.0);
     if text.contains("e-") {
         text
     } else {
