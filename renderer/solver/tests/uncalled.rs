@@ -527,6 +527,11 @@ fn what_is_only_asked_for_is_no_field() {
     let without = r#"{"size":3}"#;
     assert_eq!(
         all,
-        [r#"{"kind":"{}"}"#, without, r#"{"title":{},"size":3}"#, "{}"]
+        [
+            r#"{"kind":"{}"}"#,
+            without,
+            r#"{"title":{},"size":3}"#,
+            "{}"
+        ]
     );
 }
