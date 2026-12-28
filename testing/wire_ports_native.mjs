@@ -1,6 +1,7 @@
 // What MessagePorts bring that documents of different origins have, against real Chrome's. One loopback server serves a page by the name localhost
 // and two frames of 127.0.0.1. They send each other ports: with messages that wait, of the page's own and of each other, through ports, on to
-// a worker, and once started. Each document tells the server what it heard. Chrome loads the page headed from a fresh profile, then
+// a worker, and once started. The page posts 24 MB to a port that starts late, and 6000 messages to a frame that is busy, which is far more than
+// may be on its way at once: all of them come, in their order. Each document tells the server what it heard. Chrome loads the page headed from a fresh profile, then
 // apiclient-host --seed on the same port, and what each heard is compared.
 //
 //   node testing/wire_ports_native.mjs --chrome <binary> --host <apiclient-host>
@@ -11,13 +12,15 @@ import { hostArguments, hostSession, report } from './host_session.mjs';
 
 const args = hostArguments('wire_ports_native.mjs', ['chrome', 'host']);
 
-/* `hears(port, name)` notes what comes to a port, as `shown` writes it. A document says its notes, by their names, once it was quiet. */
+/* `hears(port, name)` notes what comes to a port, as `shown` writes it. A document says its notes, by their names, once it was quiet
+   and has the many messages and the much that are for it. */
 const COMMON = `const heard = {}; let last = Date.now(), whole = [];
 const shown = (v) => v instanceof MessagePort ? "port" : v instanceof ArrayBuffer ? "buffer " + new Uint8Array(v) : v && typeof v === "object" ? Object.entries(v).map(([k, of]) => k + ":" + shown(of)).join() : String(v);
 const notes = (name, what) => { last = Date.now(); (heard[name] ??= []).push(what); };
 const of = (e) => [shown(e.data), e.origin.replaceAll("PORT", "P"), e.source === null, e.ports.length, e.data && e.data.port ? e.data.port === e.ports[0] : "", e.isTrusted, Object.isFrozen(e.ports)].join(" ");
 const hears = (port, name) => { port.onmessage = (e) => { notes(name, of(e)); if (e.data && e.data.then) hears(e.ports[0], e.data.then); if (e.data && e.data.answer) port.postMessage(name + " answers " + e.data.answer); }; };
-const ends = setInterval(() => { if (Date.now() - last > 3000) { clearInterval(ends); new Image().src = "http://localhost:PORT/said?" + encodeURIComponent(JSON.stringify([ME, Object.entries(heard).sort(([a], [b]) => a < b ? -1 : 1)])); } }, 100);
+const began = Date.now(), owed = () => ME === "left" && !(heard.many && heard.much) && Date.now() - began < 25000;
+const ends = setInterval(() => { if (Date.now() - last > 3000 && !owed()) { clearInterval(ends); new Image().src = "http://localhost:PORT/said?" + encodeURIComponent(JSON.stringify([ME, Object.entries(heard).sort(([a], [b]) => a < b ? -1 : 1)])); } }, 100);
 `;
 const PAGE = `<!doctype html><title>ports</title><body><script>const ME = "page"; COMMON
 let left, right, count = 0;
@@ -49,13 +52,25 @@ const begins = () => {
   const g = new MessageChannel(), frame = document.createElement("iframe"); frame.src = "http://127.0.0.1:PORT/goes"; hears(g.port1, "the page's of one that goes");
   frame.onload = () => { frame.contentWindow.postMessage({ port: g.port2 }, "*", [g.port2]); g.port1.postMessage({ answer: "four" }); setTimeout(() => { frame.remove(); g.port1.postMessage("for nobody"); }, 700); };
   document.body.append(frame);
+  setTimeout(() => {
+    const h = new MessageChannel(), much = "x".repeat(1 << 20); left.postMessage({ is: "much", port: h.port2 }, "*", [h.port2]);
+    for (let i = 0; i < 24; i++) h.port1.postMessage(i + " " + much);
+    for (let i = 0; i < 6000; i++) left.postMessage({ is: "one of many", i, text: much.slice(0, 500) }, "*");
+  }, 2000);
 };
 </script><iframe src="http://127.0.0.1:PORT/left"></iframe><iframe src="http://127.0.0.1:PORT/right"></iframe><script>[left, right] = [frames[0], frames[1]];</script>`;
 const FRAMES = {
   left: `const own = new MessageChannel(); own.port1.postMessage("early one"); own.port1.postMessage({ early: "two" });
 top.postMessage({ name: "left waits", port: own.port2 }, "*", [own.port2]); own.port1.postMessage("late"); hears(own.port1, "left's own");
 const worker = new Worker("/worker.js"); worker.onmessage = (e) => notes("left's of the worker", shown(e.data));
-addEventListener("message", ({ data: { is, port, whole } }) => {
+let many = 0;
+addEventListener("message", ({ data: { is, port, whole, i, text } }) => {
+  if (is === "one of many") { if (i !== many++ || text.length !== 500) notes("many", "at " + i); if (many === 6000) notes("many", many); return; }
+  if (is === "much") {
+    for (const until = Date.now() + 700; Date.now() < until;);
+    let count = 0; setTimeout(() => { port.onmessage = ({ data }) => { if (parseInt(data) !== count++ || data.length < 1 << 20) notes("much", "at " + count); if (count === 24) notes("much", count); }; }, 700);
+    return;
+  }
   if (is === "for the worker") return worker.postMessage({ port }, [port]);
   if (is === "started") { port.onmessage = (e) => { whole.push(e.data); if (e.data === 60) notes("a started port", whole.join() === [...Array(61).keys()].join()); }; return; }
   hears(port, "left's " + is); port.postMessage("by left"); port.postMessage({ answer: "left" });

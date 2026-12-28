@@ -24,7 +24,7 @@ onclick = () => says(String(all.shift()()));`],
   alerts: ['c800c8', `onclick = () => { alert('stays'); says('goes on'); };`],
   plain: ['00c8c8', ''],
   form: ['805000', `onclick = () => { const f = document.createElement('form'); f.method = 'post'; f.action = '/posted'; f.innerHTML = '<input name=a value=b>'; document.body.append(f); f.submit(); };`],
-  posted: ['008050', ''],
+  posted: ['008050', `onclick = () => { onbeforeunload = () => { setTimeout(() => location.reload(), 900); return 'x'; }; };`],
   picks: ['404040', `document.body.insertAdjacentHTML('beforeend', '<select style="position:absolute;left:600px;top:540px;width:200px;height:30px;background:#123456">' + '<option>one'.repeat(8) + '</select>');
 onmousedown = () => { onmousedown = null; setTimeout(() => alert('over it'), 1500); };`],
   // The list of its select.
@@ -108,6 +108,8 @@ step('a page that came of a form', [...go(`127.0.0.1:${port}/form`), 'wait 900',
 step('asks before it is loaded again', RELOAD, 'posted', true);
 step('stays as it is', ESCAPE, 'posted');
 step('and sends the form again', [...RELOAD, 'wait 900', ENTER], 'posted');
+step('asks before its tab closes, and then loads itself again', [...page, ...command(letter('w')), 'wait 1200'], 'posted', true);
+step('puts no other box there by that', [ENTER, 'wait 900', ...command(letter('t'))], '');
 step('asks before its tab closes', [...go(`127.0.0.1:${port}/guard`), 'wait 900', ...page, ...command(letter('w'))], 'guard', true);
 step('and is left where the person says it twice', command(letter('w')), '');
 step('asks before the window closes', [...go(`127.0.0.1:${port}/guard`), 'wait 900', ...page, 'wait 300', 'close'], 'guard', true);

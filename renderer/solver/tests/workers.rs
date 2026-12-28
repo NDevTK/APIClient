@@ -120,12 +120,12 @@ fn a_worker_has_its_answers_when_they_came_beside_a_page_that_rests() {
     let worker = "const next = () => setTimeout(() => fetch('b').then(next), 200); next();";
     let mut page = Explorer::new(&store, markup, &visit(true));
     page.measures_with(Box::new(Shared::default()));
-    let (mut owed, mut asked) = (Vec::new(), Vec::new());
+    let (mut owed, mut asked) = (Vec::<Ask>::new(), Vec::new());
     for at in (0..1000).step_by(5).map(f64::from) {
         page.clock(at);
         page.turn(20_000);
         // As the zone has it: so long after it was asked as that was before now.
-        for ask in owed.drain(..).collect::<Vec<Ask>>() {
+        for ask in std::mem::take(&mut owed) {
             let Came::Answer { answer, .. } = came(&ask, worker) else {
                 unreachable!("it is one");
             };
