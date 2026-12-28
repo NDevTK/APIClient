@@ -502,10 +502,13 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             s.run(web(s.interpreter.store).dispatch, given, GOT, QUERIES)
         }
         // Web Animations §4.4 "update animations and send events".
-        MOVES => match animation::update_all(s.interpreter, s.mem, s.work) {
-            true => s.run(web(s.interpreter.store).checkpoint, [], GOT, TELLS),
-            false => s.to(CALLS),
-        },
+        MOVES => {
+            need!(animation::timeline::take_times(s));
+            match animation::update_all(s.interpreter, s.mem, s.work) {
+                true => s.run(web(s.interpreter.store).checkpoint, [], GOT, TELLS),
+                false => s.to(CALLS),
+            }
+        }
         TELLS => {
             let events = animation::take_events(s.interpreter, s.mem);
             // The scrolls are kept for `SETTLES`.
@@ -536,6 +539,8 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                     return next;
                 }
                 animation::playback::all_ready(s.interpreter, s.mem);
+                // What the styles and the boxes made another is taken once more.
+                need!(animation::timeline::take_times(s));
             }
             if let Err(next) = shown::frame(s) {
                 return next;
