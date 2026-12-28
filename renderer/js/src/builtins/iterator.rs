@@ -1,17 +1,19 @@
 //! ECMAScript §27.1 Iteration: the prototypes that iterators have.
 
-use crate::builtins::{ConstantOf, Native, now, steps, tag};
+use crate::builtins::{Call, ConstantOf, Native, now, quick, steps, tag};
 use crate::convert::Unary;
+use crate::interpret::Interpreter;
 use crate::iterate::Taken;
 use crate::machine::native::{OWN, THIS};
 use crate::machine::{Machine, Next, Step};
 use crate::need;
-use crate::object::{Class, ObjectValue};
+use crate::object::{Class, Object, ObjectValue};
 use crate::pattern;
+use crate::property::{Got, Key};
 use crate::realm::Intrinsic::*;
 use crate::store::Name;
 use crate::unknown::{self, Question};
-use renderer_heap::{List, Value};
+use renderer_heap::{List, Mem, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
     now(IteratorPrototype, "@@iterator", 0, |call| Ok(call.this)).is(IteratorSelf),
@@ -46,7 +48,15 @@ pub const NATIVES: &[Native] = &[
             _ => Next::Return(s.at(OWN)),
         }
     }),
-    steps(ArrayIteratorPrototype, "next", 0, 3, next_of_array).is(ArrayIteratorNext),
+    quick(
+        ArrayIteratorPrototype,
+        "next",
+        0,
+        next_quickly,
+        3,
+        next_of_array,
+    )
+    .is(ArrayIteratorNext),
     steps(TextIteratorPrototype, "next", 0, 5, next_of_text).is(TextIteratorNext),
 ];
 
@@ -119,6 +129,41 @@ fn next_of_array(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// `next_of_array` where the object gives its length and the element without code of the page.
+fn next_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
+    let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
+    let r = (call.this.as_object()).filter(|r| mem.get(*r).is(Class::ArrayIterator))?;
+    let iterator = mem.get(r);
+    let (from, at) = (iterator.own_cell(0), iterator.own_cell(1));
+    let how = iterator.own_cell(2).as_int().expect("what it gives");
+    let from = from
+        .as_object()
+        .filter(|of| !mem.get(*of).is(Class::TypedArray))?;
+    let Got::Value(length) = interpreter.get(mem, from, Key::Name(Name::LENGTH)) else {
+        return None;
+    };
+    let (index, length) = (at.as_int()?, length.as_int()?);
+    if index >= length {
+        mem.edit(r).set_own_cell(0, Value::NULL);
+        return Some(interpreter.iterator_result(mem, Value::UNDEFINED, true));
+    }
+    let mut v = at;
+    if how != KEYS {
+        v = match interpreter.get(mem, from, Key::Index(index as u32)) {
+            Got::Value(v) => v,
+            Got::Absent => Value::UNDEFINED,
+            _ => return None,
+        };
+        if how == ENTRIES {
+            let list = List::default().extend(mem, [at, v]);
+            v = interpreter.array(mem, list);
+        }
+    }
+    let next = Value::number(f64::from(index) + 1.0);
+    mem.edit(r).set_own_cell(1, next);
+    Some(interpreter.iterator_result(mem, v, false))
+}
+
 /// §22.1.5.1.1 %StringIteratorPrototype%.next ( ). The iterator's cells: the text and the next unit.
 ///
 /// Of an unknown text the path is asked whether it goes on, and whether the units there are a surrogate pair where it has any surrogate.
@@ -184,11 +229,8 @@ fn next_of_text(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// A new iterator of the elements of an object.
-pub fn of_array(s: &mut Step<'_, '_>, r: Value, how: i32) -> Next {
-    let above = s.interpreter.intrinsic(s.mem, ArrayIteratorPrototype);
-    let own = [r, Value::int(0), Value::int(how)];
-    let iterator = s
-        .interpreter
-        .object_of(s.mem, Class::ArrayIterator, above, &own);
-    Next::Return(Value::object(iterator))
+pub fn of_array(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, how: i32) -> Value {
+    let above = interpreter.intrinsic(mem, ArrayIteratorPrototype);
+    let own = [Value::object(r), Value::int(0), Value::int(how)];
+    Value::object(interpreter.object_of(mem, Class::ArrayIterator, above, &own))
 }
