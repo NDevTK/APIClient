@@ -26,7 +26,7 @@ use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
 use apiclient_window::clipboard::{self, Contents, Selection, Stamp};
-use apiclient_window::{Display, Key, Modifiers};
+use apiclient_window::{Display, Key, Modifiers, Rect, Spec, Windows};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
@@ -82,7 +82,7 @@ use crate::tab_strip_model::{Opened, TabId};
 use crate::text_edit::{self, Points, TextEdit};
 use crate::title_page::{Line, TitlePage};
 use crate::toolbar;
-use crate::ui::{Link, PersonAct};
+use crate::ui::{self, Link, PersonAct, Ui};
 use crate::visit::{self, Form, To, essence};
 use crate::web_storage::StorageAreas;
 use crate::zoom_levels::{ZoomLevels, Zooms};
@@ -226,6 +226,12 @@ enum Named {
 /// What the window shows, and what the person does in it.
 struct View {
     link: Link,
+    /// What the system's list of windows calls it.
+    title: String,
+    /// It is a popup: one page, with its address above it, and nothing else of the browser's.
+    is_popup: bool,
+    /// It was shown with something in it that the browser itself asks: `Session::host_asks`.
+    is_asking: bool,
     panel: PanelView,
     panel_page: PanelPage,
     title_page: TitlePage,
@@ -322,6 +328,8 @@ pub struct Session {
     /// how long that is waited for.
     typed: VecDeque<(BrowserId, Key)>,
     pasting: Option<Instant>,
+    /// What opens another window, where the session has any.
+    system: Option<Windows<Ui>>,
     /// What each window shows. None of any without a person.
     views: BTreeMap<BrowserId, View>,
     downloads: Downloads,
@@ -345,6 +353,43 @@ pub struct Session {
 }
 
 impl View {
+    fn new(
+        link: Link,
+        confirm: ConfirmLink,
+        (panel_width, is_panel_open): (PanelWidth, bool),
+    ) -> View {
+        View {
+            link,
+            title: String::new(),
+            is_popup: false,
+            is_asking: false,
+            panel: PanelView::new(confirm),
+            panel_page: PanelPage::default(),
+            title_page: TitlePage::default(),
+            history_page: HistoryPage::default(),
+            is_panel_open,
+            is_full: false,
+            is_in_page: false,
+            panel_width,
+            areas: [[0; 2]; 3],
+            display: None,
+            changed: true,
+            is_panel_due: false,
+            has_news: false,
+            told: Instant::now(),
+            took: Duration::ZERO,
+            given: None,
+            pressed: None,
+            later: VecDeque::new(),
+        }
+    }
+
+    /// The place that a page asks for, as far as it may have that: all of it on the screen that this window is on, and none so small that its
+    /// address is not seen (Chrome's least window).
+    fn fits(&self, asked: &Bounds) -> Bounds {
+        let screen = self.display.map(|display| display.work_area);
+        fits(asked, screen.unwrap_or(SCREEN))
+    }
     /// When what is new is to be shown.
     fn news_at(&self) -> Option<Instant> {
         self.has_news
@@ -426,6 +471,48 @@ impl View {
             is_hidden: false,
             is_popup: false,
         })
+    }
+}
+
+/// The screen of a session that no window shows.
+const SCREEN: Rect = Rect {
+    x: 0.0,
+    y: 0.0,
+    width: 1920.0,
+    height: 1080.0,
+};
+
+/// The least that a popup measures, with its address.
+const LEAST: [u32; 2] = [180, toolbar::POPUP + 1];
+
+fn fits(asked: &Bounds, screen: Rect) -> Bounds {
+    let axis = |at: i32, side: u32, least: u32, from: f64, room: f64| {
+        let room = (room as u32).max(least);
+        let side = side.clamp(least, room);
+        let most = from + f64::from(room - side);
+        (f64::from(at).clamp(from, most) as i32, side)
+    };
+    let (left, width) = axis(asked.left, asked.width, LEAST[0], screen.x, screen.width);
+    let (top, height) = axis(asked.top, asked.height, LEAST[1], screen.y, screen.height);
+    Bounds {
+        left,
+        top,
+        width,
+        height,
+    }
+}
+
+/// The window of a popup that stands so, as its page is told of it before anybody has seen it.
+fn as_popup(of: Window, bounds: Bounds) -> Window {
+    let side = |side: u32| (f64::from(side) * of.scale.get()).round() as u32;
+    Window {
+        page: Size {
+            width: side(bounds.width),
+            height: side(bounds.height.saturating_sub(toolbar::POPUP)),
+        },
+        whole: bounds,
+        is_popup: true,
+        ..of
     }
 }
 
@@ -553,6 +640,7 @@ impl Session {
             hearer: None,
             typed: VecDeque::new(),
             pasting: None,
+            system: None,
             views: BTreeMap::new(),
             sign_ins: Vec::new(),
             next: Vec::new(),
@@ -576,7 +664,7 @@ impl Session {
     pub fn show(
         &mut self,
         (link, confirm): (Link, ConfirmLink),
-        rests: Arc<Rests>,
+        (system, rests): (Windows<Ui>, Arc<Rests>),
         (panel_width, is_panel_open): (PanelWidth, bool),
     ) {
         self.zone.asks_person();
@@ -584,28 +672,8 @@ impl Session {
         // A window that has closed takes no waker.
         let _ = link.waker.send(self.pump.waker());
         self.solving.has_tabs = true;
-        self.rests = rests;
-        let view = View {
-            link,
-            panel: PanelView::new(confirm),
-            panel_page: PanelPage::default(),
-            title_page: TitlePage::default(),
-            history_page: HistoryPage::default(),
-            is_panel_open,
-            is_full: false,
-            is_in_page: false,
-            panel_width,
-            areas: [[0; 2]; 3],
-            display: None,
-            changed: true,
-            is_panel_due: false,
-            has_news: false,
-            told: Instant::now(),
-            took: Duration::ZERO,
-            given: None,
-            pressed: None,
-            later: VecDeque::new(),
-        };
+        (self.system, self.rests) = (Some(system), rests);
+        let view = View::new(link, confirm, (panel_width, is_panel_open));
         self.views.insert(self.tabs.front(), view);
     }
 
@@ -853,6 +921,7 @@ impl Session {
             view.link.quit.close();
             view.panel_page.own.leaves(&mut self.solving);
             view.title_page.own.leaves(&mut self.solving);
+            view.history_page.leaves(&mut self.solving);
         }
         let front = self.tabs.active(self.tabs.front());
         self.solving.comes_to_front(self.tabs[front].window);
@@ -1486,7 +1555,8 @@ impl Session {
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
         let zoom = self.zooms.factor(&document.record.url);
         let window = self.view(tab).and_then(|view| view.window(zoom));
-        let mut window = window.unwrap_or(Window::COMMON);
+        let told = self.tabs[tab].told.clone();
+        let mut window = window.or(told).unwrap_or(Window::COMMON);
         let (within, name) = match of {
             Some((_, within, size, name)) => (Some((within, size)), name),
             None => (None, self.window_name(tab)),
@@ -1625,7 +1695,14 @@ impl Session {
             Did::Focuses { window, is_left } => {
                 let tab = self.solving.focuses((page, of), window, is_left);
                 if let Some(tab) = tab.and_then(|tab| self.tab_with(tab)) {
+                    let front = self.tabs.front();
                     self.selects(tab);
+                    if self.tabs.of(tab) != Some(front)
+                        && self.asking().is_none()
+                        && let Some(view) = self.view(tab)
+                    {
+                        (view.link.raise)();
+                    }
                 }
                 return;
             }
@@ -1674,14 +1751,7 @@ impl Session {
                 }
                 return;
             }
-            Did::Places { .. } => {
-                // Its window is that of the other tabs too, and stays as it is, which the page is told.
-                if let Some(tab) = self.tab_of((page, of)) {
-                    self.tabs[tab].told = None;
-                    self.resize();
-                }
-                return;
-            }
+            Did::Places { bounds } => return self.places((page, of), &bounds),
             Did::Turns { by } => return self.solving.turns(page, of, by),
             Did::Passes {
                 act,
@@ -2401,12 +2471,11 @@ impl Session {
         let there = self.tabs.all().find_map(has_it);
         let tab = match there {
             Some(tab) => {
-                self.selects(tab);
+                self.goes_before(tab);
                 tab
             }
             None => {
-                self.opens_empty(at);
-                let tab = self.tabs.active(at);
+                let tab = self.opens_empty(at);
                 let of = &mut self.tabs[tab];
                 (of.editing, of.page) = (None, Page::History);
                 "History".clone_into(&mut of.title);
@@ -2506,21 +2575,117 @@ impl Session {
             opener,
             is_front: !to.is_behind,
         };
-        let at = self.tabs.of(opener).expect("just seen");
-        let was = self.tabs.active(at);
         let name = Some(&to.window[..]).filter(|name| !name.eq_ignore_ascii_case("_blank"));
         let window = self.solving.named_tab(name.unwrap_or_default());
         let tab = Tab {
             is_popup: to.popup.is_some(),
             ..Tab::new(window)
         };
-        let tab = self.tabs.adds(at, tab, opened);
-        self.comes_to_front(at, was);
+        let tab = match &to.popup {
+            Some(bounds) => {
+                let bounds = self.fits(opener, bounds);
+                let window = self.view(opener).and_then(|view| view.window(1.0));
+                let window = as_popup(window.unwrap_or(Window::COMMON), bounds);
+                let told = Some(window);
+                self.opens_popup(opener, Tab { told, ..tab }, &bounds)
+            }
+            None => {
+                let at = self.tabs.of(opener).expect("just seen");
+                self.adds(at, tab, opened)
+            }
+        };
         self.page_navigates(tab, to, document);
         if self.tabs[tab].solved.is_none() && !self.tabs[tab].history.is_loading() {
             // An address that no server has: nothing stands in it.
             self.is_changed(tab);
         }
+    }
+
+    /// Opens a window of the system's for a popup of this tab's page, with that one in it, or has it stand beside the others where the session has no
+    /// window.
+    fn opens_popup(&mut self, opener: TabId, tab: Tab, bounds: &Bounds) -> TabId {
+        if self.views.is_empty() {
+            let at = self.tabs.of(opener).expect("it opened it");
+            let was = self.tabs.active(at);
+            let is_front = true;
+            let tab = self.tabs.adds(at, tab, Opened::ByTab { opener, is_front });
+            self.comes_to_front(at, was);
+            return tab;
+        }
+        let id = tab.window;
+        let place = (f64::from(bounds.left), f64::from(bounds.top));
+        let size = [bounds.width, bounds.height];
+        let tab = self.opens_window(tab, (Some(place), Some(size)), true);
+        self.solving.comes_to_front(id);
+        // It opened in front of that one.
+        if let Some(asking) = self.asking() {
+            (self.views[&asking].link.raise)();
+        }
+        tab
+    }
+
+    /// The window in which the browser itself asks the person something. Until that is answered no page has a window of its own come in front of
+    /// it or move, since it could cover who asks, or what for.
+    fn asking(&self) -> Option<BrowserId> {
+        self.views.keys().copied().find(|at| self.host_asks(*at))
+    }
+
+    fn host_asks(&self, at: BrowserId) -> bool {
+        let dialog = self.tabs[self.tabs.active(at)].dialog.as_ref();
+        self.views[&at].panel.asks() || dialog.is_some_and(|of| !matches!(of.by, By::Page(_)))
+    }
+
+    /// Opens a window with this tab in it. `place`: where, and how large it is inside.
+    fn opens_window(
+        &mut self,
+        tab: Tab,
+        (at, size): (Option<(f64, f64)>, Option<[u32; 2]>),
+        is_popup: bool,
+    ) -> TabId {
+        let front = &self.views[&self.tabs.front()];
+        let panel_width = front.panel_width.clone();
+        let is_panel_open = !is_popup && front.is_panel_open;
+        let mut ends = None;
+        let title = "APIClient".to_owned();
+        let system = self.system.as_ref().expect("a window is there");
+        system.open(Spec { title, at, size }, |waker| {
+            let opens = (panel_width.read(), is_panel_open, is_popup);
+            let (ui, link, confirm) = ui::ends(waker, self.rests.clone(), opens);
+            ends = Some((link, confirm));
+            ui
+        });
+        let (link, confirm) = ends.expect("it was made");
+        // A loop that has ended takes no waker.
+        let _ = link.waker.send(self.pump.waker());
+        let mut view = View::new(link, confirm, (panel_width, is_panel_open));
+        (view.is_popup, view.is_in_page) = (is_popup, tab.solved.is_some());
+        let (id, tab) = self.tabs.opens(tab);
+        self.views.insert(id, view);
+        tab
+    }
+
+    /// The window that takes another tab of this one's: itself, or for a popup the last one with tabs, where there is any.
+    fn with_tabs(&self, at: BrowserId) -> Option<BrowserId> {
+        let mut all = self.tabs.ids().into_iter().rev();
+        let has = |at: &BrowserId| self.views.get(at).is_none_or(|view| !view.is_popup);
+        Some(at).filter(has).or_else(|| all.find(has))
+    }
+
+    /// Puts another tab into the window of `by`, or into the last one with tabs, or into a new one.
+    fn adds(&mut self, by: BrowserId, tab: Tab, opened: Opened) -> TabId {
+        let Some(at) = self.with_tabs(by) else {
+            return self.opens_window(tab, (None, None), false);
+        };
+        let was = self.tabs.active(at);
+        let tab = self.tabs.adds(at, tab, opened);
+        self.comes_to_front(at, was);
+        if at != by
+            && self.tabs.is_active(tab)
+            && let Some(view) = self.views.get(&at)
+        {
+            (view.link.raise)();
+        }
+        tab
     }
 
     /// See `opener_policy::opens_alone`. So does what is in a tab of which nothing is known.
@@ -2536,11 +2701,16 @@ impl Session {
         };
         let zoom = self.zooms.factor("about:blank");
         let window = self.view(opener).and_then(|view| view.window(zoom));
-        let window = Window {
-            is_popup: opened.popup.is_some(),
-            ..window.unwrap_or(Window::COMMON)
+        let window = window.unwrap_or(Window::COMMON);
+        let popup = opened.popup.as_ref().map(|of| self.fits(opener, of));
+        let window = match &popup {
+            Some(bounds) => as_popup(window, *bounds),
+            None => Window {
+                is_popup: false,
+                ..window
+            },
         };
-        let area = self.view(opener).map_or([0; 2], |view| view.areas[0]);
+        let area = [window.page.width, window.page.height];
         let origin = opened.document.origin.clone();
         // Its renderer was told that it has no hold on such a window.
         let may = !self.opens_alone(opener, &origin);
@@ -2565,12 +2735,50 @@ impl Session {
             told: Some(window),
             ..Tab::new(id)
         };
-        let at = self.tabs.of(opener).expect("just seen");
-        let was = self.tabs.active(at);
-        let is_front = true;
-        let opened = Opened::ByTab { opener, is_front };
-        self.tabs.adds(at, tab, opened);
-        self.comes_to_front(at, was);
+        match &popup {
+            Some(bounds) => self.opens_popup(opener, tab, bounds),
+            None => {
+                let at = self.tabs.of(opener).expect("just seen");
+                let is_front = true;
+                self.adds(at, tab, Opened::ByTab { opener, is_front })
+            }
+        };
+    }
+
+    fn fits(&self, by: TabId, asked: &Bounds) -> Bounds {
+        match self.view(by) {
+            Some(view) => view.fits(asked),
+            None => fits(asked, SCREEN),
+        }
+    }
+
+    /// The page of a popup has its window stand so. One of a tab is told that nothing came of it.
+    fn places(&mut self, root: Root, asked: &Bounds) {
+        let Some(tab) = self.tab_of(root) else {
+            return;
+        };
+        let asked = self.fits(tab, asked);
+        let of = &self.tabs[tab];
+        let is_popup = of.is_popup && of.solved == Some(root);
+        let told = of.told.clone();
+        match self.view(tab).filter(|view| view.is_popup) {
+            Some(view) if is_popup && self.asking().is_none() => {
+                let is_new = told.is_none_or(|told| told.whole != asked);
+                (view.link.stands)(asked);
+                if is_new {
+                    // The window says how it stands then.
+                    return;
+                }
+            }
+            None if is_popup && self.views.is_empty() => {
+                let window = as_popup(told.unwrap_or(Window::COMMON), asked);
+                self.tabs[tab].told = Some(window.clone());
+                return self.solving.window(root, window);
+            }
+            _ => {}
+        }
+        self.tabs[tab].told = None;
+        self.resize();
     }
 
     /// A document closes the window of a tab, which it may where a page opened that, or where there is nothing to go back to: HTML §7.2.2.1
@@ -2626,8 +2834,21 @@ impl Session {
         self.comes_to_front(at, was);
     }
 
+    /// The person comes to a tab that another window may have.
+    fn goes_before(&mut self, tab: TabId) {
+        self.selects(tab);
+        if self.tabs.of(tab) != Some(self.tabs.front())
+            && let Some(view) = self.view(tab)
+        {
+            (view.link.raise)();
+        }
+    }
+
     /// The tabs of the last session are in this window again, of which each loads once the person is at it. Whether there were any.
     fn opens_last(&mut self, at: BrowserId) -> bool {
+        let Some(at) = self.with_tabs(at) else {
+            return false;
+        };
         let Some(last) = self.kept.take_last() else {
             return false;
         };
@@ -2656,10 +2877,10 @@ impl Session {
         true
     }
 
-    /// The window as the next session finds it.
-    fn as_kept(&self) -> session_store::Window {
+    /// The window as the next session finds it. None while there are popups alone, which have no tabs to come back.
+    fn as_kept(&self) -> Option<session_store::Window> {
         let mut window = session_store::Window::default();
-        let front = self.tabs.front();
+        let front = self.with_tabs(self.tabs.front())?;
         for (id, tab) in self.tabs.strip(front).all() {
             let Some((entries, current)) = tab.history.entries() else {
                 continue;
@@ -2677,25 +2898,24 @@ impl Session {
             let entries = entries.map(|of| (&of.address[..], &of.title[..], &of.state[..]));
             window.tabs.push(session_store::Tab::of(entries, current));
         }
-        window
+        Some(window)
     }
 
     /// Keeps the window for the next session where that is due. When it is next.
     fn keeps_window(&mut self) -> Option<Instant> {
         if self.kept.due().is_some_and(|due| due <= Instant::now()) {
-            let window = self.as_kept();
-            self.kept.writes(window);
+            self.kept.writes(self.as_kept());
         }
         self.kept.due()
     }
 
     /// The person opens a tab, and names what stands in it.
-    fn opens_empty(&mut self, at: BrowserId) {
-        let was = self.tabs.active(at);
+    fn opens_empty(&mut self, at: BrowserId) -> TabId {
         let tab = Tab::new(self.solving.tab());
-        let tab = self.tabs.adds(at, tab, Opened::ByPerson);
+        let tab = self.adds(at, tab, Opened::ByPerson);
         self.tabs[tab].editing = Some(Omnibox::of(TextEdit::default()));
-        self.comes_to_front(at, was);
+        self.is_changed(tab);
+        tab
     }
 
     /// The person or a page closes a tab, and with the last one the window.
@@ -3054,8 +3274,7 @@ impl Session {
             }
         }
         if !self.views.is_empty() {
-            let window = self.as_kept();
-            self.kept.writes(window);
+            self.kept.writes(self.as_kept());
         }
         self.end();
     }
@@ -3271,7 +3490,13 @@ impl Session {
         );
         match act {
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
-            PersonAct::Comes => self.tabs.uses(at),
+            // Residual. Not covered: that the page of another window has the focus no more, where that one is of no group with this one or is
+            // another program's, and that a window that is minimized or covered is not seen. The next diff builds: both as `Input::Focuses` and
+            // `Window::is_hidden` of the page that the system's events are about. Absence shows as: `hasFocus()` true in two windows.
+            PersonAct::Comes => {
+                self.tabs.uses(at);
+                self.solving.comes_to_front(self.tabs[tab].window);
+            }
             PersonAct::Closes => self.window_closes(at),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
@@ -3279,8 +3504,8 @@ impl Session {
                 let address = self.first.take();
                 if self.restores_last && self.opens_last(at) {
                     if let Some(address) = address {
-                        self.opens_empty(at);
-                        self.navigate(self.tabs.active(at), &address);
+                        let tab = self.opens_empty(at);
+                        self.navigate(tab, &address);
                     }
                 } else if let Some(address) = address {
                     self.navigate(tab, &address);
@@ -3341,7 +3566,7 @@ impl Session {
             PersonAct::MovesTab(tab, to) => self.tabs.strip_mut(at).moves(tab, to),
             PersonAct::On(Act::Tab(tab)) => self.selects(tab),
             PersonAct::On(Act::CloseTab(tab)) => self.closes(tab, true),
-            PersonAct::On(Act::NewTab) => self.opens_empty(at),
+            PersonAct::On(Act::NewTab) => _ = self.opens_empty(at),
             PersonAct::On(Act::Answers(is_ok)) => {
                 let dialog = self.tabs[tab].dialog.as_ref();
                 if dialog.is_some_and(|of| of.is_meant(Instant::now())) {
@@ -3742,7 +3967,10 @@ impl Session {
     pub fn does(&mut self, at: BrowserId, command: Command) {
         let tab = self.tabs.active(at);
         let to = match command {
-            Command::NewTab => return self.opens_empty(at),
+            Command::NewTab => {
+                self.opens_empty(at);
+                return;
+            }
             Command::CloseTab => return self.closes(tab, true),
             Command::CloseWindow => return self.window_closes(at),
             Command::RestoreTab => return self.restores_tab(at),
@@ -3776,8 +4004,8 @@ impl Session {
             Command::Stop => return self.toolbar(tab, Act::Stop),
             Command::Location | Command::Search => {
                 let view = &self.views[&at];
-                // The bar is not there in full screen.
-                if !view.is_full {
+                // The bar is not there in full screen, and that of a popup takes nothing.
+                if !view.is_full && !view.is_popup {
                     let own = self.edits_address(at);
                     own.edit.selects_all();
                     if command == Command::Search {
@@ -3831,13 +4059,13 @@ impl Session {
             _ = self.opens_last(at);
             return;
         };
-        let was = self.tabs.active(at);
         let mut tab = Tab::new(self.solving.tab());
         (tab.history, tab.session) = (closed.history, closed.session);
         let again = tab.history.again();
-        let tab = self.tabs.adds(at, tab, Opened::ByPerson);
-        self.tabs.strip_mut(at).moves(tab, closed.place);
-        self.comes_to_front(at, was);
+        let tab = self.adds(at, tab, Opened::ByPerson);
+        if let Some(at) = self.tabs.of(tab) {
+            self.tabs.strip_mut(at).moves(tab, closed.place);
+        }
         if let Some((navigation, entry)) = again {
             self.load(tab, entry, CacheMode::Default, (navigation, true), None);
         }
@@ -4011,7 +4239,7 @@ impl Session {
             }
             OfBar::Tab(to) => {
                 self.tabs[tab].editing = None;
-                self.selects(to);
+                self.goes_before(to);
             }
             OfBar::Chooses(engine, address) => {
                 self.engine.chooses(engine);
@@ -4033,9 +4261,15 @@ impl Session {
 
     /// Hands the window what it is to show, where that is not what it shows.
     fn show_state(&mut self, at: BrowserId) {
+        let asks = self.host_asks(at);
         let Some(view) = self.views.get_mut(&at).filter(|view| view.changed) else {
             return;
         };
+        if asks && !view.is_asking {
+            // A popup of a page may stand in front of it.
+            (view.link.raise)();
+        }
+        view.is_asking = asks;
         (view.changed, view.is_panel_due) = (false, true);
         self.kept.changes(Instant::now());
         (view.has_news, view.told) = (false, Instant::now());
@@ -4082,6 +4316,12 @@ impl Session {
             }
         }
         let address = of.history.current_url().unwrap_or_default();
+        let title = Some(of.title.trim()).filter(|title| !title.is_empty());
+        let title = named(title.unwrap_or(address));
+        if view.title != title {
+            (view.link.names)(&title);
+            view.title = title;
+        }
         let zoom = self.zooms.of(address);
         let letters = toolbar::letters(view.scale());
         let own = (&self.pump, &mut self.solving);
@@ -4114,6 +4354,7 @@ impl Session {
             refused: of.refused.clone(),
             is_panel_open: view.is_panel_open,
             is_full: view.is_full,
+            is_popup: view.is_popup,
             is_panel_gone,
             zoom,
             dialog,
@@ -4132,6 +4373,17 @@ fn kept_as(address: &str) -> Option<String> {
     url.set_username("");
     url.set_password("");
     Some(url.as_str().to_owned())
+}
+
+/// What the system calls a window with this page, of whose title a line is enough.
+fn named(title: &str) -> String {
+    const MOST: usize = 200;
+    let line = title.chars().filter(|c| !c.is_control()).take(MOST);
+    let line: String = line.collect();
+    match line.is_empty() {
+        true => "APIClient".to_owned(),
+        false => format!("{line} - APIClient"),
+    }
 }
 
 /// What of a tab stands in the strip.
