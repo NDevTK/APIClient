@@ -174,6 +174,7 @@ pub mod visit;
 pub mod wasm;
 pub mod web_socket;
 pub mod window;
+mod window_features;
 pub mod worker;
 pub mod xml_markup;
 pub mod xpath;
@@ -724,6 +725,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         stopping::WINDOW,
         navigation::WINDOW,
                 ambient::VIEWS,
+        window_features::WINDOW,
         focus::WINDOW,
         view::WINDOW,
     ]),

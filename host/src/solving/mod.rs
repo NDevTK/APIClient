@@ -31,8 +31,8 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Act as OfPointer, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place,
-    Saved, Size, Stores, Target, Window, Zoom,
+    Act as OfPointer, Bounds, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner,
+    Place, Saved, Size, Stores, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -249,6 +249,8 @@ pub struct Opened {
     window: Navigable,
     opener: Navigable,
     name: Name,
+    /// It is a popup, which is to stand so.
+    pub popup: Option<Bounds>,
     /// What the documents of its renderer said of their windows since then, for each of which `changes` is owed once the tab is there.
     pub then: Vec<(Root, Change)>,
 }
@@ -551,7 +553,7 @@ const KEYS: usize = 64;
 /// Where a navigation of a page's document leads.
 pub enum Leads {
     /// This tab goes there.
-    Tab(WindowId, Target),
+    Tab(WindowId, Box<Target>),
     /// A frame does, or a document goes to a fragment of itself.
     Done,
     /// The document may not have the window go there.
@@ -1069,6 +1071,7 @@ impl Solving {
             opener,
             name,
             document,
+            popup: _,
             then: _,
         } = opened;
         let may = may && self.opens_window((id, of));
@@ -1955,6 +1958,7 @@ impl Solving {
                 window,
                 opener,
                 name,
+                popup,
             } => {
                 let page = self.pages.get(&by.0).expect("it speaks");
                 let visit = page.visit.as_ref().expect("the visit alone says it");
@@ -1964,6 +1968,7 @@ impl Solving {
                     window,
                     opener: opener.unwrap_or(Navigable::OWN),
                     name,
+                    popup,
                     then: Vec::new(),
                 });
             }
@@ -2321,7 +2326,7 @@ impl Solving {
             return Leads::Done;
         }
         let (shown, window) = match leads {
-            windows::Leads::Tab(tab) => return Leads::Tab(tab, to),
+            windows::Leads::Tab(tab) => return Leads::Tab(tab, Box::new(to)),
             windows::Leads::Frame(shown, window) => (shown, window),
         };
         self.goes += 1;
