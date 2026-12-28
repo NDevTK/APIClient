@@ -125,6 +125,10 @@ impl LayoutUnit {
         LayoutUnit(self.0 & !63)
     }
 
+    pub fn ceil(self) -> LayoutUnit {
+        -(-self).floor()
+    }
+
     /// The nearest whole pixel, of two the greater.
     pub fn round(self) -> LayoutUnit {
         LayoutUnit(self.0.saturating_add(32)).floor()

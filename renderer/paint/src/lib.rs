@@ -32,8 +32,8 @@ mod table;
 mod through;
 
 pub use bars::{Seen, colors as bar_colors};
-pub use paint::{Canvases, Caret, Changing, Filled, Hole, Moving, Page, Painted, Painter};
+pub use paint::{Canvases, Changing, Filled, Hole, Moving, Page, Painted, Painter};
 pub use parts::Parts;
 pub use scrolls::{Area, Scrolls};
-pub use selected::{Chosen, Highlight, Selected};
+pub use selected::{Caret, Chosen, Highlight, Place, Selected};
 pub use style::color;

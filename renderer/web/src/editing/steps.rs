@@ -24,7 +24,7 @@ pub enum Way {
 }
 
 /// Goes over the document, or over the host of edits that the place is in, in which what is not edited is one thing.
-fn walk<'a>(laid: Laid<'a>, document: Ref<Node>, place: Option<Place>) -> Walk<'a> {
+pub fn walk<'a>(laid: Laid<'a>, document: Ref<Node>, place: Option<Place>) -> Walk<'a> {
     let states = States {
         store: laid.store,
         mem: laid.mem,
