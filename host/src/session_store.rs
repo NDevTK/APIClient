@@ -10,6 +10,14 @@ use std::time::{Duration, Instant};
 
 const MAGIC: &str = "apiclient-session/1";
 
+/// How many entries before the current one and from it on are kept: sessions::gMaxPersistNavigationCount.
+const NEAR: usize = 6;
+
+/// How many bytes an entry has in the file, but for the names of its line. What has no room in the order of its address, its title and its state
+/// is left out whole, so a restored page finds `history.state` null: CreateUpdateTabNavigationCommand and
+/// SerializedNavigationEntry::WriteToPickle.
+const LARGEST: usize = 65535 - 1024;
+
 /// How long after a change it is written: SessionService's kSaveDelay.
 const LATER: Duration = Duration::from_millis(2500);
 
@@ -32,6 +40,34 @@ pub struct Tab {
 pub struct Window {
     pub tabs: Vec<Tab>,
     pub active: usize,
+}
+
+impl Tab {
+    /// Those of these entries that are kept, each its address, its title and its state, of which so many are before the current one.
+    pub fn of<'a>(
+        entries: impl Iterator<Item = (&'a str, &'a str, &'a [u8])>,
+        current: usize,
+    ) -> Tab {
+        let first = current.saturating_sub(NEAR);
+        let near = entries.skip(first).take(current - first + NEAR);
+        let near = near.map(|(address, title, state)| {
+            let mut room = LARGEST;
+            let mut has = |size: usize| {
+                let left = room.checked_sub(size);
+                room = left.unwrap_or(room);
+                left.is_some()
+            };
+            Entry {
+                address: if has(address.len()) { address } else { "" }.to_owned(),
+                title: if has(title.len()) { title } else { "" }.to_owned(),
+                state: if has(state.len()) { state } else { &[] }.to_vec(),
+            }
+        });
+        Tab {
+            entries: near.collect(),
+            current: current - first,
+        }
+    }
 }
 
 impl Window {
@@ -151,6 +187,28 @@ impl SessionStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_has_only_so_much_kept() {
+        let entry = |at: usize| Entry {
+            address: format!("https://a.test/{at}"),
+            title: String::new(),
+            state: vec![0; if at == 25 { LARGEST } else { 100 }],
+        };
+        fn parts(of: &Entry) -> (&str, &str, &[u8]) {
+            (&of.address, &of.title, &of.state)
+        }
+        let all: Vec<Entry> = (0..50).map(entry).collect();
+        let tab = Tab::of(all.iter().map(parts), 20);
+        assert_eq!((tab.entries.len(), tab.current), (12, 6));
+        assert_eq!(tab.entries[6], entry(20));
+        let last = &tab.entries[11];
+        assert_eq!(
+            (&last.address[..], last.state.len()),
+            ("https://a.test/25", 0)
+        );
+        assert_eq!(Tab::of(all[..1].iter().map(parts), 0).entries, [entry(0)]);
+    }
 
     #[test]
     fn a_window_is_there_in_the_next_session() {
