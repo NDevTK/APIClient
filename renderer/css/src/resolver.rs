@@ -18,6 +18,7 @@ use crate::pseudo::Element;
 use crate::recalc::{self, Round};
 use crate::rules::{Found, Rules, context};
 use crate::scopes::{self, Gather, Memos, Scopes};
+use crate::selector::Simple;
 use crate::style::{Computed, Style};
 use crate::styles::{self, Kind as ElementKind, Near, On, Styles};
 use renderer_base::hash::Seeded;
@@ -96,6 +97,8 @@ pub(crate) struct Entry {
     pub is_host: bool,
     /// How many elements are around it.
     pub depth: u32,
+    /// Each state of it that a rule asks for others than itself, and whether it was in that when its last change was followed up.
+    pub states: Arc<[(Simple, bool)]>,
     /// Its style asked for its place among its siblings.
     pub placed: bool,
     /// Its style, or that of a pseudo-element of it, asks for something of the containers around it.
@@ -248,6 +251,7 @@ impl Resolver {
                 children: recalc::children(of.mem, next),
                 is_host: !node::shadow(of.mem, next).is_none(),
                 depth,
+                states: self.states(rules, of, next),
                 placed: made.placed,
                 asks: asked.get(),
             };

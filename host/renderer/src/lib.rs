@@ -290,12 +290,15 @@ impl Renderer {
     }
 
     /// Answers a request of this renderer, which took so many milliseconds. The number of the document, where the answer is one, of a frame or a
-    /// worker.
+    /// worker. HTML §7.4.2.2 has a frame keep the document that it has where the reply is a 204 or a 205, so there none comes.
     pub fn answer(&mut self, asked: &Asked, answer: Answer, took: u32) -> Option<Document> {
         let request = asked.request;
-        let brings = asked.frame.is_some() || is_first_of_worker(&asked.destination, &asked.mode);
+        let is_workers = is_first_of_worker(&asked.destination, &asked.mode);
+        let is_frames = asked.frame.is_some();
         let referrer = match &answer {
-            Answer::Reply(reply) if brings => Some(Str::new(&reply.referrer[..])),
+            Answer::Reply(reply) if is_workers || is_frames && !reply.stays() => {
+                Some(Str::new(&reply.referrer[..]))
+            }
             _ => None,
         };
         let document = referrer.map(|referrer| {

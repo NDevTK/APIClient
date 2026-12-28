@@ -155,6 +155,7 @@ impl GapList {
         let detail = self.detail.as_ref().map(|c| {
             let lines = self.detail_lines(c);
             Detail {
+                of: vec![RowRef::Gap(c.clone())],
                 title: c.message.clone(),
                 lines,
                 gone: !self.constructs.contains_key(c),
