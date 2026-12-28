@@ -94,7 +94,6 @@ pub fn request(to: To<'_>) -> FetchRequest {
             true => Actor::Tool,
             false => Actor::Page,
         },
-        unsafe_request: false,
         use_cors_preflight: false,
         integrity: String::new(),
         not_before: Instant::now(),

@@ -15,10 +15,11 @@ use crate::timeline;
 use crate::view;
 use crate::vitals::{self, Kind, OWN};
 use crate::window;
+use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
 use renderer_css::value::Item;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind as Node_, QName, Tree, attributes, shadow};
+use renderer_dom::{Kind as Node_, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
@@ -27,15 +28,17 @@ use renderer_js::machine::{Next, OWN as CELL, Step};
 use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
-use renderer_js::store::Name;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_layout::fragment::Point;
 use renderer_layout::pictures;
+use renderer_layout::place::Advances;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
+use std::collections::HashSet;
 
 /// How many elements are looked at in one step.
-const PIECE: usize = 32;
+const PIECE: u32 = 32;
 
 /// The cells of an entry of its own.
 const SIZE: u32 = OWN;
@@ -139,122 +142,75 @@ fn has_ink(style: &Style) -> bool {
     !is_clear("color") || has_shadow || !is_clear("-webkit-text-stroke-color")
 }
 
-/// The machine of a frame that looks for them. Paint Timing §4.1 "mark paint timing" has the texts of a box as one.
+/// The machine of a frame that looks for them, of the elements that the frame changed. Paint Timing §4.1 "mark paint timing" has the texts of a
+/// box as one.
 pub fn looks(s: &mut Step<'_, '_>) -> Next {
-    /// The elements that are still to be looked at, the last one first.
-    const WAITS: usize = CELL;
+    /// Those elements, and how many had their turn.
+    const FRESH: usize = CELL;
+    const AT: usize = CELL + 1;
     /// The largest so far: the element or a hole, the address, the time that it was there and its size.
-    const BEST: usize = CELL + 1;
+    const BEST: usize = CELL + 2;
+    let document = window::document(s.interpreter, s.mem);
+    let r = vitals::of(s.interpreter, s.mem);
     if s.stage() == 0 {
-        let document = window::document(s.interpreter, s.mem);
         need!(view::asked(s, document, |_| ()));
-        let first = crate::node::document_element(s.mem, document).some();
-        let waits = List::default().extend(s.mem, first.map(Value::object));
-        let waits = Row::value(Row::of(s.mem, waits));
-        s.set(WAITS, waits);
-        s.set(BEST, Value::HOLE);
-        let r = vitals::of(s.interpreter, s.mem);
+        let name = s.mem.get(r).names[0];
+        let mut before = thread(s.interpreter).looks.take(name);
+        let found = need!(view::asked(s, document, |view| {
+            before.fresh(view.laid(), true)
+        }));
+        let looks = &mut thread(s.interpreter).looks;
+        let found = found.unwrap_or_default();
+        looks.came_to += found.len();
+        let name = looks.keep(before);
         let count = count(s.interpreter, s.mem);
-        s.mem.edit(r).looked = count;
+        let found = found.into_iter();
+        let mut fresh: Vec<Value> = found.map(|of| Value::object(of.of)).collect();
+        // The picture of an element is no change of its box.
+        fresh.extend(s.mem.get(r).awaits.iter(s.mem));
+        let own = s.mem.edit(r);
+        (own.looked, own.awaits, own.names[0]) = (count, List::default(), name);
+        let fresh = List::default().extend(s.mem, fresh);
+        let fresh = Row::value(Row::of(s.mem, fresh));
+        s.set(FRESH, fresh);
+        s.set_number(AT, 0.0);
+        s.set(BEST, Value::HOLE);
         return s.to(1);
     }
-    let row = s.row(WAITS);
-    let mut waits: Vec<Value> = s.mem.get(row).cells.iter(s.mem).collect();
-    let document = window::document(s.interpreter, s.mem);
+    let (fresh, from) = (*s.mem.get(s.row(FRESH)).cells, s.number(AT) as u32);
+    let end = (from + PIECE).min(fresh.len());
+    let of = |at| node::of_value(fresh.get(s.mem, at).expect("one of them"));
+    let all: Vec<Ref<Node>> = (from..end).map(of).collect();
     let store = s.interpreter.store;
     let images = boxes::images(s.interpreter, s.mem);
     let key = thread(s.interpreter).image;
-    let mut looked = 0;
     let found = need!(view::asked_with_faces(s, document, |view, advances| {
-        let (mem, mut clips) = (view.mem(), Clips::default());
-        let corner = view.window().at;
-        let window = view.window().size.map(|side| view.pixels(side));
-        let mut all = Vec::new();
-        for _ in 0..PIECE {
-            let Some(r) = waits.pop().map(node::of_value) else {
-                break;
-            };
-            looked += 1;
-            let style = view.style(r);
-            let is_clear = style
-                .named("opacity")
-                .number()
-                .is_some_and(|of| of.0 == 0.0);
-            if word(&style, "display") == "none" || is_clear {
-                continue;
-            }
-            let children: Vec<Ref<Node>> = shadow::flat_children(store, mem, r).collect();
-            let elements = children
-                .iter()
-                .rev()
-                .filter(|r| mem.get(**r).is_a(Node_::Element));
-            waits.extend(elements.map(|r| Value::object(*r)));
-            if word(&style, "visibility") != "visible" || !view.is_shown(r) {
-                continue;
-            }
-            if view.own(r).is_none() {
-                continue;
-            }
-            for picture in image::painted(store, mem, (r, key), images, &style) {
-                let Some(place) = place(view, r, &picture) else {
-                    continue;
-                };
-                let rect = view.rect(r);
-                let [whole, shown] = place.map(|of| {
-                    [0, 1, 2, 3].map(|side| rect[side % 2] + of[side] * rect[side % 2 + 2])
-                });
-                let left = clips.left_around(view, r);
-                let seen = left.map(|left| common(left, shown));
-                let measure = Some((&picture, [whole[2] - whole[0], whole[3] - whole[1]]));
-                if let Some(size) = seen.and_then(|seen| effective(seen, window, measure)) {
-                    all.push(Found {
-                        element: r,
-                        picture: Some(picture),
-                        size,
-                    });
-                }
-            }
-            // The texts that lie in lines of its own.
-            let (mut open, mut around) = (children, None::<[f64; 4]>);
-            while let Some(kid) = open.pop() {
-                looked += 1;
-                if mem.get(kid).is_a(Node_::Element) {
-                    let style = view.style(kid);
-                    if view.own(kid).is_none() && word(&style, "display") != "none" {
-                        open.extend(shadow::flat_children(store, mem, kid));
-                    }
-                    continue;
-                }
-                let above = view.around(kid).next().unwrap_or(r);
-                let style = view.style(above);
-                if word(&style, "visibility") != "visible" || !has_ink(&style) {
-                    continue;
-                }
-                for rect in view.laid().text_rects(kid, [0, u32::MAX], corner, advances) {
-                    let own = sides(rect.map(|side| side / view.zoom()));
-                    around = Some(around.map_or(own, |all| {
-                        let [left, top] = [0, 1].map(|axis: usize| all[axis].min(own[axis]));
-                        let [right, bottom] = [2, 3].map(|axis: usize| all[axis].max(own[axis]));
-                        [left, top, right, bottom]
-                    }));
-                }
-            }
-            let seen = around.and_then(|around| {
-                let left = clips.left_in(view, r)?;
-                Some(common(left, around))
-            });
-            if let Some(size) = seen.and_then(|seen| effective(seen, window, None)) {
-                all.push(Found {
-                    element: r,
-                    picture: None,
-                    size,
-                });
+        let mut looking = Looking {
+            view,
+            clips: Clips::default(),
+            window: view.window().size.map(|side| view.pixels(side)),
+            all: Vec::new(),
+            awaits: Vec::new(),
+        };
+        for r in all {
+            // One that waited for its picture may have no box any more.
+            if view.is_shown(r) {
+                looking.at(store, r, (key, images), advances);
             }
         }
-        all
+        (looking.all, looking.awaits)
     }));
-    s.work.charge(looked);
-    for of in found.unwrap_or_default() {
+    let (found, awaits) = found.unwrap_or_default();
+    if !awaits.is_empty() {
+        let mut all: Vec<Value> = s.mem.get(r).awaits.iter(s.mem).collect();
+        let known: HashSet<Ref<Node>, Seeded> = all.iter().map(|of| node::of_value(*of)).collect();
+        let new = awaits.into_iter().filter(|r| !known.contains(r));
+        all.extend(new.map(Value::object));
+        let all = List::default().extend(s.mem, all);
+        s.mem.edit(r).awaits = all;
+    }
+    s.work.charge(found.len() as u64);
+    for of in found {
         if is_new(s.interpreter, s.mem, &of) && best(s, BEST).is_none_or(|size| of.size > size) {
             let picture = of.picture.as_ref();
             let address = picture.map_or(Value::HOLE, |of| of.address);
@@ -268,9 +224,8 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
             s.set(BEST, cells);
         }
     }
-    if !waits.is_empty() {
-        let waits = List::default().extend(s.mem, waits);
-        s.mem.edit(row).cells = waits;
+    s.set_number(AT, end.into());
+    if end < fresh.len() {
         return Next::More;
     }
     if s.at(BEST) != Value::HOLE {
@@ -278,6 +233,89 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
         tells(s.interpreter, s.mem, best);
     }
     Next::Return(Value::UNDEFINED)
+}
+
+/// A step of `looks`.
+struct Looking<'a> {
+    view: &'a View<'a>,
+    clips: Clips,
+    window: [f64; 2],
+    all: Vec<Found>,
+    awaits: Vec<Ref<Node>>,
+}
+
+impl Looking<'_> {
+    /// An element that has a box.
+    fn at(
+        &mut self,
+        store: &Store,
+        r: Ref<Node>,
+        (key, images): (Name, Ref<Map>),
+        advances: Advances<'_>,
+    ) {
+        let (view, window, mem) = (self.view, self.window, self.view.mem());
+        let style = view.style(r);
+        if word(&style, "visibility") == "visible" && view.own(r).is_some() {
+            let painted = image::painted(store, mem, (r, key), images, &style);
+            if image::awaits(store, mem, (r, key), images, &style) {
+                self.awaits.push(r);
+            }
+            for picture in painted {
+                let Some(place) = place(view, r, &picture) else {
+                    continue;
+                };
+                let rect = view.rect(r);
+                let [whole, shown] = place.map(|of| {
+                    [0, 1, 2, 3].map(|side| rect[side % 2] + of[side] * rect[side % 2 + 2])
+                });
+                let left = self.clips.left_around(view, r);
+                let seen = left.map(|left| common(left, shown));
+                let measure = Some((&picture, [whole[2] - whole[0], whole[3] - whole[1]]));
+                if let Some(size) = seen.and_then(|seen| effective(seen, window, measure)) {
+                    self.all.push(Found {
+                        element: r,
+                        picture: Some(picture),
+                        size,
+                    });
+                }
+            }
+        }
+        // The texts that lie in lines of its own.
+        let mut around = None::<[f64; 4]>;
+        for text in view.laid().boxes.placed(r) {
+            if mem.get(text).is_a(Node_::Element) {
+                continue;
+            }
+            let above = view.around(text).next().unwrap_or(r);
+            let style = view.style(above);
+            if word(&style, "visibility") != "visible" || !has_ink(&style) {
+                continue;
+            }
+            let corner = view.window().at;
+            for rect in view
+                .laid()
+                .text_rects(text, [0, u32::MAX], corner, advances)
+            {
+                let own = sides(rect.map(|side| side / view.zoom()));
+                around = Some(around.map_or(own, |all| {
+                    let [left, top] = [0, 1].map(|axis: usize| all[axis].min(own[axis]));
+                    let [right, bottom] = [2, 3].map(|axis: usize| all[axis].max(own[axis]));
+                    [left, top, right, bottom]
+                }));
+            }
+        }
+        let seen = around.and_then(|around| {
+            let left = self.clips.left_in(view, r)?;
+            Some(common(left, around))
+        });
+        if let Some(size) = seen.and_then(|seen| effective(seen, window, None)) {
+            self.all.push(Found {
+                element: r,
+                picture: None,
+                size,
+            });
+        }
+    }
 }
 
 /// The size of the largest so far.

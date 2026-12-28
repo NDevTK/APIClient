@@ -10,6 +10,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::store::Store;
 use renderer_js::text;
+use request_headers::{forbidden_request_header, no_cors_safelisted};
 
 record! {
     /// A header list and its guard.
@@ -53,66 +54,9 @@ pub fn is_token(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(is_one)
 }
 
-/// "Forbidden request-header": script cannot set it, and nothing says so.
-fn is_forbidden(name: &str, value: &str) -> bool {
-    const NAMES: [&str; 20] = [
-        "accept-charset",
-        "accept-encoding",
-        "access-control-request-headers",
-        "access-control-request-method",
-        "connection",
-        "content-length",
-        "cookie",
-        "cookie2",
-        "date",
-        "dnt",
-        "expect",
-        "host",
-        "keep-alive",
-        "origin",
-        "referer",
-        "set-cookie",
-        "te",
-        "trailer",
-        "transfer-encoding",
-        "upgrade",
-    ];
-    const METHODS: [&str; 3] = [
-        "x-http-method",
-        "x-http-method-override",
-        "x-method-override",
-    ];
-    let forbids = |method: &str| {
-        let method = method.trim().to_ascii_uppercase();
-        matches!(&method[..], "CONNECT" | "TRACE" | "TRACK")
-    };
-    NAMES.contains(&name)
-        || name == "via"
-        || name.starts_with("proxy-")
-        || name.starts_with("sec-")
-        || METHODS.contains(&name) && value.split(',').any(forbids)
-}
-
-/// "No-CORS-safelisted request-header", as far as a request without CORS may carry it.
-fn is_simple(name: &str, value: &str) -> bool {
-    let is_short = value.len() <= 128;
-    let essence = || {
-        value
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase()
-    };
-    is_short
-        && match name {
-            "accept" | "accept-language" | "content-language" => true,
-            "content-type" => matches!(
-                &essence()[..],
-                "application/x-www-form-urlencoded" | "multipart/form-data" | "text/plain"
-            ),
-            _ => false,
-        }
+/// A header's value as it is sent, whose units are bytes.
+fn bytes(value: &str) -> Vec<u8> {
+    value.chars().map(|unit| unit as u8).collect()
 }
 
 impl Headers {
@@ -208,13 +152,15 @@ impl Headers {
         let named = Value::name(store.name(&name).0);
         match mem.get(r).guard() {
             Guard::Immutable => return Err("Headers are immutable".to_owned()),
-            Guard::Request if is_forbidden(&name, &worth) => return Ok(()),
+            Guard::Request if forbidden_request_header(name.as_bytes(), &bytes(&worth)) => {
+                return Ok(());
+            }
             Guard::RequestNoCors => {
                 let together = match Headers::get(store, mem, r, &name).filter(|_| !sets) {
                     Some(old) => format!("{}, {worth}", text::whole(store, mem, old)),
                     None => worth,
                 };
-                if !is_simple(&name, &together) {
+                if !no_cors_safelisted(name.as_bytes(), &bytes(&together)) {
                     return Ok(());
                 }
             }

@@ -1,7 +1,7 @@
 //! Fetch §4.8 CORS-preflight fetch's judgement of a preflight's response (step 7) and §4.9 CORS-preflight cache,
 //! which the zone keeps for the observed world. Times are the host's clock in microseconds since the epoch.
 
-use crate::cors::unsafe_request_header_names;
+use request_headers::{safelisted_method, unsafe_request_header_names};
 
 /// RFC 9110 §5.6.2 Tokens.
 fn token(b: &[u8]) -> bool {
@@ -86,7 +86,7 @@ pub fn judge(
     let header_names = header_names.unwrap_or_default();
     let star = |l: &[Vec<u8>]| l.iter().any(|v| v == b"*");
     if !methods.iter().any(|m| m == a.method.as_bytes())
-        && !crate::cors::safelisted_method(a.method)
+        && !safelisted_method(a.method)
         && (a.credentials_include || !star(&methods))
     {
         return Err(format!(

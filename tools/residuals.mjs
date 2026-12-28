@@ -16,7 +16,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const countOnly = args.includes('--count');
 const prefixes = args.filter((a) => !a.startsWith('--'));
-const scopes = prefixes.length ? prefixes : ['host', 'renderer', 'renderer_process', 'messages', 'mime_sniff', 'encoding', 'cookies', 'url', 'unicode', 'raster', 'fonts'];
+const scopes = prefixes.length ? prefixes : ['host', 'renderer', 'renderer_process', 'messages', 'mime_sniff', 'request_headers', 'encoding', 'cookies', 'url', 'unicode', 'raster', 'fonts'];
 
 const files = execFileSync('git', ['-C', root, 'ls-files', '--', ...scopes], { encoding: 'utf8', maxBuffer: 1 << 26 })
   .split('\n')
