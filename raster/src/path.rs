@@ -173,6 +173,16 @@ impl Area {
         self.left >= self.right || self.top >= self.bottom
     }
 
+    /// The one that goes so far beyond each of its sides.
+    pub(crate) fn wider(self, by: i32) -> Area {
+        Area {
+            left: self.left.saturating_sub(by),
+            top: self.top.saturating_sub(by),
+            right: self.right.saturating_add(by),
+            bottom: self.bottom.saturating_add(by),
+        }
+    }
+
     pub fn shifted(self, x: i32, y: i32) -> Area {
         Area {
             left: self.left + x,

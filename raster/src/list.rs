@@ -4,6 +4,7 @@ mod below;
 mod changes;
 mod moves;
 mod part;
+mod same;
 
 pub use below::Below;
 pub use changes::Changes;
