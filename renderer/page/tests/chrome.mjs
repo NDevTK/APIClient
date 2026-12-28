@@ -86,8 +86,11 @@ async function act(browser, acts) {
       return send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId).then(() => wait(1000));
     },
     move: (x, y) => { Object.assign(pointer, { x: +x, y: +y }); return mouse("mouseMoved"); },
-    // As a real one, which says of each move that the left button is held: by that Blink knows it for a drag.
-    drag: (x, y) => { Object.assign(pointer, { x: +x, y: +y }); return mouse("mouseMoved", { button: "left" }); },
+    // As a real one, which says of each move which button is held: by that Blink knows it for a drag.
+    drag: (x, y) => {
+      Object.assign(pointer, { x: +x, y: +y });
+      return mouse("mouseMoved", { button: Object.keys(BUTTONS).find(name => pointer.buttons & BUTTONS[name]) ?? "left" });
+    },
     press: (button = "left", clickCount = 1) => { pointer.buttons |= BUTTONS[button]; return mouse("mousePressed", { button, clickCount: +clickCount }); },
     release: (button = "left", clickCount = 1) => { pointer.buttons &= ~BUTTONS[button]; return mouse("mouseReleased", { button, clickCount: +clickCount }); },
     // Both at once, for what goes on while a button is held.
