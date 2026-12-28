@@ -1,0 +1,48 @@
+# Google Chrome for Testing 159.0.8154.112
+mousedown html 300 300 0 1 1 none 0 0 
+  selectstart html none 0 0 
+  selectionchange "one tw"0 "one tw"0 0 0 
+mouseup html 300 300 0 0 1 "one tw"0 "one tw"0 0 0 
+click html 300 300 0 0 1 "one tw"0 "one tw"0 0 0 
+keydown body ContextMenu "one tw"0 "one tw"0 0 0 
+contextmenu one 1 1 -1 0 0 "one tw"0 "one tw"0 0 0 
+   PointerEvent 1 mouse false 0 0 true true false null
+keyup body ContextMenu "one tw"0 "one tw"0 0 0 
+keydown body Tab "one tw"0 "one tw"0 0 0 
+keydown link ContextMenu "one tw"0 "one tw"0 0 0 link
+contextmenu link 30 25 -1 0 0 "one tw"0 "one tw"0 0 0 link
+   PointerEvent 1 mouse false 0 0 true true false null
+keyup link ContextMenu "one tw"0 "one tw"0 0 0 link
+keydown link Tab "one tw"0 "one tw"0 0 0 link
+  selectionchange body4 body4 0 11 field
+keydown field ContextMenu body4 body4 0 11 field
+contextmenu field 0 60 -1 0 0 body4 body4 0 11 field
+   PointerEvent 1 mouse false 0 0 true true false null
+keyup field ContextMenu body4 body4 0 11 field
+mousedown one 25 5 0 1 1 body4 body4 0 11 field
+  selectstart "one tw" body4 body4 0 11 
+  selectionchange "one tw"3 "one tw"3 0 11 
+  selectionchange "one tw"3 "one tw"10 0 11 
+mouseup one 95 5 0 0 1 "one tw"3 "one tw"10 0 11 
+click one 95 5 0 0 1 "one tw"3 "one tw"10 0 11 
+keydown body ContextMenu "one tw"3 "one tw"10 0 11 
+contextmenu one 30 5 -1 0 0 "one tw"3 "one tw"10 0 11 
+   PointerEvent 1 mouse false 0 0 true true false null
+keyup body ContextMenu "one tw"3 "one tw"10 0 11 
+keydown body Shift "one tw"3 "one tw"10 0 11 
+keydown body F10 "one tw"3 "one tw"10 0 11 
+contextmenu one 30 5 -1 0 0 "one tw"3 "one tw"10 0 11 
+   PointerEvent 1 mouse false 0 0 true true false null
+keyup body F10 "one tw"3 "one tw"10 0 11 
+keyup body Shift "one tw"3 "one tw"10 0 11 
+mousedown keeps 25 205 2 2 1 "one tw"3 "one tw"10 0 11 
+  selectstart "keeps " "one tw"3 "one tw"10 0 11 
+contextmenu keeps 25 205 2 2 0 "keeps "3 "keeps "3 0 11 
+   PointerEvent 1 mouse false 0 0 true true false null
+  selectionchange "keeps "3 "keeps "3 0 11 
+mouseup keeps 25 205 2 0 1 "keeps "3 "keeps "3 0 11 
+auxclick keeps 25 205 2 0 1 "keeps "3 "keeps "3 0 11 
+keydown body Shift "keeps "3 "keeps "3 0 11 
+keydown body ContextMenu "keeps "3 "keeps "3 0 11 
+keyup body ContextMenu "keeps "3 "keeps "3 0 11 
+keyup body Shift "keeps "3 "keeps "3 0 11 

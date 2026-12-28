@@ -838,6 +838,25 @@ impl<'a> Walk<'a> {
         })
     }
 
+    /// Where a place is on the page: as far right as `across` has it, and in the middle of its line.
+    pub fn corner(
+        &mut self,
+        flow: &Flow<'a>,
+        stop: usize,
+        advances: Advances<'_>,
+    ) -> Option<[f64; 2]> {
+        let row = self.row(flow, stop)?;
+        let run = self.shown(flow, stop)?;
+        let node = run.node();
+        let is_field = matches!(run.of, Of::Field(_));
+        let outer = if is_field { node } else { self.outer(node) };
+        let lined = *self.lined(outer).get(row.column)?;
+        let line = lined.lines.get(row.line)?;
+        let middle = lined.origin[1] + line.top;
+        let across = self.across(flow, stop, advances);
+        Some([across, middle.pixels() + line.height.pixels() / 2.0])
+    }
+
     /// How far right a place is on the page, as its text would stand without a transform.
     pub fn across(&mut self, flow: &Flow<'a>, stop: usize, advances: Advances<'_>) -> f64 {
         let Some(run) = self.shown(flow, stop) else {

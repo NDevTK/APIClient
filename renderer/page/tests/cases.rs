@@ -1379,6 +1379,11 @@ fn a_press_of_any_button_selects_as_in_chrome() {
 }
 
 #[test]
+fn a_key_asks_for_the_menu_as_in_chrome() {
+    check("context-menu");
+}
+
+#[test]
 fn a_selection_beyond_the_edge() {
     check("selection-scrolls");
 }

@@ -52,6 +52,20 @@ pub fn canonical(s: &mut Step<'_, '_>, place: Place) -> Early<Place> {
     Ok(found.flatten().unwrap_or(place))
 }
 
+/// Where in the window the caret is at a place: its side at which the text begins, in the middle of its line. None where that is not seen.
+pub fn corner(s: &mut Step<'_, '_>, place: Place) -> Early<Option<[f64; 2]>> {
+    let document = window::document(s.interpreter, s.mem);
+    let found = asked_with_faces(s, document, |view, advances| {
+        let mut walk = Walk::new(view.laid(), document);
+        let (flow, stop) = walk.around(place)?;
+        let at = walk.corner(&flow, stop, advances)?;
+        let port = view.window();
+        let at = [0, 1].map(|axis: usize| at[axis] - port.at[axis].pixels());
+        port.sees(at).then_some(at)
+    })?;
+    Ok(found.flatten())
+}
+
 /// From the first place of the document to the last.
 pub fn all(s: &mut Step<'_, '_>) -> Early<Option<[Place; 2]>> {
     let document = window::document(s.interpreter, s.mem);
