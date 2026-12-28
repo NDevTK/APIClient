@@ -190,6 +190,17 @@ struct View {
 /// What a document wrote to its storage, as `Did::Stored` has it.
 type Wrote = (Area, Option<Str<LONGEST>>, Option<Str<LONGEST>>);
 
+/// A document that a tab is to show, once that of the page `behind` which it is has heard that it goes.
+struct Follows {
+    tab: TabId,
+    document: visit::Document,
+    /// See `Entry::state`.
+    state: Vec<u8>,
+    /// The page whose own act led to it, or that is loaded again.
+    from: Option<solving::PageId>,
+    behind: Option<solving::PageId>,
+}
+
 /// A navigation whose response's type its body tells, and what of that is there.
 struct Head {
     tab: TabId,
@@ -222,8 +233,12 @@ pub struct Session {
     downloads: Downloads,
     /// What waits for the person's credentials, for which tab, in the order that it asked.
     sign_ins: Vec<(TabId, FetchId, SignIn, AuthChallengeInfo)>,
+    /// The documents of tabs that wait for those before them.
+    next: Vec<Follows>,
     /// The person closed the window, and no page has them stay.
     is_over: bool,
+    /// When the session ends then, whatever a page has left to do.
+    ends_by: Option<Instant>,
     /// The hold on the profile, let go of as the session ends.
     singleton: Option<ProcessSingleton>,
 }
@@ -370,7 +385,9 @@ impl Session {
             cookies_told: 0,
             view: None,
             sign_ins: Vec::new(),
+            next: Vec::new(),
             is_over: false,
+            ends_by: None,
             singleton: None,
         }
     }
@@ -771,6 +788,7 @@ impl Session {
                 self.lets_go(stream);
             }
             Ok(Some(document)) => {
+                let before = self.tabs[tab].solved;
                 self.unload(tab);
                 self.stands(tab, &document);
                 // A redirect leads to an address that the state was not made for.
@@ -783,7 +801,14 @@ impl Session {
                 }
                 let state = entry.state.clone();
                 self.tabs[tab].history.finalize(entry);
-                self.solve(tab, document, &state, from);
+                let next = Follows {
+                    tab,
+                    document,
+                    state,
+                    from,
+                    behind: before.map(|(page, _)| page),
+                };
+                self.comes_next(next);
             }
             Err(why) => {
                 self.unload(tab);
@@ -795,6 +820,51 @@ impl Session {
                 of.history.finalize(entry);
                 of.page = Page::Failed(why);
             }
+        }
+    }
+
+    /// The document begins once the one before it in the tab has heard that it goes, where that is of the same site: what it writes then is there for this
+    /// one, as in Chrome, where one renderer has both.
+    fn comes_next(&mut self, next: Follows) {
+        let site = site_of_origin(&next.document.record.origin);
+        let waits = next
+            .behind
+            .filter(|page| self.solving.is_hiding(Some(*page)));
+        let of = waits.and_then(|page| self.solving.hidden(page));
+        match of.is_some_and(|of| of.site == site) {
+            true => self.next.push(next),
+            false => self.solve(next.tab, next.document, &next.state, next.from),
+        }
+    }
+
+    /// Begins those that nothing holds any more.
+    fn begins_next(&mut self) {
+        for next in std::mem::take(&mut self.next) {
+            self.comes_next(next);
+        }
+    }
+
+    /// This came of the body of one that waits so. Whether it did.
+    fn hear_next(&mut self, send: u64, event: &FromStream) -> bool {
+        let next = self.next.iter_mut();
+        let Some(next) = { next }.find(|of| of.document.stream == Some(send)) else {
+            return false;
+        };
+        match event {
+            FromStream::Bytes(bytes) => {
+                next.document.body.extend_from_slice(bytes);
+                self.net.stream_taken(send, bytes.len());
+            }
+            FromStream::Ended(_) => next.document.stream = None,
+        }
+        true
+    }
+
+    /// The tab has use for none that waits so any more.
+    fn drops_next(&mut self, tab: TabId) {
+        let gone: Vec<Follows> = self.next.extract_if(.., |of| of.tab == tab).collect();
+        for next in gone {
+            self.lets_go(next.document.stream);
         }
     }
 
@@ -979,6 +1049,7 @@ impl Session {
     /// The page that the person had in a tab is another's place now, or the tab is gone. What of it had not left does not leave any more, and
     /// it is solved on.
     fn unload(&mut self, tab: TabId) {
+        self.drops_next(tab);
         // Its renderer may have the documents of another tab too.
         self.closes_dialog(tab);
         let of = &mut self.tabs[tab];
@@ -1001,7 +1072,7 @@ impl Session {
             return;
         }
         let page = root.0;
-        let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page));
+        let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page) && !owed.is_keepalive());
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
         let fetches = waiting.map(|(fetch, _)| *fetch).collect();
         self.zone.withdraw(&mut self.net, &fetches);
@@ -1310,6 +1381,10 @@ impl Session {
             Did::Leaves { to } => return self.leaves((page, of), to, document, false),
             did => did,
         };
+        if let Some(of) = self.solving.hidden(page) {
+            let (tab, site) = (of.tab, of.site.clone());
+            return self.hidden_did(page, (tab, &site), did, &document);
+        }
         if let Some(around) = self.solving.around(page, of) {
             let (container, request) = (around.page, around.request);
             return self.frame_did((page, of), (container, request), did, &document);
@@ -1337,7 +1412,12 @@ impl Session {
             }
             Did::Cookie { cookie } => self.sets_cookie(page, &document, &cookie),
             Did::Stored { area, key, value } => {
-                self.stored((tab, page), (area, key, value), &origin, &document.url);
+                self.stored(
+                    (Some(tab), page),
+                    (area, key, value),
+                    &origin,
+                    &document.url,
+                );
             }
             Did::Entry {
                 address,
@@ -1606,18 +1686,38 @@ impl Session {
         }
     }
 
-    /// A document of a tab wrote an item: see `StorageAreas::stored`. Those of its origin that other renderers have hear of it, where they have the
+    /// A document that the person left did this as it heard so.
+    fn hidden_did(
+        &mut self,
+        page: solving::PageId,
+        (tab, site): (Option<WindowId>, &str),
+        did: Did,
+        document: &DocumentRecord,
+    ) {
+        match did {
+            Did::Cookie { cookie } => self.sets_cookie(page, document, &cookie),
+            Did::Stored { area, key, value } => {
+                let origin = Session::storage_key(document, site);
+                let tab = tab.and_then(|tab| self.tab_with(tab));
+                self.stored((tab, page), (area, key, value), &origin, &document.url);
+            }
+            did => unreachable!("{did:?} is not taken of such a page"),
+        }
+    }
+
+    /// A document of a tab wrote an item, or of one that is gone: see `StorageAreas::stored`. Those of its origin that other renderers have hear of it, where they have the
     /// area too, which those of one tab have in one renderer.
     fn stored(
         &mut self,
-        (tab, page): (TabId, solving::PageId),
+        (tab, page): (Option<TabId>, solving::PageId),
         (area, key, value): Wrote,
         origin: &str,
         by: &str,
     ) {
-        let areas = match area {
-            Area::Local => &mut self.local,
-            Area::Session => &mut self.tabs[tab].session,
+        let areas = match (&area, tab) {
+            (Area::Local, _) => &mut self.local,
+            (Area::Session, Some(tab)) => &mut self.tabs[tab].session,
+            (Area::Session, None) => return,
         };
         areas.stored(origin, (key.as_deref(), value.as_deref()));
         if area == Area::Local {
@@ -1702,7 +1802,12 @@ impl Session {
                 let site = self.solving.site((page, of));
                 let origin = Session::storage_key(document, &site);
                 if let Some(tab) = self.tab_of((page, of)) {
-                    self.stored((tab, page), (area, key, value), &origin, &document.url);
+                    self.stored(
+                        (Some(tab), page),
+                        (area, key, value),
+                        &origin,
+                        &document.url,
+                    );
                 }
             }
             Did::Reloads => {
@@ -1980,6 +2085,7 @@ impl Session {
             // The others closed meanwhile.
             return platform::raise_close_request();
         };
+        self.drops_next(tab);
         if let Some(root) = of.solved {
             self.leaves_page(root, false);
         }
@@ -2216,7 +2322,7 @@ impl Session {
                 self.window_closes();
             }
             let next_leave = self.leaves_due();
-            if self.is_over {
+            if self.is_over && self.pages_are_gone() {
                 break;
             }
             self.take_second_starts();
@@ -2227,6 +2333,8 @@ impl Session {
             self.asks_credentials();
             let next_news = self.solving.tells_windows();
             let next_picture = self.take_pictures();
+            self.solving.ends_hidden(Instant::now());
+            self.begins_next();
             self.solving.run_visits(Instant::now());
             self.settle();
             let answers: Vec<_> = self.fonts.answers().collect();
@@ -2260,9 +2368,13 @@ impl Session {
                 next_send,
                 next_run,
                 next_leave,
+                self.ends_by,
             ];
             let due = due.into_iter().flatten().min();
-            let waits = !self.waiting.is_empty() || !self.heads.is_empty() || next_leave.is_some();
+            let waits = !self.waiting.is_empty()
+                || !self.heads.is_empty()
+                || !self.next.is_empty()
+                || next_leave.is_some();
             if self.view.is_none() && !waits && !self.solving.is_busy() {
                 break;
             }
@@ -2305,7 +2417,7 @@ impl Session {
                     self.is_changed();
                     continue;
                 }
-                if self.hear_head(send, &event) {
+                if self.hear_head(send, &event) || self.hear_next(send, &event) {
                     continue;
                 }
                 let mut zone = solving::Zone {
@@ -2321,11 +2433,31 @@ impl Session {
         }
     }
 
+    /// The window closes, and its pages are left: HTML §7.5.9 Unloading documents. Whether they have heard it, and what they sent by that is answered,
+    /// or their time is over: twice what a page has that is left while the browser stays, the second half for the requests.
+    fn pages_are_gone(&mut self) -> bool {
+        let now = Instant::now();
+        if let Some(by) = self.ends_by {
+            let is_sent = !self.solving.is_hiding(None) && self.waiting.is_empty();
+            return is_sent || by <= now;
+        }
+        self.ends_by = Some(now + 2 * page_leave::HELD);
+        if let Some(view) = &self.view {
+            view.link.quit.close();
+        }
+        let tabs: Vec<TabId> = self.tabs.all().map(|(id, _)| id).collect();
+        for tab in tabs {
+            if let Some(root) = self.tabs[tab].solved.take() {
+                self.leaves_page(root, false);
+            }
+        }
+        for gone in self.zone.end_fetches(&mut self.net, true) {
+            self.waiting.remove(&gone);
+        }
+        false
+    }
+
     /// The session's end: the window closes, no request leaves any more, and another host may stand on the profile.
-    ///
-    /// Residual. Not covered: HTML §7.5.9 Unloading documents, "unload", with the events and `keepalive` requests of a page's end, here and
-    /// where another page takes its place. The next diff sends `Input::Retires` to each document that is left, and waits for its end as
-    /// `page_leave` does. Absence shows as: a page's `pagehide` beacon that Chrome sends and this does not.
     fn end(&mut self) {
         if let Some(view) = &self.view {
             view.link.quit.close();
