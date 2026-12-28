@@ -160,6 +160,10 @@ const COMES: u16 = 1;
 const FAR: u16 = 2;
 const GONE: u16 = 4;
 const RETIRED: u16 = 8;
+/// Its document is to hear that it goes, with a task that waits.
+const RETIRES: u16 = 32;
+/// With `RETIRES`: another renderer has the next one already.
+const AWAY: u16 = 64;
 /// With `FAR`: what is in there has no use for the wheel.
 const FREE: u16 = 16;
 /// The first of the bits of `scheme` that who runs the page was told last with the size.
@@ -1417,7 +1421,17 @@ pub fn is_known(mem: &Mem, frame: Ref<Frame>) -> bool {
 pub fn is_shown_elsewhere(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     if mem.get(frame).is_far & RETIRED != 0 {
         goes_far(interpreter, mem, frame);
+    } else if mem.get(frame).is_far & RETIRES != 0 {
+        mem.edit(frame).is_far |= AWAY;
     }
+}
+
+/// The document whose realm runs is to go: see `retires`.
+pub fn is_to_retire(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let own = current(interpreter, mem);
+    mem.edit(own).is_far |= RETIRES;
+    let given = [value(own), Value::int(mem.get(own).shown as i32)];
+    tasks::queue(interpreter, mem, web(interpreter.store).retires, given);
 }
 
 /// The document of the number in `B`, whose realm runs, is none of the navigable in `A` any more, whose next one another renderer has, or nobody, or
@@ -1442,9 +1456,14 @@ pub fn retires(s: &mut Step<'_, '_>) -> Next {
     if !is_there {
         return Next::Return(Value::UNDEFINED);
     }
-    s.mem.edit(frame).is_far |= RETIRED;
+    let of = s.mem.edit(frame);
+    let is_away = of.is_far & AWAY != 0;
+    of.is_far = of.is_far & !(RETIRES | AWAY) | RETIRED;
     drop_requests(s.interpreter, s.mem, realm);
     worker::is_left(s.interpreter, s.mem, realm);
+    if is_away {
+        goes_far(s.interpreter, s.mem, frame);
+    }
     Next::Return(Value::UNDEFINED)
 }
 
