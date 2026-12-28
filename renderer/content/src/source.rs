@@ -175,6 +175,8 @@ pub struct Source {
     /// Where each line begins, once someone asks for one.
     lines: OnceLock<Vec<u32>>,
     said: OnceLock<Option<String>>,
+    /// The text as a value has it, once a function of it is asked for its text.
+    whole: OnceLock<Name>,
 }
 
 /// Where each line of a text begins: ECMAScript §12.3 Line Terminators.
@@ -232,6 +234,11 @@ impl Source {
         said.as_deref()
     }
 
+    /// The whole text, by which a value names it.
+    pub fn whole(&self, store: &Store) -> Name {
+        *self.whole.get_or_init(|| store.intern_shared(&self.text))
+    }
+
     pub fn new(text: Arc<Text>, entry: Entry, tree: Tree, plan: Plan, first_code: u32) -> Source {
         Source {
             text,
@@ -244,6 +251,7 @@ impl Source {
             exported: OnceLock::new(),
             lines: OnceLock::new(),
             said: OnceLock::new(),
+            whole: OnceLock::new(),
         }
     }
 
