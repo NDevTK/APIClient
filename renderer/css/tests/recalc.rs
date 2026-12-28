@@ -18,7 +18,7 @@ use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use renderer_css::style::Style;
-use renderer_dom::node::Changes;
+use renderer_dom::node::{Change, Changes};
 use renderer_dom::{Node, QName, attributes};
 use renderer_heap::Ref;
 use renderer_js::text;
@@ -168,7 +168,8 @@ fn styles_follow_changes() {
             seen = Changes::count(&page.world.mem, page.document);
             let asks = rules.asks(page.store.name("style"));
             let nodes = nodes.into_iter();
-            let (own, others): (Vec<_>, Vec<_>) = nodes.partition(|(_, is_own)| *is_own && !asks);
+            let (own, others): (Vec<_>, Vec<_>) =
+                nodes.partition(|(_, what)| *what == Change::Style && !asks);
             resolver.changed(others.into_iter().map(|(r, _)| r));
             resolver.restyled(own.into_iter().map(|(r, _)| r));
             let mut elements = page.elements();
