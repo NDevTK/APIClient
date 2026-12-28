@@ -12,6 +12,7 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{Did, Disposition, Header, How, Input, Opens, Target};
+use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -89,7 +90,7 @@ fn for_frame(message: ToHost) -> ToHost {
             let empty = || Str::new("").expect("short");
             (*destination, *mode) = (Destination::Frame, Mode::Navigate);
             *frame = Some(FrameOf {
-                window: apiclient_messages::windows::Navigable(1),
+                window: Navigable(1),
                 name: empty(),
                 sandbox: 0,
                 allow: Str::new("").expect("short"),
@@ -98,6 +99,21 @@ fn for_frame(message: ToHost) -> ToHost {
                 replaces: true,
                 goes: 0,
             });
+        }
+    })
+}
+
+fn enters() -> Act {
+    asks(hosts::enters(PAGE, Navigable(1)))
+}
+
+fn in_window(window: Navigable, message: ToHost) -> ToHost {
+    with(message, |message| {
+        if let ToHost::Ask {
+            frame: Some(frame), ..
+        } = message
+        {
+            frame.window = window;
         }
     })
 }
@@ -268,7 +284,28 @@ fn lies(own: &str) -> Vec<Lie> {
         (
             "gives up a frame that is elsewhere",
             true,
-            vec![asks(for_frame(ask(1, far))), cancel(1)],
+            vec![enters(), asks(for_frame(ask(1, far))), cancel(1)],
+        ),
+        (
+            "has a document for a window that is not there",
+            true,
+            vec![asks(for_frame(ask(1, &own("behind"))))],
+        ),
+        (
+            "has one for its own window as if a frame had it",
+            true,
+            vec![asks(in_window(
+                Navigable::OWN,
+                for_frame(ask(1, &own("behind"))),
+            ))],
+        ),
+        (
+            "has one for a window around it",
+            true,
+            vec![asks(in_window(
+                Navigable(Navigable::OTHERS),
+                for_frame(ask(1, &own("behind"))),
+            ))],
         ),
         (
             "gives up what was answered",
@@ -494,11 +531,14 @@ fn lies(own: &str) -> Vec<Lie> {
         (
             "has a frame go by a method that no form has",
             false,
-            vec![asks(with(for_frame(ask(1, &own("behind"))), |message| {
-                if let ToHost::Ask { method, .. } = message {
-                    *method = Str::new("DELETE").expect("short");
-                }
-            }))],
+            vec![
+                enters(),
+                asks(with(for_frame(ask(1, &own("behind"))), |message| {
+                    if let ToHost::Ask { method, .. } = message {
+                        *method = Str::new("DELETE").expect("short");
+                    }
+                })),
+            ],
         ),
         (
             "reports what is no report",
