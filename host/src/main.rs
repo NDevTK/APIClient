@@ -6,6 +6,7 @@
 //!
 //! The network process and the renderer are the programs beside this one.
 
+mod accelerators;
 mod answer_record;
 mod backdrop;
 mod compose;

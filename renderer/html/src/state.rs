@@ -292,6 +292,18 @@ impl Parser {
         }
     }
 
+    /// Throws away what it has not read, and reads nothing more. A script that it met keeps its insertion point, where nothing is read.
+    pub fn stops(mem: &mut Mem, r: Ref<Parser>) {
+        Parser::looks_no_more(mem, r);
+        let of = mem.edit(r);
+        of.flags |= flag::CLOSED | flag::DONE;
+        (of.coming, of.ahead) = (List::default(), List::default());
+        (of.source, of.laying) = (Value::HOLE, Value::HOLE);
+        let (tree, marks) = (of.tree, *of.marks);
+        mem.edit(tree).next = 0;
+        (0..marks.len()).for_each(|at| marks.set(mem, at, 0));
+    }
+
     /// Puts `text` at the insertion point (HTML §13.2.3.5), while the script that `Rest::Script` named runs: before what
     /// the parser had not read when it met the script, and behind what the script wrote before.
     pub fn write(mem: &mut Mem, r: Ref<Parser>, text: Value) {

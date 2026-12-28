@@ -13,7 +13,7 @@ use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{Did, Input, Opens, Target};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
-    Reader, Redirect, Request, Str, ToHost, ToRenderer, Way, frame,
+    Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_sandbox::{Channel, Role, lockdown};
 use hosts::{Asked, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
@@ -534,17 +534,34 @@ fn goes_round(
             channel.write_all(&frame(&part)).expect("the zone hears");
         };
         says(channel, did);
-        let asks = |message: &ToRenderer| {
-            matches!(
-                message,
-                ToRenderer::Input {
-                    input: Input::AsksToLeave,
-                    ..
+        // The next document waits until this one has heard that it is left, as one with a listener for that has to.
+        let mut inputs = 0;
+        loop {
+            let mut asks = false;
+            let hears = |message: &ToRenderer| {
+                if let ToRenderer::Input { input, .. } = message {
+                    inputs += 1;
+                    asks = matches!(input, Input::AsksToLeave);
+                    return true;
                 }
-            )
-        };
-        while !next(channel, &mut reader, asks) {}
-        says(channel, Did::MayLeave { asks: false });
+                false
+            };
+            if !next(channel, &mut reader, hears) {
+                continue;
+            }
+            if asks {
+                says(channel, Did::MayLeave { asks: false });
+            }
+            let rests = ToHost::Resting {
+                document: PAGE,
+                waits: Waits::Nothing,
+                at: 0,
+                inputs,
+                memory: 0,
+                done: 0,
+            };
+            channel.write_all(&frame(&rests)).expect("the zone hears");
+        }
     }
     loop {
         next(channel, &mut reader, |_| false);

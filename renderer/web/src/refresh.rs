@@ -72,6 +72,15 @@ pub fn plan(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &str) {
     }
 }
 
+/// What is planned does not come.
+pub fn is_canceled(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let window = window::window(interpreter, mem);
+    if mem.get(window).refresh != Value::HOLE {
+        mem.edit(window).refresh = Value::TRUE;
+    }
+    tasks::drops(interpreter, mem, web(interpreter.store).refresh);
+}
+
 /// How many seconds the text says, and the address behind them if there is one.
 fn read(given: &str) -> Option<(f64, Option<&str>)> {
     let is_space = |c: char| matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' ');

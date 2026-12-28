@@ -415,6 +415,17 @@ pub fn cancel(mem: &mut Mem, task: Value, place: u32) -> Option<Value> {
     mem.get(mem.get(r).given).cells.get(mem, place)
 }
 
+/// Takes all tasks of this machine back that wait in the window whose realm runs.
+pub fn drops(interpreter: &Interpreter<'_>, mem: &mut Mem, machine: Machine) {
+    let waiting = *mem.get(of(interpreter, mem)).waiting;
+    let number = Value::int(machine.number());
+    for r in Vec::from_iter(waiting.iter(mem)) {
+        if mem.get(task(r)).machine == number {
+            mem.edit(task(r)).machine = Value::HOLE;
+        }
+    }
+}
+
 /// A task of the realm, which may be another agent's, so many milliseconds from now by the clock of who queues it: `Interpreter::later`.
 pub fn later(
     interpreter: &mut Interpreter<'_>,

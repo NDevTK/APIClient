@@ -189,6 +189,7 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
     }
     let types = is_down && !keys.control && !keys.alt;
     Changed::Key(Key {
+        act: 1,
         is_down,
         key: if name == "Space" { " " } else { name },
         code,
@@ -918,6 +919,11 @@ fn errors_and_pictures_are_cloned_as_in_chrome() {
 #[test]
 fn no_script_runs_in_a_sandbox_that_allows_none() {
     check("sandbox-scripts");
+}
+
+#[test]
+fn a_document_is_stopped_as_in_chrome() {
+    check("stop");
 }
 
 #[test]
