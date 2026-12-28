@@ -92,6 +92,13 @@ pub enum Type {
     Ref(Heap, bool),
 }
 
+impl Limits {
+    /// The type of the numbers that reach it.
+    pub fn address(self) -> Type {
+        if self.is_wide { Type::I64 } else { Type::I32 }
+    }
+}
+
 impl Type {
     pub const FUNC: Type = Type::Ref(Heap::Func, true);
     pub const EXTERN: Type = Type::Ref(Heap::Extern, true);
@@ -205,8 +212,10 @@ pub struct Signature {
 /// §2.3.12 "Limits".
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Limits {
-    pub least: u32,
-    pub most: Option<u32>,
+    pub least: u64,
+    pub most: Option<u64>,
+    /// §2.3.11 "Address Types": it is reached by numbers of 64 bits.
+    pub is_wide: bool,
     /// The threads proposal, "Memory Types": whether agents share it.
     pub is_shared: bool,
 }
