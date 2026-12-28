@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- A person selects all in hosts and writes there, and presses the controls that stand in them. -->
+<!-- person size 600x500; move 80 15; press; release; down q; up q; down ArrowLeft; up ArrowLeft; down Enter; up Enter; down Escape; up Escape; move 80 65; press; release; down q; up q; down ArrowLeft; up ArrowLeft; down Enter; up Enter; down Escape; up Escape; move 80 115; press; release; down q; up q; down ArrowLeft; up ArrowLeft; down Enter; up Enter; down Escape; up Escape; move 80 165; press; release; down q; up q; down ArrowLeft; up ArrowLeft; down Enter; up Enter; down Escape; up Escape; move 40 365; press; release; down q; up q; down ArrowLeft; up ArrowLeft; down Enter; up Enter; down Escape; up Escape; move 30 15; press; release; down Control; down a; up a; up Control; down z; up z; move 30 65; press; release; down Control; down a; up a; up Control; down z; up z; move 30 115; press; release; down Control; down a; up a; up Control; down z; up z; move 30 165; press; release; down Control; down a; up a; up Control; down z; up z; move 30 215; press; release; down Control; down a; up a; up Control; down z; up z; move 30 265; press; release; down Control; down a; up a; up Control; down z; up z; move 30 315; press; release; down Control; down a; up a; up Control; down z; up z; move 30 365; press; release; down Control; down a; up a; up Control; down z; up z; move 30 415; press; release; down Control; down a; up a; up Control; down z; up z -->
+<style>body { margin: 0; font: 20px/20px Ahem } p { margin: 0 } div.h { position: absolute; left: 20px; width: 500px; height: 45px; outline: none } button, input, select, textarea { font: 20px/20px Ahem; width: 100px; height: 30px; box-sizing: border-box; padding: 0; margin: 0; border: 1px solid; vertical-align: top; resize: none }</style>
+<div class=h style="top:0px" contenteditable>ab<button>cd</button>ef</div>
+<div class=h style="top:50px" contenteditable>ab<input value=cd size=4>ef</div>
+<div class=h style="top:100px" contenteditable>ab<select><option>cd</select>ef</div>
+<div class=h style="top:150px" contenteditable>ab<textarea rows=1 cols=4>cd</textarea>ef</div>
+<div class=h style="top:200px" contenteditable><p>ab</p><p>cd</p></div>
+<div class=h style="top:250px" contenteditable></div>
+<div class=h style="top:300px" contenteditable>ab<span contenteditable=false>off</span></div>
+<div class=h style="top:350px" contenteditable><button>cd</button></div>
+<div class=h style="top:400px" contenteditable><p><br></p></div>
+<script>
+/*print*/
+  const hosts = [...document.querySelectorAll('.h')];
+  const place = (node, at) => { const path = []; let r = node;
+    for (; r && !hosts.includes(r); r = r.parentNode) path.unshift([...r.parentNode?.childNodes ?? []].indexOf(r));
+    return `${hosts.indexOf(r)} ${path.join('.')}:${at}`; };
+  const says = [];
+  for (const kind of ['beforeinput', 'input', 'click', 'change']) addEventListener(kind, (e) => says.push(`${kind} ${e.target.localName} ${e.inputType ?? ''}`));
+  for (const kind of ['mouseup', 'keyup']) addEventListener(kind, (e) => setTimeout(() => {
+    const of = getSelection(), at = document.activeElement, host = hosts.find((of) => of.contains(at));
+    print(e.key ?? `${e.clientX} ${e.clientY}`, of.rangeCount ? place(of.anchorNode, of.anchorOffset) + ' ' + place(of.focusNode, of.focusOffset) : 'none', at.localName, JSON.stringify(at.value ?? null), at.selectionStart, at.selectionEnd, JSON.stringify(host?.innerHTML ?? null), says.splice(0).join('; '));
+  }));
+</script>

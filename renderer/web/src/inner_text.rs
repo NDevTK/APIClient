@@ -448,19 +448,10 @@ impl Shown<'_> {
             let (starts, spaced) = (self.starts, self.spaced);
             self.tasks.push(Task::Around { starts, spaced });
         }
-        // Of a range Chrome says a second line behind a paragraph or a heading alone, where its margin is one.
+        // Of a range Chrome 159 says a second line behind a paragraph alone.
         let breaks = match self.part {
             None if is(&["p"]) => [2, 2],
-            Some(_)
-                if !(is_out || is_floating) && is(&["p", "h1", "h2", "h3", "h4", "h5", "h6"]) =>
-            {
-                let size = |name| {
-                    let size = of(name).trim_end_matches("px").parse::<f64>();
-                    size.unwrap_or(0.0)
-                };
-                let has_margin = size("margin-bottom") * 2.0 >= size("font-size");
-                [1, 1 + usize::from(has_margin)]
-            }
+            Some(_) if !(is_out || is_floating) && is(&["p"]) => [1, 2],
             Some(_) if is_out || is_floating => [0, 0],
             _ => [1, 1],
         };

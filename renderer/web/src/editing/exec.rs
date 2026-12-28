@@ -1,22 +1,23 @@
 //! `document.execCommand` and what is asked beside it, as Chrome 159 has them: the draft "execCommand" of the W3C, whose algorithms no browser
 //! follows, by the names and the answers of Blink's EditorCommand.
 //!
-//! Residual. Not covered: lists, indents, the way a block is aligned, `formatBlock`, and what is inserted as markup, an image or a rule: a page
-//! that asks for one of those is told that it is not there. The next diffs build: apply_block_element_command.cc and
-//! insert_list_command.cc, then replace_selection_command.cc. Absence shows as: an editor whose button for a list does nothing.
+//! Residual. Not covered: lists, indents, the way a block is aligned and `formatBlock`: a page that asks for one of those is told that it is not
+//! there. The next diffs build: apply_block_element_command.cc and insert_list_command.cc. Absence shows as: an editor whose button for a
+//! list does nothing.
 
 use crate::editing::commands::Separator;
 use crate::editing::edits::{self, Kind};
 use crate::editing::undo;
 use crate::given::{Given, GivenText};
+use crate::markup;
 use crate::member::{Built, does, steps, web};
 use renderer_heap::Value;
 use renderer_js::builtins::Call;
-use renderer_js::machine::{Early, Next, Step};
+use renderer_js::machine::{Early, Next, OWN, Step};
 use renderer_js::text;
 
 /// The names of the commands that are there, in lower case, and what they do.
-const COMMANDS: [(&str, Kind); 21] = [
+const COMMANDS: [(&str, Kind); 24] = [
     ("inserttext", Kind::InsertText),
     ("insertparagraph", Kind::InsertParagraph),
     ("insertlinebreak", Kind::InsertLineBreak),
@@ -38,6 +39,9 @@ const COMMANDS: [(&str, Kind); 21] = [
     ("removeformat", Kind::RemoveFormat),
     ("createlink", Kind::CreateLink),
     ("unlink", Kind::Unlink),
+    ("inserthtml", Kind::InsertHtml),
+    ("inserthorizontalrule", Kind::InsertRule),
+    ("insertimage", Kind::InsertImage),
 ];
 
 const WITH_CSS: &str = "stylewithcss";
@@ -109,7 +113,11 @@ pub const DOCUMENT: &[Built] = &[
             | Kind::BackColor
             | Kind::FontName
             | Kind::FontSize
+            | Kind::InsertRule
+            | Kind::InsertImage
             | Kind::CreateLink => value,
+            Kind::InsertHtml if s.stage() == 0 => return markup::for_edits(s, 2, OWN),
+            Kind::InsertHtml => s.at(OWN),
             _ => Value::HOLE,
         };
         let given = [Value::int(kind as i32), given, Value::TRUE];

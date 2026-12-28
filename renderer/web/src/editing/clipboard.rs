@@ -7,6 +7,7 @@
 //! with ClipboardItem; and that question. Absence shows as: an editor into which a copied list comes as lines.
 
 use crate::data_transfer;
+use crate::editing::edits::{self, Kind};
 use crate::editing::frame_selection;
 use crate::editing::steps::Place;
 use crate::event;
@@ -122,13 +123,15 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
             if !frame_selection::is_range(s.interpreter, s.mem, state) {
                 return done;
             }
-            if is_cut && open_field(s, at).is_none() {
+            let is_host = edits::host(s.interpreter, s.mem).is_some();
+            if is_cut && !is_host && open_field(s, at).is_none() {
                 return done;
             }
             let units = need!(frame_selection::text(s, state));
             let text = String::from_utf16_lossy(&units).replace('\u{A0}', " ");
             puts(s.interpreter, s.mem, text);
             match is_cut {
+                true if is_host => edit(s, Kind::Cut, Value::HOLE),
                 true => {
                     let write = Write::cut(States { store, mem: s.mem }, at);
                     let event = write.event(s, "beforeinput", event::flag::CANCELABLE);
@@ -149,6 +152,12 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
         }
         _ => done,
     }
+}
+
+/// Has a command go on in the host that the selection is in.
+fn edit(s: &mut Step<'_, '_>, kind: Kind, given: Value) -> Next {
+    let given = [Value::int(kind as i32), given, Value::FALSE];
+    s.run_last(web(s.interpreter.store).does_edit, given)
 }
 
 /// Writes in a field, and tells of it.
@@ -199,7 +208,10 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
         TOLD | WRITES if s.at(GOT) == Value::FALSE => done,
         stage @ (TOLD | WRITES) => {
             let Some((write, at)) = write(s, s.object(AT)) else {
-                return done;
+                return match edits::host(s.interpreter, s.mem) {
+                    Some(_) => edit(s, Kind::Paste, s.at(A)),
+                    None => done,
+                };
             };
             if stage == WRITES {
                 return writes(s, write, at, GOT, DONE);

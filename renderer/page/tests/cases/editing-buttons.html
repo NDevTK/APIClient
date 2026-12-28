@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- A person presses buttons that stand in hosts, and writes there. -->
+<!-- person size 600x500; move 70 15; press; release; move 95 15; press; release; move 115 15; press; release; move 150 15; press; release; down z; up z; down ArrowRight; up ArrowRight; down ArrowRight; up ArrowRight; move 550 480; press; release; move 30 65; press; release; move 55 65; press; release; move 75 65; press; release; move 110 65; press; release; down z; up z; down ArrowRight; up ArrowRight; down ArrowRight; up ArrowRight; move 550 480; press; release; move 70 115; press; release; move 95 115; press; release; move 115 115; press; release; move 150 115; press; release; down z; up z; down ArrowRight; up ArrowRight; down ArrowRight; up ArrowRight; move 550 480; press; release; move 30 165; press; release; move 55 165; press; release; move 75 165; press; release; move 110 165; press; release; down z; up z; down ArrowRight; up ArrowRight; down ArrowRight; up ArrowRight; move 550 480; press; release; move 30 235; press; release; move 55 235; press; release; move 75 235; press; release; move 110 235; press; release; down z; up z; down ArrowRight; up ArrowRight; down ArrowRight; up ArrowRight; move 550 480; press; release; move 70 315; press; release; move 95 315; press; release; move 115 315; press; release; move 150 315; press; release; down z; up z; down ArrowRight; up ArrowRight; down ArrowRight; up ArrowRight; move 550 480; press; release; move 70 365; press; release; move 95 365; press; release; move 115 365; press; release; move 150 365; press; release; down z; up z; down ArrowRight; up ArrowRight; down ArrowRight; up ArrowRight; move 550 480; press; release -->
+<style>body { margin: 0; font: 20px/20px Ahem } p { margin: 0 } div.h { position: absolute; left: 20px; width: 500px; height: 45px; outline: none } button, input, select, textarea { font: 20px/20px Ahem; width: 100px; height: 30px; box-sizing: border-box; padding: 0; margin: 0; border: 1px solid; vertical-align: top; resize: none }</style>
+<div class=h style="top:0px" contenteditable>ab<button>cd</button>ef</div>
+<div class=h style="top:50px" contenteditable><button>cd</button></div>
+<div class=h style="top:100px" contenteditable>ab<button>cd</button></div>
+<div class=h style="top:150px" contenteditable><button>cd</button>ef</div>
+<div class=h style="top:200px" contenteditable><p>ab</p><p><button>cd</button></p></div>
+<div class=h style="top:250px" contenteditable>ab<button></button>ef</div>
+<div class=h style="top:300px" contenteditable>ab<button contenteditable=false>cd</button>ef</div>
+<div class=h style="top:350px" contenteditable>ab<button tabindex=-1><b>cd</b></button>ef</div>
+<script>
+/*print*/
+  const hosts = [...document.querySelectorAll('.h')];
+  const place = (node, at) => { const path = []; let r = node;
+    for (; r && !hosts.includes(r); r = r.parentNode) path.unshift([...r.parentNode?.childNodes ?? []].indexOf(r));
+    return `${hosts.indexOf(r)} ${path.join('.')}:${at}`; };
+  const says = [];
+  for (const kind of ['beforeinput', 'input', 'click', 'change']) addEventListener(kind, (e) => says.push(`${kind} ${e.target.localName} ${e.inputType ?? ''}`));
+  for (const kind of ['mouseup', 'keyup']) addEventListener(kind, (e) => setTimeout(() => {
+    const of = getSelection(), at = document.activeElement, host = hosts.find((of) => of.contains(at));
+    print(e.key ?? `${e.clientX} ${e.clientY}`, of.rangeCount ? place(of.anchorNode, of.anchorOffset) + ' ' + place(of.focusNode, of.focusOffset) : 'none', at.localName, JSON.stringify(at.value ?? null), at.selectionStart, at.selectionEnd, JSON.stringify(host?.innerHTML ?? null), says.splice(0).join('; '));
+  }));
+</script>
