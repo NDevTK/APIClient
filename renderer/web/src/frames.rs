@@ -46,7 +46,7 @@ use mime_sniff::MimeType;
 use renderer_base::Work;
 use renderer_css::hints;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind, QName, Tree, attributes};
+use renderer_dom::{Kind, QName, Tree, attributes, shadow};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_html::{Parser, Start};
 use renderer_idl::global;
@@ -59,6 +59,7 @@ use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_xml::Parser as Xml;
+use std::cmp::Ordering;
 use url::Url;
 
 record! {
@@ -384,19 +385,16 @@ pub fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> V
     };
     let mut found = all(interpreter, mem);
     found.retain(is_one);
-    if found.len() < 2 {
-        return found;
-    }
-    let elements = std::iter::successors(Some(document), |at| {
-        node::after(mem, document, *at).map(|found| found.0)
+    let stands = |frame: &Ref<Frame>| mem.get(*frame).element;
+    found.sort_by(|one, other| {
+        let [one, other] = [one, other].map(stands);
+        match one == other {
+            true => Ordering::Equal,
+            false if shadow::precedes(mem, one, other) => Ordering::Less,
+            false => Ordering::Greater,
+        }
     });
-    let of = |r| {
-        found
-            .iter()
-            .find(|frame| mem.get(**frame).element == r)
-            .copied()
-    };
-    elements.filter_map(of).collect()
+    found
 }
 
 /// The frame of a container that shows one.
