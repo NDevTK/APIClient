@@ -27,11 +27,11 @@ const T = 'key t KeyT 84';
 const enter = [...type(slow), 'key Enter Enter 13 \\r', 'wait 700'];
 
 await step('the page is there', ['resize 1000 800'], ['there']);
-const own = await area([], BAR);
+const own = await area(['drawn'], BAR);
 await step('it goes to one that never answers', click(200, TOP + 50), ['goes']);
 holds('and its own address stands above it', own === await area(['wait 700'], BAR));
-await step('it opens a popup', click(200, TOP + 150), ['[window 2] @OPENED 250 200 500 400', 'plain']);
-const popup = await area(['window 2'], POPUP);
+await step('it opens a popup', click(200, TOP + 150), ['[window 2] @OPENED 0 0 500 434', 'plain']);
+const popup = await area(['window 2', 'drawn'], POPUP);
 await step('and sends that on', ['window 1', ...click(200, TOP + 250)], ['sends it']);
 holds('whose own address stands there', popup === await area(['window 2', 'wait 700'], POPUP));
 await step('it opens a tab for the address, and writes into the empty one', ['window 1', ...click(200, TOP + 350)], ['writes']);
@@ -42,4 +42,5 @@ holds('and was not above what the page wrote', written !== typed && written !== 
 await area(command("key 1 Digit1 49"), BAR);
 const alone = await area([...click(200, TOP + 450), 'wait 700'], BAR);
 holds('a tab in which nothing stands says where it goes', alone === typed);
+await step('the windows close', ['window 2', 'close', 'window 1', 'close'], ['[window 2] @CLOSED']);
 await ends();

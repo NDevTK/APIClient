@@ -31,10 +31,10 @@ export async function scripted(program, answer) {
     for (const line of lines) if (/^\[window( \d+)?\] @(OPENED|STANDS|CLOSED|RAISED)/.test(line)) told.push(line);
   });
   const ended = new Promise((r) => host.on('close', (c, sig) => { code = sig ?? String(c); r(); }));
-  /** The window as it is after these acts, once it is drawn. */
+  /** The window as it is after these acts. */
   async function picture(acts) {
     const file = join(profile, 'picture.ppm');
-    for (const act of [...acts, 'drawn', `picture ${file}`]) host.stdin.write(`${act}\n`);
+    for (const act of [...acts, `picture ${file}`]) host.stdin.write(`${act}\n`);
     let bytes = null;
     for (const end = Date.now() + 10000; !bytes && Date.now() < end;) { await nap(100); try { bytes = readFileSync(file); } catch { /* not yet */ } }
     if (!bytes) return {};
@@ -57,14 +57,15 @@ export async function scripted(program, answer) {
     },
     /** The size of the window and its colours at these places. */
     async seen(what, acts, places, wanted) {
-      const { width, height, pixels } = await picture(acts);
+      const { width, height, pixels } = await picture([...acts, 'drawn']);
       if (!width) return rows.push([what, false, 'no picture came']);
       const found = [`${width}x${height}`, ...places.map(([x, y]) => pixels.subarray((y * width + x) * 3).subarray(0, 3).toString('hex'))].join(' ');
       return rows.push([what, found === wanted, `${found}, and it is to be ${wanted}`]);
     },
-    /** What the window shows in this area of its own, to be compared. */
+    /** What the window shows in this area of its own after these acts, to be compared. No `drawn` is over while an empty tab loads. */
     async area(acts, [left, top, right, bottom]) {
       const { width, pixels } = await picture(acts);
+      if (!width) rows.push(['the window has a picture', false, 'none came']);
       const lines = Array.from({ length: width ? bottom - top : 0 }, (_, y) => pixels.subarray(((top + y) * width + left) * 3, ((top + y) * width + right) * 3));
       return Buffer.concat(lines).toString('hex');
     },
