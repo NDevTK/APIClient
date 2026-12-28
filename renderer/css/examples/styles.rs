@@ -60,7 +60,7 @@ fn main() {
         words: words.to_vec(),
         ..Machine::default()
     };
-    let rules = Arc::new(Rules::new(sheets, &machine));
+    let rules = Arc::new(Rules::new(&sheets, &machine));
     let scopes = Scopes::new(rules.clone());
     let (plain, none) = (page.plain(), Selectors::default());
     let of = page.matching(&none, &plain);

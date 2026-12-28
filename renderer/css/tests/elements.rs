@@ -47,7 +47,7 @@ fn elements_are_as_in_chrome() {
             ),
             used(Origin::Author, Arc::new(sheet)),
         ];
-        let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
+        let rules = Scopes::new(Arc::new(Rules::new(&sheets, &Machine::default())));
         let (plain, none) = (page.plain(), Selectors::default());
         let of = page.matching(&none, &plain);
         let mem = &page.world.mem;

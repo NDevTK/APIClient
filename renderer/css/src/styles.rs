@@ -437,6 +437,7 @@ impl Styles {
             was_inline: false,
             is_clamped: false,
             is_styled: false,
+            takes: false,
             is_dark: making.context.dark,
             zoom: making.context.zoom,
             scale: self.environment.scale,
@@ -477,6 +478,10 @@ impl Styles {
             all[of as usize].origin == Origin::Author && ids.look[usize::from(*longhand)]
         };
         style.is_styled = given.iter().any(sets);
+        style.takes = given.iter().any(|(longhand, one)| {
+            let is_told = matches!(making.items(one).1, [Item::Keyword(kw::INHERIT)]);
+            is_told && !LONGHANDS[usize::from(*longhand)].inherited
+        });
         for (longhand, one) in &given {
             making.set(*longhand, one);
         }
@@ -1430,6 +1435,7 @@ fn initial(store: &Store, environment: &Environment, rows: &mut Rows) -> Style {
         was_inline: false,
         is_clamped: false,
         is_styled: false,
+        takes: false,
         is_dark: false,
         zoom: environment.zoom,
         scale: environment.scale,

@@ -308,7 +308,12 @@ impl Resolver {
         // Nobody knows any more what those said of themselves whose changes are still to be looked at.
         self.round.changed.any |= !self.memos.exchange(rules.document());
         self.now = None;
-        let moves = |found: &Found| found.set == 0 && by.number(found.rule) != found.rule;
+        let mut subjects = by.subjects.clone();
+        if let Some(memo) = self.memos.document() {
+            memo.leave_said(&mut subjects);
+        }
+        let is_moved = |found: &Found| by.number(found.rule) != found.rule;
+        let moves = |found: &Found| by.moves && found.set == 0 && is_moved(found);
         let moved = RefCell::new(Vec::new());
         self.entries.keep(|r, entry| {
             let mut all = entry
@@ -346,7 +351,7 @@ impl Resolver {
         };
         let sets = rules.of(mem, root);
         let mut walk = Walk::new(document, None, (sets, 0));
-        walk.deep.push(by.subjects.clone());
+        walk.deep.push(subjects);
         if !walk.deep[0].is_empty() {
             self.round.walks.push(walk);
         }
@@ -581,10 +586,11 @@ impl Resolver {
         self.was(rules, of, r);
         let is_formed = is_of_control(of.store, of.mem, r);
         for set in sets.iter() {
-            let ways = &rules.get(set).invalidation;
-            self.look_anywhere(&ways.anywhere, of, r, (sets, set));
-            if is_formed {
-                self.look_anywhere(&ways.forms, of, r, (sets, set));
+            for ways in rules.get(set).ways() {
+                self.look_anywhere(&ways.anywhere, of, r, (sets, set));
+                if is_formed {
+                    self.look_anywhere(&ways.forms, of, r, (sets, set));
+                }
             }
         }
         self.look_within(rules, of, r);
@@ -621,8 +627,9 @@ impl Resolver {
             let may_have = |r: &Ref<Node>| !of.mem.stands(*r) || has_control(of.mem, *r);
             if others.iter().any(may_have) {
                 for set in sets.iter() {
-                    let forms = &rules.get(set).invalidation.forms;
-                    self.look_anywhere(forms, of, r, (sets, set));
+                    for ways in rules.get(set).ways() {
+                        self.look_anywhere(&ways.forms, of, r, (sets, set));
+                    }
                 }
             }
             for other in &others {
@@ -650,17 +657,17 @@ impl Resolver {
             (entry.children, entry.is_host) = (now.clone(), is_host);
         }
         for set in sets.iter() {
-            let ways = &rules.get(set).invalidation;
             if !has_others {
                 break;
             }
+            let ways = || rules.get(set).ways();
             let mut below = Walk::new(r, None, (sets, set));
-            below.add(&ways.children);
+            ways().for_each(|ways| below.add(&ways.children));
             self.begin(of, r, below, Walk::new(r, None, (sets, set)));
             let same = entry.children.iter().zip(now.iter());
             let same = same.take_while(|(old, new)| old == new).last();
             let mut behind = Walk::new(r, same.map(|(_, new)| *new), (sets, set));
-            behind.add(&ways.behind);
+            ways().for_each(|ways| behind.add(&ways.behind));
             self.begin(of, r, behind, Walk::new(r, None, (sets, set)));
         }
         if has_others {
@@ -709,8 +716,8 @@ impl Resolver {
             return;
         }
         let sets = rules.of(of.mem, r);
-        let mut ends = sets.iter().map(|set| rules.get(set).invalidation.ends);
-        if ends.any(|ends| ends) {
+        let mut ways = sets.iter().flat_map(|set| rules.get(set).ways());
+        if ways.any(|ways| ways.ends) {
             self.mark(r, true);
         }
         let mut is_other = |set| {
@@ -746,8 +753,8 @@ impl Resolver {
             let mut keys = Vec::new();
             self.memos.of(own, of.store, set).own(of, r).keys(&mut keys);
             other_keys(of, r, &mut keys);
-            let states = &own.invalidation.states;
-            let ways = keys.iter().filter_map(|key| states.get(key)).flatten();
+            let of_key = |key| own.ways().filter_map(move |ways| ways.states.get(key));
+            let ways = keys.iter().flat_map(of_key).flatten();
             let ways = ways.filter(|(state, _)| is_new(state));
             let by = (sets, set);
             let (mut below, mut beside) = (Walk::new(r, None, by), Walk::new(r, None, by));
@@ -769,14 +776,14 @@ impl Resolver {
         let mut all: Vec<(Simple, bool)> = Vec::new();
         for set in rules.of(of.mem, r).iter() {
             let own = rules.get(set);
-            let asked = &own.invalidation.states;
-            if asked.is_empty() {
+            if own.ways().all(|ways| ways.states.is_empty()) {
                 continue;
             }
             let mut keys = Vec::new();
             self.memos.of(own, of.store, set).own(of, r).keys(&mut keys);
             other_keys(of, r, &mut keys);
-            for (state, _) in keys.iter().filter_map(|key| asked.get(key)).flatten() {
+            let of_key = |key| own.ways().filter_map(move |ways| ways.states.get(key));
+            for (state, _) in keys.iter().flat_map(of_key).flatten() {
                 if !all.iter().any(|(known, _)| known == state) {
                     all.push((*state, of.stands(r, *state)));
                 }
@@ -797,10 +804,8 @@ impl Resolver {
         if let Some(chain) = chain.filter(|chain| !chain.open && !own.open) {
             let mut facts = Vec::new();
             own.differs(of.store, chain, &mut facts);
-            let ways = facts
-                .iter()
-                .filter_map(|key| rules.invalidation.facts.get(key));
-            add(ways, &mut below, &mut beside);
+            let of_key = |key| rules.ways().filter_map(move |ways| ways.facts.get(key));
+            add(facts.iter().flat_map(of_key), &mut below, &mut beside);
         } else {
             (below, beside) = (Walk::all(r, None, by), Walk::all(r, None, by));
         }
@@ -850,9 +855,9 @@ impl Resolver {
                 let is_by_text = by_text && (own.is_none() || is_auto());
                 let sets = rules.of(of.mem, r);
                 for set in sets.iter() {
-                    let ways = &rules.get(set).invalidation;
-                    let direction = ways.facts.get(&Key::Attribute(Name::DIR));
-                    if let Some(ways) = direction.filter(|_| is_by_text) {
+                    let key = Key::Attribute(Name::DIR);
+                    let ways = rules.get(set).ways().filter(|_| is_by_text);
+                    for ways in ways.filter_map(|ways| ways.facts.get(&key)) {
                         let mut walk = Walk::new(r, None, (sets, set));
                         walk.add(&ways.below);
                         self.round.walks.push(walk);
@@ -932,14 +937,16 @@ impl Resolver {
         let has_style = |r: &Ref<Node>| self.entries.get(*r).is_some();
         if has_style(&r) || of.parent(r).as_ref().is_some_and(has_style) {
             let sets = rules.of(of.mem, r);
-            let asks_focus = sets.iter().any(|set| rules.get(set).invalidation.focus);
+            let asks_focus = sets
+                .iter()
+                .any(|set| rules.get(set).ways().any(|ways| ways.focus));
             if asks_focus {
                 self.look_by_states(rules, of, r);
             }
             for set in sets.iter() {
                 let own = rules.get(set);
-                if !own.invalidation.above.is_empty() {
-                    self.look_from(own, (sets, set), of, (r, &own.invalidation.above));
+                for ways in own.ways().filter(|ways| !ways.above.is_empty()) {
+                    self.look_from(own, (sets, set), of, (r, &ways.above));
                 }
             }
         }
@@ -954,7 +961,10 @@ impl Resolver {
         let Some(sets) = first.map(|first| rules.of(of.mem, first)) else {
             return;
         };
-        let asks = |set: &u16| !rules.get(*set).invalidation.before.is_empty();
+        let asks = |set: &u16| {
+            let mut ways = rules.get(*set).ways();
+            ways.any(|ways| !ways.before.is_empty())
+        };
         if !sets.iter().any(|set| asks(&set)) || !self.round.beside.insert(row) {
             return;
         }
@@ -964,8 +974,9 @@ impl Resolver {
         for child in &row[..last.map_or(0, |last| last + 1)] {
             for set in sets.iter().filter(asks) {
                 let own = rules.get(set);
-                let before = &own.invalidation.before;
-                self.look_from(own, (sets, set), of, (*child, before));
+                for ways in own.ways().filter(|ways| !ways.before.is_empty()) {
+                    self.look_from(own, (sets, set), of, (*child, &ways.before));
+                }
             }
         }
     }
