@@ -77,6 +77,7 @@ mod web_storage;
 mod wire_body;
 mod zoom_levels;
 
+use apiclient_window::Behind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -205,11 +206,11 @@ fn profile_once_free(window: bool) -> Option<ProcessSingleton> {
 /// The switch that opens a window with no screen.
 const SCRIPT: &str = "--scripted-window";
 
+/// The acts of a window without a screen, and what becomes of that behind them.
+type Script = (Box<dyn std::io::BufRead + Send>, Behind);
+
 /// The host's windows, a platform's or a `script`'s, until the last of them closed.
-fn run_windows(
-    script: Option<Box<dyn std::io::BufRead + Send>>,
-    begin: impl FnOnce(apiclient_window::Windows<ui::Ui>),
-) {
+fn run_windows(script: Option<Script>, begin: impl FnOnce(apiclient_window::Windows<ui::Ui>)) {
     match script {
         Some(s) => apiclient_window::run_scripted(s, begin),
         None => apiclient_window::run(begin),
@@ -223,13 +224,14 @@ fn run_windows(
 fn window_main(held: Option<ProcessSingleton>) -> ! {
     // A test switch: the file, or `-` for the standard input, holds what a person does in a window, which stands in the
     // window's own place (host/window's scripted.rs), so a run with no screen shows what their acts lead to.
-    let script = option(SCRIPT).map(|path| -> Box<dyn std::io::BufRead + Send> {
+    let script = option(SCRIPT).map(|path| -> Script {
         if path == "-" {
-            return Box::new(std::io::BufReader::new(std::io::stdin()));
+            let acts = std::io::BufReader::new(std::io::stdin());
+            return (Box::new(acts), Behind::Close);
         }
         let file = std::fs::File::open(&path);
         let file = file.unwrap_or_else(|e| panic!("the window's script {path} is unreadable: {e}"));
-        Box::new(std::io::BufReader::new(file))
+        (Box::new(std::io::BufReader::new(file)), Behind::Stand)
     });
     let dir = option("--user-data-dir").expect(USAGE);
     let width = profile::Profile::open(Path::new(&dir)).panel_width();

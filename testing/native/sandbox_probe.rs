@@ -283,14 +283,20 @@ mod common {
     /// Reads what this process writes its records to, as an exit code: 10, plus 1 where something came of it.
     fn reads_stderr() -> i32 {
         use std::io::Read;
+        #[cfg(unix)]
+        let taken = std::os::fd::AsRawFd::as_raw_fd(&std::io::stderr());
+        #[cfg(windows)]
+        let taken = std::os::windows::io::AsRawHandle::as_raw_handle(&std::io::stderr());
+        #[cfg(unix)]
+        use std::os::fd::FromRawFd as _;
+        #[cfg(windows)]
+        use std::os::windows::io::FromRawHandle as _;
         // SAFETY: the process ends behind this, and nothing else closes what it takes.
         #[cfg(unix)]
-        let mut stderr = unsafe { <std::fs::File as std::os::fd::FromRawFd>::from_raw_fd(2) };
+        let mut stderr = unsafe { std::fs::File::from_raw_fd(taken) };
+        // SAFETY: as above.
         #[cfg(windows)]
-        let mut stderr = unsafe {
-            use std::os::windows::io::{AsRawHandle, FromRawHandle};
-            std::fs::File::from_raw_handle(std::io::stderr().as_raw_handle())
-        };
+        let mut stderr = unsafe { std::fs::File::from_raw_handle(taken) };
         10 + i32::from(matches!(stderr.read(&mut [0; 16]), Ok(count) if count > 0))
     }
 
