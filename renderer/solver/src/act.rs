@@ -333,11 +333,7 @@ impl Explorer<'_> {
             let arm = self.queue.arm(To::Message(round));
             all.push((Does::Post(posts.count() as u32 + 1), arm));
         }
-        for (place, selector, kind) in self.pages.takes_clicks(&mut self.world) {
-            let target = Rc::new(Target { place, selector });
-            let arm = self.queue.arm(To::Click(kind, round));
-            all.push((Does::Click(target, Some(By::Pointer)), arm));
-        }
+        // An arm that had no turn goes by its age: what a page asks a person to fill in is what they came for.
         for entries in self.pages.takes_entries(&mut self.world) {
             let target = |(place, selector): (&Vec<u32>, &String)| Target {
                 place: place.clone(),
@@ -360,6 +356,11 @@ impl Explorer<'_> {
                 let filled = Rc::new(Filled { fields, button });
                 all.push((Does::Fill(filled, Some(By::Pointer)), arm));
             }
+        }
+        for (place, selector, kind) in self.pages.takes_clicks(&mut self.world) {
+            let target = Rc::new(Target { place, selector });
+            let arm = self.queue.arm(To::Click(kind, round));
+            all.push((Does::Click(target, Some(By::Pointer)), arm));
         }
         all
     }

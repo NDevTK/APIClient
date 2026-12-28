@@ -540,7 +540,11 @@ pub fn of_style(
     let how = How::of_element(by_cors.then_some("anonymous"));
     let address = text::of_str(mem, address);
     let (_, _, found) = listed(interpreter, mem, address, how);
-    if found.is_some() {
+    if let Some((_, first)) = found {
+        let is_coming = mem.get(first).answer == Value::HOLE;
+        if is_coming && mem.get(first).purpose() != Use::Backdrop {
+            mem.edit(first).is_in_style = 1;
+        }
         return;
     }
     let new = Request::new(interpreter, mem, address, how);
@@ -554,8 +558,14 @@ pub fn of_style(
 /// One of these was answered.
 pub fn style_answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     debug_assert_eq!(mem.get(r).purpose(), Use::Backdrop);
-    let (all, frames) = (tasks::of(interpreter, mem), rendering::of(interpreter, mem));
+    let all = tasks::of(interpreter, mem);
     mem.edit(all).images -= 1;
+    is_in_style(interpreter, mem);
+}
+
+/// An image came that a style names: what shows it is drawn again.
+pub fn is_in_style(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let frames = rendering::of(interpreter, mem);
     mem.edit(frames).pictured += 1;
 }
 

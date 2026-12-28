@@ -20,7 +20,7 @@ use renderer_js::text;
 use url::Url;
 
 /// The types of images, behind `image/`, that Chrome 159 knows.
-pub const IMAGES: &str = "avif bmp gif jpeg jpg png svg+xml vnd.microsoft.icon webp x-icon x-png";
+pub const IMAGES: &str = "apng avif bmp gif jpeg jpg jxl pjpeg png svg+xml vnd.microsoft.icon webp x-icon x-png x-xbitmap";
 
 /// What a link names, to be asked for.
 pub struct Wanted {

@@ -6,9 +6,10 @@
 use crate::document::gap;
 use crate::requests::credentials_mode;
 use apiclient_messages::records::{
-    About, At, Behind, Bound, Class, CodePlace, Content, Entry, Finding, Form, HeaderOf, Held,
-    Holds, Hole, Kept, Key, Kind, LONGEST, Left, Long, Named, Node, Place, Question, Record, Run,
-    Runs, Sighting, SourceOf, Step, Tag, Text, TextsOf, Value, What, Why, Wire, Wired, Words,
+    About, At, Behind, Bound, Class, CodePlace, ComposeInput, Composed, Content, Entry, Finding,
+    Form, HeaderOf, Held, Holds, Hole, Kept, Key, Kind, LONGEST, Left, Long, Named, Node, Place,
+    Question, Record, Run, Runs, Sighting, SourceOf, Step, Tag, Text, TextsOf, Value, What, Why,
+    Wire, Wired, Words,
 };
 use apiclient_messages::{
     Bytes, Document as Number, Field, List, Request, Str, ToHost, ToRenderer,
@@ -327,6 +328,47 @@ pub fn said(document: Number, long: Option<Long>) -> Vec<ToHost> {
 
 /// `asked`: the number that the zone has for the record's `Ask`.
 pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Option<Long> {
+    let record = told(of, asked, texts)?;
+    Some(Long::Record { record })
+}
+
+/// What came of a request that was made again.
+pub fn composed(number: u32, of: &renderer_solver::Composed, texts: &mut Texts) -> Option<Long> {
+    use renderer_solver::Composed as Of;
+    let end = match of {
+        Of::Same { record, changed } => told(record, None, texts).and_then(|record| {
+            let changed = List::new(changed.clone())?;
+            Some(Composed::Same { record, changed })
+        }),
+        Of::Other { record } => told(record, None, texts).map(|record| Composed::Other { record }),
+        Of::Left { question } => Some(Composed::Left {
+            question: *question,
+        }),
+        Of::Ended { needs } => Some(Composed::Ended { needs: *needs }),
+        Of::Gone => Some(Composed::Gone),
+    };
+    let end = end.unwrap_or(Composed::Gone);
+    Some(Long::Composed { number, end })
+}
+
+/// What a person set, in the solver's terms.
+pub fn set(of: &ComposeInput) -> renderer_solver::ComposeInput {
+    let kind = match of.kind {
+        Kind::Text => solver::Kind::Text,
+        Kind::Number => solver::Kind::Number,
+        Kind::Truth => solver::Kind::Truth,
+        Kind::Null => solver::Kind::Null,
+        Kind::Json => solver::Kind::Json,
+    };
+    let path = of.path.as_ref();
+    renderer_solver::ComposeInput {
+        source: of.source.to_string(),
+        path: path.map(|path| (path.to_string(), kind)),
+        text: of.text.to_string(),
+    }
+}
+
+fn told(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Option<Record> {
     let record = Record {
         number: of.number,
         asked: asked.map(|request| request.0),
@@ -384,7 +426,7 @@ pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) ->
         },
         "something stands for each run of a record without a text, by the number that both sides count"
     );
-    Some(Long::Record { record })
+    Some(record)
 }
 
 pub fn sighting(of: &solver::Sighting, texts: &mut Texts) -> Option<Long> {
