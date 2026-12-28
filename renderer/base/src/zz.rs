@@ -1,7 +1,7 @@
 //! Counts for one measurement, never to land.
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 #[used]
-pub static ZZCOUNTS: [AtomicU64; 8192] = [const { AtomicU64::new(0) }; 8192];
+pub static ZZCOUNTS: [AtomicU64; 16384] = [const { AtomicU64::new(0) }; 16384];
 #[inline(always)]
 pub fn n(at: usize) {
     ZZCOUNTS[at].fetch_add(1, Relaxed);
@@ -24,7 +24,7 @@ pub fn shapes(site: usize, shape: u32) -> (usize, usize) {
     })
 }
 #[used]
-pub static ZZNAMES: [std::sync::atomic::AtomicU8; 1 << 17] = [const { std::sync::atomic::AtomicU8::new(0) }; 1 << 17];
+pub static ZZNAMES: [std::sync::atomic::AtomicU8; 1 << 18] = [const { std::sync::atomic::AtomicU8::new(0) }; 1 << 18];
 pub fn names(all: &str) {
     for (at, b) in all.bytes().take(ZZNAMES.len() - 1).enumerate() {
         ZZNAMES[at].store(b, Relaxed);
