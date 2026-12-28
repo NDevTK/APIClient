@@ -21,7 +21,7 @@ use crate::member::does;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::state::States;
-use crate::{event, event::flag, platform, rendering, target, window};
+use crate::{event, event::flag, rendering, target, window};
 use renderer_base::{Text, Work};
 use renderer_css::block::Of;
 use renderer_css::keyframes::{Frame, with_ends};
@@ -48,8 +48,8 @@ pub const ANIMATION: &[Built] = &[does("animationName", part::<{ of::NAME }>)];
 pub const TRANSITION: &[Built] = &[does("transitionProperty", part::<{ of::NAME }>)];
 
 /// The own names under which an element keeps rows of what its style began: css-animations-2 §2.1 "owning element".
-const ANIMATIONS: &str = "css animations";
-const TRANSITIONS: &str = "css transitions";
+const ANIMATIONS: Name = Name::CSS_ANIMATIONS;
+const TRANSITIONS: Name = Name::CSS_TRANSITIONS;
 
 /// The cells of a row of the first: the animation, which places the style had rest, a letter for each, and what the style and the rule of its name said of
 /// it, as a text that is the same as long as these say the same.
@@ -69,8 +69,8 @@ mod runs {
     pub const FACTOR: u32 = 4;
 }
 
-fn rows(store: &Store, mem: &Mem, r: Ref<Node>, key: &str) -> Vec<Value> {
-    let kept = property::kept(store, mem, r, platform::own_name(store, key));
+fn rows(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Vec<Value> {
+    let kept = property::kept(store, mem, r, key);
     kept.map_or(Vec::new(), |row| items(mem, row))
 }
 
@@ -78,7 +78,7 @@ fn keep(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Node>,
-    key: &str,
+    key: Name,
     all: Vec<Value>,
 ) {
     if !all.is_empty() || !rows(interpreter.store, mem, r, key).is_empty() {
@@ -138,12 +138,12 @@ pub fn settled_for(
 }
 
 /// The own name under which a document keeps a row of what left it since the last style change event, once something may move there.
-const LEFT: &str = "left behind";
+const LEFT: Name = Name::LEFT_ANIMATIONS;
 
 /// A node leaves its place. What is in it has no style any longer, be it that it comes back at once.
 pub fn left(store: &Store, mem: &mut Mem, r: Ref<Node>) {
     let document = mem.get(r).owner();
-    if let Some(row) = property::kept(store, mem, document, platform::own_name(store, LEFT)) {
+    if let Some(row) = property::kept(store, mem, document, LEFT) {
         Row::push(mem, Row::at(row), Value::object(r));
     }
 }
