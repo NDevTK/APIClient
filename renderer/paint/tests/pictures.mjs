@@ -11,9 +11,10 @@
 //   node renderer/paint/tests/pictures.mjs <chrome> --cases [<name>]...
 //
 // With --in renderer/page/tests/pictures it does so for the pages there, whose frames and canvases are drawn as well,
-// and with --carets instead of --cases it writes where the caret is in each case of the page that is named.
+// and with --carets instead of --cases it writes where the caret is in each case of the page that is named. With --zoom 1.25 it goes to the
+// file `<name>@1.25.txt`, for a page that a person has so many times as large.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,12 +23,18 @@ import { crc32, deflateSync, inflateSync } from "node:zlib";
 const [WIDTH, HEIGHT] = [1280, 720];
 const args = process.argv.slice(2);
 const option = name => { const at = args.indexOf(name); return at < 0 ? undefined : args.splice(at, 2)[1]; };
-const out = option("--out"), font = option("--font"), folder = option("--in");
+const out = option("--out"), font = option("--font"), folder = option("--in"), zoom = option("--zoom");
 const [chrome, program, ...pages] = args;
 
 // Chrome's DevTools protocol over two pipes: messages that end in a zero byte.
 async function browser() {
   const profile = mkdtempSync(join(tmpdir(), "pictures-"));
+  if (zoom) {
+    // chrome/browser/ui/zoom/chrome_zoom_level_prefs.h: the zoom of all sites, by the partition, as a power of 1.2.
+    mkdirSync(join(profile, "Default"));
+    const default_zoom_level = { x: Math.log(zoom) / Math.log(1.2) };
+    writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({ partition: { default_zoom_level } }));
+  }
   const child = spawn(chrome, ["--headless", "--no-sandbox", "--disable-gpu", "--force-color-profile=srgb", "--no-proxy-server",
     "--host-resolver-rules=MAP * 127.0.0.1", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "about:blank"],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
@@ -152,7 +159,7 @@ async function writeCases(page, names) {
       }
       return runs.join(" ");
     });
-    writeFileSync(`${cases}${file.slice(0, -5)}.txt`, [`# ${version}, drawn in software`, ...rows, ""].join("\n"));
+    writeFileSync(`${cases}${file.slice(0, -5)}${zoom ? `@${zoom}` : ""}.txt`, [`# ${version}, drawn in software`, ...rows, ""].join("\n"));
     console.log(file);
   }
 }

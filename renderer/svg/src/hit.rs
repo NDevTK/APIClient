@@ -163,11 +163,13 @@ impl Drawing {
         faces: &mut dyn Faces,
     ) -> Drawing {
         let mut drawing = Drawing::default();
-        let Some((map, around)) = outermost(tree, root, inner) else {
+        let style = tree.style(root);
+        let Some(first) = outermost(tree, root, &style, inner) else {
             return drawing;
         };
+        let (map, around) = (first.zoom.after(&first.map), first.around);
         let mut clip = None;
-        if !tree.style(root).has("overflow-x", "visible") {
+        if !style.has("overflow-x", "visible") {
             let port = Path::rect(Rect::new(0.0, 0.0, inner[0], inner[1]));
             clip = drawing.clipped(&Matrix::IDENTITY, vec![(port, Rule::NonZero)], None);
         }

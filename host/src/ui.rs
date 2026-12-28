@@ -505,7 +505,9 @@ impl Ui {
             Input::Wheel { delta, modifiers } => {
                 let over = self.over(self.pointer);
                 let (at, scale) = (self.pointer, self.scale);
-                let pixels = (delta.0 * scale, delta.1 * scale);
+                // With Ctrl it moves nothing, and each side counts it.
+                let by = if modifiers.control { 0.0 } else { scale };
+                let pixels = (delta.0 * by, delta.1 * by);
                 let moved = match over {
                     Area::Page => self.page().is_some_and(|of| of.turn(at, pixels)),
                     Area::Panel => self.panel.turn(at, pixels),
@@ -733,7 +735,8 @@ impl Ui {
                     return true;
                 }
                 if let Some(picker) = self.picker() {
-                    let pixels = (delta.0 * scale, delta.1 * scale);
+                    let by = if modifiers.control { 0.0 } else { scale };
+                    let pixels = (delta.0 * by, delta.1 * by);
                     let is_moved = picker.view().turn(at, pixels);
                     self.is_other |= is_moved;
                 }

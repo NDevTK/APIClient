@@ -163,7 +163,7 @@ pub fn clock(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
 
 /// The same as a page is told it: of the timeline and as the time of a frame.
 pub fn told(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
-    performance::coarse(clock(interpreter, mem))
+    performance::coarse(interpreter, mem, clock(interpreter, mem))
 }
 
 /// Before a task or a script of the parser runs. The time stays the same until it ends.

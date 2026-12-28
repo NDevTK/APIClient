@@ -130,6 +130,19 @@ impl Solving {
         }
     }
 
+    /// The page leaves this turn of the wheel to the browser. How far down it went, where the person turned it with Ctrl over this document, once.
+    pub fn leaves_wheel(&mut self, root: Root, act: u32) -> Option<f64> {
+        let is_it = |own: &Passing| {
+            own.root == root && own.pointer.number == act && own.pointer.keys.control
+        };
+        let at = self.hand.iter().position(is_it)?;
+        let Act::Wheel { by } = self.hand[at].pointer.act else {
+            return None;
+        };
+        self.hand.remove(at);
+        Some(by.1)
+    }
+
     /// The last act that this document was given is not for the frame of that window any more.
     fn is_passed(&mut self, root: Root, window: Navigable) {
         let mut all = self.hand.iter_mut().rev();

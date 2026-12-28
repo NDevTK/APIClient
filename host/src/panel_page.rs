@@ -54,12 +54,12 @@ impl PanelPage {
         self.given.clear();
     }
 
-    /// Has the panel show a state, in an area of so many pixels.
+    /// Has the panel show a state, in an area of so many pixels of the screen, and so many of these to one of its own.
     pub fn show(
         &mut self,
         (pump, solving): (&Pump, &mut Solving),
         state: PanelState,
-        size: [u32; 2],
+        size: ([u32; 2], f64),
     ) {
         if !self.own.stands((pump, solving), size) {
             return;

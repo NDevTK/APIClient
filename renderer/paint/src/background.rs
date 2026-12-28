@@ -303,7 +303,7 @@ pub fn layers(
                 if natural.shows == Pictured::Nothing {
                     continue;
                 }
-                Some(natural)
+                Some(natural.times(style.zoom))
             }
             _ => None,
         };
