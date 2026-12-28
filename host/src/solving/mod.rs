@@ -2128,7 +2128,7 @@ impl Solving {
     fn stays(&mut self, page: PageId, asked: &Asked) {
         let page = self.pages.get_mut(&page).expect("it asks");
         page.visit.as_mut().expect("it asks").open += 1;
-        page.comes(asked.at);
+        page.replay.passes(asked.at);
         let place = page.replay.makes(asked.clone());
         let answer = requests::stays(asked);
         page.replay.answered(place, answer.clone(), 0, None);
