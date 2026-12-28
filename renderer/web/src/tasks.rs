@@ -22,6 +22,7 @@ use crate::request::{self, Request, Use};
 use crate::security_policy;
 use crate::shown;
 use crate::visit::{self, Happened};
+use crate::vitals::Vitals;
 use crate::window;
 use crate::worker;
 use renderer_dom::node::Node;
@@ -68,6 +69,7 @@ record! {
         /// The timers by their numbers, from 1 on.
         timers: List<Value>,
         pub frames: Ref<Frames>,
+        pub vitals: Ref<Vitals>,
         /// Once a call was made that nobody made, see `uncalled`: what it gave, a hole until it returned, and then what was in `waiting` before.
         called: Ref<Row>,
         /// The tasks of requestIdleCallback() by their numbers, from 1 on.
@@ -179,10 +181,11 @@ pub fn new(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Loop> {
     let times = load_timing::new(interpreter.store, mem);
     let start = time(interpreter, mem);
     let (frames, _) = mem.make::<Frames>(0);
+    let (vitals, _) = mem.make::<Vitals>(0);
     let (r, new) = mem.make::<Loop>(0);
     (new.script, new.times, new.start) = (Value::NULL, times, start);
     new.scouted_base = Value::HOLE;
-    new.frames = frames;
+    (new.frames, new.vitals) = (frames, vitals);
     r
 }
 

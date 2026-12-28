@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- lasts 5000 -->
+<title>the pictures of vitals</title>
+<style>
+body { margin: 0; font: 10px/1.2 Ahem; }
+div, img, svg { display: block; }
+#clip { width: 200px; height: 50px; overflow: hidden; }
+</style>
+<p id="first">a</p><div id="clip"></div><div id="into"></div>
+<script>/*print*/
+// A picture of this size, whose file has so many bytes, as Chrome weighs them.
+const picture = (width, height, bytes) => {
+  const text = `<svg xmlns='http://www.w3.org/2000/svg' width='${width}' height='${height}'><rect width='9' height='9'/>`;
+  return `data:image/svg+xml,${text}<!--${"x".repeat(Math.max(0, bytes - text.length - 13))}--></svg>`;
+};
+const name = (of) => of && (of.id || of.nodeName);
+let all = [];
+new PerformanceObserver((list) => all.push(...list.getEntries())).observe({ type: "largest-contentful-paint", buffered: true });
+const adds = (id, css, src, to = into) => {
+  const of = document.createElement(src ? "img" : "div");
+  of.id = id; of.style.cssText = css;
+  if (src) of.src = src;
+  to.replaceChildren(of);
+};
+const ground = (id, css, ...src) => adds(id, `background-image: ${src.map((of) => `url("${of}")`)}; ${css}`);
+const steps = [
+  () => ground("tile", "width: 300px; height: 100px", picture(20, 20, 500)),
+  () => ground("sized", "width: 300px; height: 100px; background-size: 40px; background-repeat: no-repeat", picture(80, 40, 500)),
+  () => ground("two", "width: 300px; height: 100px; background-size: 10px, 60px 30px", picture(80, 40, 500), picture(80, 40, 600)),
+  () => adds("contain", "width: 100px; height: 80px; object-fit: contain", picture(100, 50, 500)),
+  () => adds("none", "width: 60px; height: 100px; object-fit: none", picture(200, 200, 500)),
+  () => adds("raster", "width: 480px; height: 60px", "wide.png"),
+  () => adds("cut", "", picture(300, 100, 500), clip),
+  () => adds("cover", "width: 300px; height: 50px; object-fit: cover; border: 3px solid; padding: 4px", picture(300, 200, 500)),
+  () => adds("scaled", "width: 80px; height: 50px; transform-origin: 0 0; transform: scale(2)", picture(400, 200, 500)),
+  () => ground("covers", "width: 200px; height: 100px; background-size: cover", picture(200, 200, 500)),
+  () => adds("vector", "width: 300px; height: 100px", picture(150, 80, 500)),
+  () => adds("few", "", picture(300, 200, 370)),
+  () => adds("enough", "", picture(300, 200, 380)),
+];
+let at = 0;
+const next = () => {
+  for (const of of all) print("largest", of.size, of.id, name(of.element), of.url.split("/").pop().length, of.loadTime > 0, of.loadTime <= of.startTime);
+  all = [];
+  if (at < steps.length) { print("step", at); steps[at++](); setTimeout(next, 200); }
+};
+addEventListener("load", () => setTimeout(next, 200));
+</script>

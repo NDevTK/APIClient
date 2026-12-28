@@ -12,6 +12,9 @@ use crate::security_policy;
 use crate::source_set::{self, Selected};
 use crate::{element, exception, platform, tasks, view, window};
 use renderer_css::hints;
+use renderer_css::style::Style;
+use renderer_css::value::Item;
+use renderer_css::value_text::between_commas;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Space, Tree, attributes};
 use renderer_heap::{Mem, Ref, Value, record};
@@ -205,10 +208,11 @@ pub fn part(
         return answer;
     };
     let whole = ImageFile::read(mem, *mem.get(row).cells);
+    let loaded = ImageFile::loaded(mem, *mem.get(row).cells);
     match reads(interpreter).filter(|_| whole.sides.is_some()) {
         Some(reads) => {
             let part = reads.part(whole.name, &own);
-            part.map_or(Value::NULL, |part| request::image(mem, &part))
+            part.map_or(Value::NULL, |part| request::image(mem, &part, loaded))
         }
         None => answer,
     }
@@ -631,6 +635,62 @@ pub fn shown(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(Image
     let image = *mem.get(shown.as_handle::<{ tag::STATE }, Row>()?).cells;
     let density = mem.get(kept).density.as_number().expect("a number");
     Some((ImageFile::read(mem, image), density))
+}
+
+/// A picture as `largest_paint` weighs it.
+pub struct Painted {
+    pub address: Value,
+    /// When it was there, by the clock of its path.
+    pub loaded: f64,
+    pub size: [f64; 2],
+    /// How many bytes its file has.
+    pub bytes: f64,
+    /// Whether it is as good in any size.
+    pub is_drawing: bool,
+    /// Which layer of the ground it is, or none of the element's own.
+    pub layer: Option<usize>,
+}
+
+/// The pictures that an element with this style has painted: its own, and those of its ground.
+pub fn painted(
+    store: &Store,
+    mem: &Mem,
+    (r, key): (Ref<Node>, Name),
+    images: Ref<Map>,
+    style: &Style,
+) -> Vec<Painted> {
+    let of = |address: Value, answer: Value, layer: Option<usize>| {
+        let cells = *mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
+        let file = ImageFile::read(mem, cells);
+        Some(Painted {
+            address,
+            loaded: ImageFile::loaded(mem, cells),
+            size: file.size,
+            bytes: file.bytes as f64,
+            is_drawing: file.sides.is_some(),
+            layer,
+        })
+    };
+    let own = || {
+        let kept = property::kept(store, mem, r, key)?;
+        let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
+        let shown = mem.get(mem.get(kept).shown.some()?);
+        of(shown.address, shown.answer, None)
+    };
+    let value = style.named("background-image");
+    let layers = between_commas(value.items());
+    let named = layers
+        .iter()
+        .enumerate()
+        .filter_map(|(layer, items)| match items {
+            [Item::Url(at)] => {
+                let address = value.values().texts[*at as usize].to_string();
+                let (found, _) = entry(store, mem, images, (&address, false))?;
+                of(Value::name(store.name(&address).0), found, Some(layer))
+            }
+            _ => None,
+        });
+    own().into_iter().chain(named).collect()
 }
 
 /// What an `image` in a drawing shows, or none while it comes. `key`: `Thread::image`.

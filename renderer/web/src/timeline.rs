@@ -4,10 +4,11 @@
 
 use crate::exception;
 use crate::given::Given;
-use crate::member::{Built, NEW, does, web};
+use crate::member::{Built, NEW, does, thread, web};
 use crate::performance;
 use crate::platform;
 use crate::tasks;
+use crate::vitals;
 use crate::window;
 use renderer_heap::{Cells, List, Mem, Value};
 use renderer_idl::Home;
@@ -20,7 +21,12 @@ use renderer_js::realm::Intrinsic;
 use renderer_js::store::{PLAIN, Store};
 use renderer_js::text;
 
-const TYPES: [&str; 6] = [
+const TYPES: [&str; 11] = [
+    "event",
+    "first-input",
+    "largest-contentful-paint",
+    "layout-shift",
+    "longtask",
     "mark",
     "measure",
     "navigation",
@@ -40,6 +46,11 @@ const WANTS: u32 = 3;
 /// Whether it is among the registered ones, and "requires dropped entries".
 const IS_REGISTERED: u32 = 4;
 const TELLS_DROPPED: u32 = 5;
+/// How long an event took of those that it wants, in milliseconds: Event Timing §4.8.
+const THRESHOLD: u32 = 6;
+
+/// That where nothing says another.
+pub const EVENT_THRESHOLD: f64 = 104.0;
 
 /// "Observer type".
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -80,6 +91,7 @@ pub const OBSERVER: &[Built] = &[
             wants,
             Value::FALSE,
             Value::FALSE,
+            Value::number(EVENT_THRESHOLD),
         ];
         let cells = List::default().extend(call.mem, cells);
         let state = row(call.mem, cells);
@@ -138,7 +150,7 @@ fn is_known(store: &Store, mem: &Mem, name: Value) -> bool {
 /// observe ( options ), whose members lie in the order of their names.
 fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let (store, this) = (call.interpreter.store, call.this);
-    let [buffered, many, one] = [0, 2, 3].map(|i| call.given_field(0, i));
+    let [buffered, threshold, many, one] = [0, 1, 2, 3].map(|i| call.given_field(0, i));
     let has = |v: Value| v != Value::HOLE;
     let refuse = |call: &mut Call<'_, '_>, why| {
         let web = web(store);
@@ -192,6 +204,11 @@ fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     if types.is_empty() {
         return Ok(Value::UNDEFINED);
     }
+    let threshold = threshold.as_number().filter(|_| has(one));
+    let threshold = threshold.map_or(EVENT_THRESHOLD, |least| least.max(16.0));
+    if types.contains(&Value::name(store.name("event").0)) {
+        set(call.mem, this, THRESHOLD, Value::number(threshold));
+    }
     let wants = Row::at(cell(call.mem, this, WANTS));
     if has(many) {
         let types = List::default().extend(call.mem, types.iter().copied());
@@ -209,7 +226,9 @@ fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         let entries = performance::of_kind(call, types[0]);
         let buffer = Row::at(cell(call.mem, this, BUFFER));
         for entry in entries {
-            Row::push(call.mem, buffer, entry);
+            if is_wanted(store, call.mem, entry, threshold) {
+                Row::push(call.mem, buffer, entry);
+            }
         }
         queue(call.interpreter, call.mem);
     }
@@ -223,13 +242,35 @@ pub fn is_empty(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
         .is_empty()
 }
 
+/// Event Timing §4.8 "should add PerformanceEventTiming".
+pub fn is_wanted(store: &Store, mem: &Mem, entry: Value, threshold: f64) -> bool {
+    let (kind, took) = performance::took(mem, entry);
+    kind != Value::name(store.name("event").0) || took >= threshold
+}
+
+/// Whether who comes later may ask for entries of this type: the person's own page is watched from its first frame on, by a script that comes
+/// late, and any other from when something observes them, since what it lays out for nobody is work.
+pub fn is_followed(interpreter: &mut Interpreter<'_>, mem: &Mem, name: &str) -> bool {
+    if thread(interpreter).has_person {
+        return true;
+    }
+    let name = Value::name(interpreter.store.name(name).0);
+    let window = window::window(interpreter, mem);
+    let wants = |observer: Value| *mem.get(Row::at(cell(mem, observer, WANTS))).cells;
+    let mut all = all(mem, *mem.get(window).timeline).into_iter();
+    all.any(|observer| wants(observer).iter(mem).any(|of| of == name))
+}
+
 /// "Queue a PerformanceEntry" for those that observe entries of its type.
 pub fn tell(interpreter: &Interpreter<'_>, mem: &mut Mem, entry: Value, kind: Value) {
     let window = window::window(interpreter, mem);
     let mut is_heard = false;
     for observer in all(mem, *mem.get(window).timeline) {
         let wants = *mem.get(Row::at(cell(mem, observer, WANTS))).cells;
-        if all(mem, wants).contains(&kind) {
+        let threshold = cell(mem, observer, THRESHOLD).as_number();
+        let threshold = threshold.expect("a number");
+        let is_wanted = is_wanted(interpreter.store, mem, entry, threshold);
+        if is_wanted && all(mem, wants).contains(&kind) {
             let buffer = Row::at(cell(mem, observer, BUFFER));
             Row::push(mem, buffer, entry);
             is_heard = true;
@@ -304,16 +345,21 @@ pub fn notify(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// The PerformanceObserverCallbackOptions: the first call since observe() says how many entries the buffers had no room for. None
-/// here ever is without.
+/// The PerformanceObserverCallbackOptions: the first call since observe() says how many entries the buffers had no room for.
 fn options(s: &mut Step<'_, '_>, observer: Value) -> Value {
     let above = s.interpreter.intrinsic(s.mem, Intrinsic::ObjectPrototype);
     let made = s.interpreter.object_of(s.mem, Class::Ordinary, above, &[]);
     if cell(s.mem, observer, TELLS_DROPPED) == Value::TRUE {
         set(s.mem, observer, TELLS_DROPPED, Value::FALSE);
         let name = s.interpreter.store.name("droppedEntriesCount");
-        let (key, none) = (Key::Name(name), Value::int(0));
-        s.interpreter.define_own(s.mem, made, key, none, PLAIN);
+        let wants = *s.mem.get(Row::at(cell(s.mem, observer, WANTS))).cells;
+        let of = |v: Value| text::whole(s.interpreter.store, s.mem, v).to_string();
+        let all = all(s.mem, wants).into_iter().map(of);
+        let count = all
+            .map(|name| vitals::dropped(s.interpreter, s.mem, &name))
+            .sum();
+        let (key, count) = (Key::Name(name), Value::number(count));
+        s.interpreter.define_own(s.mem, made, key, count, PLAIN);
     }
     Value::object(made)
 }

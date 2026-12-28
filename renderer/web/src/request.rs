@@ -940,7 +940,8 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
         Some(reply) if purpose.gets() == Gets::Image => {
             let drawn = reply.is_drawing().then(|| fragment_of(&address));
             let file = reads.and_then(|reads| reads.read(reply.body, drawn));
-            file.map_or(Value::NULL, |file| image(mem, &file))
+            let now = mem.get(interpreter.path).time;
+            file.map_or(Value::NULL, |file| image(mem, &file, now))
         }
         // Chrome 159 has no words of a decoder for a file of no bytes.
         Some(reply) if purpose.gets() == Gets::Media && reply.body.is_empty() => Value::NULL,
@@ -1694,6 +1695,7 @@ pub struct ImageFile {
     pub size: [f64; 2],
     /// By which who draws the page knows it.
     pub name: u32,
+    pub bytes: u64,
     /// Of one that is drawn in any size.
     pub sides: Option<Sides>,
 }
@@ -1710,6 +1712,7 @@ impl ImageFile {
         ImageFile {
             size: size.map(f64::from),
             name,
+            bytes: 0,
             sides: None,
         }
     }
@@ -1733,22 +1736,32 @@ impl ImageFile {
         ImageFile {
             size: [0, 1].map(|i| number(i).expect("an image has a size")),
             name: number(2).expect("an image has a name") as u32,
-            sides: (cells.len() > 3).then(|| Sides {
-                size: [said(3), said(4)],
-                ratio: said(5),
+            bytes: number(3).expect("its file has a length") as u64,
+            sides: (cells.len() > 5).then(|| Sides {
+                size: [said(5), said(6)],
+                ratio: said(7),
             }),
         }
     }
+
+    /// When it was there, by the clock of the path that had it.
+    pub fn loaded(mem: &Mem, cells: Cells<Value>) -> f64 {
+        let time = cells.get(mem, 4).and_then(Value::as_number);
+        time.expect("it came at some time")
+    }
 }
 
-/// The value of an image as `answer` takes it: its size and its name, and of a drawing its natural dimensions, null for one that it has not.
-pub fn image(mem: &mut Mem, file: &ImageFile) -> Value {
+/// The value of an image as `answer` takes it: its size, its name, how many bytes its file has and when it came, and of a drawing its natural
+/// dimensions, null for one that it has not.
+pub fn image(mem: &mut Mem, file: &ImageFile, loaded: f64) -> Value {
     let ImageFile {
         size: [width, height],
         name,
+        bytes,
         sides,
     } = *file;
-    let mut all = [width, height, name.into()].map(Value::number).to_vec();
+    let all = [width, height, name.into(), bytes as f64, loaded];
+    let mut all = all.map(Value::number).to_vec();
     if let Some(Sides {
         size: [width, height],
         ratio,
