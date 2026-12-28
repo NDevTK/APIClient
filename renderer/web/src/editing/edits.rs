@@ -1070,6 +1070,6 @@ pub fn turns_back(s: &mut Step<'_, '_>) -> Next {
 
 /// Whether keys ask for the last step to be undone, or to be done again.
 pub fn turns_of_key(key: &str, keys: Keys) -> Option<bool> {
-    let is_one = keys.control && !keys.alt && !keys.meta && key.eq_ignore_ascii_case("z");
+    let is_one = (keys.control || keys.meta) && !keys.alt && key.eq_ignore_ascii_case("z");
     is_one.then_some(keys.shift)
 }
