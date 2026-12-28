@@ -12,6 +12,9 @@ const DOMAIN_PURGE: usize = 30;
 /// The same of all together.
 const MOST: usize = 3300;
 const PURGE: usize = 300;
+/// How many bytes of names and values a registrable domain has in one partition. As many cookies as elsewhere, and none of those counts in what is
+/// said of the others.
+const PARTITION_BYTES: usize = 10240;
 /// One that was used in so many seconds before does not go for these.
 const SAFE: i64 = 30 * 24 * 60 * 60;
 
@@ -41,17 +44,24 @@ impl Jar {
         let domain = std::str::from_utf8(&last.domain).expect("CHAR is ASCII");
         let own = public_suffix::registrable_domain(domain).filter(|_| !last.domain_is_ip);
         // Those of a registrable domain count together, and those of an address or of a public suffix by themselves.
-        let is_its = |(_, of): &(usize, &Cookie)| match own {
-            Some(own) => domain_match(&of.domain, !of.domain_is_ip, own.as_bytes()),
-            None => of.domain == last.domain,
+        let is_its = |(_, of): &(usize, &Cookie)| {
+            of.partition == last.partition
+                && match own {
+                    Some(own) => domain_match(&of.domain, !of.domain_is_ip, own.as_bytes()),
+                    None => of.domain == last.domain,
+                }
         };
         let its = self.cookies.iter().enumerate().filter(is_its);
         let its = self.by_use(its.map(|(at, _)| at).collect());
-        let mut goes = self.goes_of_domain(its);
-        if self.cookies.len() - goes.len() > MOST {
-            let left = (0..self.cookies.len()).filter(|at| !goes.contains(at));
-            let left = self.by_use(left.collect());
-            goes.extend(self.goes_of_all(left, now));
+        let mut goes = match last.partition {
+            Some(_) => self.goes_of_partition(its),
+            None => self.goes_of_domain(its),
+        };
+        let is_common = |at: &usize| self.cookies[*at].partition.is_none();
+        let left = (0..self.cookies.len()).filter(is_common);
+        let left: Vec<usize> = left.filter(|at| !goes.contains(at)).collect();
+        if left.len() > MOST {
+            goes.extend(self.goes_of_all(self.by_use(left), now));
         }
         let mut at = 0..;
         (self.cookies).retain(|_| !goes.contains(&at.next().expect("it has no end")));
@@ -61,6 +71,17 @@ impl Jar {
     fn by_use(&self, mut of: Vec<usize>) -> Vec<usize> {
         of.sort_by_key(|at| (self.cookies[*at].used, self.cookies[*at].creation));
         of
+    }
+
+    fn goes_of_partition(&self, its: Vec<usize>) -> BTreeSet<usize> {
+        let size = |at: &usize| self.cookies[*at].name.len() + self.cookies[*at].value.len();
+        let (mut count, mut bytes) = (its.len(), its.iter().map(size).sum::<usize>());
+        let goes = its.into_iter().take_while(|at| {
+            let is_too_much = count > DOMAIN_MOST || bytes > PARTITION_BYTES;
+            (count, bytes) = (count - 1, bytes - size(at));
+            is_too_much
+        });
+        goes.collect()
     }
 
     fn goes_of_domain(&self, mut its: Vec<usize>) -> BTreeSet<usize> {
@@ -102,7 +123,7 @@ impl Jar {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Host, Retrieval, Source, Uri};
+    use crate::{Host, Partition, Retrieval, Source, Uri};
 
     fn uri(host: &str) -> Uri<'_> {
         Uri {
@@ -114,14 +135,18 @@ mod tests {
 
     fn sets(jar: &mut Jar, host: &str, cookie: &str, now: i64) {
         let source = Source::NonHttp { same_site: true };
-        jar.receive(uri(host), cookie.as_bytes(), source, now)
+        let partition = Partition::default();
+        jar.receive((uri(host), &partition), cookie.as_bytes(), source, now)
             .expect("it may");
     }
 
     /// The names of those that a host has.
     fn names(jar: &mut Jar, host: &str, now: i64) -> Vec<String> {
         let of = Retrieval::NonHttp { same_site: true };
-        let names = jar.cookie_names(uri(host), of, now).into_iter();
+        let partition = Partition::default();
+        let names = jar
+            .cookie_names((uri(host), &partition), of, now)
+            .into_iter();
         names
             .map(|name| String::from_utf8(name).expect("they are ours"))
             .collect()
@@ -151,14 +176,15 @@ mod tests {
             sets(&mut jar, "a.test", &format!("a{at}=1"), 100);
         }
         let of = Retrieval::NonHttp { same_site: true };
+        let partition = Partition::default();
         let path = "/x";
         let there = Uri {
             path,
             ..uri("a.test")
         };
-        assert_eq!(jar.cookie_names(there, of, 130).len(), 180);
+        assert_eq!(jar.cookie_names((there, &partition), of, 130).len(), 180);
         sets(&mut jar, "a.test", "last=1", 131);
-        let names = jar.cookie_names(there, of, 131);
+        let names = jar.cookie_names((there, &partition), of, 131);
         assert_eq!((names.len(), &names[0][..]), (150, &b"first"[..]));
     }
 
@@ -208,5 +234,37 @@ mod tests {
         assert_eq!(jar.cookies.len(), 3000);
         assert_eq!(names(&mut jar, "d0.test", SAFE + 2).len(), 100);
         assert_eq!(names(&mut jar, "new.test", SAFE + 2), ["n", "m"]);
+    }
+
+    #[test]
+    fn a_partition_has_its_own_limits() {
+        let mut jar = Jar::new();
+        sets(&mut jar, "a.test", "common=1", 0);
+        for at in 0..181 {
+            sets(
+                &mut jar,
+                "a.test",
+                &format!("p{at}=1; Secure; Partitioned"),
+                at,
+            );
+        }
+        let left = names(&mut jar, "a.test", 181);
+        assert_eq!(
+            (left.len(), &left[0][..], &left[1][..]),
+            (181, "common", "p1")
+        );
+        for at in 0..3 {
+            let long = "x".repeat(4000);
+            let cookie = format!("long{at}={long}; Secure; Partitioned");
+            sets(&mut jar, "a.test", &cookie, 200 + at);
+        }
+        assert_eq!(names(&mut jar, "a.test", 203), ["common", "long1", "long2"]);
+        // Another page has none of them.
+        let of = Retrieval::NonHttp { same_site: true };
+        let other = Partition {
+            site: "https://b.test".into(),
+            is_within_another: true,
+        };
+        assert_eq!(jar.cookie_names((uri("a.test"), &other), of, 203).len(), 1);
     }
 }

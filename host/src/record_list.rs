@@ -12,7 +12,7 @@ use apiclient_zone::record_store::RecordStore;
 use apiclient_window::clipboard::{self, Contents, Selection};
 use url::Url;
 
-use crate::fetch::{ZoneFetch, site_host};
+use crate::fetch::ZoneFetch;
 use crate::panel_state::{
     self, Detail, Heading, PanelIntent, PanelState, RowRef, RowTone, RowView, Section, Site, Sort,
     Tab,
@@ -23,6 +23,7 @@ use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines, O
 use crate::record_row::{self, Record};
 use crate::request_text::RequestText;
 use crate::send_form::{SendForm, SendView};
+use crate::site;
 use crate::text_filter::Words;
 
 /// A row's place in the list: its heading, whether its address says nothing (where that sorts), whether it rests on a claim about the server and whether it waits for the person, its sort value (its address where
@@ -194,7 +195,7 @@ impl RecordList {
         let mut h = all_of(r.section);
         if let (Section::Requests, RowKey::Group(g) | RowKey::Observed(g)) = (r.section, key) {
             let to = Url::parse(&g.origin, None);
-            h.site = match to.as_ref().and_then(site_host) {
+            h.site = match to.as_ref().and_then(site::host) {
                 None => Site::Unknown,
                 Some(s) if self.page.as_deref() == Some(s) => Site::Own,
                 Some(s) => Site::Other(s.to_owned()),
@@ -206,7 +207,7 @@ impl RecordList {
     /// The person sees the page at `url` now; whether that is of another site than the one before.
     pub fn on_page(&mut self, url: &str) -> bool {
         let url = Url::parse(url, None);
-        let site = url.as_ref().and_then(site_host).map(str::to_owned);
+        let site = url.as_ref().and_then(site::host).map(str::to_owned);
         if site == self.page {
             return false;
         }

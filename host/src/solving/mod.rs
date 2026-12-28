@@ -72,6 +72,7 @@ use crate::find_bar::ToNext;
 use crate::font_service;
 use crate::page_leave;
 use crate::page_view::{self, Picture, Sees};
+use crate::site::Site;
 use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
@@ -162,7 +163,7 @@ const AHEAD_BYTES: usize = 128 << 20;
 /// A page that is to be solved: the zone's record of it, what it finds there, and the bytes that its server sent.
 pub struct Page {
     pub document: DocumentRecord,
-    pub top_level_site: String,
+    pub top_level_site: Site,
     pub opens: Opens,
     /// The page that this one came of by an act of its own, or that the person loaded again.
     pub from: Option<PageId>,
@@ -355,7 +356,7 @@ struct Shown {
     /// None of one that a tab shows.
     around: Option<Around>,
     /// The site of the outermost document of its tab.
-    site: String,
+    site: Site,
     /// The number of its window in its own renderer, and how large it was told that this is.
     window: Navigable,
     sizes: Window,
@@ -385,7 +386,7 @@ pub struct Hides {
     until: Instant,
     /// The tab that it was in, and the site of the outermost document there.
     pub tab: Option<WindowId>,
-    pub site: String,
+    pub site: Site,
 }
 
 /// The page of the document that another page loaded again, whose solver goes on for both.
@@ -409,7 +410,7 @@ struct Visited {
     solved_with: Option<Again>,
     document: DocumentRecord,
     /// That of its first document: see `Shown::site`.
-    top_level_site: String,
+    top_level_site: Site,
     /// The moment that the page's own clock counts from.
     began: Instant,
     /// None once the person left the page, or where the renderer ended by itself.
@@ -1172,7 +1173,7 @@ impl Solving {
         };
         let shown = Shown {
             around: None,
-            site: crate::fetch::site_of_origin(document.origin()),
+            site: Site::of_origin(document.origin()),
             window,
             sizes: sizes.clone(),
             stream: None,
@@ -1504,7 +1505,7 @@ impl Solving {
     /// The last document of the page is left. What of it had not come to be does not any more.
     fn hides(&mut self, root: Root) {
         let tab = self.tab_of(root);
-        let site = self.site(root);
+        let site = self.site(root).expect("a page with a document");
         self.ends_acts(root.0);
         if !self.tells(root.0, root.1, Input::Retires) {
             return self.ends(root.0);
@@ -2406,14 +2407,15 @@ impl Solving {
     }
 
     /// Tells each document of the visits that sees other cookies than it was told of last. `of`: what the zone's store has for one.
-    pub fn tells_cookies(&mut self, mut of: impl FnMut(&DocumentRecord) -> Vec<String>) {
+    pub fn tells_cookies(&mut self, mut of: impl FnMut((&DocumentRecord, &Site)) -> Vec<String>) {
         let mut all = Vec::new();
         for (id, page) in &mut self.pages {
             let Some(visit) = page.visit.as_ref().filter(|of| of.state != State::Ends) else {
                 continue;
             };
             for (document, shown) in &mut page.roots {
-                let found = of(visit.record(*document, &page.document)).into_iter();
+                let own = visit.record(*document, &page.document);
+                let found = of((own, &shown.site)).into_iter();
                 let found = found
                     .map(Str::new)
                     .collect::<Option<_>>()
@@ -2443,7 +2445,7 @@ impl Solving {
         &mut self,
         by: PageId,
         stores: &Stores,
-        mut is_its: impl FnMut(&DocumentRecord, &str) -> bool,
+        mut is_its: impl FnMut(&DocumentRecord, &Site) -> bool,
     ) {
         let mut all = Vec::new();
         for (id, page) in self.pages.iter().filter(|(id, _)| **id != by) {
@@ -2510,7 +2512,7 @@ impl Solving {
         let url = Url::parse(&to.address, None);
         let url = url.filter(|url| matches!(url.scheme(), "http" | "https"));
         let site = self.site((page, of));
-        let is_tops = url.is_some_and(|url| crate::fetch::site_of_url(&url) == site);
+        let is_tops = url.is_some_and(|url| Some(Site::of_url(&url)) == site);
         let Some(leads) = self.may_lead((page, of), (window, is_tops)) else {
             return Leads::Nowhere;
         };
@@ -2732,9 +2734,10 @@ impl Solving {
     }
 
     /// The site of the outermost document of the tab that this one is in.
-    pub fn site(&self, (page, document): Root) -> String {
-        let page = self.pages.get(&page);
-        page.map_or(String::new(), |page| page.site(document).to_owned())
+    pub fn site(&self, (page, document): Root) -> Option<Site> {
+        self.pages
+            .get(&page)
+            .map(|page| page.site(document).clone())
     }
 
     /// What is around the outermost of the page's documents that this one is in, where a frame shows that.
@@ -3151,7 +3154,7 @@ impl Visited {
     }
 
     /// See `Shown::site`.
-    fn site(&self, document: Document) -> &str {
+    fn site(&self, document: Document) -> &Site {
         let of = self.roots.get(&self.outer_of(document));
         of.map_or(&self.top_level_site, |of| &of.site)
     }
@@ -3757,7 +3760,7 @@ impl Visited {
         }
         if !requests::is_far(&asked, &self.document) {
             let from = (&self.document, self.namer_of(who, &asked)?);
-            requests::request(&asked, from, false, self.began)?;
+            requests::request(&asked, from, false, self.began, zone.opaque())?;
         }
         self.replay.asks(asked);
         Ok(None)
@@ -3828,7 +3831,7 @@ impl Visited {
             ..by.as_ref().unwrap_or(record).clone()
         });
         let from = (by.as_ref().unwrap_or(record), self.namer_of(who, &asked)?);
-        let request = requests::request(&asked, from, who.is_visits, since)?;
+        let request = requests::request(&asked, from, who.is_visits, since, zone.opaque())?;
         let mut request = request;
         // Chrome's FrameLoadType::kReloadBypassingCache, whose documents ask for all with FetchCacheMode::kBypassCache until they are loaded.
         if self.is_anew && who.is_visits && request.cache_mode == CacheMode::Default {
@@ -3844,7 +3847,7 @@ impl Visited {
             request.not_before = since + delay;
             self.sockets.asked.insert(asked.request, false);
         }
-        let site = Some(self.site(asked.document).to_owned());
+        let site = Some(self.site(asked.document).clone());
         let fetch = zone.fetch.begin(zone.net, request, site);
         let owed = Owed {
             who,

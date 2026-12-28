@@ -31,8 +31,22 @@ pub enum Retrieval {
     },
 }
 
+/// CHIPS §2.2: what a cookie that is `Partitioned` is kept by too, the page that it was set in, and whether a document around who set it is of
+/// another site than that (Chromium's CookiePartitionKey with its AncestorChainBit).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Partition {
+    /// A text that no other site has.
+    pub site: String,
+    pub is_within_another: bool,
+}
+
+/// Where cookies are set and asked for.
+pub type Place<'a> = (Uri<'a>, &'a Partition);
+
 #[derive(Clone, Debug)]
 struct Cookie {
+    /// None for one that is not `Partitioned`.
+    partition: Option<Partition>,
     name: Vec<u8>,
     value: Vec<u8>,
     expiry: i64,
@@ -52,7 +66,7 @@ struct Cookie {
 
 impl Cookie {
     /// §5.8.3 step 3.
-    fn is_for(&self, uri: Uri<'_>, retrieval: Retrieval) -> bool {
+    fn is_for(&self, (uri, partition): Place<'_>, retrieval: Retrieval) -> bool {
         let c = self;
         let host = uri.host.text();
         let host_name = matches!(uri.host, Host::Domain(_));
@@ -84,6 +98,7 @@ impl Cookie {
             }
         };
         domain
+            && c.partition.as_ref().is_none_or(|own| own == partition)
             && path_match(path, &c.path)
             && (!c.secure_only || uri.secure)
             && !(c.http_only && matches!(retrieval, Retrieval::NonHttp { .. }))
@@ -120,7 +135,7 @@ impl Jar {
     /// §5.7's "receive a cookie" of `set_cookie` from `uri`: what the store has a part in, steps 16, 23 and 24, behind the others.
     pub fn receive(
         &mut self,
-        uri: Uri<'_>,
+        (uri, partition): Place<'_>,
         set_cookie: &[u8],
         source: Source,
         now: i64,
@@ -145,6 +160,7 @@ impl Jar {
         }
         self.inserted += 1;
         let mut cookie = Cookie {
+            partition: c.partitioned.then(|| partition.clone()),
             name: c.name.to_vec(),
             value: c.value.to_vec(),
             expiry: c.expiry,
@@ -165,6 +181,7 @@ impl Jar {
                 && c.domain == cookie.domain
                 && c.host_only == cookie.host_only
                 && c.path == cookie.path
+                && c.partition == cookie.partition
         }) {
             if non_http && self.cookies[i].http_only {
                 return Err(Ignored::HttpOnlyFromNonHttp);
@@ -188,9 +205,9 @@ impl Jar {
     }
 
     /// §5.8.3 Retrieval Algorithm: the cookie-string for `uri`, empty when no cookie is retrieved.
-    pub fn cookie_string(&mut self, uri: Uri<'_>, retrieval: Retrieval, now: i64) -> Vec<u8> {
-        self.uses(uri, retrieval, now);
-        let list = self.retrieve(uri, retrieval, now);
+    pub fn cookie_string(&mut self, place: Place<'_>, retrieval: Retrieval, now: i64) -> Vec<u8> {
+        self.uses(place, retrieval, now);
+        let list = self.retrieve(place, retrieval, now);
         // Step 6.
         let mut out = Vec::new();
         for (i, c) in list.iter().enumerate() {
@@ -207,17 +224,22 @@ impl Jar {
     }
 
     /// The names of the cookies `cookie_string` answers, in its order, an empty one a cookie with no name.
-    pub fn cookie_names(&mut self, uri: Uri<'_>, retrieval: Retrieval, now: i64) -> Vec<Vec<u8>> {
-        self.uses(uri, retrieval, now);
-        let list = self.retrieve(uri, retrieval, now);
+    pub fn cookie_names(
+        &mut self,
+        place: Place<'_>,
+        retrieval: Retrieval,
+        now: i64,
+    ) -> Vec<Vec<u8>> {
+        self.uses(place, retrieval, now);
+        let list = self.retrieve(place, retrieval, now);
         list.iter().map(|c| c.name.clone()).collect()
     }
 
     /// What a document at `uri` may see of the store: each cookie §5.8.2's non-HTTP retrieval answers, as a
     /// set-cookie-string (§4.1.1 Syntax) that stores that same cookie when §5.7 receives it from `uri`, so an
     /// engine instance's own store is filled with the document-visible view and never an HttpOnly cookie.
-    pub fn document_view(&mut self, uri: Uri<'_>, same_site: bool, now: i64) -> Vec<Vec<u8>> {
-        let list = self.retrieve(uri, Retrieval::NonHttp { same_site }, now);
+    pub fn document_view(&mut self, place: Place<'_>, same_site: bool, now: i64) -> Vec<Vec<u8>> {
+        let list = self.retrieve(place, Retrieval::NonHttp { same_site }, now);
         list.iter()
             .map(|c| {
                 debug_assert!(
@@ -244,6 +266,9 @@ impl Jar {
                 if c.secure_only {
                     s.extend_from_slice(b"; Secure");
                 }
+                if c.partition.is_some() {
+                    s.extend_from_slice(b"; Partitioned");
+                }
                 match c.same_site {
                     SameSite::Default => {}
                     SameSite::None => s.extend_from_slice(b"; SameSite=None"),
@@ -256,18 +281,18 @@ impl Jar {
     }
 
     /// Those that `uri` retrieves are used now: §5.8.3 step 5.
-    fn uses(&mut self, uri: Uri<'_>, retrieval: Retrieval, now: i64) {
+    fn uses(&mut self, place: Place<'_>, retrieval: Retrieval, now: i64) {
         let its = self.cookies.iter_mut();
-        let its = its.filter(|c| now - c.used >= USED && c.is_for(uri, retrieval));
+        let its = its.filter(|c| now - c.used >= USED && c.is_for(place, retrieval));
         its.for_each(|c| c.used = now);
     }
 
     /// §5.8.3 steps 1 to 4: the cookies `uri` retrieves, in the order step 4 sorts them.
-    fn retrieve(&mut self, uri: Uri<'_>, retrieval: Retrieval, now: i64) -> Vec<&Cookie> {
+    fn retrieve(&mut self, place: Place<'_>, retrieval: Retrieval, now: i64) -> Vec<&Cookie> {
         self.evict_expired(now);
         // Step 3.
         let its = self.cookies.iter();
-        let mut list: Vec<&Cookie> = its.filter(|c| c.is_for(uri, retrieval)).collect();
+        let mut list: Vec<&Cookie> = its.filter(|c| c.is_for(place, retrieval)).collect();
         // Step 4: longer paths first, then earlier creation-times.
         list.sort_by(|a, b| {
             b.path
@@ -291,6 +316,8 @@ mod view_tests {
             path: "/p/q",
             secure: true,
         };
+        let partition = Partition::default();
+        let place = (uri, &partition);
         let http = Source::Http {
             same_site: true,
             top_level_navigation: true,
@@ -300,10 +327,11 @@ mod view_tests {
             "h=1; HttpOnly",
             "v=2; Domain=a.test; Path=/; Max-Age=60; Secure; SameSite=Lax",
             "s=3",
+            "s=4; Secure; Partitioned",
         ] {
-            jar.receive(uri, f.as_bytes(), http, 1000).unwrap();
+            jar.receive(place, f.as_bytes(), http, 1000).unwrap();
         }
-        let view = jar.document_view(uri, true, 1000);
+        let view = jar.document_view(place, true, 1000);
         let text: Vec<String> = view
             .iter()
             .map(|v| String::from_utf8_lossy(v).into_owned())
@@ -312,17 +340,18 @@ mod view_tests {
             text,
             [
                 "s=3; Path=/p",
+                "s=4; Path=/p; Secure; Partitioned",
                 "v=2; Path=/; Domain=a.test; Max-Age=60; Secure; SameSite=Lax"
             ]
         );
         let mut again = Jar::new();
         for v in &view {
-            again.receive(uri, v, http, 1000).unwrap();
+            again.receive(place, v, http, 1000).unwrap();
         }
         let r = Retrieval::NonHttp { same_site: true };
         assert_eq!(
-            again.cookie_string(uri, r, 1000),
-            jar.cookie_string(uri, r, 1000)
+            again.cookie_string(place, r, 1000),
+            jar.cookie_string(place, r, 1000)
         );
     }
 }

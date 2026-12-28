@@ -62,6 +62,7 @@ mod search_engine;
 mod send_form;
 mod session;
 mod session_store;
+mod site;
 mod solving;
 mod suggestions;
 mod tab_icon;
