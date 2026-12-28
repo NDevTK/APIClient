@@ -54,7 +54,7 @@ use apiclient_net_stack::json_object;
 use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused, platform};
-use apiclient_view::surface::{ApiRow, Construct, FindingRow};
+use apiclient_view::surface::{ApiRow, Construct, FindingRow, Reached};
 use apiclient_window::Cursor;
 use apiclient_window::clipboard::{self, Selection, Stamp};
 use csp::permissions::{Inherited, Policy as Permissions, To};
@@ -77,7 +77,7 @@ use crate::site::Site;
 use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
-pub use composing::Composed;
+pub use composing::{Composed, Renewed, Set};
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use pickers::Picker;
@@ -178,6 +178,7 @@ pub struct Page {
     pub is_anew: bool,
     /// See `fetch::Response::is_for_own_site`.
     pub is_for_own_site: bool,
+    pub reached: Reached,
 }
 
 /// What the visit of a page did, whose moment has come.
@@ -459,6 +460,7 @@ struct Visited {
     is_anew: bool,
     /// See `Page::is_for_own_site`.
     is_for_own_site: bool,
+    reached: Reached,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
     /// Whether the solver ended for want of memory.
@@ -934,15 +936,12 @@ impl Worker {
         }
     }
 
-    /// It rests and says for what. Whatever reached it while it ran may have come behind those words, so it is asked once more.
+    /// It rests and says for what. Whatever reached it while it ran may have come behind those words, so it is asked once more: one that has nothing
+    /// left may have another document by then.
     fn rests(&mut self, waits: Waits) {
-        self.state = State::Rests(waits);
-        if !self.composes.is_empty() {
-            self.state = State::Rests(Waits::Paths);
-        }
-        if std::mem::take(&mut self.is_told) {
-            self.goes_on();
-        }
+        let is_told = std::mem::take(&mut self.is_told);
+        let is_asked = is_told || !self.composes.is_empty();
+        self.state = State::Rests(if is_asked { Waits::Paths } else { waits });
     }
 
     /// The moment that it rests until, in milliseconds since its page began.
@@ -1418,6 +1417,7 @@ impl Solving {
             is_told: false,
             is_anew: page.is_anew,
             is_for_own_site: page.is_for_own_site,
+            reached: page.reached,
             written: 0,
             is_full: false,
             is_own: false,
@@ -1475,9 +1475,10 @@ impl Solving {
     }
 
     /// HTML §6.4.1 "transient activation" by what the person did here, whatever the page says of it.
-    pub fn is_active(&self, page: PageId) -> bool {
+    /// When the person did in the page what it is active by.
+    pub fn active_since(&self, page: PageId) -> Option<Instant> {
         let pressed = self.pages.get(&page).and_then(|page| page.pressed);
-        pressed.is_some_and(|at| at.elapsed() < ACTIVE)
+        pressed.filter(|at| at.elapsed() < ACTIVE)
     }
 
     /// The page asked for another in its place.
@@ -2413,6 +2414,7 @@ impl Solving {
             length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
             is_for_own_site: document.is_for_own_site,
+            reached: document.reached,
         };
         let nothing = page_view::first([0; 2]);
         let place = (place, Some(around));
@@ -3044,8 +3046,11 @@ impl Solving {
 
     /// When the next visit has something to do, or the next solver that waits for a moment.
     pub fn next_run(&self) -> Option<Instant> {
+        // With every slot taken one of those that work rests before another goes on.
+        let has_slot = self.has_slot();
         let all = self.pages.values().flat_map(|page| {
-            let solver = page.solver.as_ref().and_then(Worker::moment);
+            let solver = page.solver.as_ref().filter(|_| has_slot);
+            let solver = solver.and_then(Worker::moment);
             [page.due(), solver].map(|at| Some(page.moment(at?)))
         });
         let hides = self.pages.values().filter(|page| page.is_heard());
@@ -3160,10 +3165,11 @@ impl Solving {
         })
     }
 
-    /// How many solvers work.
-    pub fn running(&self) -> usize {
-        let solvers = self.solvers();
-        solvers.filter(|(_, of)| of.state == State::Runs).count()
+    /// Whether one more solver may work: as many do at once as leave a core of the machine to all else.
+    pub fn has_slot(&self) -> bool {
+        let most = std::thread::available_parallelism().map_or(1, |n| n.get().max(2) - 1);
+        let running = self.solvers().filter(|(_, of)| of.state == State::Runs);
+        running.count() < most
     }
 
     /// Ends every renderer, and says how far each solver came: in the solver's units, but for the slice it is at.
@@ -3622,6 +3628,15 @@ impl Visited {
                     let row = self.solved(|of| rows::record(of, &record, asked, told));
                     Said::Record(self.said_by(who, document, &record, row))
                 }
+                Long::Attacked { record, run } => {
+                    let told = worker.told.get_mut(&document);
+                    let record = told.and_then(|told| told.attacked(record, run).cloned())?;
+                    let asked = record.asked.and_then(|number| self.asked.get(&number));
+                    let worker = if is_visits { &self.visit } else { &self.solver };
+                    let told = &worker.as_ref().expect("just seen").told[&document];
+                    let row = self.solved(|of| rows::record(of, &record, asked, told));
+                    Said::Record(self.said_by(who, document, &record, row))
+                }
                 Long::Composed { number, end } => match self.composed(document, number, &end) {
                     Some(composed) => Said::Composed(number, composed),
                     None => return self.breaks(is_visits, "a request that nobody has made again"),
@@ -3782,6 +3797,7 @@ impl Visited {
             address: self.document.url(),
             partition: &serialized_origin(self.document.origin()),
             is_for_own_site: self.is_for_own_site,
+            reached: self.reached,
         })
     }
 

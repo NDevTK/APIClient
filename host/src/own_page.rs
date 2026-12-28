@@ -14,6 +14,7 @@ use apiclient_messages::visit::{
 use apiclient_messages::{List, Str};
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::pump::Pump;
+use apiclient_view::surface::Reached;
 use apiclient_window::Cursor;
 use apiclient_zone::egress_policy::{DocRecord, Reach};
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -240,6 +241,7 @@ impl OwnPage {
             length: self.of.document.len() as u64,
             is_anew: false,
             is_for_own_site: false,
+            reached: Reached::default(),
         }
     }
 }

@@ -32,7 +32,7 @@ use renderer_dom::{Tree, shadow};
 use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{ObjectValue, Row};
-use renderer_js::store::Store;
+use renderer_js::store::{Name, Store};
 use renderer_js::{property, text};
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -341,10 +341,10 @@ fn is_relevant(interpreter: &Interpreter<'_>, mem: &Mem, animation: Value) -> bo
 }
 
 /// The own name under which an element has a `Row` with the relevant animations of it, and a document with all of its own.
-const KEPT: &str = "animations";
+const KEPT: Name = Name::ANIMATIONS;
 
-pub(crate) fn kept(store: &Store, mem: &Mem, r: Ref<Node>, key: &str) -> Option<Value> {
-    property::kept(store, mem, r, platform::own_name(store, key))
+pub(crate) fn kept(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<Value> {
+    property::kept(store, mem, r, key)
 }
 
 /// Has a node keep a `Row` with these under an own name.
@@ -352,14 +352,13 @@ fn keep(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Node>,
-    key: &str,
+    key: Name,
     list: List<Value>,
 ) {
     match kept(interpreter.store, mem, r, key) {
         Some(row) => mem.edit(Row::at(row)).cells = list,
         None => {
             let row = Row::value(Row::of(mem, list));
-            let key = platform::own_name(interpreter.store, key);
             platform::keep(interpreter, mem, r, key, row);
         }
     }

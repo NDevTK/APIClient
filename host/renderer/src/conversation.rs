@@ -4,7 +4,7 @@ use crate::requests::{Asked, Asking, is_first_of_worker, stays};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, Ground, TILES, UNSHOWN};
-use apiclient_messages::records::{Composed, Content, Finding, Long, Record, Step, Words};
+use apiclient_messages::records::{Composed, Content, Long, Record, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::visit::{Did, Input};
 use apiclient_messages::windows::{Post, ROOM};
@@ -632,13 +632,15 @@ impl Conversation {
         if is_visits || matches!(long, Long::Composed { .. }) {
             self.kept = self.kept.saturating_sub(whole.len());
         }
-        let opens = |finding: &Finding| {
-            finding
-                .steps
-                .iter()
-                .any(|of| matches!(of, Step::Open { .. }))
+        let steps = match &long {
+            Long::Finding { finding } => Some(&finding.steps),
+            Long::Attacked { run, .. } => Some(&run.steps),
+            _ => None,
         };
-        if matches!(&long, Long::Finding { finding } if !opens(finding)) {
+        let opens = |steps: &apiclient_messages::List<Step, 1024>| {
+            steps.iter().any(|of| matches!(of, Step::Open { .. }))
+        };
+        if steps.is_some_and(|steps| !opens(steps)) {
             return Err(Broken::Attack(document));
         }
         if let Long::Did {

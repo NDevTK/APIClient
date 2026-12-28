@@ -632,6 +632,35 @@ impl Tree {
     }
 
     /// The node inside of any parentheses.
+    /// Where a value begins that is iterated, to an error of that.
+    pub fn begins(&self, at: At) -> u32 {
+        let mut at = self.bare(at);
+        while let Node::Member { object, .. } | Node::Index { object, .. } = self.node(at) {
+            at = self.bare(object);
+        }
+        self.places[at as usize]
+    }
+
+    /// Where an object pattern stands to an error of what it takes apart: at the first of its targets whose key the text has.
+    pub fn apart_place(&self, pattern: At) -> u32 {
+        let first = match self.node(pattern) {
+            Node::ObjectPattern(list) => self.items(list).first(),
+            node => unreachable!("{node:?} is no object pattern"),
+        };
+        let at = match first.map(|at| self.node(*at)) {
+            Some(Node::Property { key, value, .. })
+                if !matches!(self.node(key), Node::Computed(_)) =>
+            {
+                match self.node(value) {
+                    Node::Default { target, .. } => target,
+                    _ => value,
+                }
+            }
+            _ => pattern,
+        };
+        self.places[at as usize]
+    }
+
     pub fn bare(&self, mut at: At) -> At {
         while let Node::Group(inner) = self.node(at) {
             at = inner;

@@ -166,6 +166,8 @@ pub struct Module {
     /// The number of each type in the store's `Types`.
     pub types: Vec<u32>,
     pub imports: Vec<(String, String, External)>,
+    /// Where each of them stands in the module's bytes.
+    pub import_places: Vec<u32>,
     pub exports: Vec<(String, Kind, u32)>,
     /// The type of each function, and the code of those that are not imported.
     pub functions: Vec<u32>,

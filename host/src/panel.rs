@@ -5,7 +5,6 @@ use std::sync::mpsc::Receiver;
 
 use apiclient_net_stack::json_object;
 use apiclient_view::endpoint::GroupKey;
-use apiclient_view::surface::Feed;
 use apiclient_window::Key;
 use apiclient_zone::record_store::RecordStore;
 
@@ -18,8 +17,9 @@ use crate::gap_list::GapList;
 use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
 use crate::person_send::Speaker;
 use crate::record_list::{Copied, RecordList};
-use crate::send_form::{Reply, Sent};
+use crate::send_form::{Asks, Reply, Sent};
 use crate::site::Site;
+use crate::solving::Composed;
 use crate::text_edit::TextEdit;
 use crate::text_filter::TextFilter;
 
@@ -101,6 +101,9 @@ pub struct PanelView {
     /// The send the person is asked to confirm, by its ask, as it was shown; and the ones they made that the zone has not
     /// begun.
     asked_send: Option<(u64, PendingSend)>,
+    /// The address that the person is asked about, since its page sends something, by its ask; and the one that is to be opened.
+    asked_open: Option<(u64, String)>,
+    opened: Option<String>,
     sends: Vec<PendingSend>,
     /// How many were made, which numbers them.
     sent: u64,
@@ -153,6 +156,8 @@ impl PanelView {
             asks: 0,
             asked: None,
             asked_send: None,
+            asked_open: None,
+            opened: None,
             sends: Vec::new(),
             sent: 0,
             stopped: None,
@@ -162,7 +167,7 @@ impl PanelView {
 
     /// Whether the person is asked to confirm something in this window.
     pub fn asks(&self) -> bool {
-        self.asked.is_some() || self.asked_send.is_some()
+        self.asked.is_some() || self.asked_send.is_some() || self.asked_open.is_some()
     }
 
     /// What follows from the person's acts and answers since the last turn, and what is new in the store and of the solver.
@@ -178,8 +183,11 @@ impl PanelView {
         let answers: Vec<Answer> = self.link.answers.try_iter().collect();
         let mut turned = std::mem::replace(&mut self.solver, solver) != solver;
         for answer in answers {
-            turned |= self.answered_send(zone, answer) || self.answered(zone, answer);
+            turned |= self.answered_send(zone, answer)
+                || self.answered_open(answer)
+                || self.answered(zone, answer);
         }
+        turned |= self.api.goes();
         self.api.open_form(store);
         if self.api.take_send() {
             self.ask_send(zone, speakers);
@@ -205,6 +213,12 @@ impl PanelView {
             turned |= copied.is_some();
             self.noted = copied.flatten().or(self.noted.take());
         }
+        let mut opened = self.findings.take_opened(feed);
+        opened = opened.or_else(|| self.api.take_opened(feed));
+        if let Some((address, sends)) = opened {
+            self.opens(address, sends);
+            turned = true;
+        }
         turned |= page.is_some_and(|url| self.api.on_page(url));
         turned |= self.findings.fold(feed) | self.api.fold(feed);
         turned | self.egress.fold(feed) | self.gaps.fold(feed)
@@ -215,9 +229,53 @@ impl PanelView {
         self.noted.take()
     }
 
-    /// The address that the person asked to open, of a finding's proof.
-    pub fn take_opened(&mut self, feed: &Feed) -> Option<String> {
-        self.findings.take_opened(feed)
+    /// The address that the person asked to open, of what an attacker does.
+    pub fn take_opened(&mut self) -> Option<String> {
+        self.opened.take()
+    }
+
+    /// A page that has something sent that may change what a server holds is opened by the person's word on the window's own surface.
+    fn opens(&mut self, address: String, sends: Option<String>) {
+        let Some(sends) = sends else {
+            self.opened = Some(address);
+            return;
+        };
+        self.asks += 1;
+        let c = Confirmation {
+            ask: self.asks,
+            kind: Ask::Open {
+                address: address.clone(),
+                sends: vec![sends],
+            },
+        };
+        self.asked_open = Some((self.asks, address));
+        (self.link.confirm)(Some(c));
+    }
+
+    fn answered_open(&mut self, a: Answer) -> bool {
+        let Some((_, address)) = self.asked_open.take_if(|(ask, _)| *ask == a.ask) else {
+            return false;
+        };
+        self.opened = a.confirmed.then_some(address);
+        true
+    }
+
+    /// What the Send form asks of the page's solver.
+    pub fn take_asks(&mut self) -> Option<Asks> {
+        self.api.take_asks()
+    }
+
+    /// The solver makes the form's request under this number, or there is none to do it.
+    pub fn composes(&mut self, number: Option<u32>) {
+        if let Some(form) = self.api.form_mut() {
+            form.runs(number);
+        }
+    }
+
+    /// What came of that. Whether the panel shows something else by it.
+    pub fn composed(&mut self, number: u32, came: &Composed) -> bool {
+        let form = self.api.form_mut();
+        form.is_some_and(|form| form.came(number, came.clone()))
     }
 
     /// The person's sends that are to leave, each with its number.
@@ -229,13 +287,10 @@ impl PanelView {
     /// The person's send of this number ended.
     pub fn replied(&mut self, n: u64, outcome: Outcome) {
         // A form that the person closed or changed meanwhile asks for no reply.
-        if let Some(form) = self.api.form_mut()
-            && form.sent == Sent::Out(n)
+        if self.api.sent(n, sent_outcome(&outcome))
+            && let Outcome::Redirect(paused) = outcome
         {
-            form.sent = sent_outcome(&outcome);
-            if let Outcome::Redirect(paused) = outcome {
-                self.stopped = Some(paused);
-            }
+            self.stopped = Some(paused);
         }
     }
 

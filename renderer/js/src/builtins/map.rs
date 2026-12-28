@@ -216,10 +216,9 @@ pub const NATIVES: &[Native] = &[
         }
         let target = call.of_sort(call.argument(0))?;
         if !holds_weakly(call.interpreter, target) {
-            return Err(call.type_error("WeakRef: target must be an object"));
+            return Err(call.type_error("WeakRef: invalid target"));
         }
-        let above = call.prototype(WeakRefPrototype)?;
-        Ok(call.make(Class::WeakRef, above, &[target]))
+        call.make_under(Class::WeakRef, [target])
     })
     .constructor(WeakRefConstructor, WeakRefPrototype),
     now(WeakRefPrototype, "deref", 0, |call| {
@@ -236,9 +235,8 @@ pub const NATIVES: &[Native] = &[
         if !operate::is_callable(call.mem, callback) {
             return Err(call.type_error("FinalizationRegistry: cleanup must be callable"));
         }
-        let above = call.prototype(FinalizationRegistryPrototype)?;
         let map = Value::handle::<STATE, _>(Map::new(call.mem));
-        Ok(call.make(Class::FinalizationRegistry, above, &[callback, map]))
+        call.make_under(Class::FinalizationRegistry, [callback, map])
     })
     .constructor(
         FinalizationRegistryConstructor,
@@ -745,11 +743,11 @@ fn each(s: &mut Step<'_, '_>, class: Class) -> Next {
     let Some(r) = of.filter(|r| s.mem.get(*r).is(class)) else {
         let v = s.show(s.at(THIS));
         return s.type_error(&format!(
-            "Method forEach called on incompatible receiver {v}"
+            "Method {class:?}.prototype.forEach called on incompatible receiver {v}"
         ));
     };
     if s.stage() == 0 {
-        need!(s.callable(s.frame[A]));
+        need!(s.callback(s.frame[A]));
         s.set(POSITION, Value::int(0));
         s.set(AFTER, Value::int(0));
     }
@@ -897,8 +895,9 @@ pub fn group(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             if s.at(A) == Value::UNDEFINED || s.at(A) == Value::NULL {
-                let v = s.show(s.at(A));
-                return s.type_error(&format!("{v} is not iterable"));
+                let of = if as_property { "Object" } else { "Map" };
+                let text = format!("{of}.groupBy called on null or undefined");
+                return s.type_error(&text);
             }
             need!(s.callable(s.frame[B]));
             s.set(COUNT, Value::int(0));

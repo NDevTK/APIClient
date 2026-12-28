@@ -374,7 +374,10 @@ impl Container<'_> {
         let is_alone = matches!(origin, Origin::Opaque(_));
         let is_cross_site = self.is_cross_site || is_alone || Site::of_origin(&origin) != top;
         let url = response.url_list.last().expect("it has one").clone();
+        let opener_policy = crate::opener_policy::Policy::UnsafeNone;
+        let address = Url::parse(&url, None).expect("the zone asked for it");
         let document = visit::Document {
+            reached: visit::reached(&response.headers, &address, opener_policy),
             timing: response
                 .timing
                 .told(&response.url_list, &response.headers, true),
@@ -390,7 +393,7 @@ impl Container<'_> {
             refresh: isomorphic(&get(&response.headers, "Refresh").unwrap_or_default()),
             policies,
             permissions,
-            opener_policy: crate::opener_policy::Policy::UnsafeNone,
+            opener_policy,
             // None in another renderer is, without a word of the page's for it.
             is_isolated: false,
             record: DocumentRecord {

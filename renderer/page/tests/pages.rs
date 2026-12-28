@@ -21,13 +21,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `alert` was called with.
 fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
+    run_from(
+        &[("location.hash", "#b"), ("window.name", "w")],
+        markup,
+        quantum,
+    )
+}
+
+fn run_from(sources: &[(&str, &str)], markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
     let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 32));
-    pages.open(
-        &mut world,
-        &Visit::of(&[("location.hash", "#b"), ("window.name", "w")]),
-    );
+    pages.open(&mut world, &Visit::of(sources));
     let mut texts = markup.split('|');
     let mut fired = 0;
     loop {
@@ -106,6 +111,22 @@ fn a_page_adds_thousands_of_globals() {
         <script>var late = 1; function read() { return late + g1; } print(read(), delete g7, typeof g7, typeof g8, 'g7' in window);</script>";
     let printed = ["4999 5000", "2 true undefined number false"];
     assert_eq!(run(page, 1 << 20).0, printed);
+}
+
+/// The members that ask for a secure context are taken from their objects, and no other.
+#[test]
+fn a_page_without_a_secure_context_finds_less() {
+    let page = "<script>print(isSecureContext, Object.getOwnPropertyNames(Crypto.prototype).sort()); print(typeof SharedArrayBuffer, typeof caches,
+        'SubtleCrypto' in window, 'clipboard' in navigator, typeof crypto.getRandomValues, Navigator.prototype.hasOwnProperty('userAgent'));
+        const some = ['Cache', 'CryptoKey', 'Crypto', 'Text', 'Atomics', 'Object', 'Function', 'Array', 'Node', 'Element'];
+        print(Object.getOwnPropertyNames(window).filter((name) => some.includes(name)).sort());</script>";
+    let printed = [
+        "false constructor,getRandomValues",
+        "undefined undefined false false function true",
+        "Array,Atomics,Crypto,Element,Function,Node,Object,Text",
+    ];
+    let sources = [("location.href", "http://a.example/")];
+    assert_eq!(run_from(&sources, page, 1 << 20).0, printed);
 }
 
 #[test]

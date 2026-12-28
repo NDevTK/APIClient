@@ -51,7 +51,7 @@ pub const INLINE: &[Built] = &[does("style", |call| {
 })];
 
 fn of_element(interpreter: &mut Interpreter<'_>, mem: &mut Mem, element: Ref<Node>) -> Ref<Object> {
-    let key = platform::own_name(interpreter.store, "style");
+    let key = Name::OWN_STYLE;
     if let Some(kept) = interpreter.own_name(mem, element, key) {
         return kept.value.as_object().expect("the style of an element");
     }
@@ -261,7 +261,7 @@ const EXACT: u32 = 4;
 
 /// The declarations that a script gave an element with all their digits, where they are still those of its attribute.
 pub fn exactly(store: &Store, mem: &Mem, element: Ref<Node>) -> Option<Text> {
-    let style = animation::kept(store, mem, element, "style")?.as_object()?;
+    let style = animation::kept(store, mem, element, Name::OWN_STYLE)?.as_object()?;
     let cells = *mem.get(Row::at(platform::state(mem, style))).cells;
     let written = cells.get(mem, WRITTEN)?;
     let is_now = attributes::get(mem, element, name(store)) == Some(written);
@@ -476,7 +476,7 @@ pub fn count(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -
 pub fn names_of_realm(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Value {
     let above = renderer_dom::node::prototype_home(Home::CSSStyleDeclaration);
     let above = renderer_js::realm::Realm::home(mem, interpreter.realm, above);
-    let key = platform::own_name(interpreter.store, "attributes");
+    let key = Name::STYLE_ATTRIBUTES;
     if let Some(kept) = interpreter.own_name(mem, above, key) {
         return kept.value;
     }

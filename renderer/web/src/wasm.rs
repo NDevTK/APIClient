@@ -9,7 +9,7 @@ use renderer_heap::{List, Ref, Value};
 use renderer_js::builtins::promise::Reaction;
 use renderer_js::builtins::wasm::{bytes_of, compiled, forbidden, module_of, module_under};
 use renderer_js::builtins::{Home as Place, Native, Role, Run, Tables};
-use renderer_js::machine::native::{A as FIRST, B as SECOND, OWN as FREE};
+use renderer_js::machine::native::{A as FIRST, B as SECOND, C as THIRD, OWN as FREE};
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
@@ -25,34 +25,45 @@ pub fn members(tables: &mut Tables) {
         let native = Native::of(place, name, 1, Run::Steps(own, run));
         tables.natives.push(native.role(Role::Fixed(PLAIN)));
     };
-    add("compile", 0, |s| {
+    add("compile", 1, |s| {
         const WHY: &str = "Argument 0 must be a buffer source";
-        if let Some(why) = forbids(s, "compile") {
-            return rejected(s, why);
-        }
-        match bytes_of(s, s.at(FIRST)) {
-            Some(bytes) => {
-                let promise = s.interpreter.new_promise(s.mem);
-                let with = asked(s, "compile", Value::HOLE);
-                let given = [promise, Value::name(bytes.0), with];
-                let machine = web(s.interpreter.store).compiles_wasm;
-                tasks::queue(s.interpreter, s.mem, machine, given);
-                Next::Return(promise)
+        match s.stage() {
+            0 => {
+                if let Some(why) = forbids(s, "compile") {
+                    return rejected(s, why);
+                }
+                s.catch_at(2);
+                s.run(Machine::WasmOptions, [s.at(SECOND)], FREE, 1)
             }
-            None => refused(s, "WebAssembly.compile()", WHY),
+            1 => match bytes_of(s, s.at(FIRST)) {
+                Some(bytes) => {
+                    s.catch_no_more();
+                    let promise = s.interpreter.new_promise(s.mem);
+                    let with = asked(s, "compile", Value::HOLE, s.at(FREE));
+                    let given = [promise, Value::name(bytes.0), with];
+                    let machine = web(s.interpreter.store).compiles_wasm;
+                    tasks::queue(s.interpreter, s.mem, machine, given);
+                    Next::Return(promise)
+                }
+                None => refused(s, "WebAssembly.compile()", WHY),
+            },
+            _ => {
+                let thrown = s.caught();
+                rejected(s, thrown)
+            }
         }
     });
     add("instantiate", 2, instantiate);
-    add("compileStreaming", 1, |s| streams(s, "compileStreaming"));
-    add("instantiateStreaming", 1, |s| {
+    add("compileStreaming", 2, |s| streams(s, "compileStreaming"));
+    add("instantiateStreaming", 2, |s| {
         streams(s, "instantiateStreaming")
     });
 }
 
-/// Who asks for a module, a `Row`: the name of the member, and the import object where the module is instantiated, else a hole.
-fn asked(s: &mut Step<'_, '_>, member: &str, imports: Value) -> Value {
+/// Who asks for a module, a `Row`: the name of the member, the import object where the module is instantiated, else a hole, and the options.
+fn asked(s: &mut Step<'_, '_>, member: &str, imports: Value, options: Value) -> Value {
     let name = s.interpreter.store.name(member);
-    let row = [Value::name(name.0), imports];
+    let row = [Value::name(name.0), imports, options];
     let list = List::default().extend(s.mem, row);
     Row::value(Row::of(s.mem, list))
 }
@@ -89,8 +100,9 @@ fn has_no_imports(s: &Step<'_, '_>) -> bool {
 fn instantiate(s: &mut Step<'_, '_>) -> Next {
     const NAME: &str = "WebAssembly.instantiate()";
     const THREW: i32 = 1;
+    const READ: i32 = 3;
     match s.stage() {
-        0 => {}
+        0 | READ => {}
         THREW => {
             let thrown = s.caught();
             return rejected(s, thrown);
@@ -117,11 +129,16 @@ fn instantiate(s: &mut Step<'_, '_>) -> Next {
     if let Some(why) = forbids(s, "instantiate") {
         return rejected(s, why);
     }
+    if s.stage() == 0 {
+        s.catch_at(THREW);
+        return s.run(Machine::WasmOptions, [s.at(THIRD)], FREE, READ);
+    }
+    s.catch_no_more();
     let Some(bytes) = bytes_of(s, given) else {
         return refused(s, NAME, "Argument 0 must be a buffer source");
     };
     let promise = s.interpreter.new_promise(s.mem);
-    let with = asked(s, "instantiate", s.at(SECOND));
+    let with = asked(s, "instantiate", s.at(SECOND), s.at(FREE));
     let machine = web(s.interpreter.store).compiles_wasm;
     let given = [promise, Value::name(bytes.0), with];
     tasks::queue(s.interpreter, s.mem, machine, given);
@@ -148,7 +165,7 @@ pub fn compiles(s: &mut Step<'_, '_>) -> Next {
     const THREW: i32 = 2;
     const MADE: i32 = 3;
     let asked = *s.mem.get(s.row(C)).cells;
-    let [member, imports] = [0, 1].map(|i| asked.get(s.mem, i).expect("both of them"));
+    let [member, imports, options] = [0, 1, 2].map(|i| asked.get(s.mem, i).expect("all of them"));
     let store = s.interpreter.store;
     let member = text::whole(store, s.mem, member).to_string();
     let settles = |s: &mut Step<'_, '_>, v: Value, is_refused: bool| {
@@ -167,7 +184,8 @@ pub fn compiles(s: &mut Step<'_, '_>) -> Next {
             s.to(1)
         }
         1 => {
-            let id = match need!(compiled(s, B)) {
+            s.set(NOW, options);
+            let id = match need!(compiled(s, [B, NOW], true)) {
                 Ok(id) => id,
                 Err(why) => {
                     let is_empty = s.at(B) == Value::name(Name::EMPTY.0);
@@ -227,12 +245,22 @@ fn streams(s: &mut Step<'_, '_>, member: &str) -> Next {
         );
         return s.call(resolve, promise, &[s.at(FIRST)], FREE, 1);
     }
+    if s.stage() == 1 {
+        let options = if is_instance { THIRD } else { SECOND };
+        s.catch_at(3);
+        return s.run(Machine::WasmOptions, [s.at(options)], FREE + 1, 2);
+    }
+    if s.stage() == 3 {
+        let thrown = s.caught();
+        return rejected(s, thrown);
+    }
+    s.catch_no_more();
     let imports = if is_instance {
         s.at(SECOND)
     } else {
         Value::HOLE
     };
-    let with = asked(s, member, imports);
+    let with = asked(s, member, imports, s.at(FREE + 1));
     let promise = s.interpreter.new_promise(s.mem);
     Row::push(s.mem, Row::at(with), promise);
     let machine = web(s.interpreter.store).streams_wasm;
@@ -245,7 +273,7 @@ fn streams(s: &mut Step<'_, '_>, member: &str) -> Next {
 /// §2 "compile a potential WebAssembly response" of what the source came to: what `asked` made with the promise behind it, the value, and
 /// whether that was thrown.
 pub fn streamed(s: &mut Step<'_, '_>) -> Next {
-    let promise = s.mem.get(s.row(A)).cells.get(s.mem, 2);
+    let promise = s.mem.get(s.row(A)).cells.get(s.mem, 3);
     let promise = promise.expect("the promise behind the others");
     if s.at(C) == Value::TRUE {
         let reason = s.at(B);

@@ -16,7 +16,7 @@ use crate::property::Key;
 use crate::realm::Intrinsic;
 use crate::store::{ENUMERABLE, Store};
 use renderer_heap::{Cells, List, Mem, Ref, Value};
-use renderer_wasm::{External, Items, Kind, Limits, Mode, Trap, Type, Types};
+use renderer_wasm::{External, Given, Items, Kind, Limits, Mode, Trap, Type, Types};
 
 /// `Machine::Instantiate`: the number of the module in the store, the import object, the name of the member that asks, and the
 /// prototype of the instance's object. It gives that object.
@@ -63,7 +63,7 @@ pub fn instantiate(s: &mut Step<'_, '_>) -> Next {
         0 => {
             let row = Row::of(s.mem, List::default());
             s.set(HAS, Row::value(row));
-            if !module.imports.is_empty() && s.at(B) == Value::UNDEFINED {
+            if of.given.contains(&None) && s.at(B) == Value::UNDEFINED {
                 let why = "Imports argument must be present and must be an object";
                 return wrong(s, Intrinsic::TypeErrorPrototype, why);
             }
@@ -71,6 +71,7 @@ pub fn instantiate(s: &mut Step<'_, '_>) -> Next {
         }
         READ => match module.imports.get(index) {
             None => go(s, LINK),
+            Some(_) if of.given[index].is_some() => s.give(NOW, Value::HOLE, GOT),
             Some((from, ..)) => {
                 let key = Key::of(s.interpreter.store, s.interpreter.store.name(from));
                 s.get(s.at(B), key, NOW, FROM)
@@ -155,6 +156,18 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
             (Intrinsic::WasmLinkErrorPrototype, why)
         };
         match wants {
+            External::Func(kind) if let Some(Given::Builtin(builtin)) = of.given[i] => {
+                let number = module.types[*kind as usize];
+                let r = Function::of_builtin(s.mem, builtin, number);
+                s.mem.edit(r).index = functions.len() as u32;
+                functions.push(Function::value(r));
+            }
+            External::Global(wants) if of.given[i].is_some() => {
+                let r = Global::new(s.mem, wants.of, false);
+                let text = s.interpreter.store.name(name);
+                s.mem.edit(r).reference = Value::name(text.0);
+                lists[2] = std::mem::take(&mut lists[2]).push(s.mem, Global::value(r));
+            }
             External::Func(kind) => {
                 let number = module.types[*kind as usize];
                 let r = function(s, v, number).map_err(named)?;
@@ -162,18 +175,14 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
             }
             External::Memory(limits) => {
                 let r = memory(s.mem, v, *limits).map_err(|why| named(&why))?;
-                if s.mem.get(Memory::at(r)).is_wide != 0 {
-                    return Err(narrow("memory"));
-                }
+                same_width("memory", s.mem.get(Memory::at(r)).is_wide, *limits)?;
                 lists[1] = std::mem::take(&mut lists[1]).push(s.mem, r);
             }
             External::Table(wants) => {
                 let r = held(s.mem, v, Class::WasmTable);
                 let r = r.ok_or_else(|| named("table import requires a WebAssembly.Table"))?;
                 let r = Table::at(r);
-                if s.mem.get(r).is_wide != 0 {
-                    return Err(narrow("table"));
-                }
+                same_width("table", s.mem.get(r).is_wide, wants.limits)?;
                 if s.mem.get(r).of != wants.of.number() {
                     return Err(named("imported table does not match the expected type"));
                 }
@@ -246,18 +255,22 @@ fn link(s: &mut Step<'_, '_>) -> Result<Ref<Instance>, Refused> {
     }
     let imported = tables.len() as usize;
     for (of, _) in &module.tables[imported..] {
-        let table = Table::new(s.mem, of.of, of.limits.most.map(u64::from));
+        let table = Table::new(s.mem, of.of, of.limits.most, of.limits.is_wide);
         tables = tables.push(s.mem, Table::value(table));
     }
     s.mem.edit(r).tables = tables;
     Ok(r)
 }
 
-/// Residual. Not covered: a module with memories or tables of 64-bit addresses, which its compiler refuses. The next diff builds: the
-/// memory64 instructions. Absence shows as: a CompileError of a module that names them.
-fn narrow(of: &str) -> Refused {
-    let why = format!("cannot import i64 {of} as i32");
-    (Intrinsic::WasmLinkErrorPrototype, why)
+/// Whether what is imported is reached by numbers of the type that the module reaches it by.
+fn same_width(of: &str, is_wide: u16, wants: Limits) -> Result<(), Refused> {
+    let name = |is_wide| if is_wide { "i64" } else { "i32" };
+    let (has, wants) = (is_wide != 0, wants.is_wide);
+    if has == wants {
+        return Ok(());
+    }
+    let why = format!("cannot import {} {of} as {}", name(has), name(wants));
+    Err((Intrinsic::WasmLinkErrorPrototype, why))
 }
 
 /// What an object of this class has the record of.
@@ -294,7 +307,7 @@ fn memory(mem: &Mem, v: Value, wants: Limits) -> Result<Value, String> {
         ));
     }
     let (pages, least) = (Memory::pages(mem, Memory::at(r)), wants.least);
-    if pages < least {
+    if u64::from(pages) < least {
         return Err(format!(
             "memory import has {pages} pages which is smaller than the declared initial of {least}"
         ));
@@ -304,7 +317,7 @@ fn memory(mem: &Mem, v: Value, wants: Limits) -> Result<Value, String> {
         Some(_) if has == u32::MAX => {
             Err("memory import has no maximum limit, expected at most 4294967295".to_owned())
         }
-        Some(most) if has > most => Err(format!(
+        Some(most) if u64::from(has) > most => Err(format!(
             "memory import has a larger maximum size {has} than the module's declared maximum {most}"
         )),
         _ => Ok(r),
@@ -313,12 +326,12 @@ fn memory(mem: &Mem, v: Value, wants: Limits) -> Result<Value, String> {
 
 fn fits(mem: &Mem, r: Ref<Table>, wants: Limits) -> Result<(), String> {
     let (count, has, least) = (mem.get(r).items.len(), mem.get(r).most, wants.least);
-    if count < least {
+    if u64::from(count) < least {
         return Err(format!("is smaller than initial {least}, got {count}"));
     }
     match wants.most {
         Some(most) if has == u64::MAX => Err(format!("has no maximum length; required: {most}")),
-        Some(most) if has > most.into() => Err(format!(
+        Some(most) if has > most => Err(format!(
             "has a larger maximum size {has} than the module's declared maximum {most}"
         )),
         _ => Ok(()),
@@ -391,7 +404,9 @@ fn tables(s: &mut Step<'_, '_>, index: usize) -> Next {
         },
         None => Value::NULL,
     };
-    let now = (kind.limits.least - s.mem.get(table).items.len()).min(PIECE);
+    // The compiler refuses one of more elements than 32 bits count.
+    let least = kind.limits.least as u32;
+    let now = (least - s.mem.get(table).items.len()).min(PIECE);
     Table::grow(s.mem, table, now, with);
     s.work.charge(1 + u64::from(now / 8));
     if now < PIECE {
@@ -534,7 +549,8 @@ pub fn object_under(s: &mut Step<'_, '_>, of: Value, class: Class, above: Ref<Ob
 
 /// Whether so many from there on are inside.
 fn is_inside(from: u64, count: usize, length: u32) -> bool {
-    from + count as u64 <= u64::from(length)
+    let end = from.checked_add(count as u64);
+    end.is_some_and(|end| end <= length.into())
 }
 
 /// §4.7.2 "Instantiation", the active element segments.
@@ -600,8 +616,7 @@ fn data(s: &mut Step<'_, '_>, index: usize) -> Next {
         let (count, length) = (segment.bytes.len(), s.mem.get(into).length());
         if !is_inside(from, count, length) {
             let why = format!(
-                "data segment {index} is out of bounds (offset {}, length {count}, memory size {length})",
-                from as u32
+                "data segment {index} is out of bounds (offset {from}, length {count}, memory size {length})"
             );
             return wrong(s, Intrinsic::WasmRuntimeErrorPrototype, &why);
         }

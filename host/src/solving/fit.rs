@@ -522,6 +522,7 @@ mod tests {
             address: "https://a.test/",
             partition: "https://a.test",
             is_for_own_site: false,
+            reached: Default::default(),
         };
         rows::record(&page, record, None, &Told::default())
     }

@@ -96,7 +96,8 @@ fn answered(what: &What, yes: bool) -> String {
     }
 }
 
-fn said(of: &Question, origin: &str) -> String {
+/// A question with its answer.
+pub fn said(of: &Question, origin: &str) -> String {
     let mut said = format!(
         "{} {}",
         read_from(&of.of, origin),
@@ -120,6 +121,23 @@ fn named(of: &Question) -> impl Iterator<Item = &Words> {
         What::Length(..) | What::Number(_) | What::Json | What::Other(_) => None,
     };
     of.example.iter().chain(what)
+}
+
+/// What the page checks of these sources on the way: each part that was asked about, by the way to it, with what it has to be.
+pub fn checks(asked: &Trail, is_of: impl Fn(&str) -> bool) -> Vec<(Vec<String>, String)> {
+    let mut all: Vec<(Vec<String>, String)> = Vec::new();
+    for of in asked.questions() {
+        let [from] = &of.of[..] else { continue };
+        if !is_of(&from.source) || of.is_given {
+            continue;
+        }
+        let check = (from.path.clone(), answered(&of.what, of.yes));
+        if !all.contains(&check) {
+            all.push(check);
+        }
+    }
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all
 }
 
 /// How a path to a record is told: its questions, those of them that decide whether it comes to that record or what that says, and whether the

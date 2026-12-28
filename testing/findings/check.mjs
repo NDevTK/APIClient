@@ -48,6 +48,12 @@ const server = createServer((req, res) => {
     all.add(path.slice('/fired-'.length));
     return res.end();
   }
+  const answers = host === 'attacker.test' && rows.find((r) => r.serve && path === `/reply-${r.id}`);
+  if (answers) {
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('content-type', answers.sink === 'script.src' ? 'text/javascript' : 'text/html');
+    return res.end(filled(answers.serve, answers.id));
+  }
   if (host === 'attacker.test' && path === '/done') {
     res.end();
     return done(all);

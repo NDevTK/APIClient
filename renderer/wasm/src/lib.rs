@@ -7,6 +7,7 @@ mod body;
 mod compiler;
 mod defined;
 mod emit;
+mod js_string;
 mod module;
 mod numeric;
 mod op;
@@ -17,6 +18,7 @@ mod types;
 pub use atomic::{Access, Does};
 pub use compiler::{Compiler, Step};
 pub use defined::{Composite, Field, Storage, Types};
+pub use js_string::{Builtin, Given, Options, SET};
 pub use module::{
     Catch, Caught, Constant, Data, Element, Function, Handler, Init, Items, Kind, Mode, Module,
 };

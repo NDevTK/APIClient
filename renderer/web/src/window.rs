@@ -40,7 +40,6 @@ use renderer_js::machine::{A, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row, tag};
-use renderer_js::property::Key;
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -617,10 +616,8 @@ pub fn begin_worker(
         set_address(interpreter, mem, address);
     }
     // These are a window's.
-    for name in ["print", "unknown"] {
-        let key = Key::Name(interpreter.store.name(name));
-        interpreter.delete(mem, global, key);
-    }
+    let gone = ["print", "unknown"].map(|name| interpreter.store.name(name));
+    interpreter.take_names(mem, global, |name| gone.contains(&name));
     hides(interpreter, mem);
 }
 
@@ -1235,7 +1232,7 @@ fn hides(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     if !is_isolated(interpreter, mem) {
         let global = interpreter.intrinsic(mem, Intrinsic::Global);
         let name = interpreter.store.name("SharedArrayBuffer");
-        interpreter.delete(mem, global, Key::Name(name));
+        interpreter.take_names(mem, global, |of| of == name);
     }
 }
 

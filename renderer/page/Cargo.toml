@@ -26,6 +26,7 @@ renderer-web.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+apiclient-images.workspace = true
 csp.workspace = true
 fonts.workspace = true
 media.workspace = true

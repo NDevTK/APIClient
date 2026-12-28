@@ -173,6 +173,9 @@ pub trait Shell {
     /// Whether the page before the person is there as it was when this was asked first, with all that is in it: its pictures are decoded and
     /// drawn. It is asked again until that is so. Before its first picture a press reaches no page.
     fn is_whole(&mut self) -> bool;
+    /// The person allows a site this, by its origin, the name of a permission and one of `granted`, `denied` and `prompt`. Only a script says so: a
+    /// person answers a question or takes that back in the window.
+    fn permits(&mut self, _said: [&str; 3]) {}
     /// The person asked to close the window, which stays open until `Waker::close` closes it.
     fn closed(&mut self);
 }

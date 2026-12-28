@@ -1,0 +1,147 @@
+# Google Chrome for Testing 159.0.8154.112
+copy with 0
+it has "application/x-own" "{\"a\": \"“漢” 🙂\"}"; "text/plain" "plain"; "text/x-second" "second"; "text/html" "<b>m</b>"
+after the copy 0,,0
+paste at host: "text/plain" "plain"; "text/html" "<b>m</b>"; "application/x-own" "{\"a\": \"“漢” 🙂\"}"; "text/x-second" "second"
+items string text/plain; string text/html; string application/x-own; string text/x-second
+by other names "{\"a\": \"“漢” 🙂\"}","second","","plain","",""
+no writing null, null, InvalidStateError Failed to execute 'remove' on 'DataTransferItemList': The list is not writable., undefined
+still 4 4 ""
+item "plain"
+item "<b>m</b>"
+item "{\"a\": \"“漢” 🙂\"}"
+item "second"
+copy with 0
+it has "a/two" ""; "b/one" "again"; "" "no type"; "files" "f"; "text/uri-list" "http://c.test/"; "text/plain" "of text"; "a b" "with a space"; "web a/b" "of the web"; "downloadurl" "text/plain:a.txt:http://d.test/"; "é/漢" "letters"; "image/png" "no picture"; "text/rtf" "{rtf}"; "text/x-moz-url" "moz"; "chromium/x-web-custom-data" "its own"
+after the copy 0,,0
+paste at host: "text/plain" "of text"; "" "no type"; "a b" "with a space"; "a/two" ""; "b/one" "again"; "chromium/x-web-custom-data" "its own"; "files" "f"; "text/rtf" ""; "text/uri-list" "http://c.test/"; "text/x-moz-url" "moz"; "web a/b" "of the web"; "é/漢" "letters"; "Files" "f"
+items string text/plain; string ; string a b; string a/two; string b/one; string chromium/x-web-custom-data; string files; file image/png; string text/rtf; string text/uri-list; string text/x-moz-url; string web a/b; string é/漢
+by other names "","","http://c.test/","of text","",""
+no writing null, null, InvalidStateError Failed to execute 'remove' on 'DataTransferItemList': The list is not writable., undefined
+still 13 13 ""
+item "of text"
+item "no type"
+item "with a space"
+item ""
+item "again"
+item "its own"
+item "f"
+item ""
+item "http://c.test/"
+item "moz"
+item "of the web"
+item "letters"
+read text/plain
+after the copy 0,,0
+paste at rich: "text/plain" "of text"; "" "no type"; "a b" "with a space"; "a/two" ""; "b/one" "again"; "chromium/x-web-custom-data" "its own"; "files" "f"; "text/rtf" ""; "text/uri-list" "http://c.test/"; "text/x-moz-url" "moz"; "web a/b" "of the web"; "é/漢" "letters"; "Files" "f"
+items string text/plain; string ; string a b; string a/two; string b/one; string chromium/x-web-custom-data; string files; file image/png; string text/rtf; string text/uri-list; string text/x-moz-url; string web a/b; string é/漢
+by other names "","","http://c.test/","of text","",""
+no writing null, null, InvalidStateError Failed to execute 'remove' on 'DataTransferItemList': The list is not writable., undefined
+still 13 13 ""
+beforeinput insertFromPaste null "text/plain" "of text"; "" "no type"; "a b" "with a space"; "a/two" ""; "b/one" "again"; "chromium/x-web-custom-data" "its own"; "files" "f"; "text/rtf" ""; "text/uri-list" "http://c.test/"; "text/x-moz-url" "moz"; "web a/b" "of the web"; "é/漢" "letters"; "Files" "f"
+textInput  "" undefined
+input insertFromPaste null "text/plain" "of text"; "" "no type"; "a b" "with a space"; "a/two" ""; "b/one" "again"; "chromium/x-web-custom-data" "its own"; "files" "f"; "text/rtf" ""; "text/uri-list" "http://c.test/"; "text/x-moz-url" "moz"; "web a/b" "of the web"; "é/漢" "letters"; "Files" "f"
+abof text
+item "of text"
+item "no type"
+item "with a space"
+item ""
+item "again"
+item "its own"
+item "f"
+item ""
+item "http://c.test/"
+item "moz"
+item "of the web"
+item "letters"
+after the copy 0,,0
+paste at field: "text/plain" "of text"; "" "no type"; "a b" "with a space"; "a/two" ""; "b/one" "again"; "chromium/x-web-custom-data" "its own"; "files" "f"; "text/rtf" ""; "text/uri-list" "http://c.test/"; "text/x-moz-url" "moz"; "web a/b" "of the web"; "é/漢" "letters"; "Files" "f"
+items string text/plain; string ; string a b; string a/two; string b/one; string chromium/x-web-custom-data; string files; file image/png; string text/rtf; string text/uri-list; string text/x-moz-url; string web a/b; string é/漢
+by other names "","","http://c.test/","of text","",""
+no writing null, null, InvalidStateError Failed to execute 'remove' on 'DataTransferItemList': The list is not writable., undefined
+still 13 13 ""
+beforeinput insertFromPaste "of text" null
+textInput  "of text" undefined
+input insertFromPaste "of text" null
+cd
+item "of text"
+item "no type"
+item "with a space"
+item ""
+item "again"
+item "its own"
+item "f"
+item ""
+item "http://c.test/"
+item "moz"
+item "of the web"
+item "letters"
+copy with 0
+it has "only/one" "alone"
+after the copy 0,,0
+paste at host: "only/one" "alone"
+items string only/one
+by other names "","","","","alone",""
+no writing null, null, InvalidStateError Failed to execute 'remove' on 'DataTransferItemList': The list is not writable., undefined
+still 1 1 ""
+item "alone"
+after the copy 0,,0
+paste at rich: "only/one" "alone"
+items string only/one
+by other names "","","","","alone",""
+no writing null, null, InvalidStateError Failed to execute 'remove' on 'DataTransferItemList': The list is not writable., undefined
+still 1 1 ""
+beforeinput insertFromPaste null "only/one" "alone"
+item "alone"
+after the copy 0,,0
+paste at field: "only/one" "alone"
+items string only/one
+by other names "","","","","alone",""
+no writing null, null, InvalidStateError Failed to execute 'remove' on 'DataTransferItemList': The list is not writable., undefined
+still 1 1 ""
+beforeinput insertFromPaste null null
+textInput  "" undefined
+input insertFromPaste null null
+cd
+item "alone"
+copy with 0
+it has "a/b" "x"; "i/tem" "of items"
+Failed to execute 'add' on 'DataTransferItemList': An item already exists for type 'z/z'.
+now "a/b" "x"; "z/z" "again"
+after the copy 0,,0
+paste at host: "a/b" "x"; "z/z" "again"
+items string a/b; string z/z
+by other names "","","","","",""
+no writing null, null, InvalidStateError Failed to execute 'remove' on 'DataTransferItemList': The list is not writable., undefined
+still 2 2 ""
+item "x"
+item "again"
+cut with 0
+it has "a/b" 70000; "c/d" "\u0000\ud800z"
+after the copy 0,,0
+paste at host: "a/b" 70000; "c/d" "\u0000\ud800z"
+items string a/b; string c/d
+by other names "","","","","",""
+no writing null, null, InvalidStateError Failed to execute 'remove' on 'DataTransferItemList': The list is not writable., undefined
+still 2 2 ""
+item 70000
+item "\u0000\ud800z"
+copy with 0
+it has 
+after the copy 0,,0
+paste at host: "a/b" 70000; "c/d" "\u0000\ud800z"
+items string a/b; string c/d
+by other names "","","","","",""
+no writing null, null, InvalidStateError Failed to execute 'remove' on 'DataTransferItemList': The list is not writable., undefined
+still 2 2 ""
+item 70000
+item "\u0000\ud800z"
+wrote
+after the copy 0,,0
+paste at host: "text/plain" "of a script"
+items string text/plain
+by other names "","","","of a script","",""
+no writing null, null, InvalidStateError Failed to execute 'remove' on 'DataTransferItemList': The list is not writable., undefined
+still 1 1 ""
+item "of a script"
+done

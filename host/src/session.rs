@@ -9,12 +9,12 @@ use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use apiclient_messages::visit::{
-    Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Delta, Dialog, Did, Disposition, Hints,
-    How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType, Opens, Owner,
-    Permission, Permits, Permitted, Picks, Pointer, Policy, Size, Stores, Target, Window, Within,
-    Zoom,
+    Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Copied as Clipped, Delta, Dialog, Did,
+    Disposition, Hints, How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType,
+    Opens, Owner, Permission, Permits, Permitted, Picks, Pointer, Policy, Rows, Size, Stores,
+    Target, Window, Within, Zoom,
 };
-use apiclient_messages::{Bytes, Document, List, On, Request, Str};
+use apiclient_messages::{Bytes, Document, List, On, Request, Str, custom_data};
 use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
 use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
@@ -43,6 +43,7 @@ use crate::accelerators::Command;
 use crate::browser_list::{BrowserId, BrowserList};
 use crate::clipboard_reads::ClipboardReads;
 use crate::context_menu::{self, Does};
+use crate::copied_picture::CopiedPicture;
 use crate::data_url;
 use crate::download_name::{self, Asked};
 use crate::downloads::{self, Downloads, From};
@@ -79,6 +80,7 @@ use crate::record_detail::COPY_FORMS;
 use crate::record_list::Copied;
 use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
+use crate::send_form::Asks;
 use crate::session_store::{self, SessionStore};
 use crate::site::Site;
 use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
@@ -343,7 +345,7 @@ struct View {
     is_panel_open: bool,
     /// The window has the whole screen, by F11, and shows nothing of the browser's own above the page.
     is_full: bool,
-    /// The person clicked in the page last, and it has the keys.
+    /// The page has the keys, unless something of the browser's own over it has them: the person clicked not in the panel last.
     is_in_page: bool,
     panel_width: PanelWidth,
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
@@ -407,6 +409,7 @@ pub struct Session {
     visited: HistoryStore,
     permissions: PermissionStore,
     clipboard_reads: ClipboardReads,
+    copied_picture: CopiedPicture,
     kept: SessionStore,
     engine: SearchEngine,
     solving: Solving,
@@ -481,7 +484,7 @@ impl View {
             history_page: HistoryPage::default(),
             is_panel_open,
             is_full: false,
-            is_in_page: false,
+            is_in_page: true,
             panel_width,
             areas: [[0; 2]; 3],
             display: None,
@@ -515,11 +518,6 @@ impl View {
     fn is_through(&mut self, solving: &Solving) {
         let is_ready = self.panel_page.own.is_ready(solving);
         if let Some(given) = self.given.take_if(|_| is_ready) {
-            eprintln!(
-                "ZZ {:.0} through after {:.1}",
-                zz_now(),
-                given.elapsed().as_secs_f64() * 1e3
-            );
             self.took = given.elapsed();
         }
     }
@@ -536,16 +534,8 @@ impl View {
         let areas = (self.areas[1], self.scale());
         let is_due = self.is_panel_due && self.is_panel_open && !self.is_held;
         if is_due && self.panel_page.is_ready((pump, &mut *solving), areas) {
-            let zz = Instant::now();
             let state = self.panel.state(store, zone, speakers);
-            let zs = zz.elapsed();
             self.panel_page.show(solving, state);
-            eprintln!(
-                "ZZ {:.0} shows: state {:.1} show {:.1}",
-                zz_now(),
-                zs.as_secs_f64() * 1e3,
-                (zz.elapsed() - zs).as_secs_f64() * 1e3
-            );
             self.is_panel_due = false;
             self.given = Some(Instant::now());
         }
@@ -799,6 +789,7 @@ impl Session {
             engine,
             permissions,
             clipboard_reads: ClipboardReads::default(),
+            copied_picture: CopiedPicture::default(),
             solving,
             tabs,
             closed: Vec::new(),
@@ -1665,6 +1656,7 @@ impl Session {
                 length: document.length,
                 is_anew: self.tabs[tab].is_anew,
                 is_for_own_site: document.is_for_own_site,
+                reached: document.reached,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
@@ -1989,6 +1981,7 @@ impl Session {
             Did::Cursor { name } => return self.points((page, of), &name),
             Did::Copies { clip } => return self.copies((page, of), clip),
             Did::Under { link, title } => return self.is_under((page, of), &link, &title),
+            Did::CopiesRows { rows } => return self.copies_rows((page, of), &rows),
             Did::Menu { asked } => return self.opens_menu((page, of), asked),
             Did::Found {
                 number,
@@ -2118,6 +2111,7 @@ impl Session {
             | Did::Cursor { .. }
             | Did::Under { .. }
             | Did::Copies { .. }
+            | Did::CopiesRows { .. }
             | Did::Menu { .. }
             | Did::Found { .. }
             | Did::Picks { .. }
@@ -2498,6 +2492,8 @@ impl Session {
         let bytes = clip.as_ref().map_or(0, |clip| {
             clip.text.as_ref().map_or(0, |text| text.len())
                 + clip.html.as_ref().map_or(0, |html| html.len())
+                + clip.picture.as_ref().map_or(0, |file| file.len())
+                + clip.custom.as_ref().map_or(0, |of| of.len())
         });
         if let Some(number) = self.clipboard_reads.is_there(root, bytes, Instant::now()) {
             self.solving.has_clipboard(root, number, clip.as_ref());
@@ -3122,8 +3118,7 @@ impl Session {
         // A loop that has ended takes no waker.
         let _ = link.waker.send(self.pump.waker());
         let mut view = View::new(link, confirm, (panel_width, is_panel_open));
-        let tab = &self.tabs[self.tabs.active(id)];
-        (view.is_popup, view.is_in_page) = (is_popup, tab.solved.is_some());
+        view.is_popup = is_popup;
         self.views.insert(id, view);
     }
 
@@ -3190,7 +3185,7 @@ impl Session {
                 self.is_changed(next);
                 self.loads_restored(next);
                 let view = self.views.get_mut(&from).expect("it is there");
-                view.is_in_page = self.tabs[next].solved.is_some();
+                view.is_in_page = true;
                 view.panel.leave_field();
             }
             false => self.view_goes(from),
@@ -3199,7 +3194,7 @@ impl Session {
         self.solving.comes_to_front(self.tabs[tab].window);
         self.is_changed(tab);
         let view = self.views.get_mut(&now).expect("it is there");
-        view.is_in_page = self.tabs[tab].solved.is_some();
+        view.is_in_page = true;
         (view.link.raise)();
     }
 
@@ -3387,7 +3382,7 @@ impl Session {
         let Some(view) = self.views.get_mut(&at).filter(|_| tab != was) else {
             return;
         };
-        view.is_in_page = self.tabs[tab].solved.is_some();
+        view.is_in_page = true;
         view.panel.leave_field();
     }
 
@@ -3695,6 +3690,7 @@ impl Session {
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
                                        "provenance": format!("{:?}", row.provenance),
+                                       "attacked": row.attacked.as_ref().map(|run| stated(&run.steps)),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
@@ -3717,11 +3713,10 @@ impl Session {
                     );
                 }
             }
-            solving::Said::Composed(number, of) => {
-                eprintln!(
-                    "[host] @COMPOSED {}",
-                    json_object!("url": document.url(), "number": number, "what": format!("{of:?}"))
-                );
+            solving::Said::Composed(number, came) => {
+                for view in self.views.values_mut() {
+                    view.changed |= view.panel.composed(number, &came);
+                }
             }
             solving::Said::Threw(what, on) => eprintln!(
                 "[host] @THREW {}",
@@ -3749,8 +3744,7 @@ impl Session {
             self.room = None;
             return;
         }
-        let most = std::thread::available_parallelism().map_or(1, |n| n.get().max(2) - 1);
-        while self.solving.running() < most {
+        while self.solving.has_slot() {
             let next = self.solving.ready(Instant::now());
             let Some((page, _)) = next.min_by_key(|(page, had)| (Some(*page) != shown, *had))
             else {
@@ -4049,6 +4043,21 @@ impl Session {
         }
         view.changed |= view.news_at().is_some_and(|at| at <= Instant::now());
         view.changed |= view.tells_at.is_some_and(|at| at <= Instant::now());
+        while let Some(asks) = view.panel.take_asks() {
+            view.changed = true;
+            match asks {
+                Asks::Composes(of, set, renewed) => {
+                    let zone = &mut self.zone;
+                    let cookies = |document: &DocumentRecord| {
+                        let site = Site::of_origin(document.origin());
+                        zone.document_cookies((document, &site))
+                    };
+                    let number = self.solving.composes(&of, &set, &renewed, cookies);
+                    view.panel.composes(number);
+                }
+                Asks::Stops(of, number) => self.solving.stops_composing(&of, number),
+            }
+        }
         for (n, leaving) in view.panel.take_sends() {
             let fetch = match leaving {
                 Leaving::First(mut request, site) => {
@@ -4060,7 +4069,7 @@ impl Session {
             self.waiting.insert(fetch, Then::PersonSend(at, n));
         }
         // An opened proof is a load, since its payload runs as its page's own code does.
-        if let Some(address) = view.panel.take_opened(self.store.feed()) {
+        if let Some(address) = view.panel.take_opened() {
             self.goes_to(tab, &address, Named::Attack);
         }
         self.settle();
@@ -4194,9 +4203,8 @@ impl Session {
                 self.pasting = None;
                 match (to, &contents.text) {
                     (Some(to), _) if self.hearer == Some(to) => {
-                        let clip = clip_of(contents);
-                        if clip.text.is_some() || clip.html.is_some() {
-                            self.solving.pastes(to, &clip);
+                        if contents != Contents::default() {
+                            self.solving.pastes(to, &clip_of(contents));
                         } else {
                             says_no_paste(
                                 "the clipboard has another text than at the key, or none",
@@ -4208,6 +4216,10 @@ impl Session {
                     }
                     _ => says_no_paste("something else has the keys by now"),
                 }
+            }
+            PersonAct::Permits([origin, name, state]) => {
+                let site = self.permissions.is_told(&origin, &name, &state);
+                self.is_permitted_anew(&site.expect("a permission of a site"));
             }
             PersonAct::Clipboard(root, contents) => self.has_clipboard(root, Some(contents)),
             PersonAct::Key(key) => {
@@ -4498,12 +4510,33 @@ impl Session {
         });
     }
 
-    /// The page that the person has before them puts this on the clipboard, for what they did in it just now.
-    fn copies(&mut self, root: solving::Root, clip: Clip) {
+    /// When the person did in the page what it may put something on the clipboard for, if they have it before them.
+    ///
+    /// Residual. Not covered: a script's write whose parts come later than that holds, which Chrome judges as `write()` is called. The next
+    /// diff builds: a `Did` that says so then, whose leave the parts have. Absence shows as: a button that copies what it has to fetch
+    /// first, and copies nothing where that takes long.
+    fn may_copy(&self, root: Root) -> Result<Instant, String> {
         let tab = self.tab_of(root).filter(|_| !self.views.is_empty());
         let is_shown = tab.is_some_and(|tab| self.tabs.is_active(tab));
-        let refused = match is_shown && self.solving.is_active(root.0) {
-            true => {
+        let act = self.solving.active_since(root.0).filter(|_| is_shown);
+        act.ok_or_else(|| "no act of the person's is behind it".to_owned())
+    }
+
+    fn copies_rows(&mut self, root: Root, rows: &Rows) {
+        let taken = self.may_copy(root).and_then(|act| {
+            let taken = self.copied_picture.takes(root, act, rows);
+            taken.map_err(str::to_owned)
+        });
+        if let Err(why) = taken {
+            eprintln!("[host] @COPYREFUSED {}", json_object!("why": why));
+        }
+    }
+
+    /// The page that the person has before them puts this on the clipboard, for what they did in it just now.
+    fn copies(&mut self, root: Root, clip: Clipped) {
+        let picture = self.copied_picture.taken(root);
+        let refused = match self.may_copy(root) {
+            Ok(_) => {
                 let markup = |html: Str<MARKUP>| Markup {
                     text: html.to_string(),
                     part: None,
@@ -4511,10 +4544,18 @@ impl Session {
                 let contents = Contents {
                     text: clip.text.map(|text| text.to_string()),
                     html: clip.html.map(markup),
+                    picture: picture.filter(|_| clip.has_picture),
+                    // Other programs read the bytes, so they are what they say.
+                    custom: (clip.custom)
+                        .filter(|of| custom_data::read(of).is_some())
+                        .map(|of| of.to_vec()),
                 };
-                clipboard::write(Selection::Clipboard, contents).err()
+                match contents == Contents::default() {
+                    true => Some("nothing of it came whole".to_owned()),
+                    false => clipboard::write(Selection::Clipboard, contents).err(),
+                }
             }
-            false => Some("no act of the person's is behind it".to_owned()),
+            Err(why) => Some(why),
         };
         if let Some(why) = refused {
             eprintln!("[host] @COPYREFUSED {}", json_object!("why": why));
@@ -4661,15 +4702,9 @@ impl Session {
                 InPanel::Key(key) => {
                     view.changed = true;
                     // One that the panel has no use for scrolls its document.
-                    let zz = Instant::now();
-                    let zk = key.pressed && view.panel.key(&key);
-                    eprintln!(
-                        "ZZ {:.0} key {} took {:.1}",
-                        zz_now(),
-                        key.key,
-                        zz.elapsed().as_secs_f64() * 1e3
-                    );
-                    if !zk && let (Some(page), Some(given)) = (page, keyed(&key)) {
+                    if !(key.pressed && view.panel.key(&key))
+                        && let (Some(page), Some(given)) = (page, keyed(&key))
+                    {
                         if is_enter(&key) {
                             view.is_acted(page);
                         }
@@ -4867,7 +4902,8 @@ impl Session {
     fn edits_address(&mut self, at: BrowserId) -> &mut Omnibox {
         let view = self.views.get_mut(&at);
         let view = view.expect("the person acts in a window");
-        view.is_in_page = false;
+        // Once the bar has the keys no more, the page has them.
+        view.is_in_page = true;
         view.panel.leave_field();
         let tab = self.tabs.active(at);
         let of = &mut self.tabs[tab];
@@ -5144,6 +5180,8 @@ fn clip_of(contents: Contents) -> Clip {
             .filter(|of| !of.is_empty())
             .and_then(Str::new),
         part: html.part,
+        picture: contents.picture.and_then(|of| Bytes::new(of.file)),
+        custom: contents.custom.and_then(Bytes::new),
     }
 }
 
@@ -5327,9 +5365,4 @@ fn sender(sender: &SentBy) -> Option<Speaker> {
         top_level_site: sender.top_level_site.clone()?,
         place: "the page".to_owned(),
     })
-}
-
-fn zz_now() -> f64 {
-    static BEGAN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    BEGAN.get_or_init(Instant::now).elapsed().as_secs_f64() * 1e3
 }

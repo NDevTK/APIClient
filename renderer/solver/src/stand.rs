@@ -125,6 +125,16 @@ impl Stand {
         }
     }
 
+    /// The same of a path whose world went.
+    pub fn gone(way: Way) -> Stand {
+        Stand {
+            root: None,
+            replay: Some(Replay::of(&way)),
+            way: way.start(way.all_texts()),
+            owed: 0,
+        }
+    }
+
     /// Lets the world go.
     ///
     /// Residual: it is made again from the page's start and not from the nearest world that still stands on its way there. The diff that
@@ -150,6 +160,7 @@ impl Item {
                     aim.let_go();
                 }
             }
+            Item::Side(side) => side.let_go(),
             Item::Seek(seek) => seek.let_go(),
             Item::Attack(attack) => attack.let_go(),
         }

@@ -35,6 +35,8 @@ pub enum Fault {
     /// It throws a TypeError or a RangeError with this message.
     Type(&'static str),
     Range(&'static str),
+    /// A method is called on undefined or null.
+    This,
     /// ECMAScript §7.1.13 ToBigInt ( argument ) of this value throws, and §21.2.1.1.1 NumberToBigInt ( number ) of this one.
     NoBigInt(Value),
     Fraction(f64),

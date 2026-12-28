@@ -37,6 +37,8 @@ pub enum Ask {
         /// The recorded requests a trial of it releases, as `METHOD url`.
         released: Vec<String>,
     },
+    /// The page of this address, which has it send these requests for the person, as `METHOD url`: what the solver ran and held back.
+    Open { address: String, sends: Vec<String> },
     /// The person's send from the solver panel: one request, whose method, address, header fields and cookies' names are
     /// the lines before the body.
     Send { head: Vec<String>, body: Vec<u8> },
@@ -221,6 +223,33 @@ fn send_lines(head: &[String], body: &[u8], cols: u32, room: u32) -> (Vec<String
     (lines, true)
 }
 
+/// The lines of a page to open that sends something, and whether they show all of it.
+fn open_lines(address: &str, sends: &[String], cols: u32, room: u32) -> (Vec<String>, bool) {
+    let mut lines = vec!["Open this page?".to_owned(), String::new()];
+    wrap(&printable(address), cols as usize, 2, &mut lines);
+    lines.extend([
+        String::new(),
+        "The page then sends, for real and as you:".to_owned(),
+    ]);
+    for of in sends {
+        wrap(
+            &format!("  {}", printable(of)),
+            cols as usize,
+            2,
+            &mut lines,
+        );
+    }
+    lines.extend([
+        String::new(),
+        "It may change something on the server.".to_owned(),
+    ]);
+    if cols < 24 || lines.len() >= room as usize {
+        let small = "The window is too small to show this address.".to_owned();
+        return (vec![small], false);
+    }
+    (lines, true)
+}
+
 /// `c` laid out in the middle of a window `width` by `height`.
 fn layout(c: &Confirmation, width: u32, height: u32, scale: f64) -> Layout {
     let px = (scale.round() as u32).max(1);
@@ -242,6 +271,10 @@ fn layout(c: &Confirmation, width: u32, height: u32, scale: f64) -> Layout {
         } => {
             let (lines, fits) = grant_lines(origin, permits, released, cols, room);
             (lines, fits, ("Confirm", "Cancel"))
+        }
+        Ask::Open { address, sends } => {
+            let (lines, fits) = open_lines(address, sends, cols, room);
+            (lines, fits, ("Open", "Cancel"))
         }
         Ask::Send { head, body } => {
             let (lines, fits) = send_lines(head, body, cols, room);
