@@ -50,8 +50,8 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
-    Act, Browser, Changed, Entry, Framing, Happened, Hints, How, Key, Keys, Noted, Pointer, Visit,
-    Window,
+    Act, Browser, Changed, Entry, File, Framing, Happened, Hints, How, Key, Keys, Noted, Pointer,
+    Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{

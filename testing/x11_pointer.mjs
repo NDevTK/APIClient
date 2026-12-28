@@ -50,7 +50,10 @@ export async function pointerOf(pid) {
     of[0] = 73; of[1] = 2; of.writeUInt16LE(5, 2); of.writeUInt32LE(root, 4); of.writeInt16LE(x, 8); of.writeInt16LE(y, 10);
     of.writeUInt16LE(width, 12); of.writeUInt16LE(height, 14); of.writeUInt32LE(0xffffffff, 16);
     socket.write(of);
-    const head = await read(32), all = await read(head.readUInt32LE(4) * 4);
+    // The server tells every client of another keyboard, by an event before the answer.
+    let head = await read(32);
+    while (head[0] > 1) head = await read(32);
+    const all = await read(head.readUInt32LE(4) * 4);
     if (head[0] !== 1 || all.length !== width * height * 4) throw new Error(`no picture of the screen: ${head.toString('hex')}`);
     const out = Buffer.alloc(width * height * 3);
     for (let i = 0; i < width * height; i++) for (let k = 0; k < 3; k++) out[i * 3 + k] = all[i * 4 + 2 - k];

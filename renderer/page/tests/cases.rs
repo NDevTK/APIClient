@@ -18,9 +18,9 @@ use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Comes, Destination, Ends, Filter, Happened, Heard, ImageFile,
-    Images, Key, Keys, Leaves, Noted, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit,
-    Wants, Window, picker,
+    Act, Answer, Asked, Changed, Comes, Destination, Ends, File, Filter, Happened, Heard,
+    ImageFile, Images, Key, Keys, Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use,
+    Visit, Wants, Window, picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -235,7 +235,8 @@ fn acts(markup: &str) -> Vec<Vec<Changed<'_>>> {
     let mut act = |act| {
         let act: &str = act;
         let words: Vec<&str> = act.split_whitespace().collect();
-        let clicks = words.get(2).map_or(1, |clicks| number(clicks) as u32);
+        let clicks = words.get(2).and_then(|clicks| clicks.parse().ok());
+        let clicks: u32 = clicks.unwrap_or(1);
         pointer.act = match words[0] {
             "size" => {
                 let (width, height) = words[1].split_once('x').expect("two sides");
@@ -266,6 +267,23 @@ fn acts(markup: &str) -> Vec<Vec<Changed<'_>>> {
                 Act::Release(button, clicks)
             }
             "wheel" => Act::Wheel([number(words[1]), number(words[2])]),
+            // Files that have their names in them.
+            "choose" => {
+                let files = words[1..].iter().map(|name| File {
+                    name: (*name).to_owned(),
+                    kind: match name.rsplit_once('.') {
+                        Some((_, "txt")) => "text/plain",
+                        Some((_, "png")) => "image/png",
+                        _ => "",
+                    }
+                    .to_owned(),
+                    modified: 1e12,
+                    bytes: name.as_bytes().to_vec(),
+                });
+                let files: Box<[File]> = files.collect();
+                let files: Option<&'static [File]> = Some(Box::leak(files));
+                return Changed::Chosen(0, files.filter(|files| !files.is_empty()));
+            }
             "down" | "up" => return key(words[1], words[0] == "down", &mut pointer.keys),
             name => panic!("nobody does {name}"),
         };
@@ -329,19 +347,23 @@ impl Images for Files {
     }
 }
 
-/// Does what who runs the page does for it: shows the last picker that it asked for, and has the clipboard have what it copies. Whether there
-/// was a picker.
-fn serves(pages: &mut Pages<'_>, world: &mut World, clipboard: &mut String) -> bool {
-    let all = pages.happened(world).into_iter();
-    let picks = |noted: Noted| match noted.what {
-        Happened::Picks { number, size, .. } => Some((number, size)),
-        Happened::Copies(text) => {
-            *clipboard = text;
-            None
+/// Does what who runs the page does for it: shows the last picker that it asked for, has the clipboard have what it copies, and keeps in `asked` the
+/// number under which it asks for files. Whether there was a picker.
+fn serves(
+    pages: &mut Pages<'_>,
+    world: &mut World,
+    (clipboard, asked): (&mut String, &mut u32),
+) -> bool {
+    let mut last = None;
+    for noted in pages.happened(world) {
+        match noted.what {
+            Happened::Picks { number, size, .. } => last = Some((number, size)),
+            Happened::Copies(text) => *clipboard = text,
+            Happened::Chooses { number, .. } => *asked = number,
+            _ => {}
         }
-        _ => None,
-    };
-    let Some((number, size)) = all.filter_map(picks).next_back() else {
+    }
+    let Some((number, size)) = last else {
         return false;
     };
     let shown = Changed::Picker {
@@ -362,11 +384,13 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let (units, encoding) = encoding::text(&bytes, Kind::Html, None, None);
     let markup = String::from_utf16(&units).expect("whole characters");
     let mut acts = acts(&markup).into_iter();
+    let mut asked = 0;
     let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
-    pages.notes = name.starts_with("picker") || name == "clipboard";
+    let is_served = name.starts_with("picker") || name.starts_with("file");
+    pages.notes = is_served || name == "clipboard";
     let mut clipboard = String::new();
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
@@ -582,7 +606,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 for threw in pages.threw() {
                     eprintln!("{name}: not caught: {threw}");
                 }
-                if serves(&mut pages, &mut world, &mut clipboard) {
+                if serves(&mut pages, &mut world, (&mut clipboard, &mut asked)) {
                     continue;
                 }
                 if let Some(act) = acts.next() {
@@ -590,6 +614,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         match act {
                             Changed::Pastes(_) => {
                                 pages.changed(&mut world, &Changed::Pastes(&clipboard));
+                            }
+                            Changed::Chosen(_, files) => {
+                                pages.changed(&mut world, &Changed::Chosen(asked, *files));
                             }
                             act => pages.changed(&mut world, act),
                         }
@@ -1100,6 +1127,11 @@ fn a_calendar_has_the_keys_as_in_chrome() {
 #[test]
 fn a_colour_has_the_keys_as_in_chrome() {
     check("picker-colours");
+}
+
+#[test]
+fn files_that_are_chosen_are_there_as_in_chrome() {
+    check("files-chosen");
 }
 
 #[test]

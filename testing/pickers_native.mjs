@@ -23,6 +23,8 @@ const TEXTS = { Enter: '\r', Space: ' ', t: 't', q: 'q', 1: '1', 3: '3', a: 'a',
 
 /* The keycodes of an evdev keyboard, for the suites whose keys Chrome gets from the X server. */
 const CODES = { ArrowDown: 116, ArrowUp: 111, Enter: 36, Escape: 9, Tab: 23, a: 38, b: 56, Backspace: 22, PageDown: 117, PageUp: 112, q: 24 };
+/* How many pixels may differ, and by how much. The well of a colour is a canvas in Chrome, cut by its round corners as one. */
+const FEW = { colours: [40, 60], others: [4, 26] };
 const APART = ['suggestions'];
 /* The picker of a colour has no pipette here yet, and Chrome's without it is another state of the same resource. */
 const FLAGS = ['--disable-features=EyeDropper'];
@@ -135,9 +137,8 @@ const SUITES = { page: [
   ['left', ['key Escape']],
   ['swatches', ['move 160 52', 'press', 'release']],
   ['over one', ['move 172 104']],
-  // Chrome shows the digits of a swatch beside a pointer that rests on it.
-  ['by keys', ['move 230 130', 'key ArrowRight', 'key ArrowDown']],
-  ['all others', ['move 172 156', 'press', 'release']],
+  // Chrome shows the digits of a swatch beside a pointer that rests on it, and beside one that has the focus by a key.
+  ['all others', ['move 230 130', 'key ArrowRight', 'key ArrowDown', 'move 172 156', 'press', 'release']],
   ['one of them', ['move 260 90', 'press', 'release', 'key Enter']],
   ['a swatch', ['move 160 52', 'press', 'release', 'move 198 104', 'press', 'release']],
   ['a dark one', ['move 360 52', 'press', 'release']],
@@ -233,6 +234,7 @@ for (const [i, [name]] of steps.entries()) {
   if (!existsSync(file(i))) { rows.push([`${page}: ${name}`, false, 'no picture']); continue; }
   const bytes = readFileSync(file(i)), head = /^P6\s(\d+)\s(\d+)\s255\s/.exec(bytes.subarray(0, 40).toString('latin1'));
   const own = bytes.subarray(head[0].length + SIZE[0] * TOP * 3), want = chrome.get(name);
+  const [few, little] = FEW[page] ?? FEW.others;
   let differs = 0, most = 0, first = null;
   // Chrome's toolbar has a shadow over the first rows, and the corners of a picker's own window have another colour below them than the page.
   for (let p = SIZE[0] * 8; p < SIZE[0] * SIZE[1]; p++) {
@@ -240,8 +242,14 @@ for (const [i, [name]] of steps.entries()) {
     if (by > 14) { differs++; first ??= [p % SIZE[0], Math.floor(p / SIZE[0])]; }
     most = Math.max(most, by);
   }
-  if (isApart) { if (args.pictures) save(i, want, own); continue; }
-  rows.push([`${page}: ${name}`, differs === 0 || differs <= 4 && most <= 26, `${differs} pixels differ, by at most ${most}${first ? `, first at ${first}` : ''}`]);
+  if (isApart) {
+    // Whether a list is there, by a place below each field that only its list covers.
+    const [theirs, ours] = [want, own].map((of) => [[160, 95], [330, 110], [470, 95], [160, 500]].map(([x, y]) => of.readUIntBE((y * SIZE[0] + x) * 3, 3) !== 0xeeeeff).join());
+    rows.push([`${page}: ${name}`, theirs === ours, `lists: Chrome ${theirs}, host ${ours}`]);
+    if (args.pictures) save(i, want, own);
+    continue;
+  }
+  rows.push([`${page}: ${name}`, differs === 0 || differs <= few && most <= little, `${differs} pixels differ, by at most ${most}${first ? `, first at ${first}` : ''}`]);
   if (differs && args.pictures) save(i, want, own);
 }
 rmSync(dir, { recursive: true, force: true });

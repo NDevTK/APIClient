@@ -1,10 +1,10 @@
 //! The one picker that the window may have open, as the zone knows it: which document asked for it, and by which number the window's pictures and
 //! the person's acts go to it. `crate::picker` has where it stands.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use apiclient_messages::Document;
-use apiclient_messages::visit::{Input, Picks, Size};
+use apiclient_messages::visit::{Act, Input, Picks, Size};
 use raster::path::Area;
 
 use super::{DOCUMENT, PageId, Root, Solving, State};
@@ -99,6 +99,11 @@ impl Solving {
             Picked::Left(..) => self.leaves_picker(),
             Picked::Pointer(_, _, pointer) => {
                 if let Some(document) = document {
+                    // HTML §6.4.2: an act in the picker is one in the page, which may ask for another by it.
+                    let is_press = matches!(pointer.act, Act::Press { .. });
+                    if let Some(own) = self.pages.get_mut(&page).filter(|_| is_press) {
+                        own.pressed = Some(Instant::now());
+                    }
                     self.tells(page, document, Input::Pointer { pointer });
                 }
             }

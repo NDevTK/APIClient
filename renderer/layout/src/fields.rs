@@ -137,6 +137,17 @@ pub enum Held {
     Text(Vec<u16>),
 }
 
+/// ColorInputType::CreateShadowSubtree: what is in a field of a colour, which has this value.
+pub fn swatch(value: &str) -> Vec<Held> {
+    let own = format!("background-color: {value}");
+    let swatch = Part {
+        own: Some(Text::from(&own[..])),
+        ..Part::new((Pseudo::Webkit, "-webkit-color-swatch"), Vec::new())
+    };
+    let name = (Pseudo::Webkit, "-webkit-color-swatch-wrapper");
+    vec![Held::Part(Part::new(name, vec![Held::Part(swatch)]))]
+}
+
 /// What a control has in its box.
 pub enum Control {
     /// This text, or its placeholder where there is none.
