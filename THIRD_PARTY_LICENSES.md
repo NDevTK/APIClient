@@ -89,7 +89,7 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-80 drafts of the CSS Working Group and other W3C groups, each
+81 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
@@ -159,6 +159,7 @@ Copyright © 2026 World Wide Web Consortium.
 - Permissions, <https://w3c.github.io/permissions/> (fetched 2026-09-03)
 - Permissions Policy, <https://w3c.github.io/webappsec-permissions-policy/> (fetched 2026-09-03)
 - Reporting API, <https://w3c.github.io/reporting/> (fetched 2026-09-06)
+- Scroll-driven Animations Module Level 1, <https://drafts.csswg.org/scroll-animations-1/> (fetched 2026-12-28)
 - Secure Contexts, <https://w3c.github.io/webappsec-secure-contexts/> (fetched 2026-09-06)
 - Selectors Level 4, <https://drafts.csswg.org/selectors-4/> (fetched 2026-09-20)
 - Selectors Level 5, <https://drafts.csswg.org/selectors-5/> (fetched 2026-09-20)

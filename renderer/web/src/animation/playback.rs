@@ -3,7 +3,7 @@
 use super::{
     KEPT, NOTHING, PAUSES, PLAYS, State, all, all_of, apply_rate, cell, css, effect,
     effective_rate, end, keep, number, of, rate, relist, resolved, row, set, state, target, time,
-    timeline_time, timing, unheld_time,
+    timeline, timeline_time, timing, unheld_time,
 };
 use crate::member::web;
 use crate::{event, exception, platform, rendering, window};
@@ -206,6 +206,9 @@ fn notify(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value, is
 
 /// Has a frame come when the next thing of an animation is told.
 pub(super) fn plan(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: Value) {
+    if timeline::is_on_one(mem, animation) {
+        return;
+    }
     let effect = cell(mem, animation, of::EFFECT);
     let is_running = state(interpreter, mem, animation) == State::Running
         && cell(mem, animation, of::PENDING) == NOTHING;
@@ -237,6 +240,9 @@ pub(super) fn plan(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: 
 pub fn all_ready(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let document = window::document(interpreter, mem);
     for animation in all_of(interpreter.store, mem, document) {
+        if timeline::is_on_one(mem, animation) {
+            continue;
+        }
         let Some(now) = timeline_time(interpreter, mem, animation) else {
             continue;
         };
@@ -452,6 +458,7 @@ pub(super) fn cancel(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation
         tell_playback(interpreter, mem, animation, "cancel", (None, now));
     }
     css::canceled(interpreter, mem, animation);
+    set(mem, animation, of::LINKED, Value::FALSE);
     set(mem, animation, of::HOLD, Value::NULL);
     set(mem, animation, of::START, Value::NULL);
     relist(interpreter, mem, animation, false);
@@ -481,6 +488,10 @@ pub(super) fn make(
         (of::ITERATION, Value::int(0)),
         (of::IS_TRANSITION, Value::FALSE),
         (of::IS_PLAYED, Value::FALSE),
+        (of::LINKED, Value::FALSE),
+        (of::FROM, Value::int(0)),
+        (of::TO, Value::number(timeline::SPAN)),
+        (of::AT_LIMIT, Value::FALSE),
     ];
     for (at, v) in given.iter().chain(with) {
         cells[*at as usize] = *v;
