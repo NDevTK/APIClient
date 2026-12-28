@@ -7,6 +7,7 @@
 use crate::event::{self, flag};
 use crate::frames;
 use crate::member::web;
+use crate::performance;
 use crate::rendering;
 use crate::target::OUTSIDE;
 use crate::tasks;
@@ -38,7 +39,9 @@ pub fn changes(s: &mut Step<'_, '_>) -> Next {
         if is_hidden == self::is_hidden(s.interpreter, s.mem) {
             return Next::Return(Value::UNDEFINED);
         }
-        s.mem.edit(window).is_hidden = is_hidden.into();
+        performance::shifts(s.interpreter, s.mem, |mem| {
+            mem.edit(window).is_hidden = is_hidden.into();
+        });
         return tells(s, 1);
     }
     let document = s.mem.get(window).document;

@@ -22,6 +22,7 @@ use crate::headers::Headers;
 use crate::history;
 use crate::image;
 use crate::javascript;
+use crate::load_timing;
 use crate::loading::{self, Comes, Reads};
 use crate::markup::{self, Gives};
 use crate::member::{Built, attribute, does, web};
@@ -1561,6 +1562,9 @@ fn comes_in(
         }
         sandboxes(interpreter, mem, frame);
         if let Some(reply) = mem.get(frame).reply.some() {
+            if let Some(load) = mem.get(reply).load.some() {
+                load_timing::follows(interpreter, mem, load);
+            }
             security_policy::of_reply(interpreter, mem, reply);
             let stated = security_policy::sandbox(interpreter, mem);
             let flags = flags(interpreter, mem).with(stated);

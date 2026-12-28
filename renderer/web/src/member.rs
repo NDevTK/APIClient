@@ -194,6 +194,8 @@ pub struct Web {
     pub keyframe: Machine,
     pub keyframes: Machine,
     pub comes_near: Machine,
+    pub paints: Machine,
+    pub buffer_full: Machine,
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
@@ -1056,6 +1058,8 @@ pub fn tables(is_asked: bool) -> Tables {
     let canvas_commits = machine(&mut tables, "canvas commits", 1, canvas::commits);
     let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
+    let buffer_full = machine(&mut tables, "buffer full", 2, crate::performance::full);
+    let paints = machine(&mut tables, "paints", 2, crate::paint_timing::marks);
     let comes_near = machine(
         &mut tables,
         "comes_near",
@@ -1461,6 +1465,8 @@ pub fn tables(is_asked: bool) -> Tables {
         canvas_commits,
         placeholder,
         comes_near,
+        paints,
+        buffer_full,
         tells,
         fire,
         becomes,

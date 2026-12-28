@@ -27,9 +27,11 @@ use super::http_util::{parse_accept_encoding, parse_content_encoding};
 use super::http_version::HttpVersion;
 use crate::base::completion_once_callback::CompletionOnceCallback;
 use crate::base::io_buffer::IoBuffer;
+use crate::base::load_timing_info::LoadTimingInfo;
 use crate::base::net_errors::*;
 use crate::base::proxy_chain::ProxyChain;
 use crate::base::request_priority::RequestPriority;
+use crate::base::time::TimeTicks;
 use crate::base::url_util::get_host_and_optional_port;
 use crate::filter::filter_source_stream::parse_encoding_type;
 use crate::filter::source_stream_type::SourceStreamType;
@@ -47,6 +49,9 @@ pub trait HttpStreamRequest {
 
 /// HttpStreamFactory::RequestStream, as a transaction calls it.
 pub trait HttpStreamFactory {
+    /// base::TimeTicks::Now, by the clock that the streams state their times by.
+    fn now_ticks(&self) -> TimeTicks;
+
     /// A stream for `request_info` at `priority`. The factory answers `delegate`'s on_stream_ready or
     /// on_stream_failed later, never inside this call, unless the request was dropped first.
     /// `enable_ip_based_pooling` and `enable_alternative_services` are false on the retry after a 421.
@@ -114,6 +119,7 @@ struct Inner {
     /// An informational (1xx) response was read for this request. Its headers are gone from `response`, so that a
     /// connection closed before the final head is an error, and the request still counts as answered.
     received_informational_response: bool,
+    send_start_time: TimeTicks,
     /// send_end_time_ is set: the stream sent the whole request, head and body.
     send_end: bool,
     can_send_early_data: bool,
@@ -175,6 +181,7 @@ impl HttpNetworkTransaction {
                 read_buf: None,
                 read_buf_len: 0,
                 headers_valid: false,
+                send_start_time: TimeTicks::default(),
                 send_end: false,
                 received_informational_response: false,
                 can_send_early_data: false,
@@ -252,6 +259,16 @@ impl HttpNetworkTransaction {
     /// Whether the stream sent the whole request on the current attempt (send_end_time_ is set).
     pub fn request_sent(&self) -> bool {
         self.inner.borrow().send_end
+    }
+
+    /// GetLoadTimingInfo: none before there is a stream, and of one that let go of its connection.
+    pub fn get_load_timing_info(&self) -> Option<LoadTimingInfo> {
+        let mut info = LoadTimingInfo::default();
+        if !self.stream()?.get_load_timing_info(&mut info) {
+            return None;
+        }
+        info.send_start = self.inner.borrow().send_start_time;
+        Some(info)
     }
 
     /// The stream, once the factory gave one and until it is reset.
@@ -639,8 +656,10 @@ impl HttpNetworkTransaction {
 
     fn do_send_request(&self) -> NetError {
         let stream = self.stream_of();
+        let now = self.factory.now_ticks();
         let (headers, response) = {
             let mut inner = self.inner.borrow_mut();
+            inner.send_start_time = now;
             inner.next_state = State::SendRequestComplete;
             (inner.request_headers.clone(), inner.response.clone())
         };

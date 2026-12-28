@@ -1,4 +1,4 @@
-//! The network process protocol, version 21: a message crosses a pipe as frames, each a u32 little-endian payload length and the payload:
+//! The network process protocol, version 22: a message crosses a pipe as frames, each a u32 little-endian payload length and the payload:
 //! a byte saying whether another piece of the message follows (1) or not (0), and the piece. A message is the magic `ACNP`, the version
 //! as a u16, a kind byte and the kind's fields; an integer is little-endian, a byte string its u64 length and its bytes. The zone's first
 //! message is one Configure. Every Send is answered by one Reply or Error carrying its id, as its transfer ends. While a send is out the
@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 
+use crate::load_timing::LoadTiming;
 use crate::stream::FromStream;
 use crate::web_socket::{FromSocket, ToSocket};
 use crate::{Header, PrivacyMode, Protocol, Reply, Request, RequestPriority, SendError};
@@ -27,7 +28,7 @@ pub use apiclient_net_stack::socket::transport_client_socket_pool::{
 };
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 21;
+pub const VERSION: u16 = 22;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -868,6 +869,8 @@ impl FromProcess {
                 w.headers(&reply.headers);
                 w.bytes(&reply.status_text);
                 w.bytes(&reply.body);
+                reply.timing.write(&mut w);
+                w.u64(reply.encoded_length);
                 w.frame()
             }
             FromProcess::Error { id, error } => {
@@ -952,6 +955,8 @@ impl FromProcess {
                 let headers = r.headers()?;
                 let status_text = r.bytes()?;
                 let body = r.bytes()?;
+                let timing = LoadTiming::read(&mut r)?;
+                let encoded_length = r.u64()?;
                 FromProcess::Reply {
                     id,
                     reply: Reply {
@@ -960,6 +965,8 @@ impl FromProcess {
                         headers,
                         status_text,
                         body,
+                        timing,
+                        encoded_length,
                     },
                 }
             }
@@ -1059,6 +1066,7 @@ pub fn messages() -> MessageBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::load_timing::ConnectTiming;
 
     /// The message a single frame carries.
     fn payload(frame: &[u8]) -> &[u8] {
@@ -1194,6 +1202,17 @@ mod tests {
                     headers: vec![h("set-cookie", "a=1")],
                     status_text: b"OK".to_vec(),
                     body: vec![0, 1, 2],
+                    timing: LoadTiming {
+                        connection: Some(ConnectTiming {
+                            lookup: Some([1, 2]),
+                            connect: [2, 9],
+                            secure: Some(5),
+                        }),
+                        request_start: 10,
+                        response_start: 11,
+                        head_start: 12,
+                    },
+                    encoded_length: 3,
                 },
             },
             FromProcess::Error {
@@ -1222,7 +1241,7 @@ mod tests {
             },
             FromProcess::Stream {
                 id: 7,
-                message: FromStream::Ended(Ok(())),
+                message: FromStream::Ended(Ok(7)),
             },
             FromProcess::Stream {
                 id: 7,
@@ -1261,6 +1280,8 @@ mod tests {
                 headers: vec![],
                 status_text: Vec::new(),
                 body: vec![],
+                timing: LoadTiming::default(),
+                encoded_length: 0,
             },
         };
         let p = payload(&m.encode()).to_vec();

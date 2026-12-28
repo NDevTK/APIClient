@@ -13,6 +13,7 @@ pub mod records;
 mod requests;
 pub mod sockets;
 pub mod streams;
+pub mod timing;
 pub mod visit;
 pub mod windows;
 

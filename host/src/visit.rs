@@ -1,6 +1,8 @@
 //! The person's visit of an address: the request that asks for its document, and what came of it.
 
 use apiclient_messages::Credentials;
+use apiclient_messages::timing::Timing;
+use apiclient_messages::visit::NavigationType;
 use apiclient_net::Header;
 use apiclient_net_stack::json_object;
 use std::sync::Arc;
@@ -154,6 +156,12 @@ pub struct Document {
     /// What is there of its bytes, and the send that the others come of, or none for one that has all.
     pub body: Vec<u8>,
     pub stream: Option<u64>,
+    /// How long they were before their codings, of one that has all.
+    pub length: u64,
+    /// When the navigation began, how it leads here, and what is said of its request.
+    pub began: Instant,
+    pub how: NavigationType,
+    pub timing: Timing,
 }
 
 /// Content Security Policy §2.2.2 "Parse a response's CSPs": the headers that it reads, those that are to be enforced first.
@@ -180,7 +188,12 @@ pub fn sandbox(policies: &[(bool, String)]) -> Flags {
 /// Populating a session history entry makes none of a 204 or a 205. What is a file does not come here (`is_file`).
 ///
 /// `opaque`: the number of an origin that is no one else's, if this is to have one.
-pub fn document(address: &str, response: Response, opaque: u64) -> Option<Document> {
+pub fn document(
+    address: &str,
+    response: Response,
+    how: NavigationType,
+    opaque: u64,
+) -> Option<Document> {
     let url = response.url_list.last();
     let url = url.expect("a response's URL list is never empty").clone();
     let origin = origin_of_url(&Url::parse(&url, None).expect("the zone asked for it"));
@@ -199,6 +212,12 @@ pub fn document(address: &str, response: Response, opaque: u64) -> Option<Docume
     let embedder = embedder_policy::stated(&response.headers, is_secure);
     let opener_policy = opener_policy::stated(&response.headers, &origin);
     Some(Document {
+        timing: response
+            .timing
+            .told(&response.url_list, &response.headers, true),
+        began: response.timing.began(),
+        how,
+        length: response.length,
         referrer: response.referrer.unwrap_or_default(),
         refresh: isomorphic(&refresh),
         status: response.status,
@@ -267,8 +286,12 @@ mod tests {
                 referrer: None,
                 violates: Box::default(),
                 is_posted: false,
+                timing: crate::fetch_timing::FetchTiming::now(),
+                length: 0,
             };
-            let record = document(address, response, 7).expect("a page").record;
+            let record = document(address, response, NavigationType::Navigates, 7)
+                .expect("a page")
+                .record;
             (record.origin, record.is_cross_site, record.sandbox)
         };
         let own = origin_of_url(&Url::parse("https://a.test/", None).expect("an address"));

@@ -47,6 +47,7 @@ use apiclient_zone::subresource_integrity::Integrity;
 
 use crate::answer_record::AnswerRecord;
 use crate::embedder_policy;
+use crate::fetch_timing::FetchTiming;
 use crate::grant_store::GrantStore;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
@@ -174,6 +175,12 @@ pub struct Response {
     pub violates: Box<[u32]>,
     /// The request that it answers had a body, which a redirect may have taken from it.
     pub is_posted: bool,
+    pub timing: Box<FetchTiming>,
+    /// How long the body was before its codings, or 0 of one that streams.
+    ///
+    /// Residual. Not covered: one that the HTTP cache had, of which this is the length behind them. The next diff builds: the length in
+    /// the cache's entry. Absence shows as: a cached script whose `encodedBodySize` is its `decodedBodySize`.
+    pub length: u64,
 }
 
 /// How a fetch ended. `Declined` is the zone's own refusal, by the signal and its value; `NetworkError` is Fetch's network error, and
@@ -785,6 +792,7 @@ struct Fetch {
     stream: Option<u64>,
     /// See `Response::violates`.
     violates: Vec<u32>,
+    timing: Box<FetchTiming>,
 }
 
 impl Fetch {
@@ -850,6 +858,7 @@ impl Fetch {
             hop: None,
             stream: None,
             violates: Vec::new(),
+            timing: FetchTiming::now(),
             r,
         }
     }
@@ -1008,12 +1017,6 @@ enum Leaves {
     /// The pages' fetch groups ended (Fetch §2.4 Fetch groups): the person's world's keepalive requests alone.
     Keepalive,
     Nothing,
-}
-
-/// The next step a hop's answer leads to.
-enum Next {
-    Hop,
-    Done(Outcome),
 }
 
 /// The zone's state one top-level session holds: the egress table, the cookie store, the HTTP cache, the
@@ -1636,7 +1639,7 @@ impl ZoneFetch {
                     self.forgets(net, send);
                 }
             }
-            FromStream::Ended(Ok(())) => {
+            FromStream::Ended(Ok(_)) => {
                 let Writing { x, cached, reply } = self.writing.remove(&send).expect("just seen");
                 let a = self.complete(net, &x, cached, &reply);
                 self.keep_answer(&x, &a);
@@ -2099,8 +2102,9 @@ impl ZoneFetch {
         };
         match issued {
             Ok(send) => {
+                let f = self.fetches.get_mut(&id).expect("just seen");
+                f.timing.leaves();
                 if streams {
-                    let f = self.fetches.get_mut(&id).expect("just seen");
                     f.stream = Some(send);
                 }
                 self.sends.insert(
@@ -2134,6 +2138,9 @@ impl ZoneFetch {
             .fetches
             .remove(&id)
             .expect("an exchange answers a fetch being made");
+        if let Some(reply) = &network {
+            f.timing.answers(reply.timing, reply.protocol);
+        }
         match leg {
             Leg::Preflight => match self.after_preflight(&mut f, &answer) {
                 Ok(()) => {
@@ -2166,14 +2173,14 @@ impl ZoneFetch {
                     f
                 });
                 match self.after_actual(&mut f, answer, network) {
-                    Next::Hop => {
+                    None => {
                         if let Some(send) = f.stream.take() {
                             self.drop_stream(net, send);
                         }
                         self.fetches.insert(id, f);
                         self.hop(net, id);
                     }
-                    Next::Done(mut outcome) => {
+                    Some(mut outcome) => {
                         match (&mut outcome, f.stream) {
                             (Outcome::Response(response), stream) => response.stream = stream,
                             (_, Some(send)) => self.drop_stream(net, send),
@@ -2582,9 +2589,17 @@ impl ZoneFetch {
     }
 
     /// The hop's actual request answered: Fetch §4.7's storing of the reply's cookies, §4.4's CORS check,
-    /// §4.5 HTTP-redirect fetch's next hop, or the response, filtered by §2.10 and §3.6.1's MIME-type checks.
-    fn after_actual(&mut self, f: &mut Fetch, reply: Answer, network: Option<Reply>) -> Next {
+    /// §4.5 HTTP-redirect fetch's next hop, for which there is None, or the response, filtered by §2.10 and §3.6.1's MIME-type checks.
+    fn after_actual(
+        &mut self,
+        f: &mut Fetch,
+        reply: Answer,
+        network: Option<Reply>,
+    ) -> Option<Outcome> {
         let h = f.hop.take().expect("an answered hop is the fetch's hop");
+        // The bytes of one that was validated are the HTTP cache's.
+        let sent = network.as_ref().filter(|sent| sent.status == reply.status);
+        let length = sent.map_or(reply.body.len() as u64, |sent| sent.encoded_length);
         // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
         if let (true, Some(reply)) = (h.include_credentials, &network) {
             for c in reply
@@ -2595,6 +2610,9 @@ impl ZoneFetch {
                 self.receive_cookie(&h, &c.value);
             }
         }
+        let is_basic = f.tainting == Tainting::Basic;
+        f.timing
+            .judges(is_basic, &h.serialized_origin, &reply.headers);
         let current = &h.current;
         // Fetch §4.4 HTTP fetch: a CORS-tainted request's response passes the CORS check, a redirect's too. The reply to
         // the person's send is read by the person and no page.
@@ -2607,7 +2625,7 @@ impl ZoneFetch {
                 &h.serialized_origin,
             )
         {
-            return Next::Done(Outcome::NetworkError {
+            return Some(Outcome::NetworkError {
                 why: format!("{current} failed the CORS check"),
             });
         }
@@ -2624,7 +2642,7 @@ impl ZoneFetch {
         if f.tainting == Tainting::Opaque
             && !embedder_policy::may_have((&f.request_origin, embedder), &own, false)
         {
-            return Next::Done(Outcome::NetworkError {
+            return Some(Outcome::NetworkError {
                 why: format!(
                     "{current} is not for other origins, by its Cross-Origin-Resource-Policy"
                 ),
@@ -2639,7 +2657,7 @@ impl ZoneFetch {
             if let [only] = locations.as_slice() {
                 // Fetch §2.2.6 Responses' location URL, then §4.5 HTTP-redirect fetch.
                 let Some(mut next) = Url::parse(&isomorphic(&only.value), Some(current)) else {
-                    return Next::Done(Outcome::NetworkError {
+                    return Some(Outcome::NetworkError {
                         why: "a redirect's Location is not a URL".to_owned(),
                     });
                 };
@@ -2667,9 +2685,11 @@ impl ZoneFetch {
                     computed_type: String::new(),
                     referrer: None,
                     violates: Box::default(),
+                    timing: f.timing.clone(),
+                    length: 0,
                 });
                 if let (false, Some(response)) = (resumable, &paused) {
-                    return Next::Done(Outcome::Redirect(Box::new(Paused {
+                    return Some(Outcome::Redirect(Box::new(Paused {
                         f: f.clone(),
                         target: next.to_string(),
                         resumable,
@@ -2677,7 +2697,7 @@ impl ZoneFetch {
                     })));
                 }
                 if !resumable || f.url_list.len() > 20 {
-                    return Next::Done(Outcome::NetworkError {
+                    return Some(Outcome::NetworkError {
                         why: format!("a redirect to {next} that HTTP-redirect fetch refuses"),
                     });
                 }
@@ -2686,7 +2706,7 @@ impl ZoneFetch {
                     && ((f.r.mode == Mode::Cors && origin_of_url(&next) != origin_of_url(current))
                         || f.tainting == Tainting::Cors)
                 {
-                    return Next::Done(Outcome::NetworkError {
+                    return Some(Outcome::NetworkError {
                         why: "a CORS redirect to a URL with credentials".to_owned(),
                     });
                 }
@@ -2717,8 +2737,9 @@ impl ZoneFetch {
                 }
                 let target = next.to_string();
                 f.url_list.push(next);
+                f.timing.redirects();
                 if let Some(response) = paused {
-                    return Next::Done(Outcome::Redirect(Box::new(Paused {
+                    return Some(Outcome::Redirect(Box::new(Paused {
                         f: f.clone(),
                         target,
                         resumable,
@@ -2726,12 +2747,12 @@ impl ZoneFetch {
                     })));
                 }
                 return match f.is_forbidden() {
-                    true => Next::Done(Outcome::Forbidden(std::mem::take(&mut f.violates))),
-                    false => Next::Hop,
+                    true => Some(Outcome::Forbidden(std::mem::take(&mut f.violates))),
+                    false => None,
                 };
             }
             if locations.len() > 1 {
-                return Next::Done(Outcome::NetworkError {
+                return Some(Outcome::NetworkError {
                     why: "a redirect with more than one Location".to_owned(),
                 });
             }
@@ -2768,7 +2789,7 @@ impl ZoneFetch {
                 && !essence.is_some_and(mime_sniff::javascript_essence))
                 || (destination == Destination::Style && essence != Some("text/css")));
         if mime_blocked || nosniff_blocked {
-            return Next::Done(Outcome::NetworkError {
+            return Some(Outcome::NetworkError {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
             });
         }
@@ -2777,7 +2798,7 @@ impl ZoneFetch {
             && embedder.isolates()
             && !embedder_policy::stated(&headers, potentially_trustworthy(&from)).isolates()
         {
-            return Next::Done(Outcome::NetworkError {
+            return Some(Outcome::NetworkError {
                 why: format!("{current} is a worker without the embedder policy of its owner"),
             });
         }
@@ -2788,12 +2809,12 @@ impl ZoneFetch {
             && (integrity.asks()
                 || (f.r.destination == Destination::None && !f.r.integrity.is_empty()));
         if opaque_fails || !integrity.matches(&reply.body) {
-            return Next::Done(Outcome::NetworkError {
+            return Some(Outcome::NetworkError {
                 why: format!("{current} is not what the request's integrity metadata names"),
             });
         }
         let computed_type = computed_type(&headers, &reply.body);
-        Next::Done(Outcome::Response(Response {
+        Some(Outcome::Response(Response {
             status: reply.status,
             status_text: reply.status_text,
             headers,
@@ -2805,6 +2826,8 @@ impl ZoneFetch {
             computed_type,
             referrer: h.referer,
             violates: std::mem::take(&mut f.violates).into(),
+            timing: f.timing.clone(),
+            length,
         }))
     }
 }
@@ -2950,6 +2973,7 @@ pub(crate) mod tests {
             hop: None,
             stream: None,
             violates: Vec::new(),
+            timing: FetchTiming::now(),
             r,
         };
         Paused {
@@ -2968,6 +2992,8 @@ pub(crate) mod tests {
                 computed_type: String::new(),
                 referrer: None,
                 violates: Box::default(),
+                timing: FetchTiming::now(),
+                length: 0,
             },
         }
     }

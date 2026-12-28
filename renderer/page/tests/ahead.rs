@@ -4,7 +4,7 @@
 use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_js::interpret;
-use renderer_page::{Answer, ImageFile, Pages, Reply, Rest, Use, Visit};
+use renderer_page::{Answer, ImageFile, Pages, Reply, Rest, Sizes, TextPiece, Use, Visit};
 
 /// The pages asks, each with how many scripts had printed by then, and what it printed. `parts`: how the markup comes.
 fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
@@ -30,6 +30,7 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
             }
             Rest::Waits { requests, .. } if requests > open.len() as u32 => {
                 let part = parts.next().map(|part| Value::name(store.name(part).0));
+                let part = part.map_or(TextPiece::End(Sizes::default()), TextPiece::Text);
                 pages.feed(&mut world, 0, part);
             }
             Rest::Ask(of) => {
@@ -43,7 +44,8 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
             }
             Rest::Waits { .. } if parts.len() > 0 => {
                 let part = parts.next().expect("another");
-                pages.feed(&mut world, 0, Some(Value::name(store.name(part).0)));
+                let part = TextPiece::Text(Value::name(store.name(part).0));
+                pages.feed(&mut world, 0, part);
             }
             // A frame, in which a lazy image is near, comes before the server's next answer.
             Rest::Waits {

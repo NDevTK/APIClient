@@ -5,10 +5,9 @@
 //! which the service worker code outside //net sets; push_start and push_end, which neither net/spdy nor
 //! HttpNetworkTransaction sets in Chrome 155.
 //!
-//! Named residual. Not covered: request_start_time, request_start, proxy_resolve_start, proxy_resolve_end,
-//! send_start, send_end and receive_headers_end, which HttpNetworkTransaction and URLRequestHttpJob set. Next diff:
-//! the network process's send (docs/net-stack-design.md §4 step 9), which sets them around the stream it drives.
-//! Absence shows as a reply whose timing has no fetch start, no request start and no response end.
+//! Named residual. Not covered: request_start_time, request_start, proxy_resolve_start, proxy_resolve_end, send_end and
+//! receive_headers_end, which HttpNetworkTransaction and URLRequestHttpJob set. Next diff: the first page that a proxy's lookup is seen
+//! in the times of. Absence shows as a `fetchStart` that counts the wait for the proxy's address.
 
 use super::time::TimeTicks;
 
@@ -32,6 +31,8 @@ pub struct LoadTimingInfo {
     /// The socket carried an earlier request, so every connect time is null.
     pub socket_reused: bool,
     pub connect_timing: ConnectTiming,
+    /// requestStart: the request's first byte is handed to the stream.
+    pub send_start: TimeTicks,
     /// responseStart: the first byte of the first response headers, a 1xx's included.
     pub receive_headers_start: TimeTicks,
     /// The first byte of the response headers that are not a 1xx's.

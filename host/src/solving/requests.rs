@@ -5,8 +5,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::streams::{Ends, Wants};
+use apiclient_messages::timing::Load;
 use apiclient_messages::{
-    Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect, Request,
+    Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect, Request, Str,
 };
 use apiclient_renderer::{Answer, Asked, Comes, Reply};
 use apiclient_zone::chrome_request::{CacheMode, SUBPROTOCOLS};
@@ -376,7 +377,7 @@ fn redirected(asked: &Asked, response: &Response) -> Option<Reply> {
 /// The same of an answer that is wanted as it comes: all that comes.
 fn ends_at(asked: &Asked, response: &Response) -> (Comes, Option<u64>, Vec<u8>) {
     let first = redirected(asked, response);
-    let first = first.map_or(Comes::Ends(Ends::Refused), Comes::Head);
+    let first = first.map_or(Comes::Ends(Ends::Refused, 0), Comes::Head);
     (first, response.stream, Vec::new())
 }
 
@@ -385,8 +386,8 @@ fn ends_at(asked: &Asked, response: &Response) -> (Comes, Option<u64>, Vec<u8>) 
 pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
     let (first, stream, body) = match outcome {
         Outcome::Declined(_) => return None,
-        Outcome::NetworkError { .. } => (Comes::Ends(Ends::Refused), None, Vec::new()),
-        Outcome::Lost { .. } => (Comes::Ends(Ends::Failed), None, Vec::new()),
+        Outcome::NetworkError { .. } => (Comes::Ends(Ends::Refused, 0), None, Vec::new()),
+        Outcome::Lost { .. } => (Comes::Ends(Ends::Failed, 0), None, Vec::new()),
         Outcome::Forbidden(violates) => (Comes::Forbidden(violates), None, Vec::new()),
         Outcome::Redirect(paused) => ends_at(asked, &paused.response),
         Outcome::Response(response) if stops_at(asked, &response) => ends_at(asked, &response),
@@ -433,6 +434,30 @@ fn nothing() -> Reply {
         body: Vec::new(),
         violates: Vec::new(),
         referrer: String::new(),
+        load: Box::new(Load::none()),
+    }
+}
+
+/// What a page may know of how the response came: Resource Timing §4.3.
+fn load(response: &Response, is_navigation: bool) -> Load {
+    let is_kept = response.timing.is_kept();
+    // No status and no type of an opaque response is told, though its server allows its times.
+    let is_opaque = response.tainting == "opaque";
+    let kinds = response.headers.iter();
+    let kinds = kinds.filter(|of| of.name.eq_ignore_ascii_case(b"content-type"));
+    let kinds: Vec<&[u8]> = kinds.map(|of| &of.value[..]).collect();
+    let kind = mime_sniff::supplied(&kinds)
+        .0
+        .filter(|_| !is_opaque)
+        .map(|kind| kind.minimized());
+    Load {
+        timing: (!is_kept).then(|| {
+            let timing = &response.timing;
+            timing.told(&response.url_list, &response.headers, is_navigation)
+        }),
+        kind: Str::cut(&kind.unwrap_or_default()),
+        status: if is_opaque { 0 } else { response.status.into() },
+        length: if is_kept { 0 } else { response.length },
     }
 }
 
@@ -441,6 +466,7 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
     let address = response.url_list.last();
     let address = address.expect("a response's URL list is never empty");
     let whole = Reply {
+        load: Box::new(load(&response, asked.destination == Destination::Frame)),
         address: address.clone(),
         redirected: response.url_list.len() > 1,
         filter: Filter::Basic,
@@ -591,6 +617,8 @@ pub mod tests {
             referrer: None,
             violates: Box::default(),
             is_posted: false,
+            timing: crate::fetch_timing::FetchTiming::now(),
+            length: 0,
         }
     }
 
