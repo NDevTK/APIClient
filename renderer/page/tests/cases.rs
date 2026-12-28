@@ -1081,6 +1081,11 @@ fn a_tag_and_an_exception_are_as_a_script_makes_them_in_chrome() {
 }
 
 #[test]
+fn a_module_is_compiled_with_options() {
+    check("wasm-strings");
+}
+
+#[test]
 fn texts_are_read_and_written_in_their_encoding_as_in_chrome() {
     check("encodings");
 }

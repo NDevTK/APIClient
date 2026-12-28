@@ -5,6 +5,18 @@
 pub struct Invalid {
     pub at: usize,
     pub why: String,
+    /// It is about an import that the compile options have the engine give.
+    pub is_given: bool,
+}
+
+impl Invalid {
+    /// As V8 says it. `is_awaited`: to who waits for the module by a promise.
+    pub fn said(&self, is_awaited: bool) -> String {
+        match self.why.ends_with("is empty") || self.is_given && is_awaited {
+            true => self.why.clone(),
+            false => format!("{} @+{}", self.why, self.at),
+        }
+    }
 }
 
 /// What is read of a module's bytes, up to an end that a section or a body sets.
@@ -19,6 +31,7 @@ pub(crate) fn wrong<T>(at: usize, why: impl Into<String>) -> Result<T, Invalid> 
     Err(Invalid {
         at,
         why: why.into(),
+        is_given: false,
     })
 }
 
@@ -82,6 +95,10 @@ impl<'a> Reader<'a> {
 
     pub fn number(&mut self, what: &str) -> Result<u32, Invalid> {
         Ok(self.unsigned(32, what)? as u32)
+    }
+
+    pub fn long(&mut self, what: &str) -> Result<u64, Invalid> {
+        self.unsigned(64, what)
     }
 
     /// The same of a signed number, whose bits beyond its size are all like its sign.
