@@ -1,6 +1,7 @@
 //! What the host gives a page as it opens, and what of it the host hears while the person has it before them. Both are longer than
 //! a message may be, and go in parts of it.
 
+use crate::caches;
 use crate::custom_data::CUSTOM;
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
@@ -764,6 +765,8 @@ choice! {
         Cookies { all: List<Text, 4096>, written: u32, } = 1,
         /// `Did::Stored` of the document at the address `by`, which another renderer has.
         Stored { area: Area, key: Option<Text>, value: Option<Text>, by: Text, } = 2,
+        /// What another renderer's document, or the person, did to its caches.
+        Caches { change: caches::Change, } = 3,
     }
 }
 

@@ -2,6 +2,7 @@
 //! `LocalFrameHost`, as far as they are built.
 
 use crate::auxiliary;
+use crate::caches::{self, does::Change};
 use crate::channel;
 use crate::context_menu;
 use crate::cookie;
@@ -643,6 +644,11 @@ pub enum Changed<'a> {
         value: Option<&'a str>,
         by: Option<&'a str>,
     },
+    /// Another renderer, or the person, changed the caches of the document in this window.
+    Caches {
+        window: u32,
+        change: &'a Change,
+    },
     /// Another renderer of the page has another window, or one of its windows is gone or has another name.
     Windows(&'a Became),
     /// A document of another renderer has the window of this number go somewhere: see `frames::goes`.
@@ -745,6 +751,11 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         } => at_root(interpreter, mem, window, |interpreter, mem| {
             storage::changed(interpreter, mem, kind, [key, value, by]);
         }),
+        Changed::Caches { window, change } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                caches::changed(interpreter, mem, change);
+            })
+        }
         Changed::Windows(what) => others::changed(interpreter, mem, what),
         Changed::FrameGoes { window, number } => frames::goes(interpreter, mem, window, number),
         Changed::Moves {

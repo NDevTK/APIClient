@@ -531,7 +531,7 @@ whether it hears `fetch`; and the caches. The jobs of a scope (register, update,
 | `Registration`: its versions and their states have changed; `Controller`: this version has the document from now on | each document of the key that knows of it |
 | `Extends`: an event of this number: `install`, `activate`, `fetch` with the request and the ids of its clients, `message`, `connect` for the other kind | the worker, begun for it where it does not run |
 
-**The caches.** What stands in them, but the bodies, each document finds as it opens, as it finds its storage, and has in its own world, and it is told of
+**The caches.** What stands in them, but the bodies, a path asks for as it first needs it, and has in its own world from then on, and it is told of
 each change of another before anything that this one says later. So one algorithm finds an entry, on every path. A change, and a body that a script
 wants, is a request to the zone that never leaves (`Destination::Kept`): a change holds once it is answered. So the solver's unforced path has the
 visit's answers as it has all others, and the change of another path is not made and stays in its world.
