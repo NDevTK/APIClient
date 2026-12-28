@@ -1,0 +1,33 @@
+name: rust1-win
+run-name: "rust1-win ${{ github.sha }}"
+on:
+  push:
+    branches: [claude/lane-rust1]
+permissions:
+  contents: read
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: rust1-win-${{ github.sha }}
+          restore-keys: rust1-win-
+      - name: Build
+        run: node tools/host_build.mjs
+      - name: Sizes
+        if: "!cancelled()"
+        run: timeout 600 node testing/window_size_native.mjs --host out/apiclient-host.exe --starts 5
+      - name: Acts
+        if: "!cancelled()"
+        run: timeout 600 node testing/window_acts_native.mjs --host out/apiclient-host.exe
