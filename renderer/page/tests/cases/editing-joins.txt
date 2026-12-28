@@ -1,0 +1,1163 @@
+# Google Chrome for Testing 159.0.8154.112
+d <div style="white-space: normal">abc{</div><div style="white-space: pre">}def</div> => <div style="W normal">abc<span style="W pre;">def</span></div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre">}def\nghi</div> => <div style="W normal">abc<span style="W pre;">def\nghi</span></div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<br>ghi</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi</div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def\nghi</b></div> => <div style="W normal">abc<b style="W pre;">def\nghi</b></div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def<br>ghi</b></div> => <div style="W normal">abc<b style="W pre;">def</b></div><div style="W pre"><b>ghi</b></div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b>ghi\njkl</div> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">ghi\njkl</span></div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b>ghi<br>jkl</div> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">ghi</span></div><div style="W pre">jkl</div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b>\nghi</div> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">\nghi</span></div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b><br>ghi</div> => <div style="W normal">abc<b style="W pre;">def</b></div><div style="W pre">ghi</div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def\n</b>ghi</div> => <div style="W normal">abc<b style="W pre;">def\n</b><span style="W pre;">ghi</span></div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def<br></b>ghi</div> => <div style="W normal">abc<b style="W pre;">def</b></div><div style="W pre">ghi</div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def</div>ghi</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi</div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<div>ghi</div></div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div></div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def</div>ghi\njkl</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi\njkl</div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def</div>ghi<br>jkl</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi<br>jkl</div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<div>ghi</div>jkl\nmno</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div>jkl\nmno</div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<div>ghi</div>jkl<br>mno</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def\nghi</div>jkl</div> => <div style="W normal">abc<span style="W pre;">def\nghi</span></div><div style="W pre">jkl</div> #text 3
+d <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def<br>ghi</div>jkl</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div>jkl</div> #text 3
+d abc{<div style="white-space: pre">}def\nghi</div> => abc<span style="W pre;">def\nghi</span> #text 3
+d abc{<div style="white-space: pre">}def<br>ghi</div> => abc<span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+d abc{<div style="white-space: pre"><b>}def\nghi</b></div> => abc<b style="W pre;">def\nghi</b> #text 3
+d abc{<div style="white-space: pre"><b>}def<br>ghi</b></div> => abc<b style="W pre;">def</b><div style="W pre"><b>ghi</b></div> #text 3
+d abc{<div style="white-space: pre"><b>}def</b>ghi\njkl</div> => abc<b style="W pre;">def</b><span style="W pre;">ghi\njkl</span> #text 3
+d abc{<div style="white-space: pre"><b>}def</b>ghi<br>jkl</div> => abc<b style="W pre;">def</b><span style="W pre;">ghi</span><div style="W pre">jkl</div> #text 3
+d abc{<div style="white-space: pre"><b>}def</b>\nghi</div> => abc<b style="W pre;">def</b><span style="W pre;">\nghi</span> #text 3
+d abc{<div style="white-space: pre"><b>}def</b><br>ghi</div> => abc<b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+d abc{<div style="white-space: pre"><b>}def\n</b>ghi</div> => abc<b style="W pre;">def\n</b><span style="W pre;">ghi</span> #text 3
+d abc{<div style="white-space: pre"><b>}def<br></b>ghi</div> => abc<b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+d abc{<div style="white-space: pre"><div>}def</div>ghi</div> => abc<span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+d abc{<div style="white-space: pre">}def<div>ghi</div></div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div></div> #text 3
+d abc{<div style="white-space: pre"><div>}def</div>ghi\njkl</div> => abc<span style="W pre;">def</span><div style="W pre">ghi\njkl</div> #text 3
+d abc{<div style="white-space: pre"><div>}def</div>ghi<br>jkl</div> => abc<span style="W pre;">def</span><div style="W pre">ghi<br>jkl</div> #text 3
+d abc{<div style="white-space: pre">}def<div>ghi</div>\njkl</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>\njkl</div> #text 3
+d abc{<div style="white-space: pre">}def<div>ghi</div><br>jkl</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div><br>jkl</div> #text 3
+d abc{<div style="white-space: pre"><div>}def\nghi</div>jkl\nmno</div> => abc<span style="W pre;">def\nghi</span><div style="W pre">jkl\nmno</div> #text 3
+d abc{<div style="white-space: pre"><div>}def<br>ghi</div>jkl<br>mno</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+d abc{<div style="white-space: pre">}def<div>ghi</div>jkl\nmno</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl\nmno</div> #text 3
+d abc{<div style="white-space: pre">}def<div>ghi</div>jkl<br>mno</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre">}def\nghi</div> => <span style="W normal">abc</span><span style="W pre;">def\nghi</span> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<br>ghi</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def\nghi</b></div> => <span style="W normal">abc</span><b style="W pre;">def\nghi</b> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def<br>ghi</b></div> => <span style="W normal">abc</span><b style="W pre;">def</b><div style="W pre"><b>ghi</b></div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b>ghi\njkl</div> => <span style="W normal">abc</span><b style="W pre;">def</b><span style="W pre;">ghi\njkl</span> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b>ghi<br>jkl</div> => <span style="W normal">abc</span><b style="W pre;">def</b><span style="W pre;">ghi</span><div style="W pre">jkl</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b>\nghi</div> => <span style="W normal">abc</span><b style="W pre;">def</b><span style="W pre;">\nghi</span> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b><br>ghi</div> => <span style="W normal">abc</span><b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def\n</b>ghi</div> => <span style="W normal">abc</span><b style="W pre;">def\n</b><span style="W pre;">ghi</span> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def<br></b>ghi</div> => <span style="W normal">abc</span><b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def</div>ghi</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div></div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div></div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def</div>ghi\njkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi\njkl</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def</div>ghi<br>jkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi<br>jkl</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div>\njkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>\njkl</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div><br>jkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div><br>jkl</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def\nghi</div>jkl\nmno</div> => <span style="W normal">abc</span><span style="W pre;">def\nghi</span><div style="W pre">jkl\nmno</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div>jkl\nmno</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl\nmno</div> #text 3
+d <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div>jkl<br>mno</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+d <div style="white-space: normal">abc{</div>}def => <div style="W normal">abcdef</div> #text 3
+d <div style="white-space: normal">abc{</div>}def<br>ghi => <div style="W normal">abcdef</div>ghi #text 3
+d <div style="white-space: normal">abc{</div>}def<div>ghi</div> => <div style="W normal">abcdef</div><div>ghi</div> #text 3
+d <div style="white-space: normal">abc{</div><b>}def</b> => <div style="W normal">abc<b>def</b></div> #text 3
+d <div style="white-space: normal">abc{</div><b>}def<br>ghi</b> => <div style="W normal">abc<b>def</b></div><b>ghi</b> #text 3
+d <div style="white-space: normal">abc{</div><b>}def</b><br>ghi => <div style="W normal">abc<b>def</b></div>ghi #text 3
+d <div style="white-space: normal">abc{</div><b>}def<br></b>ghi => <div style="W normal">abc<b>def</b></div>ghi #text 3
+d <div style="white-space: normal">abc{</div><span style="white-space: pre">}def</span> => <div style="W normal">abc<span style="W pre;">def</span></div> #text 3
+d <div style="white-space: normal">abc{</div><span style="white-space: pre">}def\nghi</span> => <div style="W normal">abc<span style="W pre;">def\nghi</span></div> #text 3
+d <div style="white-space: normal">abc{</div><span style="white-space: pre">}def<br>ghi</span> => <div style="W normal">abc<span style="W pre;">def</span></div><span style="W pre">ghi</span> #text 3
+d <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def\nghi</b></span> => <div style="W normal">abc<b style="W pre;">def\nghi</b></div> #text 3
+d <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def<br>ghi</b></span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre"><b>ghi</b></span> #text 3
+d <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def</b>\nghi</span> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">\nghi</span></div> #text 3
+d <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def</b><br>ghi</span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre">ghi</span> #text 3
+d <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def\n</b>ghi</span> => <div style="W normal">abc<b style="W pre;">def\n</b><span style="W pre;">ghi</span></div> #text 3
+d <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def<br></b>ghi</span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre">ghi</span> #text 3
+d <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def\nghi</b>jkl</span> => <div style="W normal">abc<b style="W pre;">def\nghi</b><span style="W pre;">jkl</span></div> #text 3
+d <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def<br>ghi</b>jkl</span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre"><b>ghi</b>jkl</span> #text 3
+d <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+d <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+d <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+d <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+d <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+d <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+d <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+d <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+d <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+d <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+d <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+d <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+d <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+d <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre">}def</div> => <div style="W normal">abc<span style="W pre;">def</span></div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre">}def\nghi</div> => <div style="W normal">abc<span style="W pre;">def\nghi</span></div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<br>ghi</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi</div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def\nghi</b></div> => <div style="W normal">abc<b style="W pre;">def\nghi</b></div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def<br>ghi</b></div> => <div style="W normal">abc<b style="W pre;">def</b></div><div style="W pre"><b>ghi</b></div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b>ghi\njkl</div> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">ghi\njkl</span></div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b>ghi<br>jkl</div> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">ghi</span></div><div style="W pre">jkl</div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b>\nghi</div> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">\nghi</span></div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b><br>ghi</div> => <div style="W normal">abc<b style="W pre;">def</b></div><div style="W pre">ghi</div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def\n</b>ghi</div> => <div style="W normal">abc<b style="W pre;">def\n</b><span style="W pre;">ghi</span></div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def<br></b>ghi</div> => <div style="W normal">abc<b style="W pre;">def</b></div><div style="W pre">ghi</div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def</div>ghi</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi</div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<div>ghi</div></div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div></div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def</div>ghi\njkl</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi\njkl</div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def</div>ghi<br>jkl</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi<br>jkl</div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<div>ghi</div>jkl\nmno</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div>jkl\nmno</div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<div>ghi</div>jkl<br>mno</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def\nghi</div>jkl</div> => <div style="W normal">abc<span style="W pre;">def\nghi</span></div><div style="W pre">jkl</div> #text 3
+f <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def<br>ghi</div>jkl</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div>jkl</div> #text 3
+f abc{<div style="white-space: pre">}def\nghi</div> => abc<span style="W pre;">def\nghi</span> #text 3
+f abc{<div style="white-space: pre">}def<br>ghi</div> => abc<span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+f abc{<div style="white-space: pre"><b>}def\nghi</b></div> => abc<b style="W pre;">def\nghi</b> #text 3
+f abc{<div style="white-space: pre"><b>}def<br>ghi</b></div> => abc<b style="W pre;">def</b><div style="W pre"><b>ghi</b></div> #text 3
+f abc{<div style="white-space: pre"><b>}def</b>ghi\njkl</div> => abc<b style="W pre;">def</b><span style="W pre;">ghi\njkl</span> #text 3
+f abc{<div style="white-space: pre"><b>}def</b>ghi<br>jkl</div> => abc<b style="W pre;">def</b><span style="W pre;">ghi</span><div style="W pre">jkl</div> #text 3
+f abc{<div style="white-space: pre"><b>}def</b>\nghi</div> => abc<b style="W pre;">def</b><span style="W pre;">\nghi</span> #text 3
+f abc{<div style="white-space: pre"><b>}def</b><br>ghi</div> => abc<b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+f abc{<div style="white-space: pre"><b>}def\n</b>ghi</div> => abc<b style="W pre;">def\n</b><span style="W pre;">ghi</span> #text 3
+f abc{<div style="white-space: pre"><b>}def<br></b>ghi</div> => abc<b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+f abc{<div style="white-space: pre"><div>}def</div>ghi</div> => abc<span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+f abc{<div style="white-space: pre">}def<div>ghi</div></div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div></div> #text 3
+f abc{<div style="white-space: pre"><div>}def</div>ghi\njkl</div> => abc<span style="W pre;">def</span><div style="W pre">ghi\njkl</div> #text 3
+f abc{<div style="white-space: pre"><div>}def</div>ghi<br>jkl</div> => abc<span style="W pre;">def</span><div style="W pre">ghi<br>jkl</div> #text 3
+f abc{<div style="white-space: pre">}def<div>ghi</div>\njkl</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>\njkl</div> #text 3
+f abc{<div style="white-space: pre">}def<div>ghi</div><br>jkl</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div><br>jkl</div> #text 3
+f abc{<div style="white-space: pre"><div>}def\nghi</div>jkl\nmno</div> => abc<span style="W pre;">def\nghi</span><div style="W pre">jkl\nmno</div> #text 3
+f abc{<div style="white-space: pre"><div>}def<br>ghi</div>jkl<br>mno</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+f abc{<div style="white-space: pre">}def<div>ghi</div>jkl\nmno</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl\nmno</div> #text 3
+f abc{<div style="white-space: pre">}def<div>ghi</div>jkl<br>mno</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre">}def\nghi</div> => <span style="W normal">abc</span><span style="W pre;">def\nghi</span> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<br>ghi</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def\nghi</b></div> => <span style="W normal">abc</span><b style="W pre;">def\nghi</b> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def<br>ghi</b></div> => <span style="W normal">abc</span><b style="W pre;">def</b><div style="W pre"><b>ghi</b></div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b>ghi\njkl</div> => <span style="W normal">abc</span><b style="W pre;">def</b><span style="W pre;">ghi\njkl</span> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b>ghi<br>jkl</div> => <span style="W normal">abc</span><b style="W pre;">def</b><span style="W pre;">ghi</span><div style="W pre">jkl</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b>\nghi</div> => <span style="W normal">abc</span><b style="W pre;">def</b><span style="W pre;">\nghi</span> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b><br>ghi</div> => <span style="W normal">abc</span><b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def\n</b>ghi</div> => <span style="W normal">abc</span><b style="W pre;">def\n</b><span style="W pre;">ghi</span> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def<br></b>ghi</div> => <span style="W normal">abc</span><b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def</div>ghi</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div></div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div></div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def</div>ghi\njkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi\njkl</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def</div>ghi<br>jkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi<br>jkl</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div>\njkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>\njkl</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div><br>jkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div><br>jkl</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def\nghi</div>jkl\nmno</div> => <span style="W normal">abc</span><span style="W pre;">def\nghi</span><div style="W pre">jkl\nmno</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div>jkl\nmno</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl\nmno</div> #text 3
+f <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div>jkl<br>mno</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+f <div style="white-space: normal">abc{</div>}def => <div style="W normal">abcdef</div> #text 3
+f <div style="white-space: normal">abc{</div>}def<br>ghi => <div style="W normal">abcdef</div>ghi #text 3
+f <div style="white-space: normal">abc{</div>}def<div>ghi</div> => <div style="W normal">abcdef</div><div>ghi</div> #text 3
+f <div style="white-space: normal">abc{</div><b>}def</b> => <div style="W normal">abc<b>def</b></div> #text 3
+f <div style="white-space: normal">abc{</div><b>}def<br>ghi</b> => <div style="W normal">abc<b>def</b></div><b>ghi</b> #text 3
+f <div style="white-space: normal">abc{</div><b>}def</b><br>ghi => <div style="W normal">abc<b>def</b></div>ghi #text 3
+f <div style="white-space: normal">abc{</div><b>}def<br></b>ghi => <div style="W normal">abc<b>def</b></div>ghi #text 3
+f <div style="white-space: normal">abc{</div><span style="white-space: pre">}def</span> => <div style="W normal">abc<span style="W pre;">def</span></div> #text 3
+f <div style="white-space: normal">abc{</div><span style="white-space: pre">}def\nghi</span> => <div style="W normal">abc<span style="W pre;">def\nghi</span></div> #text 3
+f <div style="white-space: normal">abc{</div><span style="white-space: pre">}def<br>ghi</span> => <div style="W normal">abc<span style="W pre;">def</span></div><span style="W pre">ghi</span> #text 3
+f <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def\nghi</b></span> => <div style="W normal">abc<b style="W pre;">def\nghi</b></div> #text 3
+f <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def<br>ghi</b></span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre"><b>ghi</b></span> #text 3
+f <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def</b>\nghi</span> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">\nghi</span></div> #text 3
+f <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def</b><br>ghi</span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre">ghi</span> #text 3
+f <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def\n</b>ghi</span> => <div style="W normal">abc<b style="W pre;">def\n</b><span style="W pre;">ghi</span></div> #text 3
+f <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def<br></b>ghi</span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre">ghi</span> #text 3
+f <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def\nghi</b>jkl</span> => <div style="W normal">abc<b style="W pre;">def\nghi</b><span style="W pre;">jkl</span></div> #text 3
+f <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def<br>ghi</b>jkl</span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre"><b>ghi</b>jkl</span> #text 3
+f <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+f <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+f <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+f <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+f <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+f <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+f <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+f <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+f <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+f <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+f <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+f <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+f <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+f <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre">}def</div> => <div style="W normal">abc<span style="W pre;">def</span></div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre">}def\nghi</div> => <div style="W normal">abc<span style="W pre;">def\nghi</span></div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<br>ghi</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi</div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def\nghi</b></div> => <div style="W normal">abc<b style="W pre;">def\nghi</b></div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def<br>ghi</b></div> => <div style="W normal">abc<b style="W pre;">def</b></div><div style="W pre"><b>ghi</b></div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b>ghi\njkl</div> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">ghi\njkl</span></div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b>ghi<br>jkl</div> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">ghi</span></div><div style="W pre">jkl</div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b>\nghi</div> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">\nghi</span></div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def</b><br>ghi</div> => <div style="W normal">abc<b style="W pre;">def</b></div><div style="W pre">ghi</div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def\n</b>ghi</div> => <div style="W normal">abc<b style="W pre;">def\n</b><span style="W pre;">ghi</span></div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><b>}def<br></b>ghi</div> => <div style="W normal">abc<b style="W pre;">def</b></div><div style="W pre">ghi</div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def</div>ghi</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi</div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<div>ghi</div></div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div></div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def</div>ghi\njkl</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi\njkl</div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def</div>ghi<br>jkl</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre">ghi<br>jkl</div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<div>ghi</div>jkl\nmno</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div>jkl\nmno</div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre">}def<div>ghi</div>jkl<br>mno</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def\nghi</div>jkl</div> => <div style="W normal">abc<span style="W pre;">def\nghi</span></div><div style="W pre">jkl</div> #text 3
+b <div style="white-space: normal">abc{</div><div style="white-space: pre"><div>}def<br>ghi</div>jkl</div> => <div style="W normal">abc<span style="W pre;">def</span></div><div style="W pre"><div>ghi</div>jkl</div> #text 3
+b abc{<div style="white-space: pre">}def\nghi</div> => abc<span style="W pre;">def\nghi</span> #text 3
+b abc{<div style="white-space: pre">}def<br>ghi</div> => abc<span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+b abc{<div style="white-space: pre"><b>}def\nghi</b></div> => abc<b style="W pre;">def\nghi</b> #text 3
+b abc{<div style="white-space: pre"><b>}def<br>ghi</b></div> => abc<b style="W pre;">def</b><div style="W pre"><b>ghi</b></div> #text 3
+b abc{<div style="white-space: pre"><b>}def</b>ghi\njkl</div> => abc<b style="W pre;">def</b><span style="W pre;">ghi\njkl</span> #text 3
+b abc{<div style="white-space: pre"><b>}def</b>ghi<br>jkl</div> => abc<b style="W pre;">def</b><span style="W pre;">ghi</span><div style="W pre">jkl</div> #text 3
+b abc{<div style="white-space: pre"><b>}def</b>\nghi</div> => abc<b style="W pre;">def</b><span style="W pre;">\nghi</span> #text 3
+b abc{<div style="white-space: pre"><b>}def</b><br>ghi</div> => abc<b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+b abc{<div style="white-space: pre"><b>}def\n</b>ghi</div> => abc<b style="W pre;">def\n</b><span style="W pre;">ghi</span> #text 3
+b abc{<div style="white-space: pre"><b>}def<br></b>ghi</div> => abc<b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+b abc{<div style="white-space: pre"><div>}def</div>ghi</div> => abc<span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+b abc{<div style="white-space: pre">}def<div>ghi</div></div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div></div> #text 3
+b abc{<div style="white-space: pre"><div>}def</div>ghi\njkl</div> => abc<span style="W pre;">def</span><div style="W pre">ghi\njkl</div> #text 3
+b abc{<div style="white-space: pre"><div>}def</div>ghi<br>jkl</div> => abc<span style="W pre;">def</span><div style="W pre">ghi<br>jkl</div> #text 3
+b abc{<div style="white-space: pre">}def<div>ghi</div>\njkl</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>\njkl</div> #text 3
+b abc{<div style="white-space: pre">}def<div>ghi</div><br>jkl</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div><br>jkl</div> #text 3
+b abc{<div style="white-space: pre"><div>}def\nghi</div>jkl\nmno</div> => abc<span style="W pre;">def\nghi</span><div style="W pre">jkl\nmno</div> #text 3
+b abc{<div style="white-space: pre"><div>}def<br>ghi</div>jkl<br>mno</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+b abc{<div style="white-space: pre">}def<div>ghi</div>jkl\nmno</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl\nmno</div> #text 3
+b abc{<div style="white-space: pre">}def<div>ghi</div>jkl<br>mno</div> => abc<span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre">}def\nghi</div> => <span style="W normal">abc</span><span style="W pre;">def\nghi</span> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<br>ghi</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def\nghi</b></div> => <span style="W normal">abc</span><b style="W pre;">def\nghi</b> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def<br>ghi</b></div> => <span style="W normal">abc</span><b style="W pre;">def</b><div style="W pre"><b>ghi</b></div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b>ghi\njkl</div> => <span style="W normal">abc</span><b style="W pre;">def</b><span style="W pre;">ghi\njkl</span> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b>ghi<br>jkl</div> => <span style="W normal">abc</span><b style="W pre;">def</b><span style="W pre;">ghi</span><div style="W pre">jkl</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b>\nghi</div> => <span style="W normal">abc</span><b style="W pre;">def</b><span style="W pre;">\nghi</span> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def</b><br>ghi</div> => <span style="W normal">abc</span><b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def\n</b>ghi</div> => <span style="W normal">abc</span><b style="W pre;">def\n</b><span style="W pre;">ghi</span> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><b>}def<br></b>ghi</div> => <span style="W normal">abc</span><b style="W pre;">def</b><div style="W pre">ghi</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def</div>ghi</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div></div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div></div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def</div>ghi\njkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi\njkl</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def</div>ghi<br>jkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre">ghi<br>jkl</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div>\njkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>\njkl</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div><br>jkl</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div><br>jkl</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def\nghi</div>jkl\nmno</div> => <span style="W normal">abc</span><span style="W pre;">def\nghi</span><div style="W pre">jkl\nmno</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div>jkl\nmno</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl\nmno</div> #text 3
+b <span style="white-space: normal">abc{</span><div style="white-space: pre">}def<div>ghi</div>jkl<br>mno</div> => <span style="W normal">abc</span><span style="W pre;">def</span><div style="W pre"><div>ghi</div>jkl<br>mno</div> #text 3
+b <div style="white-space: normal">abc{</div>}def => <div style="W normal">abcdef</div> #text 3
+b <div style="white-space: normal">abc{</div>}def<br>ghi => <div style="W normal">abcdef</div>ghi #text 3
+b <div style="white-space: normal">abc{</div>}def<div>ghi</div> => <div style="W normal">abcdef</div><div>ghi</div> #text 3
+b <div style="white-space: normal">abc{</div><b>}def</b> => <div style="W normal">abc<b>def</b></div> #text 3
+b <div style="white-space: normal">abc{</div><b>}def<br>ghi</b> => <div style="W normal">abc<b>def</b></div><b>ghi</b> #text 3
+b <div style="white-space: normal">abc{</div><b>}def</b><br>ghi => <div style="W normal">abc<b>def</b></div>ghi #text 3
+b <div style="white-space: normal">abc{</div><b>}def<br></b>ghi => <div style="W normal">abc<b>def</b></div>ghi #text 3
+b <div style="white-space: normal">abc{</div><span style="white-space: pre">}def</span> => <div style="W normal">abc<span style="W pre;">def</span></div> #text 3
+b <div style="white-space: normal">abc{</div><span style="white-space: pre">}def\nghi</span> => <div style="W normal">abc<span style="W pre;">def\nghi</span></div> #text 3
+b <div style="white-space: normal">abc{</div><span style="white-space: pre">}def<br>ghi</span> => <div style="W normal">abc<span style="W pre;">def</span></div><span style="W pre">ghi</span> #text 3
+b <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def\nghi</b></span> => <div style="W normal">abc<b style="W pre;">def\nghi</b></div> #text 3
+b <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def<br>ghi</b></span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre"><b>ghi</b></span> #text 3
+b <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def</b>\nghi</span> => <div style="W normal">abc<b style="W pre;">def</b><span style="W pre;">\nghi</span></div> #text 3
+b <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def</b><br>ghi</span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre">ghi</span> #text 3
+b <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def\n</b>ghi</span> => <div style="W normal">abc<b style="W pre;">def\n</b><span style="W pre;">ghi</span></div> #text 3
+b <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def<br></b>ghi</span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre">ghi</span> #text 3
+b <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def\nghi</b>jkl</span> => <div style="W normal">abc<b style="W pre;">def\nghi</b><span style="W pre;">jkl</span></div> #text 3
+b <div style="white-space: normal">abc{</div><span style="white-space: pre"><b>}def<br>ghi</b>jkl</span> => <div style="W normal">abc<b style="W pre;">def</b></div><span style="W pre"><b>ghi</b>jkl</span> #text 3
+b <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+b <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+b <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+b <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+b <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+b <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+b <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+b <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+b <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+b <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+b <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+b <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+b <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+b <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal">}def</div> => <div style="W pre">abc<span style="W normal;">def</span></div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal">}def\nghi</div> => <div style="W pre">abc<span style="W normal;">def\nghi</span></div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<br>ghi</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi</div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def\nghi</b></div> => <div style="W pre">abc<b style="W normal;">def\nghi</b></div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def<br>ghi</b></div> => <div style="W pre">abc<b style="W normal;">def</b></div><div style="W normal"><b>ghi</b></div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b>ghi\njkl</div> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">ghi\njkl</span></div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b>ghi<br>jkl</div> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">ghi</span></div><div style="W normal">jkl</div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b>\nghi</div> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">\nghi</span></div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b><br>ghi</div> => <div style="W pre">abc<b style="W normal;">def</b></div><div style="W normal">ghi</div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def\n</b>ghi</div> => <div style="W pre">abc<b style="W normal;">def\n</b><span style="W normal;">ghi</span></div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def<br></b>ghi</div> => <div style="W pre">abc<b style="W normal;">def</b></div><div style="W normal">ghi</div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def</div>ghi</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi</div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<div>ghi</div></div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div></div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def</div>ghi\njkl</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi\njkl</div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def</div>ghi<br>jkl</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi<br>jkl</div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<div>ghi</div>jkl\nmno</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div>jkl\nmno</div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<div>ghi</div>jkl<br>mno</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def\nghi</div>jkl</div> => <div style="W pre">abc<span style="W normal;">def\nghi</span></div><div style="W normal">jkl</div> #text 3
+d <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def<br>ghi</div>jkl</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div>jkl</div> #text 3
+d abc{<div style="white-space: normal">}def\nghi</div> => abcdef\nghi #text 3
+d abc{<div style="white-space: normal">}def<br>ghi</div> => abcdef<div style="W normal">ghi</div> #text 3
+d abc{<div style="white-space: normal"><b>}def\nghi</b></div> => abc<b>def\nghi</b> #text 3
+d abc{<div style="white-space: normal"><b>}def<br>ghi</b></div> => abc<b>def</b><div style="W normal"><b>ghi</b></div> #text 3
+d abc{<div style="white-space: normal"><b>}def</b>ghi\njkl</div> => abc<b>def</b>ghi\njkl #text 3
+d abc{<div style="white-space: normal"><b>}def</b>ghi<br>jkl</div> => abc<b>def</b>ghi<div style="W normal">jkl</div> #text 3
+d abc{<div style="white-space: normal"><b>}def</b>\nghi</div> => abc<b>def</b>\nghi #text 3
+d abc{<div style="white-space: normal"><b>}def</b><br>ghi</div> => abc<b>def</b><div style="W normal">ghi</div> #text 3
+d abc{<div style="white-space: normal"><b>}def\n</b>ghi</div> => abc<b>def\n</b>ghi #text 3
+d abc{<div style="white-space: normal"><b>}def<br></b>ghi</div> => abc<b>def</b><div style="W normal">ghi</div> #text 3
+d abc{<div style="white-space: normal"><div>}def</div>ghi</div> => abcdef<div style="W normal">ghi</div> #text 3
+d abc{<div style="white-space: normal">}def<div>ghi</div></div> => abcdef<div style="W normal"><div>ghi</div></div> #text 3
+d abc{<div style="white-space: normal"><div>}def</div>ghi\njkl</div> => abcdef<div style="W normal">ghi\njkl</div> #text 3
+d abc{<div style="white-space: normal"><div>}def</div>ghi<br>jkl</div> => abcdef<div style="W normal">ghi<br>jkl</div> #text 3
+d abc{<div style="white-space: normal">}def<div>ghi</div>\njkl</div> => abcdef<div style="W normal"><div>ghi</div>\njkl</div> #text 3
+d abc{<div style="white-space: normal">}def<div>ghi</div><br>jkl</div> => abcdef<div style="W normal"><div>ghi</div><br>jkl</div> #text 3
+d abc{<div style="white-space: normal"><div>}def\nghi</div>jkl\nmno</div> => abcdef\nghi<div style="W normal">jkl\nmno</div> #text 3
+d abc{<div style="white-space: normal"><div>}def<br>ghi</div>jkl<br>mno</div> => abcdef<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+d abc{<div style="white-space: normal">}def<div>ghi</div>jkl\nmno</div> => abcdef<div style="W normal"><div>ghi</div>jkl\nmno</div> #text 3
+d abc{<div style="white-space: normal">}def<div>ghi</div>jkl<br>mno</div> => abcdef<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal">}def\nghi</div> => <span style="W pre">abc</span>def\nghi #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<br>ghi</div> => <span style="W pre">abc</span>def<div style="W normal">ghi</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def\nghi</b></div> => <span style="W pre">abc</span><b>def\nghi</b> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def<br>ghi</b></div> => <span style="W pre">abc</span><b>def</b><div style="W normal"><b>ghi</b></div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b>ghi\njkl</div> => <span style="W pre">abc</span><b>def</b>ghi\njkl #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b>ghi<br>jkl</div> => <span style="W pre">abc</span><b>def</b>ghi<div style="W normal">jkl</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b>\nghi</div> => <span style="W pre">abc</span><b>def</b>\nghi #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b><br>ghi</div> => <span style="W pre">abc</span><b>def</b><div style="W normal">ghi</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def\n</b>ghi</div> => <span style="W pre">abc</span><b>def\n</b>ghi #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def<br></b>ghi</div> => <span style="W pre">abc</span><b>def</b><div style="W normal">ghi</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def</div>ghi</div> => <span style="W pre">abc</span>def<div style="W normal">ghi</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div></div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div></div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def</div>ghi\njkl</div> => <span style="W pre">abc</span>def<div style="W normal">ghi\njkl</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def</div>ghi<br>jkl</div> => <span style="W pre">abc</span>def<div style="W normal">ghi<br>jkl</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div>\njkl</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>\njkl</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div><br>jkl</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div><br>jkl</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def\nghi</div>jkl\nmno</div> => <span style="W pre">abc</span>def\nghi<div style="W normal">jkl\nmno</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div>jkl\nmno</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>jkl\nmno</div> #text 3
+d <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div>jkl<br>mno</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+d <div style="white-space: pre">abc{</div>}def => <div style="W pre">abc<span style="W normal">def</span></div> #text 3
+d <div style="white-space: pre">abc{</div>}def<br>ghi => <div style="W pre">abc<span style="W normal">def</span></div>ghi #text 3
+d <div style="white-space: pre">abc{</div>}def<div>ghi</div> => <div style="W pre">abc<span style="W normal">def</span></div><div>ghi</div> #text 3
+d <div style="white-space: pre">abc{</div><b>}def</b> => <div style="W pre">abc<span style="W normal"><b>def</b></span></div> #text 3
+d <div style="white-space: pre">abc{</div><b>}def<br>ghi</b> => <div style="W pre">abc<span style="W normal"><b>def</b></span></div><b>ghi</b> #text 3
+d <div style="white-space: pre">abc{</div><b>}def</b><br>ghi => <div style="W pre">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+d <div style="white-space: pre">abc{</div><b>}def<br></b>ghi => <div style="W pre">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+d <div style="white-space: pre">abc{</div><span style="white-space: normal">}def</span> => <div style="W pre">abc<span style="W normal;">def</span></div> #text 3
+d <div style="white-space: pre">abc{</div><span style="white-space: normal">}def\nghi</span> => <div style="W pre">abc<span style="W normal;">def\nghi</span></div> #text 3
+d <div style="white-space: pre">abc{</div><span style="white-space: normal">}def<br>ghi</span> => <div style="W pre">abc<span style="W normal;">def</span></div><span style="W normal">ghi</span> #text 3
+d <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def\nghi</b></span> => <div style="W pre">abc<b style="W normal;">def\nghi</b></div> #text 3
+d <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def<br>ghi</b></span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal"><b>ghi</b></span> #text 3
+d <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def</b>\nghi</span> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">\nghi</span></div> #text 3
+d <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def</b><br>ghi</span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal">ghi</span> #text 3
+d <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def\n</b>ghi</span> => <div style="W pre">abc<b style="W normal;">def\n</b><span style="W normal;">ghi</span></div> #text 3
+d <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def<br></b>ghi</span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal">ghi</span> #text 3
+d <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def\nghi</b>jkl</span> => <div style="W pre">abc<b style="W normal;">def\nghi</b><span style="W normal;">jkl</span></div> #text 3
+d <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def<br>ghi</b>jkl</span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal"><b>ghi</b>jkl</span> #text 3
+d <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+d <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+d <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+d <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+d <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+d <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+d <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+d <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+d <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+d <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+d <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+d <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+d <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+d <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal">}def</div> => <div style="W pre">abc<span style="W normal;">def</span></div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal">}def\nghi</div> => <div style="W pre">abc<span style="W normal;">def\nghi</span></div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<br>ghi</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi</div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def\nghi</b></div> => <div style="W pre">abc<b style="W normal;">def\nghi</b></div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def<br>ghi</b></div> => <div style="W pre">abc<b style="W normal;">def</b></div><div style="W normal"><b>ghi</b></div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b>ghi\njkl</div> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">ghi\njkl</span></div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b>ghi<br>jkl</div> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">ghi</span></div><div style="W normal">jkl</div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b>\nghi</div> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">\nghi</span></div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b><br>ghi</div> => <div style="W pre">abc<b style="W normal;">def</b></div><div style="W normal">ghi</div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def\n</b>ghi</div> => <div style="W pre">abc<b style="W normal;">def\n</b><span style="W normal;">ghi</span></div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def<br></b>ghi</div> => <div style="W pre">abc<b style="W normal;">def</b></div><div style="W normal">ghi</div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def</div>ghi</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi</div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<div>ghi</div></div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div></div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def</div>ghi\njkl</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi\njkl</div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def</div>ghi<br>jkl</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi<br>jkl</div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<div>ghi</div>jkl\nmno</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div>jkl\nmno</div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<div>ghi</div>jkl<br>mno</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def\nghi</div>jkl</div> => <div style="W pre">abc<span style="W normal;">def\nghi</span></div><div style="W normal">jkl</div> #text 3
+f <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def<br>ghi</div>jkl</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div>jkl</div> #text 3
+f abc{<div style="white-space: normal">}def\nghi</div> => abcdef\nghi #text 3
+f abc{<div style="white-space: normal">}def<br>ghi</div> => abcdef<div style="W normal">ghi</div> #text 3
+f abc{<div style="white-space: normal"><b>}def\nghi</b></div> => abc<b>def\nghi</b> #text 3
+f abc{<div style="white-space: normal"><b>}def<br>ghi</b></div> => abc<b>def</b><div style="W normal"><b>ghi</b></div> #text 3
+f abc{<div style="white-space: normal"><b>}def</b>ghi\njkl</div> => abc<b>def</b>ghi\njkl #text 3
+f abc{<div style="white-space: normal"><b>}def</b>ghi<br>jkl</div> => abc<b>def</b>ghi<div style="W normal">jkl</div> #text 3
+f abc{<div style="white-space: normal"><b>}def</b>\nghi</div> => abc<b>def</b>\nghi #text 3
+f abc{<div style="white-space: normal"><b>}def</b><br>ghi</div> => abc<b>def</b><div style="W normal">ghi</div> #text 3
+f abc{<div style="white-space: normal"><b>}def\n</b>ghi</div> => abc<b>def\n</b>ghi #text 3
+f abc{<div style="white-space: normal"><b>}def<br></b>ghi</div> => abc<b>def</b><div style="W normal">ghi</div> #text 3
+f abc{<div style="white-space: normal"><div>}def</div>ghi</div> => abcdef<div style="W normal">ghi</div> #text 3
+f abc{<div style="white-space: normal">}def<div>ghi</div></div> => abcdef<div style="W normal"><div>ghi</div></div> #text 3
+f abc{<div style="white-space: normal"><div>}def</div>ghi\njkl</div> => abcdef<div style="W normal">ghi\njkl</div> #text 3
+f abc{<div style="white-space: normal"><div>}def</div>ghi<br>jkl</div> => abcdef<div style="W normal">ghi<br>jkl</div> #text 3
+f abc{<div style="white-space: normal">}def<div>ghi</div>\njkl</div> => abcdef<div style="W normal"><div>ghi</div>\njkl</div> #text 3
+f abc{<div style="white-space: normal">}def<div>ghi</div><br>jkl</div> => abcdef<div style="W normal"><div>ghi</div><br>jkl</div> #text 3
+f abc{<div style="white-space: normal"><div>}def\nghi</div>jkl\nmno</div> => abcdef\nghi<div style="W normal">jkl\nmno</div> #text 3
+f abc{<div style="white-space: normal"><div>}def<br>ghi</div>jkl<br>mno</div> => abcdef<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+f abc{<div style="white-space: normal">}def<div>ghi</div>jkl\nmno</div> => abcdef<div style="W normal"><div>ghi</div>jkl\nmno</div> #text 3
+f abc{<div style="white-space: normal">}def<div>ghi</div>jkl<br>mno</div> => abcdef<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal">}def\nghi</div> => <span style="W pre">abc</span>def\nghi #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<br>ghi</div> => <span style="W pre">abc</span>def<div style="W normal">ghi</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def\nghi</b></div> => <span style="W pre">abc</span><b>def\nghi</b> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def<br>ghi</b></div> => <span style="W pre">abc</span><b>def</b><div style="W normal"><b>ghi</b></div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b>ghi\njkl</div> => <span style="W pre">abc</span><b>def</b>ghi\njkl #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b>ghi<br>jkl</div> => <span style="W pre">abc</span><b>def</b>ghi<div style="W normal">jkl</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b>\nghi</div> => <span style="W pre">abc</span><b>def</b>\nghi #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b><br>ghi</div> => <span style="W pre">abc</span><b>def</b><div style="W normal">ghi</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def\n</b>ghi</div> => <span style="W pre">abc</span><b>def\n</b>ghi #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def<br></b>ghi</div> => <span style="W pre">abc</span><b>def</b><div style="W normal">ghi</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def</div>ghi</div> => <span style="W pre">abc</span>def<div style="W normal">ghi</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div></div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div></div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def</div>ghi\njkl</div> => <span style="W pre">abc</span>def<div style="W normal">ghi\njkl</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def</div>ghi<br>jkl</div> => <span style="W pre">abc</span>def<div style="W normal">ghi<br>jkl</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div>\njkl</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>\njkl</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div><br>jkl</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div><br>jkl</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def\nghi</div>jkl\nmno</div> => <span style="W pre">abc</span>def\nghi<div style="W normal">jkl\nmno</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div>jkl\nmno</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>jkl\nmno</div> #text 3
+f <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div>jkl<br>mno</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+f <div style="white-space: pre">abc{</div>}def => <div style="W pre">abc<span style="W normal">def</span></div> #text 3
+f <div style="white-space: pre">abc{</div>}def<br>ghi => <div style="W pre">abc<span style="W normal">def</span></div>ghi #text 3
+f <div style="white-space: pre">abc{</div>}def<div>ghi</div> => <div style="W pre">abc<span style="W normal">def</span></div><div>ghi</div> #text 3
+f <div style="white-space: pre">abc{</div><b>}def</b> => <div style="W pre">abc<span style="W normal"><b>def</b></span></div> #text 3
+f <div style="white-space: pre">abc{</div><b>}def<br>ghi</b> => <div style="W pre">abc<span style="W normal"><b>def</b></span></div><b>ghi</b> #text 3
+f <div style="white-space: pre">abc{</div><b>}def</b><br>ghi => <div style="W pre">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+f <div style="white-space: pre">abc{</div><b>}def<br></b>ghi => <div style="W pre">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+f <div style="white-space: pre">abc{</div><span style="white-space: normal">}def</span> => <div style="W pre">abc<span style="W normal;">def</span></div> #text 3
+f <div style="white-space: pre">abc{</div><span style="white-space: normal">}def\nghi</span> => <div style="W pre">abc<span style="W normal;">def\nghi</span></div> #text 3
+f <div style="white-space: pre">abc{</div><span style="white-space: normal">}def<br>ghi</span> => <div style="W pre">abc<span style="W normal;">def</span></div><span style="W normal">ghi</span> #text 3
+f <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def\nghi</b></span> => <div style="W pre">abc<b style="W normal;">def\nghi</b></div> #text 3
+f <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def<br>ghi</b></span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal"><b>ghi</b></span> #text 3
+f <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def</b>\nghi</span> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">\nghi</span></div> #text 3
+f <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def</b><br>ghi</span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal">ghi</span> #text 3
+f <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def\n</b>ghi</span> => <div style="W pre">abc<b style="W normal;">def\n</b><span style="W normal;">ghi</span></div> #text 3
+f <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def<br></b>ghi</span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal">ghi</span> #text 3
+f <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def\nghi</b>jkl</span> => <div style="W pre">abc<b style="W normal;">def\nghi</b><span style="W normal;">jkl</span></div> #text 3
+f <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def<br>ghi</b>jkl</span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal"><b>ghi</b>jkl</span> #text 3
+f <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+f <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+f <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+f <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+f <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+f <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+f <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+f <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+f <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+f <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+f <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+f <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+f <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+f <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal">}def</div> => <div style="W pre">abc<span style="W normal;">def</span></div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal">}def\nghi</div> => <div style="W pre">abc<span style="W normal;">def\nghi</span></div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<br>ghi</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi</div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def\nghi</b></div> => <div style="W pre">abc<b style="W normal;">def\nghi</b></div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def<br>ghi</b></div> => <div style="W pre">abc<b style="W normal;">def</b></div><div style="W normal"><b>ghi</b></div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b>ghi\njkl</div> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">ghi\njkl</span></div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b>ghi<br>jkl</div> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">ghi</span></div><div style="W normal">jkl</div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b>\nghi</div> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">\nghi</span></div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def</b><br>ghi</div> => <div style="W pre">abc<b style="W normal;">def</b></div><div style="W normal">ghi</div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def\n</b>ghi</div> => <div style="W pre">abc<b style="W normal;">def\n</b><span style="W normal;">ghi</span></div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><b>}def<br></b>ghi</div> => <div style="W pre">abc<b style="W normal;">def</b></div><div style="W normal">ghi</div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def</div>ghi</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi</div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<div>ghi</div></div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div></div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def</div>ghi\njkl</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi\njkl</div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def</div>ghi<br>jkl</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal">ghi<br>jkl</div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<div>ghi</div>jkl\nmno</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div>jkl\nmno</div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal">}def<div>ghi</div>jkl<br>mno</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def\nghi</div>jkl</div> => <div style="W pre">abc<span style="W normal;">def\nghi</span></div><div style="W normal">jkl</div> #text 3
+b <div style="white-space: pre">abc{</div><div style="white-space: normal"><div>}def<br>ghi</div>jkl</div> => <div style="W pre">abc<span style="W normal;">def</span></div><div style="W normal"><div>ghi</div>jkl</div> #text 3
+b abc{<div style="white-space: normal">}def\nghi</div> => abcdef\nghi #text 3
+b abc{<div style="white-space: normal">}def<br>ghi</div> => abcdef<div style="W normal">ghi</div> #text 3
+b abc{<div style="white-space: normal"><b>}def\nghi</b></div> => abc<b>def\nghi</b> #text 3
+b abc{<div style="white-space: normal"><b>}def<br>ghi</b></div> => abc<b>def</b><div style="W normal"><b>ghi</b></div> #text 3
+b abc{<div style="white-space: normal"><b>}def</b>ghi\njkl</div> => abc<b>def</b>ghi\njkl #text 3
+b abc{<div style="white-space: normal"><b>}def</b>ghi<br>jkl</div> => abc<b>def</b>ghi<div style="W normal">jkl</div> #text 3
+b abc{<div style="white-space: normal"><b>}def</b>\nghi</div> => abc<b>def</b>\nghi #text 3
+b abc{<div style="white-space: normal"><b>}def</b><br>ghi</div> => abc<b>def</b><div style="W normal">ghi</div> #text 3
+b abc{<div style="white-space: normal"><b>}def\n</b>ghi</div> => abc<b>def\n</b>ghi #text 3
+b abc{<div style="white-space: normal"><b>}def<br></b>ghi</div> => abc<b>def</b><div style="W normal">ghi</div> #text 3
+b abc{<div style="white-space: normal"><div>}def</div>ghi</div> => abcdef<div style="W normal">ghi</div> #text 3
+b abc{<div style="white-space: normal">}def<div>ghi</div></div> => abcdef<div style="W normal"><div>ghi</div></div> #text 3
+b abc{<div style="white-space: normal"><div>}def</div>ghi\njkl</div> => abcdef<div style="W normal">ghi\njkl</div> #text 3
+b abc{<div style="white-space: normal"><div>}def</div>ghi<br>jkl</div> => abcdef<div style="W normal">ghi<br>jkl</div> #text 3
+b abc{<div style="white-space: normal">}def<div>ghi</div>\njkl</div> => abcdef<div style="W normal"><div>ghi</div>\njkl</div> #text 3
+b abc{<div style="white-space: normal">}def<div>ghi</div><br>jkl</div> => abcdef<div style="W normal"><div>ghi</div><br>jkl</div> #text 3
+b abc{<div style="white-space: normal"><div>}def\nghi</div>jkl\nmno</div> => abcdef\nghi<div style="W normal">jkl\nmno</div> #text 3
+b abc{<div style="white-space: normal"><div>}def<br>ghi</div>jkl<br>mno</div> => abcdef<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+b abc{<div style="white-space: normal">}def<div>ghi</div>jkl\nmno</div> => abcdef<div style="W normal"><div>ghi</div>jkl\nmno</div> #text 3
+b abc{<div style="white-space: normal">}def<div>ghi</div>jkl<br>mno</div> => abcdef<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal">}def\nghi</div> => <span style="W pre">abc</span>def\nghi #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<br>ghi</div> => <span style="W pre">abc</span>def<div style="W normal">ghi</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def\nghi</b></div> => <span style="W pre">abc</span><b>def\nghi</b> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def<br>ghi</b></div> => <span style="W pre">abc</span><b>def</b><div style="W normal"><b>ghi</b></div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b>ghi\njkl</div> => <span style="W pre">abc</span><b>def</b>ghi\njkl #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b>ghi<br>jkl</div> => <span style="W pre">abc</span><b>def</b>ghi<div style="W normal">jkl</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b>\nghi</div> => <span style="W pre">abc</span><b>def</b>\nghi #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def</b><br>ghi</div> => <span style="W pre">abc</span><b>def</b><div style="W normal">ghi</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def\n</b>ghi</div> => <span style="W pre">abc</span><b>def\n</b>ghi #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><b>}def<br></b>ghi</div> => <span style="W pre">abc</span><b>def</b><div style="W normal">ghi</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def</div>ghi</div> => <span style="W pre">abc</span>def<div style="W normal">ghi</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div></div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div></div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def</div>ghi\njkl</div> => <span style="W pre">abc</span>def<div style="W normal">ghi\njkl</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def</div>ghi<br>jkl</div> => <span style="W pre">abc</span>def<div style="W normal">ghi<br>jkl</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div>\njkl</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>\njkl</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div><br>jkl</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div><br>jkl</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def\nghi</div>jkl\nmno</div> => <span style="W pre">abc</span>def\nghi<div style="W normal">jkl\nmno</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div>jkl\nmno</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>jkl\nmno</div> #text 3
+b <span style="white-space: pre">abc{</span><div style="white-space: normal">}def<div>ghi</div>jkl<br>mno</div> => <span style="W pre">abc</span>def<div style="W normal"><div>ghi</div>jkl<br>mno</div> #text 3
+b <div style="white-space: pre">abc{</div>}def => <div style="W pre">abc<span style="W normal">def</span></div> #text 3
+b <div style="white-space: pre">abc{</div>}def<br>ghi => <div style="W pre">abc<span style="W normal">def</span></div>ghi #text 3
+b <div style="white-space: pre">abc{</div>}def<div>ghi</div> => <div style="W pre">abc<span style="W normal">def</span></div><div>ghi</div> #text 3
+b <div style="white-space: pre">abc{</div><b>}def</b> => <div style="W pre">abc<span style="W normal"><b>def</b></span></div> #text 3
+b <div style="white-space: pre">abc{</div><b>}def<br>ghi</b> => <div style="W pre">abc<span style="W normal"><b>def</b></span></div><b>ghi</b> #text 3
+b <div style="white-space: pre">abc{</div><b>}def</b><br>ghi => <div style="W pre">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+b <div style="white-space: pre">abc{</div><b>}def<br></b>ghi => <div style="W pre">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+b <div style="white-space: pre">abc{</div><span style="white-space: normal">}def</span> => <div style="W pre">abc<span style="W normal;">def</span></div> #text 3
+b <div style="white-space: pre">abc{</div><span style="white-space: normal">}def\nghi</span> => <div style="W pre">abc<span style="W normal;">def\nghi</span></div> #text 3
+b <div style="white-space: pre">abc{</div><span style="white-space: normal">}def<br>ghi</span> => <div style="W pre">abc<span style="W normal;">def</span></div><span style="W normal">ghi</span> #text 3
+b <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def\nghi</b></span> => <div style="W pre">abc<b style="W normal;">def\nghi</b></div> #text 3
+b <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def<br>ghi</b></span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal"><b>ghi</b></span> #text 3
+b <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def</b>\nghi</span> => <div style="W pre">abc<b style="W normal;">def</b><span style="W normal;">\nghi</span></div> #text 3
+b <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def</b><br>ghi</span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal">ghi</span> #text 3
+b <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def\n</b>ghi</span> => <div style="W pre">abc<b style="W normal;">def\n</b><span style="W normal;">ghi</span></div> #text 3
+b <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def<br></b>ghi</span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal">ghi</span> #text 3
+b <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def\nghi</b>jkl</span> => <div style="W pre">abc<b style="W normal;">def\nghi</b><span style="W normal;">jkl</span></div> #text 3
+b <div style="white-space: pre">abc{</div><span style="white-space: normal"><b>}def<br>ghi</b>jkl</span> => <div style="W pre">abc<b style="W normal;">def</b></div><span style="W normal"><b>ghi</b>jkl</span> #text 3
+b <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+b <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+b <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+b <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+b <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+b <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+b <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+b <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+b <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+b <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+b <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+b <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+b <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+b <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def\nghi</div> => <div style="W pre-line">abc<span style="W nowrap;">def\nghi</span></div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<br>ghi</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi</div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def\nghi</b></div> => <div style="W pre-line">abc<b style="W nowrap;">def\nghi</b></div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def<br>ghi</b></div> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><div style="W nowrap"><b>ghi</b></div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b>ghi\njkl</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi\njkl</span></div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b>ghi<br>jkl</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi</span></div><div style="W nowrap">jkl</div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b>\nghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span></div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b><br>ghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><div style="W nowrap">ghi</div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def\n</b>ghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span></div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def<br></b>ghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><div style="W nowrap">ghi</div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def</div>ghi</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi</div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<div>ghi</div></div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div></div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def</div>ghi\njkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi\njkl</div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def</div>ghi<br>jkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi<br>jkl</div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<div>ghi</div>jkl\nmno</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div>jkl\nmno</div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<div>ghi</div>jkl<br>mno</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def\nghi</div>jkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def\nghi</span></div><div style="W nowrap">jkl</div> #text 3
+d <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def<br>ghi</div>jkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div>jkl</div> #text 3
+d abc{<div style="white-space: nowrap">}def\nghi</div> => abc<span style="W nowrap;">def\nghi</span> #text 3
+d abc{<div style="white-space: nowrap">}def<br>ghi</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+d abc{<div style="white-space: nowrap"><b>}def\nghi</b></div> => abc<b style="W nowrap;">def\nghi</b> #text 3
+d abc{<div style="white-space: nowrap"><b>}def<br>ghi</b></div> => abc<b style="W nowrap;">def</b><div style="W nowrap"><b>ghi</b></div> #text 3
+d abc{<div style="white-space: nowrap"><b>}def</b>ghi\njkl</div> => abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi\njkl</span> #text 3
+d abc{<div style="white-space: nowrap"><b>}def</b>ghi<br>jkl</div> => abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi</span><div style="W nowrap">jkl</div> #text 3
+d abc{<div style="white-space: nowrap"><b>}def</b>\nghi</div> => abc<b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span> #text 3
+d abc{<div style="white-space: nowrap"><b>}def</b><br>ghi</div> => abc<b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+d abc{<div style="white-space: nowrap"><b>}def\n</b>ghi</div> => abc<b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span> #text 3
+d abc{<div style="white-space: nowrap"><b>}def<br></b>ghi</div> => abc<b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+d abc{<div style="white-space: nowrap"><div>}def</div>ghi</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+d abc{<div style="white-space: nowrap">}def<div>ghi</div></div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div></div> #text 3
+d abc{<div style="white-space: nowrap"><div>}def</div>ghi\njkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi\njkl</div> #text 3
+d abc{<div style="white-space: nowrap"><div>}def</div>ghi<br>jkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi<br>jkl</div> #text 3
+d abc{<div style="white-space: nowrap">}def<div>ghi</div>\njkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>\njkl</div> #text 3
+d abc{<div style="white-space: nowrap">}def<div>ghi</div><br>jkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div><br>jkl</div> #text 3
+d abc{<div style="white-space: nowrap"><div>}def\nghi</div>jkl\nmno</div> => abc<span style="W nowrap;">def\nghi</span><div style="W nowrap">jkl\nmno</div> #text 3
+d abc{<div style="white-space: nowrap"><div>}def<br>ghi</div>jkl<br>mno</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+d abc{<div style="white-space: nowrap">}def<div>ghi</div>jkl\nmno</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl\nmno</div> #text 3
+d abc{<div style="white-space: nowrap">}def<div>ghi</div>jkl<br>mno</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def\nghi</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def\nghi</span> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<br>ghi</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def\nghi</b></div> => <span style="W pre-line">abc</span><b style="W nowrap;">def\nghi</b> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def<br>ghi</b></div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><div style="W nowrap"><b>ghi</b></div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b>ghi\njkl</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><span style="W nowrap;">ghi\njkl</span> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b>ghi<br>jkl</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><span style="W nowrap;">ghi</span><div style="W nowrap">jkl</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b>\nghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b><br>ghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def\n</b>ghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def<br></b>ghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def</div>ghi</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div></div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div></div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def</div>ghi\njkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi\njkl</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def</div>ghi<br>jkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi<br>jkl</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div>\njkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>\njkl</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div><br>jkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div><br>jkl</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def\nghi</div>jkl\nmno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def\nghi</span><div style="W nowrap">jkl\nmno</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div>jkl\nmno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl\nmno</div> #text 3
+d <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div>jkl<br>mno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+d <div style="white-space: pre-line">abc{</div>}def => <div style="W pre-line">abc<span style="W normal">def</span></div> #text 3
+d <div style="white-space: pre-line">abc{</div>}def<br>ghi => <div style="W pre-line">abc<span style="W normal">def</span></div>ghi #text 3
+d <div style="white-space: pre-line">abc{</div>}def<div>ghi</div> => <div style="W pre-line">abc<span style="W normal">def</span></div><div>ghi</div> #text 3
+d <div style="white-space: pre-line">abc{</div><b>}def</b> => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div> #text 3
+d <div style="white-space: pre-line">abc{</div><b>}def<br>ghi</b> => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div><b>ghi</b> #text 3
+d <div style="white-space: pre-line">abc{</div><b>}def</b><br>ghi => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+d <div style="white-space: pre-line">abc{</div><b>}def<br></b>ghi => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+d <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap">}def</span> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div> #text 3
+d <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap">}def\nghi</span> => <div style="W pre-line">abc<span style="W nowrap;">def\nghi</span></div> #text 3
+d <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap">}def<br>ghi</span> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><span style="W nowrap">ghi</span> #text 3
+d <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def\nghi</b></span> => <div style="W pre-line">abc<b style="W nowrap;">def\nghi</b></div> #text 3
+d <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def<br>ghi</b></span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap"><b>ghi</b></span> #text 3
+d <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def</b>\nghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span></div> #text 3
+d <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def</b><br>ghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap">ghi</span> #text 3
+d <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def\n</b>ghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span></div> #text 3
+d <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def<br></b>ghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap">ghi</span> #text 3
+d <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def\nghi</b>jkl</span> => <div style="W pre-line">abc<b style="W nowrap;">def\nghi</b><span style="W nowrap;">jkl</span></div> #text 3
+d <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def<br>ghi</b>jkl</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap"><b>ghi</b>jkl</span> #text 3
+d <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+d <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+d <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+d <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+d <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+d <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+d <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+d <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+d <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+d <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+d <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+d <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+d <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+d <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def\nghi</div> => <div style="W pre-line">abc<span style="W nowrap;">def\nghi</span></div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<br>ghi</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi</div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def\nghi</b></div> => <div style="W pre-line">abc<b style="W nowrap;">def\nghi</b></div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def<br>ghi</b></div> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><div style="W nowrap"><b>ghi</b></div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b>ghi\njkl</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi\njkl</span></div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b>ghi<br>jkl</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi</span></div><div style="W nowrap">jkl</div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b>\nghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span></div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b><br>ghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><div style="W nowrap">ghi</div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def\n</b>ghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span></div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def<br></b>ghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><div style="W nowrap">ghi</div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def</div>ghi</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi</div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<div>ghi</div></div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div></div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def</div>ghi\njkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi\njkl</div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def</div>ghi<br>jkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi<br>jkl</div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<div>ghi</div>jkl\nmno</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div>jkl\nmno</div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<div>ghi</div>jkl<br>mno</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def\nghi</div>jkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def\nghi</span></div><div style="W nowrap">jkl</div> #text 3
+f <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def<br>ghi</div>jkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div>jkl</div> #text 3
+f abc{<div style="white-space: nowrap">}def\nghi</div> => abc<span style="W nowrap;">def\nghi</span> #text 3
+f abc{<div style="white-space: nowrap">}def<br>ghi</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+f abc{<div style="white-space: nowrap"><b>}def\nghi</b></div> => abc<b style="W nowrap;">def\nghi</b> #text 3
+f abc{<div style="white-space: nowrap"><b>}def<br>ghi</b></div> => abc<b style="W nowrap;">def</b><div style="W nowrap"><b>ghi</b></div> #text 3
+f abc{<div style="white-space: nowrap"><b>}def</b>ghi\njkl</div> => abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi\njkl</span> #text 3
+f abc{<div style="white-space: nowrap"><b>}def</b>ghi<br>jkl</div> => abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi</span><div style="W nowrap">jkl</div> #text 3
+f abc{<div style="white-space: nowrap"><b>}def</b>\nghi</div> => abc<b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span> #text 3
+f abc{<div style="white-space: nowrap"><b>}def</b><br>ghi</div> => abc<b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+f abc{<div style="white-space: nowrap"><b>}def\n</b>ghi</div> => abc<b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span> #text 3
+f abc{<div style="white-space: nowrap"><b>}def<br></b>ghi</div> => abc<b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+f abc{<div style="white-space: nowrap"><div>}def</div>ghi</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+f abc{<div style="white-space: nowrap">}def<div>ghi</div></div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div></div> #text 3
+f abc{<div style="white-space: nowrap"><div>}def</div>ghi\njkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi\njkl</div> #text 3
+f abc{<div style="white-space: nowrap"><div>}def</div>ghi<br>jkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi<br>jkl</div> #text 3
+f abc{<div style="white-space: nowrap">}def<div>ghi</div>\njkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>\njkl</div> #text 3
+f abc{<div style="white-space: nowrap">}def<div>ghi</div><br>jkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div><br>jkl</div> #text 3
+f abc{<div style="white-space: nowrap"><div>}def\nghi</div>jkl\nmno</div> => abc<span style="W nowrap;">def\nghi</span><div style="W nowrap">jkl\nmno</div> #text 3
+f abc{<div style="white-space: nowrap"><div>}def<br>ghi</div>jkl<br>mno</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+f abc{<div style="white-space: nowrap">}def<div>ghi</div>jkl\nmno</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl\nmno</div> #text 3
+f abc{<div style="white-space: nowrap">}def<div>ghi</div>jkl<br>mno</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def\nghi</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def\nghi</span> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<br>ghi</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def\nghi</b></div> => <span style="W pre-line">abc</span><b style="W nowrap;">def\nghi</b> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def<br>ghi</b></div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><div style="W nowrap"><b>ghi</b></div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b>ghi\njkl</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><span style="W nowrap;">ghi\njkl</span> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b>ghi<br>jkl</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><span style="W nowrap;">ghi</span><div style="W nowrap">jkl</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b>\nghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b><br>ghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def\n</b>ghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def<br></b>ghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def</div>ghi</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div></div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div></div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def</div>ghi\njkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi\njkl</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def</div>ghi<br>jkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi<br>jkl</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div>\njkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>\njkl</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div><br>jkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div><br>jkl</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def\nghi</div>jkl\nmno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def\nghi</span><div style="W nowrap">jkl\nmno</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div>jkl\nmno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl\nmno</div> #text 3
+f <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div>jkl<br>mno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+f <div style="white-space: pre-line">abc{</div>}def => <div style="W pre-line">abc<span style="W normal">def</span></div> #text 3
+f <div style="white-space: pre-line">abc{</div>}def<br>ghi => <div style="W pre-line">abc<span style="W normal">def</span></div>ghi #text 3
+f <div style="white-space: pre-line">abc{</div>}def<div>ghi</div> => <div style="W pre-line">abc<span style="W normal">def</span></div><div>ghi</div> #text 3
+f <div style="white-space: pre-line">abc{</div><b>}def</b> => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div> #text 3
+f <div style="white-space: pre-line">abc{</div><b>}def<br>ghi</b> => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div><b>ghi</b> #text 3
+f <div style="white-space: pre-line">abc{</div><b>}def</b><br>ghi => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+f <div style="white-space: pre-line">abc{</div><b>}def<br></b>ghi => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+f <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap">}def</span> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div> #text 3
+f <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap">}def\nghi</span> => <div style="W pre-line">abc<span style="W nowrap;">def\nghi</span></div> #text 3
+f <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap">}def<br>ghi</span> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><span style="W nowrap">ghi</span> #text 3
+f <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def\nghi</b></span> => <div style="W pre-line">abc<b style="W nowrap;">def\nghi</b></div> #text 3
+f <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def<br>ghi</b></span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap"><b>ghi</b></span> #text 3
+f <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def</b>\nghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span></div> #text 3
+f <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def</b><br>ghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap">ghi</span> #text 3
+f <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def\n</b>ghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span></div> #text 3
+f <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def<br></b>ghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap">ghi</span> #text 3
+f <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def\nghi</b>jkl</span> => <div style="W pre-line">abc<b style="W nowrap;">def\nghi</b><span style="W nowrap;">jkl</span></div> #text 3
+f <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def<br>ghi</b>jkl</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap"><b>ghi</b>jkl</span> #text 3
+f <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+f <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+f <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+f <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+f <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+f <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+f <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+f <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+f <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+f <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+f <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+f <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+f <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+f <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def\nghi</div> => <div style="W pre-line">abc<span style="W nowrap;">def\nghi</span></div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<br>ghi</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi</div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def\nghi</b></div> => <div style="W pre-line">abc<b style="W nowrap;">def\nghi</b></div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def<br>ghi</b></div> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><div style="W nowrap"><b>ghi</b></div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b>ghi\njkl</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi\njkl</span></div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b>ghi<br>jkl</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi</span></div><div style="W nowrap">jkl</div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b>\nghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span></div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def</b><br>ghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><div style="W nowrap">ghi</div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def\n</b>ghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span></div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><b>}def<br></b>ghi</div> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><div style="W nowrap">ghi</div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def</div>ghi</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi</div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<div>ghi</div></div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div></div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def</div>ghi\njkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi\njkl</div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def</div>ghi<br>jkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap">ghi<br>jkl</div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<div>ghi</div>jkl\nmno</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div>jkl\nmno</div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap">}def<div>ghi</div>jkl<br>mno</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def\nghi</div>jkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def\nghi</span></div><div style="W nowrap">jkl</div> #text 3
+b <div style="white-space: pre-line">abc{</div><div style="white-space: nowrap"><div>}def<br>ghi</div>jkl</div> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><div style="W nowrap"><div>ghi</div>jkl</div> #text 3
+b abc{<div style="white-space: nowrap">}def\nghi</div> => abc<span style="W nowrap;">def\nghi</span> #text 3
+b abc{<div style="white-space: nowrap">}def<br>ghi</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+b abc{<div style="white-space: nowrap"><b>}def\nghi</b></div> => abc<b style="W nowrap;">def\nghi</b> #text 3
+b abc{<div style="white-space: nowrap"><b>}def<br>ghi</b></div> => abc<b style="W nowrap;">def</b><div style="W nowrap"><b>ghi</b></div> #text 3
+b abc{<div style="white-space: nowrap"><b>}def</b>ghi\njkl</div> => abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi\njkl</span> #text 3
+b abc{<div style="white-space: nowrap"><b>}def</b>ghi<br>jkl</div> => abc<b style="W nowrap;">def</b><span style="W nowrap;">ghi</span><div style="W nowrap">jkl</div> #text 3
+b abc{<div style="white-space: nowrap"><b>}def</b>\nghi</div> => abc<b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span> #text 3
+b abc{<div style="white-space: nowrap"><b>}def</b><br>ghi</div> => abc<b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+b abc{<div style="white-space: nowrap"><b>}def\n</b>ghi</div> => abc<b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span> #text 3
+b abc{<div style="white-space: nowrap"><b>}def<br></b>ghi</div> => abc<b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+b abc{<div style="white-space: nowrap"><div>}def</div>ghi</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+b abc{<div style="white-space: nowrap">}def<div>ghi</div></div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div></div> #text 3
+b abc{<div style="white-space: nowrap"><div>}def</div>ghi\njkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi\njkl</div> #text 3
+b abc{<div style="white-space: nowrap"><div>}def</div>ghi<br>jkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap">ghi<br>jkl</div> #text 3
+b abc{<div style="white-space: nowrap">}def<div>ghi</div>\njkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>\njkl</div> #text 3
+b abc{<div style="white-space: nowrap">}def<div>ghi</div><br>jkl</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div><br>jkl</div> #text 3
+b abc{<div style="white-space: nowrap"><div>}def\nghi</div>jkl\nmno</div> => abc<span style="W nowrap;">def\nghi</span><div style="W nowrap">jkl\nmno</div> #text 3
+b abc{<div style="white-space: nowrap"><div>}def<br>ghi</div>jkl<br>mno</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+b abc{<div style="white-space: nowrap">}def<div>ghi</div>jkl\nmno</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl\nmno</div> #text 3
+b abc{<div style="white-space: nowrap">}def<div>ghi</div>jkl<br>mno</div> => abc<span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def\nghi</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def\nghi</span> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<br>ghi</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def\nghi</b></div> => <span style="W pre-line">abc</span><b style="W nowrap;">def\nghi</b> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def<br>ghi</b></div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><div style="W nowrap"><b>ghi</b></div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b>ghi\njkl</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><span style="W nowrap;">ghi\njkl</span> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b>ghi<br>jkl</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><span style="W nowrap;">ghi</span><div style="W nowrap">jkl</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b>\nghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def</b><br>ghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def\n</b>ghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><b>}def<br></b>ghi</div> => <span style="W pre-line">abc</span><b style="W nowrap;">def</b><div style="W nowrap">ghi</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def</div>ghi</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div></div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div></div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def</div>ghi\njkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi\njkl</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def</div>ghi<br>jkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap">ghi<br>jkl</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div>\njkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>\njkl</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div><br>jkl</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div><br>jkl</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def\nghi</div>jkl\nmno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def\nghi</span><div style="W nowrap">jkl\nmno</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div>jkl\nmno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl\nmno</div> #text 3
+b <span style="white-space: pre-line">abc{</span><div style="white-space: nowrap">}def<div>ghi</div>jkl<br>mno</div> => <span style="W pre-line">abc</span><span style="W nowrap;">def</span><div style="W nowrap"><div>ghi</div>jkl<br>mno</div> #text 3
+b <div style="white-space: pre-line">abc{</div>}def => <div style="W pre-line">abc<span style="W normal">def</span></div> #text 3
+b <div style="white-space: pre-line">abc{</div>}def<br>ghi => <div style="W pre-line">abc<span style="W normal">def</span></div>ghi #text 3
+b <div style="white-space: pre-line">abc{</div>}def<div>ghi</div> => <div style="W pre-line">abc<span style="W normal">def</span></div><div>ghi</div> #text 3
+b <div style="white-space: pre-line">abc{</div><b>}def</b> => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div> #text 3
+b <div style="white-space: pre-line">abc{</div><b>}def<br>ghi</b> => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div><b>ghi</b> #text 3
+b <div style="white-space: pre-line">abc{</div><b>}def</b><br>ghi => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+b <div style="white-space: pre-line">abc{</div><b>}def<br></b>ghi => <div style="W pre-line">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+b <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap">}def</span> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div> #text 3
+b <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap">}def\nghi</span> => <div style="W pre-line">abc<span style="W nowrap;">def\nghi</span></div> #text 3
+b <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap">}def<br>ghi</span> => <div style="W pre-line">abc<span style="W nowrap;">def</span></div><span style="W nowrap">ghi</span> #text 3
+b <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def\nghi</b></span> => <div style="W pre-line">abc<b style="W nowrap;">def\nghi</b></div> #text 3
+b <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def<br>ghi</b></span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap"><b>ghi</b></span> #text 3
+b <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def</b>\nghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b><span style="W nowrap;">\nghi</span></div> #text 3
+b <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def</b><br>ghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap">ghi</span> #text 3
+b <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def\n</b>ghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def\n</b><span style="W nowrap;">ghi</span></div> #text 3
+b <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def<br></b>ghi</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap">ghi</span> #text 3
+b <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def\nghi</b>jkl</span> => <div style="W pre-line">abc<b style="W nowrap;">def\nghi</b><span style="W nowrap;">jkl</span></div> #text 3
+b <div style="white-space: pre-line">abc{</div><span style="white-space: nowrap"><b>}def<br>ghi</b>jkl</span> => <div style="W pre-line">abc<b style="W nowrap;">def</b></div><span style="W nowrap"><b>ghi</b>jkl</span> #text 3
+b <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+b <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+b <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+b <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+b <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+b <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+b <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+b <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+b <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+b <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+b <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+b <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+b <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+b <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def\nghi</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def\nghi</span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<br>ghi</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def\nghi</b></div> => <div style="W pre-wrap">abc<b style="W pre-line;">def\nghi</b></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def<br>ghi</b></div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><div style="W pre-line"><b>ghi</b></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b>ghi\njkl</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi\njkl</span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b>ghi<br>jkl</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi</span></div><div style="W pre-line">jkl</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b>\nghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b><br>ghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><div style="W pre-line">ghi</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def\n</b>ghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def<br></b>ghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><div style="W pre-line">ghi</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def</div>ghi</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<div>ghi</div></div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def</div>ghi\njkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi\njkl</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def</div>ghi<br>jkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi<br>jkl</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<div>ghi</div>jkl\nmno</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div>jkl\nmno</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<div>ghi</div>jkl<br>mno</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def\nghi</div>jkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def\nghi</span></div><div style="W pre-line">jkl</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def<br>ghi</div>jkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div>jkl</div> #text 3
+d abc{<div style="white-space: pre-line">}def\nghi</div> => abc<span style="W pre-line;">def\nghi</span> #text 3
+d abc{<div style="white-space: pre-line">}def<br>ghi</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+d abc{<div style="white-space: pre-line"><b>}def\nghi</b></div> => abc<b style="W pre-line;">def\nghi</b> #text 3
+d abc{<div style="white-space: pre-line"><b>}def<br>ghi</b></div> => abc<b style="W pre-line;">def</b><div style="W pre-line"><b>ghi</b></div> #text 3
+d abc{<div style="white-space: pre-line"><b>}def</b>ghi\njkl</div> => abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi\njkl</span> #text 3
+d abc{<div style="white-space: pre-line"><b>}def</b>ghi<br>jkl</div> => abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi</span><div style="W pre-line">jkl</div> #text 3
+d abc{<div style="white-space: pre-line"><b>}def</b>\nghi</div> => abc<b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span> #text 3
+d abc{<div style="white-space: pre-line"><b>}def</b><br>ghi</div> => abc<b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+d abc{<div style="white-space: pre-line"><b>}def\n</b>ghi</div> => abc<b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span> #text 3
+d abc{<div style="white-space: pre-line"><b>}def<br></b>ghi</div> => abc<b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+d abc{<div style="white-space: pre-line"><div>}def</div>ghi</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+d abc{<div style="white-space: pre-line">}def<div>ghi</div></div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div></div> #text 3
+d abc{<div style="white-space: pre-line"><div>}def</div>ghi\njkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi\njkl</div> #text 3
+d abc{<div style="white-space: pre-line"><div>}def</div>ghi<br>jkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi<br>jkl</div> #text 3
+d abc{<div style="white-space: pre-line">}def<div>ghi</div>\njkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>\njkl</div> #text 3
+d abc{<div style="white-space: pre-line">}def<div>ghi</div><br>jkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div><br>jkl</div> #text 3
+d abc{<div style="white-space: pre-line"><div>}def\nghi</div>jkl\nmno</div> => abc<span style="W pre-line;">def\nghi</span><div style="W pre-line">jkl\nmno</div> #text 3
+d abc{<div style="white-space: pre-line"><div>}def<br>ghi</div>jkl<br>mno</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+d abc{<div style="white-space: pre-line">}def<div>ghi</div>jkl\nmno</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl\nmno</div> #text 3
+d abc{<div style="white-space: pre-line">}def<div>ghi</div>jkl<br>mno</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def\nghi</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def\nghi</span> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<br>ghi</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def\nghi</b></div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def\nghi</b> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def<br>ghi</b></div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><div style="W pre-line"><b>ghi</b></div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b>ghi\njkl</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><span style="W pre-line;">ghi\njkl</span> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b>ghi<br>jkl</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><span style="W pre-line;">ghi</span><div style="W pre-line">jkl</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b>\nghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b><br>ghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def\n</b>ghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def<br></b>ghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def</div>ghi</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div></div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div></div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def</div>ghi\njkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi\njkl</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def</div>ghi<br>jkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi<br>jkl</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div>\njkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>\njkl</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div><br>jkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div><br>jkl</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def\nghi</div>jkl\nmno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def\nghi</span><div style="W pre-line">jkl\nmno</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div>jkl\nmno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl\nmno</div> #text 3
+d <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div>jkl<br>mno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div>}def => <div style="W pre-wrap">abc<span style="W normal">def</span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div>}def<br>ghi => <div style="W pre-wrap">abc<span style="W normal">def</span></div>ghi #text 3
+d <div style="white-space: pre-wrap">abc{</div>}def<div>ghi</div> => <div style="W pre-wrap">abc<span style="W normal">def</span></div><div>ghi</div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><b>}def</b> => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><b>}def<br>ghi</b> => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div><b>ghi</b> #text 3
+d <div style="white-space: pre-wrap">abc{</div><b>}def</b><br>ghi => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+d <div style="white-space: pre-wrap">abc{</div><b>}def<br></b>ghi => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+d <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line">}def</span> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line">}def\nghi</span> => <div style="W pre-wrap">abc<span style="W pre-line;">def\nghi</span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line">}def<br>ghi</span> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><span style="W pre-line">ghi</span> #text 3
+d <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def\nghi</b></span> => <div style="W pre-wrap">abc<b style="W pre-line;">def\nghi</b></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def<br>ghi</b></span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line"><b>ghi</b></span> #text 3
+d <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def</b>\nghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def</b><br>ghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line">ghi</span> #text 3
+d <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def\n</b>ghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def<br></b>ghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line">ghi</span> #text 3
+d <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def\nghi</b>jkl</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def\nghi</b><span style="W pre-line;">jkl</span></div> #text 3
+d <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def<br>ghi</b>jkl</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line"><b>ghi</b>jkl</span> #text 3
+d <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+d <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+d <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+d <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+d <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+d <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+d <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+d <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+d <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+d <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+d <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+d <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+d <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+d <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def\nghi</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def\nghi</span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<br>ghi</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def\nghi</b></div> => <div style="W pre-wrap">abc<b style="W pre-line;">def\nghi</b></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def<br>ghi</b></div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><div style="W pre-line"><b>ghi</b></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b>ghi\njkl</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi\njkl</span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b>ghi<br>jkl</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi</span></div><div style="W pre-line">jkl</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b>\nghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b><br>ghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><div style="W pre-line">ghi</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def\n</b>ghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def<br></b>ghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><div style="W pre-line">ghi</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def</div>ghi</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<div>ghi</div></div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def</div>ghi\njkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi\njkl</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def</div>ghi<br>jkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi<br>jkl</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<div>ghi</div>jkl\nmno</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div>jkl\nmno</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<div>ghi</div>jkl<br>mno</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def\nghi</div>jkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def\nghi</span></div><div style="W pre-line">jkl</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def<br>ghi</div>jkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div>jkl</div> #text 3
+f abc{<div style="white-space: pre-line">}def\nghi</div> => abc<span style="W pre-line;">def\nghi</span> #text 3
+f abc{<div style="white-space: pre-line">}def<br>ghi</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+f abc{<div style="white-space: pre-line"><b>}def\nghi</b></div> => abc<b style="W pre-line;">def\nghi</b> #text 3
+f abc{<div style="white-space: pre-line"><b>}def<br>ghi</b></div> => abc<b style="W pre-line;">def</b><div style="W pre-line"><b>ghi</b></div> #text 3
+f abc{<div style="white-space: pre-line"><b>}def</b>ghi\njkl</div> => abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi\njkl</span> #text 3
+f abc{<div style="white-space: pre-line"><b>}def</b>ghi<br>jkl</div> => abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi</span><div style="W pre-line">jkl</div> #text 3
+f abc{<div style="white-space: pre-line"><b>}def</b>\nghi</div> => abc<b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span> #text 3
+f abc{<div style="white-space: pre-line"><b>}def</b><br>ghi</div> => abc<b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+f abc{<div style="white-space: pre-line"><b>}def\n</b>ghi</div> => abc<b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span> #text 3
+f abc{<div style="white-space: pre-line"><b>}def<br></b>ghi</div> => abc<b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+f abc{<div style="white-space: pre-line"><div>}def</div>ghi</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+f abc{<div style="white-space: pre-line">}def<div>ghi</div></div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div></div> #text 3
+f abc{<div style="white-space: pre-line"><div>}def</div>ghi\njkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi\njkl</div> #text 3
+f abc{<div style="white-space: pre-line"><div>}def</div>ghi<br>jkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi<br>jkl</div> #text 3
+f abc{<div style="white-space: pre-line">}def<div>ghi</div>\njkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>\njkl</div> #text 3
+f abc{<div style="white-space: pre-line">}def<div>ghi</div><br>jkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div><br>jkl</div> #text 3
+f abc{<div style="white-space: pre-line"><div>}def\nghi</div>jkl\nmno</div> => abc<span style="W pre-line;">def\nghi</span><div style="W pre-line">jkl\nmno</div> #text 3
+f abc{<div style="white-space: pre-line"><div>}def<br>ghi</div>jkl<br>mno</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+f abc{<div style="white-space: pre-line">}def<div>ghi</div>jkl\nmno</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl\nmno</div> #text 3
+f abc{<div style="white-space: pre-line">}def<div>ghi</div>jkl<br>mno</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def\nghi</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def\nghi</span> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<br>ghi</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def\nghi</b></div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def\nghi</b> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def<br>ghi</b></div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><div style="W pre-line"><b>ghi</b></div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b>ghi\njkl</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><span style="W pre-line;">ghi\njkl</span> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b>ghi<br>jkl</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><span style="W pre-line;">ghi</span><div style="W pre-line">jkl</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b>\nghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b><br>ghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def\n</b>ghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def<br></b>ghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def</div>ghi</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div></div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div></div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def</div>ghi\njkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi\njkl</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def</div>ghi<br>jkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi<br>jkl</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div>\njkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>\njkl</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div><br>jkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div><br>jkl</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def\nghi</div>jkl\nmno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def\nghi</span><div style="W pre-line">jkl\nmno</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div>jkl\nmno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl\nmno</div> #text 3
+f <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div>jkl<br>mno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div>}def => <div style="W pre-wrap">abc<span style="W normal">def</span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div>}def<br>ghi => <div style="W pre-wrap">abc<span style="W normal">def</span></div>ghi #text 3
+f <div style="white-space: pre-wrap">abc{</div>}def<div>ghi</div> => <div style="W pre-wrap">abc<span style="W normal">def</span></div><div>ghi</div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><b>}def</b> => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><b>}def<br>ghi</b> => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div><b>ghi</b> #text 3
+f <div style="white-space: pre-wrap">abc{</div><b>}def</b><br>ghi => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+f <div style="white-space: pre-wrap">abc{</div><b>}def<br></b>ghi => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+f <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line">}def</span> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line">}def\nghi</span> => <div style="W pre-wrap">abc<span style="W pre-line;">def\nghi</span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line">}def<br>ghi</span> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><span style="W pre-line">ghi</span> #text 3
+f <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def\nghi</b></span> => <div style="W pre-wrap">abc<b style="W pre-line;">def\nghi</b></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def<br>ghi</b></span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line"><b>ghi</b></span> #text 3
+f <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def</b>\nghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def</b><br>ghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line">ghi</span> #text 3
+f <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def\n</b>ghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def<br></b>ghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line">ghi</span> #text 3
+f <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def\nghi</b>jkl</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def\nghi</b><span style="W pre-line;">jkl</span></div> #text 3
+f <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def<br>ghi</b>jkl</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line"><b>ghi</b>jkl</span> #text 3
+f <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+f <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+f <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+f <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+f <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+f <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+f <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+f <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+f <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+f <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+f <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+f <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+f <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+f <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def\nghi</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def\nghi</span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<br>ghi</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def\nghi</b></div> => <div style="W pre-wrap">abc<b style="W pre-line;">def\nghi</b></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def<br>ghi</b></div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><div style="W pre-line"><b>ghi</b></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b>ghi\njkl</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi\njkl</span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b>ghi<br>jkl</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi</span></div><div style="W pre-line">jkl</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b>\nghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def</b><br>ghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><div style="W pre-line">ghi</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def\n</b>ghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><b>}def<br></b>ghi</div> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><div style="W pre-line">ghi</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def</div>ghi</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<div>ghi</div></div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def</div>ghi\njkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi\njkl</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def</div>ghi<br>jkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line">ghi<br>jkl</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<div>ghi</div>jkl\nmno</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div>jkl\nmno</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line">}def<div>ghi</div>jkl<br>mno</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def\nghi</div>jkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def\nghi</span></div><div style="W pre-line">jkl</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><div style="white-space: pre-line"><div>}def<br>ghi</div>jkl</div> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><div style="W pre-line"><div>ghi</div>jkl</div> #text 3
+b abc{<div style="white-space: pre-line">}def\nghi</div> => abc<span style="W pre-line;">def\nghi</span> #text 3
+b abc{<div style="white-space: pre-line">}def<br>ghi</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+b abc{<div style="white-space: pre-line"><b>}def\nghi</b></div> => abc<b style="W pre-line;">def\nghi</b> #text 3
+b abc{<div style="white-space: pre-line"><b>}def<br>ghi</b></div> => abc<b style="W pre-line;">def</b><div style="W pre-line"><b>ghi</b></div> #text 3
+b abc{<div style="white-space: pre-line"><b>}def</b>ghi\njkl</div> => abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi\njkl</span> #text 3
+b abc{<div style="white-space: pre-line"><b>}def</b>ghi<br>jkl</div> => abc<b style="W pre-line;">def</b><span style="W pre-line;">ghi</span><div style="W pre-line">jkl</div> #text 3
+b abc{<div style="white-space: pre-line"><b>}def</b>\nghi</div> => abc<b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span> #text 3
+b abc{<div style="white-space: pre-line"><b>}def</b><br>ghi</div> => abc<b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+b abc{<div style="white-space: pre-line"><b>}def\n</b>ghi</div> => abc<b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span> #text 3
+b abc{<div style="white-space: pre-line"><b>}def<br></b>ghi</div> => abc<b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+b abc{<div style="white-space: pre-line"><div>}def</div>ghi</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+b abc{<div style="white-space: pre-line">}def<div>ghi</div></div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div></div> #text 3
+b abc{<div style="white-space: pre-line"><div>}def</div>ghi\njkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi\njkl</div> #text 3
+b abc{<div style="white-space: pre-line"><div>}def</div>ghi<br>jkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line">ghi<br>jkl</div> #text 3
+b abc{<div style="white-space: pre-line">}def<div>ghi</div>\njkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>\njkl</div> #text 3
+b abc{<div style="white-space: pre-line">}def<div>ghi</div><br>jkl</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div><br>jkl</div> #text 3
+b abc{<div style="white-space: pre-line"><div>}def\nghi</div>jkl\nmno</div> => abc<span style="W pre-line;">def\nghi</span><div style="W pre-line">jkl\nmno</div> #text 3
+b abc{<div style="white-space: pre-line"><div>}def<br>ghi</div>jkl<br>mno</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+b abc{<div style="white-space: pre-line">}def<div>ghi</div>jkl\nmno</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl\nmno</div> #text 3
+b abc{<div style="white-space: pre-line">}def<div>ghi</div>jkl<br>mno</div> => abc<span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def\nghi</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def\nghi</span> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<br>ghi</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def\nghi</b></div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def\nghi</b> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def<br>ghi</b></div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><div style="W pre-line"><b>ghi</b></div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b>ghi\njkl</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><span style="W pre-line;">ghi\njkl</span> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b>ghi<br>jkl</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><span style="W pre-line;">ghi</span><div style="W pre-line">jkl</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b>\nghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def</b><br>ghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def\n</b>ghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><b>}def<br></b>ghi</div> => <span style="W pre-wrap">abc</span><b style="W pre-line;">def</b><div style="W pre-line">ghi</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def</div>ghi</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div></div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div></div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def</div>ghi\njkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi\njkl</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def</div>ghi<br>jkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line">ghi<br>jkl</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div>\njkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>\njkl</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div><br>jkl</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div><br>jkl</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def\nghi</div>jkl\nmno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def\nghi</span><div style="W pre-line">jkl\nmno</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line"><div>}def<br>ghi</div>jkl<br>mno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div>jkl\nmno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl\nmno</div> #text 3
+b <span style="white-space: pre-wrap">abc{</span><div style="white-space: pre-line">}def<div>ghi</div>jkl<br>mno</div> => <span style="W pre-wrap">abc</span><span style="W pre-line;">def</span><div style="W pre-line"><div>ghi</div>jkl<br>mno</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div>}def => <div style="W pre-wrap">abc<span style="W normal">def</span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div>}def<br>ghi => <div style="W pre-wrap">abc<span style="W normal">def</span></div>ghi #text 3
+b <div style="white-space: pre-wrap">abc{</div>}def<div>ghi</div> => <div style="W pre-wrap">abc<span style="W normal">def</span></div><div>ghi</div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><b>}def</b> => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><b>}def<br>ghi</b> => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div><b>ghi</b> #text 3
+b <div style="white-space: pre-wrap">abc{</div><b>}def</b><br>ghi => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+b <div style="white-space: pre-wrap">abc{</div><b>}def<br></b>ghi => <div style="W pre-wrap">abc<span style="W normal"><b>def</b></span></div>ghi #text 3
+b <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line">}def</span> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line">}def\nghi</span> => <div style="W pre-wrap">abc<span style="W pre-line;">def\nghi</span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line">}def<br>ghi</span> => <div style="W pre-wrap">abc<span style="W pre-line;">def</span></div><span style="W pre-line">ghi</span> #text 3
+b <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def\nghi</b></span> => <div style="W pre-wrap">abc<b style="W pre-line;">def\nghi</b></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def<br>ghi</b></span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line"><b>ghi</b></span> #text 3
+b <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def</b>\nghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b><span style="W pre-line;">\nghi</span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def</b><br>ghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line">ghi</span> #text 3
+b <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def\n</b>ghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def\n</b><span style="W pre-line;">ghi</span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def<br></b>ghi</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line">ghi</span> #text 3
+b <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def\nghi</b>jkl</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def\nghi</b><span style="W pre-line;">jkl</span></div> #text 3
+b <div style="white-space: pre-wrap">abc{</div><span style="white-space: pre-line"><b>}def<br>ghi</b>jkl</span> => <div style="W pre-wrap">abc<b style="W pre-line;">def</b></div><span style="W pre-line"><b>ghi</b>jkl</span> #text 3
+b <pre>abc{</pre><div>}def</div> => <pre>abcdef</pre> #text 3
+b <div>abc{</div><pre>}def</pre> => <div>abcdef</div> #text 3
+b <pre>abc{</pre><div>}def<br>ghi</div> => <pre>abcdef</pre><div>ghi</div> #text 3
+b <pre>abc{</pre><div>}def<div>ghi</div></div> => <pre>abcdef</pre><div><div>ghi</div></div> #text 3
+b <div>abc{</div><pre>}def\nghi</pre> => <div>abcdef\nghi</div> #text 3
+b <div>abc{</div><pre>}def<br>ghi</pre> => <div>abcdef</div><pre>ghi</pre> #text 3
+b <pre>abc{</pre><div><b>}def</b></div> => <pre>abc<b>def</b></pre> #text 3
+b <pre>abc{</pre><div><b>}def<br>ghi</b></div> => <pre>abc<b>def</b></pre><div><b>ghi</b></div> #text 3
+b <div>abc{</div><pre><b>}def\nghi</b></pre> => <div>abc<b>def\nghi</b></div> #text 3
+b <div>abc{</div><pre><b>}def<br>ghi</b></pre> => <div>abc<b>def</b></div><pre><b>ghi</b></pre> #text 3
+b <div>abc{</div><pre><b>}def</b>\nghi</pre> => <div>abc<b>def</b>\nghi</div> #text 3
+b <div>abc{</div><pre><b>}def</b><br>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+b <div>abc{</div><pre><b>}def\n</b>ghi</pre> => <div>abc<b>def\n</b>ghi</div> #text 3
+b <div>abc{</div><pre><b>}def<br></b>ghi</pre> => <div>abc<b>def</b></div><pre>ghi</pre> #text 3
+d <table><tr><td>a<td>[b<tr><td>c<td>d]</table> => <table><tbody><tr><td>a</td><td><br></td></tr></tbody></table> TD 0
+d <table><tr><td>[a<td>b<tr><td>c<td>d<tr><td>e<td>f]</table> => <br> DIV 0
+d <table><tr><td>a[<tr><td>b]</table> => <table><tbody><tr><td>a</td></tr></tbody></table> #text 1
+d x[<table><tr><td>a<tr><td>b]</table> => x #text 1
+d <table><tr><td>[a<tr><td>b</table>]x => x #text 0
+d <table><tr><td>[a]<tr><td>b</table> => <table><tbody><tr><td><br></td></tr><tr><td>b</td></tr></tbody></table> TD 0
+d <table><tr><td>a<tr><td>[b<tr><td>]c</table> => <table><tbody><tr><td>a</td></tr><tr><td></td></tr><tr><td>c</td></tr></tbody></table> TD 0
+d <span style="display: none">fo[o</span><span style="display: none">b]ar</span> =>  DIV 0
+d <span style="display: none">fo[o</span>b]ar => ar #text 0
+d f[oo<span style="display: none">b]ar</span>baz => fbaz #text 1
+d \n<div id="child">|def<br>ghi</div> => <div id="child">def<br>ghi</div> #text 0
+  <div id="child">Xdef<br>ghi</div>
+f |\n<div id="child">def<br>ghi</div> => <div id="child">def<br>ghi</div> #text 0
+  <div id="child">Xdef<br>ghi</div>
+d <b>\n</b><div id="child">|def<br>ghi</div> => <div id="child">def<br>ghi</div> #text 0
+  <div id="child"><b>X</b>def<br>ghi</div>
+f <b>|\n</b><div id="child">def<br>ghi</div> => <div id="child">def<br>ghi</div> #text 0
+  <div id="child"><b>X</b>def<br>ghi</div>
+d abc\n\n<div id="child">|def<br>ghi</div> => abc\n<div id="child">def<br>ghi</div> #text 0
+  abc\n<div id="child">Xdef<br>ghi</div>
+f abc\n|\n<div id="child">def<br>ghi</div> => abc\n<div id="child">def<br>ghi</div> #text 0
+  abc\n<div id="child">Xdef<br>ghi</div>
+d <b>abc\n\n</b><div id="child">|def<br>ghi</div> => <b>abc\n</b><div id="child">def<br>ghi</div> #text 0
+  <b>abc\n</b><div id="child"><b>X</b>def<br>ghi</div>
+f <b>abc\n|\n</b><div id="child">def<br>ghi</div> => <b>abc\n</b><div id="child">def<br>ghi</div> #text 0
+  <b>abc\n</b><div id="child"><b>X</b>def<br>ghi</div>
+d abc\n[\n<div id="child">]def<br>ghi</div> => abc\n<div id="child">def<br>ghi</div> #text 0
+  abc\n<div id="child">Xdef<br>ghi</div>
+d abc\n[\n<div id="child">d]ef<br>ghi</div> => abc\n<div id="child">ef<br>ghi</div> #text 0
+  abc\n<div id="child">Xef<br>ghi</div>
+d <b>abc\n[\n</b><div id="child">]def<br>ghi</div> => <b>abc\n</b><div id="child">def<br>ghi</div> #text 0
+  <b>abc\n</b><div id="child"><b>X</b>def<br>ghi</div>
+d \n[\n<div>d]</div> => \n<br> DIV 1
+  \nX
+d [\n<div>d]</div> => <br> DIV 0
+  X
+d [\n<div>]d</div> => <div>d</div> #text 0
+  <div>Xd</div>
+d <b>[\n</b><div>]d</div> => <div>d</div> #text 0
+  <div><b>X</b>d</div>
+d <br><div id="child">|def<br>ghi</div> => <div id="child">def<br>ghi</div> #text 0
+  <div id="child">Xdef<br>ghi</div>
+f |<br><div id="child">def<br>ghi</div> => <div id="child">def<br>ghi</div> #text 0
+  <div id="child">Xdef<br>ghi</div>
+d <b><br></b><div id="child">|def<br>ghi</div> => <div id="child">def<br>ghi</div> #text 0
+  <div id="child">Xdef<br>ghi</div>
+f <b>|<br></b><div id="child">def<br>ghi</div> => <div id="child">def<br>ghi</div> #text 0
+  <div id="child">Xdef<br>ghi</div>
+d abc<br><br><div id="child">|def<br>ghi</div> => abc<br><div id="child">def<br>ghi</div> #text 0
+  abc<br><div id="child">Xdef<br>ghi</div>
+f abc<br>|<br><div id="child">def<br>ghi</div> => abc<br><div id="child">def<br>ghi</div> #text 0
+  abc<br><div id="child">Xdef<br>ghi</div>
+d <b>abc<br><br></b><div id="child">|def<br>ghi</div> => <b>abc<br></b><div id="child">def<br>ghi</div> #text 0
+  <b>abc<br></b><div id="child">Xdef<br>ghi</div>
+f <b>abc<br>|<br></b><div id="child">def<br>ghi</div> => <b>abc<br></b><div id="child">def<br>ghi</div> #text 0
+  <b>abc<br></b><div id="child">Xdef<br>ghi</div>
+d abc<br>[<br><div id="child">]def<br>ghi</div> => abc<br><div id="child">def<br>ghi</div> #text 0
+  abc<br><div id="child">Xdef<br>ghi</div>
+d abc<br>[<br><div id="child">d]ef<br>ghi</div> => abc<br><div id="child">ef<br>ghi</div> #text 0
+  abc<br><div id="child">Xef<br>ghi</div>
+d <b>abc<br>[<br></b><div id="child">]def<br>ghi</div> => <b>abc<br></b><div id="child">def<br>ghi</div> #text 0
+  <b>abc<br></b><div id="child">Xdef<br>ghi</div>
+d <br>[<br><div>d]</div> => <br><br> DIV 1
+  <br>X
+d [<br><div>d]</div> => <br> DIV 0
+  X
+d [<br><div>]d</div> => <div>d</div> #text 0
+  <div>Xd</div>
+d <b>[<br></b><div>]d</div> => <div>d</div> #text 0
+  <div>Xd</div>

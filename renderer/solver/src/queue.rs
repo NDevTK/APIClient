@@ -64,6 +64,8 @@ pub(crate) enum To {
     Again(u32, Ground),
     /// A made up reply to a request of this method and address without its query.
     Reply(Name),
+    /// An item of the storage that the visit did not find, by the name of its source.
+    Item(Name),
 }
 
 /// What the place of an item in the order is found by.
@@ -119,6 +121,12 @@ impl Rank {
             call: self.call,
             ..Rank::of([arm].into(), way)
         }
+    }
+
+    /// Whether the path is the page as a visitor has it who was here before: with every item in the storage that it asks for, and there for no
+    /// arm.
+    pub fn is_kept(&self, way: &Way) -> bool {
+        self.arms.is_empty() && way.count_items() > 0
     }
 
     pub fn chosen(&self) -> usize {
@@ -227,6 +235,10 @@ enum Kind {
     Path,
     /// A path of the visit, with nothing told to it and no other text, and then an act: what a person can do on the page that is there.
     Act,
+    /// The path of a visitor who was here before: see [`Rank::is_kept`].
+    Kept,
+    /// What parted from it, and the others that found an item in the storage which the visit has not.
+    Items,
     /// A call that nothing in the page was seen to do, until it asked a server for something.
     Call,
     /// What else came of one.
@@ -513,19 +525,22 @@ impl Queue {
         }
     }
 
-    /// How often the share of a lane is halved: once for each act, and for each time that the page took the same. What a person does first on the page that is there is as near as what the
-    /// page does by itself.
+    /// How often the share of a lane is halved: once for each act, and for each time that the page took the same. What a person does
+    /// first on the page that is there is as near as what the page does by itself.
     fn halves((acts, kind, repeats): Of) -> usize {
         (acts - usize::from(kind == Kind::Act) + repeats as usize).min(32)
     }
 
     fn lane_of(&self, item: &Item) -> Of {
         let call = item.rank().call;
+        let (has_one, has_all) = item.has_items();
         let kind = match call {
             _ if item.is_attack() => Kind::Attack,
             Some(arm) if self.calls.contains_key(&arm) => Kind::Call,
             Some(_) => Kind::Called,
             None if item.is_visits_with_acts() => Kind::Act,
+            None if has_all => Kind::Kept,
+            None if has_one => Kind::Items,
             None => Kind::Path,
         };
         // A call that nobody made is no act of somebody, and what comes of it is there for that alone.
@@ -559,7 +574,12 @@ impl Queue {
             let of = match to {
                 To::Question(..) => &mut all[0],
                 To::Message(_) | To::Click(..) | To::Fill(..) => &mut all[1],
-                To::Site(_) | To::Reply(_) | To::Call(_) | To::InPlace(..) | To::Again(..) => {
+                To::Site(_)
+                | To::Reply(_)
+                | To::Item(_)
+                | To::Call(_)
+                | To::InPlace(..)
+                | To::Again(..) => {
                     continue;
                 }
             };

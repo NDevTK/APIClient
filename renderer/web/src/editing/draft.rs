@@ -877,8 +877,11 @@ impl<'a> Draft<'a> {
         ) {
             return Some(self.downstream(at));
         }
-        // An empty line: that of a line break before it, which holds it open, or of a block that has one.
-        if let Some((Meet::Break(id, unit), _)) = self.goes_back(at) {
+        // An empty line: that of a line break before it, which holds it open, or of a block that has one. Before a block the next place is meant.
+        let is_before_block = matches!(self.goes_on(at), Some((Meet::Into(_), _)));
+        if let Some((Meet::Break(id, unit), _)) = self.goes_back(at)
+            && !is_before_block
+        {
             let before = match unit {
                 Some(unit) => Spot::Text(id, unit),
                 None => self.before(id),
@@ -918,6 +921,14 @@ impl<'a> Draft<'a> {
             from = before;
         }
         None
+    }
+
+    /// The place itself, or the one before what is around it that is not shown.
+    pub fn out_of_unseen(&self, at: Spot) -> Spot {
+        let mut path = self.path(self.holder(at));
+        path.pop();
+        let last = path.into_iter().rfind(|id| self.show(*id) == Show::Nothing);
+        last.map_or(at, |id| self.before(id))
     }
 
     /// Whether a caret is seen in the same place at both.
@@ -1018,7 +1029,7 @@ impl<'a> Draft<'a> {
                 (self.around(at), self.next(id))
             }
             Spot::Text(id, unit) => {
-                self.split_text(id, unit);
+                self.split_text(id, unit, &mut []);
                 (self.around(at), Some(id))
             }
         };
@@ -1102,13 +1113,23 @@ impl<'a> Draft<'a> {
         });
     }
 
-    /// Blink's SplitTextNodeCommand: what is before the unit goes into a text of its own before this one.
-    pub fn split_text(&mut self, id: Id, unit: u32) -> Id {
+    /// Blink's SplitTextNodeCommand: what is before the unit goes into a text of its own before this one, and these places with it.
+    pub fn split_text(&mut self, id: Id, unit: u32, places: &mut [&mut Spot]) -> Id {
         let head = self.text(id)[..unit as usize].to_vec();
         let new = self.make(New::Text);
         self.insert(new, self.before(id));
         self.replace(new, 0, 0, &head, &mut []);
         self.replace(id, 0, unit, &[], &mut []);
+        for place in places {
+            if let Spot::Text(of, at) = **place
+                && of == id
+            {
+                **place = match at <= unit {
+                    true => Spot::Text(new, at),
+                    false => Spot::Text(id, at - unit),
+                };
+            }
+        }
         new
     }
 

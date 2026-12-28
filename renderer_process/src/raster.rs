@@ -393,7 +393,7 @@ impl Now {
         };
         let is_same = |[column, row]: &[u32; 2]| {
             let area = self.area([own.layer, *column, *row]);
-            !self.picture.is_changed(&old.picture, &changes, area)
+            !changes.is_in(area)
         };
         let tiles = of.tiles().clone();
         own.tiles()
@@ -418,8 +418,7 @@ impl Now {
             let Some(changes) = changes else {
                 return Some(EVERYWHERE);
             };
-            self.picture
-                .changed_part(&old.picture, changes, self.area(at))
+            changes.part(self.area(at))
         }
     }
 

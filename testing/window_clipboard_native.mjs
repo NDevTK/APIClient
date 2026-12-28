@@ -21,7 +21,7 @@ const TOOL = {
 const env = { ...process.env, LC_CTYPE: 'UTF-8' };
 // The tool of X11 stays behind its answer to serve what it has, so none of its output is waited for.
 const gets = () => execFileSync(TOOL.gets[0], TOOL.gets.slice(1), { encoding: 'utf8', env }).replaceAll('\r\n', '\n');
-const puts = (text) => execFileSync(TOOL.puts[0], TOOL.puts.slice(1), { input: text, stdio: ['pipe', 'ignore', 'inherit'], env });
+const puts = (text) => execFileSync(TOOL.puts[0], TOOL.puts.slice(1), { input: text, stdio: ['pipe', 'ignore', 'ignore'], env });
 
 const OWN = 'one “two”\nthrée 漢字 🙂', OTHER = 'of another\nprögram 漢 🙂';
 let told = [];

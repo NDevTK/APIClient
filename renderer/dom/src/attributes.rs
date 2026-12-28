@@ -155,7 +155,7 @@ pub fn set(store: &Store, mem: &mut Mem, element: Ref<Node>, name: QName, value:
         Some(at) => Attributes::changed(mem, old, at, value),
         None => Attributes::with(mem, old, name, value),
     };
-    node::set_attributes(mem, element, new);
+    node::set_attributes(mem, element, new, name);
     if name == QName::plain(store.name("style")) {
         Changes::is_of_style(mem, element);
     }
@@ -175,7 +175,7 @@ pub fn remove(mem: &mut Mem, element: Ref<Node>, name: QName) -> Option<Value> {
     let value = Attributes::get(mem, old, at).map(|attribute| attribute.1);
     observe::changes(mem, element, Some(name), value.unwrap_or(Value::HOLE));
     let new = Attributes::without(mem, old, at);
-    node::set_attributes(mem, element, new);
+    node::set_attributes(mem, element, new, name);
     if let Some(r) = known_node(mem, element, name) {
         node::set_attribute_value(mem, r, value.unwrap_or(Value::HOLE));
         leave(mem, element, r);

@@ -13,13 +13,14 @@ use apiclient_renderer::{Answer, Asked, Comes, Reply};
 use apiclient_zone::chrome_request::{CacheMode, SUBPROTOCOLS};
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
-use apiclient_zone::forbidden_header::forbidden_request_header;
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
 use fetch_metadata::Origin;
+use request_headers::forbidden_request_header;
 
 use url::Url;
 
+use super::shapes;
 use super::streams::{Begun, is_sniffed};
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response, origin_of_url, stated_policy};
 use apiclient_net::Header;
@@ -36,6 +37,12 @@ fn is_value(bytes: &[u8]) -> bool {
     let is_bad = |byte: &u8| b"\0\r\n".contains(byte);
     !bytes.iter().any(is_bad) && !is_blank(bytes.first()) && !is_blank(bytes.last())
 }
+
+/// The most "inflight keepalive bytes": Fetch §4.6 HTTP-network-or-cache fetch.
+///
+/// Residual. Not covered: all that a document has under way together, of which each alone is measured here. The next diff builds: their sum, in the
+/// record of the document. Absence shows as: many requests of 64 KiB that go on behind a page, where Chrome 159 has all but the first fail.
+const KEPT: usize = 64 * 1024;
 
 /// The fields by which a page has its request answered with less than the whole.
 const CONDITIONAL: [&str; 5] = [
@@ -106,6 +113,13 @@ pub fn request(
     }
     if asked.body.is_some() && matches!(&asked.method[..], "GET" | "HEAD") {
         return Err(format!("a body with the method {}", asked.method));
+    }
+    if let Some(why) = shapes::lie(asked) {
+        let (method, address, mode) = (&asked.method, &asked.address, &asked.mode);
+        return Err(format!(
+            "{why}: {method} {address:?} for {:?}, {mode:?}",
+            asked.destination
+        ));
     }
     let guards = asked.guards.iter();
     let guards: Arc<[_]> = guards
@@ -179,7 +193,6 @@ pub fn request(
         driven: Driven::Undriven,
         address: bytes,
         actor: Actor::Page,
-        unsafe_request: asked.destination == Destination::None,
         use_cors_preflight: false,
         integrity: asked.integrity.clone(),
         cache_mode: match asked.cache {
@@ -205,7 +218,9 @@ pub fn request(
         asks_redirects: asked.redirect != Redirect::Follow,
         is_prefetch: asked.is_prefetch,
         guards,
-        keepalive: asked.keepalive && is_visits,
+        keepalive: asked.keepalive
+            && is_visits
+            && asked.body.as_ref().is_none_or(|of| of.len() <= KEPT),
     })
 }
 
@@ -496,7 +511,6 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
                 ..whole
             }
         }
-        // No script reads it, and an element uses its status and its body.
         "opaque" if asked.destination == Destination::None => Reply {
             violates: whole.violates,
             ..nothing()
@@ -509,13 +523,18 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
             },
             redirected: false,
             filter: Filter::Opaque,
-            // Whether a text is a script or a style sheet, and in what encoding.
+            // Whether a text is a script or a style sheet, and in what encoding, and whether an image is a drawing.
             headers: match asked.destination {
-                Destination::Script | Destination::Style => all
+                Destination::Script | Destination::Style | Destination::Image => all
                     .filter(|of| of.name.eq_ignore_ascii_case(b"content-type"))
                     .map(|of| (text(&of.name), of.value.clone()))
                     .collect(),
                 _ => Vec::new(),
+            },
+            // What is only asked for ahead is there or not, and a report has no answer.
+            body: match shapes::uses_opaque(&asked.destination) {
+                true => whole.body,
+                false => Vec::new(),
             },
             ..whole
         },
@@ -560,6 +579,7 @@ pub mod tests {
             sandbox: Flags::NONE,
             embedder: crate::embedder_policy::Policy::UnsafeNone,
             is_secure: true,
+            permissions: Arc::default(),
         }
     }
 
@@ -668,6 +688,7 @@ pub mod tests {
             let named = Asked {
                 destination,
                 body: None,
+                headers: Vec::new(),
                 method: "GET".to_owned(),
                 ..asked()
             };
@@ -800,6 +821,8 @@ pub mod tests {
                     name: Str::new("").expect("it is short"),
                     sandbox: Flags::of(sandbox).into(),
                     allow: Str::new("").expect("it is short"),
+                    allows_full_screen: false,
+                    declared: Str::new("").expect("it is short"),
                     replaces: true,
                     goes: 0,
                 }),

@@ -1,0 +1,212 @@
+# Google Chrome for Testing 159.0.8154.112
+document
+  fullscreen true 1100100 own https://a.test https://*.b.test
+  camera false 0000000 
+  geolocation true 1111100 *
+  midi true 0000100 own
+  usb false 1000000 https://a.test
+  hid true 0000100 own
+  payment true 1111100 *
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr true 1111100 *
+  picture-in-picture false 1000000 https://a.test
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 71 78
+plain  false object undefined
+  of the element
+  fullscreen true 0000100 own
+  camera false 0000000 
+  geolocation true 0000100 own
+  midi true 0000100 own
+  usb false 0000000 
+  hid true 0000100 own
+  payment true 0000100 own
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr true 1111100 *
+  picture-in-picture false 0000000 
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 71 78
+  of the document
+  fullscreen true 0000100 own
+  camera false 0000000 
+  geolocation true 0000100 own
+  midi true 0000100 own
+  usb false 0000000 
+  hid true 0000100 own
+  payment true 0000100 own
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr true 1111100 *
+  picture-in-picture false 0000000 
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 71 78
+named fullscreen; camera; geolocation 'none'; midi 'src'; usb; payment 'self'; gamepad false object undefined
+  of the element
+  fullscreen true 0000100 own
+  camera false 0000000 
+  geolocation false 0000000 
+  midi true 0000100 own
+  usb false 0000000 
+  hid true 0000100 own
+  payment true 0000100 own
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr true 1111100 *
+  picture-in-picture false 0000000 
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 70 78
+  of the document
+  fullscreen true 0000100 own
+  camera false 0000000 
+  geolocation false 0000000 
+  midi true 0000100 own
+  usb false 0000000 
+  hid true 0000100 own
+  payment true 0000100 own
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr true 1111100 *
+  picture-in-picture false 0000000 
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 70 78
+other fullscreen https://a.test; geolocation  *; midi HTTPS://A.test/path https://b.test:8080; fullscreen *; payment 'SELF' x;; sync-xhr 'none'; picture-in-picture false object undefined
+  of the element
+  fullscreen false 0000000 
+  camera false 0000000 
+  geolocation true 0000100 own
+  midi false 0000000 
+  usb false 0000000 
+  hid true 0000100 own
+  payment true 0000100 own
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr false 0000000 
+  picture-in-picture false 0000000 
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 68 78
+  of the document
+  fullscreen false 0000000 
+  camera false 0000000 
+  geolocation true 0000100 own
+  midi false 0000000 
+  usb false 0000000 
+  hid true 0000100 own
+  payment true 0000100 own
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr false 0000000 
+  picture-in-picture false 0000000 
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 68 78
+old  true object undefined
+  of the element
+  fullscreen true 0000100 own
+  camera false 0000000 
+  geolocation true 0000100 own
+  midi true 0000100 own
+  usb false 0000000 
+  hid true 0000100 own
+  payment true 0000100 own
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr true 1111100 *
+  picture-in-picture false 0000000 
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 71 78
+  of the document
+  fullscreen true 0000100 own
+  camera false 0000000 
+  geolocation true 0000100 own
+  midi true 0000100 own
+  usb false 0000000 
+  hid true 0000100 own
+  payment true 0000100 own
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr true 1111100 *
+  picture-in-picture false 0000000 
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 71 78
+both fullscreen 'none' true object undefined
+  of the element
+  fullscreen false 0000000 
+  camera false 0000000 
+  geolocation true 0000100 own
+  midi true 0000100 own
+  usb false 0000000 
+  hid true 0000100 own
+  payment true 0000100 own
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr true 1111100 *
+  picture-in-picture false 0000000 
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 70 78
+  of the document
+  fullscreen false 0000000 
+  camera false 0000000 
+  geolocation true 0000100 own
+  midi true 0000100 own
+  usb false 0000000 
+  hid true 0000100 own
+  payment true 0000100 own
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr true 1111100 *
+  picture-in-picture false 0000000 
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 70 78
+far fullscreen; midi *; payment 'self' false object undefined
+  of the element
+  fullscreen true 1000000 https://a.test
+  camera false 0000000 
+  geolocation false 0000000 
+  midi false 0000000 
+  usb false 0000000 
+  hid false 0000000 
+  payment false 0000000 
+  unknown false 0000000 
+  gyroscope false 0000000 
+  serial false 0000000 
+  gamepad true 1111100 *
+  sync-xhr true 1111100 *
+  picture-in-picture false 0000000 
+  ch-ua false 0000000 
+  unload false 0000000 
+  allowed 14 78
+function function undefined [object PermissionsPolicy]

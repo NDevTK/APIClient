@@ -262,7 +262,7 @@ fn a_focus_that_moves_draws_two_rings_again() {
             right: (column + 1) * TILE,
             bottom: (row + 1) * TILE,
         };
-        if new.0.is_changed(&old.0, &changes, tile) {
+        if changes.is_in(tile) {
             changed.push([column, row]);
         }
     }
@@ -324,6 +324,8 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "getSelection().collapse(e, 0)",
         "getSelection().collapse(h, 2)",
         "f.remove()",
+        "over.style.opacity = '.5'",
+        "over.style.opacity = ''",
     ];
     let markup = format!(
         "<!doctype html><style>
@@ -341,6 +343,7 @@ fn parts_of_a_picture_are_those_of_the_next() {
         <div id=scroller><p style='height: 50px'>x</p></div><div id=faded>x <u>x</u></div>
         <div class=q id=wide><i>x x x</i></div><canvas id=canvas width=9 height=9></canvas>
         <div id=h contenteditable>xx<br><div id=e style='height: 9px'></div></div>
+        <div id=over style='position: relative; z-index: 1'><p>x</p><b>x</b></div>
         <script>[{}].forEach((change, at) => setTimeout(change, at * 100 + 50))</script>",
         changes.map(|change| format!("() => {{ {change}; document.body.offsetWidth }}")).join(","),
     );

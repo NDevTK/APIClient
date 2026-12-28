@@ -11,6 +11,7 @@ use std::time::Instant;
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, DocRecord, Driven, Pinned, Reach, Role};
 use apiclient_zone::request_referrer::ReferrerPolicy;
+use csp::permissions::{Inherited, Policy as Permissions};
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use mime_sniff::Comes;
@@ -18,8 +19,8 @@ use url::Url;
 
 use crate::embedder_policy;
 use crate::fetch::{
-    DocumentRecord, FetchRequest, Outcome, Response, UNASKED_REDIRECT, get, is_attachment,
-    isomorphic, origin_of_url, stated_policy,
+    DocumentRecord, FetchRequest, Outcome, Response, UNASKED_REDIRECT, address_of, get,
+    is_attachment, isomorphic, origin_of_url, stated_policy,
 };
 use crate::opener_policy;
 
@@ -93,7 +94,6 @@ pub fn request(to: To<'_>) -> FetchRequest {
             true => Actor::Tool,
             false => Actor::Page,
         },
-        unsafe_request: false,
         use_cors_preflight: false,
         integrity: String::new(),
         not_before: Instant::now(),
@@ -149,6 +149,8 @@ pub struct Document {
     pub status: u16,
     /// Its headers that state Content Security Policies, each with whether it is one to enforce.
     pub policies: Vec<(bool, String)>,
+    /// See `permissions`.
+    pub permissions: String,
     pub opener_policy: opener_policy::Policy,
     /// See `embedder_policy::is_isolated`.
     pub is_isolated: bool,
@@ -184,6 +186,11 @@ pub fn sandbox(policies: &[(bool, String)]) -> Flags {
     Flags::stated(enforced.map(|(_, header)| &header[..]))
 }
 
+/// Permissions Policy §9.1 "Process response policy": the values of its header, as one.
+pub fn permissions(headers: &[Header]) -> String {
+    isomorphic(&get(headers, "Permissions-Policy").unwrap_or_default())
+}
+
 /// The document of a visit of `address`, or none where the page stays that is there: HTML §7.4.5
 /// Populating a session history entry makes none of a 204 or a 205. What is a file does not come here (`is_file`).
 ///
@@ -211,6 +218,9 @@ pub fn document(
     let is_secure = potentially_trustworthy(&origin);
     let embedder = embedder_policy::stated(&response.headers, is_secure);
     let opener_policy = opener_policy::stated(&response.headers, &origin);
+    let permissions = permissions(&response.headers);
+    let own = address_of(&origin).filter(|_| !sandbox.is_alone());
+    let permits = Permissions::new(Inherited::default(), own, &permissions);
     Some(Document {
         timing: response
             .timing
@@ -222,6 +232,7 @@ pub fn document(
         refresh: isomorphic(&refresh),
         status: response.status,
         policies,
+        permissions,
         opener_policy,
         is_isolated: embedder_policy::is_isolated(opener_policy, embedder),
         record: DocumentRecord {
@@ -242,6 +253,7 @@ pub fn document(
             sandbox,
             embedder,
             is_secure,
+            permissions: Arc::new(permits),
         },
         computed_type: response.computed_type,
         body: response.body,

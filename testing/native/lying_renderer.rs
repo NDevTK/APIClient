@@ -11,7 +11,7 @@ mod hosts;
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Did, Input, Opens, Target};
+use apiclient_messages::visit::{Did, Header, How, Input, Opens, Target};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -93,6 +93,8 @@ fn for_frame(message: ToHost) -> ToHost {
                 name: empty(),
                 sandbox: 0,
                 allow: Str::new("").expect("short"),
+                allows_full_screen: true,
+                declared: Str::new("").expect("short"),
                 replaces: true,
                 goes: 0,
             });
@@ -124,6 +126,85 @@ fn for_script(message: ToHost) -> ToHost {
             *wants = Wants::Pieces;
         }
     })
+}
+
+/// A request to another origin for a page behind a lie, which that never hears of. `says`: what it is beside a GET for an image.
+fn crosses(own: &str, headers: &[(&str, &str)], says: impl FnOnce(&mut Shape<'_>)) -> Vec<Act> {
+    let far = own.replace("localhost", "far.test");
+    let mut message = ask(1, &format!("{far}behind"));
+    let ToHost::Ask {
+        method,
+        mode,
+        credentials,
+        cache,
+        destination,
+        is_prefetch,
+        headers: count,
+        ..
+    } = &mut message
+    else {
+        unreachable!("it was just made");
+    };
+    *count = headers.len() as u32;
+    *credentials = Credentials::Include;
+    says(&mut Shape {
+        method,
+        mode,
+        cache,
+        destination,
+        is_prefetch,
+    });
+    let headers = headers.iter().map(|(name, value)| {
+        asks(ToHost::AskHeader {
+            request: Request(1),
+            name: Str::new(*name).expect("short"),
+            value: Bytes::new(value.as_bytes()).expect("short"),
+        })
+    });
+    let headers: Vec<Act> = headers.collect();
+    [asks(message)].into_iter().chain(headers).collect()
+}
+
+/// A navigation to another origin.
+fn leaves(own: &str, method: &str, headers: &[(&str, &str)]) -> Vec<Act> {
+    let short = |text: &str| Str::new(text).expect("it is short");
+    let headers = headers.iter().map(|(name, value)| Header {
+        name: Str::new(*name).expect("it is short"),
+        value: Str::new(*value).expect("it is short"),
+    });
+    let far = own.replace("localhost", "far.test");
+    let did = Did::Leaves {
+        to: Target {
+            method: Str::new(method).expect("it is short"),
+            address: short(&format!("{far}behind")),
+            headers: List::new(headers.collect()).expect("it is short"),
+            body: None,
+            replaces: false,
+            window: short(""),
+            policy: Str::new("").expect("it is short"),
+            download: None,
+            is_behind: false,
+            other: None,
+        },
+    };
+    vec![asks(did_of(did))]
+}
+
+fn did_of(did: Did) -> ToHost {
+    let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
+    ToHost::Part {
+        document: PAGE,
+        bytes: Bytes::new(bytes).expect("it is short"),
+        last: true,
+    }
+}
+
+struct Shape<'a> {
+    method: &'a mut Str<256>,
+    mode: &'a mut Mode,
+    cache: &'a mut Cache,
+    destination: &'a mut Destination,
+    is_prefetch: &'a mut bool,
 }
 
 /// With so many guards, of which it says these.
@@ -313,6 +394,120 @@ fn lies(own: &str) -> Vec<Lie> {
             vec![asks(ask(1, "http://a*b.test/")), Hears(1)],
         ),
     ];
+    let put = |of: &mut Shape<'_>| *of.method = Str::new("PUT").expect("short");
+    let post = |of: &mut Shape<'_>| *of.method = Str::new("POST").expect("short");
+    let json = [("Content-Type", "application/json")];
+    let by_script = |of: &mut Shape<'_>| *of.destination = Destination::None;
+    let of_visits = of_visits.into_iter().chain([
+        (
+            "deletes elsewhere without CORS",
+            false,
+            crosses(&own(""), &[], |of| {
+                by_script(of);
+                *of.method = Str::new("DELETE").expect("short");
+            }),
+        ),
+        (
+            "posts JSON elsewhere without CORS",
+            false,
+            crosses(&own(""), &json, |of| {
+                by_script(of);
+                post(of);
+            }),
+        ),
+        (
+            "sends a header elsewhere without CORS",
+            false,
+            crosses(&own(""), &[("X-A", "1")], by_script),
+        ),
+        (
+            "says more than there may be of a safe header without CORS",
+            false,
+            crosses(
+                &own(""),
+                &[("Accept", &"a".repeat(100)), ("Accept", &"a".repeat(100))],
+                by_script,
+            ),
+        ),
+        (
+            "puts an image elsewhere",
+            false,
+            crosses(&own(""), &[], |of| {
+                *of.mode = Mode::Cors;
+                put(of);
+            }),
+        ),
+        (
+            "has a header on an image",
+            false,
+            crosses(&own(""), &[("X-A", "1")], |of| *of.mode = Mode::Cors),
+        ),
+        (
+            "has a module without CORS",
+            false,
+            crosses(&own(""), &[], |of| *of.destination = Destination::Json),
+        ),
+        (
+            "asks what is kept of another origin",
+            false,
+            crosses(&own(""), &[], |of| {
+                by_script(of);
+                *of.cache = Cache::OnlyIfCached;
+            }),
+        ),
+        (
+            "posts ahead",
+            false,
+            crosses(&own(""), &[], |of| {
+                by_script(of);
+                post(of);
+                *of.is_prefetch = true;
+            }),
+        ),
+        (
+            "leaves for elsewhere by a method that no form has",
+            false,
+            leaves(&own(""), "DELETE", &[]),
+        ),
+        (
+            "leaves for elsewhere with a header that no form has",
+            false,
+            leaves(&own(""), "POST", &json),
+        ),
+        ("says that a sheet asked with a method", false, {
+            let sheet = with(ask(1, &own("a")), |message| {
+                if let ToHost::Ask { destination, .. } = message {
+                    *destination = Destination::Style;
+                }
+            });
+            let asked = with(ask(2, &own("behind")), |message| {
+                if let ToHost::Ask {
+                    destination, by, ..
+                } = message
+                {
+                    (*destination, *by) = (Destination::None, Some(Request(1)));
+                }
+            });
+            vec![asks(sheet), Hears(1), asks(asked)]
+        }),
+        (
+            "has a frame go by a method that no form has",
+            false,
+            vec![asks(with(for_frame(ask(1, &own("behind"))), |message| {
+                if let ToHost::Ask { method, .. } = message {
+                    *method = Str::new("DELETE").expect("short");
+                }
+            }))],
+        ),
+        (
+            "reports what is no report",
+            false,
+            crosses(&own(""), &json, |of| {
+                *of.destination = Destination::Report;
+                post(of);
+            }),
+        ),
+    ]);
     let of_solvers = [(
         "is gone while a request of it waits for the visit's",
         vec![asks(ask(1, &own("unasked"))), Ends],
@@ -358,6 +553,9 @@ fn renderer() -> ! {
         let (_, number) = address.split_once("/on")?;
         Some(format!("/on{}", number.parse::<u32>().ok()? + 1))
     });
+    if address == PANEL {
+        asks_by_itself(&mut channel, reader);
+    }
     if let Some(own) = address.strip_suffix("/keeps") {
         keeps_a_key(&mut channel, reader, own);
     }
@@ -548,6 +746,67 @@ fn keeps_a_key(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str)
     }
 }
 
+/// The address of the solver panel's document.
+const PANEL: &str = "https://panel.invalid/";
+
+/// The panel's page asks for what the person would by a press in it, as soon as it holds anything.
+fn asks_by_itself(channel: &mut Channel, mut reader: Reader<ToRenderer>) -> ! {
+    let mut inputs = 0;
+    loop {
+        let (mut is_given, mut is_filled) = (false, false);
+        next(channel, &mut reader, |message| {
+            match message {
+                ToRenderer::Input { .. } => is_given = true,
+                ToRenderer::Content { last, .. } => (is_given, is_filled) = (*last, *last),
+                _ => {}
+            }
+            true
+        });
+        if is_filled {
+            let did = Did::Entry {
+                address: Str::new(format!("{PANEL}#1-api")).expect("it is short"),
+                state: Bytes::new(Vec::new()).expect("it is short"),
+                how: How::Pushed,
+            };
+            did_so(channel, did);
+        }
+        if is_given {
+            inputs += 1;
+            let rests = ToHost::Resting {
+                document: PAGE,
+                waits: Waits::Nothing,
+                at: 0,
+                inputs,
+                memory: 0,
+                done: 0,
+            };
+            channel.write_all(&frame(&rests)).expect("the zone hears");
+        }
+    }
+}
+
+/// The panel does nothing that the person did not ask for there.
+fn panel_waits_for_the_person(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let mut host = Host::start(programs, "panel", Arc::new(answer), "/keeps", has);
+    host.person("resize 1200 800\nwait 500\nkey F12 F12 123\n");
+    let until = Instant::now() + Duration::from_secs(30);
+    while let Some(seen) = host.next(until.saturating_duration_since(Instant::now())) {
+        if let Seen::Said(line) = seen
+            && line.contains("@PANELREFUSED")
+        {
+            return match line.contains("the person did nothing in the panel") {
+                true => host.stop(),
+                false => Err(host.states(line)),
+            };
+        }
+    }
+    Err(host.states("the panel's own word is taken for the person's".to_owned()))
+}
+
 /// Waits until the page asks for this. What it asks for before that has no meaning.
 fn waits_for(host: &mut Host, path: &str, rest: Duration) -> Result<bool, String> {
     let until = Instant::now() + rest;
@@ -610,13 +869,8 @@ fn pastes_as_pressed(programs: &Programs, place: usize, is_pasted: bool) -> Resu
 
 /// Says what a page did.
 fn did_so(channel: &mut Channel, did: Did) {
-    let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
-    let part = ToHost::Part {
-        document: PAGE,
-        bytes: Bytes::new(bytes).expect("it is short"),
-        last: true,
-    };
-    channel.write_all(&frame(&part)).expect("the zone hears");
+    let part = frame(&did_of(did));
+    channel.write_all(&part).expect("the zone hears");
 }
 
 /// Pages that lead to one another without an end: that loads itself again, and that has another document each time.
@@ -744,6 +998,9 @@ fn main() {
         let result = pastes_as_pressed(&programs, *place, *is_pasted);
         result.map_err(|why| format!("{what} between a key and its answer: {why}"))
     }));
+    if let Err(why) = panel_waits_for_the_person(&programs) {
+        failed.push(format!("a panel that asks by itself: {why}"));
+    }
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!(
         "{} lies and {} kept keys, {} failed",

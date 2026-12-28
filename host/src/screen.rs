@@ -8,11 +8,13 @@ use raster::path::{Area, Rect};
 
 use crate::download_box;
 use crate::downloads;
+use crate::edit_line::{EditLine, Field};
 use crate::find_bar;
 use crate::lettering::{Sheet, plain};
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
 use crate::solving::Root;
+use crate::suggestions;
 use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
@@ -27,6 +29,10 @@ pub struct Shown {
     pub front: Option<Root>,
     /// The address as the person edits it; None while they do not.
     pub editing: Option<TextEdit>,
+    /// It is words that are looked for, by the engine of this name, or by one that is still to be chosen.
+    pub search: Option<String>,
+    /// What is proposed for that.
+    pub suggestions: Option<suggestions::Shown>,
     pub can_back: bool,
     pub can_forward: bool,
     /// What stands in the page's area.
@@ -82,6 +88,8 @@ pub enum Page {
     None,
     /// It runs, or has run.
     Runs,
+    /// The list of the pages that the person visited.
+    History,
     /// Its renderer ended before its work was done.
     Crashed,
     /// Why the address shows none.
@@ -96,6 +104,8 @@ pub enum Act {
     Reload,
     Stop,
     Address,
+    /// Goes where a row of what is proposed below the address leads.
+    Suggestion(usize),
     Tab(TabId),
     CloseTab(TabId),
     NewTab,
@@ -219,10 +229,12 @@ pub struct Screen {
     parts: Parts,
     /// The places of the toolbar.
     bar: toolbar::Places,
+    address: Option<EditLine>,
     sheet: Sheet,
     dialog: Option<page_dialog::Layout>,
     downloads: Option<download_box::Layout>,
     find: Option<find_bar::Layout>,
+    suggestions: Option<suggestions::Layout>,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
 }
@@ -230,14 +242,16 @@ pub struct Screen {
 impl Screen {
     pub fn of(shown: &Shown, parts: Parts) -> Screen {
         let mut sheet = Sheet::default();
-        let bar = toolbar::lay_out(shown, parts.width, parts.scale, &mut sheet);
+        let (bar, address) = toolbar::lay_out(shown, parts.width, parts.scale, &mut sheet);
         let mut screen = Screen {
             parts,
             bar,
+            address,
             sheet,
             dialog: None,
             downloads: None,
             find: None,
+            suggestions: None,
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
@@ -254,9 +268,14 @@ impl Screen {
             width: page.width.saturating_sub(beside),
             ..page
         };
+        let mut bar = screen.bar.iter();
+        let below = bar.find(|(_, act)| *act == Act::Address);
+        let suggestions = shown.suggestions.as_ref().zip(below);
+        screen.suggestions =
+            suggestions.map(|(of, (area, _))| suggestions::Layout::of(of, *area, parts.scale));
         screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale));
         let (title, said) = match &shown.page {
-            Page::None | Page::Runs => ("", String::new()),
+            Page::None | Page::Runs | Page::History => ("", String::new()),
             Page::Crashed => (
                 "This page stopped",
                 "The process that ran it ended. Reload to try again.".to_owned(),
@@ -305,6 +324,10 @@ impl Screen {
 
     /// What the person's act at this window pixel asks.
     pub fn at(&self, (x, y): (f64, f64)) -> Option<Act> {
+        let suggestions = self.suggestions.as_ref();
+        if let Some(suggestions) = suggestions.filter(|of| of.holds((x, y))) {
+            return suggestions.at((x, y)).map(Act::Suggestion);
+        }
         if let Some(find) = self.find.as_ref().filter(|of| of.holds((x, y))) {
             return find.at((x, y)).map(Act::Find);
         }
@@ -329,19 +352,41 @@ impl Screen {
         on.map(|(_, act)| *act)
     }
 
+    /// The line that the person writes in at this window pixel.
+    pub fn field_at(&self, at: (f64, f64)) -> Option<Field> {
+        match self.at(at)? {
+            Act::Address => Some(Field::Address),
+            Act::Find(find_bar::Part::Field) => Some(Field::Find),
+            Act::DialogField(place) => Some(Field::Dialog(place)),
+            _ => None,
+        }
+    }
+
+    /// Which char of its text is there.
+    pub fn char_at(&self, field: Field, x: f64) -> Option<usize> {
+        let dialog = self.dialog.iter().flat_map(|of| &of.lines);
+        let find = self.find.iter().filter_map(|of| of.line.as_ref());
+        let mut all = self.address.iter().chain(find).chain(dialog);
+        Some(all.find(|of| of.field == field)?.at(x))
+    }
+
     pub fn has_dialog(&self) -> bool {
         self.dialog.is_some()
     }
 
     /// Whether something of the browser's own stands over the page.
     pub fn covers(&self) -> bool {
-        self.dialog.is_some() || self.downloads.is_some() || self.find.is_some()
+        self.dialog.is_some()
+            || self.downloads.is_some()
+            || self.find.is_some()
+            || self.suggestions.is_some()
     }
 
     /// Whether what is at this place over the page hears nothing of the page's.
     pub fn is_over_page(&self, at: (f64, f64)) -> bool {
         self.downloads.as_ref().is_some_and(|of| of.holds(at))
             || self.find.as_ref().is_some_and(|of| of.holds(at))
+            || self.suggestions.as_ref().is_some_and(|of| of.holds(at))
     }
 
     /// Draws what stands over the page over what is there.
@@ -354,6 +399,9 @@ impl Screen {
         }
         if let Some(find) = &self.find {
             find.paint(target, self.parts.width);
+        }
+        if let Some(suggestions) = &self.suggestions {
+            suggestions.paint(target, self.parts.width);
         }
     }
 
@@ -408,6 +456,8 @@ mod tests {
             active,
             front: None,
             editing: None,
+            search: None,
+            suggestions: None,
             can_back: false,
             can_forward: false,
             page: Page::Runs,

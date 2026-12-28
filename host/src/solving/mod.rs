@@ -16,6 +16,7 @@ mod questions;
 mod replay;
 mod requests;
 mod rows;
+mod shapes;
 mod sockets;
 mod streams;
 mod windows;
@@ -49,6 +50,7 @@ use apiclient_sandbox::{Exit, Refused, platform};
 use apiclient_view::surface::{ApiRow, Construct, FindingRow};
 use apiclient_window::Cursor;
 use apiclient_window::clipboard::{self, Selection, Stamp};
+use csp::permissions::{Inherited, Policy as Permissions, To};
 use csp::sandbox::Flags;
 use fetch_metadata::{Origin, potentially_trustworthy};
 use url::Url;
@@ -56,8 +58,8 @@ use url::Url;
 use crate::accelerators::Command;
 use crate::embedder_policy;
 use crate::fetch::{
-    DocumentRecord, FetchId, Outcome, Response, ZoneFetch, origin_of_url, serialized_origin,
-    stated_policy,
+    DocumentRecord, FetchId, Outcome, Response, ZoneFetch, address_of, origin_of_url,
+    serialized_origin, stated_policy,
 };
 use crate::file_chooser;
 use crate::find_bar::ToNext;
@@ -739,11 +741,12 @@ impl Worker {
         }
         // HTML §7.1.6 Policy containers: one of its own, from its response.
         let is_secure = self.record(root, page).is_secure;
-        let (address, policy, stated, embedder, is_secure) = match &answer {
+        let (address, policy, stated, permissions, embedder, is_secure) = match &answer {
             Answer::Reply(reply) => {
                 let headers = requests::headers_of(reply);
                 let policy = stated_policy(&headers).unwrap_or_default();
                 let stated = visit::sandbox(&visit::policies(&headers));
+                let permissions = visit::permissions(&headers);
                 let url = Url::parse(&reply.address, None);
                 let origin = url.map(|url| origin_of_url(&url));
                 // One that no server sent is as its container is.
@@ -751,12 +754,20 @@ impl Worker {
                 let is_trusted = |origin| is_its || potentially_trustworthy(origin);
                 let is_secure = is_secure && origin.as_ref().is_none_or(is_trusted);
                 let embedder = origin.map(|_| embedder_policy::stated(&headers, is_secure));
-                (reply.address.clone(), policy, stated, embedder, is_secure)
+                (
+                    reply.address.clone(),
+                    policy,
+                    stated,
+                    permissions,
+                    embedder,
+                    is_secure,
+                )
             }
             _ => (
                 String::new(),
                 Default::default(),
                 Flags::NONE,
+                String::new(),
                 None,
                 is_secure,
             ),
@@ -772,6 +783,11 @@ impl Worker {
                 }
                 None => by.sandbox,
             };
+            let withheld = match &asked.frame {
+                Some(frame) => frames::hands_down(&by.permissions, frame, To::Own),
+                None => by.permissions.withheld(),
+            };
+            let own = address_of(&by.origin);
             let record = DocumentRecord {
                 url: address,
                 referrer_policy: policy,
@@ -779,6 +795,7 @@ impl Worker {
                 sandbox: sandbox.with(stated),
                 embedder: embedder.unwrap_or(by.embedder),
                 is_secure,
+                permissions: Arc::new(Permissions::new(withheld, own, &permissions)),
                 ..by.clone()
             };
             self.frames.insert(document, record);
@@ -1110,6 +1127,11 @@ impl Solving {
             is_cross_site: false,
             // Its opener is in no sandbox, or in one that windows escape.
             sandbox: Flags::NONE,
+            permissions: Arc::new(Permissions::new(
+                Inherited::default(),
+                address_of(&document.origin),
+                "",
+            )),
             ..document
         };
         let page = self.pages.get_mut(&id).expect("it opened a window");
@@ -1874,7 +1896,7 @@ impl Solving {
         let went = |acts: &VecDeque<_>| {
             let mut all = acts.iter();
             all.any(|(_, _, did, _): &(u32, Document, Did, DocumentRecord)| {
-                matches!(did, Did::Entry { .. })
+                matches!(did, Did::Entry { .. } | Did::LeavesKey { .. })
             })
         };
         let is_so = |visit: &Worker| visit.settled.has(inputs);
@@ -3437,6 +3459,13 @@ impl Visited {
                 return Err(format!("a page of {was} that stands at {is}"));
             }
             record.url = is.to_string();
+        }
+        if let Did::Leaves { to } = &did {
+            let headers = to.headers.iter();
+            let headers: Vec<_> = headers.map(|of| (&of.name[..], &of.value[..])).collect();
+            if !shapes::is_form(&to.method, &headers, to.body.is_some()) {
+                return Err(format!("a navigation by {:?} with {headers:?}", to.method));
+            }
         }
         let record = record.clone();
         // Residual. Not covered: an entry of a frame's document is none of the session history, and neither is one that a frame went to.

@@ -84,6 +84,14 @@ pub struct Rect {
 }
 
 impl Rect {
+    /// What is the other one together with any.
+    pub(crate) const NOTHING: Rect = Rect::new(
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    );
+
     pub const fn new(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
         Rect {
             left,
@@ -163,6 +171,16 @@ impl Area {
 
     pub fn is_empty(self) -> bool {
         self.left >= self.right || self.top >= self.bottom
+    }
+
+    /// The one that goes so far beyond each of its sides.
+    pub(crate) fn wider(self, by: i32) -> Area {
+        Area {
+            left: self.left.saturating_sub(by),
+            top: self.top.saturating_sub(by),
+            right: self.right.saturating_add(by),
+            bottom: self.bottom.saturating_add(by),
+        }
     }
 
     pub fn shifted(self, x: i32, y: i32) -> Area {

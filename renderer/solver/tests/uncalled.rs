@@ -485,3 +485,53 @@ fn a_click_behind_no_reply_sends_what_the_page_has() {
         assert_eq!(sent[2], r#"{"email":"{}","role":"viewer"}"#);
     }
 }
+
+/// No member of what JSON spells is a function, so what a client asks any body for, as whether it is a stream, says nothing of the one it sends.
+#[test]
+fn no_member_is_a_function() {
+    let script = "const is = f => typeof f === 'function';
+        window.send = data => { if (is(data.pipe) || !is(data.append) && 'symbol' == typeof data) fetch('stream'); else fetch('send'); };";
+    let all = all_parts(script).into_iter().map(|[_, to, _]| to);
+    assert_eq!(all.collect::<Vec<_>>(), [format!("{ADDRESS}send")]);
+}
+
+fn all_parts(script: &str) -> Vec<[String; 3]> {
+    let store = renderer_page::asked_store();
+    let markup = format!("<!doctype html><body><script>{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
+    for _ in 0..400 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    explorer.records.iter().map(parts).collect()
+}
+
+/// A client asks every body for the members that some have, whatever this one is: none of them is a field of it. One is that the page puts
+/// there, and one whose value it compares with its own.
+#[test]
+fn what_is_only_asked_for_is_no_field() {
+    let script = "const client = data => { if (data.getBoundary) fetch('form'); if (data.signal && data.signal.aborted) fetch('blob'); if (Array.isArray(data.$parts)) fetch('parts');
+            const copy = {}; Object.keys(data).forEach(key => copy[key] = data[key]); return fetch('send', { method: 'POST', body: JSON.stringify(copy) }); };
+        window.pass = given => client(given.body);
+        window.put = given => client({ title: given.title, size: 3 });
+        window.kind = given => given.body.kind === 'card' && client(given.body);";
+    let mut all: Vec<_> = all_parts(script)
+        .into_iter()
+        .filter(|[_, to, _]| to.ends_with("send"))
+        .map(|[.., body]| body)
+        .collect();
+    all.sort_unstable();
+    all.dedup();
+    let without = r#"{"size":3}"#;
+    assert_eq!(
+        all,
+        [
+            r#"{"kind":"{}"}"#,
+            without,
+            r#"{"title":{},"size":3}"#,
+            "{}"
+        ]
+    );
+}

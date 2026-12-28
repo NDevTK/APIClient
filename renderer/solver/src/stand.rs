@@ -52,15 +52,44 @@ impl Replay {
 
     /// The answer to the next question, or `None` where the path had not come to it.
     pub fn next(&self, way: &Way) -> Option<bool> {
-        let answer = self.answers.get(way.questions() as usize).copied();
-        assert!(
-            answer.is_some() || way.given_answers() == self.given,
-            "a page that ran again answered {} questions of a path otherwise, which was {}",
-            way.given_answers(),
-            self.given
-        );
-        answer
+        self.answers.get(way.questions() as usize).copied()
     }
+
+    /// Whether the page answered the questions of the path by itself where it did, once it was asked them all.
+    pub fn has_answered(&self, way: &Way) -> bool {
+        (way.questions() as usize) < self.answers.len() || way.given_answers() == self.given
+    }
+
+    /// How far the path is on its way there.
+    pub fn says(&self, way: &Way) -> String {
+        format!(
+            "{} of {} questions, {} of {} of which were told, {} of {} answers to requests, {} of {} acts, {} of {} units of work",
+            way.questions(),
+            self.answers.len(),
+            way.given_answers(),
+            self.given,
+            way.requests.count,
+            self.came.len(),
+            way.acts.len(),
+            self.acts,
+            way.work,
+            self.work,
+        )
+    }
+}
+
+/// A page that ran again did not come to where the path stood: something that it read is not in what the path keeps. In a dev build that ends
+/// the program, and in a release the path.
+#[cold]
+pub(crate) fn drifts(words: &str) {
+    if cfg!(debug_assertions) {
+        panic!("a page that ran again went another way than the path: {words}");
+    }
+    renderer_base::check::reached(
+        file!(),
+        line!(),
+        "a page that ran again went another way than the path did, which ends there",
+    );
 }
 
 pub(crate) struct Stand {
@@ -171,7 +200,8 @@ impl Explorer<'_> {
         }
         let visit = self.visit.iter_mut().map(|path| &mut **path);
         let outside = self.outside.iter_mut();
-        for path in self.network.paths().chain(outside).chain(visit) {
+        let kept = self.kept.path().into_iter();
+        for path in self.network.paths().chain(outside).chain(kept).chain(visit) {
             path.stand.let_go();
             if has_room() {
                 return true;

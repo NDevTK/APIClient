@@ -32,7 +32,7 @@ pub(super) struct Seen {
     /// See `Plane`.
     cut: Option<Path>,
     /// The pixels around that in the picture, and around those of the cut. An edge is rounded by the area that it is drawn in, so that is no tile's.
-    around: Area,
+    pub(super) around: Area,
     /// Where the coordinates of the shape begin: see `list::SQUARE`.
     origin: [i32; 2],
     /// The whole pixels around the rectangle in the plane.
@@ -160,7 +160,7 @@ impl Seen {
 /// The pixels around all that a shape covers.
 #[derive(Default)]
 struct Pixels {
-    around: Area,
+    pub(super) around: Area,
 }
 
 impl Sink for Pixels {

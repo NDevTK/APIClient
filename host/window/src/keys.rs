@@ -120,9 +120,12 @@ impl Keys {
             PhysicalKey::Code(c) => code_value(c),
             PhysicalKey::Unidentified(_) => "Unidentified".to_owned(),
         };
-        // A press with Control, Alt or Meta held enters nothing, and neither does one of a control character but Enter's.
+        // A press with Control, Alt or Meta held enters nothing, but Option of macOS writes signs, and neither does one of a control character but
+        // Enter's.
+        let is_text =
+            !modifiers.control && !modifiers.meta && (!modifiers.alt || cfg!(target_os = "macos"));
         let text = match &event.text {
-            Some(t) if pressed && !modifiers.control && !modifiers.alt && !modifiers.meta => {
+            Some(t) if pressed && is_text => {
                 if t.as_str() == "\r" || !t.chars().any(char::is_control) {
                     t.to_string()
                 } else {

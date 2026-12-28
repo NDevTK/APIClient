@@ -25,6 +25,10 @@ node testing/window_native.mjs --host out/apiclient-host
 solver panel is shut where `--disable-solver` leaves it nothing to show, and else as the profile has it. `testing/window_size_native.mjs` starts
 the host many times, with the panel open and shut, and has a page say in its first script how wide it is, which has to be so ever after.
 
+`testing/window_omnibox_native.mjs` does what the address bar is for: addresses, words that are looked for, what it proposes from the history, and
+the text in it by keys and the pointer. It goes on to the list of the history (Ctrl+H) and, in a second session on the profile, to the tabs of the
+first (Ctrl+Shift+T, which `--restore-last-session` does as the window opens).
+
 `testing/window_acts_native.mjs` has a row for each act of docs/spec/host.md "What a person does in the window", on a page of its own each. A
 row that does not hold yet says with `lacks` what is missing, and fails once it holds, so who builds it takes the word away.
 
@@ -56,7 +60,8 @@ window shows with what Chrome does.
 goes on.
 
 `testing/saved_pages_native.mjs` serves pages kept on disk and says of each what the solver found, what it came to that is not
-built, and whether its renderer lived. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
+built, and whether its renderer lived. `testing/orb_native.mjs` has a script, an image and a style sheet each load files of another
+origin, of many types and contents, and compares which of them load with Chrome. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
 and compares each answer with Chrome's. `testing/style_requests_native.mjs` compares what a page's style sheets have it ask for, the
 sheets that they import, faces and images, with what Chrome does. `testing/solving_sends_native.mjs` compares what a server is asked with what the page does
 on a visit, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
@@ -119,6 +124,9 @@ hashes, stand in the file, and stay in the directory that `--dir` names.
 cargo build --release -p renderer-solver --example explore
 node testing/apps.mjs --explore <target directory>/release/examples/explore --dir <directory> [--list] [open-webui]
 ```
+
+`.github/workflows/apps.yml` does so each day for one of them in turn, for 500 million units and once more with the worlds of all paths let go
+every 27 million, and puts the table on the `ci-results` branch. It is red where the program ended early.
 
 `testing/apps_window.mjs` opens the same apps in the window as a person does, clicks, types and scrolls, and fails where a process ended or
 nothing is shown. Each build of `programs.yml` runs it, so it reads every landing on real pages:

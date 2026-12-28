@@ -437,6 +437,11 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let address = format!("{origin}/{name}.html");
     let sources = [("location.href", &address[..]), ("location.origin", origin)];
     let headers = headers_of(&bytes);
+    let (permissions, headers): (Vec<_>, Vec<_>) = headers
+        .into_iter()
+        .partition(|(name, _)| name == "Permissions-Policy");
+    let permissions: Vec<String> = permissions.into_iter().map(|(_, value)| value).collect();
+    let permissions = permissions.join(", ");
     let policies: Vec<(bool, &str)> = headers
         .iter()
         .map(|(name, value)| (!name.ends_with("-Only"), &value[..]))
@@ -456,6 +461,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             ..Navigated::default()
         },
         window,
+        permissions: &permissions,
         ..Visit::of(&sources)
     };
     pages.open(&mut world, &visit);
@@ -1540,6 +1546,11 @@ fn a_key_asks_for_the_menu_as_in_chrome() {
 }
 
 #[test]
+fn a_document_may_do_what_is_handed_down_to_it_as_in_chrome() {
+    check("feature-policy");
+}
+
+#[test]
 fn a_scroller_moves_animations_as_in_chrome() {
     check("scroll-timelines");
 }
@@ -1552,6 +1563,11 @@ fn a_selection_beyond_the_edge() {
 #[test]
 fn a_text_is_copied_and_pasted_as_in_chrome() {
     check("clipboard");
+}
+
+#[test]
+fn a_policy_keeps_a_page_from_the_clipboard_as_in_chrome() {
+    check("clipboard-policy");
 }
 
 #[test]
@@ -1856,6 +1872,11 @@ fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
 #[test]
 fn documents_without_a_window_are_as_in_chrome() {
     check("unshown-documents");
+}
+
+#[test]
+fn live_collections_follow_the_changes_as_in_chrome() {
+    check("collection-changes");
 }
 
 #[test]
@@ -2326,6 +2347,39 @@ fn a_person_edits_around_controls_as_in_chrome() {
     )];
     check_apart("editing-focus", &MODES, APART);
     check("editing-order");
+}
+
+#[test]
+fn blocks_of_other_white_space_are_joined_as_in_chrome() {
+    check_large("editing-joins");
+    // A document of a frame, which each park has beside the page's.
+    const APART: Apart = &[
+        (
+            "d insertText ab[c / <div>d]ef</div> => true <head></head><body>abc</body><div>def</div> #text 2 in BODY BODY",
+            "a text over a selection that goes on behind the body: Chrome puts none, and has the caret where that began",
+        ),
+        (
+            "h insertText ab[c / <div>d]ef</div> => true <head></head><body>abc</body><div>def</div> #text 2 in BODY BODY",
+            "the same",
+        ),
+        (
+            "b insertText ab[c / <div>d]ef</div> => true <head></head><body contenteditable=\"\">abc</body><div>def</div> #text 2 in BODY BODY",
+            "the same",
+        ),
+        (
+            "d selectAll  / <div>|def</div> => true <head></head><body></body><div>def</div> BODY 0 in HTML BODY",
+            "a body with nothing in it has no first place here",
+        ),
+        (
+            "h selectAll  / <div>|def</div> => true <head></head><body></body><div>def</div> BODY 0 in HTML BODY",
+            "the same",
+        ),
+        (
+            "b selectAll  / <div>|def</div> => true <head></head><body contenteditable=\"\"></body><div>def</div> BODY 0 in HTML BODY",
+            "the same",
+        ),
+    ];
+    check_apart("editing-beyond-body", &[MODES[0], MODES[3]], APART);
 }
 
 #[test]

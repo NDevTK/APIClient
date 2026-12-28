@@ -9,6 +9,7 @@ use crate::act::{Next, Stands};
 use crate::attack::{Attack, Finding, Sites};
 use crate::compose::{Composed, Recipe};
 use crate::fact::{Fact, Held, Learned, Outside, Said, Step, Wanted, said};
+use crate::kept::Kept;
 use crate::network::{Given, Left, MADE, Made, Marks, Network, Requests, Then};
 use crate::person::Person;
 use crate::pictures::Pictures;
@@ -17,7 +18,7 @@ use crate::queue::{BESIDE, Queue, Rank, To, Turn};
 use crate::record::{self, Better, Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
-use crate::stand::{Replay, Stand};
+use crate::stand::{Replay, Stand, drifts};
 use crate::stands::{self, Examples};
 use crate::trail::{self, Trail};
 use crate::uncalled::{Uncalled, is_arguments};
@@ -44,10 +45,10 @@ use std::sync::Arc;
 pub(crate) struct Waiting {
     pub stand: Stand,
     /// The first question whose other answer is this path's to seek: those before are another's.
-    from: u32,
+    pub(crate) from: u32,
     /// Where in the code the other was asked those, for a path that goes back behind some. From the first on that is asked at another
     /// place all are this path's: a text that makes other structures may lead the page past some.
-    others: Trail<(u32, u32)>,
+    pub(crate) others: Trail<(u32, u32)>,
     pub aim: Option<Aim>,
     pub rank: Rank,
 }
@@ -230,6 +231,18 @@ impl Item {
         let way = &path.stand.way;
         let is_visits = way.given() == 0 && way.sources.count_changed() == 0;
         is_visits && way.made.len() == 0 && way.has_acts()
+    }
+
+    /// Whether its path found an item in the storage that the visit has not, and whether it is the one that has all: see [`Rank::is_kept`].
+    pub fn has_items(&self) -> (bool, bool) {
+        match self {
+            Item::World(path) => {
+                let way = &path.stand.way;
+                (way.count_items() > 0, path.rank.is_kept(way))
+            }
+            Item::Seek(seek) => (seek.of.count_items() > 0, false),
+            Item::Attack(_) => (false, false),
+        }
     }
 
     /// Whether it is on the way to a proof.
@@ -489,6 +502,7 @@ pub struct Explorer<'s> {
     /// What scripts threw that nothing caught and no listener canceled, and whether each did on the visit's path. Who tells of it takes
     /// it out.
     pub threw: Vec<(String, bool)>,
+    pub(crate) kept: Kept,
     pub(crate) network: Network,
     /// The requests that the paths made, whether they left or not, each once. Who reads them takes them out.
     pub records: Vec<Record>,
@@ -622,6 +636,7 @@ impl<'s> Explorer<'s> {
             listens: HashSet::new(),
             assumed: [0; 2],
             threw: Vec::new(),
+            kept: Kept::default(),
             network,
             records: Vec::new(),
             sightings: Vec::new(),
@@ -763,6 +778,10 @@ impl<'s> Explorer<'s> {
         let composing = self.next_composing();
         self.had_visit =
             composing.is_none() && self.visit.is_some() && (is_due || self.queue.is_empty());
+        let has_other = composing.is_some() || self.had_visit;
+        let kept = (!has_other).then(|| self.kept.take(self.brought, self.queue.is_empty()));
+        let kept = kept.flatten();
+        let had_other = has_other || kept.is_some();
         (self.visits, self.others) = match self.had_visit {
             true => (self.visits + 1, 0),
             false => (0, self.others + 1),
@@ -770,6 +789,7 @@ impl<'s> Explorer<'s> {
         let next = match composing {
             Some(path) => Some(Turn::Of(Item::World(path))),
             None if self.had_visit => self.visit.take().map(Item::World).map(Turn::Of),
+            None if kept.is_some() => kept.map(Item::World).map(Turn::Of),
             None => self.queue.take(),
         };
         let next = next.or_else(|| {
@@ -795,9 +815,11 @@ impl<'s> Explorer<'s> {
         self.spent = work.charged();
         let asked = std::mem::take(&mut self.asked_new);
         self.checks_walks();
-        if !self.had_visit {
+        if !had_other {
             self.queue.charge(self.price(), asked);
-        } else if let Some(had) = &mut self.idles {
+        } else if self.had_visit
+            && let Some(had) = &mut self.idles
+        {
             *had += self.spent + BESIDE;
         }
         self.listens.extend(self.pages.listens());
@@ -805,7 +827,9 @@ impl<'s> Explorer<'s> {
             return waits;
         }
         match (self.queue.acts(), self.again.front()) {
-            _ if self.visit.is_some() || !self.composing.is_empty() => Waits::New,
+            _ if self.visit.is_some() || self.kept.waits() || !self.composing.is_empty() => {
+                Waits::New
+            }
             // The first act of a path is as much a part of the page as its scripts are.
             (Some(..2), _) => Waits::New,
             (Some(acts), _) => Waits::Acts(acts - 1),
@@ -1013,7 +1037,7 @@ impl<'s> Explorer<'s> {
     }
 
     /// The path `of` as it stands at its read of the source, where it finds this text.
-    fn back(&mut self, of: &Way, source: Name, held: Text) -> Stand {
+    pub(crate) fn back(&mut self, of: &Way, source: Name, held: Text) -> Stand {
         let read = of.source(source).expect("a plan is for a source");
         let read = read.read.clone();
         let Some(kept) = read.root.borrow_mut().take() else {
@@ -1299,6 +1323,10 @@ impl<'s> Explorer<'s> {
         if is_visits && replay.is_none() {
             let other = self.visit.replace(waiting);
             debug_assert!(other.is_none(), "two paths go where the visit does");
+        } else if waiting.rank.is_kept(way) {
+            if let Some(idle) = self.kept.put(waiting) {
+                self.queue.put(Item::World(idle));
+            }
         } else {
             self.queue.put(Item::World(waiting));
         }
@@ -1355,6 +1383,8 @@ impl<'s> Explorer<'s> {
             if is_visit && here.brings {
                 self.brought = here.way.work;
                 self.idles = None;
+            } else if here.brings && here.rank.is_kept(&here.way) {
+                self.kept.brings(here.way.work);
             }
             match rest {
                 Rest::Full | Rest::Script(Script::Full) => {
@@ -1424,6 +1454,8 @@ impl<'s> Explorer<'s> {
                             drop(self.leave());
                             return;
                         }
+                        Forked::Anew => return,
+                        Forked::Drifts => return self.loses(here),
                         Forked::Settled => {}
                         // The next round of a loop. What it asked in this turn already it asks behind the arms that it left there: a loop
                         // over what nobody knows leaves one with each round, and would take the memory that all others need.
@@ -1490,6 +1522,8 @@ impl<'s> Explorer<'s> {
                             let time = time.expect("it waits for its clock");
                             if is_visit {
                                 self.idles.get_or_insert(self.queue.now());
+                            } else if here.rank.is_kept(&here.way) {
+                                self.kept.idles();
                             }
                             self.invites(&mut here, Stands::Passes(time));
                         }
@@ -1502,6 +1536,7 @@ impl<'s> Explorer<'s> {
                             }
                         }
                         Then::Rests(entry, until) => return self.pause(here, entry, until),
+                        Then::Drifts => return self.loses(here),
                     }
                     here.way.stood += 1;
                 }
@@ -1661,15 +1696,18 @@ impl<'s> Explorer<'s> {
 
     /// The path reads a source: the first time it keeps the world as it stands, and later finds what it found then.
     ///
-    /// Residual: a source that holds a text is taken never to hold anything else. A source that may hold nothing, such as an
-    /// item of the storage, forks here into that world and one with a text, with the diff that names the page's sources;
-    /// until then a proof that no text leads to an arm would leave out `null`.
+    /// Residual: a source that holds a text is taken never to hold anything else: that an item of the storage which is there might be none is
+    /// asked by no path. A proof that no text leads to an arm leaves out `null` until a path may have less than the visit has.
     fn read(&mut self, here: &mut Here, source: Name, example: Value, patterns: Value) {
         if let Some(known) = here.way.source(source) {
             self.find(known.held.clone());
             return;
         }
         if !text::is_text(example) {
+            match here.way.later.get(source).cloned() {
+                Some(text) => self.finds_item(&mut here.way, source, text),
+                None => self.may_have(here, source),
+            }
             return;
         }
         let is_made = self.is_made(&mut here.way, source);
@@ -1738,7 +1776,7 @@ impl<'s> Explorer<'s> {
     }
 
     /// Whether the attacker sets the source, who has no hold on the window of a page that is apart.
-    fn class_of(&mut self, source: Name) -> Class {
+    pub(crate) fn class_of(&mut self, source: Name) -> Class {
         let name = self.store.text(source).to_string();
         let is_name = name == "window.name";
         self.reads_name |= is_name;
@@ -1811,7 +1849,7 @@ impl<'s> Explorer<'s> {
     }
 
     /// What is known of a source before any question: which texts it can hold.
-    fn texts(&self, source: Name) -> Trail<Rc<Fact>> {
+    pub(crate) fn texts(&self, source: Name) -> Trail<Rc<Fact>> {
         let all = self.language(source).into_iter();
         all.fold(Trail::default(), |all, program| {
             all.with(Self::is_of(source, program))
@@ -1843,7 +1881,7 @@ impl<'s> Explorer<'s> {
     }
 
     /// The read that rests finds this text.
-    fn find(&mut self, text: Text) {
+    pub(crate) fn find(&mut self, text: Text) {
         let text = Value::name(self.store.intern(text).0);
         machine::give(&mut self.world.stack, text);
     }
@@ -1870,6 +1908,9 @@ impl<'s> Explorer<'s> {
     /// is sought.
     fn fork(&mut self, here: &mut Here, question: Question, likely: Option<bool>) -> Forked {
         self.assumes(here);
+        if !here.is_made_again() && self.fills_item(here, question) {
+            return Forked::Anew;
+        }
         let number = here.way.questions();
         // The browser's own code asks some, outside of any script.
         let place = interpret::asks_at(&self.world.mem, &self.world.stack);
@@ -1897,6 +1938,10 @@ impl<'s> Explorer<'s> {
             return Forked::Settled;
         }
         if let Some(replay) = &here.replay {
+            if !replay.has_answered(&here.way) {
+                drifts(&replay.says(&here.way));
+                return Forked::Drifts;
+            }
             if let Some(answer) = replay.next(&here.way) {
                 here.way = here.way.with(answer, likely, fact(answer));
                 let path = Pages::path(&self.world);
@@ -2145,6 +2190,10 @@ enum Forked {
     Parted,
     /// The path only repeats the one that it was led away from.
     Repeats,
+    /// It went back, and goes on from there as another.
+    Anew,
+    /// It is made again and did not go the way that it went.
+    Drifts,
     /// It makes a request again, and nothing says which way that goes from here.
     Stops,
 }
@@ -2155,7 +2204,7 @@ pub(crate) struct Here {
     /// The answers it is told until it stands where it stood.
     replay: Option<Rc<Replay>>,
     owed: u64,
-    from: u32,
+    pub(crate) from: u32,
     others: Trail<(u32, u32)>,
     pub aim: Option<Aim>,
     pub rank: Rank,
@@ -2171,12 +2220,24 @@ impl Here {
         if self.way.composing.of.is_some() {
             return self.way.composing.given_next(&self.way.requests);
         }
-        self.replay.as_ref()?.given(&self.way)
+        let next = self.replay.as_ref()?.given(&self.way)?;
+        self.way.requests.has_open(next.id()).then_some(next)
+    }
+
+    /// The path is made again, and has an answer next to a request that its page did not make by now.
+    pub fn awaits_request(&self) -> Option<Given> {
+        let next = self.replay.as_ref()?.given(&self.way)?;
+        (!self.way.requests.has_open(next.id())).then_some(next)
     }
 
     /// Whether it is the path that a visit takes, as it goes the first time: the one of neither of [`Marks`].
     pub fn is_visits(&self) -> bool {
         Marks::of(&self.way) == Marks::default() && !self.is_made_again()
+    }
+
+    pub fn says_replay(&self) -> String {
+        let replay = self.replay.as_ref();
+        replay.map_or_else(String::new, |replay| replay.says(&self.way))
     }
 
     /// Whether the path does not stand yet where it stood.

@@ -8,11 +8,11 @@ use std::time::Instant;
 
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Asker, Body, Bytes, Driven, Pinned, Reach};
-use apiclient_zone::forbidden_header::forbidden_request_header;
 use fetch_metadata::{Destination, Mode};
 
 use crate::fetch::{DocumentRecord, FetchRequest, ZoneFetch, serialized_origin};
 use crate::send_form::Filled;
+use request_headers::forbidden_request_header;
 
 /// A document a send can speak as: the zone's record of it, and its top-level traversable's site, which keys the cookies'
 /// and the connections' partition.
@@ -143,7 +143,6 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         driven: Driven::Undriven,
         address: Bytes::Concrete,
         actor: Actor::Tool,
-        unsafe_request: false,
         use_cors_preflight: false,
         integrity: String::new(),
         cache_mode: CacheMode::Default,
@@ -187,6 +186,7 @@ mod tests {
                 sandbox: Flags::NONE,
                 embedder: crate::embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
+                permissions: Arc::default(),
             },
             top_level_site: site.to_owned(),
             place: "the page".to_owned(),

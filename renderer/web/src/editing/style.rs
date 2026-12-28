@@ -729,7 +729,7 @@ impl Command<'_> {
         let parent = draft.parent(id).expect("a text is in something");
         let is_against =
             parent != draft.host && !draft.is_block(parent) && self.is_against(styles, parent);
-        let head = self.draft.split_text(id, unit);
+        let head = self.draft.split_text(id, unit, &mut []);
         if is_against {
             self.draft.split_element(parent, Some(id));
         }

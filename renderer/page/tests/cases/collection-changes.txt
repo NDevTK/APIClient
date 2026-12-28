@@ -1,0 +1,61 @@
+# Google Chrome for Testing 159.0.8154.112
+at first, tags: 5 p b p a a A
+at first, ps: 2 p p P
+at first, ns: 1 b B
+at first, classes: 1 p P
+at first, names: 1 b B
+at first, links: 1 a A
+at first, anchors: 0  undefined
+at first, children: 4 p p a a A
+at first, nodes: 4 P,P,A,A A
+at first, forms: 1 form#f FORM
+at first, images: 0  undefined
+at first, elements: 2 input#i select#s SELECT
+at first, options: 2 option option OPTION
+at first, selected: 1 option OPTION
+at first, labels: 1 label LABEL
+a class, classes: 2 p p P
+a class less, classes: 1 p P
+a class by its list, classes: 2 p p P
+a name, names: 2 b a A
+a name, anchors: 1 a A
+a link, links: 2 a a A
+a link less, links: 1 a A
+one more, tags: 6 p b p a a p P
+one more, ps: 3 p p p P
+one more, children: 5 p p a a p P
+one more, nodes: 5 P,P,A,A,P P
+one in one, tags: 7 p b p b a a p P
+one in one, ns: 2 b b B
+one less, tags: 5 p b a a p P
+one less, ps: 2 p p P
+one less, ns: 1 b B
+one less, classes: 1 p P
+one less, names: 1 a A
+one less, children: 4 p a a p P
+one less, nodes: 4 P,A,A,P P
+markup, tags: 6 p p a a a p P
+markup, ps: 3 p p p P
+markup, ns: 0  undefined
+markup, classes: 2 p p P
+markup, names: 2 a a A
+markup, links: 2 a a A
+markup, anchors: 2 a a A
+an option more, options: 3 option option option OPTION
+a control of the form, tags: 7 p p a a a p input INPUT
+a control of the form, children: 5 p a a p input INPUT
+a control of the form, nodes: 5 P,A,A,P,INPUT INPUT
+a control of the form, elements: 3 input input#i select#s SELECT
+a control that is an image, elements: 2 input select#s SELECT
+a label, tags: 8 p p a a a p input label LABEL
+a label, children: 6 p a a p input label LABEL
+a label, nodes: 6 P,A,A,P,INPUT,LABEL LABEL
+a label, labels: 2 label label LABEL
+an id, labels: 0  undefined
+a tree: 1 p 1 p
+in another document: 1 p 1 p
+changed there: 2 p#1 p#2 1 p#1
+back: 2 p#1 p#2 1 p#1
+changed nine times there: 11 p#1 p#2 p p p p p p p p p 10 p#1 p p p p p p p p p
+each once: 600 599 299 300
+every other: 150 150
