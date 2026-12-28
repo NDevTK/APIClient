@@ -14,6 +14,7 @@ use renderer_base::Work;
 use renderer_dom::{Changes, Node, Tree, node};
 use renderer_heap::{Heap, Kind, List, Mem, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
+use renderer_js::call::WHOSE;
 pub use renderer_js::closures::Held;
 use renderer_js::closures::{self, Closure, Met};
 use renderer_js::interpret::{self, Interpreter};
@@ -23,6 +24,7 @@ use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
+pub use renderer_web::caches::does as caches;
 pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;
 pub use renderer_web::editing::composition::Composes;
@@ -256,6 +258,8 @@ pub enum Rest {
     Acts(Option<By>),
     /// The function that was called in the place of another returned, and who called it is to go on with that: [`Pages::call_in_place`].
     Gave,
+    /// It calls this value, which stands in the scopes around a function that nobody made: `Pages::is_whose` says which function that is.
+    Whose(Value),
     /// The page came to something that is not built, and goes on without it.
     Missed(&'static str),
     /// An agent of the page has had its turn while another does nothing ([`Pages::is_idle`]), which may have what comes until this moment of its
@@ -296,6 +300,8 @@ pub enum Answer {
     Image(ImageFile),
     /// A file of sound or video that has a picture of so many pixels and so many seconds, or one that is none.
     Media(Option<([u32; 2], f64)>),
+    /// What came of what the page does to its caches.
+    Kept(caches::Done),
     /// The document of a frame is in another renderer, or one there is loaded.
     Elsewhere,
     /// Nothing, or not what was asked for.
@@ -826,19 +832,35 @@ impl<'s> Pages<'s> {
 
     /// Calls a function of the page, of whose arguments, so many as it takes, the source of this name says what they are:
     /// `renderer_web::uncalled`. What the page was about to do waits until [`Pages::takes_aside`].
-    pub fn call(&mut self, world: &mut World, of: &Closure, source: Name) {
+    ///
+    /// `inside`: the code of a function that nobody made, which is called in the place of this one of the same text.
+    pub fn call(&mut self, world: &mut World, of: &Closure, source: Name, inside: Option<u32>) {
+        let this = inside.map_or(of.this, |code| Value::int(code as i32));
+        let called = Closure {
+            code: inside.unwrap_or(of.code),
+            ..of.clone()
+        };
         let machine = web(self.store).calls;
         let given = [
             Value::object(of.function),
-            of.this,
+            this,
             Value::name(source.0),
-            Value::int(of.takes(self.store)),
+            Value::int(called.takes(self.store)),
         ];
         self.at_top(world, |interpreter, mem| {
             tasks::sets_aside(interpreter, mem);
             tasks::queue(interpreter, mem, machine, given)
         });
         self.waits_again(world);
+    }
+
+    /// The answer to `Rest::Whose`.
+    pub fn is_whose(&mut self, world: &mut World, of: Option<&Closure>) {
+        let of = of.map_or(Value::UNDEFINED, |of| {
+            let own = List::default().extend(&mut world.mem, [Value::object(of.function), of.this]);
+            Row::value(Row::of(&mut world.mem, own))
+        });
+        machine::answer(&mut world.stack, of);
     }
 
     /// The call that the page is about to do, where it rests because the code of the function is not made or was to be met.
@@ -959,6 +981,7 @@ impl<'s> Pages<'s> {
             }
             Answer::Media(facts) => request::media(mem, facts),
             Answer::Elsewhere => Value::TRUE,
+            Answer::Kept(done) => return request::kept(&mut self.interpreter, mem, id, &done),
         };
         request::numbered(&self.interpreter, mem, id, number, referrer.as_deref());
         request::answer(&mut self.interpreter, mem, id, answer);
@@ -971,16 +994,23 @@ impl<'s> Pages<'s> {
 
     /// This comes of the request `id`, which has more than one answer. One that the page let go of hears nothing.
     pub fn hears(&mut self, world: &mut World, id: u32, comes: &Comes) {
-        self.hears_with(world, id, comes, None);
+        self.hears_with(world, (id, 0), comes, None);
     }
 
-    /// `load`: as for [`Pages::answer_with`]. Its sizes are those of what has come.
-    pub fn hears_with(&mut self, world: &mut World, id: u32, comes: &Comes, load: Option<&Load>) {
+    /// `number` and `load`: as for [`Pages::answer_with`]. Its sizes are those of what has come.
+    pub fn hears_with(
+        &mut self,
+        world: &mut World,
+        (id, number): (u32, u32),
+        comes: &Comes,
+        load: Option<&Load>,
+    ) {
         let path = self.path_of(world, id);
         self.interpreter.stand(&world.mem, path);
         let mem = &mut world.mem;
         match (comes, load) {
             (Comes::Head(_), Some(load)) => {
+                request::numbered(&self.interpreter, mem, id, number, None);
                 load_timing::heads(&mut self.interpreter, mem, id, load);
             }
             (Comes::Ends(_) | Comes::Forbidden(_), Some(load)) => {
@@ -1816,6 +1846,9 @@ impl<'s> Pages<'s> {
                 if let Some(dialog) = simple_dialog::opened(self.store, call, value) {
                     world.mem.edit(page).dialog = dialog;
                     return None;
+                }
+                if call == self.store.name(WHOSE) {
+                    return Some(Rest::Whose(value));
                 }
                 machine::answer(&mut world.stack, Value::UNDEFINED);
                 if uncalled::is_gave(self.store, call) {

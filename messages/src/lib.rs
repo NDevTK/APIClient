@@ -3,6 +3,7 @@
 //! Neither side waits for an answer. The host does not trust what it reads here: a frame is a value of its type or it is `Wrong`.
 #![forbid(unsafe_code)]
 
+pub mod caches;
 pub mod custom_data;
 mod field;
 pub mod fonts;

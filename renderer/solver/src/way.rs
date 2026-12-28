@@ -133,6 +133,9 @@ pub(crate) struct Way {
     /// It is the page as a visitor has it who was here before, whose storage has what the page asks it for, and whose requests are answered: see
     /// kept.rs. So is all that parts from it.
     pub is_kept: bool,
+    /// It went back to a read of another path, for another text. Such a path is not the visit's, though each text that it found is one of the visit's:
+    /// what the visit finds that a path had not read yet was not known when it went back.
+    pub is_led: bool,
     /// The names of the members, as [`Held`] has them, that the visitor's path takes to be in a reply and that this one does not.
     pub lacks: Table<()>,
     /// What the attacker's server answered it, in the order of the requests.
@@ -333,6 +336,7 @@ impl Way {
             due: self.all_acts(0),
             requests: self.requests.start(),
             is_kept: self.is_kept,
+            is_led: self.is_led,
             lacks: self.lacks.clone(),
             ..Way::default()
         }
