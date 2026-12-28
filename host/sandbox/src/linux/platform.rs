@@ -99,6 +99,23 @@ pub(crate) fn machine_memory() -> u64 {
     machine.totalram * u64::from(machine.mem_unit)
 }
 
+/// statvfs(3) of a directory: all blocks, and those that are free for who is not root.
+pub(crate) fn disk(dir: &std::path::Path) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let dir = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    // SAFETY: a zeroed statvfs is one, the path ends with a zero, and the call writes the struct alone.
+    let (rc, of) = unsafe {
+        let mut of: libc::statvfs = std::mem::zeroed();
+        (libc::statvfs(dir.as_ptr(), &mut of), of)
+    };
+    if rc != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let block = of.f_frsize;
+    Ok((of.f_blocks * block, of.f_bavail * block))
+}
+
 /// The bytes the system could still commit to this host's processes: the least of the kernel's MemAvailable
 /// and every memory cgroup level's headroom, where a level's headroom is ram_limit.c's rl_cgroup_headroom
 /// (its limit less its usage, less the file cache reclaim would take first, the shared, dirty and writeback
