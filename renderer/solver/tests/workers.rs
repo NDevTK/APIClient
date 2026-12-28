@@ -112,6 +112,35 @@ fn a_worker_that_never_ends_stops_nothing_of_the_visit() {
     assert!((505.0..530.0).contains(&timer), "{timer}");
 }
 
+/// A page that rests has its clock stand where it was, and its worker's goes on. An answer to that one comes when it came all the same.
+#[test]
+fn a_worker_has_its_answers_when_they_came_beside_a_page_that_rests() {
+    let store = renderer_page::asked_store();
+    let markup = "<!doctype html><script>const w = new Worker('w.js')</script>";
+    let worker = "const next = () => setTimeout(() => fetch('b').then(next), 200); next();";
+    let mut page = Explorer::new(&store, markup, &visit(true));
+    page.measures_with(Box::new(Shared::default()));
+    let (mut owed, mut asked) = (Vec::<Ask>::new(), Vec::new());
+    for at in (0..1000).step_by(5).map(f64::from) {
+        page.clock(at);
+        page.turn(20_000);
+        // As the zone has it: so long after it was asked as that was before now.
+        for ask in std::mem::take(&mut owed) {
+            let Came::Answer { answer, .. } = came(&ask, worker) else {
+                unreachable!("it is one");
+            };
+            let took = at - ask.at;
+            page.came(ask.number, Came::Answer { answer, took });
+        }
+        for ask in page.asks() {
+            asked.push(at);
+            owed.push(ask);
+        }
+    }
+    assert_eq!(asked.len(), 5, "{asked:?}");
+    assert!(asked[4] < 900.0, "{asked:?}");
+}
+
 /// What the page is told of an unknown keeps where it is from through both messages, so each answer of the worker is a path.
 #[test]
 fn a_message_keeps_the_source_of_what_it_holds() {

@@ -39,7 +39,7 @@ use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
     Act as OfPointer, Bounds, Choice, Clip, Content, Did, Input, Key as OfKey, LONGEST, Opens,
-    Owner, Place, Saved, Size, Stores, Target, Window, Zoom,
+    Owner, Permits, Permitted, Place, Saved, Size, Stores, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -252,6 +252,8 @@ pub struct Heard {
     left: Vec<Root>,
     /// The dialogs of documents that are gone, which nobody sees.
     unasked: Vec<u32>,
+    /// Their messages, which nobody is to have.
+    unposted: Vec<Post>,
     /// What came behind the opening of a window, for which `goes_on` is owed once the tab is there: it may be about that one.
     pub rest: Vec<Event>,
 }
@@ -424,6 +426,8 @@ struct Visited {
     acts_size: usize,
     /// When the person last pressed something in it.
     pressed: Option<Instant>,
+    /// Whether the last of these asked for the menu, until one opened by that, and if so whether it was a key.
+    menu: Option<bool>,
     /// The press that it opened a window by.
     opened: Option<Instant>,
     /// The press behind which it had the person keep a file last, where it had: none is one before the first.
@@ -670,6 +674,29 @@ fn took(since: Instant) -> u32 {
     u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX)
 }
 
+/// Whether this asks for a page's menu, and whether as a key: UI Events §3.5.8 "contextmenu". For the button in Chrome for Mac, the first one
+/// with Ctrl is as the second.
+fn asks_menu(input: &Input) -> Option<bool> {
+    match input {
+        Input::Pointer { pointer } => match pointer.act {
+            OfPointer::Press { button, .. } => {
+                let is_as_second = cfg!(target_os = "macos") && button == 0 && pointer.keys.control;
+                (button == 2 || is_as_second).then_some(false)
+            }
+            _ => None,
+        },
+        Input::Key { key } => {
+            let is_one = match &key.key[..] {
+                "ContextMenu" => !key.keys.shift,
+                "F10" => key.keys.shift,
+                _ => false,
+            };
+            (key.is_down && is_one).then_some(true)
+        }
+        _ => None,
+    }
+}
+
 /// Whether the address is that of this document with a fragment.
 fn is_fragment(document: &str, to: &str) -> bool {
     let bare = |of: &str| of.split('#').next().map(str::to_owned);
@@ -700,8 +727,14 @@ impl Worker {
         opens: &Opens,
         (body, whole): (&[u8], Option<u64>),
     ) -> Result<Worker, Refused> {
+        let is_solver = paths == Paths::All;
         let mut renderer = Renderer::start(pump, &program(), &[], paths)?;
-        renderer.open(DOCUMENT, (SLICE, memory), opens);
+        let mut opens = opens.clone();
+        if is_solver {
+            // Its paths are no person's, and none is another for what the person allowed.
+            opens.permits.clipboard_read = Permitted::Asks;
+        }
+        renderer.open(DOCUMENT, (SLICE, memory), &opens);
         renderer.reads(DOCUMENT, 0, body, whole);
         Ok(Worker {
             renderer,
@@ -1362,6 +1395,7 @@ impl Solving {
             acts: VecDeque::new(),
             acts_size: 0,
             pressed: None,
+            menu: None,
             opened: None,
             kept_by: None,
             goes_itself: false,
@@ -1556,6 +1590,11 @@ impl Solving {
         let gone: VecDeque<_> = gone;
         page.acts = stay;
         page.acts_size -= gone.iter().map(|(_, _, did, _)| size(did)).sum::<usize>();
+        for (_, _, did, _) in gone {
+            if let Did::Posts { post } = did {
+                self.windows.refuses(id, &post);
+            }
+        }
         self.tells(id, document, Input::Retires);
         let container = of.around.map(|around| around.page);
         self.windows.is_near((id, of.window), container);
@@ -1725,6 +1764,15 @@ impl Solving {
         focused.unwrap_or((id, own))
     }
 
+    /// Whether the person asked for the menu by the last thing that they did in this page, and just now: with the key for it or by the pointer. One
+    /// menu comes of that. How long ago it was.
+    pub fn takes_menu(&mut self, page: PageId, is_by_key: bool) -> Option<Duration> {
+        let page = self.pages.get_mut(&page)?;
+        let is_asked = page.menu.take() == Some(is_by_key);
+        let since = page.pressed.filter(|_| is_asked)?.elapsed();
+        (since < ACTIVE).then_some(since)
+    }
+
     /// They chose this in the menu for a document, which is an act of theirs in it as a key is.
     pub fn chooses(&mut self, (page, document): Root, choice: Choice) {
         if let Some(page) = self.pages.get_mut(&page) {
@@ -1775,7 +1823,38 @@ impl Solving {
 
     /// The person pastes into what has their keys.
     pub fn pastes(&mut self, to: Hearer, clip: &Clip) {
-        self.does(to.page, |renderer, at| renderer.pastes(DOCUMENT, at, clip));
+        self.does(to.page, |renderer, at| {
+            renderer.pastes(DOCUMENT, at, None, clip)
+        });
+    }
+
+    /// Whether this document has the keys that what `hearer` names hears.
+    pub fn is_hearer(&self, hearer: Hearer, (page, document): Root) -> bool {
+        let root = hearer.at.ok().and_then(|window| self.root_at(page, window));
+        // A frame whose document its page's renderer has too is no root: the renderer knows which of its own has the focus.
+        hearer.page == page && root.is_none_or(|root| root == document)
+    }
+
+    /// What is on the clipboard, for the document's read of this number, or nothing where it may not have it.
+    pub fn has_clipboard(&mut self, (page, document): Root, number: u32, clip: Option<&Clip>) {
+        match clip {
+            Some(clip) => {
+                self.does(page, |renderer, at| {
+                    renderer.pastes(document, at, Some(number), clip);
+                });
+            }
+            None => _ = self.tells(page, document, Input::ReadsNothing { number }),
+        }
+    }
+
+    /// The person allows the site of each tab of `tabs` this from now on.
+    pub fn permits(&mut self, tabs: &[WindowId], now: Permits) {
+        let of = self.pages.iter();
+        let all = of.flat_map(|(of, page)| page.roots.keys().map(|root| (*of, *root)));
+        let its = |root: &Root| self.tab_of(*root).is_some_and(|tab| tabs.contains(&tab));
+        for (page, document) in all.filter(its).collect::<Vec<_>>() {
+            self.tells(page, document, Input::Permits { now });
+        }
     }
 
     /// What has the keys in the tab of this document, where the document has them.
@@ -1893,6 +1972,10 @@ impl Solving {
         for of in way.collect::<BTreeSet<_>>() {
             if let Some(page) = self.pages.get_mut(&of) {
                 page.pressed = Some(Instant::now());
+                // A key that is let go asks for nothing, and takes nothing back.
+                if !matches!(&input, Input::Key { key } if !key.is_down) {
+                    page.menu = asks_menu(&input).filter(|_| of == id);
+                }
             }
             if of != id {
                 self.has(of, Input::Touches);
@@ -2083,6 +2166,9 @@ impl Solving {
         }
         for root in std::mem::take(&mut heard.left) {
             self.retires(root);
+        }
+        for post in std::mem::take(&mut heard.unposted) {
+            self.windows.refuses(who.page, &post);
         }
         for number in std::mem::take(&mut heard.unasked) {
             self.answers(who.page, number, None);
@@ -2507,15 +2593,9 @@ impl Solving {
         let mut is_all = true;
         for page in self.windows.waiting() {
             loop {
-                let is_live = |of: &Visited| of.visit.as_ref().map(|of| of.renderer.unsent());
-                let unsent = self.pages.get(&page).and_then(is_live);
+                let visit = self.pages.get_mut(&page).and_then(|of| of.visit.as_mut());
+                let unsent = visit.map(|of| of.renderer.unread());
                 if unsent.is_some_and(|unsent| unsent > UNREAD) {
-                    if self.windows.is_unread(page)
-                        && let Some(visit) =
-                            self.pages.get_mut(&page).and_then(|of| of.visit.as_mut())
-                    {
-                        visit.renderer.is_unread();
-                    }
                     is_all = false;
                     break;
                 }
@@ -3580,12 +3660,12 @@ impl Visited {
                 self.answers(true, &asked, Answer::Failed, 0);
             }
             Event::Long(_, long) => {
-                if let Long::Did {
-                    did: Did::Asks { number, .. },
-                    ..
-                } = *long
-                {
-                    heard.unasked.push(number);
+                if let Long::Did { did, .. } = *long {
+                    match did {
+                        Did::Asks { number, .. } => heard.unasked.push(number),
+                        Did::Posts { post } => heard.unposted.push(post),
+                        _ => {}
+                    }
                 }
             }
             _ => unreachable!("no other is a document's"),

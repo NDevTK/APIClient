@@ -446,8 +446,14 @@ impl<'s> Document<'s> {
         }
     }
 
-    /// The next bytes of what the person pastes.
-    pub fn pasted(&mut self, at: u32, bytes: &[u8], last: bool) {
+    /// The next bytes of what the person pastes, or of what a document reads from the clipboard under a number.
+    pub fn pasted(
+        &mut self,
+        (document, at): (Number, u32),
+        read: Option<u32>,
+        bytes: &[u8],
+        last: bool,
+    ) {
         self.pasted.extend_from_slice(bytes);
         if last {
             let bytes = std::mem::take(&mut self.pasted);
@@ -457,7 +463,18 @@ impl<'s> Document<'s> {
                 html: clip.html.map(|html| html.to_string()),
                 part: clip.part,
             };
-            self.does(at, Input::Pastes(clip));
+            let window = self.beside.get(&document).map_or(0, |of| of.window);
+            self.does(
+                at,
+                match read {
+                    None => Input::Pastes(clip),
+                    Some(number) => Input::HasClipboard {
+                        window,
+                        number,
+                        clip: Some(clip),
+                    },
+                },
+            );
         }
     }
 

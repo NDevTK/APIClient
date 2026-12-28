@@ -413,8 +413,8 @@ it: if the port goes on before that, the next owner has the rest, in its order a
 
 The zone holds so much of `Post` of one renderer for others that have not read it, by the bytes and the ports (`Post::weight`), and no more. It
 says what went on (`Input::PostsTaken`), and the sender says no more than there is room for: it keeps the rest in its own memory, against its
-own ceiling, and goes on. The zone counts too, and ends one that says more, as one that breaks the conversation in another way. So it does with
-a receiver for which more stands in the zone than any that reads would have. What pages posted that are gone has a budget of its own. A
+own ceiling, and goes on. The zone counts too, and ends one that says more, as one that breaks the conversation in another way. A receiver is
+never at fault for what others say to it. It is ended where nothing went out to it for half a minute though it has much to read. What pages posted that are gone has a budget of its own. A
 renderer always reads its channel, whatever it has not sent, so two that send each other much do not stand still for each other.
 
 **Picture, size and input.**

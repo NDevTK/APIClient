@@ -1,36 +1,32 @@
-//! Clipboard API and events: `copy`, `cut` and `paste` for what the person does with the keys, as Blink's ClipboardCommands, and what
-//! scripts have of the clipboard (§7 Asynchronous Clipboard API). The text goes to the system by who runs the page and comes from there
-//! with the person's paste alone, so no path but theirs has any of it.
+//! Clipboard API and events: `copy`, `cut` and `paste` for what the person does with the keys, as Blink's ClipboardCommands, and the
+//! text goes to the system by who runs the page. It comes from there with the person's paste, and to a script as `clipboard_promise` says, so no
+//! path but theirs has any of it.
 //!
-//! Residual. Not covered: images and files, `read` and `write` of `navigator.clipboard`, and reading for a script, which Chrome asks the person
-//! about. The next diffs build: ClipboardItem; and that question. Absence shows as: an image that is pasted into nothing.
+//! Residual. Not covered: images and files. The next diff builds: those of a DataTransfer. Absence shows as: an image that is pasted into nothing.
 
 use crate::data_transfer;
+use crate::editing::clipboard_promise;
 use crate::editing::edits::{self, Kind};
 use crate::editing::frame_selection;
 use crate::editing::steps::Place;
 use crate::event;
-use crate::exception;
-use crate::given::GivenText;
 use crate::inner_text::For;
 use crate::member::{Built, does, web};
 use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::typing::Write;
 use crate::visit::{Clip, Happened, happened};
-use crate::{document, pace, page_focus, permissions_policy, platform, tasks, window};
-use csp::permissions::{Feature, To};
+use crate::{document, pace, page_focus, platform, tasks, window};
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
 use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
-use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Early, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
-use renderer_js::store::Store;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 
 const PLAIN: &str = "text/plain";
@@ -82,7 +78,7 @@ fn event(s: &mut Step<'_, '_>, kind: &str, clip: &Clip) -> [Value; 2] {
 }
 
 /// Has the system have this. A form that is too long for it is left out.
-fn puts(interpreter: &mut Interpreter<'_>, mem: &Mem, clip: Clip) {
+pub(super) fn puts(interpreter: &mut Interpreter<'_>, mem: &Mem, clip: Clip) {
     let clip = Clip {
         text: clip.text.filter(|text| text.len() <= MOST),
         html: clip
@@ -324,12 +320,25 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
         };
         Some((Write::pasted(states, at, &said), at))
     };
+    if s.stage() == TOLD {
+        let leave = clipboard_promise::leave(s.interpreter, s.mem);
+        s.mem.edit(leave).pasted = Value::HOLE;
+    }
     match s.stage() {
         0 => {
             window::touches(s.interpreter, s.mem);
             let at = need!(target(s, false));
             s.set(AT, Value::object(at));
             let [event, _] = event(s, "paste", &clip);
+            // The person's paste is their leave for scripts too, for as long as they hear of it.
+            let pasted = [s.at(A), s.at(B)].map(|of| match of {
+                Value::NULL => Value::name(Name::EMPTY.0),
+                of => of,
+            });
+            let pasted = List::default().extend(s.mem, pasted);
+            let pasted = Row::value(Row::of(s.mem, pasted));
+            let leave = clipboard_promise::leave(s.interpreter, s.mem);
+            s.mem.edit(leave).pasted = pasted;
             let given = [event, Value::object(at), Value::int(OUTSIDE)];
             s.run(dispatch, given, GOT, TOLD)
         }
@@ -369,51 +378,3 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
 pub const NAVIGATOR: &[Built] = &[does("clipboard", |call| {
     platform::same(call, "clipboard", Home::Clipboard)
 })];
-
-/// Clipboard API and events §9.1 "check clipboard read permission" and "check clipboard write permission": why this member of `Clipboard`, which is
-/// for this feature, is refused at once, if it is. As in Chrome 159 the focus comes before the policy.
-fn why_not(call: &Call<'_, '_>, feature: &str) -> Option<&'static str> {
-    if !page_focus::has(call.interpreter, call.mem) {
-        return Some("Document is not focused.");
-    }
-    let feature = Feature::named(feature).expect("Chrome has it");
-    let is_blocked = !permissions_policy::own(call.interpreter, call.mem).allows(feature, To::Own);
-    is_blocked.then_some(
-        "The Clipboard API has been blocked because of a permissions policy applied to the current document. See https://crbug.com/414348233 for more details.",
-    )
-}
-
-fn refused(call: &mut Call<'_, '_>, promise: Value, (member, why): (&str, &str)) {
-    let said = format!("Failed to execute '{member}' on 'Clipboard': {why}");
-    let error = exception::object(call.interpreter, call.mem, "NotAllowedError", &said);
-    call.interpreter
-        .reject(call.mem, promise, Value::object(error));
-}
-
-pub const CLIPBOARD: &[Built] = &[
-    does("writeText", |call| {
-        let promise = call.interpreter.new_promise(call.mem);
-        let said = call.text_of(0).expect("it was converted").to_string();
-        let is_active = window::is_active(call.interpreter, call.mem);
-        let denied = (!is_active).then_some("Write permission denied.");
-        if let Some(why) = why_not(call, "clipboard-write").or(denied) {
-            refused(call, promise, ("writeText", why));
-        } else {
-            let clip = Clip {
-                text: Some(said),
-                html: None,
-                part: None,
-            };
-            puts(call.interpreter, call.mem, clip);
-            call.interpreter.fulfil(call.mem, promise, Value::UNDEFINED);
-        }
-        Ok(promise)
-    }),
-    // Nobody is asked, and nobody said yes.
-    does("readText", |call| -> Result<Value, Stop> {
-        let promise = call.interpreter.new_promise(call.mem);
-        let why = why_not(call, "clipboard-read").unwrap_or("Read permission denied.");
-        refused(call, promise, ("readText", why));
-        Ok(promise)
-    }),
-];

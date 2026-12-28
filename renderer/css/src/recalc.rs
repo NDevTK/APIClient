@@ -18,7 +18,7 @@ use crate::selector_parser::lowered;
 use crate::style::Style;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
-use renderer_content::store::Name;
+use renderer_content::store::{Name, Store};
 use renderer_dom::{Attributes, Kind, Node, QName, Tree, node, shadow};
 use renderer_heap::{Derived, Heap, Mem, Ref};
 use std::cell::{Cell, RefCell};
@@ -576,7 +576,7 @@ impl Resolver {
         self.look_above(rules, of, r);
         let sets = rules.of(of.mem, r);
         self.was(rules, of, r);
-        let is_formed = is_of_form(of.mem, r);
+        let is_formed = is_of_control(of.store, of.mem, r);
         for set in sets.iter() {
             let ways = &rules.get(set).invalidation;
             self.look_anywhere(&ways.anywhere, of, r, (sets, set));
@@ -696,12 +696,12 @@ impl Resolver {
         }
     }
 
-    /// Whom the element reaches by the states that it is in, where these are others than when its last change was followed up.
-    fn look_by_states(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
+    /// Whom the element reaches by the states that it is in, where these are others than when its last change was followed up. Whether they are.
+    fn look_by_states(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) -> bool {
         let was = self.entries.get(r).expect("it has a style").states.clone();
         let now = self.states(rules, of, r);
         if now == was {
-            return;
+            return false;
         }
         let is_new = |of: &Simple| {
             let was = was.iter().find(|(state, _)| state == of);
@@ -722,6 +722,7 @@ impl Resolver {
             self.begin(of, r, below, beside);
         }
         self.entries.entry(r, || unreachable!("it is there")).states = now;
+        true
     }
 
     /// See `Entry::states`.
@@ -895,8 +896,13 @@ impl Resolver {
     fn asks(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
         // Those beside one that nobody asked for may have a style by it.
         let has_style = |r: &Ref<Node>| self.entries.get(*r).is_some();
-        if has_style(&r) || of.parent(r).as_ref().is_some_and(has_style) {
+        let is_styled = has_style(&r);
+        if is_styled || of.parent(r).as_ref().is_some_and(has_style) {
             let sets = rules.of(of.mem, r);
+            let asks_focus = sets.iter().any(|set| rules.get(set).invalidation.focus);
+            if is_styled && asks_focus && self.look_by_states(rules, of, r) {
+                self.mark(r, true);
+            }
             for set in sets.iter() {
                 let own = rules.get(set);
                 if !own.invalidation.above.is_empty() {
@@ -954,7 +960,10 @@ impl Resolver {
             if !above.asks.meets(&self.round.changed) {
                 continue;
             }
-            if above.around != Around::default() {
+            if !own.open && !above.names.own.iter().all(|key| keys.contains(key)) {
+                continue;
+            }
+            if above.names.around != Around::default() {
                 let around = above_it.unwrap_or_else(|| {
                     // Each change was looked at by now, so nothing is lost with a chain of before.
                     let memo = self.memos.of(rules, of.store, by.1);
@@ -962,7 +971,7 @@ impl Resolver {
                     memo.get(chain).above
                 });
                 above_it = Some(around);
-                if !around.may_have_all(above.around) {
+                if !around.may_have_all(above.names.around) {
                     continue;
                 }
             }
@@ -1247,10 +1256,27 @@ fn is_control(mem: &Mem, r: Ref<Node>) -> bool {
     name.is_html() && ALL.contains(&name.local())
 }
 
-/// Whether what a control is may follow from the element: it is one, or is in one.
-fn is_of_form(mem: &Mem, r: Ref<Node>) -> bool {
-    let is_one = |r: &Ref<Node>| mem.get(*r).is_a(Kind::Element) && is_control(mem, *r);
-    std::iter::successors(Some(r), |r| mem.get(*r).parent().some()).any(|r| is_one(&r))
+/// Whether what a control is may follow from the element: it is one, or a custom element that may be, or is in one that has its value or its
+/// choice from that.
+fn is_of_control(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
+    const SAYS: [Name; 5] = [
+        Name::SELECT,
+        Name::OPTION,
+        Name::TEXTAREA,
+        Name::OBJECT,
+        Name::OUTPUT,
+    ];
+    let name = |r: Ref<Node>| mem.get(r).name();
+    let is_custom = || {
+        store
+            .text(name(r).local())
+            .units()
+            .any(|unit| unit == u16::from(b'-'))
+    };
+    let is_one = |r: Ref<Node>| mem.get(r).is_a(Kind::Element) && name(r).is_html();
+    let mut around = std::iter::successors(Some(r), |r| mem.get(*r).parent().some());
+    is_one(r) && (is_control(mem, r) || is_custom())
+        || around.any(|r| is_one(r) && SAYS.contains(&name(r).local()))
 }
 
 fn has_control(mem: &Mem, r: Ref<Node>) -> bool {
