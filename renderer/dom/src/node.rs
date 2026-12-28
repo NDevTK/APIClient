@@ -1395,8 +1395,12 @@ pub fn unlink_told(mem: &mut Mem, r: Ref<Node>) {
 /// The node behind `at` in the order of a walk over `root` and what is in it, children before siblings, and how many levels it
 /// lies deeper (at most one) or higher.
 pub fn after(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<(Ref<Node>, i32)> {
-    match mem.get(at).first().some() {
-        Some(first) => Some((first, 1)),
+    let node = mem.get(at);
+    if let Some(first) = node.first().some() {
+        return Some((first, 1));
+    }
+    match node.next().some().filter(|_| at != root) {
+        Some(next) => Some((next, 0)),
         None => behind(mem, root, at),
     }
 }
@@ -1603,6 +1607,32 @@ impl Changes {
         let to = mem.edit(Changes::of(mem, to));
         to.rows = to.rows.max(was[0]).wrapping_add(1);
         to.named = to.named.max(was[1]).wrapping_add(1);
+    }
+
+    /// Whether something in the tree of `root` changed since the change number `seen` of its document, or may have: more changes than a few are
+    /// not looked at, nor nodes that lie deep.
+    pub fn is_touched(mem: &Mem, root: Ref<Node>, seen: u32) -> bool {
+        const MOST: u32 = 64;
+        const CLIMBS: u32 = 512;
+        let changes = mem.get(Changes::of(mem, mem.get(root).owner()));
+        let is_new = |number: u32| (number.wrapping_sub(seen) as i32) > 0;
+        let mut climbs = 0;
+        for behind in 0..=MOST {
+            let entry = Changes::entry(mem, *changes.log, behind);
+            let Some((r, ..)) = entry.filter(|(_, number, _)| is_new(*number)) else {
+                return false;
+            };
+            // One that is no more left the tree by a change of the one that it was in.
+            let mut at = r.some().filter(|r| mem.stands(*r));
+            while let Some(r) = at {
+                climbs += 1;
+                if r == root || climbs > CLIMBS {
+                    return true;
+                }
+                at = mem.get(r).parent().some();
+            }
+        }
+        true
     }
 
     /// Notes that the attributes or the text of `r` changed, or its children.
