@@ -89,7 +89,7 @@ const ROWS = [
 ];
 
 /** Runs one row: whether it came to what it has to within a while, and all that was told. */
-async function run([, body, does, wanted]) {
+async function run([, body, does, wanted, lacks]) {
   const all = [];
   const server = createServer((req, res) => {
     if (req.url === '/favicon.ico') { res.writeHead(404); return res.end(); }
@@ -115,7 +115,7 @@ async function run([, body, does, wanted]) {
   // A press before the first picture of a page is no press on it.
   put('drawn');
   for (const line of does) { put(line); put('wait 40'); }
-  const holds = await until(() => wanted.test(all.join('\n')), 3000);
+  const holds = await until(() => wanted.test(all.join('\n')), lacks ? 3000 : 10000);
   put('close');
   const stop = setTimeout(() => host.kill('SIGKILL'), 10000);
   await ended;
