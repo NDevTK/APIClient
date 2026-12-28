@@ -501,6 +501,8 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                         security_policy::enters(s.interpreter, s.mem, next);
                         if sheets::is_owner(s.mem, next) {
                             stylesheet::forget(s.interpreter.store, s.mem, next);
+                            // What one gave that stood at its place in memory is not what it gives: see `sheets::Given`.
+                            node::Changes::note(s.mem, next);
                         }
                         if sheets::is_style(s.mem, next) {
                             imports::update(s.interpreter, s.mem, next, false);
