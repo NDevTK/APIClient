@@ -14,6 +14,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Next, Step};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use std::borrow::Cow;
 use std::ops::Range;
 use url::Url;
 
@@ -113,7 +114,7 @@ pub fn base_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<N
 
 /// HTML §7.2.4: what the getters of a Location answer for this address, written as URL §4.5 "URL serializing" writes it:
 /// a scheme, `//` and a host where it has one, a path, a query and a fragment.
-pub fn parts(address: &str) -> [(&'static str, &str); 9] {
+pub fn parts(address: &str) -> [(&'static str, Cow<'_, str>); 9] {
     // One that is there and empty is answered as one that is not.
     let told = |part: &'_ str| part.len() > 1;
     let (rest, hash) = address.split_at(address.find('#').unwrap_or(address.len()));
@@ -128,8 +129,11 @@ pub fn parts(address: &str) -> [(&'static str, &str); 9] {
     let port = host.rfind(':').filter(|at| host[*at..].find(']').is_none());
     let (hostname, port) = host.split_at(port.unwrap_or(host.len()));
     let is_tuple = matches!(protocol, "http:" | "https:" | "ws:" | "wss:" | "ftp:");
-    let origin = &address[..protocol.len() + 2 * usize::from(is_tuple) + host.len()];
-    [
+    let origin = match is_tuple {
+        true => Cow::Owned(format!("{protocol}//{host}")),
+        false => Cow::Borrowed("null"),
+    };
+    let parts = [
         ("location.href", address),
         ("location.protocol", protocol),
         ("location.host", host),
@@ -138,13 +142,18 @@ pub fn parts(address: &str) -> [(&'static str, &str); 9] {
         ("location.pathname", path),
         ("location.search", if told(search) { search } else { "" }),
         ("location.hash", if told(hash) { hash } else { "" }),
-        ("location.origin", if is_tuple { origin } else { "null" }),
+    ];
+    let [href, protocol, host, hostname, port, path, search, hash] =
+        parts.map(|(name, part)| (name, Cow::Borrowed(part)));
+    let origin = ("location.origin", origin);
+    [
+        href, protocol, host, hostname, port, path, search, hash, origin,
     ]
 }
 
 /// Whether an address is of an origin, or of whoever asks for it.
 pub fn is_of_origin(address: &str, origin: &str) -> bool {
-    match parts(address)[8].1 {
+    match &parts(address)[8].1[..] {
         "null" => {
             address.starts_with("data:")
                 || address
@@ -404,4 +413,19 @@ pub fn base_uri(s: &mut Step<'_, '_>) -> Next {
         return window::href(s);
     }
     Next::Return(base)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_origin_has_no_name_of_a_person() {
+        let origin = |address| parts(address)[8].1.to_string();
+        assert_eq!(origin("http://b.test%20:x@a.test:8/@y"), "http://a.test:8");
+        assert_eq!(origin("https://a.test/@y"), "https://a.test");
+        assert_eq!(origin("https://[::1]:8/"), "https://[::1]:8");
+        assert_eq!(origin("data:text/html,@"), "null");
+        assert!(is_of_origin("http://b.test@a.test/", "http://a.test"));
+    }
 }
