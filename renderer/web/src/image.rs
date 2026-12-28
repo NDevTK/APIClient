@@ -332,7 +332,7 @@ pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
             found.filter(|new| !security_policy::would_violate(interpreter, mem, *new))
         {
             leave(interpreter, mem, kept);
-            let now = tasks::now(interpreter, mem);
+            let now = tasks::time(interpreter, mem);
             let of = mem.edit(kept);
             (of.content, of.shown, of.since) = (new, new, now);
             Changes::note(mem, r);
@@ -841,7 +841,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     let element = mem.get(r).element;
     let kept = loader(interpreter, mem, element);
     if let Some(kept) = kept.filter(|kept| mem.get(*kept).content == r) {
-        let now = tasks::now(interpreter, mem);
+        let now = tasks::time(interpreter, mem);
         let of = mem.edit(kept);
         (of.shown, of.since) = (r, now);
         Changes::note(mem, element);
