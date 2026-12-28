@@ -65,6 +65,8 @@ enum By {
     /// A box itself, with the style of the element that an anonymous one is made for.
     Block {
         own: Boxed,
+        /// Another element may have the very same box and style, and be drawn as something else.
+        element: Ref<Node>,
         style: Same<Style>,
         is_anonymous: bool,
         /// Its background is the page's.
@@ -143,6 +145,7 @@ impl Key {
         let style = laid.boxes.around(unit.shown).style.as_ref()?;
         let by = By::Block {
             own: Key::boxed(laid, unit),
+            element: unit.shown(laid).of,
             style: Same(style.clone()),
             is_anonymous: unit.shown(laid).style.is_none(),
             is_canvas,
@@ -228,6 +231,16 @@ impl Beside {
                 .all(|(of, part, was)| (page.look)(*of, *part) == *was)
             && self.uses.stand(page.laid)
             && !compared.since(&self.under.0).meets(self.marks)
+    }
+
+    /// Which of it is the same, for who finds that not all is.
+    fn is_same(&self, other: &Beside) -> [bool; 4] {
+        [
+            self.looks == other.looks,
+            self.pictured == other.pictured,
+            self.uses == other.uses,
+            self.marks == other.marks,
+        ]
     }
 
     /// That of a part in it.
@@ -507,7 +520,8 @@ impl Drawing {
         if let Some(was) = expected {
             debug_assert!(
                 is_whole && was.beside == beside,
-                "it goes by the same as before"
+                "it goes by the same as before: {is_whole}, {:?}",
+                was.beside.is_same(&beside)
             );
             debug_assert!(
                 made.as_ref() == Some(&was.made),

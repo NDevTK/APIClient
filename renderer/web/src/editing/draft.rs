@@ -133,11 +133,16 @@ fn show_of(name: &str) -> Show {
     match name {
         "br" => Show::Break,
         "hr" => Show::Atom(true),
-        "img" => Show::Atom(false),
+        "img" | "input" | "textarea" | "select" | "meter" | "progress" | "iframe" | "canvas"
+        | "video" | "audio" | "object" | "embed" => Show::Atom(false),
+        "head" | "script" | "style" | "template" | "title" | "meta" | "link" | "base"
+        | "noscript" | "datalist" => Show::Nothing,
         "div" | "p" | "li" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
-        | "blockquote" | "pre" | "address" | "dl" | "dt" | "dd" | "section" | "article" => {
-            Show::Block
-        }
+        | "blockquote" | "pre" | "address" | "dl" | "dt" | "dd" | "section" | "article"
+        | "aside" | "center" | "details" | "dir" | "fieldset" | "figcaption" | "figure"
+        | "footer" | "form" | "header" | "hgroup" | "listing" | "main" | "menu" | "nav"
+        | "summary" | "xmp" | "table" | "caption" | "tbody" | "thead" | "tfoot" | "tr" | "td"
+        | "th" => Show::Block,
         _ => Show::Inline,
     }
 }
@@ -326,11 +331,8 @@ impl<'a> Draft<'a> {
 
     pub fn computed(&self, id: Id) -> Option<Arc<renderer_css::style::Style>> {
         match id {
-            Id::Own(r) if self.is_element(id) => Some((self.style)(r)),
-            Id::Own(r) if !self.is_text(id) => {
-                let _ = r;
-                None
-            }
+            Id::Own(r) if self.is_element(id) && !self.is_fresh(id) => Some((self.style)(r)),
+            Id::Own(_) if !self.is_text(id) && !self.is_element(id) => None,
             Id::New(at) => match &self.made[at as usize] {
                 New::Element {
                     like: Some(like), ..
@@ -342,9 +344,9 @@ impl<'a> Draft<'a> {
     }
 
     pub fn show(&self, id: Id) -> Show {
-        const LEAVES: [&str; 14] = [
-            "input", "textarea", "select", "button", "meter", "progress", "img", "iframe",
-            "canvas", "video", "audio", "object", "embed", "hr",
+        const LEAVES: [&str; 13] = [
+            "input", "textarea", "select", "meter", "progress", "img", "iframe", "canvas", "video",
+            "audio", "object", "embed", "hr",
         ];
         self.work.set(self.work.get() + 1);
         if id == self.host {
@@ -357,15 +359,15 @@ impl<'a> Draft<'a> {
             Id::New(at) => {
                 return match &self.made[at as usize] {
                     New::Element {
-                        name,
-                        like: Some(like),
-                    } if self.is(*like, &[name]) => self.show(*like),
+                        like: Some(like), ..
+                    } => self.show(*like),
                     New::Element { name, .. } => show_of(name),
                     New::Text => Show::Inline,
                 };
             }
-            Id::Own(r) if self.is_element(id) => r,
-            Id::Own(_) => return Show::Nothing,
+            Id::Own(_) if !self.is_element(id) => return Show::Nothing,
+            Id::Own(_) if self.is_fresh(id) => return show_of(&self.name(id)),
+            Id::Own(r) => r,
         };
         let style = (self.style)(r);
         let display = word(&style, "display");
@@ -457,6 +459,21 @@ impl<'a> Draft<'a> {
         match self.is_text(id) {
             true => Spot::Text(id, 0),
             false => Spot::Gap(id, self.first(id)),
+        }
+    }
+
+    /// The same, or before one that holds none: FirstPositionInOrBeforeNode.
+    pub fn start_of_content(&self, id: Id) -> Spot {
+        match self.show(id) {
+            Show::Atom(_) | Show::Break => self.before(id),
+            _ => self.start_of(id),
+        }
+    }
+
+    pub fn end_of_content(&self, id: Id) -> Spot {
+        match self.show(id) {
+            Show::Atom(_) | Show::Break => self.behind(id),
+            _ => self.end_of(id),
         }
     }
 
@@ -563,9 +580,33 @@ impl<'a> Draft<'a> {
         None
     }
 
+    /// Whether the page has laid nothing of it out, as it is made here or comes from a fragment.
+    fn is_fresh(&self, id: Id) -> bool {
+        match id {
+            Id::Own(r) => !renderer_dom::node::is_connected(self.states.mem, r),
+            Id::New(_) => true,
+        }
+    }
+
+    /// The element of the page that this one has its look by the sheets from: itself, or that which it is a copy of.
+    pub fn origin(&self, id: Id) -> Option<Ref<Node>> {
+        let mut at = id;
+        loop {
+            match at {
+                Id::Own(r) => return (!self.is_fresh(at)).then_some(r),
+                Id::New(number) => match &self.made[number as usize] {
+                    New::Element {
+                        like: Some(like), ..
+                    } => at = *like,
+                    _ => return None,
+                },
+            }
+        }
+    }
+
     /// Whether its `style` is another than the page has.
     pub fn is_restyled(&self, id: Id) -> bool {
-        matches!(id, Id::New(_)) || self.says.contains_key(&(id, "style".to_owned()))
+        self.origin(id).is_none() || self.says.contains_key(&(id, "style".to_owned()))
     }
 
     /// The names of the attributes of an element, of no namespace.

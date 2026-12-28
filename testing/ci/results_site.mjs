@@ -1,4 +1,5 @@
-// The results site: one static page over the ci-results branch, deployed by .github/workflows/pages.yml.
+// The project's page: the browser to download, from the nightly release (testing/ci/release.mjs), and one static view over the ci-results
+// branch, deployed by .github/workflows/pages.yml.
 //
 //   node testing/ci/results_site.mjs <ci-results checkout with its history> <out dir>
 //
@@ -9,6 +10,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SYSTEMS, address, builds } from './release.mjs';
 
 const [results, out] = process.argv.slice(2);
 if (!results || !out) { console.error('usage: node testing/ci/results_site.mjs <ci-results checkout> <out dir>'); process.exit(2); }
@@ -51,7 +53,7 @@ function platform(sha, os) {
 /* The revisions main holds: a lane's run (tools/ghtest.mjs) is of unfinished work. */
 const onMain = (sha) => { try { git('.', ['merge-base', '--is-ancestor', sha, 'HEAD']); return true; } catch { return false; } };
 const shas = readdirSync(join(results, 'ci')).filter((d) => /^[0-9a-f]{40}$/.test(d) && onMain(d));
-const T262 = [['test262-renderer', 'The new JavaScript engine']];
+const T262 = [['test262-renderer', 'The JavaScript engine']];
 const t262 = T262.map(([name]) => shas.map((sha) => test262(sha, name)).filter(Boolean).sort((a, b) => b.at.localeCompare(a.at)));
 /* Each area that testing/wpt/areas.json names, with its newest table. */
 const tables = shas.flatMap(webTests).sort((a, b) => b.at.localeCompare(a.at));
@@ -111,8 +113,17 @@ const systems = (names, rows) => `<div class="scroll"><table><thead><tr><th>Revi
 ${rows.map((m) => `<tr><td>${link(m.sha)} <span class="soft">${esc(subject(m.sha).slice(0, 80))}</span><br>${day(utc(m.at))}</td>${m.os.map(cell).join('')}</tr>`).join('\n')}
 </tbody></table></div>`;
 
+/* Each system's file, with the revision that it is of: one that did not open on its system last night is an older one. */
+const have = builds();
+const downloads = `<div class="gets">${Object.entries(SYSTEMS).map(([system, name]) => {
+  const of = have[system];
+  if (!of) return `<div class="get"><b>${esc(name)}</b><p class="none">no build yet</p></div>`;
+  return `<div class="get"><b>${esc(name)}</b><p><a class="button" href="${esc(address(of.file))}">Download</a> <span class="soft">${(of.size / 1e6).toFixed(0)} MB</span></p>
+<p class="soft">${link(of.revision)} ${day(of.at)}</p><p class="soft">SHA-256 <code class="sum">${esc(of.sha256)}</code></p></div>`;
+}).join('\n')}</div>`;
+
 const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>APIClient test results</title><style>
+<title>APIClient</title><style>
 :root{--page:#fff;--ink:#191919;--soft:#666;--line:#e7e7e7;--axis:#c2c2c2;--link:#0b57d0;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--page:#191919;--ink:#efefef;--soft:#9c9c9c;--line:#303030;--axis:#474747;--link:#a8c7fa}}
 body{margin:0 auto;padding:24px 16px 64px;max-width:1100px;background:var(--page);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
@@ -126,14 +137,19 @@ th,td{padding:6px 12px 6px 0;border-bottom:1px solid var(--line);vertical-align:
 .wpt{min-width:520px}.wpt table{table-layout:fixed}.wpt td,.wpt th{box-sizing:border-box}.wpt td:first-child,.wpt th:first-child{width:36%}.wpt summary{list-style:none;cursor:pointer}
 .wpt summary td:first-child::before{content:"\\25B8";color:var(--soft);display:inline-block;width:16px}.wpt [open]>summary td:first-child::before{content:"\\25BE"}
 .wpt details[open]{margin-bottom:24px}.wpt details>table td:first-child,.wpt details>p{padding-left:16px}
+.gets{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin:12px 0}.get{border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
+.button{display:inline-block;padding:6px 16px;border-radius:6px;background:var(--link);color:var(--page);text-decoration:none;font-weight:600}.sum{overflow-wrap:anywhere;font-size:11px}
 </style></head><body>
-<h1>APIClient test results</h1><p class="soft">Read from the runs' own result files on the ci-results branch. Built ${day(new Date().toISOString())}.</p>
+<h1>APIClient</h1><p>A web browser that maps a site's API and finds its script-injection holes. <a href="${REPO}">Source and guide</a></p>
+<h2>Download</h2><p class="soft">Built each night from the newest code, and put here once it opened a page on its own system. Early software, for sites you may test. <a href="${REPO}#running-a-downloaded-build">How to start it</a></p>
+${downloads}
+<p class="soft">What follows is read from the runs' own result files on the ci-results branch. Built ${day(new Date().toISOString())}.</p>
 <h2>Test262, the JavaScript standard's tests</h2>${t262Section}
 <h2>Web platform tests, in the browser</h2><p class="soft">Of the subtests that Chrome passes by wpt.fyi, how many we pass. All are run each night after a change. A page that is compared with another as pictures counts as one.</p>
 <div class="scroll"><div class="wpt"><table><thead><tr><th>Area</th><th>Share</th><th>We pass</th><th>Chrome passes</th><th>Pages</th></tr></thead></table>
 ${wptSection}</div></div>
 <h2>Every test, for what landed</h2><p class="soft">Format, lints and the workspace's tests.</p>${systems(['Linux', 'Windows'], tests)}
-<h2>Sandbox and packages on three systems</h2><p class="soft">Started by hand: the workspace's tests, the sandbox probe and the wire comparison with Chrome.</p>${systems(['Linux', 'Windows', 'macOS'], matrix.slice(0, 5))}
+<h2>Sandbox on three systems</h2><p class="soft">Started by hand: the workspace's tests, the sandbox probe and the wire comparison with Chrome.</p>${systems(['Linux', 'Windows', 'macOS'], matrix.slice(0, 5))}
 </body></html>
 `;
 mkdirSync(out, { recursive: true });

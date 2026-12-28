@@ -1,5 +1,6 @@
 /* How much of an app's API the solver learns logged out, against what the app's own archive says of it: published apps whose front end is
- * built and whose server states its endpoints, each explored as from a server that gives its files to anyone and refuses the rest with 401.
+ * built and whose server states its endpoints, each explored as from a server that gives its files, and what it says before anybody signs in,
+ * to anyone and refuses the rest with 401.
  *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--defaults] [--read] [--list] [<app>...]
  * <program> is the solver's example `explore`; <directory> keeps the archives, each fetched once, and what each run said. A run is as long as
  * the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
@@ -27,7 +28,7 @@
  *   not come     no path had the file */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { APPS, die, filesOf, prepared } from './published_apps.mjs';
 
@@ -292,8 +293,15 @@ for (const name of names) {
   const page = app.page ?? '/';
   const sources = { href: ORIGIN + page, protocol: 'https:', host: 'app.test', hostname: 'app.test', origin: ORIGIN, pathname: page, search: '', hash: '' };
   const given = Object.entries(sources).map(([of, text]) => `location.${of}=${text}`);
+  const list = join(own, 'open.list');
+  const open = Object.entries(app.open ?? {}).map(([path, reply], i) => {
+    const file = join(own, `open-${i}.json`);
+    writeFileSync(file, JSON.stringify(reply));
+    return `${ORIGIN}${path}\t${file}\n`;
+  });
+  writeFileSync(list, open.join(''));
   const run = isRead ? { status: 'unknown' } : spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, page, 'index.html'), ...given,
-    'document.referrer=', 'window.name=', `^${site}`, `+${memory}`, ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
+    'document.referrer=', 'window.name=', `@${list}`, `^${site}`, `+${memory}`, ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
   const lines = readFileSync(said, 'utf8').split('\n');
   const records = lines.filter((line) => line.startsWith('{"at":')).map((line) => JSON.parse(line));
   const numbered = new Map(records.map((of) => [of.number, of]));

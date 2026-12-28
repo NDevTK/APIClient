@@ -21,8 +21,8 @@ use crate::lists;
 use crate::place::Area;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
-    Align, Aligned, BOTTOM, BoxStyle, Holds, Inner, LEFT, Length, Overflow, Part, Position, RIGHT,
-    Side, Sides, Size, Standing, TOP, TextAlign, TextStyle,
+    Align, Aligned, BAR, BOTTOM, BoxStyle, Holds, Inner, LEFT, Length, Overflow, Part, Position,
+    RIGHT, Side, Sides, Size, Standing, TOP, TextAlign, TextStyle, bar_width,
 };
 use crate::tree::{BoxNode, Content, Inline, InnerSize, Item, Natural};
 use crate::unit::LayoutUnit;
@@ -174,7 +174,7 @@ impl Default for Window {
         Window {
             size: [LayoutUnit::ZERO; 2],
             overflow: [Overflow::Visible; 2],
-            bar: LayoutUnit::whole(15),
+            bar: bar_width(BAR, 1.0),
             is_quirky: false,
             is_rtl: false,
             is_bar_left: false,
@@ -1615,8 +1615,7 @@ impl Layouter {
                 run.stack.extend(waits);
                 return;
             }
-            let more = LayoutUnit::whole(*more as i32);
-            let width = each.iter().fold(more, |sum, own| sum + own[1]);
+            let width = each.iter().fold(*more, |sum, own| sum + own[1]);
             let width = LayoutUnit::of(width.float().ceil());
             self.widths.insert(measure.id, [width; 2]);
             return;
@@ -1627,7 +1626,7 @@ impl Layouter {
         });
         match &node.content {
             Content::Replaced(natural, _) => {
-                let width = natural.size[0].unwrap_or(LayoutUnit::whole(300));
+                let width = natural.size[0].unwrap_or(node.style.unsaid(0));
                 measure.found = [width; 2];
             }
             Content::Table(table) => match self.table_widths(contents, measure.id, table) {
@@ -1886,12 +1885,12 @@ pub(crate) fn replaced_size(
         [Some(width), None] => {
             let width = within(width, 0);
             let height = by_width(width).or(natural.size[1]);
-            [width, within(height.unwrap_or(LayoutUnit::whole(150)), 1)]
+            [width, within(height.unwrap_or(style.unsaid(1)), 1)]
         }
         [None, Some(height)] => {
             let height = within(height, 1);
             let width = by_height(height).or(natural.size[0]);
-            [within(width.unwrap_or(LayoutUnit::whole(300)), 0), height]
+            [within(width.unwrap_or(style.unsaid(0)), 0), height]
         }
         [None, None] => {
             // CSS 2 §10.3.2: one that has a form and no size is as wide as a block would be.
@@ -1901,10 +1900,10 @@ pub(crate) fn replaced_size(
                 true => (space.width - margins - around[0]).or_zero(),
                 false => natural.size[0]
                     .or(natural.size[1].and_then(by_height))
-                    .unwrap_or(LayoutUnit::whole(300)),
+                    .unwrap_or(style.unsaid(0)),
             };
             let height = natural.size[1].filter(|_| !is_said).or(by_width(width));
-            let height = height.unwrap_or(LayoutUnit::whole(150));
+            let height = height.unwrap_or(style.unsaid(1));
             // The size that keeps its form as far as both ends let it.
             let mut size = [within(width, 0), height];
             if size[0] != width

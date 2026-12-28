@@ -66,6 +66,7 @@ mod ui;
 mod visit;
 mod web_storage;
 mod wire_body;
+mod zoom_levels;
 
 use std::path::{Path, PathBuf};
 
@@ -374,7 +375,8 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
     let downloads = option("--download-dir").map(PathBuf::from);
     let downloads = downloads.or_else(apiclient_sandbox::platform::downloads);
     let downloads = downloads.unwrap_or_else(|| Path::new(&dir).join("Downloads"));
-    let mut session = Session::new(pump, net, zone, store, fonts, downloads);
+    let zooms = zoom_levels::ZoomLevels::at(&profile.zoom_levels());
+    let mut session = Session::new(pump, net, zone, store, fonts, downloads, zooms);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {
         session.disable_solver();

@@ -5,7 +5,9 @@
 //! the text as what its field scrolls. Absence shows as: a meter that is not there, and a caret that is out of sight.
 
 use crate::store::BoxId;
-use crate::style::{BoxStyle, Collapse, Length, Overflow, TextStyle, word};
+use crate::style::{
+    BoxStyle, ClipBox, ClipEdge, Collapse, Length, LineHeight, Overflow, TextStyle, word,
+};
 use crate::tree::Natural;
 use crate::unit::LayoutUnit;
 use renderer_base::Text;
@@ -47,7 +49,7 @@ pub enum Wide {
         button: Option<BoxId>,
     },
     /// As all of these beside each other, and so many pixels, a whole number of them: DateTimeEditElement::CustomStyleForLayoutObject.
-    Row(Arc<[BoxId]>, u32),
+    Row(Arc<[BoxId]>, LayoutUnit),
 }
 
 /// How high it is by itself.
@@ -335,17 +337,46 @@ pub fn in_line(style: &TextStyle) -> TextStyle {
     }
 }
 
+/// How a text is laid out that is written in a field of one line. As in Chrome 159 a line that is no higher than the letters are large
+/// has the height of its face, by a size that is rounded and a height that is cut.
+pub fn written(style: &TextStyle) -> TextStyle {
+    let size = f64::from(style.font.size.get());
+    let height = match style.line_height {
+        LineHeight::Normal => return in_line(style),
+        LineHeight::Of(height) => height.pixels(),
+        LineHeight::Times(times) => size * f64::from(times.get()),
+    };
+    TextStyle {
+        line_height: match (size + 0.5).floor() >= height.floor() {
+            true => LineHeight::Normal,
+            false => style.line_height,
+        },
+        ..in_line(style)
+    }
+}
+
 /// Beside the text of a select, as Chrome 159 has it: the arrow stands at its end, where the page leaves it its look.
 pub fn of_choice(style: &Style) -> BoxStyle {
     let has_look = word(style, "appearance") != "none";
     let [right, left] = match word(style, "direction") {
-        "rtl" => [4, 16],
-        _ => [16, 4],
+        "rtl" => [4.0, 16.0],
+        _ => [16.0, 4.0],
     };
-    let whole = |side| Length::Of(LayoutUnit::whole(if has_look { side } else { 0 }));
+    let whole = |side: f32| {
+        let side = if has_look { side } else { 0.0 };
+        Length::Of(LayoutUnit::of(side * style.zoom as f32))
+    };
     BoxStyle {
-        padding: [whole(1), whole(right), whole(1), whole(left)],
-        overflow: [Overflow::Clip; 2],
+        padding: [whole(1.0), whole(right), whole(1.0), whole(left)],
+        // Its text may be higher than it where the page has its own look and line for the select, whose content box cuts it then.
+        overflow: match has_look {
+            true => [Overflow::Clip; 2],
+            false => [Overflow::Clip, Overflow::Visible],
+        },
+        clip_edge: ClipEdge {
+            of: ClipBox::Content,
+            ..ClipEdge::default()
+        },
         ..BoxStyle::anonymous()
     }
 }

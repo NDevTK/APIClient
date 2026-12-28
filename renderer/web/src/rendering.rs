@@ -284,6 +284,14 @@ pub fn scrolled(
     ask(interpreter, mem);
 }
 
+/// The document has another zoom, by which what it is scrolled by is another number: cssom-view-1 §13.2 has a page that is scrolled hear of it.
+pub fn zoomed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) {
+    if crate::boxes::is_scrolled(interpreter, mem, document) {
+        let at = crate::boxes::window_at(interpreter, mem);
+        scrolled(interpreter, mem, document, at, Value::UNDEFINED);
+    }
+}
+
 /// A press that scrolled a box is over, or the window for the document.
 pub fn scroll_rests(interpreter: &Interpreter<'_>, mem: &mut Mem, target: Ref<Node>) {
     let r = of(interpreter, mem);
@@ -393,11 +401,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
         RESIZES => {
             let window = window::window(s.interpreter, s.mem);
             let extent = s.mem.get(window).extent;
-            let now = s.mem.get(extent).sizes().view;
-            if s.mem.get(extent).framed == now {
+            if !s.mem.edit(extent).is_framed() {
                 return s.to(ANCHORS);
             }
-            s.mem.edit(extent).framed = now;
             picture_document::is_resized(s.interpreter, s.mem);
             let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
             resize(s, global, GOT, RESIZES_VIEW)

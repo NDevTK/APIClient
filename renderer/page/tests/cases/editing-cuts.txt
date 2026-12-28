@@ -1,0 +1,24 @@
+# Google Chrome for Testing 159.0.8154.112
+a[b]c "ac" 0:1 "b" cut at :0 []; beforeinput deleteByCut null null 0:1 0:2 true; input deleteByCut null null  false
+[abc] "<br>" :0 "abc" cut at :0 []; beforeinput deleteByCut null null 0:0 0:3 true; input deleteByCut null null  false
+a|b "ab" 0:1 "nothing cut" cut at :0 []
+<p>[ab]</p> "<p><br></p>" 0:0 "ab" cut at 0:0 []; beforeinput deleteByCut null null 0.0:0 0.0:2 true; input deleteByCut null null  false
+<p>a[b</p><p>c]d</p> "<p>ad</p>" 0.0:1 "b\n\nc" cut at 0:0 []; beforeinput deleteByCut null null 0.0:1 1.0:1 true; input deleteByCut null null  false
+<p>[ab</p><p>cd]</p> "<p><br></p>" 0:0 "ab\n\ncd" cut at 0:0 []; beforeinput deleteByCut null null 0.0:0 1.0:2 true; input deleteByCut null null  false
+<p>[ab</p><p>]cd</p> "<p>cd</p>" 0.0:0 "ab\n\n" cut at 0:0 []; beforeinput deleteByCut null null 0.0:0 1:0 true; input deleteByCut null null  false
+<b>a[b]c</b> "<b>ac</b>" 0.0:1 "b" cut at 0:0 []; beforeinput deleteByCut null null 0.0:1 0.0:2 true; input deleteByCut null null  false
+a<b>[b]</b>c "ac" 0:1 "b" cut at 1:0 []; beforeinput deleteByCut null null 1.0:0 1.0:1 true; input deleteByCut null null  false
+<ul><li>a[b]</ul> "<ul><li>a</li></ul>" 0.0.0:1 "b" cut at 0.0:0 []; beforeinput deleteByCut null null 0.0.0:1 0.0.0:2 true; input deleteByCut null null  false
+<ul><li>[ab<li>cd]</ul> "<ul><li><br></li></ul>" 0.0:0 "ab\ncd" cut at 0.0:0 []; beforeinput deleteByCut null null 0.0.0:0 0.1.0:2 true; input deleteByCut null null  false
+<ul><li>[ab]<li>cd</ul> "<ul><li><br></li><li>cd</li></ul>" 0.0:0 "ab" cut at 0.0:0 []; beforeinput deleteByCut null null 0.0.0:0 0.0.0:2 true; input deleteByCut null null  false
+<h1>[ab]</h1> "<h1><br></h1>" 0:0 "ab" cut at 0:0 []; beforeinput deleteByCut null null 0.0:0 0.0:2 true; input deleteByCut null null  false
+<h1>[ab</h1><p>c]d</p> "<h1>d</h1>" 0.0:0 "ab\nc" cut at 0:0 []; beforeinput deleteByCut null null 0.0:0 1.0:1 true; input deleteByCut null null  false
+<pre>a[b\nc]d</pre> "<pre>ad</pre>" 0.0:1 "b\nc" cut at 0:0 []; beforeinput deleteByCut null null 0.0:1 0.0:4 true; input deleteByCut null null  false
+<table><tr><td>[ab]<td>c</table> "<table><tbody><tr><td><br></td><td>c</td></tr></tbody></table>" 0.0.0.0:0 "ab" cut at 0.0.0.0:0 []; beforeinput deleteByCut null null 0.0.0.0.0:0 0.0.0.0.0:2 true; input deleteByCut null null  false
+<a href=x>[ab]</a> "<br>" :0 "ab" cut at 0:0 []; beforeinput deleteByCut null null 0.0:0 0.0:2 true; input deleteByCut null null  false
+a [b c] "a&nbsp;" 0:2 "b c" cut at :0 []; beforeinput deleteByCut null null 0:2 0:5 true; input deleteByCut null null  false
+a [b] c "a&nbsp; c" 0:2 "b" cut at :0 []; beforeinput deleteByCut null null 0:2 0:3 true; input deleteByCut null null  false
+a[<img>]b "ab" 0:1 "" cut at :0 []; beforeinput deleteByCut null null :1 :2 true; input deleteByCut null null  false
+[<hr>] "" :0 "" cut at :0 []; beforeinput deleteByCut null null :0 :1 true; input deleteByCut null null  false
+a[<br>]b "ab" 0:1 "\n" cut at :0 []; beforeinput deleteByCut null null :1 :2 true; input deleteByCut null null  false
+<p style="color:red">[ab]</p> "<p style=\"color:red\"><br></p>" 0:0 "ab" cut at 0:0 []; beforeinput deleteByCut null null 0.0:0 0.0:2 true; input deleteByCut null null  false

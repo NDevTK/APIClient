@@ -3,6 +3,7 @@
 use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
+use crate::protobuf;
 use crate::record::{
     At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What, Why,
 };
@@ -42,12 +43,31 @@ enum Bit {
 }
 
 struct Said {
-    /// The number of the record that was said last of it, and how the paths came to be of which one was said, each with whether a value
-    /// in JSON was made a text there that has none, and whether it began with a call that nothing in the page was seen to do.
+    /// The number of the record that was said last of it, and what the paths rest on of which one was said.
     number: u32,
-    paths: Vec<(Marks, bool, bool)>,
+    paths: Vec<RestsOn>,
     /// What the sources of its texts held.
     held: HashSet<Vec<Text>>,
+}
+
+struct RestsOn {
+    marks: Marks,
+    /// Whether a value in JSON was made a text there that has none.
+    lacks: bool,
+    /// Whether it began with a call that nothing in the page was seen to do.
+    is_called: bool,
+    /// How many of its sources hold another text than on the visit: what one has there is no example where the visit's own leads here too.
+    changed: u32,
+}
+
+impl RestsOn {
+    /// Whether a request of a path that rests on `other` says nothing that one of this has not.
+    fn covers(&self, other: &RestsOn) -> bool {
+        self.marks.are_of(other.marks)
+            && self.lacks <= other.lacks
+            && self.is_called <= other.is_called
+            && self.changed <= other.changed
+    }
 }
 
 #[derive(Default)]
@@ -666,6 +686,8 @@ impl Explorer<'_> {
         let headers =
             headers.map(|(name, value)| (text::whole(store, mem, name).to_string(), runs(value)));
         let headers: Vec<(String, Runs)> = headers.collect();
+        // Of a body with parts the text of each that the path has.
+        let mut texts: Option<Vec<Option<String>>> = None;
         let body = parts.body.map(|body| {
             let kind = headers
                 .iter()
@@ -674,6 +696,8 @@ impl Explorer<'_> {
                 kind.map(|(_, runs)| runs.iter().filter_map(|run| run.text.as_deref()).collect());
             let kind = kind.unwrap_or_default();
             if text::has_parts(store, mem, body) {
+                let own = |part: &Part| part.text.as_ref().map(ToString::to_string);
+                texts = Some(made[&body].iter().map(own).collect());
                 return Body::Text {
                     kind,
                     runs: runs(body),
@@ -685,11 +709,16 @@ impl Explorer<'_> {
                 .map(|unit| *unit as u8)
                 .collect();
             let length = bytes.len() as u64;
-            String::from_utf8(bytes).map_or(Body::Bytes { length }, |text| Body::Text {
+            let text = match protobuf::form_of(&kind) {
+                Some(_) => Some(bytes.iter().map(|byte| char::from(*byte)).collect()),
+                None => String::from_utf8(bytes).ok(),
+            };
+            let from = Vec::new();
+            text.map_or(Body::Bytes { length }, |text| Body::Text {
                 kind,
                 runs: vec![Run {
                     text: Some(text),
-                    from: Vec::new(),
+                    from,
                 }],
             })
         });
@@ -703,7 +732,9 @@ impl Explorer<'_> {
             body: body.as_ref().map(|body| match body {
                 Body::Text { kind, runs } => (kind.clone(), named.bits(runs)),
                 Body::Bytes { length } => (length.to_string(), Vec::new()),
-                Body::Json { .. } | Body::Form { .. } => unreachable!("it is read below"),
+                Body::Json { .. } | Body::Form { .. } | Body::Wire { .. } => {
+                    unreachable!("it is read below")
+                }
             }),
         };
         let (to, all) = names(&method, &address, &headers, body.as_ref());
@@ -712,7 +743,13 @@ impl Explorer<'_> {
         for name in all {
             brings |= known.insert((to.clone(), name));
         }
-        let (marks, lacks, held) = (Marks::of(way), named.lacks, named.held());
+        let held = named.held();
+        let rests = RestsOn {
+            marks: Marks::of(way),
+            lacks: named.lacks,
+            is_called: way.called().is_some(),
+            changed: way.sources.count_changed(),
+        };
         let next = self.recorder.count;
         let said = self.recorder.said.entry(shape).or_insert(Said {
             number: next,
@@ -720,10 +757,7 @@ impl Explorer<'_> {
             held: HashSet::new(),
         });
         let is_new = said.held.insert(held.clone());
-        let is_called = way.called().is_some();
-        let covers =
-            |of: &(Marks, bool, bool)| of.0.are_of(marks) && of.1 <= lacks && of.2 <= is_called;
-        if said.paths.iter().any(covers) {
+        if said.paths.iter().any(|of| of.covers(&rests)) {
             let mut facts = named.names.iter().filter_map(|name| way.source(*name));
             let is_found = way.found.len() > 0;
             let is_sought = facts.any(|of| of.is_sought);
@@ -735,7 +769,7 @@ impl Explorer<'_> {
             }
             return brings;
         }
-        said.paths.push((marks, lacks, is_called));
+        said.paths.push(rests);
         said.number = next;
         self.recorder.count += 1;
         let facts = way.sources.iter().flat_map(|of| of.facts.iter());
@@ -755,7 +789,11 @@ impl Explorer<'_> {
             needs = Some(known.number);
         }
         let body = body.map(|body| match body {
-            Body::Text { kind, runs } => structure::read(kind, runs),
+            Body::Text { kind, runs } => {
+                let is_wire = protobuf::form_of(&kind).is_some();
+                let bytes = texts.as_deref().or(is_wire.then_some(&[]));
+                structure::read(kind, runs, bytes)
+            }
             body => body,
         });
         let body = body.map(|body| structure::with_open(body, &named.names, way));

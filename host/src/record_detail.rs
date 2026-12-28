@@ -305,8 +305,12 @@ fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) 
             Some(Encoding::Form) => "Body, form fields",
             Some(Encoding::Multipart) => "Body, multipart form",
             Some(Encoding::Text) => "Body, text",
-            Some(Encoding::Protobuf) => "Body, Protocol Buffers message",
-            Some(Encoding::Grpc | Encoding::GrpcText) => "Body, gRPC messages",
+            Some(Encoding::Protobuf) => {
+                "Body, Protocol Buffers message, texts and messages in it as its bytes read"
+            }
+            Some(Encoding::Grpc | Encoding::GrpcText) => {
+                "Body, gRPC messages, texts and messages in them as their bytes read"
+            }
             Some(Encoding::Bytes) | None => "Body, bytes",
         });
         for line in &r.body_lines {
@@ -925,6 +929,7 @@ pub fn tests_row() -> ApiRow {
         provenance: Provenance::Observed,
         made_up: vec![],
         uncalled: None,
+        strays: 0,
         asked: Default::default(),
         door: "fetch".to_owned(),
         attacker: None,

@@ -94,6 +94,7 @@ partial interface Document {
   readonly attribute boolean webkitHidden;
   readonly attribute DOMString webkitVisibilityState;
   Range? caretRangeFromPoint(optional long x = 0, optional long y = 0);
+  [CEReactions] boolean execCommand(DOMString commandId, optional boolean showUI = false, optional (TrustedHTML or DOMString) value = "");
 };
 
 partial interface Navigator {

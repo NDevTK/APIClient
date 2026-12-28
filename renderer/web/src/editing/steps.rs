@@ -1,4 +1,7 @@
 //! Where a caret comes to from any place, by a character, a word, a line of the layout and so on. It moves nothing.
+//!
+//! Residual. Not covered: a place in a box of a line that has nothing in it but a size, as an empty `button` that is edited. The next diff builds:
+//! the case of an atomic box in Blink's EndsOfNodeAreVisuallyDistinctPositions. Absence shows as: a letter that comes before the box.
 
 use crate::editing::edits;
 use crate::state::States;
@@ -81,7 +84,7 @@ pub fn corner(s: &mut Step<'_, '_>, place: Place) -> Early<Option<[f64; 2]>> {
         let (flow, stop) = walk.around(place)?;
         let at = walk.corner(&flow, stop, advances)?;
         let port = view.window();
-        let at = [0, 1].map(|axis: usize| at[axis] - port.at[axis].pixels());
+        let at = [0, 1].map(|axis: usize| (at[axis] - port.at[axis].pixels()) / view.zoom());
         port.sees(at).then_some(at)
     })?;
     Ok(found.flatten())

@@ -3,10 +3,13 @@
 
 use apiclient_messages::Credentials;
 use apiclient_messages::records::{
-    self, Bound, Class, Content, Finding, Key, Record, Run, SourceOf, Step, Value,
+    self, Bound, Class, Content, Finding, Form, Holds, Key, Place, Record, Run, SourceOf, Step,
+    Tag, Value,
 };
 use apiclient_view::attack;
-use apiclient_view::body::{Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue};
+use apiclient_view::body::{
+    ByteSpan, Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue, Wire, WireKind,
+};
 use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
@@ -23,6 +26,7 @@ use fetch_metadata::Destination;
 use std::collections::BTreeSet;
 
 use super::questions::{Told, how};
+use crate::wire_body;
 
 /// The page that is solved, by the zone's record of it.
 pub struct Solved<'a> {
@@ -95,6 +99,8 @@ fn step(of: &Step) -> attack::Step {
             }
         }
         Step::Click { on } => act(attack::Gesture::Click, on),
+        Step::Type { on, text } => act(attack::Gesture::Type(Some(text.to_string())), on),
+        Step::Choose { on, text } => act(attack::Gesture::Choose(text.to_string()), on),
         Step::Press { on, key } => {
             let key = match key {
                 Key::Enter => attack::Key::Enter,
@@ -153,7 +159,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
 }
 
 fn is_attackers(source: &SourceOf) -> bool {
-    source.class != Class::Other
+    matches!(source.class, Class::Attacker | Class::Address)
 }
 
 /// The names on the way that a JSON pointer (RFC 6901) goes.
@@ -162,6 +168,25 @@ pub fn way(pointer: &str) -> Vec<String> {
     names
         .map(|name| name.replace("~1", "/").replace("~0", "~"))
         .collect()
+}
+
+/// The name of the cookie that the place is in, where the source is the page's cookies: RFC 6265 §4.2.1 has a `;` between two.
+fn cookie_at(source: &SourceOf, place: &Place) -> Option<String> {
+    let held = source.texts.as_ref().map(|of| &of.held)?;
+    let units: Vec<u16> = held.begin.encode_utf16().collect();
+    let (from, to) = (place.from as usize, place.to as usize);
+    if &*source.name != "document.cookie" || held.behind.is_some() || to > units.len() || from > to
+    {
+        return None;
+    }
+    let is_end = |unit: &u16| *unit == u16::from(b';');
+    let begin = units[..from]
+        .iter()
+        .rposition(is_end)
+        .map_or(0, |at| at + 1);
+    let pair = String::from_utf16_lossy(&units[begin..to]);
+    let (name, value) = pair.split_once('=')?;
+    (!value.contains(';')).then(|| name.trim_start().to_owned())
 }
 
 /// What a part that is not the page's own was read from.
@@ -177,7 +202,10 @@ fn unknown(record: &Record, run: &Run) -> Option<Unknown> {
         of.add(Read {
             source: source.name.to_string(),
             is_attackers: is_attackers(source),
-            path: place.path.as_deref().map(way).unwrap_or_default(),
+            path: match &place.path {
+                Some(path) => way(path),
+                None => cookie_at(source, place).into_iter().collect(),
+            },
             how: how(&place.kept),
         });
     }
@@ -497,6 +525,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         provenance,
         made_up: record.made_up.iter().map(|of| of.to_string()).collect(),
         uncalled: record.uncalled.as_ref().map(|of| of.to_string()),
+        strays: record.sources.iter().filter(|of| !of.is_visits).count() as u32 + record.given,
         asked: told.trail(record.needs),
         door: match asked.map(|asked| asked.destination) {
             Some(Destination::None) | None => "fetch".to_owned(),
@@ -617,6 +646,22 @@ fn read_body(record: &Record, body: &Content, parts: &[Span]) -> Body {
             spans: if is_own { Vec::new() } else { spans },
         }
     };
+    let bytes = |spans: Vec<Span>| {
+        let span = |of: Span| {
+            // Each unit of what is known is a byte.
+            let known = of
+                .text
+                .as_deref()
+                .map(|of| of.chars().map(|c| c as u8).collect::<Vec<u8>>());
+            ByteSpan {
+                length: known.as_ref().map_or(0, |of| of.len() as u64),
+                bytes: known,
+                unknown: of.unknown,
+                domain: Domain::default(),
+            }
+        };
+        spans.into_iter().map(span).collect::<Vec<_>>()
+    };
     let (kind, encoding, nodes) = match body {
         Content::Text { kind, runs } => {
             return sent_body::read(
@@ -669,6 +714,45 @@ fn read_body(record: &Record, body: &Content, parts: &[Span]) -> Body {
             };
             (kind, encoding, nodes)
         }
+        Content::Wire { kind, form, fields } => {
+            let encoding = match form {
+                Form::Protobuf => Encoding::Protobuf,
+                Form::Grpc => Encoding::Grpc,
+                Form::GrpcText => Encoding::GrpcText,
+            };
+            let fields = fields.iter().map(|of| {
+                let wire = match of.tag {
+                    Tag::Whole => None,
+                    Tag::Frame { flags } => Some(Wire::Frame { flags: flags as u8 }),
+                    Tag::Field { number, wire } => Some(Wire::Field {
+                        number,
+                        kind: match wire {
+                            records::Wire::Varint => WireKind::Varint,
+                            records::Wire::I64 => WireKind::I64,
+                            records::Wire::Len => WireKind::Len,
+                            records::Wire::Group => WireKind::Group,
+                            records::Wire::I32 => WireKind::I32,
+                        },
+                    }),
+                };
+                let value = match &of.value {
+                    Holds::Message { count } => NodeValue::Message(*count as usize),
+                    Holds::Frames { count } => NodeValue::Frames(*count as usize),
+                    Holds::Leaf { kind, runs } => leaf(leaf_kind(kind), None, take(runs).1),
+                    Holds::Bytes { runs } => NodeValue::Bytes(bytes(take(runs).1)),
+                };
+                Node {
+                    wire,
+                    member: of.name.as_ref().map(|of| of.to_string()),
+                    ..node(of.depth as usize, None, value)
+                }
+            });
+            (
+                kind,
+                encoding,
+                fields.map(wire_body::with_readings).collect(),
+            )
+        }
     };
     Body {
         mime: Some(kind.to_string()).filter(|of| !of.is_empty()),
@@ -692,6 +776,43 @@ fn operations(body: Option<&apiclient_view::surface::Body>, params: &[Param]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_messages::Str;
+    use apiclient_messages::records::{Kept, TextsOf, Words};
+
+    #[test]
+    fn a_part_of_the_cookies_has_its_cookies_name() {
+        let held = "a=1; xsrf=tok=41; b=2";
+        let words = || Words {
+            begin: Str::new(held).unwrap(),
+            length: held.len() as u32,
+            behind: None,
+        };
+        let source = SourceOf {
+            name: Str::new("document.cookie").unwrap(),
+            class: Class::Other,
+            is_visits: true,
+            texts: Some(TextsOf {
+                visit: words(),
+                held: words(),
+            }),
+            bound: Bound::Nothing,
+        };
+        let of = |text: &str| {
+            let from = held.find(text).unwrap() as u32;
+            let place = Place {
+                source: 0,
+                from,
+                to: from + text.len() as u32,
+                kept: Kept::Same,
+                path: None,
+            };
+            cookie_at(&source, &place)
+        };
+        assert_eq!(of("tok=41").as_deref(), Some("xsrf"));
+        assert_eq!(of("1").as_deref(), Some("a"));
+        assert_eq!(of("41; b=2"), None);
+        assert_eq!(of(held), None);
+    }
 
     #[test]
     fn the_text_of_no_value_is_no_segment() {

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use apiclient_messages::visit::{NavigationType, Owner, Size, Target, Window, Within};
+use apiclient_messages::visit::{NavigationType, Owner, Size, Target, Window, Within, Zoom};
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Cache, FrameOf, List, Policy, Request, Str};
 use apiclient_net::Header;
@@ -48,7 +48,7 @@ pub struct Framed {
     pub base: String,
     pub top_level_site: String,
     /// The content box of its container, and what the document has of that.
-    pub sized: (Size, Owner),
+    pub sized: (Size, Zoom, Owner),
 }
 
 /// What a request for the document of a frame led to in no renderer of its container.
@@ -379,7 +379,7 @@ impl Container<'_> {
             document,
             base,
             top_level_site: top,
-            sized: (Window::COMMON.page, Owner::NONE),
+            sized: (Window::COMMON.page, Zoom::ONE, Owner::NONE),
         }))
     }
 }
@@ -398,6 +398,8 @@ impl TryFrom<&Framed> for Within {
             windows: List::new(Vec::new()).ok_or(())?,
             sandbox: of.around.sandbox.into(),
             is_cross_site: of.document.record.is_cross_site,
+            // Whoever has the page's tab says it.
+            opens_alone: true,
             site: Str::new(&of.top_level_site[..]).ok_or(())?,
             base: Str::new(&of.base[..]).ok_or(())?,
             own: Str::new(&of.around.own[..]).ok_or(())?,

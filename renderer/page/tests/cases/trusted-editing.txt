@@ -1,0 +1,46 @@
+# Google Chrome for Testing 159.0.8154.112
+insertHTML string TypeError Failed to execute 'execCommand' on 'Document': This document requires 'TrustedHTML' assignment. ab
+insertHTML object true a<b>x</b>b
+insertHTML undefined TypeError Failed to execute 'execCommand' on 'Document': This document requires 'TrustedHTML' assignment. ab
+INSERTHTML string TypeError Failed to execute 'execCommand' on 'Document': This document requires 'TrustedHTML' assignment. ab
+INSERTHTML object true a<b>x</b>b
+INSERTHTML undefined TypeError Failed to execute 'execCommand' on 'Document': This document requires 'TrustedHTML' assignment. ab
+insertText string true a&lt;b&gt;x&lt;/b&gt;b
+insertText object true a&lt;b&gt;x&lt;/b&gt;b
+insertText undefined true ab
+bold string true ab
+bold object true ab
+bold undefined true ab
+nothing string false ab
+nothing object false ab
+nothing undefined false ab
+insertHTML object TypeError Failed to execute 'execCommand' on 'Document': This document requires 'TrustedHTML' assignment. ab
+<b>x</b> TrustedHTML Document execCommand
+insertHTML string true a<b>x</b>b
+insertHTML object true a<b>x</b>b
+ TrustedHTML Document execCommand
+insertHTML undefined TypeError Failed to execute 'execCommand' on 'Document': This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ab
+<b>x</b> TrustedHTML Document execCommand
+INSERTHTML string true a<b>x</b>b
+INSERTHTML object true a<b>x</b>b
+ TrustedHTML Document execCommand
+INSERTHTML undefined TypeError Failed to execute 'execCommand' on 'Document': This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ab
+insertText string true a&lt;b&gt;x&lt;/b&gt;b
+insertText object true a&lt;b&gt;x&lt;/b&gt;b
+insertText undefined true ab
+bold string true ab
+bold object true ab
+bold undefined true ab
+nothing string false ab
+nothing object false ab
+nothing undefined false ab
+<i>y</i> TrustedHTML Document execCommand
+insertHTML object TypeError Failed to execute 'execCommand' on 'Document': This document requires 'TrustedHTML' assignment and the 'default' policy failed to execute. ab
+trusted-types-sink Document execCommand|<b>x</b>
+trusted-types-sink Document execCommand|
+trusted-types-sink Document execCommand|<b>x</b>
+trusted-types-sink Document execCommand|
+trusted-types-sink Document execCommand|<i>y</i>
+trusted-types-sink Document execCommand|
+trusted-types-sink Document execCommand|
+trusted-types-sink Document execCommand|<i>y</i>

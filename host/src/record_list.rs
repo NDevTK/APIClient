@@ -809,6 +809,7 @@ mod tests {
             provenance: Provenance::Observed,
             made_up: vec![],
             uncalled: None,
+            strays: 0,
             asked: Default::default(),
             door: "fetch".to_owned(),
             attacker: None,
@@ -1391,6 +1392,36 @@ mod tests {
         let shown = view(&l, &feed);
         assert_eq!(mains(&shown)[1..], ["/gql query 01234567\u{2026}"]);
         assert_eq!(shown.rows[1].mark, Some(panel_state::Mark::Checked));
+    }
+
+    /// Of the requests of an endpoint the first is the one whose path went on with what the visit held.
+    #[test]
+    fn the_visits_own_texts_come_first() {
+        let mut feed = Feed::default();
+        let rows = [(1, 2), (2, 1)].map(|(number, strays)| {
+            let Row::Api(mut a) = api(number, &format!("/r?{number}")) else {
+                unreachable!()
+            };
+            a.strays = strays;
+            feed.upsert(Row::Api(a.clone()));
+            a
+        });
+        let g = GroupRow {
+            key: endpoint_of(&rows[0]),
+            kind: RequestKind::Call,
+            records: rows
+                .iter()
+                .map(|a| (a.partition.clone(), a.identity))
+                .collect(),
+            grades: [2, 0, 0],
+            security: 0,
+            params: vec![],
+            observed: vec![],
+            split: vec![],
+        };
+        let first = record_row::endpoint(&g, &feed).members.swap_remove(0);
+        let nearer = RowKey::Record(rows[1].partition.clone(), rows[1].identity);
+        assert_eq!(first, nearer);
     }
 
     /// A part of an address taken for a value by its looks says so and is split with a click, which asks the zone and goes

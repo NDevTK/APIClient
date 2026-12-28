@@ -37,7 +37,7 @@ pub mod flag {
 }
 
 /// §4.10.5.1.5 "valid email address", without the anchors, and that of one label of what follows the `@`.
-const EMAIL: &str = "^[a-zA-Z0-9.!#$%&'*+\\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$";
+pub const EMAIL: &str = "^[a-zA-Z0-9.!#$%&'*+\\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$";
 
 impl States<'_> {
     /// Whether it is a "candidate for constraint validation". Chrome 159 leaves an image button out.
@@ -166,26 +166,30 @@ impl States<'_> {
             && self.parent(option) == Some(select)
     }
 
-    /// §4.10.5.3.6 The pattern attribute, which says nothing where it is no pattern.
+    /// §4.10.5.3.6 The pattern attribute of a control of this type, where it is a pattern.
+    pub fn own_pattern(self, r: Ref<Node>, kind: &str) -> Option<String> {
+        const KINDS: [&str; 6] = ["text", "search", "tel", "url", "email", "password"];
+        if !self.is_one(r, &["input"]) || !KINDS.contains(&kind) {
+            return None;
+        }
+        let given = self.text(r, "pattern")?;
+        let made = self
+            .store
+            .pattern(pattern::ready(self.store, &given, "v"))
+            .made();
+        made.is_some_and(|made| made.program.is_ok())
+            .then_some(given)
+    }
+
+    /// Whether the value is none that the pattern takes.
     ///
     /// Residual: the match runs in one go, whatever the page's pattern asks of it. The diff that gives the members of validation a
     /// machine for it lets it rest; until then a pattern that tries without end holds the page.
     fn mismatches(self, r: Ref<Node>, kind: &str, value: &str) -> bool {
-        const KINDS: [&str; 6] = ["text", "search", "tel", "url", "email", "password"];
-        let Some(given) = self.text(r, "pattern").filter(|_| KINDS.contains(&kind)) else {
+        let Some(given) = self.own_pattern(r, kind) else {
             return false;
         };
-        let whole = |source: &str| pattern::ready(self.store, source, "v");
-        let is_one = |id| {
-            self.store
-                .pattern(id)
-                .made()
-                .is_some_and(|made| made.program.is_ok())
-        };
-        if !is_one(whole(&given)) {
-            return false;
-        }
-        let id = whole(&format!("^(?:{given})$"));
+        let id = pattern::ready(self.store, &format!("^(?:{given})$"), "v");
         let matches = |value: &str| matching::at_once(self.store, id, &value.into(), 0);
         match kind == "email" && self.has(r, "multiple") {
             true => !value.split(',').all(matches),

@@ -109,7 +109,7 @@ fn shown(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Opti
         return None;
     }
     let size = image::natural_size(interpreter, mem, r)?;
-    let view = window::sizes(interpreter, mem).view.map(f64::from);
+    let view = window::sizes(interpreter, mem).viewport();
     let by = |axis: usize| view[axis] / size[axis];
     Some(Shown {
         row,
@@ -223,7 +223,7 @@ pub fn click(s: &mut Step<'_, '_>) -> Next {
         for (axis, name) in ["clientX", "clientY"].into_iter().enumerate() {
             let at = event::member(s.mem, event, Home::MouseEvent, name);
             let at = at.as_number().unwrap_or(0.0) - corner[axis];
-            let half = f64::from(window::sizes(s.interpreter, s.mem).view[axis]) / 2.0;
+            let half = window::sizes(s.interpreter, s.mem).viewport()[axis] / 2.0;
             s.set_number([X, Y][axis], at / of.scale - half);
         }
         let wants = !is(s.mem, of.row, FITS);

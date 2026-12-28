@@ -89,15 +89,19 @@ impl Seen {
 
     /// How far along its bar a thumb is from where it is at the beginning.
     pub(crate) fn thumb(&self, axis: usize) -> f32 {
-        let length = self.bar(axis).map_or(0.0, |bar| match axis {
-            1 => bar.bottom - bar.top,
-            _ => bar.right - bar.left,
+        let size = self.bar(axis).map_or([0.0; 2], |bar| {
+            let [wide, high] = [bar.right - bar.left, bar.bottom - bar.top];
+            if axis == 1 {
+                [high, wide]
+            } else {
+                [wide, high]
+            }
         });
         let start = Range {
             at: 0.0,
             ..self.range(axis)
         };
-        let at = |range| scroll_bar::thumb(length, range).map_or(0.0, |[from, _]| from);
+        let at = |range| scroll_bar::thumb(size, range).map_or(0.0, |[from, _]| from);
         at(self.range(axis)) - at(start)
     }
 

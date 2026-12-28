@@ -12,7 +12,6 @@ use renderer_dom::{Kind, Node, QName, Tree};
 use renderer_heap::{Mem, Ref};
 use renderer_js::machine::{Early, Step};
 use renderer_js::store::Name;
-use renderer_layout::unit::LayoutUnit;
 
 /// The user units that one of the unit is for the attribute of the element, or a hundredth of its viewport for a percentage. None where the
 /// element is in no document that is shown.
@@ -69,7 +68,8 @@ fn size(view: &View<'_>, mut r: Ref<Node>) -> [f64; 2] {
     let mut whole = loop {
         if is_outer_svg(mem, r) {
             let own = view.own(r);
-            break own.map_or([0.0; 2], |own| content_size(&own).map(LayoutUnit::pixels));
+            let size = |own| content_size(&own).map(|side| view.own_pixels(r, side));
+            break own.map_or([0.0; 2], size);
         }
         let style = view.style(r);
         shares.push(["width", "height"].map(|name| of_style(&style, name)));
