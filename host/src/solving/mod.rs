@@ -1896,7 +1896,7 @@ impl Solving {
         let went = |acts: &VecDeque<_>| {
             let mut all = acts.iter();
             all.any(|(_, _, did, _): &(u32, Document, Did, DocumentRecord)| {
-                matches!(did, Did::Entry { .. })
+                matches!(did, Did::Entry { .. } | Did::LeavesKey { .. })
             })
         };
         let is_so = |visit: &Worker| visit.settled.has(inputs);
