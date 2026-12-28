@@ -125,12 +125,11 @@ fn an_answer_comes_behind_what_was_told_before() {
 const BUSY: &str =
     "<!doctype html><button style='position: fixed; inset: 0; width: 100px'></button><script>
 const burn = (n) => { for (let i = 0; i < n; i++); };
-let frames = 0, slices = 0, at = 0;
+let frames = 0, slices = 0;
 const { port1, port2 } = new MessageChannel();
 port1.onmessage = () => { burn(1000); slices++; port2.postMessage(0); };
 port2.postMessage(0);
 requestAnimationFrame(function frame() { burn(20000); frames++; requestAnimationFrame(frame); });
-
 addEventListener('pointerdown', () => {
   fetch('pressed');
   [frames, slices] = [0, 0];
@@ -157,10 +156,7 @@ fn a_busy_page_answers_and_comes_to_its_own_work() {
     let mut asked = Vec::new();
     for at in (0..6000).map(f64::from) {
         page.clock(at);
-        let w = page.turn(RATE);
-        if at % 250.0 == 0.0 {
-            eprintln!("ZQ {at} {w:?} since {} {:?}", page.visit_at(), page.threw);
-        }
+        page.turn(RATE);
         for ask in page.asks() {
             page.came(ask.number, answer());
             let name = ask.sent.address.trim_start_matches("https://a.test/");
@@ -192,10 +188,11 @@ fn a_busy_page_answers_and_comes_to_its_own_work() {
     };
     assert_eq!(first, "pressed");
     assert!(second.starts_with("shown") && third.starts_with("released"));
-    panic!(
-        "{asked:?} {} {} {:?}",
-        pressed - 2000.0,
-        shown - pressed,
-        numbers(third)
-    );
+    // A frame takes some 80 ms, and one may have begun.
+    assert!(pressed - 2000.0 < 120.0, "{asked:?}");
+    assert!(shown - pressed < 120.0, "{asked:?}");
+    let [frames, slices] = numbers(third)[..] else {
+        panic!("{asked:?}");
+    };
+    assert!(frames > 10.0 && slices > 200.0, "{asked:?}");
 }
