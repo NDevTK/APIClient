@@ -147,7 +147,7 @@ for (const [name, acts] of STEPS) {
 const DOCUMENTS = ['/', '/tall', '/around', '/bare', '/bare#2', '/flat', '/long', '/about', '/plain#8', ...[1, 2, 3, 4, 5, 6, 7].map((n) => `/plain#${n}`)];
 const ended = () => said.size === DOCUMENTS.length;
 for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'q', code: 'KeyQ', windowsVirtualKeyCode: 81 });
-await until(ended, 5000);
+await until(ended, 20000);
 const chromes = said;
 await stop();
 
@@ -182,7 +182,7 @@ rmSync(dir, { recursive: true, force: true });
 for (const name of DOCUMENTS) {
   const [want, got] = [chromes, said].map((of) => of.get(name) ?? []);
   const at = want.findIndex((of, i) => of !== got[i]), differs = at < 0 && want.length === got.length ? null : Math.max(at, 0);
-  rows.push([`what ${name} heard`, chromes.has(name) && differs === null, differs === null ? `${want.length} events` : `from ${differs}: Chrome ${want.slice(differs, differs + 6).join(' ')}; host ${got.slice(differs, differs + 6).join(' ')}`]);
+  rows.push([`what ${name} heard`, chromes.has(name) && differs === null, differs === null ? `${want.length} events` : `from ${differs}: Chrome ${chromes.has(name) ? want.slice(differs, differs + 6).join(' ') : 'did not say'}; host ${got.slice(differs, differs + 6).join(' ')}`]);
 }
 if (args.pictures) writeFileSync(join(args.pictures, 'heard.json'), JSON.stringify([[...chromes], [...said]]));
 report(rows, last);

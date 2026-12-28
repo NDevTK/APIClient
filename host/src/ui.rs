@@ -62,6 +62,8 @@ pub enum PersonAct {
     Picker(Picked),
     /// What the clipboard has came, for a paste of theirs into this of a page, or into the field of the window's own that has the keys.
     Pastes(Option<Hearer>, Contents),
+    /// The same for a read of this document, which the person allows.
+    Clipboard(Root, Contents),
     /// The menu of this number is closed, by this choice or none.
     Menu(u32, Option<context_menu::Does>),
 }

@@ -7,9 +7,10 @@
 //! end is not seen. The next diff builds: the text as a document of its own as titles are (title_page.rs), which turns. Absence shows as: an alert in
 //! Chinese that is a row of boxes.
 
+use crate::permission_store::PermittedOrigin;
 use std::time::{Duration, Instant};
 
-use apiclient_messages::visit::Dialog;
+use apiclient_messages::visit::{Dialog, Permission, Permitted};
 use apiclient_net_stack::base::auth::AuthChallengeInfo;
 use apiclient_zone::request_referrer::url_potentially_trustworthy;
 use fetch_metadata::Origin;
@@ -30,9 +31,12 @@ use crate::text_edit::TextEdit;
 pub struct Shown {
     pub title: String,
     pub said: String,
-    /// What stands on the button that the page or the person waits for, and whether there is another that cancels.
+    /// What stands on the button that the page or the person waits for, and on another that says no, where there is one.
     pub ok: &'static str,
     pub cancel: Option<&'static str>,
+    /// It has a cross that says neither, and the button that Tab has chosen, or the cross. Enter alone does nothing then.
+    pub is_question: bool,
+    pub on: Option<Part>,
     /// What the person writes into, and which of them has the keys.
     pub fields: Vec<Field>,
     pub at: usize,
@@ -94,10 +98,14 @@ pub enum By {
     Leave,
     /// The zone, whether a form is sent once more: see `sends_again`.
     Resend,
+    /// The person themselves, who look at what they allowed a site: see `of_site`.
+    Site,
     /// A server or a proxy, for credentials.
     SignIn(SignIn),
     /// A control of a page, for files: see `file_chooser`.
     Files(Asker),
+    /// A document, for what its page's site may not have by itself: see `permission_store`.
+    Permission(Asker, Permission),
     /// The zone, whether the person waits for a page that does not answer: see `solving::silent`.
     Silent(PageId),
 }
@@ -115,13 +123,40 @@ impl By {
     pub fn asker(self) -> Option<Asker> {
         match self {
             By::Page(asker) => Some(asker),
-            By::Leave | By::Resend | By::SignIn(_) | By::Files(_) | By::Silent(_) => None,
+            By::Leave
+            | By::Resend
+            | By::Site
+            | By::SignIn(_)
+            | By::Files(_)
+            | By::Silent(_)
+            | By::Permission(..) => None,
         }
     }
 }
 
-/// What most have on the button that cancels.
-pub const CANCEL: Option<&str> = Some("Cancel");
+pub const CANCEL: &str = "Cancel";
+
+/// Asks the person whether a site may have something. `origin`: that of the page before them, whose the answer is, whatever frame of it asks. It
+/// stands in the text, which turns, so that all of it is seen however long it is.
+pub fn asks_for(what: Permission, origin: &PermittedOrigin) -> Shown {
+    Shown {
+        title: match what {
+            Permission::ClipboardRead => "Share the clipboard?".to_owned(),
+        },
+        said: match what {
+            Permission::ClipboardRead => {
+                format!("{origin} wants to see the text that you copied, now and later.")
+            }
+        },
+        ok: "Allow",
+        cancel: Some("Block"),
+        is_question: true,
+        on: None,
+        fields: Vec::new(),
+        at: 0,
+        rows: None,
+    }
+}
 
 /// The box over a page that does not answer, in the words of Chrome's (chrome/browser/ui/views/hung_renderer_view.cc). `frame`: the host of the
 /// document in it that does not, where that is not its own, and the title of the page.
@@ -135,6 +170,40 @@ pub fn waits(frame: Option<(&str, &str)>) -> Shown {
         said,
         ok: "Wait",
         cancel: Some("Exit page"),
+        is_question: false,
+        on: None,
+        fields: Vec::new(),
+        at: 0,
+        rows: None,
+    }
+}
+
+/// What a site may have by the person's word, which they can take back.
+pub fn of_site(origin: &PermittedOrigin, may_read: Permitted) -> Shown {
+    let (said, ok, cancel) = match may_read {
+        Permitted::Allowed => (
+            "It may see the text that you copied.",
+            "Ask again",
+            Some("Close"),
+        ),
+        Permitted::Blocked => (
+            "It may not see the text that you copied.",
+            "Ask again",
+            Some("Close"),
+        ),
+        Permitted::Asks => (
+            "It has to ask you before it sees the text that you copied.",
+            "Close",
+            None,
+        ),
+    };
+    Shown {
+        title: "This site".to_owned(),
+        said: format!("{origin}\n{said}"),
+        ok,
+        cancel,
+        is_question: false,
+        on: None,
         fields: Vec::new(),
         at: 0,
         rows: None,
@@ -147,7 +216,9 @@ pub fn sends_again() -> Shown {
         title: "Confirm Form Resubmission".to_owned(),
         said: "The page that you're looking for used information that you entered. Returning to that page might cause any action you took to be repeated. Do you want to continue?".to_owned(),
         ok: "Continue",
-        cancel: CANCEL,
+        cancel: Some(CANCEL),
+        is_question: false,
+        on: None,
         fields: Vec::new(),
         at: 0,
         rows: None,
@@ -173,7 +244,9 @@ pub fn sign_in(info: &AuthChallengeInfo) -> Shown {
         title: "Sign in".to_owned(),
         said,
         ok: "Sign in",
-        cancel: CANCEL,
+        cancel: Some(CANCEL),
+        is_question: false,
+        on: None,
         fields: vec![field("Username", false), field("Password", true)],
         at: 0,
         rows: None,
@@ -193,8 +266,27 @@ pub struct PageDialog {
     pub by: By,
     /// The script behind it goes on already.
     pub is_answered: bool,
+    /// Whose the answer is, where it is kept.
+    pub origin: Option<PermittedOrigin>,
     /// Since when it stands before the person.
     since: Option<Instant>,
+}
+
+impl Shown {
+    /// Tab goes on among the buttons of a question, or back.
+    pub fn turns(&mut self, is_back: bool) {
+        let all = [Part::Button(false), Part::Button(true), Part::Cross];
+        let at = self
+            .on
+            .and_then(|on| all.iter().position(|part| *part == on));
+        let next = match (at, is_back) {
+            (None, false) => 0,
+            (None, true) => all.len() - 1,
+            (Some(at), false) => (at + 1) % all.len(),
+            (Some(at), true) => (at + all.len() - 1) % all.len(),
+        };
+        self.on = Some(all[next]);
+    }
 }
 
 impl PageDialog {
@@ -207,7 +299,9 @@ impl PageDialog {
             title,
             said,
             ok: "OK",
-            cancel: CANCEL.filter(|_| *kind != Dialog::Alert),
+            cancel: (*kind != Dialog::Alert).then_some(CANCEL),
+            is_question: false,
+            on: None,
             fields: match kind {
                 Dialog::Prompt => vec![Field::plain(TextEdit::of_all(first))],
                 Dialog::Alert | Dialog::Confirm => Vec::new(),
@@ -223,6 +317,7 @@ impl PageDialog {
             shown,
             by,
             is_answered: false,
+            origin: None,
             since: None,
         }
     }
@@ -297,6 +392,8 @@ pub enum Part {
     Row(usize),
     /// The button beside the others.
     Other,
+    /// What closes it with no answer.
+    Cross,
 }
 
 const WIDTH: f32 = 450.0;
@@ -422,7 +519,8 @@ impl Layout {
         sheet.frame_round(frame, 2.0 * by, by, FAINT);
         let mut at = top + PAD * by;
         let head = plain(17.0 * by);
-        let title = head.cut(&shown.title, room);
+        let beside = if shown.is_question { 28.0 * by } else { 0.0 };
+        let title = head.cut(&shown.title, room - beside);
         sheet.text(head, [from, head.baseline(at, at + 24.0 * by)], &title, INK);
         at += 30.0 * by;
         for line in &said {
@@ -489,6 +587,17 @@ impl Layout {
                 parts.push((area, Part::Other));
             }
         }
+        // What has the keys has a line around it.
+        let around = |sheet: &mut Sheet, area: Rect| {
+            let out = 3.0 * by;
+            let area = Rect {
+                left: area.left - out,
+                top: area.top - out,
+                right: area.right + out,
+                bottom: area.bottom + out,
+            };
+            sheet.frame_round(area, (area.bottom - area.top) / 2.0, 2.0 * by, BLUE);
+        };
         let mut right = frame.right - PAD * by;
         let cancel = shown.cancel.map(|label| (label, false));
         for (label, is_ok) in [(shown.ok, true)].into_iter().chain(cancel) {
@@ -505,8 +614,33 @@ impl Layout {
             sheet.frame_round(area, radius, by, BLUE);
             let begins = [area.left + 24.0 * by, own.baseline(area.top, area.bottom)];
             sheet.text(own, begins, label, ink);
+            if shown.on == Some(Part::Button(is_ok)) {
+                around(&mut sheet, area);
+            }
             parts.push((area, Part::Button(is_ok)));
             right = area.left - 10.0 * by;
+        }
+        if shown.is_question {
+            let side = 28.0 * by;
+            let area = Rect {
+                left: frame.right - side - 12.0 * by,
+                top: frame.top + 16.0 * by,
+                right: frame.right - 12.0 * by,
+                bottom: frame.top + 16.0 * by + side,
+            };
+            sheet.text(
+                head,
+                [
+                    area.left + (side - head.width("\u{00D7}")) / 2.0,
+                    head.baseline(area.top, area.bottom),
+                ],
+                "\u{00D7}",
+                MUTED,
+            );
+            if shown.on == Some(Part::Cross) {
+                around(&mut sheet, area);
+            }
+            parts.push((area, Part::Cross));
         }
         Layout {
             sheet,
@@ -555,7 +689,9 @@ mod tests {
             title: "a.test says".to_owned(),
             said: said.to_owned(),
             ok: "OK",
-            cancel: CANCEL.filter(|_| field.is_some()),
+            cancel: field.is_some().then_some(CANCEL),
+            is_question: false,
+            on: None,
             fields: field.map(Field::plain).into_iter().collect(),
             at: 0,
             rows: None,

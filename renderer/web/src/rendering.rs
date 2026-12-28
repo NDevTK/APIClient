@@ -16,6 +16,7 @@ use crate::pace::{self, Pace};
 use crate::paint_timing;
 use crate::picture_document;
 use crate::platform;
+use crate::pointer;
 use crate::request::{self, Request};
 use crate::shown;
 use crate::smil;
@@ -166,6 +167,7 @@ fn waits(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
 /// may have something move or ask for something, or an element has the focus, one where an element asks for it and no sheet is waited for,
 /// and the one that was held.
 pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    pointer::seeks(interpreter, mem);
     let (all, document) = (
         tasks::of(interpreter, mem),
         window::document(interpreter, mem),
@@ -187,6 +189,7 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         && (is_watched
             || is_open
                 && (of.anchored != 0
+                    || pointer::is_there(interpreter, mem)
                     || paint_timing::waits(interpreter, mem)
                     || layout_shift::waits(interpreter, mem)
                     || animation::may_begin(interpreter, mem)
@@ -376,6 +379,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const TIMES: i32 = 21;
     const LARGEST: i32 = 22;
     const SHIFTS: i32 = 23;
+    const LOOKED: i32 = 24;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
@@ -388,6 +392,23 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                 return Next::Return(Value::UNDEFINED);
             }
             pace::begins(s.interpreter, s.mem);
+            // What was laid out since, or what a scroll that is over brought, may be under a pointer that stands still.
+            let document = window::document(s.interpreter, s.mem);
+            let of = s.mem.get(all);
+            let mut scrolls = of.scrolls.iter(s.mem);
+            let rests = !of.rested.is_none()
+                || scrolls.any(|now| cell(s.mem, now, PROMISE) != Value::UNDEFINED);
+            let is_other = rests || pointed::is_other(s.mem, document);
+            drop(scrolls);
+            if is_other && pointed::of(s.mem, document).is_some() {
+                pointed::is_looked(s.mem, document);
+            }
+            match is_other && pointer::is_there(s.interpreter, s.mem) {
+                true => pointer::looks_again(s, GOT, LOOKED),
+                false => s.to(LOOKED),
+            }
+        }
+        LOOKED => {
             let document = window::document(s.interpreter, s.mem);
             match kept::has_candidates(s.mem, document) {
                 true => s.run(web(s.interpreter.store).framed, [Value::TRUE], GOT, RESIZES),
@@ -580,6 +601,8 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             if s.mem.get(all).seen != count {
                 s.mem.edit(all).seen = count;
             }
+            // The frame shows it so, whether anything in it asked for that.
+            pointed::is_laid(s.mem, document);
             match s.mem.get(all).crossings.is_empty() {
                 true => s.to(COMES_NEAR),
                 false => s.run(web(s.interpreter.store).crossed, [], GOT, COMES_NEAR),

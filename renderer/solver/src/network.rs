@@ -948,7 +948,7 @@ impl Explorer<'_> {
         };
         // What the server refuses who is not signed in is no answer to the visitor who was here before.
         let is_first = given.open.behind == Behind::Reply && given.open.heard == 0;
-        if is_refused && is_first && here.rank.is_kept(&here.way) {
+        if is_refused && is_first && here.way.is_kept {
             let is_made = true;
             return self.give_answer(here, Given { is_made, ..given });
         }

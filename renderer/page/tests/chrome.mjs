@@ -76,6 +76,8 @@ async function act(browser, acts) {
     await send("Page.setInterceptFileChooserDialog", { enabled: true }, sessionId);
   }
   const DO = {
+    // What the person allows the page's site.
+    permit: (name, setting) => send("Browser.setPermission", { permission: { name }, setting }),
     choose: (...names) => {
       const files = names.map(name => join(FILES, name));
       for (const file of files) { writeFileSync(file, basename(file)); utimesSync(file, 1e9, 1e9); }

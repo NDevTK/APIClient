@@ -18,6 +18,7 @@ use renderer_solver::{
 };
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 /// A document on its way.
 enum Coming {
@@ -157,6 +158,8 @@ pub struct Document<'s> {
     moves: Option<u32>,
     /// How much work it did.
     pub done: u64,
+    /// The moment that the zone said last, and when it did.
+    told: Option<(u32, Instant)>,
 }
 
 /// What is said of a document, before its number.
@@ -222,6 +225,7 @@ impl<'s> Document<'s> {
             runs: false,
             moves: None,
             done: 0,
+            told: None,
         }
     }
 
@@ -361,15 +365,15 @@ impl<'s> Document<'s> {
         self.paths == Paths::Visit
     }
 
-    pub fn is_painting(&self) -> bool {
-        self.explorer.as_ref().is_some_and(|of| of.is_painting())
+    pub fn is_painted(&self) -> bool {
+        self.explorer.as_ref().is_some_and(|of| of.is_painted())
     }
 
-    /// Goes on with the pictures of the visit. The next one once it is whole, with the number of the document beside this one that it is of,
-    /// or 0, what was left out of it said, and when the page was so.
-    pub fn paint(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Option<(u32, u32, Shown)> {
+    /// The next picture of the visit, with the number of the document beside this one that it is of, or 0, and when the page was so. What was
+    /// left out of it is said.
+    pub fn picture(&mut self, say: &mut dyn FnMut(Said)) -> Option<(u32, u32, Shown)> {
         let explorer = self.explorer.as_mut()?;
-        let (number, at, shown) = explorer.paint(quantum)?;
+        let (number, at, shown) = explorer.picture()?;
         if let Shown::Page(picture) = &shown {
             for what in &picture.painted.gaps {
                 if let Some((what, on)) = self.gaps.of(what, true) {
@@ -396,6 +400,7 @@ impl<'s> Document<'s> {
             self.solver().limit(memory);
         }
         self.solver().clock(at.into());
+        self.told = Some((at, Instant::now()));
         self.work = work;
         self.runs = true;
     }
@@ -446,8 +451,14 @@ impl<'s> Document<'s> {
         }
     }
 
-    /// The next bytes of what the person pastes.
-    pub fn pasted(&mut self, at: u32, bytes: &[u8], last: bool) {
+    /// The next bytes of what the person pastes, or of what a document reads from the clipboard under a number.
+    pub fn pasted(
+        &mut self,
+        (document, at): (Number, u32),
+        read: Option<u32>,
+        bytes: &[u8],
+        last: bool,
+    ) {
         self.pasted.extend_from_slice(bytes);
         if last {
             let bytes = std::mem::take(&mut self.pasted);
@@ -457,7 +468,18 @@ impl<'s> Document<'s> {
                 html: clip.html.map(|html| html.to_string()),
                 part: clip.part,
             };
-            self.does(at, Input::Pastes(clip));
+            let window = self.beside.get(&document).map_or(0, |of| of.window);
+            self.does(
+                at,
+                match read {
+                    None => Input::Pastes(clip),
+                    Some(number) => Input::HasClipboard {
+                        window,
+                        number,
+                        clip: Some(clip),
+                    },
+                },
+            );
         }
     }
 
@@ -634,8 +656,13 @@ impl<'s> Document<'s> {
 
     /// Goes on for as much work and says what came of it. What waits behind that.
     pub fn turn(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Waits {
+        let told = self.told.filter(|_| self.is_visits());
         let explorer = self.explorer.as_mut();
         let explorer = explorer.expect("a document runs once enough of it came");
+        // The person's clock goes on while the page works.
+        if let Some((at, since)) = told {
+            explorer.clock(f64::from(at) + since.elapsed().as_secs_f64() * 1000.0);
+        }
         let waits = explorer.turn(quantum);
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
         let ended = explorer.ended.drain(..);
@@ -699,9 +726,11 @@ impl<'s> Document<'s> {
         waits
     }
 
-    /// Whether the document rests behind a turn that said this, once all that it asked is on its way.
+    /// Whether the document rests behind a turn that said this, once all that it asked is on its way. One that waits for answers goes on by
+    /// itself, but for the visit: the zone has the clock by which something moves in it meanwhile.
     pub fn rests(&mut self, waits: &Waits) -> bool {
-        let rests = !self.runs && (self.work == 0 || *waits != Waits::Answers);
+        let goes_on = *waits == Waits::Answers && !self.is_visits();
+        let rests = !self.runs && (self.work == 0 || !goes_on);
         if rests {
             self.work = 0;
             self.moves = None;
@@ -709,16 +738,20 @@ impl<'s> Document<'s> {
         rests
     }
 
-    /// The window takes another picture of a document, this one or one beside it, from now on, or no more until it says so.
-    pub fn looks(&mut self, beside: Option<Number>, is_on: bool) {
+    /// The window takes another picture of a document, this one or one beside it, from now on, or no more until it says so. Whether its next
+    /// turn is due now and was not before.
+    pub fn looks(&mut self, beside: Option<Number>, is_on: bool) -> bool {
         // It may be gone by now.
         let number = match beside {
             None => Some(0),
             Some(document) => self.beside.get(&document).map(|of| of.number),
         };
         if let Some((explorer, number)) = self.explorer.as_mut().zip(number) {
-            explorer.looks(number, is_on);
+            let was = self.runs;
+            self.runs |= explorer.looks(number, is_on) && self.work > 0;
+            return self.runs && !was;
         }
+        false
     }
 
     /// When something that the person sees of the visit at rest moves, once for each such moment.

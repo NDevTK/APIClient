@@ -15,6 +15,8 @@ const HELD: Duration = crate::page_leave::HELD;
 pub struct Stands {
     /// The document that each frame shows, or is about to.
     shown: HashMap<Navigable, Document>,
+    /// That in which each frame stands, which said that the frame came.
+    inside: HashMap<Navigable, Document>,
     /// That which each document of a frame stands in, whose number is less.
     around: BTreeMap<Document, Document>,
     /// Those that made place, each until it can have heard so: until the one behind it speaks, where that is here, and for `HELD` at the most.
@@ -45,21 +47,34 @@ impl Numbers {
 }
 
 impl Stands {
-    /// The frame has this document now, or one that no visit of this renderer has.
+    /// A frame came into this document.
+    pub fn enters(&mut self, window: Navigable, around: Document) {
+        self.inside.insert(window, around);
+    }
+
+    /// The frame has this document now, or one that no visit of this renderer has. `by`: who asked for it, which may be the one that stood there
+    /// or one beside it.
     pub fn comes(&mut self, window: Navigable, by: Document, new: Option<Document>, now: Instant) {
+        let around = self.inside.get(&window).copied().unwrap_or(by);
         let was = match new {
-            // Its answer came behind the end of the one that asked for it.
-            Some(new) if self.gone.has(by) => {
+            // Its answer came behind the end of the one that the frame stood in.
+            Some(new) if self.gone.has(around) => {
                 self.gone.adds(new);
                 self.shown.remove(&window)
             }
             Some(new) => {
-                self.around.insert(new, by);
+                self.around.insert(new, around);
                 self.shown.insert(window, new)
             }
             None => self.shown.remove(&window),
         };
         self.going.extend(was.map(|was| (was, new, now + HELD)));
+    }
+
+    /// The frame is there no more.
+    pub fn removed(&mut self, window: Navigable, by: Document, now: Instant) {
+        self.comes(window, by, None, now);
+        self.inside.remove(&window);
     }
 
     /// This one is shown no more, be it in a frame or not.
@@ -87,6 +102,7 @@ impl Stands {
                 !gone.has(*of)
             });
             self.shown.retain(|_, of| !gone.has(*of));
+            self.inside.retain(|_, of| !gone.has(*of));
         }
         !self.gone.has(document)
     }
@@ -124,6 +140,35 @@ mod tests {
         assert!(all.hears(c, now) && all.hears(page, now));
         all.leaves(c, now);
         assert!(all.hears(c, now) && !all.hears(c, now + HELD));
+    }
+
+    #[test]
+    fn one_that_goes_by_itself_or_by_its_neighbour_is_none_of_theirs() {
+        let (mut all, now) = (Stands::default(), Instant::now());
+        let (page, [one, other]) = (Document(1), [1, 2].map(Navigable));
+        let [a, b, c, d, e] = [2, 3, 4, 5, 6].map(Document);
+        all.enters(one, page);
+        all.enters(other, page);
+        all.comes(one, page, Some(a), now);
+        all.comes(other, a, Some(b), now);
+        // The first has itself go elsewhere, and its neighbour, which stays, by what it asked for before.
+        all.comes(one, a, Some(c), now);
+        assert!(
+            [c, b, page]
+                .map(|of| all.hears(of, now))
+                .iter()
+                .all(|is| *is)
+        );
+        assert!(!all.hears(a, now));
+        all.comes(other, a, Some(d), now);
+        assert!([d, c].map(|of| all.hears(of, now)).iter().all(|is| *is));
+        // What comes into a frame of a document that is gone is gone with it.
+        let within = Navigable(3);
+        all.enters(within, c);
+        all.comes(one, page, Some(e), now);
+        assert!(all.hears(e, now));
+        all.comes(within, c, Some(Document(7)), now);
+        assert!(!all.hears(Document(7), now) && all.hears(page, now));
     }
 
     #[test]

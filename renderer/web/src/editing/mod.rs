@@ -2,6 +2,8 @@
 
 pub mod backspace;
 pub mod clipboard;
+pub mod clipboard_item;
+pub mod clipboard_promise;
 pub mod commands;
 pub mod draft;
 pub mod edits;

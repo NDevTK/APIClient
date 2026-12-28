@@ -10,6 +10,7 @@ mod accelerators;
 mod answer_record;
 mod backdrop;
 mod browser_list;
+mod clipboard_reads;
 mod compose;
 mod confirmation;
 mod context_menu;
@@ -43,6 +44,7 @@ mod panel;
 mod panel_page;
 mod panel_state;
 mod panel_width;
+mod permission_store;
 mod person_send;
 mod picker;
 mod plain_words;
@@ -423,7 +425,8 @@ fn host_main(
     let visited = HistoryStore::at(&profile.history(), history_store::now());
     let windows = SessionStore::at(&profile.session());
     let engine = SearchEngine::at(&profile.search_engine());
-    let kept = (zooms, visited, windows, engine);
+    let permissions = permission_store::PermissionStore::at(&profile.permissions());
+    let kept = (zooms, visited, windows, engine, permissions);
     let mut session = Session::new(pump, net, zone, store, fonts, downloads, kept);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {

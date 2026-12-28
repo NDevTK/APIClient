@@ -68,10 +68,10 @@ impl States<'_> {
     /// Whether it is an element of HTML with one of these names.
     pub fn is_one(self, r: Ref<Node>, names: &[&str]) -> bool {
         let name = self.mem.get(r).name();
-        name.is_html()
-            && names
-                .iter()
-                .any(|of| *self.store.text(name.local()) == Text::from(*of))
+        name.is_html() && {
+            let text = self.store.text(name.local());
+            names.iter().any(|of| text.is(of))
+        }
     }
 
     pub fn parent(self, r: Ref<Node>) -> Option<Ref<Node>> {
@@ -157,6 +157,10 @@ impl States<'_> {
 
     /// The first element of a tree with the `id`.
     pub fn by_id(self, root: Ref<Node>, id: &Text) -> Option<Ref<Node>> {
+        let name = self.store.intern(id.clone());
+        if !node::has_name(self.store, self.mem, self.mem.get(root).owner(), name) {
+            return None;
+        }
         self.tree(root).find(|r| {
             let own = self.mem.get(*r).is_a(Kind::Element);
             let own = own.then(|| self.value(*r, "id")).flatten();

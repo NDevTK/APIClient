@@ -256,6 +256,9 @@ pub struct Web {
     pub picker_chose: Machine,
     pub picker_draws: Machine,
     pub files_chosen: Machine,
+    pub clipboard_settles: Machine,
+    pub clipboard_writes: Machine,
+    pub clipboard_type: Machine,
     pub picker_offers: Machine,
     pub picker_suggests: Machine,
     pub picker_reads: Machine,
@@ -380,6 +383,8 @@ pub struct Web {
     /// `uncalled::in_place`.
     pub calls_in_place: Machine,
     pub points: Machine,
+    /// `pointer::looks`.
+    pub looks: Machine,
     pub turns: Machine,
     pub slides: Machine,
     pub types: Machine,
@@ -464,8 +469,8 @@ pub struct Thread {
     pub notes: bool,
     /// Whether a person has the page before them, who answers its dialogs.
     pub has_person: bool,
-    /// The frame that shows what the person did last was made, and nobody has a picture of it yet.
-    pub is_answered: bool,
+    /// A frame of a document is over, and nobody has its picture yet.
+    pub has_frame: bool,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -1127,6 +1132,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
     let fills = machine(&mut tables, "fills", 4, crate::filling::fills);
     let points = machine(&mut tables, "points", 7, crate::pointer::points);
+    let looks = machine(&mut tables, "looks", 0, crate::pointer::looks);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
@@ -1240,6 +1246,24 @@ pub fn tables(is_asked: bool) -> Tables {
     let picker_offers = machine(&mut tables, "picker_offers", 0, picker::offers);
     let picker_suggests = machine(&mut tables, "picker_suggests", 2, picker::suggests);
     let files_chosen = machine(&mut tables, "files_chosen", 1, file_chooser::has_chosen);
+    let clipboard_settles = machine(
+        &mut tables,
+        "clipboard_settles",
+        1,
+        crate::editing::clipboard_promise::settles,
+    );
+    let clipboard_writes = machine(
+        &mut tables,
+        "clipboard_writes",
+        3,
+        crate::editing::clipboard_promise::has_form,
+    );
+    let clipboard_type = machine(
+        &mut tables,
+        "clipboard_type",
+        1,
+        crate::editing::clipboard_item::has_type,
+    );
     let picker_reads = machine(&mut tables, "picker_reads", 0, picker::reads);
     let picker_sets = machine(&mut tables, "picker_sets", 1, picker::sets);
     let picker_closed = machine(&mut tables, "picker_closed", 1, picker::closed);
@@ -1572,6 +1596,9 @@ pub fn tables(is_asked: bool) -> Tables {
         picker_chosen,
         picker_chose,
         picker_draws,
+        clipboard_settles,
+        clipboard_writes,
+        clipboard_type,
         files_chosen,
         picker_offers,
         picker_suggests,
@@ -1665,6 +1692,7 @@ pub fn tables(is_asked: bool) -> Tables {
         calls,
         calls_in_place,
         points,
+        looks,
         turns,
         slides,
         types,
@@ -1729,7 +1757,7 @@ pub fn tables(is_asked: bool) -> Tables {
             curves: HashMap::default(),
             notes: false,
             has_person: false,
-            is_answered: false,
+            has_frame: false,
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),

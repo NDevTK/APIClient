@@ -13,9 +13,20 @@ use encoding::Encoding;
 use renderer_solver::{
     Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done,
     Disposition as Stands, Edit, Entry, Flags, Framing, Happened, Hints, How as Entered, Inherited,
-    Input, Keys, Left, Navigated, NavigationType, Noted, Pointer, Says, Sender, Sent,
-    Sizes as Lengths, Timing, Typed, Visit, Window, others,
+    Input, Keys, Left, Navigated, NavigationType, Noted, Permits, Permitted, Pointer, Says, Sender,
+    Sent, Sizes as Lengths, Timing, Typed, Visit, Window, others,
 };
+
+/// What the person allows, in the page's terms.
+fn permits(of: &told::Permits) -> Permits {
+    Permits {
+        clipboard_read: match of.clipboard_read {
+            told::Permitted::Asks => Permitted::Asks,
+            told::Permitted::Allowed => Permitted::Allowed,
+            told::Permitted::Blocked => Permitted::Blocked,
+        },
+    }
+}
 
 /// Units of UTF-16 of a text that a dialog shows, as in Chrome 159.
 const SHOWN: usize = 2000;
@@ -118,6 +129,7 @@ impl<'a> Found<'a> {
             status: self.of.status,
             policies: &self.policies,
             permissions: &self.of.permissions,
+            permits: permits(&self.of.permits),
             seed: Some(self.of.seed),
             secret: Some(self.of.secret),
             is_plain,
@@ -227,6 +239,15 @@ pub fn done(own: u32, input: &Given) -> Input {
             window: own,
             number: *number,
             how: [*is_on, *is_anew, *wraps],
+        },
+        Given::Permits { now } => Input::Permits {
+            window: own,
+            now: permits(now),
+        },
+        Given::ReadsNothing { number } => Input::HasClipboard {
+            window: own,
+            number: *number,
+            clip: None,
         },
         Given::EndsFind { selects } => Input::EndsFind {
             window: own,
@@ -742,6 +763,7 @@ fn happened(of: Happened) -> Option<Did> {
                 is_loose,
             },
         },
+        Happened::ReadsClipboard(number) => Did::ReadsClipboard { number },
         Happened::Chooses {
             number,
             accept,

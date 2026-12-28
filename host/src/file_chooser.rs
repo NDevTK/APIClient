@@ -206,7 +206,9 @@ impl FileChooser {
             title: self.title.clone(),
             said: self.fault.clone().unwrap_or(place),
             ok: "Open",
-            cancel: CANCEL,
+            cancel: Some(CANCEL),
+            is_question: false,
+            on: None,
             fields: vec![Field {
                 label: "Name",
                 ..Field::plain(self.written.clone())

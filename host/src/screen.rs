@@ -57,6 +57,8 @@ pub struct Shown {
     pub tip: Option<String>,
     pub downloads: Vec<downloads::Line>,
     pub find: Option<find_bar::Shown>,
+    /// Whether the page is of a site that the person can allow something.
+    pub has_site: bool,
     /// How large the site before the person is, in hundredths of what it is by itself.
     pub zoom: u32,
     /// How many attacks and how many requests the solver has.
@@ -72,6 +74,8 @@ pub struct TabShown {
     pub id: TabId,
     /// The address of its page, or of the one that loads, without a name and a password. None of a tab that is at none.
     pub address: Option<Url>,
+    /// Anybody on the way may have read and changed what its page is: `security_state::GetSecurityLevel` of Chrome 159 has a warning for it.
+    pub is_insecure: bool,
     /// The page's own title, which is text that it wrote.
     pub title: String,
     /// Which of the lines that another process draws has that, since the toolbar's faces cannot.
@@ -121,6 +125,8 @@ pub enum Act {
     Zoom(Zooms),
     /// Opens or closes the solver panel, as F12 does.
     TogglePanel,
+    /// Shows what the person allows the site.
+    Site,
     /// Ends the download of this number, or takes the line of one that is over away, or that of a text that was copied.
     EndsLine(Option<u32>),
     /// Acts in the bar that finds words.
@@ -132,6 +138,8 @@ pub enum Act {
     /// Something of its list: a press on this row, or on the button beside the others, or so many rows on by the wheel.
     DialogRow(usize),
     DialogOther,
+    /// The cross of a question: neither yes nor no.
+    DialogCloses,
     DialogTurn(i32),
 }
 
@@ -372,6 +380,7 @@ impl Screen {
             Some(Part::Field(place)) => return Some(Act::DialogField(place)),
             Some(Part::Row(place)) => return Some(Act::DialogRow(place)),
             Some(Part::Other) => return Some(Act::DialogOther),
+            Some(Part::Cross) => return Some(Act::DialogCloses),
             None => {}
         }
         let holds = |area: &Rect| {
@@ -480,6 +489,7 @@ mod tests {
         let of = |id| TabShown {
             id,
             address: Url::parse("https://a.test/", None),
+            is_insecure: false,
             title: "caf\u{e9}".to_owned(),
             line: None,
             is_loading: false,
@@ -499,6 +509,7 @@ mod tests {
             is_full: false,
             is_popup: false,
             is_panel_gone: false,
+            has_site: false,
             zoom: 100,
             dialog: None,
             link: Some("https://c.test/".to_owned()),
@@ -572,7 +583,9 @@ mod tests {
                     title: "a.test says".to_owned(),
                     said: "one\ntwo".to_owned(),
                     ok: "OK",
-                    cancel: page_dialog::CANCEL,
+                    cancel: Some(page_dialog::CANCEL),
+                    is_question: false,
+                    on: None,
                     fields: vec![page_dialog::Field::plain(TextEdit::of_all("three"))],
                     rows: None,
                     at: 0,

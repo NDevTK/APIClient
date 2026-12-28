@@ -31,7 +31,7 @@ use renderer_css::resolved::{self, Resolved, Used};
 use renderer_css::resolver::Said;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind as Node_, QName, Tree, flag, raised};
+use renderer_dom::{Kind as Node_, QName, Tree, flag, pointed, raised};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
@@ -182,22 +182,6 @@ impl Making {
             is_between: AtomicBool::new(false),
             asked: AtomicBool::new(false),
             places,
-            this: Arc::default(),
-        }
-    }
-
-    /// Those of the same document in another world, which has yet to make them and has the same of before.
-    pub fn apart(&self) -> Making {
-        // Who goes on with one holds its stage first.
-        let _stage = held(&self.stage);
-        Making {
-            layouts: self.layouts.clone(),
-            stage: Mutex::default(),
-            before: Mutex::new(held(&self.before).clone()),
-            by_examples: AtomicBool::new(false),
-            is_between: AtomicBool::new(false),
-            asked: AtomicBool::new(self.asked.load(Ordering::Relaxed)),
-            places: self.places.clone(),
             this: Arc::default(),
         }
     }
@@ -647,6 +631,7 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     let changes = u64::from(count.wrapping_sub(node::laid(s.mem, document)));
     if changes != 0 {
         node::set_laid(s.mem, document, count);
+        pointed::is_laid(s.mem, document);
         s.work.charge(changes * CHANGE);
     }
     if styled.boxes.took_examples() {
@@ -702,19 +687,6 @@ pub fn for_picture(
             Err(_) | Ok(Poll::Ready(There::Yes)) => {}
             Ok(step) => return step,
         }
-    }
-}
-
-/// Has a world that was forked from another make its own boxes, unless those of that one are made: the other's go on by its answers. Both go
-/// on from the boxes of before the last changes.
-pub fn part_for_picture(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let styled = sheets::styled(interpreter, mem);
-    if styled.boxes.is_done() {
-        return;
-    }
-    match styled.boxes.took_examples() {
-        true => mem.forget_derived(),
-        false => sheets::part(mem, &styled),
     }
 }
 
