@@ -496,7 +496,6 @@ pub struct Thread {
     pub policies: RefCell<HashMap<(Name, bool), Arc<csp::Policy>>>,
     /// The key under which a canvas keeps its context.
     pub canvas: Name,
-    pub looks: crate::vitals::Looks,
 }
 
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
@@ -1715,7 +1714,6 @@ pub fn tables(is_asked: bool) -> Tables {
             scrolled: platform::own_name(store, "scrolled"),
             choice: platform::own_name(store, "choice"),
             canvas: platform::own_name(store, "canvas"),
-            looks: Default::default(),
             canvases: canvas::Canvases::default(),
             policies: RefCell::default(),
             faces: None,

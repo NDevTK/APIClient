@@ -21,7 +21,7 @@ use crate::download_name::kind_of;
 use crate::downloads::size;
 use crate::page_dialog::{Field, Row, Rows, Shown};
 use crate::solving::Root;
-use crate::text_edit::TextEdit;
+use crate::text_edit::{Points, TextEdit};
 
 /// How many rows a page of the list is, for the keys.
 pub const PAGE: usize = 10;
@@ -322,10 +322,16 @@ impl FileChooser {
         }
     }
 
+    /// What the pointer does in its field.
+    pub fn points(&mut self, points: Points) -> Does {
+        self.written.points(points);
+        Does::Changed
+    }
+
     pub fn key(&mut self, key: &Key) -> Does {
         let last = self.count().saturating_sub(1);
         let row = match &key.key[..] {
-            "ArrowUp" if key.modifiers.alt => return self.opens(0),
+            "ArrowUp" if key.modifiers.alt || key.modifiers.meta => return self.opens(0),
             "ArrowDown" => self.at + 1,
             "ArrowUp" => self.at.saturating_sub(1),
             "PageDown" => self.at + PAGE,
