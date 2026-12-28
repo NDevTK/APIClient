@@ -3,7 +3,7 @@
 
 use crate::field::{choice, record};
 use crate::ports::{self, Goes, Port};
-use crate::visit::LONGEST;
+use crate::visit::{Bounds, LONGEST};
 use crate::{Bytes, Field, List, Piece, Str, Wrong};
 
 /// A window by its number on one channel: `OWN` for that of the renderer's first document, another below `OTHERS` for one whose container is in the
@@ -48,8 +48,8 @@ choice! {
         /// It shows a document of this origin, as a page sees it. The zone alone says it.
         Shows { window: Navigable, origin: Str<1024>, } = 4,
         /// It is that of a tab, which the document of `opener` opened: §7.3.2.2 "create a new auxiliary browsing context". A renderer that says it
-        /// shows an `about:blank` in it, and gave it its number.
-        Opens { window: Navigable, opener: Option<Navigable>, name: Name, } = 5,
+        /// shows an `about:blank` in it, and gave it its number. `popup`: it is one, which is to stand so; the zone does not say that of another's.
+        Opens { window: Navigable, opener: Option<Navigable>, name: Name, popup: Option<Bounds>, } = 5,
         /// Its "opener browsing context" is that of this window, which is told of one that the renderer has the document of, or is null from now on.
         Opener { window: Navigable, opener: Option<Navigable>, } = 6,
     }

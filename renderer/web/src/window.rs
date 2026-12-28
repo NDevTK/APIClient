@@ -25,7 +25,7 @@ use crate::security_policy::Container;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
 use crate::visibility;
-use crate::visit::{Framing, Visit, Window as Sizes};
+use crate::visit::{Bounds, Framing, Visit, Window as Sizes};
 use crate::worker::{self, Worker};
 use renderer_dom::custom::Agent;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
@@ -179,6 +179,10 @@ record! {
         pub measured: u32,
         view: [u32; 2],
         outer: [u32; 2],
+        at: [i32; 2],
+        /// What these are but for what a script asked for since: see `is_asked`.
+        stood: [u32; 2],
+        stood_at: [i32; 2],
         screen: [u32; 2],
         /// How large the first was at the last frame, which told the page of it.
         framed: [u32; 2],
@@ -186,7 +190,7 @@ record! {
         margins: [u32; 2],
         /// 1 while the tab that it is in is behind another, whatever its document is.
         pub is_hidden: u32,
-        gap: u32,
+        is_popup: u32,
         /// `visit::Window::zoom`, and what it was at the last frame.
         zoom: f64,
         framed_zoom: f64,
@@ -940,7 +944,10 @@ impl Extent {
             view: self.view,
             zoom: self.zoom,
             scale: self.scale,
-            outer: self.outer,
+            bounds: Bounds {
+                at: self.at,
+                size: self.outer,
+            },
             screen: self.screen,
             prefers_dark: self.scheme & scheme::ASKED != 0,
             owner: Framing {
@@ -949,13 +956,17 @@ impl Extent {
                 margins: self.margins.map(|margin| margin.checked_sub(1)),
             },
             is_hidden: self.is_hidden != 0,
+            is_popup: self.is_popup != 0,
         }
     }
 
     fn set(&mut self, of: Sizes) {
         self.is_hidden = of.is_hidden.into();
         (self.zoom, self.scale) = (of.zoom, of.scale);
-        (self.view, self.outer, self.screen) = (of.view, of.outer, of.screen);
+        self.is_popup = of.is_popup.into();
+        (self.view, self.screen) = (of.view, of.screen);
+        (self.at, self.outer) = (of.bounds.at, of.bounds.size);
+        (self.stood_at, self.stood) = (self.at, self.outer);
         self.scheme = u16::from(of.prefers_dark) * scheme::ASKED;
         self.scheme |= u16::from(of.owner.is_dark) * scheme::AROUND;
         self.scheme |= u16::from(!of.owner.has_bars) * scheme::BARE;
@@ -1014,22 +1025,27 @@ pub fn scheme(interpreter: &Interpreter<'_>, mem: &Mem) -> u16 {
 pub fn resizes(s: &mut Step<'_, '_>) -> Next {
     let cells = *s.mem.get(s.row(A)).cells;
     let side = |i| cells.get(s.mem, i).and_then(Value::as_number);
-    let pair = |i| [i, i + 1].map(|i| side(i).expect("a number for each side") as u32);
+    let number = |i| side(i).expect("a number for each side");
+    let pair = |i| [i, i + 1].map(|i| number(i) as u32);
     let extent = s.mem.get(window(s.interpreter, s.mem)).extent;
     let was = s.mem.get(extent).sizes();
     let new = Sizes {
         view: pair(0),
-        zoom: side(10).expect("a number"),
-        scale: side(11).expect("a number"),
-        outer: pair(2),
-        screen: pair(4),
-        prefers_dark: side(6) == Some(1.0),
+        zoom: side(13).expect("a number"),
+        scale: side(14).expect("a number"),
+        bounds: Bounds {
+            at: [2, 3].map(|i| number(i) as i32),
+            size: pair(4),
+        },
+        screen: pair(6),
+        prefers_dark: side(8) == Some(1.0),
         owner: Framing {
-            is_dark: side(7) == Some(1.0),
-            has_bars: side(8) == Some(1.0),
+            is_dark: side(9) == Some(1.0),
+            has_bars: side(10) == Some(1.0),
             ..was.owner
         },
-        is_hidden: side(9) == Some(1.0),
+        is_hidden: side(11) == Some(1.0),
+        is_popup: side(12) == Some(1.0),
     };
     visibility::set(s.interpreter, s.mem, new.is_hidden);
     s.mem.edit(extent).set(new);
@@ -1066,17 +1082,28 @@ pub fn resize(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
         to.owner.is_dark,
         to.owner.has_bars,
         to.is_hidden,
+        to.is_popup,
     ];
-    let schemes = schemes.map(u32::from);
-    let sides = [to.view, to.outer, to.screen].into_iter().flatten();
-    let sides = sides.chain(schemes);
-    let sides = sides
-        .map(f64::from)
-        .chain([to.zoom, to.scale])
-        .map(Value::number);
+    let sizes = [to.bounds.size, to.screen].into_iter().flatten();
+    let sides = to.view.into_iter().map(f64::from);
+    let sides = sides.chain(to.bounds.at.map(f64::from));
+    let sides = sides.chain(sizes.map(f64::from));
+    let sides = sides.chain(schemes.map(|is| f64::from(u8::from(is))));
+    let sides = sides.chain([to.zoom, to.scale]).map(Value::number);
     let sides = List::default().extend(mem, sides);
     let given = Row::value(Row::of(mem, sides));
     tasks::queue(interpreter, mem, web(interpreter.store).resizes, [given]);
+}
+
+/// A script reads that the window stands so, before that is said of it. How it stands until then.
+pub fn is_asked(interpreter: &Interpreter<'_>, mem: &mut Mem, bounds: Bounds) -> Bounds {
+    let extent = mem.get(window(interpreter, mem)).extent;
+    let of = mem.edit(extent);
+    (of.at, of.outer) = (bounds.at, bounds.size);
+    Bounds {
+        at: of.stood_at,
+        size: of.stood,
+    }
 }
 
 /// Something was drawn on a canvas, which changes what the page shows and no box of it.
