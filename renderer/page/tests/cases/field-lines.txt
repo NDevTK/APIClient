@@ -1,0 +1,10 @@
+# Google Chrome for Testing 159.0.8154.112
+beforeinput input deleteSoftLineBackward null "one two three" 8 8
+input input deleteSoftLineBackward null "three" 0 0
+beforeinput input deleteSoftLineBackward null "three" 0 0
+beforeinput textarea deleteSoftLineBackward null "one\ntwo three\nfour" 7 7
+input textarea deleteSoftLineBackward null "one\n three\nfour" 4 4
+beforeinput textarea insertText z "one\n three\nfour" 4 4
+input textarea insertText z "one\nz three\nfour" 5 5
+beforeinput div deleteSoftLineBackward null "one two" undefined undefined
+input div deleteSoftLineBackward null "two" undefined undefined

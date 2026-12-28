@@ -1,6 +1,5 @@
-//! A window with no screen, for a test: `run`'s place taken at the `Shell` boundary by a script of what a person does.
-//! What an act may do is what the person's may. Only who starts the process names a script: one act a line, but for blank lines and those
-//! that begin with `#`:
+//! A window with no screen, for a test: `run`'s place taken at the `Shell` boundary by a script of what a person does, who may do no more.
+//! Only who starts the process names a script: one act a line, but for blank lines and those that begin with `#`:
 //!   wait <milliseconds> | drawn          drawn: until the page is in the window, with what is in its frames
 //!   resize <width> <height>              the window's inner area, in pixels
 //!   move <x> <y>                         the pointer, in window pixels
@@ -10,8 +9,9 @@
 //!   down | up <key> <code> <keyCode> [text]   one half of that; a Shift, Control, Alt or Meta that is down is so for each later act
 //!   look <x> <y> <width> <height>        from now on, state each change of the picture there
 //!   picture <file>                       the window as it is now, kept as a binary PPM
+//!   clipboard | copied <text>            from now on, the system's in place of its own | another program puts this there
 //!   close                                as the window's close button asks
-//! The clipboard is one of its own. The window stands after the last line until the host closes it. On stderr stands each cursor that the
+//! The window stands after the last line until the host closes it. On stderr stands each cursor that the
 //! pointer takes (`[window] @CURSOR`), and each painting that changed the pixels looked at (`[window] @CHANGED <how many> of <how many>`).
 
 use std::collections::VecDeque;
@@ -31,6 +31,8 @@ pub enum Act {
     Input(Input),
     Look(Look),
     Picture(String),
+    Clipboard,
+    Copied(String),
     Close,
 }
 
@@ -134,6 +136,8 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 acts.push(Act::Look(Look(at, Vec::new())));
             }
             ("picture", 2) => acts.push(Act::Picture(f[1].to_owned())),
+            ("copied", 2) => acts.push(Act::Copied(f[1].to_owned())),
+            ("clipboard", 1) => acts.push(Act::Clipboard),
             ("close", 1) => acts.push(Act::Close),
             _ => return Err(line.to_owned()),
         }
@@ -201,7 +205,7 @@ pub fn run_scripted<S: Shell>(
     size: Option<[u32; 2]>,
     make: impl FnOnce(Waker) -> S,
 ) {
-    clipboard::is_apart();
+    clipboard::is_apart(true);
     let (tx, told) = channel();
     let mut shell = make(Waker::Scripted(tx.clone()));
     std::thread::spawn(move || {
@@ -248,6 +252,16 @@ pub fn run_scripted<S: Shell>(
                     Act::Look(at) => {
                         look = at;
                         true
+                    }
+                    Act::Clipboard => {
+                        clipboard::is_apart(false);
+                        false
+                    }
+                    Act::Copied(text) => {
+                        let contents = clipboard::Contents::of_text(text);
+                        let on = clipboard::Selection::Clipboard;
+                        clipboard::write(on, contents).expect("it is short");
+                        false
                     }
                     Act::Picture(file) => {
                         keep(pixels.painted(&mut shell, size), size, &file);

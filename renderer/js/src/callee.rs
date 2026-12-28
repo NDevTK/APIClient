@@ -416,8 +416,12 @@ impl Interpreter<'_> {
         Some(format!("{name} is not a {what}"))
     }
 
-    /// The value with its type in front, as V8 shows one that the source has no words for.
+    /// The value with its type in front, as V8 shows one that the source has no words for. An unknown is shown without one, since nothing said yet
+    /// which it has.
     pub fn described(&self, mem: &Mem, v: Value) -> String {
+        if as_unknown(v).is_some() {
+            return self.show(mem, v);
+        }
         let kind = self.show(mem, operate::type_of(mem, v));
         match operate::kind(v) {
             Kind::Text(_) => format!("{kind} \"{}\"", self.show(mem, v)),

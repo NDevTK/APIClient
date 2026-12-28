@@ -1,7 +1,7 @@
 /* How much of an app's API the solver learns logged out, against what the app's own archive says of it: published apps whose front end is
  * built and whose server states its endpoints, each explored as from a server that gives its files, and what it says before anybody signs in,
  * to anyone and refuses the rest with 401.
- *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--defaults] [--read] [--list] [<app>...]
+ *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--gone <M>] [--defaults] [--read] [--list] [<app>...]
  * <program> is the solver's example `explore`; <directory> keeps the archives, each fetched once, and what each run said. A run is as long as
  * the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
  *   in scripts   those whose path and method the front end's files spell, the most that a run can come to
@@ -20,7 +20,9 @@
  * `known`, an `example` (another request or a reply had it, the page compares it with that, or its code has it there), `optional` (a parameter
  * of the query that the page leaves out where it has none), an `identifier` of the server, or `made up`. */
 
-/* --defaults gives the app's files to the visit alone, as the product does where nobody allowed more: a request of a forced path, for a further
+/* --gone lets the worlds of all paths go each time so many millions of units were done, as where memory is short: each is made again, and a run
+ * where one went another way than before ends early. The program exits with 1 where a run ended early.
+ * --defaults gives the app's files to the visit alone, as the product does where nobody allowed more: a request of a forced path, for a further
  * file of the app too, is recorded and not sent. --read reads what the last run said without a new one. --list names each endpoint that is
  * counted, and the wrong requests. Where one in scripts that no request went to is spelled:
  *   called       some path called the function, and did not come to the request
@@ -197,7 +199,7 @@ const listed = (of) => Object.entries(of).map(([name, count]) => `${count} ${nam
 /* What a run said until so much work. */
 function read(records, endpoints, app, scripts, most) {
   const [named, usable, wrong, bodies, lacks] = [new Map(), new Set(), new Set(), new Set(), new Map()];
-  const [lists, picked, bestOf] = [new Set(), [], new Map()];
+  const [lists, picked, bestOf, fields] = [new Set(), [], new Map(), new Map()];
   const takes = new Set(endpoints.filter((of) => of[2]).map((of) => `${of[0]} ${of[1]}`));
   for (const record of records.filter((of) => of.at <= most)) {
     const segments = pathOf(record);
@@ -216,6 +218,11 @@ function read(records, endpoints, app, scripts, most) {
     }
     if (!named.has(best)) named.set(best, record.at);
     if (record.body) bodies.add(best);
+    if (record.body?.nodes || record.body?.entries) {
+      const own = (record.body.nodes ?? record.body.entries).map((of) => of.name ?? []);
+      const known = own.filter((name) => name.length && name.every((run) => run.text !== null)).map((name) => name.map((run) => run.text).join(''));
+      fields.set(best, new Set([...fields.get(best) ?? [], ...known]));
+    }
     const says = written(record);
     /* The one whose body has the most values, and of those the one with the fewest that are made up. */
     const madeUp = (of) => [...of.address, ...of.values].filter((how) => how === 'made up').length;
@@ -256,6 +263,7 @@ function read(records, endpoints, app, scripts, most) {
     json: json.length, isJson: json.filter((of) => isJson(of.json)).length, open: says.filter((of) => of.isOpen).length, empty: says.filter((of) => of.json === '{}' && !of.isOpen).length,
     whole: says.filter((of) => !of.isOpen && ![...of.address, ...of.values].includes('made up')).length,
     sure: says.filter((of) => !of.isOpen && [...of.address, ...of.values].every((how) => ['known', 'example', 'optional'].includes(how))).length,
+    fields: [...fields.values()].filter((of) => of.size).length, bodied: fields.size, names: [...fields.values()].reduce((sum, of) => sum + of.size, 0),
     forms: [...bestOf.values()].filter((of) => of.record.body?.entries).length,
     address: count(says.flatMap((of) => of.address)), values: count(says.flatMap((of) => of.values)),
   };
@@ -275,6 +283,7 @@ const explore = isRead ? '' : resolve(option('--explore') ?? die('--explore <pro
 const dir = resolve(option('--dir') ?? die('--dir <directory> is needed'));
 const marks = option('--at', '20,60,200').split(',').map(Number);
 const memory = option('--memory', '4000');
+const gone = option('--gone', null);
 const names = given.length ? given : Object.keys(APPS);
 if (!marks.every((of) => of > 0)) die('--at wants numbers of millions of units');
 mkdirSync(dir, { recursive: true });
@@ -301,7 +310,7 @@ for (const name of names) {
   });
   writeFileSync(list, open.join(''));
   const run = isRead ? { status: 'unknown' } : spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, page, 'index.html'), ...given,
-    'document.referrer=', 'window.name=', `@${list}`, `^${site}`, `+${memory}`, ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
+    'document.referrer=', 'window.name=', `@${list}`, `^${site}`, `+${memory}`, ...(gone ? [`!${gone}`] : []), ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
   const lines = readFileSync(said, 'utf8').split('\n');
   const records = lines.filter((line) => line.startsWith('{"at":')).map((line) => JSON.parse(line));
   const numbered = new Map(records.map((of) => [of.number, of]));
@@ -311,8 +320,10 @@ for (const name of names) {
     holes[holes.findIndex((of) => of.run === hole.run)] = hole;
   }
   const work = lines.map((line) => /^\d+ records, (\d+) work$/.exec(line)).find((of) => of)?.[1];
-  const end = work ? `${Math.floor(work / 1e6)}M units` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
+  const why = lines.map((line) => /^it ended as (.+)$/.exec(line)?.[1]).find((of) => of);
+  const end = work ? `${Math.floor(work / 1e6)}M units${why ? `, where ${why}` : ''}` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
   console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}${isDefault ? ', its files for the visit alone' : ''}, in ${said}`);
+  if (!work && !isRead) process.exitCode = 1;
   let last;
   for (const most of marks) {
     last = read(records, endpoints, app, scripts, most * 1e6);
@@ -322,6 +333,7 @@ for (const name of names) {
   }
   const { holds } = last;
   console.log(`  bodies: ${holds.json} of JSON, ${holds.isJson} valid, ${holds.open} with members that only the caller knows, ${holds.empty} that the page makes empty; ${holds.forms} forms`);
+  console.log(`  fields of bodies: ${holds.fields} of ${holds.bodied} bodies name one, ${holds.names} in all`);
   const { size } = last.named;
   const share = (of) => `${of} of ${size} named (${Math.round((of / size) * 1000) / 10}%)`;
   console.log(`  whole but for identifiers of the server: ${share(holds.whole)}; without those too: ${share(holds.sure)}`);

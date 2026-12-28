@@ -261,15 +261,18 @@ pub fn bytes_of(s: &mut Step<'_, '_>, v: Value) -> Option<Name> {
 }
 
 /// §5 "compile a WebAssembly module" from the bytes whose name the cell has: the number of the module, which it then has, or why it is
-/// none. The step runs again until that is known. The other cell has its options, as `options` gives them.
-pub fn compiled(s: &mut Step<'_, '_>, cell: usize, options: usize) -> Early<Result<u32, String>> {
+/// none, as `Invalid::said` has it. The step runs again until that is known. The other cell has its options, as `options` gives them.
+pub fn compiled(
+    s: &mut Step<'_, '_>,
+    [cell, options]: [usize; 2],
+    is_awaited: bool,
+) -> Early<Result<u32, String>> {
     let name = |cell| Name(s.at(cell).as_name().expect("a name"));
     let id = s.interpreter.store.module_of(name(cell), name(options));
     let made = wasm::module(s, id)?;
     Ok(match &made.module {
         Ok(_) => Ok(id),
-        Err(why) if why.why.ends_with("is empty") => Err(why.why.clone()),
-        Err(why) => Err(format!("{} @+{}", why.why, why.at)),
+        Err(why) => Err(why.said(is_awaited)),
     })
 }
 
@@ -353,7 +356,7 @@ fn validate(s: &mut Step<'_, '_>) -> Next {
             s.run(Machine::WasmOptions, [s.at(B)], OWN + 1, 1)
         }
         1 => {
-            let is = need!(compiled(s, OWN, OWN + 1)).is_ok();
+            let is = need!(compiled(s, [OWN, OWN + 1], false)).is_ok();
             Next::Return(Value::boolean(is))
         }
         // V8 has it that such options are of no module.
@@ -401,7 +404,7 @@ fn construct_module(s: &mut Step<'_, '_>) -> Next {
             s.set(OWN, Value::name(bytes.0));
             s.run(Machine::WasmOptions, [s.at(B)], OPTIONS, 2)
         }
-        2 => match need!(compiled(s, OWN, OPTIONS)) {
+        2 => match need!(compiled(s, [OWN, OPTIONS], false)) {
             Ok(_) => s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, GOT, 3),
             Err(why) => s.error(
                 WasmCompileErrorPrototype,
@@ -409,7 +412,7 @@ fn construct_module(s: &mut Step<'_, '_>) -> Next {
             ),
         },
         _ => {
-            let id = need!(compiled(s, OWN, OPTIONS)).expect("it was valid before");
+            let id = need!(compiled(s, [OWN, OPTIONS], false)).expect("it was valid before");
             let above = s.class_above(GOT);
             Next::Return(module_under(s, id, above))
         }

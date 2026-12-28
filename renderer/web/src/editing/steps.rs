@@ -4,6 +4,7 @@
 //! the case of an atomic box in Blink's EndsOfNodeAreVisuallyDistinctPositions. Absence shows as: a letter that comes before the box.
 
 use crate::editing::edits;
+use crate::editing::frame_selection::order;
 use crate::state::States;
 use crate::view::{asked, asked_with_faces};
 use crate::window;
@@ -74,6 +75,37 @@ pub fn canonical(s: &mut Step<'_, '_>, place: Place) -> Early<Place> {
         caret_steps::flow_place(&mut walk(view.laid(), document, Some(place)), place)
     })?;
     Ok(found.flatten().unwrap_or(place))
+}
+
+/// The same for a place beside a host that is in none: the next one, or the last before it, which has to be in none either. None where both are.
+pub fn canonical_outside(s: &mut Step<'_, '_>, place: Place) -> Early<Option<Place>> {
+    let document = window::document(s.interpreter, s.mem);
+    let found = asked_with_faces(s, document, |view, advances| {
+        let laid = view.laid();
+        let states = States {
+            store: laid.store,
+            mem: laid.mem,
+        };
+        let is_outside = |place: &Place| edits::host_of(states, *place).is_none();
+        let mut walk = Walk::new(laid, document);
+        let on = caret_steps::flow_place(&mut walk, place)?;
+        if is_outside(&on) {
+            return Some(on);
+        }
+        let mut steps = Steps {
+            walk: &mut walk,
+            advances,
+        };
+        let mut beside = |is_on| {
+            let found = steps.next(on, By::Character, is_on, None);
+            found.map(|found| found.0).filter(is_outside)
+        };
+        // The host may be the one that ends before the place.
+        let is_before = order(laid.mem, on, place).is_lt();
+        let next = if is_before { beside(true) } else { None };
+        next.or_else(|| beside(false))
+    })?;
+    Ok(found.flatten())
 }
 
 /// Where in the window the caret is at a place: its side at which the text begins, in the middle of its line. None where that is not seen.

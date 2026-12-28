@@ -838,15 +838,10 @@ impl Step<'_, '_> {
 
     /// The TypeError of a value that a built-in would call and cannot, with what kind of value it is.
     pub fn uncallable(&mut self, v: Value) -> Next {
-        let kind = operate::type_of(self.mem, v);
-        let (kind, shown) = (self.show(kind), self.show(v));
-        let text = match operate::kind(v) {
-            Kind::Text(_) => format!("string \"{shown}\" is not a function"),
-            Kind::Null | Kind::Boolean(_) | Kind::Number(_) => {
-                format!("{kind} {shown} is not a function")
-            }
-            _ => format!("{kind} is not a function"),
-        };
+        let text = format!(
+            "{} is not a function",
+            self.interpreter.described(self.mem, v)
+        );
         self.type_error(&text)
     }
 

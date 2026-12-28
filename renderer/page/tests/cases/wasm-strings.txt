@@ -6,6 +6,9 @@ missing TypeError: WebAssembly.instantiate(): Import #0 "wasm:js-string": module
 compileStreaming none
 instantiateStreaming 5 five!
 signature CompileError: WebAssembly.compile(): Imported builtin function "wasm:js-string" "length" has incorrect signature
+signature CompileError: WebAssembly.compileStreaming(): Imported builtin function "wasm:js-string" "length" has incorrect signature
+constant CompileError: WebAssembly.compile(): String constant import #1 "five!" must be an immutable global subtyping externref
+wrong CompileError: WebAssembly.compile(): invalid value type 0x1 @+15
 throws read
 throws read
 throws read

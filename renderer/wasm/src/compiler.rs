@@ -867,8 +867,8 @@ impl Compiler {
 /// What is wrong in the body of a function, as V8 says it.
 fn in_function(why: Invalid, index: usize) -> Invalid {
     Invalid {
-        at: why.at,
         why: format!("Compiling function #{index} failed: {}", why.why),
+        ..why
     }
 }
 

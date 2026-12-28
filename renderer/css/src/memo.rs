@@ -32,8 +32,9 @@ pub(crate) struct Chain {
     pub open: bool,
     /// Those of its attributes that selectors ask of what is around an element.
     pub asked: Vec<(QName, Text)>,
-    /// One of all these holds units from outside.
-    pub outside: bool,
+    /// Those values among all these that hold units from outside, each with the name of its attribute in lower case. An element that has the very
+    /// same ones answers as it did.
+    outside: Vec<(Name, Value)>,
     /// Or one of what the links around say.
     within_outside: bool,
     /// The keys that stand on the links around, and with them those of this one.
@@ -55,8 +56,8 @@ struct Link {
     classes: usize,
     /// Those of its attributes that selectors ask of what is around an element, in the order in which they stand.
     attributes: Vec<(QName, Text)>,
-    /// Those values among all these that hold units from outside: each is a question of its own.
-    outside: Vec<Value>,
+    /// Those values among all these that hold units from outside, each with the name of its attribute: each is a question of its own.
+    outside: Vec<(Name, Value)>,
 }
 
 /// All chains of a document, whichever of its elements have them now. Worlds share those that they had when they parted, and each has what
@@ -136,8 +137,8 @@ pub(crate) struct Own {
     /// See `Chain::asked`.
     pub asked: Vec<(QName, Text)>,
     /// See `Link::outside`.
-    outside: Vec<Value>,
-    open: bool,
+    outside: Vec<(Name, Value)>,
+    pub open: bool,
     /// The names of what it was asked, in lower case.
     names: Vec<Name>,
 }
@@ -247,8 +248,9 @@ impl Memo {
             let is_key = name == self.id || name == QName::plain(Name::CLASS);
             let told = of.told(value);
             let is_outside = unknown::known(of.mem, told).is_none();
+            let local = lowered(of.store, name.local_name(of.store));
             if is_key && is_outside {
-                outside.push(told);
+                outside.push((local, told));
                 open = true;
             }
             if name == self.id && text::len(of.store, of.mem, value) > 0 {
@@ -259,11 +261,10 @@ impl Memo {
             if self.attributes.is_empty() {
                 continue;
             }
-            let local = lowered(of.store, name.local_name(of.store));
             if self.attributes.contains(&local) {
                 asked.push((name, text::whole(of.store, of.mem, value)));
                 if is_outside && !is_key {
-                    outside.push(told);
+                    outside.push((local, told));
                 }
                 own.push(local);
             }
@@ -303,7 +304,7 @@ impl Memo {
             classes: own.classes.unwrap_or_default(),
             open: own.open,
             asked: link.attributes.clone(),
-            outside: !link.outside.is_empty(),
+            outside: link.outside.clone(),
             within_outside: !link.outside.is_empty()
                 || around.is_some_and(|around| self.get(around).within_outside),
             above,
@@ -384,6 +385,13 @@ impl Own {
             let lost = one.iter().filter(|asked| !other.contains(asked));
             to.extend(lost.map(|(name, _)| Key::Attribute(lowered(store, name.local_name(store)))));
         }
+        for (one, other) in [
+            (&self.outside, &chain.outside),
+            (&chain.outside, &self.outside),
+        ] {
+            let lost = one.iter().filter(|asked| !other.contains(asked));
+            to.extend(lost.map(|(name, _)| Key::Attribute(*name)));
+        }
     }
 
     fn place(&self) -> usize {
@@ -391,17 +399,12 @@ impl Own {
         classes.map_or(0, |list| list.as_ptr() as usize)
     }
 
-    pub fn is_outside(&self) -> bool {
-        !self.outside.is_empty()
-    }
-
     /// Whether an element that says this of itself, and is called the same, keeps the chain.
     pub fn is(&self, chain: &Chain) -> bool {
         self.id == chain.id
             && self.classes.as_deref().unwrap_or_default() == &*chain.classes
             && self.asked == chain.asked
-            && !self.is_outside()
-            && !chain.outside
+            && self.outside == chain.outside
     }
 }
 
@@ -415,6 +418,13 @@ impl Chain {
             }
         }
         put(Key::Tag(self.tag));
+    }
+
+    /// The same with those of the attributes that it keeps.
+    pub fn keys_all(&self, store: &Store, to: &mut Vec<Key>) {
+        self.keys(|key| to.push(key));
+        let low = |name: &QName| lowered(store, name.local_name(store));
+        to.extend(self.asked.iter().map(|(name, _)| Key::Attribute(low(name))));
     }
 }
 
@@ -445,7 +455,7 @@ mod tests {
                 classes: Arc::default(),
                 open: false,
                 asked: Vec::new(),
-                outside: false,
+                outside: Vec::new(),
                 within_outside: false,
                 above: Filter::default(),
                 below: Filter::default(),

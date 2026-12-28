@@ -4,8 +4,8 @@
 // WebAssembly JavaScript Interface §5.1 WebAssemblyCompileOptions of the members that wait: the functions of texts, and texts as constants.
 const name = (t) => [t.length, ...[...t].map((c) => c.charCodeAt())];
 const section = (id, ...all) => { const body = [all.length, ...all.flat()]; return [id, body.length, ...body]; };
-const module = (result = 0x7F) => new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, ...section(1, [0x60, 1, 0x6F, 1, result]),
-  ...section(2, [...name("wasm:js-string"), ...name("length"), 0, 0], [...name("text"), ...name("five!"), 3, 0x6F, 0]), ...section(7, [...name("length"), 0, 0], [...name("text"), 3, 0])]);
+const module = (result = 0x7F, mutable = 0) => new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, ...section(1, [0x60, 1, 0x6F, 1, result]),
+  ...section(2, [...name("wasm:js-string"), ...name("length"), 0, 0], [...name("text"), ...name("five!"), 3, 0x6F, mutable]), ...section(7, [...name("length"), 0, 0], [...name("text"), 3, 0])]);
 const options = { builtins: ["js-string"], importedStringConstants: "text" };
 const say = async (what, ask) => { try { print(what, await ask()); } catch (e) { print(what, e instanceof Error ? `${e.name}: ${e.message}` : e); } };
 const of = ({ exports }) => `${exports.length(exports.text.value)} ${exports.text.value}`;
@@ -18,7 +18,8 @@ const imports = (m) => WebAssembly.Module.imports(m).map((i) => i.name).join();
   await say("missing", () => WebAssembly.instantiate(module(), {}));
   await say("compileStreaming", async () => imports(await WebAssembly.compileStreaming(response(), options)) || "none");
   await say("instantiateStreaming", async () => of((await WebAssembly.instantiateStreaming(response(), {}, options)).instance));
-  await say("signature", () => WebAssembly.compile(module(0x7E), options));
+  await say("signature", () => WebAssembly.compile(module(0x7E), options)); await say("signature", () => WebAssembly.compileStreaming(new Response(module(0x7E), response()), options));
+  await say("constant", () => WebAssembly.compile(module(0x7F, 1), options)); await say("wrong", () => WebAssembly.compile(module(0x01), options));
   const throws = { get builtins() { throw "read"; } };
   await say("throws", () => WebAssembly.compile(module(), throws)); await say("throws", () => WebAssembly.instantiate(module(), {}, throws)); await say("throws", () => WebAssembly.compileStreaming(response(), throws));
   await say("validate", () => [WebAssembly.validate(module(), options), WebAssembly.validate(module(0x7E), options), WebAssembly.validate(module(0x7E)), WebAssembly.validate(module(), throws)]);

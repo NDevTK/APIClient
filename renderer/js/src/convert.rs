@@ -1229,7 +1229,8 @@ impl Interpreter<'_> {
     pub fn refused(&mut self, mem: &mut Mem, why: Refusal, key: Key, of: Value) -> Value {
         let (is_index, key) = (matches!(key, Key::Index(_)), key.value(mem));
         let made_by = of.as_object().and_then(|r| self.constructor_name(mem, r));
-        let kind = of.as_object().is_none().then(|| operate::type_of(mem, of));
+        let has_kind = of.as_object().is_none() && as_unknown(of).is_none();
+        let kind = has_kind.then(|| operate::type_of(mem, of));
         let kind = kind.map(|kind| self.show(mem, kind));
         let (key, of) = (self.show(mem, key), self.show(mem, of));
         let text = match why {

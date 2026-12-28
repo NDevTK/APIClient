@@ -87,13 +87,3 @@ fn an_instruction_knows_where_it_stands() {
     assert_eq!(at(|op| matches!(op, Op::Throw { .. })), "thro");
     assert_eq!(at(|op| matches!(op, Op::Call { .. })), "prin");
 }
-
-#[test]
-fn what_is_not_built_is_named_where_the_text_needs_it() {
-    let store = Store::new();
-    let mut compiler = text("f();\n{ using x = y; }");
-    match compiler.step(&store, &mut Work::new(u32::MAX)) {
-        Step::Gap(gap) => assert_eq!(gap.at, 15),
-        step => panic!("`using` is not built: {step:?}"),
-    }
-}

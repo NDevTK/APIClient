@@ -185,7 +185,7 @@ pub fn compiles(s: &mut Step<'_, '_>) -> Next {
         }
         1 => {
             s.set(NOW, options);
-            let id = match need!(compiled(s, B, NOW)) {
+            let id = match need!(compiled(s, [B, NOW], true)) {
                 Ok(id) => id,
                 Err(why) => {
                     let is_empty = s.at(B) == Value::name(Name::EMPTY.0);

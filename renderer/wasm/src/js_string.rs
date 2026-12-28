@@ -97,6 +97,7 @@ impl Module {
             let wrong = |why| Invalid {
                 at: self.import_places[i] as usize,
                 why,
+                is_given: true,
             };
             if options.constants.as_ref() == Some(from) {
                 let is = |of: &GlobalType| !of.is_mutable && of.of.is(Type::EXTERN, &self.defined);

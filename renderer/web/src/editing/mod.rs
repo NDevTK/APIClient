@@ -8,6 +8,7 @@ pub mod edits;
 pub mod exec;
 pub mod field_commands;
 pub mod frame_selection;
+pub mod key_bindings;
 pub mod replace;
 pub mod selection_controller;
 pub mod steps;
