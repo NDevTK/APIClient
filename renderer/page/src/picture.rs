@@ -64,6 +64,38 @@ pub struct Picture {
     pub is_within: bool,
 }
 
+impl Picture {
+    /// Of a document that has no box, as where its element has `display: none`: its window shows what is below all of a page.
+    fn blank(window: [u32; 2], is_within: bool, wheels: u32) -> Picture {
+        let side = |side: u32| LayoutUnit::of(side as f32);
+        let whole = window.map(side);
+        let nothing = Point::default();
+        Picture {
+            painted: Painted::default(),
+            size: window,
+            window,
+            scrolled: [0; 2],
+            bars: [0; 2],
+            bar_colors: Colors::LIGHT,
+            seen: Seen {
+                port: [nothing, whole],
+                whole,
+                at: nothing,
+                bars: nothing,
+                is_left: false,
+                colors: Colors::LIGHT,
+            },
+            wheels,
+            holds: Vec::new(),
+            areas: Vec::new(),
+            moving: Vec::new(),
+            stuck: Vec::new(),
+            schemes: Vec::new(),
+            is_within,
+        }
+    }
+}
+
 /// What is another in a picture that is as the one before but for some of its transforms and opacities.
 #[derive(Default, Debug)]
 pub struct Further {
@@ -238,8 +270,12 @@ impl One {
         let now = tasks::now(interpreter, mem);
         let mut waits = None;
         let answers = Answers::new(store, mem);
+        let window = window::sizes(interpreter, mem).view;
         let step = boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
+                if self.within.is_none() {
+                    self.shows = Some(Picture::blank(window, self.is_within, frames.wheels));
+                }
                 return Poll::Ready(There::Yes);
             };
             let window = view.window();

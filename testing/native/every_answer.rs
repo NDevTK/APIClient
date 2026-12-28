@@ -11,12 +11,13 @@ mod hosts;
 
 use apiclient_messages::streams::{Comes, Wants};
 use apiclient_messages::visit::Opens;
+use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, Mode, Paths, Policy, Reader,
     Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_sandbox::{Channel, Role, lockdown};
-use hosts::{Asked, Chance, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
+use hosts::{Asked, Chance, Has, Host, Programs, Seen, Sends, Server, all, enters, is_renderer};
 use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -372,7 +373,7 @@ impl Of {
         (self.destination, self.mode) = (Destination::Frame, Mode::Navigate);
         self.cache = Cache::Default;
         self.frame = Some(FrameOf {
-            window: apiclient_messages::windows::Navigable(1),
+            window: Navigable(1),
             name: short(""),
             sandbox: 0,
             allow: short(""),
@@ -449,6 +450,9 @@ fn renderer() -> ! {
     if let Some((from, seed)) = path.strip_prefix("/?").and_then(|row| row.split_once('&')) {
         let from: usize = from.parse().expect("a number");
         let seed = seed.parse().expect("a number");
+        if is_visits {
+            says.extend(frame(&enters(PAGE, Navigable(1))));
+        }
         for cell in from..from + ROW {
             last += 1;
             let of = ask(cell, Request(last), [own, &far], seed, is_visits);
@@ -474,6 +478,7 @@ fn renderer() -> ! {
             },
             at,
             inputs: 0,
+            is_awaited: false,
             memory: 0,
             done: 0,
         })

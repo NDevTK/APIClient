@@ -3,7 +3,8 @@
 //! is one text, and one that is no text is its bytes. The bytes are the page's, so nothing here recurses to a depth or
 //! asserts on them.
 
-use apiclient_view::body::{Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue};
+use apiclient_net_stack::base::json::json_reader::ABSOLUTE_MAX_DEPTH;
+use apiclient_view::body::{Composed, Encoding, Leaf, LeafKind, MOST_NODES, Name, Node, NodeValue};
 use apiclient_view::surface::{Body, BodyContent, Domain};
 use apiclient_view::unknown::Span;
 use mime_sniff::MimeType;
@@ -162,7 +163,7 @@ impl Json<'_> {
     }
 }
 
-/// `s` as a JSON object or array, or None where it is neither or no text states what it holds.
+/// `s` as a JSON object or array, or None where it is neither, no text states what it holds, or it is more than is read into nodes.
 fn json(s: &str) -> Option<Vec<Node>> {
     let mut j = Json { s, at: 0 };
     let mut nodes: Vec<Node> = Vec::new();
@@ -182,6 +183,9 @@ fn json(s: &str) -> Option<Vec<Node>> {
             _ => None,
         };
         let depth = open.len();
+        if depth > ABSOLUTE_MAX_DEPTH || nodes.len() == MOST_NODES {
+            return None;
+        }
         let c = j.peek()?;
         if let b'{' | b'[' = c {
             j.at += 1;
@@ -253,10 +257,13 @@ fn form_decoded(s: &str) -> Option<String> {
 }
 
 /// `s` as a form's entries (URL §5.1 application/x-www-form-urlencoded parsing), or None where an entry's bytes are no
-/// text or an entry has no `=`, which the serializer would add.
+/// text, an entry has no `=`, which the serializer would add, or they are more than are read into nodes.
 fn form(s: &str) -> Option<Vec<Node>> {
     let mut nodes = vec![node(0, None, NodeValue::Fields(0))];
     for entry in s.split('&') {
+        if nodes.len() == MOST_NODES {
+            return None;
+        }
         let (name, value) = entry.split_once('=')?;
         let value = leaf(LeafKind::String, form_decoded(value)?);
         nodes.push(node(1, Some(form_decoded(name)?), value));
@@ -378,10 +385,24 @@ mod tests {
     }
 
     #[test]
-    fn nesting_costs_no_stack() {
-        let n = 200_000;
-        let s = "[".repeat(n) + &"]".repeat(n);
-        assert_eq!(composed("application/json", s.as_bytes()).nodes.len(), n);
+    fn a_body_of_too_many_nodes_is_one_text() {
+        let nested = |n: usize| "[".repeat(n) + &"]".repeat(n);
+        let listed = |n: usize| format!("[1{}]", ",1".repeat(n - 2));
+        let form = |n: usize| format!("a={}", "&a=".repeat(n - 2));
+        let sent = "application/x-www-form-urlencoded";
+        for (mime, of, most) in [
+            (
+                "",
+                &nested as &dyn Fn(usize) -> String,
+                ABSOLUTE_MAX_DEPTH + 1,
+            ),
+            ("", &listed, MOST_NODES),
+            (sent, &form, MOST_NODES),
+        ] {
+            assert_eq!(composed(mime, of(most).as_bytes()).nodes.len(), most);
+            assert_eq!(composed(mime, of(most + 1).as_bytes()).nodes.len(), 1);
+        }
+        assert_eq!(composed("", nested(200_000).as_bytes()).nodes.len(), 1);
     }
 
     #[test]

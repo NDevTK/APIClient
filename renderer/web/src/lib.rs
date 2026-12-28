@@ -100,6 +100,7 @@ pub mod notification;
 pub mod observer;
 pub mod others;
 pub mod own_page;
+pub mod pace;
 mod page_focus;
 mod paint_timing;
 pub mod parent;
@@ -179,6 +180,7 @@ pub mod vitals;
 pub mod wasm;
 pub mod web_socket;
 pub mod window;
+mod window_features;
 pub mod worker;
 pub mod xml_markup;
 pub mod xpath;
@@ -209,6 +211,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
     Kind::of::<rendering::Frames>(),
+    Kind::of::<pace::Pace>(),
     Kind::of::<vitals::Vitals>(),
     Kind::of::<smil::Moving>(),
     Kind::of::<request::Request>(),
@@ -737,6 +740,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         stopping::WINDOW,
         navigation::WINDOW,
                 ambient::VIEWS,
+        window_features::WINDOW,
         focus::WINDOW,
         view::WINDOW,
     ]),

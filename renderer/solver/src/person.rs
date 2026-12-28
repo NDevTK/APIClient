@@ -55,6 +55,11 @@ pub enum Input {
     AsksToLeave(u32),
     Retires(u32),
     Stops(u32),
+    /// Who runs the page wants to know when the document of this number is painted as it is then: see `Explorer::is_drawn`.
+    Draws {
+        document: u32,
+        number: u32,
+    },
     /// See `Changed::Picker`.
     Picker {
         number: u32,
@@ -301,7 +306,11 @@ impl Input {
                 number: *number,
                 sizes: *sizes,
             },
-            Input::Goes(_) | Input::Joins { .. } | Input::Reads { .. } | Input::Answers { .. } => {
+            Input::Goes(_)
+            | Input::Joins { .. }
+            | Input::Reads { .. }
+            | Input::Draws { .. }
+            | Input::Answers { .. } => {
                 unreachable!("the page does something with it")
             }
         }
@@ -313,6 +322,8 @@ pub(crate) struct Person {
     /// The path while it waits, and when the page does something by itself, where that is known.
     asleep: Option<Waiting>,
     due: Option<f64>,
+    /// Whether the frame that shows what the person did last is still to come.
+    is_awaited: bool,
     /// What the person did that the page has not come to, with the moment of each.
     inputs: VecDeque<(f64, Input)>,
     /// When the last of all was done.
@@ -418,6 +429,10 @@ impl Explorer<'_> {
                         self.drops_gone();
                         self.pictures.iter_mut().for_each(|of| of.begins(number));
                     }
+                    Input::Draws { document, number } => {
+                        self.pages.waits_again(world);
+                        self.draws(document, number);
+                    }
                     Input::Reads { number, text } => {
                         let text = text.map(|text| Value::name(self.store.name(&text).0));
                         self.pages.feed(world, number, text);
@@ -445,6 +460,18 @@ impl Explorer<'_> {
         true
     }
 
+    /// Whether something that the person did, or an answer, waits for the page.
+    pub(crate) fn hears_outside(&mut self, here: &mut Here) -> bool {
+        let person = self.person.as_ref().expect("the visit is alone");
+        let is_there = |(at, _): &(f64, Input)| *at <= self.gone;
+        if person.inputs.front().is_some_and(is_there) {
+            return true;
+        }
+        let start = self.pages.interpreter.start;
+        self.next_answer(here)
+            .is_some_and(|given| given.at - start <= self.gone)
+    }
+
     /// When the visit, which rests, has a frame for its animations alone, if the person sees one move. At one moment the page's own frame comes
     /// first, which shows what moves as well: two clocks that count from other moments round it by less than a millisecond.
     pub fn moves_at(&self) -> Option<f64> {
@@ -458,7 +485,9 @@ impl Explorer<'_> {
         self.assumes(&mut here);
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         self.pages.waits_again(&mut self.world);
-        let person = self.person.as_ref().expect("the visit is alone");
+        let is_awaited = self.pages.is_awaited(&mut self.world);
+        let person = self.person.as_mut().expect("the visit is alone");
+        person.is_awaited = is_awaited;
         // It may go on for ever, and what it came to that is not built is said now.
         if person.due.is_none() || here.way.missed.is_some() {
             let thrown = Pages::thrown(&self.world);
@@ -468,6 +497,11 @@ impl Explorer<'_> {
         let stand = Stand::at(self.leave(), here.way);
         let person = self.person.as_mut().expect("just seen");
         person.asleep = Some(Waiting::at(stand));
+    }
+
+    /// Whether the visit, which rests, has yet to make the frame that shows what the person did last.
+    pub fn is_awaited(&self) -> bool {
+        self.person.as_ref().is_some_and(|person| person.is_awaited)
     }
 
     /// What the visit waits for behind a turn.

@@ -14,6 +14,7 @@ use crate::given::Given;
 use crate::import_map::ImportMap;
 use crate::load_timing::{self, Part};
 use crate::member::{Built, does, web};
+use crate::pace::Pace;
 use crate::performance;
 use crate::platform;
 use crate::refresh;
@@ -64,16 +65,19 @@ record! {
         pub frames_open: u32,
         /// When the window's time began, in milliseconds since 1970: see `leads`.
         start: f64,
+        /// The last number of a timer, and that of an idle callback.
+        last_timer: u32,
+        last_idle: u32,
         /// `Task`s as a heap: none is before the one at half its place.
         waiting: List<Value>,
-        /// The timers by their numbers, from 1 on.
-        timers: List<Value>,
+        /// The timers that have a turn to come, by their numbers, or none yet.
+        timers: Ref<Map>,
         pub frames: Ref<Frames>,
         pub vitals: Ref<Vitals>,
         /// Once a call was made that nobody made, see `uncalled`: what it gave, a hole until it returned, and then what was in `waiting` before.
         called: Ref<Row>,
-        /// The tasks of requestIdleCallback() by their numbers, from 1 on.
-        idles: List<Value>,
+        /// The same of requestIdleCallback(), whose tasks have one turn.
+        idles: Ref<Map>,
         /// HTML §3.1.3 "load timing info", as `load_timing` has it.
         pub times: Ref<Row>,
         /// HTML §8.1.3.3 "module map": the module scripts by their addresses, once there is one, and
@@ -180,7 +184,9 @@ impl Ready {
 pub fn new(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Loop> {
     let times = load_timing::new(interpreter.store, mem);
     let start = time(interpreter, mem);
-    let (frames, _) = mem.make::<Frames>(0);
+    let (pace, _) = mem.make::<Pace>(0);
+    let (frames, new) = mem.make::<Frames>(0);
+    new.pace = pace;
     let (vitals, _) = mem.make::<Vitals>(0);
     let (r, new) = mem.make::<Loop>(0);
     (new.script, new.times, new.start) = (Value::NULL, times, start);
@@ -278,6 +284,13 @@ fn pop(mem: &mut Mem, r: Ref<Loop>) -> Option<Value> {
     Some(first)
 }
 
+/// Has the path's clock show no less than the person's, where one has the page before them.
+pub fn catches_up(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    if time(interpreter, mem) < interpreter.real {
+        mem.edit(interpreter.path).time = interpreter.real;
+    }
+}
+
 /// What its clock shows, in milliseconds since 1970.
 pub fn time(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     mem.get(interpreter.path).time
@@ -357,9 +370,15 @@ pub fn queue_of_person<const N: usize>(
     mem: &mut Mem,
     machine: Machine,
     given: [Value; N],
-) {
-    let turn = Turn::Blocking;
-    queue_by(interpreter, mem, machine, given, -LAST, turn);
+) -> Value {
+    let r = make(mem, machine, given);
+    wait_at(interpreter, mem, r, -LAST, -LAST);
+    Value::handle::<{ tag::STATE }, _>(r)
+}
+
+/// Whether the next task is one of those, or ahead of the others in another way.
+pub fn is_first(due: f64) -> bool {
+    due < -LAST / 2.0
 }
 
 /// "Queue a global task", which runs the machine on these operands, and what stands for it: `cancel` takes it back.
@@ -559,34 +578,53 @@ pub const TIMERS: &[Built] = &[
     does("requestIdleCallback", |call| {
         let callback = call.given(0);
         let machine = web(call.interpreter.store).idle;
-        let r = make(call.mem, machine, [callback]);
         let all = of(call.interpreter, call.mem);
-        let idles = std::mem::take(&mut call.mem.edit(all).idles)
-            .push(call.mem, Value::handle::<{ tag::STATE }, _>(r));
-        let id = f64::from(idles.len());
-        call.mem.edit(all).idles = idles;
+        let own = call.mem.edit(all);
+        own.last_idle += 1;
+        let id = Value::number(own.last_idle.into());
+        let r = make(call.mem, machine, [callback, id]);
+        if call.mem.get(all).idles.is_none() {
+            let new = Map::new(call.mem);
+            call.mem.edit(all).idles = new;
+        }
+        let idles = call.mem.get(all).idles;
+        let me = Value::handle::<{ tag::STATE }, _>(r);
+        Map::add(call.interpreter.store, call.mem, idles, id, me, Value::HOLE);
         // Behind all that is due by now, since the time stands still until that is done.
         wait_at(call.interpreter, call.mem, r, 0.0, LAST);
-        Ok(Value::number(id))
+        Ok(id)
     }),
     does("cancelIdleCallback", |call| {
-        let id = call.given(0).as_number().expect("a number was made of it");
-        let idles = *call.mem.get(of(call.interpreter, call.mem)).idles;
-        if id >= 1.0
-            && let Some(found) = idles.get(call.mem, id as u32 - 1)
-        {
+        let idles = call.mem.get(of(call.interpreter, call.mem)).idles;
+        if let Some(found) = numbered(call.interpreter, call.mem, idles, call.given(0)) {
             call.mem.edit(task(found)).machine = Value::HOLE;
         }
         Ok(Value::UNDEFINED)
     }),
 ];
 
-/// requestIdleCallback §4.2 "invoke idle callbacks algorithm", for the one callback in `A`.
+/// Takes the one of this number out of these, if it is there.
+fn numbered(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    all: Ref<Map>,
+    id: Value,
+) -> Option<Value> {
+    let (all, store) = (all.some()?, interpreter.store);
+    let at = Map::find(store, mem, all, Value::number(id.as_number()?))?;
+    let found = Map::entry(mem, all, at)?.value;
+    Map::remove(store, mem, all, at);
+    Some(found)
+}
+
+/// requestIdleCallback §4.2 "invoke idle callbacks algorithm", for the one callback in `A`, whose number is in `B`.
 pub fn idle(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const THREW: i32 = 2;
     match s.stage() {
         0 => {
+            let idles = s.mem.get(of(s.interpreter, s.mem)).idles;
+            numbered(s.interpreter, s.mem, idles, s.at(B));
             let end = time(s.interpreter, s.mem) + 50.0;
             let next = due(s.interpreter, s.mem);
             let next = next.map(|next| time(s.interpreter, s.mem) + next);
@@ -645,10 +683,22 @@ fn start(call: &mut Call<'_, '_>, repeats: bool) -> Result<Value, Stop> {
     let given = *call.mem.get(call.mem.get(r).given).cells;
     given.set(call.mem, 0, me);
     let all = of(call.interpreter, call.mem);
-    let timers = std::mem::take(&mut call.mem.edit(all).timers).push(call.mem, me);
-    let nesting = call.mem.get(all).nesting;
-    let id = timers.len();
-    call.mem.edit(all).timers = timers;
+    if call.mem.get(all).timers.is_none() {
+        let new = Map::new(call.mem);
+        call.mem.edit(all).timers = new;
+    }
+    let own = call.mem.edit(all);
+    own.last_timer += 1;
+    let (id, nesting, timers) = (own.last_timer, own.nesting, own.timers);
+    let store = call.interpreter.store;
+    Map::add(
+        store,
+        call.mem,
+        timers,
+        Value::number(id.into()),
+        me,
+        Value::HOLE,
+    );
     let delay = held(delay.max(0.0), nesting);
     let new = call.mem.edit(r);
     (new.id, new.nesting) = (id, nesting.saturating_add(1));
@@ -664,15 +714,9 @@ fn held(delay: f64, nesting: u16) -> f64 {
 }
 
 fn clear(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let id = call.given(0).as_number().expect("a number was made of it");
-    let timers = *call.mem.get(of(call.interpreter, call.mem)).timers;
-    if id >= 1.0
-        && id <= f64::from(timers.len())
-        && let Some(found) = timers.get(call.mem, id as u32 - 1)
-        && found != Value::HOLE
-    {
+    let timers = call.mem.get(of(call.interpreter, call.mem)).timers;
+    if let Some(found) = numbered(call.interpreter, call.mem, timers, call.given(0)) {
         call.mem.edit(task(found)).machine = Value::HOLE;
-        timers.set(call.mem, id as u32 - 1, Value::HOLE);
     }
     Ok(Value::UNDEFINED)
 }
@@ -715,8 +759,8 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
                 return Next::Return(Value::UNDEFINED);
             }
             if every < 0.0 {
-                let timers = *s.mem.get(all).timers;
-                timers.set(s.mem, id - 1, Value::HOLE);
+                let timers = s.mem.get(all).timers;
+                numbered(s.interpreter, s.mem, timers, Value::number(id.into()));
                 return Next::Return(Value::UNDEFINED);
             }
             if is_aside {

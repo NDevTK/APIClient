@@ -1319,6 +1319,11 @@ fn shadow_trees_and_frames_animate_as_in_chrome() {
 }
 
 #[test]
+fn what_is_in_a_drawing_animates_as_in_chrome() {
+    check("animations-in-drawings");
+}
+
+#[test]
 fn keys_are_those_of_chrome() {
     check("idb-keys");
 }
@@ -1681,6 +1686,11 @@ fn a_page_hears_which_boxes_moved() {
 }
 
 #[test]
+fn a_page_hears_which_boxes_moved_in_one_that_carries_them() {
+    check("layout-shifts-carried");
+}
+
+#[test]
 fn a_page_hears_how_long_the_person_waited() {
     check("event-timing");
 }
@@ -1856,6 +1866,16 @@ fn images_of_drawings_load_as_in_chrome() {
 #[test]
 fn a_use_shows_what_another_file_has_as_in_chrome() {
     check("svg-use");
+}
+
+#[test]
+fn a_document_that_one_in_it_opens_keeps_its_origin() {
+    check("opened-from-within");
+}
+
+#[test]
+fn a_text_in_a_copy_has_its_faces() {
+    check("svg-use-text");
 }
 
 #[test]

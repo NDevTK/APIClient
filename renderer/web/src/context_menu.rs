@@ -11,11 +11,11 @@ use crate::editing::frame_selection;
 use crate::editing::selection_controller;
 use crate::editing::steps::{self, Place};
 use crate::member::web;
-use crate::request::Aim;
+use crate::request::{Aim, Disposition};
 use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
-use crate::{frames, history, image, keys, page_focus, pointer, tasks, typing, view, window};
+use crate::{frames, history, image, keys, pace, page_focus, pointer, tasks, typing, view, window};
 use renderer_dom::Kind;
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
@@ -51,14 +51,16 @@ pub enum Choice {
     SelectsAll,
     OpensLink,
     OpensImage,
+    OpensLinkApart,
 }
 
-const CHOICES: [Choice; 5] = [
+const CHOICES: [Choice; 6] = [
     Choice::Copies,
     Choice::Cuts,
     Choice::SelectsAll,
     Choice::OpensLink,
     Choice::OpensImage,
+    Choice::OpensLinkApart,
 ];
 
 /// The link that an element is in.
@@ -197,16 +199,21 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, choice: Choice) {
     let machine = web(interpreter.store).menu_does;
     let at = CHOICES.iter().position(|of| *of == choice);
     let given = [Value::int(at.expect("one of them") as i32)];
-    if !matches!(choice, Choice::OpensLink | Choice::OpensImage) {
+    if !matches!(
+        choice,
+        Choice::OpensLink | Choice::OpensLinkApart | Choice::OpensImage
+    ) {
         return page_focus::in_focused(interpreter, mem, |interpreter, mem| {
-            tasks::queue(interpreter, mem, machine, given);
+            tasks::queue_of_person(interpreter, mem, machine, given);
+            pace::is_awaited(interpreter, mem);
         });
     }
     let of = mem.get(window::site(interpreter, mem)).menu.some();
     let realm = of.and_then(|of| node::realm_of(mem, mem.get(of).owner()));
     if let Some(realm) = realm {
         frames::within(interpreter, mem, realm, |interpreter, mem| {
-            tasks::queue(interpreter, mem, machine, given);
+            tasks::queue_of_person(interpreter, mem, machine, given);
+            pace::is_awaited(interpreter, mem);
         });
     }
 }
@@ -224,12 +231,12 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
             let at = keys::target(s);
             s.run_last(web(store).selects_all, [Value::object(at)])
         }
-        Choice::OpensLink | Choice::OpensImage => {
+        Choice::OpensLink | Choice::OpensLinkApart | Choice::OpensImage => {
             let site = window::site(s.interpreter, s.mem);
             let at = s.mem.get(site).menu;
             let to = match choice {
-                Choice::OpensLink => link(s, at).and_then(|href| resolved(s, href)),
-                _ => image_of(s, at),
+                Choice::OpensImage => image_of(s, at),
+                _ => link(s, at).and_then(|href| resolved(s, href)),
             };
             let Some(to) = to else {
                 return Next::Return(Value::UNDEFINED);
@@ -237,7 +244,10 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
             let aim = Aim {
                 window: "_blank".to_owned(),
                 is_alone: true,
-                is_behind: true,
+                stands: match choice {
+                    Choice::OpensLinkApart => Disposition::Window,
+                    _ => Disposition::Behind,
+                },
                 ..Aim::default()
             };
             history::follow(s, to, aim, (Value::object(at), true))

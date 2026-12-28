@@ -13,6 +13,8 @@ use crate::value::{Item, Values};
 use crate::value_text;
 use renderer_base::Text;
 use renderer_content::store::{Name, Store};
+use renderer_dom::{Node, QName, Tree as _};
+use renderer_heap::{Mem, Ref};
 use std::sync::OnceLock;
 
 /// How long something takes in milliseconds, and how it goes.
@@ -303,6 +305,12 @@ pub fn moves(style: &Style) -> bool {
 /// `display: none`.
 pub fn is_none(style: &Style) -> bool {
     style.named("display").is(kw::NONE)
+}
+
+/// Whether what is in an element of this style has none itself. As in Chrome 159 a `g` that is not rendered keeps the styles of what is in it
+/// (svg_g_element.cc, `SVGGElement::CreateLayoutObject`), and no other element does.
+pub fn hides(store: &Store, mem: &Mem, r: Ref<Node>, style: &Style) -> bool {
+    is_none(style) && mem.get(r).name() != QName::svg(store.name("g"))
 }
 
 pub fn animates(style: &Style) -> bool {

@@ -25,7 +25,7 @@ use crate::security_policy::Container;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
 use crate::visibility;
-use crate::visit::{Framing, Visit, Window as Sizes};
+use crate::visit::{Bounds, Framing, Visit, Window as Sizes};
 use crate::worker::{self, Worker};
 use renderer_dom::custom::Agent;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
@@ -44,6 +44,7 @@ use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 use renderer_js::text;
 use renderer_js::unknown::example;
+use std::borrow::Cow;
 use url::Url;
 
 record! {
@@ -63,13 +64,15 @@ record! {
         pub watch: Ref<Watch>,
         /// Performance Timeline's "list of registered performance observer objects", and whether their task is queued.
         pub timeline: List<Value>,
-                pub timeline_is_queued: u32,
+                pub timeline_is_queued: u16,
         /// 1 once its document is no longer looked at: HTML §6.2 "visibility state".
-        pub is_hidden: u32,
+        pub is_hidden: u16,
         /// See `sensors`: by their places those that are about to say something.
         pub senses: u32,
         /// What a script of its document stated for it: see `referrer`.
         pub policy: u32,
+        /// One more than the number of its document once its frame shows another one, and 0 before.
+        pub left: u32,
         /// Its "policy container", or none before a policy or a response stated something of it.
         pub container: Ref<Container>,
         /// HTML §7.3.1.1 "session history entries".
@@ -179,6 +182,10 @@ record! {
         pub measured: u32,
         view: [u32; 2],
         outer: [u32; 2],
+        at: [i32; 2],
+        /// What these are but for what a script asked for since: see `is_asked`.
+        stood: [u32; 2],
+        stood_at: [i32; 2],
         screen: [u32; 2],
         /// How large the first was at the last frame, which told the page of it.
         framed: [u32; 2],
@@ -186,7 +193,7 @@ record! {
         margins: [u32; 2],
         /// 1 while the tab that it is in is behind another, whatever its document is.
         pub is_hidden: u32,
-        gap: u32,
+        is_popup: u32,
         /// `visit::Window::zoom`, and what it was at the last frame.
         zoom: f64,
         framed_zoom: f64,
@@ -432,11 +439,12 @@ pub fn open(
         let text = match (given, address) {
             (None, Some(address)) => {
                 let mut parts = address::parts(address.1).into_iter();
-                parts.find(|of| of.0 == *name).map_or(text, |of| of.1)
+                let part = parts.find(|of| of.0 == *name);
+                part.map_or(Cow::Borrowed(text), |of| of.1)
             }
-            _ => text,
+            _ => Cow::Borrowed(text),
         };
-        held.set(mem, i as u32, Value::name(interpreter.store.name(text).0));
+        held.set(mem, i as u32, Value::name(interpreter.store.name(&text).0));
         held.set(mem, (SOURCES.len() + i) as u32, Value::HOLE);
     }
     held = held.cut(mem, SOURCES.len() as u32 * 2);
@@ -654,7 +662,7 @@ fn placed(
             let part = parts
                 .find(|part| part.0 == of)
                 .expect("a part of an address");
-            Value::name(store.name(part.1).0)
+            Value::name(store.name(&part.1).0)
         }
     });
     List::default().extend(mem, texts.into_iter().chain(texts))
@@ -738,12 +746,32 @@ fn shows(
     platform::unforgeable(interpreter, mem, document, Home::Document);
 }
 
+/// What a window has of its origin and its cookies, for one whose own address says it no more.
+fn stands_for(mem: &mut Mem, window: Ref<Window>) -> Ref<Window> {
+    let of = mem.get(window);
+    let (document, creator, site, root) = (of.document, of.creator, of.site, of.root);
+    let held: Vec<Value> = of.held.iter(mem).collect();
+    let held = List::default().extend(mem, held);
+    let (r, new) = mem.make::<Window>(0);
+    (new.document, new.creator, new.held) = (document, creator, held);
+    (new.site, new.root) = (site, root);
+    r
+}
+
 /// The interpreter's window has its document at the address of this other one from now on, whose scripts gave it another text: HTML
-/// §8.4.1 "document open steps", step 13.
+/// §8.4.1 "document open steps", step 13. It keeps its origin, which it may be that the other one has from it.
 pub fn takes_address(interpreter: &Interpreter<'_>, mem: &mut Mem, by: Ref<Realm>) {
     let address = held_by(mem, of_realm(mem, by), "location.href");
     let own = window(interpreter, mem);
-    mem.edit(own).creator = mem.get(of_realm(mem, by)).creator;
+    let [first, before] = [of_realm(mem, by), own].map(|of| creator_of(mem, of));
+    let mut all = std::iter::successors(first, |window| creator_of(mem, *window));
+    let is_from_own = all.any(|of| of == own);
+    let creator = match is_from_own {
+        // One that was opened before has its origin from elsewhere already.
+        true => before.unwrap_or_else(|| stands_for(mem, own)),
+        false => first.unwrap_or(Ref::NONE),
+    };
+    mem.edit(own).creator = creator;
     let parts = text::whole(interpreter.store, mem, address).to_string();
     let held = *mem.get(own).held;
     for (name, part) in address::parts(&parts) {
@@ -751,7 +779,7 @@ pub fn takes_address(interpreter: &Interpreter<'_>, mem: &mut Mem, by: Ref<Realm
             .iter()
             .position(|of| of.0 == name)
             .expect("a source");
-        let part = Value::name(interpreter.store.name(part).0);
+        let part = Value::name(interpreter.store.name(&part).0);
         held.set(mem, place as u32, part);
         held.set(mem, (SOURCES.len() + place) as u32, part);
     }
@@ -783,11 +811,17 @@ pub fn creator_of(mem: &Mem, window: Ref<Window>) -> Option<Ref<Window>> {
     mem.get(window).creator.some()
 }
 
-/// The documents that a window has its origin from, each from the next.
-pub fn creators(mem: &Mem, window: Ref<Window>) -> Vec<Ref<Node>> {
+/// The documents that a window has its origin from, each from the next, with their addresses.
+pub fn creators(mem: &Mem, window: Ref<Window>) -> Vec<(Ref<Node>, Value)> {
     let creator = |window: Ref<Window>| mem.get(window).creator.some();
     let all = std::iter::successors(creator(window), |window| creator(*window));
-    all.map(|window| mem.get(window).document).collect()
+    let has = |window: Ref<Window>| {
+        (
+            mem.get(window).document,
+            held_by(mem, window, "location.href"),
+        )
+    };
+    all.map(has).collect()
 }
 
 /// What the visit has for one of `SOURCES`, whatever the path read there.
@@ -940,7 +974,10 @@ impl Extent {
             view: self.view,
             zoom: self.zoom,
             scale: self.scale,
-            outer: self.outer,
+            bounds: Bounds {
+                at: self.at,
+                size: self.outer,
+            },
             screen: self.screen,
             prefers_dark: self.scheme & scheme::ASKED != 0,
             owner: Framing {
@@ -949,13 +986,17 @@ impl Extent {
                 margins: self.margins.map(|margin| margin.checked_sub(1)),
             },
             is_hidden: self.is_hidden != 0,
+            is_popup: self.is_popup != 0,
         }
     }
 
     fn set(&mut self, of: Sizes) {
         self.is_hidden = of.is_hidden.into();
         (self.zoom, self.scale) = (of.zoom, of.scale);
-        (self.view, self.outer, self.screen) = (of.view, of.outer, of.screen);
+        self.is_popup = of.is_popup.into();
+        (self.view, self.screen) = (of.view, of.screen);
+        (self.at, self.outer) = (of.bounds.at, of.bounds.size);
+        (self.stood_at, self.stood) = (self.at, self.outer);
         self.scheme = u16::from(of.prefers_dark) * scheme::ASKED;
         self.scheme |= u16::from(of.owner.is_dark) * scheme::AROUND;
         self.scheme |= u16::from(!of.owner.has_bars) * scheme::BARE;
@@ -1014,22 +1055,27 @@ pub fn scheme(interpreter: &Interpreter<'_>, mem: &Mem) -> u16 {
 pub fn resizes(s: &mut Step<'_, '_>) -> Next {
     let cells = *s.mem.get(s.row(A)).cells;
     let side = |i| cells.get(s.mem, i).and_then(Value::as_number);
-    let pair = |i| [i, i + 1].map(|i| side(i).expect("a number for each side") as u32);
+    let number = |i| side(i).expect("a number for each side");
+    let pair = |i| [i, i + 1].map(|i| number(i) as u32);
     let extent = s.mem.get(window(s.interpreter, s.mem)).extent;
     let was = s.mem.get(extent).sizes();
     let new = Sizes {
         view: pair(0),
-        zoom: side(10).expect("a number"),
-        scale: side(11).expect("a number"),
-        outer: pair(2),
-        screen: pair(4),
-        prefers_dark: side(6) == Some(1.0),
+        zoom: side(13).expect("a number"),
+        scale: side(14).expect("a number"),
+        bounds: Bounds {
+            at: [2, 3].map(|i| number(i) as i32),
+            size: pair(4),
+        },
+        screen: pair(6),
+        prefers_dark: side(8) == Some(1.0),
         owner: Framing {
-            is_dark: side(7) == Some(1.0),
-            has_bars: side(8) == Some(1.0),
+            is_dark: side(9) == Some(1.0),
+            has_bars: side(10) == Some(1.0),
             ..was.owner
         },
-        is_hidden: side(9) == Some(1.0),
+        is_hidden: side(11) == Some(1.0),
+        is_popup: side(12) == Some(1.0),
     };
     visibility::set(s.interpreter, s.mem, new.is_hidden);
     s.mem.edit(extent).set(new);
@@ -1066,17 +1112,28 @@ pub fn resize(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
         to.owner.is_dark,
         to.owner.has_bars,
         to.is_hidden,
+        to.is_popup,
     ];
-    let schemes = schemes.map(u32::from);
-    let sides = [to.view, to.outer, to.screen].into_iter().flatten();
-    let sides = sides.chain(schemes);
-    let sides = sides
-        .map(f64::from)
-        .chain([to.zoom, to.scale])
-        .map(Value::number);
+    let sizes = [to.bounds.size, to.screen].into_iter().flatten();
+    let sides = to.view.into_iter().map(f64::from);
+    let sides = sides.chain(to.bounds.at.map(f64::from));
+    let sides = sides.chain(sizes.map(f64::from));
+    let sides = sides.chain(schemes.map(|is| f64::from(u8::from(is))));
+    let sides = sides.chain([to.zoom, to.scale]).map(Value::number);
     let sides = List::default().extend(mem, sides);
     let given = Row::value(Row::of(mem, sides));
     tasks::queue(interpreter, mem, web(interpreter.store).resizes, [given]);
+}
+
+/// A script reads that the window stands so, before that is said of it. How it stands until then.
+pub fn is_asked(interpreter: &Interpreter<'_>, mem: &mut Mem, bounds: Bounds) -> Bounds {
+    let extent = mem.get(window(interpreter, mem)).extent;
+    let of = mem.edit(extent);
+    (of.at, of.outer) = (bounds.at, bounds.size);
+    Bounds {
+        at: of.stood_at,
+        size: of.stood,
+    }
 }
 
 /// Something was drawn on a canvas, which changes what the page shows and no box of it.

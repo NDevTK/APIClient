@@ -15,6 +15,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { crates } from './crates.mjs';
 
 const argv = process.argv.slice(2);
 const die = (msg) => { console.error('[recgate] ' + msg); process.exit(2); };
@@ -93,7 +94,7 @@ async function calls(bin) {
 }
 
 /* The programs link Rust's library, whose own cycles are not judged. */
-async function renderer(crates) {
+async function renderer(asked) {
   const root = fileURLToPath(new URL('../renderer/', import.meta.url));
   const fixed = readFileSync(root + 'recursion.txt', 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => {
     const [name, reason] = l.split(': ');
@@ -103,22 +104,25 @@ async function renderer(crates) {
     return { name, is, met: false };
   });
   /* The renderer's tests link the crates beside it that it uses; the rasterizer has only its own. */
-  const which = crates.length ? [...crates.flatMap((c) => ['-p', c]), '--lib'] : ['-p', 'renderer-*', '-p', 'raster'];
+  const which = asked.length ? [...asked.flatMap((c) => ['-p', c]), '--lib'] : ['-p', 'renderer-*', '-p', 'raster'];
   const built = execFileSync('cargo', ['test', ...which, '--no-run', '--quiet', '--message-format=json'],
                              { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
   const programs = built.split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((m) => m.executable).filter(Boolean);
   if (!programs.length) die('cargo named no test program');
   const bad = new Set();
   let functions = 0;
+  /* The renderer's crates and those that it shares with the host, in a symbol and in the text of one. */
+  const shared = crates().filter((of) => !['host', 'messages', 'renderer', 'renderer_process'].includes(of));
+  const ours = { mangled: new RegExp(`renderer_|\\d(${shared.join('|')})\\d`), plain: new RegExp(`^<?(renderer_|(${shared.join('|')})::)`) };
   const reads = async (program) => {
     const { addr, edges } = await calls(program);
-    const own = [...addr.keys()].filter((n) => /renderer_|\d(audio|cookies|math|mime_sniff|request_headers|encoding|fonts|raster|unicode|url)\d/.test(n));
+    const own = [...addr.keys()].filter((n) => ours.mangled.test(n));
     if (!own.length) die(`${program} has no function of the renderer's crates, so its names were not read`);
     functions += own.length;
     for (const comp of cycles(edges)) {
       const names = execFileSync('c++filt', comp, { encoding: 'utf8' }).trim().split('\n').map((n) => n.replace(/\[[0-9a-f]+\]/g, ''));
       /* A library's own cycle over a closure of ours has our name in its type alone; if the closure is in it, by itself. */
-      if (!names.some((n) => /^<?(renderer_|audio::|cookies::|math::|mime_sniff::|request_headers::|encoding::|fonts::|raster::|unicode::|url::)/.test(n))) continue;
+      if (!names.some((n) => ours.plain.test(n))) continue;
       const known = fixed.find((f) => names.some((n) => f.is.test(n)));
       if (known) known.met = true; else bad.add(names.join(' -> '));
     }
@@ -126,7 +130,7 @@ async function renderer(crates) {
   /* Three at a time: each graph is held whole while it is judged. */
   const left = [...programs];
   await Promise.all([1, 2, 3].map(async () => { while (left.length) await reads(left.pop()); }));
-  if (crates.length) for (const f of fixed) f.met = true;
+  if (asked.length) for (const f of fixed) f.met = true;
   for (const line of bad) console.log(`[recgate] REFUSED ${line}`);
   for (const f of fixed) if (!f.met) console.log(`[recgate] renderer/recursion.txt names ${f.name}, which is in no cycle: take it out`);
   console.log(`[recgate] ${bad.size} cycle(s) not named in renderer/recursion.txt over ${functions} function(s) of the crates in ` +

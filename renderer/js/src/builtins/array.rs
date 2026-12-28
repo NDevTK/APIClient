@@ -751,15 +751,21 @@ pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
 /// of the two is unknown.
 pub fn is_same(s: &Step<'_, '_>, a: Value, b: Value, zero: bool) -> Result<bool, Next> {
     let store = s.interpreter.store;
-    let known = match (as_unknown(a), as_unknown(b)) {
+    match (as_unknown(a), as_unknown(b)) {
         (None, None) if zero => return Ok(operate::same_value_zero(store, s.mem, a, b)),
         (None, None) => return Ok(operate::strictly_equal(store, s.mem, a, b)),
-        (Some(_), Some(_)) => None,
-        (Some(_), None) => Some(b),
-        (None, Some(_)) => Some(a),
+        (Some(a), Some(b)) if zero && a == b => return Ok(true),
+        _ => {}
+    }
+    // The two differ where both are NaN, which nothing in JSON is.
+    let is_no_nan = |v: Value| match unknown::known(s.mem, v) {
+        Some(v) => !v.as_number().is_some_and(f64::is_nan),
+        None => {
+            let is_other = unknown::sort(s.mem, v).is_some_and(|sort| sort != Sort::Number);
+            is_other || spot::of(s.mem, v).is_some()
+        }
     };
-    // The two differ where both are NaN.
-    if zero && known.is_none_or(|v| v.as_number().is_some_and(f64::is_nan)) {
+    if zero && !is_no_nan(a) && !is_no_nan(b) {
         return Err(Next::Gap("whether an unknown is the same NaN"));
     }
     let question = Question::Compare(Compare::StrictEqual, a, b);

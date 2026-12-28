@@ -360,6 +360,15 @@ fn now() -> i64 {
     i64::try_from(s).expect("seconds since the epoch fit i64")
 }
 
+/// The address by which a document reads and writes cookies: HTML §3.1.4 "cookie-averse Document object" has none, nor has one whose origin is no
+/// one else's. One that no server brought has those of its origin.
+fn cookie_url(document: &DocumentRecord) -> Option<Url> {
+    let own = address_of(&document.origin)?;
+    let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
+    let is_brought = matches!(url.scheme(), "http" | "https");
+    Some(if is_brought { url } else { own })
+}
+
 fn jar_uri(u: &Url) -> Uri<'_> {
     let host = match u.host() {
         Some(url::Host::Domain(_)) => Host::Domain(u.host_str().unwrap_or("")),
@@ -468,12 +477,6 @@ impl Preview {
 
     pub fn body(&self) -> Option<&[u8]> {
         self.act.request.body.as_deref()
-    }
-
-    /// Whether the person is asked before it leaves: it spends their session, or its method may change something (RFC
-    /// 9110 §9.2.1 Safe Methods).
-    pub fn confirmed_first(&self) -> bool {
-        !self.cookies.is_empty() || !matches!(self.method(), "GET" | "HEAD" | "OPTIONS")
     }
 }
 
@@ -1754,10 +1757,9 @@ impl ZoneFetch {
     /// HTML §3.1.4 `document.cookie` as the document reads it: a set-cookie-string for each cookie that it may see. None of one whose origin
     /// is no one else's.
     pub fn document_cookies(&mut self, document: &DocumentRecord) -> Vec<String> {
-        let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
-        if matches!(document.origin, Origin::Opaque(_)) {
+        let Some(url) = cookie_url(document) else {
             return Vec::new();
-        }
+        };
         let same_site = !document.is_cross_site;
         let view = self.jar.document_view(jar_uri(&url), same_site, now());
         view.iter()
@@ -1772,7 +1774,9 @@ impl ZoneFetch {
 
     /// The document sets a cookie by this set-cookie-string.
     pub fn document_sets_cookie(&mut self, document: &DocumentRecord, cookie: &str) {
-        let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
+        let Some(url) = cookie_url(document) else {
+            return;
+        };
         let source = Source::NonHttp {
             same_site: !document.is_cross_site,
         };
@@ -2941,7 +2945,7 @@ pub(crate) mod tests {
             address,
             cache_mode: CacheMode::Default,
             by: None,
-            is_person: true,
+            whose: crate::page_leave::Whose::Person,
             form: None,
         })
     }
@@ -3306,7 +3310,6 @@ pub(crate) mod tests {
             "https://app.test",
         );
         assert_eq!(own.cookies, ["strict", "open", ""]);
-        assert!(own.confirmed_first());
         let has = |p: &Preview, n: &str, v: &str| {
             p.headers()
                 .iter()

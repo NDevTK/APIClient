@@ -416,25 +416,30 @@ fn bytes_say_what_of_them_is_unknown() {
     assert_eq!(told, ["/x?held from 3"; 6]);
 }
 
-/// Faces that nobody has at first.
+/// Faces that nobody has at first, or but one that has all but this unit.
 struct Late {
     is_there: Arc<AtomicBool>,
+    lacks: Option<u16>,
     ahem: Ahem,
 }
 
+impl Late {
+    fn has(&self, text: &[u16]) -> bool {
+        let is_met = self.lacks.is_none_or(|lacks| text.contains(&lacks));
+        !is_met || self.is_there.load(Ordering::Relaxed)
+    }
+}
+
 impl Faces for Late {
-    fn there(&mut self, _: &TextStyle, _: &[u16]) -> There {
-        match self.is_there.load(Ordering::Relaxed) {
+    fn there(&mut self, _: &TextStyle, text: &[u16]) -> There {
+        match self.has(text) {
             true => There::Yes,
             false => There::Comes,
         }
     }
 
     fn metrics(&mut self, style: &TextStyle) -> Metrics {
-        assert!(
-            self.is_there.load(Ordering::Relaxed),
-            "measured before it came"
-        );
+        assert!(self.has(&[]), "measured before it came");
         self.ahem.metrics(style)
     }
 
@@ -445,10 +450,7 @@ impl Faces for Late {
         units: Units,
         to: &mut Vec<f32>,
     ) -> Others {
-        assert!(
-            self.is_there.load(Ordering::Relaxed),
-            "measured before it came"
-        );
+        assert!(self.has(text), "measured before it came");
         self.ahem.advances(style, text, units, to)
     }
 
@@ -503,12 +505,148 @@ fn a_size_waits_for_the_faces_that_it_needs() {
     let comes = Arc::new(AtomicBool::new(false));
     let late = Late {
         is_there: comes.clone(),
+        lacks: None,
         ahem: Ahem::read(),
     };
     let markup = "<body style='font-size:20px'><b id=b>xx</b><script>print(getComputedStyle(b.parentNode).height, b.offsetWidth); requestAnimationFrame(() => print(b.offsetHeight))</script>";
     let (printed, rested, rest) = measured(markup, Some(Box::new(late)), &comes);
     assert_eq!((rested, rest), (2, Rest::Done), "{printed:?}");
     assert_eq!(printed, ["704px 40", "20"]);
+}
+
+/// The object of a computed style says the size of a box whose text needs another face than those before it, however it is asked.
+#[test]
+fn a_computed_size_waits_for_a_later_face() {
+    for reads in [
+        "s.width",
+        "s.getPropertyValue('width')",
+        "({ ...s }).width",
+        "Object.entries(s).find(([of]) => of === 'width')[1]",
+    ] {
+        let comes = Arc::new(AtomicBool::new(false));
+        let late = Late {
+            is_there: comes.clone(),
+            lacks: Some(0x79),
+            ahem: Ahem::read(),
+        };
+        let markup = format!(
+            "<body style='font-size:20px'><b id=b style='float:left'>xx</b><script>const s = getComputedStyle(b); print(s.width); b.textContent = 'yyy'; print({reads}, s.height)</script>"
+        );
+        let (printed, rested, rest) = measured(&markup, Some(Box::new(late)), &comes);
+        assert_eq!((rested, rest), (2, Rest::Done), "{reads}: {printed:?}");
+        assert_eq!(printed, ["40px", "60px 20px"], "{reads}");
+    }
+}
+
+/// The looks of a frame for the largest paint and for shifts go with what it changed, and not with how much there is.
+#[test]
+fn a_frame_looks_at_what_changed_alone() {
+    let markup = "<!doctype html><body><script>
+        for (let i = 0; i < 30; i++) { const row = document.createElement('div'); document.body.append(row);
+            for (let j = 0; j < 100; j++) { const cell = document.createElement('p'); cell.textContent = 'a word'; row.append(cell); } }
+        for (const type of ['largest-contentful-paint', 'layout-shift']) new PerformanceObserver(() => {}).observe({ type, buffered: true });
+        const cells = document.querySelectorAll('p'), frames = (n) => new Promise((r) => { const next = () => n-- ? requestAnimationFrame(next) : r(); next(); });
+        (async () => { await frames(3); print('there'); cells[1500].textContent = 'two words'; await frames(3); print('a text');
+            cells[1500].style.color = 'red'; await frames(3); print('a colour'); document.title = 'x'; document.body.dataset.k = 1; await frames(3); print('nothing');
+            cells[2990].style.height = '90px'; await frames(3); print('nine moved'); })();
+        </script>";
+    let store = renderer_page::asked_store();
+    let mut pages = Pages::new(&store);
+    pages.measures_with(Box::new(Ahem::read()));
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    pages.open(&mut world, &Visit::of(&[]));
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+    let (mut looked, mut is_done) = (Vec::new(), false);
+    while !is_done {
+        match pages.run(&mut world, &mut Work::new(64)) {
+            Rest::Quantum | Rest::Script(interpret::Rest::Quantum) | Rest::Waits { .. } => {}
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
+            Rest::Done => is_done = true,
+            rest => panic!("{rest:?}"),
+        }
+        while looked.len() < pages.interpreter.printed.len() {
+            looked.push(pages.looked());
+        }
+    }
+    let each: Vec<usize> = looked.windows(2).map(|of| of[1] - of[0]).collect();
+    assert_eq!(looked.len(), 5, "{:?}", pages.interpreter.printed);
+    assert!(looked[0] >= 6000, "{looked:?}");
+    // For both looks the root, the body, the row and the cell, and in the last the nine behind it.
+    let most = each.iter().max();
+    assert!(most <= Some(&(2 * 13)), "{looked:?}");
+}
+
+/// What had its turn is let go of: a page that asks for one turn after the other, as one that waits for something does, keeps its size.
+#[test]
+fn a_page_that_waits_for_ever_keeps_its_size() {
+    let held = |asks: &str, count: u32| {
+        let page = format!(
+            "<script>let left = {count}; const takes_back = () => {{ clearTimeout(setTimeout(turn, 9)); cancelIdleCallback(requestIdleCallback(turn)); }};
+                const turn = () => {{ if (left--) {{ {asks} }} else print('through'); }}; turn();</script>"
+        );
+        let store = renderer_page::asked_store();
+        let mut pages = Pages::new(&store);
+        let mut world = World::new(&renderer_page::heap(1 << 32));
+        pages.open(&mut world, &Visit::of(&[]));
+        let parser = Pages::parser(&world);
+        let markup = Value::name(store.name(&page).0);
+        Parser::feed(&mut world.mem, parser, markup);
+        Parser::close(&mut world.mem, parser);
+        loop {
+            match pages.run(&mut world, &mut Work::new(1 << 16)) {
+                Rest::Quantum | Rest::Script(interpret::Rest::Quantum) | Rest::Waits { .. } => {}
+                Rest::Script(interpret::Rest::Missing(code)) => {
+                    renderer_js::make(&store, code, u32::MAX).expect("built")
+                }
+                Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
+                    renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+                }
+                Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
+                Rest::Done => break,
+                rest => panic!("{rest:?}"),
+            }
+        }
+        assert_eq!(pages.interpreter.printed.len(), 1);
+        world.collect();
+        world.held()
+    };
+    for asks in [
+        "takes_back(); requestIdleCallback(turn);",
+        "takes_back(); setTimeout(turn, 1);",
+        "queueMicrotask(turn);",
+    ] {
+        let [few, many] = [1_000, 50_000].map(|count| held(asks, count));
+        assert!(many < few + (64 << 10), "{asks}: {few} and {many} bytes");
+    }
+}
+
+/// Pages of WPT that ended a renderer once: a break that would be a container, a box that sticks in a `foreignObject`, and more rules than a
+/// cascade has room for in one of its numbers.
+#[test]
+fn odd_pages_are_laid_out() {
+    let markups = [
+        "<br style='container-type:inline-size; display:block;'><wbr style='container-type:inline-size; display:block;'>",
+        "<svg><foreignObject id=target><div style='position: sticky; top: 0;'></div></foreignObject></svg><script>document.body.offsetTop;
+            target.style.overflow = 'visible'; document.elementFromPoint(1, 1); document.body.offsetTop</script>",
+        "<style></style><script>document.querySelector('style').innerText = `input { border: 1px solid }`.repeat(2 << 16);</script><input id=i>
+            <script>print(getComputedStyle(i).borderTopStyle)</script>",
+    ];
+    for markup in markups {
+        let markup = format!("{markup}<script>print(document.body.offsetWidth)</script>");
+        let faces = Box::new(Ahem::read());
+        let (printed, _, rest) = measured(&markup, Some(faces), &AtomicBool::new(true));
+        assert_eq!(rest, Rest::Done, "{printed:?}");
+        assert_eq!(printed.last().map(String::as_str), Some("1264"), "{markup}");
+    }
 }
 
 /// Without any face a size would be made up, and a page that caught an error would go another way than in a browser.

@@ -57,6 +57,8 @@ struct Channel {
     news: BTreeSet<Id>,
     /// Messages for its documents, each with who sent it and how many bytes that one said.
     posts: VecDeque<Delivery>,
+    /// How much they count for, by `Post::weight`.
+    weight: u64,
     /// The window that has the focus, until the renderer is told of it, as `Goes::Focus` has it.
     focus: Option<(Id, bool)>,
     /// The windows that are closed for it because they are in another group now: what they show is of nobody's origin for it before that.
@@ -65,6 +67,8 @@ struct Channel {
 
 /// A message that goes to a renderer once that reads what it was sent before.
 struct Delivery {
+    /// See `Post::weight`.
+    weight: u32,
     from: (PageId, Id),
     to: Id,
     origin: Str<1024>,
@@ -196,6 +200,7 @@ impl Windows {
             last: 0,
             news: BTreeSet::new(),
             posts: VecDeque::new(),
+            weight: 0,
             focus: None,
             apart: BTreeSet::new(),
         };
@@ -270,9 +275,14 @@ impl Windows {
         all
     }
 
-    /// Whether the renderer of this container's page said its window, so that another may have its document.
-    pub fn has(&self, container: PageId, window: Navigable) -> bool {
-        window.is_given_here() && self.of(container, window).is_some()
+    /// The window that this page knows by the number, where it is that of a frame in a document which the page shows: the one kind whose document its
+    /// renderer has a say in. Its own, those around it and those of tabs are none.
+    pub fn frame(&self, container: PageId, window: Navigable) -> Option<Id> {
+        let id = self
+            .at(container, window)
+            .filter(|_| window.is_given_here())?;
+        let around = self.all[&id].around?;
+        (self.all[&around].shown == Some(container)).then_some(id)
     }
 
     /// The document of this window, whose container is in a document of `container`, is to be another one.
@@ -366,10 +376,13 @@ impl Windows {
     pub fn forgets(&mut self, page: PageId) {
         let posts = self.channels.remove(&page).map(|of| of.posts);
         for Delivery {
-            from, value, ports, ..
+            from,
+            weight,
+            ports,
+            ..
         } in posts.unwrap_or_default()
         {
-            self.ports.owed.push((from.0, value.len() as u32));
+            self.ports.owed.push((from.0, weight));
             self.ports.drops(ports);
         }
         self.ports.closes(page);
@@ -544,9 +557,10 @@ impl Windows {
     /// Takes a message of a document of this page. One that is for no window, or for no such origin, nobody is to have.
     pub fn posts(&mut self, page: PageId, post: Post) {
         let Post { to, ports, value } = post;
+        let weight = Post::weight(value.len(), ports.len());
         let ports = self.ports.go(page, &ports);
         let (from, to, target) = match to {
-            To::Port { port } => return self.ports.posts(page, port, value, ports),
+            To::Port { port } => return self.ports.posts((page, port), weight, value, ports),
             To::Window { from, to, target } => (from, to, target),
         };
         let is_its = |id: &Id| self.all.get(id).is_some_and(|of| of.shown == Some(page));
@@ -564,16 +578,24 @@ impl Windows {
         let (Some(from), Some(to), Some(origin), Some(channel)) =
             (from, to, origin, channel.filter(is_for))
         else {
-            self.ports.owed.push((page, value.len() as u32));
+            self.ports.owed.push((page, weight));
             return self.ports.drops(ports);
         };
+        channel.weight += u64::from(weight);
         channel.posts.push_back(Delivery {
+            weight,
             from: (page, from),
             to,
             origin,
             value,
             ports,
         });
+    }
+
+    /// Whether so much waits for the renderer of this page as for none that reads. Who posted it may be gone.
+    pub fn is_unread(&self, page: PageId) -> bool {
+        const MOST: u64 = 256 << 20;
+        self.channels.get(&page).is_some_and(|of| of.weight > MOST)
     }
 
     /// The pages that are to hear something.
@@ -606,6 +628,7 @@ impl Windows {
         let Some(delivery) = channel.posts.pop_front() else {
             return self.next_of_port(page);
         };
+        channel.weight -= u64::from(delivery.weight);
         let number = |id| channel.numbers.get(&id).copied();
         // One that is gone by now is no window there.
         let none = Navigable(u32::MAX);
@@ -615,7 +638,7 @@ impl Windows {
             origin: delivery.origin,
         };
         let value = delivery.value;
-        self.ports.owed.push((delivery.from.0, value.len() as u32));
+        self.ports.owed.push((delivery.from.0, delivery.weight));
         let ports = self.ports.gives(page, delivery.ports);
         Some(Goes::Message(Posted { from, ports, value }))
     }
@@ -623,14 +646,7 @@ impl Windows {
     fn next_of_port(&mut self, page: PageId) -> Option<Goes> {
         Some(match self.ports.next(page)? {
             Comes::Closes(port) => Goes::PortCloses(port),
-            Comes::Letter {
-                to,
-                value,
-                ports,
-                by,
-            } => {
-                let bytes = value.len() as u32;
-                self.ports.owed.extend(by.map(|by| (by, bytes)));
+            Comes::Letter { to, value, ports } => {
                 let from = From::Port { port: to };
                 Goes::Message(Posted { from, ports, value })
             }
@@ -689,6 +705,7 @@ impl Windows {
                         window: channel.number(id),
                         opener: openers,
                         name,
+                        popup: None,
                     });
                 };
                 // Those before it that the renderer does not know come later and stand where they are then.
@@ -956,6 +973,23 @@ mod tests {
     }
 
     #[test]
+    fn a_page_has_a_say_in_the_documents_of_its_own_frames_alone() {
+        let (mut windows, pages) = tab();
+        let name = (Navigable(9), Navigable::OWN, name("popup"));
+        windows.opened(pages[0], name).expect("a tab of its own");
+        let its = |window: Navigable| windows.frame(pages[0], window).is_some();
+        assert!([1, 2, 3].into_iter().map(Navigable).all(its));
+        // The tab that it opened, itself, one that nobody has said, and the frame of another page in the third of its own.
+        assert!(
+            ![Navigable(9), Navigable::OWN, Navigable(4), other(0)]
+                .into_iter()
+                .any(its)
+        );
+        // The window around another page is none of that one's.
+        assert!(windows.frame(pages[1], other(0)).is_none());
+    }
+
+    #[test]
     fn each_renderer_hears_of_the_windows_of_the_others() {
         let (mut windows, pages) = tab();
         let own = Navigable::OWN;
@@ -1072,7 +1106,7 @@ mod tests {
             post(other(1), other(0), "*"),
             post(own, own, "*"),
         ] {
-            assert_eq!(posts(wrong), [(pages[1], 3)]);
+            assert_eq!(posts(wrong), [(pages[1], Post::weight(3, 0))]);
         }
         for (page, from, count) in [(pages[0], Navigable(3), 2), (pages[2], other(0), 1)] {
             for _ in 0..count {
@@ -1086,7 +1120,10 @@ mod tests {
                     origin,
                 };
                 assert_eq!(posted.from, window);
-                assert_eq!(std::mem::take(&mut windows.ports.owed), [(pages[1], 3)]);
+                assert_eq!(
+                    std::mem::take(&mut windows.ports.owed),
+                    [(pages[1], Post::weight(3, 0))]
+                );
             }
         }
         assert_eq!(windows.waiting(), []);
@@ -1190,6 +1227,7 @@ mod tests {
                 window,
                 opener: Some(Navigable(3)),
                 name: name("popup"),
+                popup: None,
             },
             shows(window, B),
         ];

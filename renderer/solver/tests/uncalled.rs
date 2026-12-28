@@ -535,3 +535,23 @@ fn what_is_only_asked_for_is_no_field() {
         ]
     );
 }
+
+/// A client of an interface puts what its caller gives over the parts of a request that it says itself: these are the page's own and known.
+#[test]
+fn what_a_caller_gives_leaves_the_address_as_it_is() {
+    let script = "const send = async ({ path, query, body, ...rest }) =>
+            fetch(path + (query ? '?' + Object.keys(query) : ''), { ...rest, body: body && JSON.stringify(body) });
+        window.api = { all: (more = {}) => send({ path: 'api/v1/all', method: 'GET', format: 'json', ...more }),
+            one: (id, more = {}) => send({ path: `api/v1/one/${id}`, method: 'POST', ...more }) };";
+    let all = all_parts(script);
+    let first: Vec<_> = all
+        .iter()
+        .take(2)
+        .map(|[method, to, _]| (&method[..], &to[..]))
+        .collect();
+    let expected = [
+        ("POST", "https://a.test/p/api/v1/one/{}"),
+        ("GET", "https://a.test/p/api/v1/all"),
+    ];
+    assert_eq!(first, expected);
+}

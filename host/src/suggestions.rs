@@ -643,7 +643,8 @@ mod tests {
         assert!(of.gives_back(), "the list goes");
         assert!(of.rows.is_empty() && !of.gives_back());
         // One that is open in a tab leads there.
-        let tab = crate::tab_strip_model::TabStripModel::new(()).active();
+        let of = crate::browser_list::BrowserList::new(());
+        let tab = of.active(of.front());
         let tabs = [(tab, "https://b.test/?end".to_owned())];
         let known = Known {
             tabs: &tabs,

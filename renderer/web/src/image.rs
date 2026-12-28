@@ -545,9 +545,15 @@ pub fn of_style(
     let address = text::of_str(mem, address);
     let (_, _, found) = listed(interpreter, mem, address, how);
     if let Some((_, first)) = found {
-        let is_coming = mem.get(first).answer == Value::HOLE;
-        if is_coming && mem.get(first).purpose() != Use::Backdrop {
+        let of = mem.get(first);
+        let is_new = of.purpose() != Use::Backdrop && of.is_in_style == 0;
+        let is_there = of.answer != Value::HOLE;
+        if is_new {
             mem.edit(first).is_in_style = 1;
+        }
+        // The page may have been painted without it before the style asked.
+        if is_new && is_there {
+            is_in_style(interpreter, mem);
         }
         return;
     }
@@ -710,6 +716,34 @@ pub fn painted(
             _ => None,
         });
     own().into_iter().chain(named).collect()
+}
+
+/// Whether an element with this style may have another picture of these without a change of its own, since one is on its way.
+pub fn awaits(
+    store: &Store,
+    mem: &Mem,
+    (r, key): (Ref<Node>, Name),
+    images: Ref<Map>,
+    style: &Style,
+) -> bool {
+    let kept = property::kept(store, mem, r, key);
+    let kept: Option<Ref<Loader>> = kept.and_then(|kept| kept.as_handle::<{ tag::STATE }, _>());
+    let is_coming = kept.map(|kept| mem.get(kept)).is_some_and(|of| {
+        let answer = of.content.some().map(|content| mem.get(content).answer);
+        let is_none = matches!(answer, None | Some(Value::NULL | Value::FALSE));
+        let is_there = of.content == of.shown && answer != Some(Value::HOLE);
+        of.waits == Value::TRUE || !is_none && !is_there
+    });
+    let value = style.named("background-image");
+    is_coming
+        || value.items().iter().any(|item| match item {
+            Item::Url(at) => {
+                let address = value.values().texts[*at as usize].to_string();
+                let address = (&address[..], false);
+                entry(store, mem, images, address).is_none() || comes(store, mem, images, address)
+            }
+            _ => false,
+        })
 }
 
 /// What an `image` in a drawing shows, or none while it comes. `key`: `Thread::image`.

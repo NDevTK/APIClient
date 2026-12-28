@@ -3,11 +3,13 @@
 
 use raster::path::{Path, Point, Rect};
 
+use url::Url;
+
 use crate::edit_line::{EditLine, Field};
 use crate::lettering::{Sheet, Type, plain};
 use crate::page_view::Place;
 use crate::record_row::counted;
-use crate::screen::{Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
+use crate::screen::{Above, Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
 use crate::zoom_levels::Zooms;
 
 const STRIP: u32 = 0x00dd_e3ec;
@@ -17,7 +19,7 @@ const FIELD: u32 = 0x00ed_f1f7;
 const ALARM: u32 = 0x00fc_e8e6;
 
 /// In logical pixels: how high the strip and the toolbar are, how far a button is from the next, and how wide a tab may be.
-const STRIP_HEIGHT: f32 = 36.0;
+pub const STRIP_HEIGHT: f32 = 36.0;
 const BAR_HEIGHT: f32 = 44.0;
 const STEP: f32 = 34.0;
 const TAB_WIDTH: f32 = 260.0;
@@ -33,9 +35,18 @@ const BESIDE: [f32; 2] = [32.0, CROSS];
 /// How far a tab is below the window's upper edge.
 const ABOVE: f32 = 6.0;
 
-/// How high both are together, in window pixels.
-pub fn height(scale: f64) -> u32 {
-    (f64::from(STRIP_HEIGHT + BAR_HEIGHT) * scale).round() as u32
+/// How high the address of a popup is, in logical pixels. Chrome 159 on Linux has as much above its page, and so an engine takes it for a window
+/// that nobody has seen yet.
+pub const POPUP: u32 = 34;
+
+/// How high what is above the page is, in window pixels.
+pub fn height(above: Above, scale: f64) -> u32 {
+    let own = match above {
+        Above::Tabs => f64::from(STRIP_HEIGHT + BAR_HEIGHT),
+        Above::Address => f64::from(POPUP),
+        Above::Nothing => 0.0,
+    };
+    (own * scale).round() as u32
 }
 
 /// How wide each of so many tabs is in a window so wide, in logical pixels: beside them is room for the button that opens one.
@@ -121,6 +132,10 @@ pub fn lay_out(
         scale: scale as f32,
     };
     let right = width as f32 / bar.scale;
+    if shown.above() == Above::Address {
+        bar.origin(shown, right);
+        return (bar.places, None);
+    }
     let bottom = STRIP_HEIGHT + BAR_HEIGHT;
     bar.fill([0.0, 0.0, right, STRIP_HEIGHT], STRIP);
     bar.fill([0.0, STRIP_HEIGHT, right, bottom], PAPER);
@@ -201,7 +216,8 @@ impl Bar<'_> {
             true => self.turning([left + 18.0, middle], 5.5, BLUE),
             false => self.leaf([left + 18.0, middle]),
         }
-        let title = match (&of.title[..], &of.address[..]) {
+        let address = of.address.as_ref().map_or("", Url::as_str);
+        let title = match (&of.title[..], address) {
             _ if of.line.is_some() => return,
             ("", "") => "New tab",
             ("", address) => address,
@@ -349,6 +365,28 @@ impl Bar<'_> {
         ends[0]
     }
 
+    /// The address of a popup, which nobody edits. The end of its host is always there, since that says whose the page is.
+    fn origin(&mut self, shown: &Shown, right: f32) {
+        let bottom = POPUP as f32;
+        self.fill([0.0, 0.0, right, bottom], PAPER);
+        self.fill([0.0, bottom - 1.0, right, bottom], STRIP);
+        let area = self.area([12.0, 0.0, right - 12.0, bottom - 1.0]);
+        if area.is_empty() {
+            return;
+        }
+        let own = self.of(13.0);
+        let parts = parts(shown.front_tab().address.as_ref());
+        let host: f32 = parts[..2].iter().map(|(part, _)| own.width(part)).sum();
+        let mut x = area.left.min(area.right - host);
+        self.sheet.keep_in(Some(area));
+        for (part, ink) in parts {
+            x = self
+                .sheet
+                .text(own, [x, own.baseline(area.top, area.bottom)], part, ink);
+        }
+        self.sheet.keep_in(None);
+    }
+
     fn address(&mut self, shown: &Shown, [left, right]: [f32; 2]) {
         let sides = [
             left,
@@ -374,7 +412,7 @@ impl Bar<'_> {
         if within.is_empty() {
             return;
         }
-        let parts = parts(&shown.front_tab().address);
+        let parts = parts(shown.front_tab().address.as_ref());
         let edit = shown.editing.as_ref().ok_or(&parts[..]);
         let line = EditLine::draw(Field::Address, (self.sheet, self.scale), own, within, edit);
         self.line = Some(line);
@@ -403,14 +441,13 @@ fn has(findings: usize, requests: usize, is_early: bool) -> String {
 }
 
 /// An address with its host, which says whose the page is, darker than the rest.
-fn parts(address: &str) -> [(&str, u32); 3] {
-    let from = address.find("://").map_or(0, |at| at + 3);
-    let to = match from {
-        0 => 0,
-        from => address[from..]
-            .find(['/', '?', '#'])
-            .map_or(address.len(), |at| from + at),
-    };
+fn parts(address: Option<&Url>) -> [(&str, u32); 3] {
+    let host = address.and_then(|url| Some((url.front(), url.host_str()?)));
+    let (from, to) = host.map_or((0, 0), |(front, _)| {
+        let from = front.protocol().len() + "//".len();
+        (from, from + front.host().len())
+    });
+    let address = address.map_or("", Url::as_str);
     [
         (&address[..from], MUTED),
         (&address[from..to], INK),
@@ -422,6 +459,26 @@ fn parts(address: &str) -> [(&str, u32); 3] {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_host_is_the_one_that_the_page_is_of() {
+        let parts = |address: &str| {
+            let url = Url::parse(address, None).expect("an address");
+            parts(Some(&url)).map(|(part, _)| part.to_owned())
+        };
+        assert_eq!(
+            parts("https:\\a.test:8\\  https://b.test/?https://c.test/"),
+            [
+                "https://",
+                "a.test:8",
+                "/%20%20https://b.test/?https://c.test/"
+            ]
+        );
+        assert_eq!(
+            parts("about:blank?https://b.test/"),
+            ["", "", "about:blank?https://b.test/"]
+        );
+    }
+
     /// Numbers of a solver that did not run all that it could reach are said to be that.
     #[test]
     fn what_the_solver_has_says_that_it_ended_early() {
@@ -430,13 +487,5 @@ mod tests {
             has(3, 1, true),
             "3 proven \u{B7} 1 request \u{B7} ended early"
         );
-    }
-
-    #[test]
-    fn the_host_of_an_address_is_told_apart() {
-        let of = |address| parts(address).map(|(part, _)| part);
-        assert_eq!(of("https://a.test:8/x?y"), ["https://", "a.test:8", "/x?y"]);
-        assert_eq!(of("http://a.test"), ["http://", "a.test", ""]);
-        assert_eq!(of("about:blank"), ["", "", "about:blank"]);
     }
 }

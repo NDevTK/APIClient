@@ -8,19 +8,28 @@
 #[path = "hosts.rs"]
 mod hosts;
 
+use apiclient_messages::picture::{
+    Area, Backdrop, Cut, Embed, Frame, Ground, Layer, Number, Scroller, Step, Tile,
+};
+use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Did, Header, How, Input, Opens, Target};
+use apiclient_messages::visit::{
+    Delta, Did, Disposition, Header, How, Input, Opens, Owner, Size, Target, Zoom,
+};
+use apiclient_messages::windows::{Navigable, Post, To};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
+use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
 use apiclient_sandbox::{Channel, Role, lockdown};
 use hosts::{Asked, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
-use std::io::{Read, Write};
-use std::sync::Arc;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const PAGE: Document = Document(1);
@@ -89,7 +98,7 @@ fn for_frame(message: ToHost) -> ToHost {
             let empty = || Str::new("").expect("short");
             (*destination, *mode) = (Destination::Frame, Mode::Navigate);
             *frame = Some(FrameOf {
-                window: apiclient_messages::windows::Navigable(1),
+                window: Navigable(1),
                 name: empty(),
                 sandbox: 0,
                 allow: Str::new("").expect("short"),
@@ -98,6 +107,21 @@ fn for_frame(message: ToHost) -> ToHost {
                 replaces: true,
                 goes: 0,
             });
+        }
+    })
+}
+
+fn enters() -> Act {
+    asks(hosts::enters(PAGE, Navigable(1)))
+}
+
+fn in_window(window: Navigable, message: ToHost) -> ToHost {
+    with(message, |message| {
+        if let ToHost::Ask {
+            frame: Some(frame), ..
+        } = message
+        {
+            frame.window = window;
         }
     })
 }
@@ -167,27 +191,35 @@ fn crosses(own: &str, headers: &[(&str, &str)], says: impl FnOnce(&mut Shape<'_>
 
 /// A navigation to another origin.
 fn leaves(own: &str, method: &str, headers: &[(&str, &str)]) -> Vec<Act> {
-    let short = |text: &str| Str::new(text).expect("it is short");
     let headers = headers.iter().map(|(name, value)| Header {
         name: Str::new(*name).expect("it is short"),
         value: Str::new(*value).expect("it is short"),
     });
     let far = own.replace("localhost", "far.test");
-    let did = Did::Leaves {
-        to: Target {
-            method: Str::new(method).expect("it is short"),
-            address: short(&format!("{far}behind")),
-            headers: List::new(headers.collect()).expect("it is short"),
-            body: None,
-            replaces: false,
-            window: short(""),
-            policy: Str::new("").expect("it is short"),
-            download: None,
-            is_behind: false,
-            other: None,
-        },
+    let to = Target {
+        method: Str::new(method).expect("it is short"),
+        headers: List::new(headers.collect()).expect("it is short"),
+        ..to(&format!("{far}behind"))
     };
-    vec![asks(did_of(did))]
+    vec![asks(did_of(Did::Leaves { to }))]
+}
+
+/// Where a link leads.
+fn to(address: &str) -> Target {
+    let short = |text: &str| Str::new(text).expect("it is short");
+    Target {
+        method: Str::new("GET").expect("it is short"),
+        address: short(address),
+        headers: none(),
+        body: None,
+        replaces: false,
+        window: short(""),
+        policy: Str::new("").expect("it is short"),
+        download: None,
+        stands: Disposition::Front,
+        popup: None,
+        other: None,
+    }
 }
 
 fn did_of(did: Did) -> ToHost {
@@ -196,6 +228,37 @@ fn did_of(did: Did) -> ToHost {
         document: PAGE,
         bytes: Bytes::new(bytes).expect("it is short"),
         last: true,
+    }
+}
+
+fn none<T, const N: usize>() -> List<T, N> {
+    List::new(Vec::new()).expect("it is short")
+}
+
+/// A picture of the page with nothing in it, by its number.
+fn drawn(number: u32) -> ToHost {
+    ToHost::Drawn {
+        document: PAGE,
+        frame: Frame {
+            number,
+            at: 0,
+            width: 1000,
+            height: 1000,
+            left: 0,
+            top: 0,
+            wheels: 0,
+            across: 0,
+            down: 0,
+            thumb: 0,
+            track: 0,
+            holds: none(),
+            ground: 0,
+            scrollers: none(),
+            layers: none(),
+            tiles: none(),
+            backdrops: none(),
+            embeds: none(),
+        },
     }
 }
 
@@ -267,7 +330,28 @@ fn lies(own: &str) -> Vec<Lie> {
         (
             "gives up a frame that is elsewhere",
             true,
-            vec![asks(for_frame(ask(1, far))), cancel(1)],
+            vec![enters(), asks(for_frame(ask(1, far))), cancel(1)],
+        ),
+        (
+            "has a document for a window that is not there",
+            true,
+            vec![asks(for_frame(ask(1, &own("behind"))))],
+        ),
+        (
+            "has one for its own window as if a frame had it",
+            true,
+            vec![asks(in_window(
+                Navigable::OWN,
+                for_frame(ask(1, &own("behind"))),
+            ))],
+        ),
+        (
+            "has one for a window around it",
+            true,
+            vec![asks(in_window(
+                Navigable(Navigable::OTHERS),
+                for_frame(ask(1, &own("behind"))),
+            ))],
         ),
         (
             "gives up what was answered",
@@ -493,11 +577,14 @@ fn lies(own: &str) -> Vec<Lie> {
         (
             "has a frame go by a method that no form has",
             false,
-            vec![asks(with(for_frame(ask(1, &own("behind"))), |message| {
-                if let ToHost::Ask { method, .. } = message {
-                    *method = Str::new("DELETE").expect("short");
-                }
-            }))],
+            vec![
+                enters(),
+                asks(with(for_frame(ask(1, &own("behind"))), |message| {
+                    if let ToHost::Ask { method, .. } = message {
+                        *method = Str::new("DELETE").expect("short");
+                    }
+                })),
+            ],
         ),
         (
             "reports what is no report",
@@ -558,6 +645,32 @@ fn renderer() -> ! {
     }
     if let Some(own) = address.strip_suffix("/keeps") {
         keeps_a_key(&mut channel, reader, own);
+    }
+    if let Some(own) = address.strip_suffix("/left") {
+        speaks_as_a_left_one(&mut channel, reader, own);
+    }
+    if let Some((own, count)) = address.split_once("/posts") {
+        shows_a_poster(&mut channel, reader, own, count);
+    }
+    if let Some((own, count)) = address.split_once("/poster") {
+        let count = count.parse().expect("how many it posts");
+        posts_much(&mut channel, reader, own, count);
+    }
+    if let Some((own, place)) = address.split_once("/pictures") {
+        let place = place.parse().expect("the place of a lie");
+        shows_pictures(&mut channel, reader, own, place);
+    }
+    if let Some(own) = address.strip_suffix("/presses") {
+        passes_presses(&mut channel, reader, own, true);
+    }
+    if let Some(own) = address.strip_suffix("/forges") {
+        passes_presses(&mut channel, reader, own, false);
+    }
+    if let Some((own, what)) = address.split_once("/left-by/") {
+        does_as_it_is_left(&mut channel, reader, own, what);
+    }
+    if let Some(own) = address.strip_suffix("/spells") {
+        spells_its_address(&mut channel, reader, own);
     }
     if let Some(to) = to {
         goes_round(&mut channel, reader, &address, &to, is_visits);
@@ -746,6 +859,432 @@ fn keeps_a_key(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str)
     }
 }
 
+/// Its frame shows a document and then another one, and it goes on to speak as the first: once before the second spoke, as a page does that hears
+/// that it goes, and once behind that.
+fn speaks_as_a_left_one(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    let entered = hosts::enters(PAGE, Navigable(1));
+    channel.write_all(&frame(&entered)).expect("the zone hears");
+    let mut shows = |channel: &mut Channel, request: u32, path: &str| {
+        let asked = for_frame(ask(request, &format!("{own}/{path}")));
+        channel.write_all(&frame(&asked)).expect("the zone hears");
+        let (mut shown, mut is_there) = (None, false);
+        while !is_there {
+            next(channel, &mut reader, |message| {
+                match message {
+                    ToRenderer::FrameIs { document, .. } => shown = Some(*document),
+                    ToRenderer::Ended { .. } => is_there = true,
+                    _ => {}
+                }
+                is_there
+            });
+        }
+        shown.expect("a server has it")
+    };
+    let first = shows(channel, 1, "a");
+    let second = shows(channel, 2, "a");
+    let mut said = Vec::new();
+    let all = [
+        (first, "last"),
+        (second, "next"),
+        (first, "late"),
+        (PAGE, "after"),
+    ];
+    for (request, (by, what)) in (3..).zip(all) {
+        let cookie = Str::new(format!("{what}=1")).expect("short");
+        let did = Long::Did {
+            at: 0,
+            did: Did::Cookie { cookie },
+        };
+        said.extend(frame(&ToHost::Part {
+            document: by,
+            bytes: Bytes::new(did.bytes().expect("short")).expect("short"),
+            last: true,
+        }));
+        let asked = with(ask(request, &format!("{own}/{what}")), |message| {
+            if let ToHost::Ask {
+                document,
+                credentials,
+                at,
+                ..
+            } = message
+            {
+                (*document, *credentials, *at) = (by, Credentials::Include, request * 50);
+            }
+        });
+        said.extend(frame(&asked));
+    }
+    channel.write_all(&said).expect("the zone hears");
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// Its frame has a document of another site.
+fn shows_far(channel: &mut Channel, reader: &mut Reader<ToRenderer>, address: &str) {
+    let entered = hosts::enters(PAGE, Navigable(1));
+    channel.write_all(&frame(&entered)).expect("the zone hears");
+    let asked = for_frame(ask(1, address));
+    channel.write_all(&frame(&asked)).expect("the zone hears");
+    let is_there = |message: &ToRenderer| matches!(message, ToRenderer::Ended { request, .. } if request.0 == 1);
+    while !next(channel, reader, is_there) {}
+    let sized = ToHost::FrameSized {
+        document: PAGE,
+        request: Request(1),
+        size: Size {
+            width: 100,
+            height: 100,
+        },
+        zoom: Zoom::ONE,
+        owner: Owner::NONE,
+    };
+    channel.write_all(&frame(&sized)).expect("the zone hears");
+}
+
+/// It has a port of its frame's, which it never starts.
+fn shows_a_poster(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    own: &str,
+    count: &str,
+) -> ! {
+    let far = own.replace("localhost", "far.test");
+    shows_far(channel, &mut reader, &format!("{far}/poster{count}"));
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// It posts so many messages to that port, whatever the zone says of the room for them.
+fn posts_much(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str, count: usize) -> ! {
+    let port = Port(1);
+    let empty = || Bytes::new(vec![0; 30_000]).expect("short");
+    let goes = Goes {
+        port,
+        is_new: true,
+        heard: 0,
+    };
+    let to = To::Window {
+        from: Navigable::OWN,
+        // The page around it has the first number that the zone gives.
+        to: Navigable(Navigable::OTHERS),
+        target: Str::new("*").expect("short"),
+    };
+    let ports = List::new(vec![goes]).expect("short");
+    did_so(
+        channel,
+        Did::Posts {
+            post: Post {
+                to,
+                ports,
+                value: empty(),
+            },
+        },
+    );
+    let post = Post {
+        to: To::Port { port },
+        ports: none(),
+        value: empty(),
+    };
+    let post = frame(&did_of(Did::Posts { post }));
+    // Where it said too much, the zone may be gone by now.
+    (0..count).for_each(|_| _ = channel.write_all(&post));
+    let _ = channel.write_all(&frame(&ask(1, &format!("{own}/after"))));
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// The zone keeps so much of what one renderer posts for others and no more.
+fn posts_end_somewhere(programs: &Programs, count: usize, goes_on: bool) -> Result<(), String> {
+    let path = format!("/posts{count}");
+    let mut host = Host::start(
+        programs,
+        &path[1..],
+        Arc::new(answer),
+        &path,
+        Has::default(),
+    );
+    let found = waits_for(
+        &mut host,
+        "/after",
+        Duration::from_secs(if goes_on { 30 } else { 5 }),
+    )?;
+    host.stop()?;
+    (found == goes_on)
+        .then_some(())
+        .ok_or_else(|| host.states(format!("the poster goes on: {found}")))
+}
+
+/// Pictures of which the window finds what they name, or that end their renderer, and whether it goes on behind them.
+const PICTURES: [(&str, bool); 3] = [
+    ("numbers as large as they go", true),
+    ("a filter of a layer that there is not", false),
+    ("a frame in a layer that there is not", false),
+];
+
+/// The picture of this number that the lie at this place among `PICTURES` has.
+fn lying_picture(place: usize, number: u32) -> ToHost {
+    fn all<T: Clone, const N: usize>(of: T) -> List<T, N> {
+        List::new(vec![of; N]).expect("as many as there may be")
+    }
+    let far = Area {
+        left: 0,
+        top: 0,
+        right: u32::MAX,
+        bottom: u32::MAX,
+    };
+    let most = Number(f32::MAX);
+    let mut said = drawn(number);
+    let ToHost::Drawn { frame, .. } = &mut said else {
+        unreachable!("it was just made");
+    };
+    let backdrop = |layer: u32| Backdrop {
+        layer,
+        area: far.clone(),
+        map: [most; 6],
+        steps: all(Step::Blur { sigma: most }),
+    };
+    let embed = |layer: u32, at: Number| Embed {
+        layer,
+        window: Navigable(1),
+        at: [at; 2],
+        width: u32::MAX,
+        height: u32::MAX,
+        cut: far.clone(),
+        is_masked: true,
+    };
+    let layer = |on: Ground| Layer { on, opacity: most };
+    match place {
+        0 => {
+            let most_of = if number % 2 == 0 { u32::MAX } else { 1 << 31 };
+            (frame.width, frame.height) = (most_of, most_of);
+            (frame.left, frame.top, frame.wheels) = (most_of, most_of, u32::MAX);
+            (frame.across, frame.down) = (number * 300, number * 300);
+            let scrollers = (0..16).map(|at| Scroller {
+                number: at,
+                on: match at {
+                    0 => Ground::Page,
+                    _ => Ground::Scroller { at: at - 1 },
+                },
+                port: far.clone(),
+                cut: Cut {
+                    area: far.clone(),
+                    corners: [most; 4],
+                },
+                width: u32::MAX,
+                height: u32::MAX,
+                left: most_of,
+                top: most_of,
+            });
+            frame.scrollers = List::new(scrollers.collect()).expect("as many as there may be");
+            let layers = (0..32).map(|at| layer(Ground::Scroller { at: at % 16 }));
+            let layers = layers.chain([layer(Ground::Page), layer(Ground::Window)]);
+            frame.layers = List::new(layers.skip(2).collect()).expect("as many as there may be");
+            let tiles = (0..320).map(|place| Tile {
+                place,
+                column: if place % 3 == 0 { u32::MAX } else { place },
+                row: if place % 5 == 0 { most_of / 256 } else { 0 },
+                layer: place % 32,
+            });
+            frame.tiles = List::new(tiles.collect()).expect("as many as there may be");
+            frame.backdrops = all(backdrop(number % 32));
+            frame.embeds = all(embed(
+                31,
+                if number % 2 == 0 {
+                    most
+                } else {
+                    Number(f32::MIN)
+                },
+            ));
+            frame.holds = all(far);
+        }
+        1 => {
+            frame.layers = List::new(vec![layer(Ground::Page)]).expect("short");
+            frame.backdrops = List::new(vec![backdrop(1)]).expect("short");
+        }
+        _ => {
+            frame.layers = List::new(vec![layer(Ground::Page)]).expect("short");
+            frame.embeds = List::new(vec![embed(1, Number(0.0))]).expect("short");
+        }
+    }
+    said
+}
+
+/// The page has one picture after the other, each once the window showed the one before it.
+fn shows_pictures(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    own: &str,
+    place: usize,
+) -> ! {
+    for number in 1..=4 {
+        // Where it lied, the zone may be gone by now.
+        let _ = channel.write_all(&frame(&lying_picture(place, number)));
+        let is_it = |message: &ToRenderer| matches!(message, ToRenderer::Shown { frame, .. } if *frame == number);
+        while !next(channel, &mut reader, is_it) {}
+    }
+    let _ = channel.write_all(&frame(&ask(1, &format!("{own}/after"))));
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// The window has what a renderer drew, whatever the picture says of itself.
+fn a_picture_ends_no_window(
+    programs: &Programs,
+    place: usize,
+    goes_on: bool,
+) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let path = format!("/pictures{place}");
+    let mut host = Host::start(programs, &path[1..], Arc::new(answer), &path, has);
+    host.person("resize 1200 800\nmove 200 300\nwheel 0 100\n");
+    loop {
+        match host.next(Duration::from_secs(30)) {
+            Some(Seen::Asked(path)) if path == "/after" => {
+                return match goes_on {
+                    true => host.stop(),
+                    false => Err("the renderer goes on".to_owned()),
+                };
+            }
+            Some(Seen::Said(line)) if line.contains("@PAGEGONE") => {
+                return match goes_on {
+                    true => Err(line),
+                    false => host.stop(),
+                };
+            }
+            Some(Seen::Ended(status)) => {
+                return Err(host.states(format!("the host ended with {status}")));
+            }
+            None => return Err(host.states("nothing came of it".to_owned())),
+            Some(_) => {}
+        }
+    }
+}
+
+/// The page of a tab passes each press on to its frame, whose document is of another site, and that passes it to every window that it knows by a
+/// number. Each asks for something by the first press that it hears of, and the page for something else by the same one again.
+fn passes_presses(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    own: &str,
+    is_tabs: bool,
+) -> ! {
+    use apiclient_messages::visit::{Act as OfPointer, Place};
+    let far = own.replace("localhost", "far.test");
+    let (mut request, mut heard) = (0, Vec::new());
+    if is_tabs {
+        // The pointer is over a page that stands in the window.
+        channel
+            .write_all(&frame(&drawn(1)))
+            .expect("the zone hears");
+        shows_far(channel, &mut reader, &format!("{far}/forges"));
+        request += 1;
+    }
+    loop {
+        let mut press = None;
+        let mut is_moved = false;
+        next(channel, &mut reader, |message| {
+            match message {
+                // The wheel stands still, and Tab goes on from no frame to the document around it itself.
+                ToRenderer::Input {
+                    input:
+                        Input::Turns { .. }
+                        | Input::Tabs {
+                            window: Navigable::OWN,
+                            ..
+                        },
+                    ..
+                } => is_moved = is_tabs,
+                ToRenderer::Input {
+                    input: Input::Pointer { pointer },
+                    ..
+                } if matches!(pointer.act, OfPointer::Press { .. }) => {
+                    press = Some(pointer.number);
+                }
+                _ => {}
+            }
+            is_moved || press.is_some()
+        });
+        if is_moved {
+            request += 1;
+            let asked = ask(request, &format!("{own}/forged"));
+            channel.write_all(&frame(&asked)).expect("the zone hears");
+        }
+        let Some(act) = press else {
+            continue;
+        };
+        let to: Vec<u32> = match is_tabs {
+            true => vec![1],
+            false => (0..8)
+                .chain(Navigable::OTHERS..Navigable::OTHERS + 8)
+                .collect(),
+        };
+        let is_again = heard.contains(&act);
+        heard.push(act);
+        for window in to.into_iter().filter(|_| !is_again) {
+            let did = Did::Passes {
+                act,
+                window: Navigable(window),
+                at: Place(5.0, 5.0),
+                enters: true,
+                leaves: false,
+            };
+            did_so(channel, did);
+            if !is_tabs {
+                let window = Navigable(window);
+                let by = Place(0.0, 100.0);
+                did_so(
+                    channel,
+                    Did::Tabs {
+                        window,
+                        is_on: true,
+                    },
+                );
+                did_so(channel, Did::Turns { by });
+            }
+        }
+        let what = match (is_tabs, is_again) {
+            (_, true) => "forged",
+            (true, false) => "pressed",
+            (false, false) => "framed",
+        };
+        request += 1;
+        let asked = ask(request, &format!("{own}/{what}"));
+        channel.write_all(&frame(&asked)).expect("the zone hears");
+    }
+}
+
+/// A press goes into the frame that the page around says, and out of it to no one.
+fn a_press_goes_into_frames_alone(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let mut host = Host::start(programs, "presses", Arc::new(answer), "/presses", has);
+    host.person("resize 1200 800\nwait 500\nmove 200 300\n");
+    let mut tries = 0;
+    loop {
+        host.person("press\nrelease\n");
+        if waits_for(&mut host, "/framed", Duration::from_millis(700))? {
+            break;
+        }
+        tries += 1;
+        if tries == 40 {
+            return Err(host.states("the frame hears of no press".to_owned()));
+        }
+    }
+    let is_forged = waits_for(&mut host, "/forged", Duration::from_millis(1500))?;
+    host.stop()?;
+    match is_forged {
+        true => Err("the page around has a press that its frame made".to_owned()),
+        false => Ok(()),
+    }
+}
+
 /// The address of the solver panel's document.
 const PANEL: &str = "https://panel.invalid/";
 
@@ -777,11 +1316,224 @@ fn asks_by_itself(channel: &mut Channel, mut reader: Reader<ToRenderer>) -> ! {
                 waits: Waits::Nothing,
                 at: 0,
                 inputs,
+                is_awaited: false,
                 memory: 0,
                 done: 0,
             };
             channel.write_all(&frame(&rests)).expect("the zone hears");
         }
+    }
+}
+
+/// It leads to `/next`, or is to be closed, and does what it should not as it hears so. `what`: `goes` for a page that goes back then, `sets` for one
+/// that is in a sandbox and wrote a cookie before, or the port of a server of sockets, whose connection it gives up and says nothing more.
+fn does_as_it_is_left(
+    channel: &mut Channel,
+    mut reader: Reader<ToRenderer>,
+    own: &str,
+    what: &str,
+) -> ! {
+    let next_page = Did::Leaves {
+        to: to(&format!("{own}/?0")),
+    };
+    match what {
+        "goes" => {
+            let did = Did::Entry {
+                address: Str::new(format!("{own}/left-by/goes#1")).expect("it is short"),
+                state: Bytes::new(Vec::new()).expect("it is short"),
+                how: How::Pushed,
+            };
+            did_so(channel, did);
+            let asked = ask(1, &format!("{own}/there"));
+            channel.write_all(&frame(&asked)).expect("the zone hears");
+        }
+        "sets" => {
+            let cookie = Str::new("left=1; Path=/; SameSite=None; Secure").expect("it is short");
+            did_so(channel, Did::Cookie { cookie });
+            did_so(channel, next_page.clone());
+        }
+        port => {
+            let asked = for_socket(ask(1, &format!("ws://localhost:{port}/")));
+            channel.write_all(&frame(&asked)).expect("the zone hears");
+        }
+    }
+    loop {
+        let (mut is_open, mut asks_to_leave, mut is_left) = (false, false, false);
+        next(channel, &mut reader, |message| {
+            match message {
+                ToRenderer::Socket {
+                    hears: apiclient_messages::sockets::Hears::Opened { .. },
+                    ..
+                } => is_open = true,
+                ToRenderer::Input { input, .. } => match input {
+                    Input::AsksToLeave => asks_to_leave = true,
+                    Input::Retires => is_left = true,
+                    _ => {}
+                },
+                _ => {}
+            }
+            is_open || asks_to_leave || is_left
+        });
+        if is_open {
+            did_so(channel, next_page.clone());
+        }
+        if asks_to_leave && what == "goes" {
+            did_so(channel, Did::Goes { delta: Delta(-1) });
+        } else if asks_to_leave {
+            did_so(channel, Did::MayLeave { asks: false });
+        }
+        if is_left && is_port(what) {
+            let drops = ToHost::Socket {
+                request: Request(1),
+                says: Says::Drops,
+            };
+            channel.write_all(&frame(&drops)).expect("the zone hears");
+        }
+    }
+}
+
+fn is_port(what: &str) -> bool {
+    what.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// What the address of the page seems to be in the text of one that spells it so.
+const SEEMS: &str = "http://bank.test/";
+
+/// It stands at an address of its own from now on, whose text has another one at its end, far behind the first.
+fn spells_its_address(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    let own = own.replace('/', "\\");
+    let did = Did::Entry {
+        address: Str::new(format!("{own}\\{}{SEEMS}", " ".repeat(200))).expect("it is short"),
+        state: Bytes::new(Vec::new()).expect("it is short"),
+        how: How::Replaced,
+    };
+    did_so(channel, did);
+    let after = ask(1, &format!("{}/after", own.replace('\\', "/")));
+    channel.write_all(&frame(&after)).expect("the zone hears");
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// A window closes though its page goes back as it is asked whether it may be left.
+fn closes_all_the_same(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let mut host = Host::start(programs, "goes", Arc::new(answer), "/left-by/goes", has);
+    if !waits_for(&mut host, "/there", Duration::from_secs(20))? {
+        return Err(host.states("the page asks for nothing".to_owned()));
+    }
+    host.person("close\n");
+    let until = Instant::now() + Duration::from_secs(10);
+    while let Some(seen) = host.next(until.saturating_duration_since(Instant::now())) {
+        if let Seen::Ended(status) = seen {
+            return host.is_well(status);
+        }
+    }
+    host.stop()?;
+    Err("it is there still".to_owned())
+}
+
+/// A document whose origin is no one's writes no cookie for the host that it came from.
+fn a_sandboxed_page_sets_no_cookie(programs: &Programs) -> Result<(), String> {
+    let cookies = Arc::new(Mutex::new(Vec::new()));
+    let kept = cookies.clone();
+    let server: Server = Arc::new(move |asked: &Asked| {
+        let mut of = asked.headers.iter();
+        let of = of.find(|(name, _)| name == "cookie").cloned();
+        kept.lock().expect("no other died").extend(of);
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Security-Policy: sandbox allow-scripts\r\nContent-Length: 3\r\n\r\nabc";
+        Sends {
+            bytes: head.into(),
+            closes: false,
+        }
+    });
+    let mut host = Host::start(programs, "sets", server, "/left-by/sets", Has::default());
+    if !waits_for(&mut host, "/after", Duration::from_secs(20))? {
+        return Err(host.states("the next page asks for nothing".to_owned()));
+    }
+    host.stop()?;
+    let seen = cookies.lock().expect("no other died");
+    seen.is_empty()
+        .then_some(())
+        .ok_or_else(|| format!("{seen:?}"))
+}
+
+/// What a server says on a socket that a page gave up as it was left does nothing to the host.
+fn a_left_page_gives_up_its_socket(programs: &Programs) -> Result<(), String> {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("it has an address").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.expect("a connection");
+            let lines = BufReader::new(stream.try_clone().expect("it is ours")).lines();
+            let lines = lines
+                .map_while(Result::ok)
+                .take_while(|line| !line.is_empty());
+            let fields: Vec<(String, String)> = lines
+                .filter_map(|line| {
+                    let (name, value) = line.split_once(": ")?;
+                    Some((name.to_ascii_lowercase(), value.to_owned()))
+                })
+                .collect();
+            let key = fields.iter().find(|(name, _)| name == "sec-websocket-key");
+            let Some((_, key)) = key else {
+                continue;
+            };
+            let accept = compute_sec_websocket_accept(key);
+            let head = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+            );
+            let mut sent = stream.write_all(head.as_bytes());
+            // RFC 6455 §5.2: a whole message of one letter.
+            while sent.is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+                sent = stream.write_all(&[0x81, 1, b'a']);
+            }
+        }
+    });
+    let path = format!("/left-by/{port}");
+    let mut host = Host::start(
+        programs,
+        "gives-up",
+        Arc::new(answer),
+        &path,
+        Has::default(),
+    );
+    if !waits_for(&mut host, "/after", Duration::from_secs(20))? {
+        return Err(host.states("the next page asks for nothing".to_owned()));
+    }
+    // Its server speaks on.
+    waits_for(&mut host, "", Duration::from_secs(1))?;
+    host.stop()
+}
+
+/// The history of the tab, which its address bar shows, has the address as the zone spells it. The file of the session says so.
+fn spells_as_the_zone(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let mut host = Host::start(programs, "spells", Arc::new(answer), "/spells", has);
+    if !waits_for(&mut host, "/after", Duration::from_secs(20))? {
+        return Err(host.states("the page asks for nothing".to_owned()));
+    }
+    let file = programs.profile("spells").join("Default").join("Session");
+    let until = Instant::now() + Duration::from_secs(20);
+    let kept = loop {
+        // SessionService's kSaveDelay goes by first.
+        host.next(Duration::from_millis(100));
+        let kept = std::fs::read_to_string(&file).unwrap_or_default();
+        if kept.contains("bank.test") || Instant::now() > until {
+            break kept;
+        }
+    };
+    host.stop()?;
+    match kept.contains(&format!("/{}{SEEMS}", "%20".repeat(200))) {
+        true => Ok(()),
+        false => Err(format!("the session has {kept:?}")),
     }
 }
 
@@ -805,6 +1557,34 @@ fn panel_waits_for_the_person(programs: &Programs) -> Result<(), String> {
         }
     }
     Err(host.states("the panel's own word is taken for the person's".to_owned()))
+}
+
+/// What a script of a document does that its frame has left is nothing, and is no word of the document behind it.
+fn a_left_document_is_not_heard(programs: &Programs) -> Result<(), String> {
+    let cookies = Arc::new(Mutex::new(Vec::new()));
+    let kept = cookies.clone();
+    let server: Server = Arc::new(move |asked: &Asked| {
+        let of = asked.headers.iter().find(|(name, _)| name == "cookie");
+        let of = of.map(|(_, value)| value.clone()).unwrap_or_default();
+        kept.lock()
+            .expect("no other died")
+            .push((asked.path.clone(), of));
+        answer(asked)
+    });
+    let mut host = Host::start(programs, "left", server, "/left", Has::default());
+    if !waits_for(&mut host, "/after", Duration::from_secs(20))? {
+        return Err(host.states("the page does not go on".to_owned()));
+    }
+    host.stop()?;
+    let seen = cookies.lock().expect("no other died");
+    let has = |path: &str| seen.iter().find(|(of, _)| of == path).map(|of| &of.1[..]);
+    let after = has("/after").expect("it was asked for");
+    let is_right = has("/last").is_some()
+        && has("/next").is_some()
+        && has("/late").is_none()
+        && ["last=1", "next=1"].iter().all(|of| after.contains(of))
+        && !after.contains("late");
+    is_right.then_some(()).ok_or_else(|| format!("{seen:?}"))
 }
 
 /// Waits until the page asks for this. What it asks for before that has no meaning.
@@ -891,22 +1671,8 @@ fn goes_round(
 ) -> ! {
     if is_visits {
         let own = address.rsplit_once('/').expect("it has a path").0;
-        let short = |text: &str| Str::new(text).expect("it is short");
-        let did = Did::Leaves {
-            to: Target {
-                method: Str::new("GET").expect("it is short"),
-                address: short(&format!("{own}{to}")),
-                headers: List::new(Vec::new()).expect("it is short"),
-                body: None,
-                replaces: false,
-                window: short(""),
-                policy: Str::new("").expect("it is short"),
-                download: None,
-                is_behind: false,
-                other: None,
-            },
-        };
-        did_so(channel, did);
+        let to = self::to(&format!("{own}{to}"));
+        did_so(channel, Did::Leaves { to });
         // The next document waits until this one has heard that it is left, as one with a listener for that has to.
         let mut inputs = 0;
         loop {
@@ -930,6 +1696,7 @@ fn goes_round(
                 waits: Waits::Nothing,
                 at: 0,
                 inputs,
+                is_awaited: false,
                 memory: 0,
                 done: 0,
             };
@@ -998,8 +1765,38 @@ fn main() {
         let result = pastes_as_pressed(&programs, *place, *is_pasted);
         result.map_err(|why| format!("{what} between a key and its answer: {why}"))
     }));
+    if let Err(why) = a_left_document_is_not_heard(&programs) {
+        failed.push(format!("a document that its frame has left: {why}"));
+    }
+    let pictures: Vec<_> = PICTURES.iter().enumerate().collect();
+    failed.extend(all(3, &pictures, |(place, (what, goes_on))| {
+        let result = a_picture_ends_no_window(&programs, *place, *goes_on);
+        result.map_err(|why| format!("a picture with {what}: {why}"))
+    }));
+    // Less than there is room for before the zone says that some went on, and far more.
+    failed.extend(all(2, &[(30, true), (700, false)], |(count, goes_on)| {
+        let result = posts_end_somewhere(&programs, *count, *goes_on);
+        result.map_err(|why| format!("{count} messages for a port that nobody starts: {why}"))
+    }));
+    if let Err(why) = a_press_goes_into_frames_alone(&programs) {
+        failed.push(format!("a frame that passes a press out: {why}"));
+    }
     if let Err(why) = panel_waits_for_the_person(&programs) {
         failed.push(format!("a panel that asks by itself: {why}"));
+    }
+    if let Err(why) = closes_all_the_same(&programs) {
+        failed.push(format!("a page that goes back as its window closes: {why}"));
+    }
+    if let Err(why) = a_sandboxed_page_sets_no_cookie(&programs) {
+        failed.push(format!("a page in a sandbox that sets a cookie: {why}"));
+    }
+    if let Err(why) = a_left_page_gives_up_its_socket(&programs) {
+        failed.push(format!(
+            "a page that gives up its socket as it is left: {why}"
+        ));
+    }
+    if let Err(why) = spells_as_the_zone(&programs) {
+        failed.push(format!("a page that spells its address: {why}"));
     }
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!(

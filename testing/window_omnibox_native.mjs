@@ -1,5 +1,5 @@
 // The address bar with no screen: apiclient-host --scripted-window goes to addresses and searches for words, by what it proposes from the
-// history, by the keys and the pointer; then the list of the history, and in a second session on the profile the tabs of the first. What the
+// history, by the keys and the pointer; then the list of the history, and in the sessions after that on the profile the tabs and windows of the one before. What the
 // server was asked, and for a search the address that nobody answers, say where each act led; a server at the name that
 // is half typed would hear of it. host/src/{suggestions,text_edit,history_page,
 // session_store}.rs have the rules.
@@ -7,7 +7,7 @@
 //   node testing/window_omnibox_native.mjs --host <apiclient-host> [--log <file>]
 "use strict";
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,10 +16,15 @@ import { ADDRESS as BAR, BACK, IS_MAC, TOP, click, command } from './window_plac
 
 const args = hostArguments('window_omnibox_native.mjs', ['host'], ' [--log <file>]');
 const TITLES = { '/': 'home', '/first': 'one page of words', '/second': 'another', '/third': 'one more' };
+const MANY = `<!doctype html><title>many</title><script>onload = () => setTimeout(() => {
+  for (let i = 0; i < 10000; i++) document.title = 'title ' + i;
+  for (let i = 0; i < 10000; i++) { history.pushState(i, '', '/many?' + i); document.title = 'title of ' + i; }
+  setTimeout(() => fetch('/done'), 500); }, 0);</script>`;
 let log = [], all = '';
 const server = createServer((req, res) => {
   if (req.url !== '/favicon.ico') log.push(`GET ${req.url}`);
   res.writeHead(TITLES[req.url] ? 200 : 404, { 'Content-Type': 'text/html' });
+  if (req.url === '/many') return res.end(MANY);
   res.end(`<!doctype html><title>${TITLES[req.url] ?? 'none'}</title><p>${req.url}`);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -43,8 +48,9 @@ const before = control(...shift(key('Tab', 'Tab', 9)));
 const looks = (words) => new RegExp(`google\\.com/search\\?q=${words}"`);
 
 const rows = [];
-/** A session on the profile: each step has a name, what the person does, and what that leads to, as an expression over the log. */
-async function session(profile, seed, steps) {
+/** A session on the profile: each step has a name, what the person does, and what that leads to, as an expression over the log. One that is
+ *  `killed` has no end of its own, as with a machine that goes down. */
+async function session(profile, seed, steps, killed = false) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
   const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-', '--window-size=1200,800', '--seed', seed], { stdio: ['pipe', 'ignore', 'pipe'], env });
   let last = '';
@@ -52,7 +58,7 @@ async function session(profile, seed, steps) {
     const lines = (last + d).split('\n');
     last = lines.pop();
     all += lines.join('\n') + '\n';
-    log.push(...lines.filter((l) => l.includes('@ERRORDOCUMENT') || l.includes('panicked')));
+    log.push(...lines.filter((l) => /@ERRORDOCUMENT|@OPENED|@CLOSED|panicked/.test(l)));
   });
   host.stdin.on('error', () => { /* it ended, which `close` reads */ });
   const ended = new Promise((r) => host.on('close', (code, signal) => r(signal ?? String(code))));
@@ -65,6 +71,13 @@ async function session(profile, seed, steps) {
     const said = log.join('\n');
     rows.push([what, wanted.test(said) && !never?.test(said), said.replaceAll('\n', ', ').slice(0, 300)]);
     log = [];
+  }
+  if (killed) {
+    // SessionService's kSaveDelay has gone by then.
+    await nap(3500);
+    host.kill('SIGKILL');
+    await ended;
+    return;
   }
   host.stdin.write('close\n');
   const stop = setTimeout(() => host.kill('SIGKILL'), 15000);
@@ -107,7 +120,18 @@ await session(profile, `http://${own}/`, [
   ['and the others once they are seen', [...before, 'wait 500', ...before, 'wait 500', ...before], /^(?=[^]*q=one\+more)(?=[^]*q=words)(?=[^]*GET \/first)/],
   ['Back goes to where that tab was', [...before, 'wait 1000', ...BACK], /GET \/first\n.*q=foo\.test"/],
   ['the history is there', [...ADDRESS, ...type('another'), DOWN, ENTER], /GET \/second/],
+  ['a second window', control(letter('n')), /@OPENED/],
+  ['with a page of its own', ['window 2', ...enter(`${own}/third`)], /GET \/third/],
+], true);
+await session(profile, `http://${own}/`, [
+  ['the session after that', ['drawn'], /GET \/$/],
+  ['Ctrl+Shift+T has both windows, each with one page that loads', control(...shift(letter('t'))), /^(?=[^]*GET \/second)(?=[^]*GET \/third)(?=[^]*window 2] @OPENED)/, /google|GET \/first/],
+  ['one of them closes', ['window 2', 'close', 'window 1'], /window 2] @CLOSED/],
 ]);
+const lines = (kind) => readFileSync(join(profile, 'Default', 'History'), 'utf8').split('\n').filter((l) => l.startsWith(kind) && l.includes('/many')).length;
+await session(profile, `http://${own}/many`, [['a page that has the history keep all that it can', ['drawn'], /GET \/done/]]);
+const kept = { visits: lines('visit'), titles: lines('title') };
+rows.push(['has ten visits kept and ten titles for each', kept.visits > 0 && kept.visits <= 10 && kept.titles > 0 && kept.titles <= 10 * kept.visits, JSON.stringify(kept)]);
 server.close(); server.closeAllConnections();
 if (args.log) writeFileSync(args.log, all);
 rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });

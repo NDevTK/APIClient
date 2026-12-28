@@ -1,6 +1,9 @@
 //! "HTML Format", the form of markup on the clipboard of Windows (Win32, "HTML Clipboard Format"): lines that say where the bytes of the markup
 //! and those of the copied part of it begin and end, and the markup behind them, in UTF-8. As ui/base/clipboard/clipboard_util_win.cc of
-//! Chromium 159.0.8154.112 writes and reads it, but for `SourceURL`: every address in what a page copies is whole, so none needs it.
+//! Chromium 159.0.8154.112 writes and reads it.
+//!
+//! Chrome also writes `SourceURL`, the address of the page. That is left out by choice: every address in what a page copies is whole, so no reader
+//! needs it, and where the person was is not for every program that reads their clipboard.
 
 use super::Markup;
 

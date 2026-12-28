@@ -48,8 +48,7 @@ jobs:
           case "$WHAT" in all) echo 'parts=[1,2,3,4,5]' ;; *) echo 'parts=[1]' ;; esac | tee -a "$GITHUB_OUTPUT"
           case "$GITHUB_EVENT_NAME" in
             workflow_dispatch) echo run=true ;;
-            *) bash testing/ci/once_a_day.sh wpt.md audio cookies crypto csp encoding fonts host math media messages mime_sniff raster renderer renderer_process request_headers \
-                 unicode url testing/wpt Cargo.lock "$GITHUB_SHA" ;;
+            *) bash testing/ci/once_a_day.sh wpt.md $(node tools/crates.mjs) testing/wpt Cargo.lock "$GITHUB_SHA" ;;
           esac | tee -a "$GITHUB_OUTPUT"
       - name: Revision
         id: revision
@@ -153,6 +152,8 @@ jobs:
       # Chrome runs headed (testing/chrome_launch.mjs).
       - name: Xvfb
         run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
+      - name: Letters without hinting, which this browser has none of
+        run: sudo cp testing/ci/unhinted.conf /etc/fonts/conf.d/12-unhinted.conf
       - name: Run
         run: bash testing/ci/wire_beside_chrome.sh "$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")" out/apiclient-host
 

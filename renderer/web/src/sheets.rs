@@ -14,7 +14,7 @@ use crate::state::States;
 use crate::style::tokenized;
 use crate::stylesheet::Adopted;
 use crate::tree::is_connected;
-use crate::visit::Window;
+use crate::visit::{Bounds, Window};
 use crate::{address, body, document, fonts, imports, media};
 use crate::{platform, scheme, script, stylesheet, svg_files, tasks, window};
 use ::fonts::Face;
@@ -1048,7 +1048,10 @@ pub fn staged(
     }
     let sizes = Window {
         view: STAGE,
-        outer: STAGE,
+        bounds: Bounds {
+            at: [0; 2],
+            size: STAGE,
+        },
         screen: STAGE,
         ..Window::default()
     };
@@ -1564,7 +1567,10 @@ impl Styled {
         let resolver = held(&self.resolver);
         let mut own = std::iter::successors(Some(element), |r| shadow::around(store, mem, *r));
         let is_none = |r: Ref<Node>| {
-            let is_none = |style: &Arc<Style>| motion::is_none(style);
+            let is_none = |style: &Arc<Style>| match r == element {
+                true => motion::is_none(style),
+                false => motion::hides(store, mem, r, style),
+            };
             resolver.shown(r).is_some_and(is_none)
                 && (r != element || resolver.plain(r).is_some_and(is_none))
                 && !staying.contains(&r)

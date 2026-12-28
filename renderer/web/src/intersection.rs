@@ -496,7 +496,7 @@ fn seen(
     }
 }
 
-fn window(view: &View<'_>) -> Rect {
+pub fn window(view: &View<'_>) -> Rect {
     let window = view.window();
     let [[left, top], [width, height]] =
         [window.start, window.size].map(|of| of.map(|side| view.pixels(side)));

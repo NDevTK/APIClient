@@ -225,16 +225,20 @@ impl<'a> Writer<'a> {
     /// Whether Blink has a layout object for a node.
     fn has_box(&self, r: Ref<Node>) -> bool {
         let mem = self.states.mem;
+        if self.flats().element(r) {
+            return self.has_element_box(r);
+        }
         if self.is_misplaced(r) {
             return false;
-        }
-        if self.flats().element(r) {
-            return (self.view.style)(r).makes_box() && !self.is_in_control(r);
         }
         self.is_text(r)
             && !self.is_in_control(r)
             && self.has_text_box(r)
             && !mem.get(r).data().eq(&Value::HOLE)
+    }
+
+    fn has_element_box(&self, r: Ref<Node>) -> bool {
+        !self.is_misplaced(r) && (self.view.style)(r).makes_box() && !self.is_in_control(r)
     }
 
     /// Whether it is one that SVG and MathML draw nothing of: what is no graphic, and a text or an element of HTML outside of what holds those.
@@ -317,23 +321,26 @@ impl<'a> Writer<'a> {
         if word(&style, "white-space-collapse") != "collapse" {
             return true;
         }
+        // Of texts of spaces in a row the first alone can have one, by what is before all of them.
         let mut before = self.states.mem.get(r).previous().some();
         while let Some(of) = before {
-            let is_out = |of| {
-                let style = (self.view.style)(of);
-                word(&style, "float") != "none"
-                    || matches!(word(&style, "position"), "absolute" | "fixed")
-            };
-            match self.is_text(of) {
-                true if self.has_text_box(of) => {
-                    let units = self.draft.text(Id::Own(of));
-                    return units.last().is_none_or(|unit| !is_space(*unit));
+            if self.is_text(of) {
+                let units = self.draft.text(Id::Own(of));
+                if units.iter().any(|unit| !is_space(*unit)) {
+                    return units.last().is_some_and(|unit| !is_space(*unit));
                 }
-                false if self.has_box(of) && !is_out(of) => {
+                if !units.is_empty() {
+                    return false;
+                }
+            } else if self.flats().element(of) && self.has_element_box(of) {
+                let style = (self.view.style)(of);
+                let is_out = word(&style, "float") != "none"
+                    || matches!(word(&style, "position"), "absolute" | "fixed");
+                if !is_out {
                     return !self.is_block(of) && !self.is(of, &["br"]);
                 }
-                _ => before = self.states.mem.get(of).previous().some(),
             }
+            before = self.states.mem.get(of).previous().some();
         }
         !self.is_block(parent)
     }

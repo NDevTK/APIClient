@@ -219,8 +219,9 @@ choice! {
             waits: Waits,
             /// How far the visit is, in milliseconds since the page began, by its own clock: what it did before was said.
             at: u32,
-            /// How many `Input`s of the document it had by then.
+            /// How many `Input`s of the document it had by then, and whether the frame that shows what the last of them came to is still to come.
             inputs: u32,
+            is_awaited: bool,
             /// How many bytes the renderer has, all documents together.
             memory: u64,
             /// How much work the document did since it was committed, of which `Solve` gives it so much at once.
@@ -343,6 +344,8 @@ choice! {
         /// Something that the person sees of the visit is another at this moment, in milliseconds since the page began, by itself. One that
         /// rests until later goes on then. Where that is late its clock does not stand for it.
         Moves { document: Document, at: u32, } = 18,
+        /// To an `Input::Draws` of this number: the frame of this number, or one behind it, shows the document as it was when that came to it.
+        IsDrawn { document: Document, number: u32, frame: u32, } = 19,
     }
 }
 

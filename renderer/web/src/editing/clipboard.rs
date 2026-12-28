@@ -18,7 +18,7 @@ use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::typing::Write;
 use crate::visit::{Clip, Happened, happened};
-use crate::{document, page_focus, permissions_policy, platform, window};
+use crate::{document, pace, page_focus, permissions_policy, platform, tasks, window};
 use csp::permissions::{Feature, To};
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
@@ -289,7 +289,8 @@ pub fn queue_paste(interpreter: &mut Interpreter<'_>, mem: &mut Mem, clip: &Clip
     });
     let given = [forms[0], forms[1], part[0], part[1]];
     page_focus::in_focused(interpreter, mem, |interpreter, mem| {
-        crate::tasks::queue(interpreter, mem, web(interpreter.store).pastes, given);
+        tasks::queue_of_person(interpreter, mem, web(interpreter.store).pastes, given);
+        pace::is_awaited(interpreter, mem);
     });
 }
 

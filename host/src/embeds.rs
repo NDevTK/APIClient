@@ -261,6 +261,22 @@ impl TabView {
         !self.page.is_empty() && all.all(|of| self.embeds.has_all(of))
     }
 
+    /// The page and the documents in its frames that are seen or nearly, each with the number of the frame that is shown of it.
+    pub fn frames(&self) -> BTreeMap<Root, u32> {
+        let inner = self.embeds.all.values().filter(|of| of.is_placed);
+        let inner = inner.map(|of| &of.view).filter(|of| of.is_near());
+        let all = inner.chain([&self.page]);
+        let own = all.filter_map(PageView::picture);
+        own.map(|of| (of.of, of.frame.number)).collect()
+    }
+
+    /// The pictures that it has, but for that of a picker.
+    pub fn pictures(&self) -> impl Iterator<Item = Picture> + '_ {
+        let inner = self.embeds.all.values().map(|of| &of.view);
+        let all = inner.chain([&self.page]);
+        all.filter_map(|of| of.picture().cloned())
+    }
+
     pub fn gone(&mut self, root: Root) {
         self.embeds.gone(root);
         self.picker = self.picker.take().filter(|of| of.offer.of != root);
@@ -319,7 +335,7 @@ impl TabView {
 /// Where the picture of a frame is on a ground that begins there, with no numbers beyond those that a page has.
 pub fn placed(of: &Embed, [x, y]: [i64; 2]) -> Area {
     const MOST: i64 = 1 << 24;
-    let at = [of.at[0].0, of.at[1].0].map(|at| at as i64);
+    let at = [of.at[0].0, of.at[1].0].map(|at| (at as i64).clamp(-MOST, MOST));
     let left = (x + at[0]).clamp(-MOST, MOST);
     let top = (y + at[1]).clamp(-MOST, MOST);
     Area {
