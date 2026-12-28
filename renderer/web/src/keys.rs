@@ -7,6 +7,8 @@
 
 use crate::editing::edits;
 use crate::editing::frame_selection::{self, Moves};
+use crate::editing::key_bindings;
+use crate::event_timing;
 use crate::member::web;
 use crate::person;
 use crate::picker::suggestions;
@@ -122,7 +124,7 @@ fn given(s: &Step<'_, '_>) -> Given {
 impl Given {
     /// Whether it types what it stands for, and is no shortcut.
     fn types(&self) -> bool {
-        !self.text.is_empty() && !self.keys.control && !self.keys.meta && !self.keys.alt
+        !self.text.is_empty() && key_bindings::writes(self.keys)
     }
 
     fn event(&self, s: &mut Step<'_, '_>, kind: &str) -> Value {
@@ -260,6 +262,9 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     const ESCAPED: i32 = 11;
     let store: &Store = s.interpreter.store;
     let dispatch = web(store).dispatch;
+    if s.stage() == 0 {
+        event_timing::acts(s.interpreter, s.mem);
+    }
     let of = given(s);
     let at = target(s);
     let states = States { store, mem: s.mem };
@@ -352,13 +357,14 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
         }
         DOWN | PRESSED => s.to(DOES),
         DOES => {
+            let (key, keys) = key_bindings::bound(&of.key, of.keys);
             let is_open =
                 typing::is_open(states, at) || edits::host(s.interpreter, s.mem).is_some();
-            if let Some(is_again) = edits::turns_of_key(&of.key, of.keys).filter(|_| is_open) {
+            if let Some(is_again) = edits::turns_of_key(key, keys).filter(|_| is_open) {
                 let given = [Value::boolean(is_again), Value::FALSE];
                 return s.run_last(web(store).turns_back, given);
             }
-            if let Some((kind, text)) = edits::of_key(&of.key, &of.text, of.keys)
+            if let Some((kind, text)) = edits::of_key(key, &of.text, keys)
                 && let Some(host) = edits::host(s.interpreter, s.mem)
                 && shadow::includes(s.mem, host, at)
             {
@@ -369,7 +375,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                 let given = [Value::int(kind as i32), data, Value::FALSE];
                 return s.run_last(web(store).does_edit, given);
             }
-            if let Some(write) = typing::write_of(states, at, &of.key, &of.text, of.keys) {
+            if let Some(write) = typing::write_of(states, at, key, &of.text, keys) {
                 let event = write.event(s, "beforeinput", event::flag::CANCELABLE);
                 return s.run(
                     dispatch,
@@ -378,14 +384,13 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                     WRITES,
                 );
             }
-            let is_far = of.keys.control || of.keys.meta;
             if let Some(is_cut) = of.copies() {
                 return s.run_last(web(store).copies, [Value::boolean(is_cut), Value::FALSE]);
             }
-            if is_far && !of.keys.alt && of.key.eq_ignore_ascii_case("a") {
+            if (keys.control || keys.meta) && !keys.alt && key.eq_ignore_ascii_case("a") {
                 return s.run_last(web(store).selects_all, [Value::object(at)]);
             }
-            let moves = need!(frame_selection::key(s, at, &of.key, of.keys));
+            let moves = need!(frame_selection::key(s, at, key, keys));
             let is_arrow = matches!(&of.key[..], "ArrowDown" | "ArrowUp");
             let states = States { store, mem: s.mem };
             if is_arrow && of.keys == Keys::default() && suggestions::has(states, at) {
@@ -434,7 +439,8 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
         WRITES if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
         WRITES => {
             // The listener may have changed the field, or taken the focus from it.
-            let Some(write) = typing::write_of(states, at, &of.key, &of.text, of.keys) else {
+            let (key, keys) = key_bindings::bound(&of.key, of.keys);
+            let Some(write) = typing::write_of(states, at, key, &of.text, keys) else {
                 return Next::Return(Value::UNDEFINED);
             };
             if write.is_line() && !states.is_one(at, &["textarea"]) {

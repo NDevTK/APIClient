@@ -398,6 +398,9 @@ impl Ui {
     }
 
     /// The document at this place of the window.
+    ///
+    /// A press on a page that has no picture yet is lost, as in Chrome 159, which keeps none for a page whose style sheet it waits for. A key
+    /// reaches that page all the same.
     fn over(&self, at: (f64, f64)) -> Area {
         let page = self.front.and_then(|of| self.pages.get(&of));
         let loose = page.and_then(|of| of.picker.as_ref());

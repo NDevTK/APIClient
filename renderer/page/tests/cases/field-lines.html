@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- person size 600x500; down Control; down Shift; down Backspace; up Backspace; down Backspace; up Backspace; down Delete; up Delete; up Shift; up Control; down Tab; up Tab; down Control; down Shift; down Backspace; up Backspace; down Delete; up Delete; down Delete; up Delete; up Shift; up Control; down z; up z; down Tab; up Tab; down Control; down Shift; down Backspace; up Backspace; down Delete; up Delete; up Shift; up Control -->
+<input value="one two three"><textarea>one
+two three
+four</textarea><div contenteditable>one two</div>
+<script>
+/*print*/
+  const [line, area] = document.querySelectorAll('input, textarea');
+  line.focus(); line.setSelectionRange(8, 8); area.setSelectionRange(7, 7);
+  addEventListener('focusin', (e) => { if (e.target.localName === 'div') getSelection().collapse(e.target.firstChild, 4); });
+  for (const kind of ['beforeinput', 'input']) addEventListener(kind, (e) => print(kind, e.target.localName, e.inputType, e.data, JSON.stringify(e.target.value ?? e.target.innerHTML), e.target.selectionStart, e.target.selectionEnd));
+</script>

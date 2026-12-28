@@ -5,6 +5,7 @@
 //! first paint and of no largest one.
 
 use crate::clone;
+use crate::event_timing;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::load_timing::{self, Part};
@@ -13,6 +14,7 @@ use crate::platform;
 use crate::tasks;
 use crate::timeline;
 use crate::visibility;
+use crate::vitals;
 use crate::window;
 use crate::worker;
 use renderer_heap::{List, Mem, Ref, Value};
@@ -178,6 +180,9 @@ pub fn shifts(interpreter: &mut Interpreter<'_>, mem: &mut Mem, shifts: impl FnO
     let performance = own(interpreter, mem);
     buffer(interpreter, mem, performance);
     shifts(mem);
+    if visibility::is_hidden(interpreter, mem) {
+        event_timing::resets(interpreter, mem);
+    }
     let now = now(interpreter, mem);
     let entry = seen(interpreter, mem, now);
     add(interpreter, mem, performance, entry);
@@ -267,13 +272,12 @@ pub fn full(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// How much later than it is painted a picture is seen, in milliseconds.
-const SEEN: f64 = 0.1;
+pub const SEEN: f64 = 0.1;
 
 /// Paint Timing §4.1 "report paint timing".
 pub fn paints(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) {
     let [name, kind] = [name, "paint"].map(|of| Value::name(interpreter.store.name(of).0));
-    let seen = now(interpreter, mem) + SEEN;
-    let seen = Value::number(coarse(interpreter, mem, seen));
+    let seen = Value::number(seen_now(interpreter, mem));
     let parts = [name, kind, seen, Value::int(0), Value::HOLE];
     let entry = make(interpreter, mem, Home::PerformancePaintTiming, parts);
     let performance = own(interpreter, mem);
@@ -352,8 +356,34 @@ fn add(interpreter: &mut Interpreter<'_>, mem: &mut Mem, performance: Ref<Object
     timeline::tell(interpreter, mem, made, kind);
 }
 
+/// Adds an entry that was made elsewhere.
+pub fn tells(interpreter: &mut Interpreter<'_>, mem: &mut Mem, entry: Value) {
+    let performance = own(interpreter, mem);
+    add(interpreter, mem, performance, entry);
+}
+
+/// The type of an entry, and how long what it is of took.
+pub fn took(mem: &Mem, v: Value) -> (Value, f64) {
+    let [_, kind, _, took, _] = of_value(mem, v);
+    (kind, took.as_number().expect("a length of time"))
+}
+
+pub fn start(mem: &Mem, v: Value) -> f64 {
+    of_value(mem, v)[START].as_number().expect("a time")
+}
+
+/// When what is painted now is seen.
+pub fn seen_now(interpreter: &Interpreter<'_>, mem: &mut Mem) -> f64 {
+    let seen = now(interpreter, mem) + SEEN;
+    coarse(interpreter, mem, seen)
+}
+
 /// The page's entries of a type, by their start.
 pub fn of_kind(call: &mut Call<'_, '_>, kind: Value) -> Vec<Value> {
+    let name = text::whole(call.store(), call.mem, kind).to_string();
+    if let Some(kept) = vitals::kept(call.interpreter, call.mem, &name) {
+        return kept;
+    }
     let performance = own(call.interpreter, call.mem);
     let mut all = all(call.interpreter, call.mem, performance);
     all.retain(|v| of_value(call.mem, *v)[KIND] == kind);
