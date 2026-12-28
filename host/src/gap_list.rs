@@ -165,6 +165,7 @@ impl GapList {
                 form: false,
                 open: false,
                 said: String::new(),
+                warning: None,
             }
         });
         PanelState {
