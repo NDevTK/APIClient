@@ -131,8 +131,9 @@ impl Asks {
 pub(crate) struct Invalidation {
     /// By a class, an id or an attribute that the element got or lost, or whose value is another.
     pub facts: HashMap<Key, Ways, Seeded>,
-    /// By what an element is or has when something else of it changed, a state for one.
-    pub states: HashMap<Key, Ways, Seeded>,
+    /// By what an element is or has that is asked for this state, once that is another: as Blink's RuleFeatureSet has a set for each
+    /// pseudo-class.
+    pub states: HashMap<Key, Vec<(Simple, Ways)>, Seeded>,
     /// The children of the element are others or stand in another order: its children, and all that is in it.
     pub children: Reach,
     /// By what an element that has the key is through any change of what is in it: `:has()` and `:focus-within`.
@@ -299,11 +300,11 @@ impl Invalidation {
                 State::FocusWithin => above(&mut self.above, ask, to, (keys, Asks::anything())),
                 State::ReadOnly | State::ReadWrite => {
                     inherited(self, Name::CONTENTEDITABLE);
-                    self.state(ask, to, keys);
+                    self.state(ask, part, to, keys);
                 }
-                _ => self.state(ask, to, keys),
+                _ => self.state(ask, part, to, keys),
             },
-            Simple::Custom(_) => self.state(ask, to, keys),
+            Simple::Custom(_) => self.state(ask, part, to, keys),
             _ => {}
         }
         None
@@ -316,9 +317,15 @@ impl Invalidation {
         }
     }
 
-    fn state(&mut self, ask: &Ask<'_>, to: To, keys: &[Key]) {
+    fn state(&mut self, ask: &Ask<'_>, state: Simple, to: To, keys: &[Key]) {
         for key in keys.iter().filter(|_| to != To::Itself) {
-            self.states.entry(*key).or_default().add(to, ask.subject);
+            let all = self.states.entry(*key).or_default();
+            let at = all.iter().position(|(of, _)| *of == state);
+            let at = at.unwrap_or_else(|| {
+                all.push((state, Ways::default()));
+                all.len() - 1
+            });
+            all[at].1.add(to, ask.subject);
         }
     }
 }
