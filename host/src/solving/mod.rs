@@ -35,7 +35,8 @@ use apiclient_messages::visit::{
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
-    Cache, Destination, Document, Field, List, On, Paths, Request, Str, ToHost, ToRenderer, Waits,
+    Bytes, Cache, Destination, Document, Field, List, On, Paths, Request, Str, ToHost, ToRenderer,
+    Waits,
 };
 use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
@@ -54,6 +55,7 @@ use crate::accelerators::Command;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin, stated_policy,
 };
+use crate::file_chooser;
 use crate::font_service;
 use crate::page_view::{self, Picture, Sees};
 use crate::visit;
@@ -2123,6 +2125,39 @@ impl Solving {
         let its: Vec<Root> = its.collect();
         let tells = |root: &Root| self.tells(root.0, root.1, Input::AsksToLeave);
         its.into_iter().filter(tells).collect()
+    }
+
+    /// Whether a document may ask the person for their files: where they just did something in its page.
+    pub fn may_choose(&self, page: PageId) -> bool {
+        let pressed = self.pages.get(&page).and_then(|page| page.pressed);
+        pressed.is_some_and(|pressed| pressed.elapsed() < ACTIVE)
+    }
+
+    /// Gives a document the next piece of the files that the person chose for it. Whether it is there.
+    pub fn gives(&mut self, (page, document): Root, piece: file_chooser::Piece) -> bool {
+        self.does(page, |renderer, _| {
+            renderer.say(&match piece {
+                file_chooser::Piece::File {
+                    name,
+                    kind,
+                    modified,
+                } => ToRenderer::File {
+                    document,
+                    name: Str::cut(&name),
+                    kind: Str::cut(kind),
+                    modified,
+                },
+                file_chooser::Piece::Bytes(bytes) => ToRenderer::FileBytes {
+                    document,
+                    bytes: Bytes::new(bytes).expect("a piece is no longer"),
+                },
+            });
+        })
+    }
+
+    /// It has all of them, or the person left.
+    pub fn chosen(&mut self, (page, document): Root, number: u32, is_left: bool) {
+        self.tells(page, document, Input::Chosen { number, is_left });
     }
 
     /// The person said OK to the dialog of this number, with what they wrote, or did not.

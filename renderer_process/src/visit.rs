@@ -199,6 +199,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             text: text.to_string(),
         },
         Given::Stands { .. } => unreachable!("the document takes it: `Document::stands`"),
+        Given::Chosen { .. } => unreachable!("the document takes it: `Document::person`"),
         Given::Key { key } => Input::Key(Typed {
             act: key.act,
             is_down: key.is_down,
@@ -587,9 +588,15 @@ fn happened(of: Happened) -> Option<Did> {
                 is_loose,
             },
         },
-        // Named residual. Not covered: the person's files, which nobody shows yet. The next diff builds: the host's window for them, whose answer is
-        // `solver::Input::Chosen`. Absence shows as: a click on the button of a field of files that opens nothing.
-        Happened::Chooses { .. } => return None,
+        Happened::Chooses {
+            number,
+            accept,
+            is_several,
+        } => Did::Chooses {
+            number,
+            accept: Str::cut(&accept),
+            is_several,
+        },
         Happened::PickerGone(picker) => Did::PickerGone { picker },
         Happened::ContentLoaded => Did::ContentLoaded,
         Happened::Loaded => Did::Loaded,

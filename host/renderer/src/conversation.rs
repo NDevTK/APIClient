@@ -295,7 +295,11 @@ impl Conversation {
                 }
                 return;
             }
-            ToRenderer::Content { .. } | ToRenderer::Posted { .. } | ToRenderer::Stores { .. } => {
+            ToRenderer::Content { .. }
+            | ToRenderer::Posted { .. }
+            | ToRenderer::Stores { .. }
+            | ToRenderer::File { .. }
+            | ToRenderer::FileBytes { .. } => {
                 return;
             }
             ToRenderer::Commit {
