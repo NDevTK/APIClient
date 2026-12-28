@@ -5,7 +5,7 @@
 
 use crate::boxes::{self, Rect, View, client_size};
 use crate::given::Given;
-use crate::member::{Built, NEW, does, web};
+use crate::member::{Built, NEW, does, thread, web};
 use crate::rendering;
 use crate::{event, geometry, platform};
 use renderer_dom::node::{self, Node};
@@ -58,11 +58,12 @@ fn targets(mem: &Mem, observer: Value) -> Vec<Value> {
 }
 
 /// Gives an observer these observations. One without any is watched for no longer.
-fn watch(interpreter: &Interpreter<'_>, mem: &mut Mem, observer: Value, all_of: &[Value]) {
+fn watch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, observer: Value, all_of: &[Value]) {
     let state = platform::state(mem, observer.as_object().expect("an observer"));
     let targets = List::default().extend(mem, all_of.iter().copied());
     let kept = Row::at(cell(mem, state, TARGETS));
     mem.edit(kept).cells = targets;
+    thread(interpreter).sized.clear();
     let r = rendering::of(interpreter, mem);
     let mut observers = all(mem, *mem.get(r).sizes);
     match observers.iter().position(|of| *of == observer) {
@@ -172,6 +173,12 @@ pub fn resized(s: &mut Step<'_, '_>) -> Next {
         }
         GATHERS => {
             let styled = need!(boxes::ready(s));
+            let this = styled.boxes.this();
+            let of = thread(s.interpreter);
+            // The one path of a visit goes on by the same boxes, and all were told of what they are in these.
+            if of.has_person && of.sized.iter().any(|known| known.ptr_eq(&this)) {
+                return Next::Return(Value::UNDEFINED);
+            }
             let observers = all(s.mem, *s.mem.get(rendering::of(s.interpreter, s.mem)).sizes);
             let observations: Vec<Value> = observers
                 .iter()
@@ -202,7 +209,12 @@ pub fn resized(s: &mut Step<'_, '_>) -> Next {
             if shallowest == u32::MAX {
                 return match is_skipped {
                     true => undelivered(s),
-                    false => Next::Return(Value::UNDEFINED),
+                    false => {
+                        let sized = &mut thread(s.interpreter).sized;
+                        sized.retain(|of| of.strong_count() > 0);
+                        sized.push(this);
+                        Next::Return(Value::UNDEFINED)
+                    }
                 };
             }
             s.set_number(DEPTH, f64::from(shallowest));

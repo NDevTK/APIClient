@@ -37,7 +37,7 @@ use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 /// The algorithm of a member, given `this` and its arguments converted.
 #[derive(Clone, Copy)]
@@ -474,6 +474,8 @@ pub struct Thread {
     pub has_person: bool,
     /// A frame of a document is over, and nobody has its picture yet.
     pub has_frame: bool,
+    /// The boxes of each document by whose sizes no ResizeObserver has anything new to hear.
+    pub sized: Vec<Weak<()>>,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -1769,6 +1771,7 @@ pub fn tables(is_asked: bool) -> Tables {
             notes: false,
             has_person: false,
             has_frame: false,
+            sized: Vec::new(),
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),

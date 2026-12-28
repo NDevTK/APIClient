@@ -396,6 +396,11 @@ impl Making {
         self.by_examples.store(true, Ordering::Relaxed);
     }
 
+    /// What stands for these boxes and for no others, however long it is kept.
+    pub fn this(&self) -> Weak<()> {
+        Arc::downgrade(&self.this)
+    }
+
     /// Whether they are made, and by nothing that the path has not settled.
     pub fn is_whole(&self) -> bool {
         self.is_done() && !self.took_examples()
