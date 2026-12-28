@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 const MAGIC: &str = "apiclient-panel-width/1";
 
+#[derive(Clone)]
 pub struct PanelWidth {
     path: PathBuf,
 }
