@@ -19,7 +19,7 @@ use renderer_js::reads;
 use renderer_js::spot::Sort;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_page::Asked;
+use renderer_page::{Asked, RequestParts as Parts};
 use renderer_string_domain::{Place as Stands, Test};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -77,6 +77,14 @@ pub(crate) struct Recorder {
     /// Where requests went, each with the names in them: see [`names`].
     names: HashSet<(String, String)>,
     questions: Questions,
+    /// The record that was said of each `Ask`.
+    asked: HashMap<u32, u32>,
+}
+
+impl Recorder {
+    pub fn record_of(&self, asked: u32) -> Option<u32> {
+        self.asked.get(&asked).copied()
+    }
 }
 
 /// What the path was asked, as it keeps that.
@@ -220,6 +228,17 @@ struct Named<'w> {
     holes: HashMap<Vec<Place>, Name>,
 }
 
+/// The texts of a request, each with where its parts are from.
+struct Told<'w> {
+    named: Named<'w>,
+    method: Runs,
+    address: Runs,
+    headers: Vec<(String, Runs)>,
+    body: Option<Body>,
+    /// Of a body with parts the text of each that the path has.
+    texts: Option<Vec<Option<String>>>,
+}
+
 /// Where a value in JSON stands in what the page read.
 struct Inside {
     source: Name,
@@ -302,6 +321,10 @@ impl<'w> Named<'w> {
             }
             of.source = inside.source;
             path = path.or_else(|| Some(inside.path.clone()));
+        }
+        let at = path.as_deref().unwrap_or_default();
+        if is_built && self.way.composing.is_set(of.source, at) {
+            is_built = false;
         }
         // Of the whole text of a reply that was made up, nothing is anybody's but what the page asked for.
         let whole = self.way.source(of.source).filter(|_| path.is_none());
@@ -665,63 +688,16 @@ impl Explorer<'_> {
             // Its texts are markup, and what they lead to was asked for before.
             return false;
         }
-        let (store, mem) = (self.store, &self.world.mem);
-        let parts = self.pages.parts(&self.world, asked);
-        // The values in JSON that the texts of the request are made of are sources of the path from here on.
-        let mut values = fact::Named::default();
-        let held = |name| here.way.source(name).map(|of| of.held.clone());
-        let mut made = HashMap::new();
-        let headers = parts.headers.iter().map(|(_, value)| *value);
-        let texts = [parts.method, parts.address].into_iter().chain(headers);
-        for v in texts.chain(parts.body) {
-            made.insert(v, units::parts(store, mem, v, &held, &mut values));
-        }
-        let mut way = here.way.clone();
-        values.all.iter().for_each(|value| way.know(value));
+        let (way, parts, made) = self.reads_request(here, asked);
         let way = &way;
-        let mut named = Named::of(store, way);
-        let mut runs = |v: Value| spelled(named.runs(made[&v].clone()));
-        let (method, address) = (runs(parts.method), runs(parts.address));
-        let headers = parts.headers.into_iter();
-        let headers =
-            headers.map(|(name, value)| (text::whole(store, mem, name).to_string(), runs(value)));
-        let headers: Vec<(String, Runs)> = headers.collect();
-        // Of a body with parts the text of each that the path has.
-        let mut texts: Option<Vec<Option<String>>> = None;
-        let body = parts.body.map(|body| {
-            let kind = headers
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
-            let kind =
-                kind.map(|(_, runs)| runs.iter().filter_map(|run| run.text.as_deref()).collect());
-            let kind = kind.unwrap_or_default();
-            if text::has_parts(store, mem, body) {
-                let own = |part: &Part| part.text.as_ref().map(ToString::to_string);
-                texts = Some(made[&body].iter().map(own).collect());
-                return Body::Text {
-                    kind,
-                    runs: runs(body),
-                };
-            }
-            // The units of a body are its bytes.
-            let bytes: Vec<u8> = text::units(store, mem, body)
-                .iter()
-                .map(|unit| *unit as u8)
-                .collect();
-            let length = bytes.len() as u64;
-            let text = match protobuf::form_of(&kind) {
-                Some(_) => Some(bytes.iter().map(|byte| char::from(*byte)).collect()),
-                None => String::from_utf8(bytes).ok(),
-            };
-            let from = Vec::new();
-            text.map_or(Body::Bytes { length }, |text| Body::Text {
-                kind,
-                runs: vec![Run {
-                    text: Some(text),
-                    from,
-                }],
-            })
-        });
+        let Told {
+            named,
+            method,
+            address,
+            headers,
+            body,
+            texts,
+        } = self.told(way, parts, &made);
         let shape = Shape {
             method: named.bits(&method),
             address: named.bits(&address),
@@ -772,6 +748,25 @@ impl Explorer<'_> {
         said.paths.push(rests);
         said.number = next;
         self.recorder.count += 1;
+        let told = Told {
+            named,
+            method,
+            address,
+            headers,
+            body,
+            texts,
+        };
+        let record = self.states(way, told, (next, number), true);
+        self.keeps_recipe(here, asked, &record);
+        if let Some(number) = number {
+            self.recorder.asked.insert(number, record.number);
+        }
+        self.records.push(record);
+        brings
+    }
+
+    /// What the path was asked, each said unless it was: the number of the last, and how many of the answers were given.
+    fn chain(&mut self, named: &mut Named<'_>, way: &Way) -> (Option<u32>, u32) {
         let facts = way.sources.iter().flat_map(|of| of.facts.iter());
         let facts = facts.map(|fact| Kind::Text(fact.clone()));
         let values = way.values.iter().map(|of| Kind::Value(of.clone()));
@@ -783,11 +778,122 @@ impl Explorer<'_> {
         let given = asked.iter().filter(|of| of.given()).count() as u32;
         let mut needs = None;
         for of in asked {
-            let (known, new) = self.recorder.questions.of(&mut named, needs, of);
+            let (known, new) = self.recorder.questions.of(named, needs, of);
             self.questions.extend(new);
             named.takes(&known);
             needs = Some(known.number);
         }
+        (needs, given)
+    }
+
+    /// Says what the path was asked: the number of the last question.
+    pub(crate) fn says_questions(&mut self, way: &Way) -> Option<u32> {
+        let mut named = Named::of(self.store, way);
+        self.chain(&mut named, way).0
+    }
+
+    /// The request that the path asks for, whatever was said before, and nothing is learned of it.
+    pub(crate) fn states_again(&mut self, here: &Here, asked: Asked) -> Record {
+        let (way, parts, made) = self.reads_request(here, asked);
+        let told = self.told(&way, parts, &made);
+        let next = self.recorder.count;
+        self.recorder.count += 1;
+        self.states(&way, told, (next, None), false)
+    }
+
+    /// The path with the values in JSON that the texts of the request are made of as sources, and what each of these texts is made of.
+    fn reads_request(&self, here: &Here, asked: Asked) -> (Way, Parts, HashMap<Value, Vec<Part>>) {
+        let (store, mem) = (self.store, &self.world.mem);
+        let parts = self.pages.parts(&self.world, asked);
+        // The values in JSON that the texts of the request are made of are sources of the path from here on.
+        let mut values = fact::Named::default();
+        let held = |name| here.way.source(name).map(|of| of.held.clone());
+        let mut made = HashMap::new();
+        let headers = parts.headers.iter().map(|(_, value)| *value);
+        let texts = [parts.method, parts.address].into_iter().chain(headers);
+        for v in texts.chain(parts.body) {
+            made.insert(v, units::parts(store, mem, v, &held, &mut values));
+        }
+        let mut way = here.way.clone();
+        values.all.iter().for_each(|value| way.know(value));
+        (way, parts, made)
+    }
+
+    fn told<'w>(&self, way: &'w Way, parts: Parts, made: &HashMap<Value, Vec<Part>>) -> Told<'w>
+    where
+        Self: 'w,
+    {
+        let (store, mem) = (self.store, &self.world.mem);
+        let mut named = Named::of(store, way);
+        let mut runs = |v: Value| spelled(named.runs(made[&v].clone()));
+        let (method, address) = (runs(parts.method), runs(parts.address));
+        let headers = parts.headers.into_iter();
+        let headers =
+            headers.map(|(name, value)| (text::whole(store, mem, name).to_string(), runs(value)));
+        let headers: Vec<(String, Runs)> = headers.collect();
+        let mut texts: Option<Vec<Option<String>>> = None;
+        let body = parts.body.map(|body| {
+            let kind = headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+            let kind =
+                kind.map(|(_, runs)| runs.iter().filter_map(|run| run.text.as_deref()).collect());
+            let kind = kind.unwrap_or_default();
+            if text::has_parts(store, mem, body) {
+                let own = |part: &Part| part.text.as_ref().map(ToString::to_string);
+                texts = Some(made[&body].iter().map(own).collect());
+                return Body::Text {
+                    kind,
+                    runs: runs(body),
+                };
+            }
+            // The units of a body are its bytes.
+            let bytes: Vec<u8> = text::units(store, mem, body)
+                .iter()
+                .map(|unit| *unit as u8)
+                .collect();
+            let length = bytes.len() as u64;
+            let text = match protobuf::form_of(&kind) {
+                Some(_) => Some(bytes.iter().map(|byte| char::from(*byte)).collect()),
+                None => String::from_utf8(bytes).ok(),
+            };
+            let from = Vec::new();
+            text.map_or(Body::Bytes { length }, |text| Body::Text {
+                kind,
+                runs: vec![Run {
+                    text: Some(text),
+                    from,
+                }],
+            })
+        });
+        Told {
+            named,
+            method,
+            address,
+            headers,
+            body,
+            texts,
+        }
+    }
+
+    /// The record of the request, by its number and that of its `Ask`. `learns`: what it holds is an example for others from now on.
+    fn states(
+        &mut self,
+        way: &Way,
+        told: Told<'_>,
+        (next, number): (u32, Option<u32>),
+        learns: bool,
+    ) -> Record {
+        let store = self.store;
+        let Told {
+            mut named,
+            method,
+            address,
+            headers,
+            body,
+            texts,
+        } = told;
+        let (needs, given) = self.chain(&mut named, way);
         let body = body.map(|body| match body {
             Body::Text { kind, runs } => {
                 let is_wire = protobuf::form_of(&kind).is_some();
@@ -819,10 +925,10 @@ impl Explorer<'_> {
                 .map(|of| of.words())
                 .collect(),
         };
-        let better = (self.examples).says(store, &mut record, |run| knows(&named, run));
+        let knows = |run: &Run| knows(&named, run);
+        let better = (self.examples).says(store, &mut record, knows, learns);
         self.better.extend(better);
-        self.records.push(record);
-        brings
+        record
     }
 }
 

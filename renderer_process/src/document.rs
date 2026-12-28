@@ -1,8 +1,9 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
 use crate::images::{Asked, Files};
-use crate::records::Texts;
+use crate::records::{Texts, set};
 use crate::visit::{Found, Told, did, done, filled, posted, stored};
+use apiclient_messages::records::Compose;
 use apiclient_messages::visit::{Content, Input as Given, Opens, Size, Stores};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
@@ -12,8 +13,8 @@ use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Better, Question, Record, Sighting};
 use renderer_solver::{
-    Ask, Came, Comes, Ends, Explorer, Finding, Finds, Input, Load, Shown, Sizes, TextPiece, Visit,
-    Window, picker,
+    Ask, Came, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds, Input, Load, Present,
+    Shown, Sizes, TextPiece, Visit, Window, picker,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -453,6 +454,30 @@ impl<'s> Document<'s> {
             let text = String::from_utf8(bytes).expect("the zone brings a text");
             self.does(at, Input::Pastes(text));
         }
+    }
+
+    /// The next bytes of a request that is to be made again.
+    pub fn composes(&mut self, bytes: &[u8], last: bool) {
+        self.content.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.content);
+            let of = Compose::of(&bytes).expect("the zone says what is set");
+            let inputs: Vec<ComposeInput> = of.inputs.iter().map(set).collect();
+            let cookies: Vec<&str> = of.cookies.iter().map(|of| &**of).collect();
+            let present = Present {
+                time: of.time as f64,
+                seed: of.seed,
+                cookies: &cookies,
+            };
+            self.solver()
+                .compose(of.number, of.record, &inputs, &present);
+            self.runs = self.work > 0;
+        }
+    }
+
+    /// What came of these since this was asked last.
+    pub fn composed(&mut self) -> Vec<(u32, Composed)> {
+        std::mem::take(&mut self.solver().composed)
     }
 
     /// The person does this now to the document, this one or one beside it. It goes on with it once it has work.
