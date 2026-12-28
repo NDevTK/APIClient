@@ -21,7 +21,7 @@ use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
 pub use renderer_paint::{Area as ScrollArea, Parts};
 use renderer_paint::{
-    Caret, Changing, Filled, Hole, Moving, Page, Painted, Painter, Scrolls, Seen, Selected,
+    Caret, Changing, Filled, Hole, Moving, NEAR, Page, Painted, Painter, Scrolls, Seen, Selected,
     bar_colors,
 };
 use renderer_web::animation::moving;
@@ -90,6 +90,8 @@ pub struct Motion {
     /// From where to where the window goes, and as `Further` has them.
     ends: [Point; 2],
     last: ([u32; 2], u32),
+    /// Where the window was, if what is far from there was left out.
+    painted_at: Option<Point>,
     /// See `Pages::beside`, and how many changes the page's own document had.
     beside: Shows,
     count: u32,
@@ -186,7 +188,7 @@ impl One {
         let is_around =
             || !frames::is_initial(interpreter, mem) && scheme::is_around(interpreter, mem);
         let around = (self.within.is_some() || self.is_within).then(is_around);
-        let mut ends = [Point::default(); 2];
+        let (mut ends, mut at) = ([Point::default(); 2], Point::default());
         let chosen = selected::ends(interpreter, mem, self.document);
         let found = text_finder::parts(interpreter, mem);
         let answers = Answers::new(store, mem);
@@ -257,7 +259,7 @@ impl One {
                     };
                     let around = |hole: &Hole| scheme::within(&view.style(hole.of), styled.schemes);
                     let schemes = painted.holes.iter().map(around).collect();
-                    ends = window.ends();
+                    (ends, at) = (window.ends(), window.at);
                     let areas = painted.areas.iter().filter(|area| is_open(&view, area.of));
                     self.shows = Some(Picture {
                         areas: areas.cloned().collect(),
@@ -293,6 +295,7 @@ impl One {
                 moving: std::mem::take(&mut shows.painted.moving),
                 scrolls: std::mem::take(&mut shows.painted.scrolls),
                 ends,
+                painted_at: shows.painted.is_part.then_some(at),
                 last: (shows.scrolled, shows.wheels),
                 beside: Shows::default(),
                 count: 0,
@@ -456,6 +459,13 @@ impl Motion {
         if is_scrolled {
             let at = boxes::scrolled_at(interpreter, mem);
             let window = at(document);
+            let far = |was: Point| {
+                let gone = [0, 1].map(|axis: usize| (window[axis] - was[axis]).pixels().abs());
+                gone.iter().any(|by| *by > NEAR / 2.0)
+            };
+            if motion.painted_at.is_some_and(far) {
+                return None;
+            }
             let [first, end] = motion.ends;
             last.0 = [0, 1].map(|axis: usize| {
                 whole(window[axis].max(first[axis]).min(end[axis]) - first[axis])

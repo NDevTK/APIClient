@@ -9,15 +9,16 @@ use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Sho
 use crate::outline::is_ringed;
 use crate::place::{Area, Laid, Within, scrolls_to};
 use crate::shape;
-use crate::stacking::{fact, is, is_decorated, is_out, stacks};
+use crate::stacking::{fact, is, is_decorated, is_out, shows_far, stacks};
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Overflow, Position};
 use crate::tree::{Content, Inline, Item, Shown, ShownId};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
+use renderer_content::store::Name;
 use renderer_css::transform::{self, Flat};
-use renderer_dom::{Node, raised};
+use renderer_dom::{Node, Tree, raised};
 use renderer_heap::Ref;
 use std::collections::HashMap;
 use std::ops::{Index, Range};
@@ -905,10 +906,13 @@ impl Walk {
             is_span: true,
             ..Context::default()
         });
+        let is_asked = size <= Span::LARGEST;
+        let area = is_asked.then(|| context.area(laid, unit)).flatten();
         let span = Rc::new(Span {
             unit,
             context,
             size,
+            area,
         });
         own.has_span(&span);
         let spans = spans.expect("it began with them");
@@ -956,11 +960,49 @@ pub struct Span {
     pub unit: Unit,
     context: Rc<Context>,
     size: usize,
+    /// From where to where it goes, but for what is drawn a little beyond the boxes. None where it may go far, or has what shows another
+    /// document.
+    area: Option<[Point; 2]>,
 }
 
 impl Span {
     /// So many boxes at most are asked for as one: a change in one has all of them looked at.
     const LARGEST: usize = 256;
+
+    /// Whether nothing of it is so near to a window at this corner of the page: Blink's "cull rect".
+    pub fn is_beyond(&self, [corner, size]: Area, near: LayoutUnit) -> bool {
+        self.area.is_some_and(|[from, to]| {
+            [0, 1].iter().any(|axis: &usize| {
+                to[*axis] < corner[*axis] - near || from[*axis] > corner[*axis] + size[*axis] + near
+            })
+        })
+    }
+}
+
+impl Context {
+    /// See `Span::area`.
+    fn area(&self, laid: Laid<'_>, unit: Unit) -> Option<[Point; 2]> {
+        let holds = |of: Unit| {
+            let of = laid.mem.get(of.shown(laid).of).name();
+            let all = [Name::IFRAME, Name::OBJECT, Name::EMBED, Name::FRAME];
+            of.is_html() && all.contains(&of.local())
+        };
+        let is_near = |group: &Group| {
+            let blocks = group.blocks.iter().all(|of| match of {
+                Block::Own(of) | Block::Rules(of) => !shows_far(laid, of.shown),
+                Block::Span(span) => span.area.is_some(),
+            });
+            blocks
+                && group.contents.iter().all(|of| match of {
+                    Contents::Whole(of) => !holds(*of),
+                    Contents::Span(span) => span.area.is_some(),
+                    Contents::Lines(_) | Contents::Item(_) => true,
+                })
+        };
+        let all = unit.fragment(laid).whole();
+        let area = || [all.from, all.to].map(|of| moved(unit.at, of));
+        self.groups.iter().all(is_near).then(area)
+    }
 }
 
 /// The spans of a page and its frames, from one walk to the next.

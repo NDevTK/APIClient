@@ -102,6 +102,10 @@ pub struct Changing {
     pub is_faded: bool,
 }
 
+/// How far from the window what is painted may be, in pixels: Blink's "kPixelDistanceToExpand". A window that goes on by half of it needs
+/// another picture.
+pub const NEAR: f64 = 4000.0;
+
 /// css-ui-4 §5.2 "insertion caret", in front of this unit of the text of a field.
 ///
 /// Residual. Not covered: that it blinks. The next diff builds: the caret as an animation of its own part of the picture, as those of CSS
@@ -129,6 +133,8 @@ pub struct Painted {
     /// The transform that all is in which stands still as the page goes by in the window, at whose corner it is.
     pub still: Option<u32>,
     pub scrolls: Scrolls,
+    /// Something is not in it since it is so far from the window: see `NEAR`.
+    pub is_part: bool,
     /// What is below all of the page, if that is not what is below the window.
     pub ground: Option<Color>,
 }
@@ -958,6 +964,16 @@ impl Eye for Hand<'_> {
     }
 
     fn span(&mut self, laid: Laid<'_>, found: &Found, span: &Rc<Span>, is_contents: bool) -> bool {
+        // Its space is that of the page, and no other part or filter has it.
+        let is_alone = span.unit.space.transform.is_none() && self.drawing.recordings.is_empty();
+        let window = laid.outside(laid.document()).port;
+        if is_alone
+            && !self.drawing.is_reached()
+            && span.is_beyond(window, LayoutUnit::of(NEAR as f32))
+        {
+            self.drawing.painted.is_part = true;
+            return true;
+        }
         let canvas = self.drawing.canvas.flatten();
         let key = Key::span(laid, found, (span, is_contents), canvas);
         let place = (span.unit.space, span.unit.clip);
