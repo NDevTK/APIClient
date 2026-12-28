@@ -1,7 +1,8 @@
 //! What a key writes in a field, and where it leaves the caret: Input Events 2 §4.1.2 "inputType values" for `input` and `textarea`.
 
 use crate::control;
-use crate::editing::{edits, frame_selection};
+use crate::editing::edits::{self, Kind};
+use crate::editing::frame_selection;
 use crate::event;
 use crate::state::States;
 use crate::visit::Keys;
@@ -144,7 +145,56 @@ pub fn write_of(
     })
 }
 
+/// What of a text a field takes at a place, where so many units of its own stay. One that is a line has spaces for line feeds.
+fn taken(states: States<'_>, r: Ref<Node>, given: &str, stays: usize) -> Vec<u16> {
+    let is_number = states.is_input(r, &["number"]);
+    let is_line = !states.is_one(r, &["textarea"]);
+    let of = |c: char| if is_line && c == '\n' { ' ' } else { c };
+    let text = given.chars().map(of);
+    let text = text.filter(|c| !is_number || is_of_number(*c));
+    let mut new: Vec<u16> = text.collect::<String>().encode_utf16().collect();
+    shorten(states, r, stays, &mut new);
+    new
+}
+
 impl Write {
+    /// What a command does by a script. Its text is told of as the field took it.
+    pub fn by_command(states: States<'_>, r: Ref<Node>, kind: Kind, given: &str) -> Write {
+        let key = match kind {
+            Kind::DeleteBack => "Backspace",
+            Kind::DeleteOn => "Delete",
+            _ => "",
+        };
+        if !key.is_empty() {
+            let write = write_of(states, r, key, "", Keys::default());
+            return write.expect("the field is open");
+        }
+        let length = states.written_in(r).len();
+        let (from, to) = states.chosen(r, length as u32);
+        let (from, to) = (from as usize, to as usize);
+        let has_lines = states.is_one(r, &["textarea"]);
+        let of = |kind, data, new| Write {
+            kind,
+            data,
+            from,
+            to,
+            new,
+        };
+        match kind {
+            Kind::InsertParagraph => of("insertParagraph", None, vec![0x0A]),
+            Kind::InsertLineBreak => of("insertLineBreak", None, vec![0x0A]),
+            _ => {
+                let new = taken(states, r, given, length - (to - from));
+                let data = String::from_utf16_lossy(&new);
+                match kind {
+                    Kind::InsertHtml if has_lines => of("", None, new),
+                    _ if has_lines && given == "\n" => of("insertText", None, new),
+                    _ => of("insertText", Some(data), new),
+                }
+            }
+        }
+    }
+
     /// What is selected in the field goes to the clipboard.
     pub fn cut(states: States<'_>, r: Ref<Node>) -> Write {
         let length = states.written_in(r).len() as u32;
@@ -163,15 +213,12 @@ impl Write {
         let units = states.written_in(r);
         let (from, to) = states.chosen(r, units.len() as u32);
         let (from, to) = (from as usize, to as usize);
-        let is_number = states.is_input(r, &["number"]);
         let text = given.replace("\r\n", "\n").replace('\r', "\n");
         let text = match states.is_one(r, &["textarea"]) {
-            true => text,
-            false => text.trim_end_matches('\n').replace('\n', " "),
+            true => &text[..],
+            false => text.trim_end_matches('\n'),
         };
-        let text = text.chars().filter(|c| !is_number || is_of_number(*c));
-        let mut new: Vec<u16> = text.collect::<String>().encode_utf16().collect();
-        shorten(states, r, units.len() - (to - from), &mut new);
+        let new = taken(states, r, text, units.len() - (to - from));
         Write {
             kind: "insertFromPaste",
             data: Some(given.to_owned()),
