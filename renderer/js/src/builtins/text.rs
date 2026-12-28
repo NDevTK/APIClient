@@ -8,7 +8,7 @@ use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, intl, now, steps
 use crate::call::{Args, Invoke};
 use crate::convert::{To, Unary};
 use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
-use crate::machine::{Next, Step, flatten};
+use crate::machine::{Early, Next, Step, flatten};
 use crate::need;
 use crate::number;
 use crate::object::{Class, ObjectValue};
@@ -418,7 +418,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         _ => {
             debug_assert!(s.at(CALLEE).as_object().is_some(), "a constructor runs");
             let above = s.class_above(OWN);
-            let text = need!(s.to_object(s.frame[A], "String"));
+            let text = need!(s.to_object(s.frame[A]));
             s.mem.edit(text).prototype = above;
             Next::Return(Value::object(text))
         }
@@ -439,13 +439,13 @@ fn raw(s: &mut Step<'_, '_>) -> Next {
     };
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[A], "String.raw"));
+            let r = need!(s.to_object(s.frame[A]));
             s.set(AT, Value::int(0));
             s.set(TEXT, Value::name(Name::EMPTY.0));
             s.get_name(Value::object(r), Name::RAW, LITERALS, 1)
         }
         1 => {
-            let r = need!(s.to_object(s.frame[LITERALS], "String.raw"));
+            let r = need!(s.to_object(s.frame[LITERALS]));
             s.set(LITERALS, Value::object(r));
             s.get_name(Value::object(r), Name::LENGTH, LENGTH, 2)
         }
@@ -539,6 +539,14 @@ fn search(s: &mut Step<'_, '_>, name: &'static str) -> Next {
     }
 }
 
+/// §22.2.7.2 IsRegExp ( argument ) of the first argument, an object whose %Symbol.match% is in the cell.
+fn is_regexp(s: &mut Step<'_, '_>) -> Early<bool> {
+    match s.at(OWN) {
+        Value::UNDEFINED => Ok(s.mem.get(s.object(A)).is(Class::Regexp)),
+        v => s.truth(v),
+    }
+}
+
 /// §22.1.3.13 String.prototype.match ( regexp ), §22.1.3.14 matchAll and §22.1.3.21 search: the method of the argument's
 /// symbol, or that of a new RegExp.
 fn by_symbol(s: &mut Step<'_, '_>, symbol: Name, name: &'static str) -> Next {
@@ -552,15 +560,17 @@ fn by_symbol(s: &mut Step<'_, '_>, symbol: Name, name: &'static str) -> Next {
             if s.at(A).as_object().is_none() {
                 return s.to(4);
             }
-            if symbol == Name::MATCH_ALL && s.mem.get(s.object(A)).is(Class::Regexp) {
-                return s.get_name(s.at(A), Name::FLAGS, OWN, 1);
+            match symbol {
+                Name::MATCH_ALL => s.get_name(s.at(A), Name::MATCH, OWN, 12),
+                _ => s.to(3),
             }
-            s.to(3)
         }
+        12 if need!(is_regexp(s)) => s.get_name(s.at(A), Name::FLAGS, OWN, 1),
+        12 => s.to(3),
         1 => {
             if s.at(OWN) == Value::UNDEFINED || s.at(OWN) == Value::NULL {
                 return s.type_error(
-                    "String.prototype.matchAll called with a non-global RegExp argument",
+                    "The .flags property of the argument to String.prototype.matchAll cannot be null or undefined",
                 );
             }
             s.convert(Unary::Text, OWN, 2)
@@ -687,21 +697,24 @@ fn replace(s: &mut Step<'_, '_>, all: bool) -> Next {
             if what.as_object().is_none() {
                 return s.to(4);
             }
-            if all && s.mem.get(s.object(A)).is(Class::Regexp) {
-                return s.get_name(what, Name::FLAGS, OWN, 1);
+            match all {
+                true => s.get_name(what, Name::MATCH, OWN, 14),
+                false => s.to(3),
             }
-            s.to(3)
         }
+        14 if need!(is_regexp(s)) => s.get_name(what, Name::FLAGS, OWN, 1),
+        14 => s.to(3),
         1 => {
             if s.at(OWN) == Value::UNDEFINED || s.at(OWN) == Value::NULL {
-                return s.type_error("replaceAll must be called with a global RegExp");
+                return s.type_error("String.prototype.replaceAll called on null or undefined");
             }
             s.convert(Unary::Text, OWN, 2)
         }
         2 => {
             let flags = text::units(s.interpreter.store, s.mem, s.at(OWN));
             if !flags.contains(&u16::from(b'g')) {
-                return s.type_error("replaceAll must be called with a global RegExp");
+                let why = "String.prototype.replaceAll called with a non-global RegExp argument";
+                return s.type_error(why);
             }
             s.to(3)
         }

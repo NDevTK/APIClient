@@ -1,0 +1,55 @@
+...zero..,.one.....,..two.... 122,101 119 1 1 1 223 241
+A..zero..,Bone.....,C.two....
+A..zzero..Bone................................,Bone................zero......two.............,C.two.........................C.two.....zero..
+..aaaaa.....passive...,..bbbbb.....ass.......,..ccccc.....ssive.....
+1 -1 1 -1 -1 -1 3 1 2 3 131072 196608 0 0
+RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds 119 RuntimeError: memory access out of bounds undefined RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds RuntimeError: memory access out of bounds
+0 RuntimeError: memory access out of bounds undefined 7 0 116 398 50 199
+-,11,22,RuntimeError: table index is out of bounds,RuntimeError: table index is out of bounds 3 11 22 3 TypeError: Cannot convert 1 to a BigInt 11
+22,11,22,RuntimeError: table index is out of bounds,RuntimeError: table index is out of bounds 3 -1 4 -1 -1 5 22,11,22,11,-
+22,11,22,22,11
+RuntimeError: table index is out of bounds RuntimeError: table index is out of bounds RuntimeError: table index is out of bounds RuntimeError: table index is out of bounds RuntimeError: table index is out of bounds RuntimeError: table index is out of bounds RuntimeError: table index is out of bounds RuntimeError: table index is out of bounds RuntimeError: table index is out of bounds
+4,0 ok
+6,1 CompileError: WebAssembly.Module(): shared memory must have a maximum defined @+104
+7,1,2 ok
+8,1 CompileError: WebAssembly.Module(): invalid memory limits flags 0x8 @+104
+4,129,128,16 CompileError: WebAssembly.Module(): initial memory size (262145 pages) is larger than implementation limit (262144 pages) @+105
+5,0,128,128,128,128,128,128,64 CompileError: WebAssembly.Module(): maximum memory size (281474976710656 pages) is larger than implementation limit (262144 pages) @+106
+5,0,129,128,128,128,128,128,64 CompileError: WebAssembly.Module(): maximum memory size (281474976710657 pages) is larger than implementation limit (262144 pages) @+106
+5,2,1 CompileError: WebAssembly.Module(): maximum memory size (1 pages) is less than initial (2 pages) @+106
+0,129,128,4 CompileError: WebAssembly.Module(): initial memory size (65537 pages) is larger than implementation limit (65536 pages) @+105
+1,0,129,128,4 CompileError: WebAssembly.Module(): maximum memory size (65537 pages) is larger than implementation limit (65536 pages) @+106
+4,1 ok
+6,1 CompileError: WebAssembly.Module(): invalid table limits flags @+105
+7,0,1 CompileError: WebAssembly.Module(): invalid table limits flags @+105
+4,129,173,226,4 CompileError: WebAssembly.Module(): initial table size (10000001 elements) is larger than implementation limit (10000000 elements) @+106
+5,0,128,128,128,128,128,32 ok
+5,2,1 CompileError: WebAssembly.Module(): maximum table size (1 elements) is less than initial (2 elements) @+107
+LinkError: WebAssembly.Instance(): cannot import i64 memory as i32
+LinkError: WebAssembly.Instance(): cannot import i32 memory as i64
+ok
+LinkError: WebAssembly.Instance(): Import #0 "m" "x": memory import has 1 pages which is smaller than the declared initial of 2
+LinkError: WebAssembly.Instance(): cannot import i64 table as i32
+LinkError: WebAssembly.Instance(): cannot import i32 table as i64
+ok
+of another type
+of another type
+CompileError: WebAssembly.Module(): Compiling function #0 failed: memory index 2 exceeds number of declared memories (2) @+136
+of another type
+of another type
+of another type
+ok
+CompileError: WebAssembly.Module(): Compiling function #0 failed: memory index 2 exceeds number of declared memories (2) @+134
+ok
+of another type
+of another type
+of another type
+of another type
+ok
+CompileError: WebAssembly.Module(): Compiling function #0 failed: memory offset outside 32-bit range: 4294967296 @+136
+ok
+RuntimeError: WebAssembly.Instance(): data segment 0 is out of bounds (offset 18446744073709551615, length 1, memory size 65536)
+RuntimeError: WebAssembly.Instance(): data segment 0 is out of bounds (offset 65536, length 1, memory size 65536)
+CompileError: WebAssembly.Module(): invalid memory index 2 for data section (having 2 memories) @+142
+RuntimeError: WebAssembly.Instance(): table index is out of bounds
+RuntimeError: WebAssembly.Instance(): table index is out of bounds

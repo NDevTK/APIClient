@@ -2,7 +2,7 @@
 
 use crate::store::{Name, Store};
 use renderer_base::{Shelf, Text, Work};
-use renderer_wasm::{Compiler, Invalid, Kind, Module, Step, Types};
+use renderer_wasm::{Compiler, Given, Invalid, Kind, Module, Options, Step, Types};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -19,10 +19,13 @@ pub struct Compiled {
     pub imported: u32,
     /// Whether any of its functions catches exceptions.
     pub catches: bool,
+    /// Of each import what the engine gives, by the module's options.
+    pub given: Vec<Option<Given>>,
 }
 
 struct Entry {
     bytes: Name,
+    options: Options,
     /// Until it is made.
     compiler: Mutex<Option<(Compiler, u64)>>,
     made: OnceLock<Made>,
@@ -31,8 +34,21 @@ struct Entry {
 #[derive(Default)]
 pub struct Modules {
     all: Shelf<Entry>,
-    index: Mutex<HashMap<Name, u32>>,
+    index: Mutex<HashMap<(Name, Name), u32>>,
     pub types: Arc<Types>,
+}
+
+/// The options as a name, by which a module is found: whether it has builtins, and behind that and a sign the module of its constants.
+pub fn options_named(builtins: bool, constants: Option<&str>) -> String {
+    let builtins = if builtins { "b" } else { "-" };
+    constants.map_or(builtins.to_owned(), |from| format!("{builtins}:{from}"))
+}
+
+fn options_of(name: &str) -> Options {
+    Options {
+        builtins: name.starts_with('b'),
+        constants: name.split_once(':').map(|(_, from)| from.to_owned()),
+    }
 }
 
 fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -40,13 +56,14 @@ fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Store {
-    /// The number of the module that these bytes are, which are a text of them.
-    pub fn module_of(&self, bytes: Name) -> u32 {
+    /// The number of the module that these bytes are, which are a text of them, compiled with such options.
+    pub fn module_of(&self, bytes: Name, options: Name) -> u32 {
         let mut index = held(&self.wasm.index);
         let next = u32::try_from(index.len()).expect("2^32 modules");
-        *index.entry(bytes).or_insert_with(|| {
+        *index.entry((bytes, options)).or_insert_with(|| {
             let entry = Entry {
                 bytes,
+                options: options_of(&self.text(options).to_string()),
                 compiler: Mutex::default(),
                 made: OnceLock::new(),
             };
@@ -92,10 +109,11 @@ impl Store {
         *charged += work.charged();
         let module = match step {
             Step::More => return false,
-            Step::Done(module) => Ok(Compiled {
+            Step::Done(module) => module.given(&entry.options).map(|given| Compiled {
                 catches: module.code.iter().any(|code| !code.handlers.is_empty()),
                 imported: module.imported(Kind::Func) as u32,
                 module: *module,
+                given,
             }),
             Step::Wrong(why) => Err(why),
         };

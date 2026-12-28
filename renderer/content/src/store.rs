@@ -246,6 +246,8 @@ known! {
     RAW = "raw",
     CAUSE = "cause",
     ERRORS = "errors",
+    ERROR_OF = "error",
+    SUPPRESSED = "suppressed",
     JOIN = "join",
     ADD = "add",
     HAS = "has",

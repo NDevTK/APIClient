@@ -277,7 +277,11 @@ impl<'s> Interpreter<'s> {
         if !call.constructs() {
             if code.class {
                 let name = self.store.text(code.name);
-                let text = format!("Class constructor {name} cannot be invoked without 'new'");
+                let text = if code.name == Name::EMPTY {
+                    "Class constructors cannot be invoked without 'new'".to_owned()
+                } else {
+                    format!("Class constructor {name} cannot be invoked without 'new'")
+                };
                 return Leave::Throw(self.type_error(mem, &text));
             }
         } else if !code.constructs {
@@ -551,6 +555,11 @@ impl<'s> Interpreter<'s> {
         new_target: Value,
         given: &[Value],
     ) -> Stop {
+        if fault == Fault::This {
+            let name = self.method_name(mem, Value::object(callee));
+            let text = format!("{name} called on null or undefined");
+            return Stop::Throw(self.type_error(mem, &text));
+        }
         if fault != Fault::Object {
             return match self.fault(mem, fault) {
                 Ok(thrown) => Stop::Throw(thrown),
@@ -707,6 +716,9 @@ impl<'s> Interpreter<'s> {
                 | Next::Host { .. }
                 | Next::Trace { .. }
                 | Next::Caller { .. }
+                | Next::Activation { .. }
+                | Next::Wait { .. }
+                | Next::NotIterable { .. }
                 | Next::Throw(_)
                 | Next::Invoke(_)
                 | Next::Tail(_)
@@ -916,6 +928,17 @@ pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
             if value != Value::HOLE {
                 frame[to as usize] = value;
                 frame[iterator as usize + 2] = Value::FALSE;
+                return;
+            }
+            (true, at)
+        }
+        Op::Use { of, .. } => {
+            frame[of as usize] = value;
+            return;
+        }
+        Op::Dispose { to, at, .. } => {
+            if value != Value::HOLE {
+                frame[to as usize] = value;
                 return;
             }
             (true, at)
