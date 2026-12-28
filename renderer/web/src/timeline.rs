@@ -230,7 +230,7 @@ fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
                 Row::push(call.mem, buffer, entry);
             }
         }
-        queue(call.interpreter, call.mem);
+        queue(call.interpreter, call.mem, 0.0);
     }
     Ok(Value::UNDEFINED)
 }
@@ -277,16 +277,24 @@ pub fn tell(interpreter: &Interpreter<'_>, mem: &mut Mem, entry: Value, kind: Va
         }
     }
     if is_heard {
-        queue(interpreter, mem);
+        // What was painted is told of once it is seen, so that no entry begins behind the clock of who hears of it. The time of a mark is any.
+        let ahead = performance::start(mem, entry) - performance::now(interpreter, mem);
+        let is_painted = ahead > 0.0 && ahead < 2.0 * performance::SEEN;
+        queue(
+            interpreter,
+            mem,
+            if is_painted { performance::SEEN } else { 0.0 },
+        );
     }
 }
 
-/// "Queue the PerformanceObserver task".
-fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+/// "Queue the PerformanceObserver task", after so many milliseconds.
+fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, delay: f64) {
     let window = window::window(interpreter, mem);
     if mem.get(window).timeline_is_queued == 0 {
         mem.edit(window).timeline_is_queued = 1;
-        tasks::queue(interpreter, mem, web(interpreter.store).observe, []);
+        let machine = web(interpreter.store).observe;
+        tasks::queue_later(interpreter, mem, machine, [], delay);
     }
 }
 

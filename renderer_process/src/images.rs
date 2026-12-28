@@ -1,7 +1,7 @@
 //! The images that the visit was answered with: their files, which the drawing thread makes pixels of when it draws them first.
 //!
-//! Residual. Not covered: JPEG XL, of which the element fires `error`; `image-orientation: none`; and an animation, whose first picture
-//! stands. The next diffs build: the decoder of host/images for it, and the frames of an animation as moments of the page's clock. Absence shows as: an empty place where Chrome has a picture.
+//! Residual. Not covered: `image-orientation: none`, and an animation, whose first picture stands. The next diff builds: the frames of an
+//! animation as moments of the page's clock. Absence shows as: a picture that does not move where Chrome's does.
 
 use crate::vectors;
 use apiclient_images::{Decode, End, Goal, Image, Step};

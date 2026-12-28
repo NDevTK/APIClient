@@ -521,9 +521,7 @@ fn answered_size(mem: &Mem, of: Ref<Request>) -> Option<[f64; 2]> {
 
 /// Whether an answer is an SVG file.
 fn is_drawing(mem: &Mem, of: Ref<Request>) -> bool {
-    let answer = of.some().map(|of| mem.get(of).answer);
-    let row = answer.and_then(|answer| answer.as_handle::<{ tag::STATE }, Row>());
-    row.is_some_and(|row| ImageFile::read(mem, *mem.get(row).cells).sides.is_some())
+    ImageFile::of_answer(mem, of).is_some_and(|file| file.sides.is_some())
 }
 
 /// HTML §4.8.4.1 "density-corrected natural width and height".
@@ -544,7 +542,11 @@ pub fn of_style(
     let how = How::of_element(by_cors.then_some("anonymous"));
     let address = text::of_str(mem, address);
     let (_, _, found) = listed(interpreter, mem, address, how);
-    if found.is_some() {
+    if let Some((_, first)) = found {
+        let is_coming = mem.get(first).answer == Value::HOLE;
+        if is_coming && mem.get(first).purpose() != Use::Backdrop {
+            mem.edit(first).is_in_style = 1;
+        }
         return;
     }
     let new = Request::new(interpreter, mem, address, how);
@@ -558,8 +560,14 @@ pub fn of_style(
 /// One of these was answered.
 pub fn style_answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     debug_assert_eq!(mem.get(r).purpose(), Use::Backdrop);
-    let (all, frames) = (tasks::of(interpreter, mem), rendering::of(interpreter, mem));
+    let all = tasks::of(interpreter, mem);
     mem.edit(all).images -= 1;
+    is_in_style(interpreter, mem);
+}
+
+/// An image came that a style names: what shows it is drawn again.
+pub fn is_in_style(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let frames = rendering::of(interpreter, mem);
     mem.edit(frames).pictured += 1;
 }
 
@@ -631,10 +639,9 @@ pub fn is_missing(store: &Store, mem: &Mem, r: Ref<Node>, key: Name, has_text: b
 pub fn shown(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(ImageFile, f64)> {
     let kept = property::kept(store, mem, r, key)?;
     let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
-    let shown = mem.get(mem.get(kept).shown.some()?).answer;
-    let image = *mem.get(shown.as_handle::<{ tag::STATE }, Row>()?).cells;
+    let file = ImageFile::of_answer(mem, mem.get(kept).shown)?;
     let density = mem.get(kept).density.as_number().expect("a number");
-    Some((ImageFile::read(mem, image), density))
+    Some((file, density))
 }
 
 /// A picture as `largest_paint` weighs it.
@@ -675,7 +682,11 @@ pub fn painted(
         let kept = property::kept(store, mem, r, key)?;
         let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
         let shown = mem.get(mem.get(kept).shown.some()?);
-        of(shown.address, shown.answer, None)
+        match shown.purpose() {
+            // A video has no picture yet.
+            Use::Media => None,
+            _ => of(shown.address, shown.answer, None),
+        }
     };
     let value = style.named("background-image");
     let layers = between_commas(value.items());

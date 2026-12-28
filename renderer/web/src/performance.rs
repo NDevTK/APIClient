@@ -271,7 +271,7 @@ pub fn full(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// How much later than it is painted a picture is seen, in milliseconds.
-const SEEN: f64 = 0.1;
+pub const SEEN: f64 = 0.1;
 
 /// Paint Timing §4.1 "report paint timing".
 pub fn paints(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) {
@@ -365,6 +365,10 @@ pub fn tells(interpreter: &mut Interpreter<'_>, mem: &mut Mem, entry: Value) {
 pub fn took(mem: &Mem, v: Value) -> (Value, f64) {
     let [_, kind, _, took, _] = of_value(mem, v);
     (kind, took.as_number().expect("a length of time"))
+}
+
+pub fn start(mem: &Mem, v: Value) -> f64 {
+    of_value(mem, v)[START].as_number().expect("a time")
 }
 
 /// When what is painted now is seen.

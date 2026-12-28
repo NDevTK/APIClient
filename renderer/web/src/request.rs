@@ -94,7 +94,9 @@ record! {
         /// The promises of decode() that an image keeps with its answer.
         pub decodes: List<Value>,
         /// "Keepalive": 1 for one that goes on where the page ends.
-        pub keepalive: u32,
+        pub keepalive: u16,
+        /// 1 for that of an element's image which a style came to name while it was under way.
+        pub is_in_style: u16,
         /// `How`, packed.
         how: u32,
         /// The referrer policy that is stated for it, as a text, or a hole where what its element says is.
@@ -1324,6 +1326,9 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
         }
         Use::Image | Use::LazyImage => {
             mem.edit(r).answer = answer;
+            if mem.get(r).is_in_style != 0 {
+                image::is_in_style(interpreter, mem);
+            }
             if mem.get(r).is_left == 0 {
                 image::answered(interpreter, mem, r);
                 tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
@@ -1742,6 +1747,23 @@ impl ImageFile {
                 ratio: said(7),
             }),
         }
+    }
+
+    /// What an element shows that has the answer to this request: the image of its file, or for a video no picture as large as that. None
+    /// while there is no answer, or for a file that is no image.
+    pub fn of_answer(mem: &Mem, r: Ref<Request>) -> Option<ImageFile> {
+        let answer = mem.get(r.some()?).answer;
+        let cells = *mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
+        if mem.get(r).purpose() != Use::Media {
+            return Some(ImageFile::read(mem, cells));
+        }
+        let side = |i| cells.get(mem, i).and_then(Value::as_number);
+        Some(ImageFile {
+            size: [side(0)?, side(1)?],
+            name: 0,
+            bytes: 0,
+            sides: None,
+        })
     }
 
     /// When it was there, by the clock of the path that had it.

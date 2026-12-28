@@ -138,7 +138,7 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         call.mem.edit(r).policy = policy;
     }
     if let Some(keepalive) = of(call.mem, Init::Keepalive) {
-        call.mem.edit(r).keepalive = u32::from(keepalive == Value::TRUE);
+        call.mem.edit(r).keepalive = u16::from(keepalive == Value::TRUE);
     }
     if let Some(integrity) = of(call.mem, Init::Integrity) {
         call.mem.edit(r).integrity = integrity;

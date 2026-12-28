@@ -138,18 +138,18 @@ fn address(a: &ApiRow) -> (String, Vec<Piece>) {
     };
     let begins = pieces.is_empty();
     for of in spans {
-        let Some(unknown) = &of.unknown else {
+        if of.unknown.is_none() {
             let text = of.spelled();
             let is_first = begins && pieces.is_empty();
             let text = text.strip_prefix('/').filter(|_| is_first).unwrap_or(&text);
             pieces.push(Piece::Text(text.to_owned()));
             continue;
-        };
+        }
         let cut = of.text.as_deref().and_then(|text| text.split_once('?'));
         let path = cut.map(|(path, _)| path).or(of.text.as_deref());
         if cut.is_none_or(|(path, _)| !path.is_empty()) {
             pieces.push(Piece::Hole {
-                name: unknown.member().map(str::to_owned),
+                name: of.name().map(str::to_owned),
                 values: path.iter().map(|path| (*path).to_owned()).collect(),
             });
         }
