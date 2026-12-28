@@ -281,12 +281,13 @@ fn main() {
                 _ if is_shown => Answer::Failed,
                 Some(file) => {
                     let body = std::fs::read(&file).expect("a file that is read");
+                    let kind = file.to_string_lossy().into_owned();
                     let path = address.split('?').next().unwrap_or_default();
                     asked.insert(path.to_owned());
                     if is_sent {
                         came.insert(path.to_owned(), file);
                     }
-                    reply(200, kind_of(path), body)
+                    reply(200, kind_of(&kind), body)
                 }
                 None if directory.is_some() && address.starts_with(&origin) => {
                     let says = b"{\"detail\":\"Not authenticated\"}".to_vec();

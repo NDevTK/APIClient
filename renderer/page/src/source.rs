@@ -1,5 +1,7 @@
 //! What a script reads from outside of its page: who says what it holds, and which texts it can hold.
 
+pub use renderer_web::filling::{CHOSEN, TYPED};
+
 /// Whether a cross-origin page sets it (docs/spec/attacker-sources.md).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Class {
@@ -7,13 +9,15 @@ pub enum Class {
     Attacker,
     /// The same, by an address that the server was not asked for: it may answer another document there.
     Address,
+    /// The person gives it to the page, as a step of their own: what they type or choose.
+    Person,
     /// Anything else, of which no attack may rest on a text that the visit did not have.
     Other,
 }
 
 impl Class {
     pub fn is_attackers(self) -> bool {
-        self != Class::Other
+        matches!(self, Class::Attacker | Class::Address)
     }
 }
 
@@ -100,6 +104,8 @@ pub fn source(name: &str) -> Source {
         },
         // HTML §8.9.1 Simple dialogs: whether a person says OK, and what they write is any text.
         name if name.starts_with("answer ") => (Class::Other, Some("^(?:true|false)$")),
+        // The read says which texts pass the field's own validation.
+        name if name.starts_with(TYPED) || name.starts_with(CHOSEN) => (Class::Person, None),
         // RFC 9110 §15 Status Codes, and none below 200, which end no exchange.
         name if name.starts_with(STATUS) => (Class::Other, Some("^[2-5][0-9][0-9]$")),
         // What a server answers is the attacker's where the server is.

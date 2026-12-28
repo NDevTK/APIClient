@@ -130,6 +130,8 @@ pub enum Gesture {
     Blur,
     /// Types something, or this.
     Type(Option<String>),
+    /// Chooses the option of this value.
+    Choose(String),
     /// Types something and moves the focus on.
     Enter,
     Key,
