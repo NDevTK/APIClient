@@ -195,6 +195,8 @@ pub enum Put {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     ReadOnly,
+    /// A new key of what is no object.
+    NotMade,
     NoSetter,
     /// A new key of an object that takes none.
     Fixed,
@@ -735,7 +737,7 @@ impl Interpreter<'_> {
             }
         }
         let Some(r) = receiver.as_object() else {
-            return Put::Refused(Refusal::ReadOnly);
+            return Put::Refused(Refusal::NotMade);
         };
         if r != into || found.is_some() {
             let to = mem.get(r);

@@ -22,7 +22,7 @@ use crate::realm::Intrinsic;
 use crate::spot::{self, Sort, Spot};
 use crate::store::{Name, PLAIN, Store};
 use crate::text::{self, Laying, PIECE};
-use crate::trace::Trace;
+use crate::trace::{Of, Trace};
 use crate::unknown::{self, Question, as_unknown};
 use crate::wasm;
 use renderer_base::{Text, Work};
@@ -109,6 +109,17 @@ pub enum Next {
     Caller {
         into: usize,
     },
+    /// Puts what `Interpreter::activation` finds into the cell.
+    Activation {
+        function: Value,
+        asked: Of,
+        into: usize,
+    },
+    /// Puts the message of `Interpreter::not_iterable` into the cell.
+    NotIterable {
+        of: Value,
+        into: usize,
+    },
     /// Rests, so that the host does what the native function of this name does with the value. `answer` says what it returns.
     Host {
         call: Name,
@@ -178,6 +189,7 @@ machines! {
     InRealm = crate::realm::in_realm, 2;
     /// Ends what waits by `Atomics.waitAsync`.
     WaitEnds = crate::builtins::atomics::wait_ends, 0;
+    MakeUnder = builtins::make_under, 1;
     /// Constructs with a constructor whose prototype a getter or a proxy gives.
     ConstructWith = construct_with, 2;
     /// ECMAScript §7.1.1 ToPrimitive ( input, preferredType ), by the number of a `Hint`.
@@ -249,7 +261,7 @@ machines! {
     /// ECMAScript §7.3.25 CopyDataProperties ( target, source, excludedItems ), the last a `Row` or a hole.
     CopyProperties = keys::copy_properties, 5;
     /// ECMAScript §7.4.4 GetIterator ( obj, kind ): the first cell's iterator as an `iterate::Taken` in a `Row`. The second
-    /// cell says whether it is an asynchronous one.
+    /// cell says whether it is an asynchronous one, and a third that is true that an error shows the value alone.
     GetIterator = iterate::get_iterator, 3;
     /// ECMAScript §7.4.8 IteratorStepValue ( iteratorRecord ): the iterator and its `next`; a hole where it is done.
     StepIterator = iterate::step, 2;
@@ -790,17 +802,28 @@ impl Step<'_, '_> {
         Err(self.type_error(&text))
     }
 
+    /// The TypeError of a `this` that is undefined or null, by the name of the method that runs.
+    pub fn called_on_nothing(&mut self) -> Next {
+        let name = self
+            .interpreter
+            .method_name(self.mem, self.at(native::CALLEE));
+        self.type_error(&format!("{name} called on null or undefined"))
+    }
+
+    /// `Step::callable` with the TypeError of `uncallable`.
+    pub fn callback(&mut self, v: Value) -> Early<Value> {
+        match operate::is_callable(self.mem, v) {
+            true => Ok(v),
+            false => Err(self.uncallable(v)),
+        }
+    }
+
     /// The TypeError of a value that a built-in would call and cannot, with what kind of value it is.
     pub fn uncallable(&mut self, v: Value) -> Next {
-        let kind = operate::type_of(self.mem, v);
-        let (kind, shown) = (self.show(kind), self.show(v));
-        let text = match operate::kind(v) {
-            Kind::Text(_) => format!("string \"{shown}\" is not a function"),
-            Kind::Null | Kind::Boolean(_) | Kind::Number(_) => {
-                format!("{kind} {shown} is not a function")
-            }
-            _ => format!("{kind} is not a function"),
-        };
+        let text = format!(
+            "{} is not a function",
+            self.interpreter.described(self.mem, v)
+        );
         self.type_error(&text)
     }
 
@@ -816,7 +839,7 @@ impl Step<'_, '_> {
     }
 
     /// ECMAScript §7.1.18 ToObject ( argument ).
-    pub fn to_object(&mut self, mut v: Value, whose: &str) -> Early<Ref<Object>> {
+    pub fn to_object(&mut self, mut v: Value) -> Early<Ref<Object>> {
         if let Some(r) = v.as_object() {
             return Ok(r);
         }
@@ -849,10 +872,7 @@ impl Step<'_, '_> {
         }
         match self.interpreter.wrap(self.mem, v) {
             Some(r) => Ok(r),
-            None => {
-                let text = format!("{whose} called on null or undefined");
-                Err(self.type_error(&text))
-            }
+            None => Err(self.type_error("Cannot convert undefined or null to object")),
         }
     }
 

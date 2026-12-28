@@ -58,10 +58,11 @@ enum Task {
         key: Reg,
         value: Reg,
     },
-    /// Gives a binding its first value.
+    /// Gives a binding its first value. `from`: the expression that a declaration has it from, or 0.
     Initialize {
         target: At,
         value: Reg,
+        from: At,
     },
     /// The same of a function's name, which no object of a `with` is asked for.
     Bind {
@@ -81,6 +82,8 @@ enum Task {
         to: Reg,
     },
     EndLoop,
+    /// What the statement has as its value so far, if anyone asks for it, counts no more.
+    NoCompletion,
     /// What is around ends here, and its throws go on at the label.
     EndRegion {
         to: Label,
@@ -121,6 +124,8 @@ enum Task {
         at: u32,
         array: Reg,
         value: Reg,
+        /// They are the arguments of a call.
+        calls: bool,
     },
     Delete {
         a: At,
@@ -485,6 +490,10 @@ impl Emitter<'_> {
             self.completion = self.take();
         }
         let mut tasks = Vec::new();
+        if function.kind == FunctionKind::Eval {
+            // What declares in the function around it had the cell.
+            tasks.push(Task::NoCompletion);
+        }
         let sloppy = !function.strict
             && !matches!(
                 function.kind,
@@ -612,7 +621,11 @@ impl Emitter<'_> {
                 Node::Rest(target) => {
                     let from = index;
                     tasks.push(Task::Emit(Op::ArgumentsFrom { to, array, from }));
-                    tasks.push(Task::Initialize { target, value: to });
+                    tasks.push(Task::Initialize {
+                        target,
+                        value: to,
+                        from: 0,
+                    });
                     continue;
                 }
                 _ => parameter,
@@ -640,7 +653,11 @@ impl Emitter<'_> {
                 Task::Place(given),
             ]);
         }
-        tasks.push(Task::Initialize { target, value });
+        tasks.push(Task::Initialize {
+            target,
+            value,
+            from: 0,
+        });
     }
 
     fn step(&mut self, work: &mut Work) -> Result<Option<Code>, &'static str> {
@@ -858,11 +875,16 @@ impl Emitter<'_> {
                 (to, result) = (into, inner);
                 Task::Value(at, inner)
             }
-            Task::Initialize { target, value } if !is_kept(value) => {
+            Task::Initialize {
+                target,
+                value,
+                from,
+            } if !is_kept(value) => {
                 given = value;
                 Task::Initialize {
                     target,
                     value: inner,
+                    from,
                 }
             }
             Task::Assign { target, value } if !is_kept(value) => {
@@ -1191,9 +1213,13 @@ impl Emitter<'_> {
                 key,
                 value,
             } => self.store_to(target, object, key, value),
-            Task::Initialize { target, value } => self.initialize(target, value),
+            Task::Initialize {
+                target,
+                value,
+                from,
+            } => self.initialize(target, value, from),
             Task::Bind { target, value } => match self.home(target) {
-                Some(_) => self.initialize(target, value),
+                Some(_) => self.initialize(target, value, 0),
                 None => self.bind_name(target, value),
             },
             Task::Ask {
@@ -1222,6 +1248,11 @@ impl Emitter<'_> {
             Task::Callee(callee, from) => self.callee(callee, from),
             Task::Leave(exit, value) => self.leave(exit, value),
             Task::Guarded { body, handler } => self.guarded(body, handler),
+            Task::NoCompletion if self.completion == 0 => {}
+            Task::NoCompletion => self.emit(Op::Move {
+                to: self.completion,
+                from: self.undefined,
+            }),
             Task::Finally(finalizer) => self.finally(finalizer),
             Task::EndChain => {
                 self.chains.pop();
@@ -1257,7 +1288,8 @@ impl Emitter<'_> {
                 at,
                 array,
                 value,
-            } => self.push_element(list, at, array, value),
+                calls,
+            } => self.push_element(list, at, [array, value], calls),
             Task::Delete { a, to } => self.delete(a, to),
             Task::OwnCell { class, index, to } => self.own_cell(class, index, to),
             Task::Renew(scope) => self.renew(scope),
@@ -1455,7 +1487,11 @@ impl Emitter<'_> {
                     let to = self.take();
                     self.plan(&[
                         Task::Value(value, to),
-                        Task::Initialize { target, value: to },
+                        Task::Initialize {
+                            target,
+                            value: to,
+                            from: value,
+                        },
                     ]);
                 }
             }
@@ -1608,7 +1644,11 @@ impl Emitter<'_> {
         let bind = if target == 0 {
             Task::Free(self.free)
         } else {
-            Task::Initialize { target, value }
+            Task::Initialize {
+                target,
+                value,
+                from: 0,
+            }
         };
         let environments = self.environments;
         self.around.push(Around {
@@ -1632,6 +1672,8 @@ impl Emitter<'_> {
             }),
             Task::OpenScope(scope),
             bind,
+            // §14.15.3: what the block came to is not what the statement does.
+            Task::NoCompletion,
             Task::Statement(caught),
             Task::CloseScope(scope),
             Task::Place(end),
@@ -1964,15 +2006,15 @@ impl Emitter<'_> {
         let [top, next, leave] = [(); 3].map(|()| self.label());
         let copied = iteration.is_some_and(|scope| self.plan.sizes[scope as usize] != 0);
         let mut tasks = Vec::new();
+        if copied {
+            tasks.push(Task::Emit(Op::CopyEnvironment));
+        }
         if let Some(at) = first.filter(|at| *at != 0) {
             tasks.push(Task::Test {
                 at,
                 when: false,
                 to: leave,
             });
-        }
-        if copied {
-            tasks.push(Task::Emit(Op::CopyEnvironment));
         }
         tasks.extend([Task::Place(top), Task::Statement(body), Task::Place(next)]);
         if copied {
@@ -2004,8 +2046,9 @@ impl Emitter<'_> {
         self.home_of(self.binding(target)?)
     }
 
-    fn initialize(&mut self, target: At, value: Reg) {
+    fn initialize(&mut self, target: At, value: Reg, from: At) {
         let Node::Identifier { .. } = self.node(target) else {
+            self.place = self.script.begins(if from == 0 { target } else { from });
             return self.take_apart(target, value, true);
         };
         match self.home(target) {
@@ -2031,8 +2074,12 @@ impl Emitter<'_> {
             (Declared::Const | Declared::Using | Declared::AwaitUsing | Declared::Import, _) => {
                 self.emit(Op::ConstantAssigned);
             }
-            // §10.2.11: the name of a function expression is immutable, and sloppy code writes it in vain.
-            (Declared::Itself, _) => {}
+            // §15.2.5: the name of a function expression is immutable, and sloppy code writes it in vain.
+            (Declared::Itself, _) => {
+                if self.script.functions[self.function as usize].strict {
+                    self.emit(Op::ConstantAssigned);
+                }
+            }
             (_, Some(Home::Environment(index))) => {
                 let up = self.up(bound.scope);
                 self.emit(Op::SetCell { value, up, index });
@@ -2643,7 +2690,7 @@ impl Emitter<'_> {
             return Some(list.count as u8);
         }
         let array = self.take();
-        self.elements_into(list, array, tasks);
+        self.elements_into(list, array, true, tasks);
         None
     }
 

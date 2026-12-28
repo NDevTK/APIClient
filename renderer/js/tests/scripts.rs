@@ -2596,3 +2596,17 @@ print(above(heir), above(heir)); a.k37 = "changed"; print(above(heir)); delete a
     ];
     check(source, &expected);
 }
+
+/// What an algorithm does at its edges, and where an error stands; made by Chrome 159, which printed the lines of `texts/edges.txt`.
+#[test]
+fn edges_are_as_in_chrome() {
+    let expected: Vec<&str> = include_str!("texts/edges.txt").lines().collect();
+    check(include_str!("texts/edges.js"), &expected);
+}
+
+/// What the messages of errors say; made by Chrome 159, which printed the lines of `texts/errors.txt`.
+#[test]
+fn errors_say_what_chrome_says() {
+    let expected: Vec<&str> = include_str!("texts/errors.txt").lines().collect();
+    check(include_str!("texts/errors.js"), &expected);
+}
