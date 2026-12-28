@@ -611,6 +611,9 @@ impl Resolver {
                 self.look_at_end(rules, of, end);
             }
         }
+        for set in sets.iter() {
+            self.look_by(rules.get(set), (sets, set), of, r);
+        }
         // What is in these is what they say, be it a state or a hint.
         const SAYS: [Name; 4] = [Name::FIELDSET, Name::OPTGROUP, Name::SELECT, Name::TABLE];
         let name = of.mem.get(r).name();
@@ -627,29 +630,48 @@ impl Resolver {
         if !of.mem.stands(r) || self.entries.get(r).is_none() {
             return;
         }
-        let mut sets = rules.of(of.mem, r).iter();
-        if sets.any(|set| rules.get(set).invalidation.ends) {
+        let sets = rules.of(of.mem, r);
+        let mut ends = sets.iter().map(|set| rules.get(set).invalidation.ends);
+        if ends.any(|ends| ends) {
             self.mark(r, true);
         }
-        self.look_by_states(rules, of, r);
+        let mut is_other = |set| {
+            let memo = self.memos.of(rules.get(set), of.store, set);
+            let own = memo.own(of, r);
+            memo.given(r).is_some_and(|chain| !own.is(chain))
+        };
+        // One that says something else of itself has a change of its own, which is looked at with the keys that it had.
+        if !sets.iter().any(&mut is_other) {
+            self.look_by_states(rules, of, r);
+        }
     }
 
-    /// Whom it reaches by what the element says of itself, and by the states that it is in, where these are others than when its last change
-    /// was followed up.
+    /// Whom the element reaches by the states that it is in, where these are others than when its last change was followed up.
     fn look_by_states(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
         let was = self.entries.get(r).expect("it has a style").states.clone();
         let now = self.states(rules, of, r);
+        if now == was {
+            return;
+        }
         let is_new = |of: &Simple| {
             let was = was.iter().find(|(state, _)| state == of);
             now.iter().any(|new| new.0 == *of && was != Some(new))
         };
         let sets = rules.of(of.mem, r);
         for set in sets.iter() {
-            self.look_by(rules.get(set), (sets, set), of, r, &is_new);
+            let own = rules.get(set);
+            let mut keys = Vec::new();
+            self.memos.of(own, of.store, set).own(of, r).keys(&mut keys);
+            other_keys(of, r, &mut keys);
+            let states = &own.invalidation.states;
+            let ways = keys.iter().filter_map(|key| states.get(key)).flatten();
+            let ways = ways.filter(|(state, _)| is_new(state));
+            let by = (sets, set);
+            let (mut below, mut beside) = (Walk::new(r, None, by), Walk::new(r, None, by));
+            add(ways.map(|(_, ways)| ways), &mut below, &mut beside);
+            self.begin(of, r, below, beside);
         }
-        if now != was {
-            self.entries.entry(r, || unreachable!("it is there")).states = now;
-        }
+        self.entries.entry(r, || unreachable!("it is there")).states = now;
     }
 
     /// See `Entry::states`.
@@ -678,45 +700,27 @@ impl Resolver {
         all.into()
     }
 
-    /// Whom a change of the element reaches by one row of rules. `is_new`: whether it is in another state than before.
-    fn look_by(
-        &mut self,
-        rules: &Rules,
-        by: (Sets, u16),
-        of: Matching<'_>,
-        r: Ref<Node>,
-        is_new: &dyn Fn(&Simple) -> bool,
-    ) {
-        let mut below = Walk::new(r, None, by);
+    /// Whom a change of the element reaches by one row of rules and by what it says of itself.
+    fn look_by(&mut self, rules: &Rules, by: (Sets, u16), of: Matching<'_>, r: Ref<Node>) {
         let memo = self.memos.of(rules, of.store, by.1);
         let own = memo.own(of, r);
         let chain = memo.given(r);
-        let is_same = chain.is_some_and(|chain| own.is(chain));
-        let is_known = chain.is_some_and(|chain| !chain.open) && !own.open;
-        let mut beside = Walk::new(r, None, by);
-        if is_same || is_known {
-            let states = &rules.invalidation.states;
-            if let Some(chain) = chain.filter(|_| !is_same) {
-                let mut facts = Vec::new();
-                own.differs(of.store, chain, &mut facts);
-                let ways = facts
-                    .iter()
-                    .filter_map(|key| rules.invalidation.facts.get(key));
-                add(ways, &mut below, &mut beside);
-            }
-            let mut keys = Vec::new();
-            own.keys(&mut keys);
-            other_keys(of, r, &mut keys);
-            let ways = keys.iter().filter_map(|key| states.get(key)).flatten();
-            let ways = ways.filter(|(state, _)| is_new(state));
-            add(ways.map(|(_, ways)| ways), &mut below, &mut beside);
+        if chain.is_some_and(|chain| own.is(chain)) {
+            return;
+        }
+        let (mut below, mut beside) = (Walk::new(r, None, by), Walk::new(r, None, by));
+        if let Some(chain) = chain.filter(|chain| !chain.open && !own.open) {
+            let mut facts = Vec::new();
+            own.differs(of.store, chain, &mut facts);
+            let ways = facts
+                .iter()
+                .filter_map(|key| rules.invalidation.facts.get(key));
+            add(ways, &mut below, &mut beside);
         } else {
             (below, beside) = (Walk::all(r, None, by), Walk::all(r, None, by));
         }
-        if !is_same {
-            memo.forget(r);
-            below.forgets = true;
-        }
+        memo.forget(r);
+        below.forgets = true;
         self.begin(of, r, below, beside);
     }
 
@@ -964,7 +968,7 @@ impl Resolver {
                 self.mark(r, true);
             }
             if walk.forgets {
-                self.memos.forget(walk.sets, r);
+                self.memos.hang_elsewhere(walk.sets, r);
             }
             if walk.parts {
                 self.look_for_parts(rules, of, r);

@@ -199,6 +199,15 @@ impl Memos {
         }
     }
 
+    /// See `Memo::hangs_elsewhere`.
+    pub fn hang_elsewhere(&mut self, sets: Sets, r: Ref<Node>) {
+        for set in sets.iter() {
+            if let Some(Some(memo)) = self.all.get_mut(usize::from(set)) {
+                memo.hangs_elsewhere(r);
+            }
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.all.iter().flatten().map(Memo::len).sum()
     }

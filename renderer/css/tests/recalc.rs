@@ -163,7 +163,7 @@ fn is_same(one: &Style, other: &Style) -> bool {
 
 #[test]
 fn styles_follow_changes() {
-    for seed in 263..=263 {
+    for seed in 1..=8 {
         let mut random = Random::new(seed);
         let css = sheet(&mut random);
         let mut page = Page::parse(&change::html());
@@ -220,58 +220,6 @@ fn styles_follow_changes() {
                 for (part, (ours, theirs)) in ours.iter().zip(theirs).enumerate() {
                     let differs = |name: &&str| ours.named(name) != theirs.named(name);
                     let names = ["letter-spacing", "top", "left", "font-size", "word-spacing"];
-                    if !is_same(ours, theirs) {
-                        let mem = &page.world.mem;
-                        let say = |r: Ref<Node>| {
-                            let all = renderer_dom::Attributes::all(mem, node::attributes(mem, r));
-                            let all: Vec<String> = all
-                                .map(|(n, v)| {
-                                    format!(
-                                        "{}={}",
-                                        page.store.text(n.local_name(&page.store)),
-                                        text::whole(&page.store, mem, v)
-                                    )
-                                })
-                                .collect();
-                            format!(
-                                "{}[{}]",
-                                page.store.text(mem.get(r).name().local_name(&page.store)),
-                                all.join(",")
-                            )
-                        };
-                        let mut at = Some(elements[i]);
-                        while let Some(r) = at {
-                            if mem.get(r).is_a(renderer_dom::Kind::Element) {
-                                let row: Vec<String> = mem
-                                    .get(r)
-                                    .parent()
-                                    .some()
-                                    .map(|p| {
-                                        node::children(mem, p)
-                                            .map(|c| {
-                                                if mem.get(c).is_a(renderer_dom::Kind::Element) {
-                                                    if c == r {
-                                                        format!("<<{}>>", say(c))
-                                                    } else {
-                                                        say(c)
-                                                    }
-                                                } else {
-                                                    "#".into()
-                                                }
-                                            })
-                                            .collect()
-                                    })
-                                    .unwrap_or_default();
-                                eprintln!("row {}", row.join(" "));
-                            }
-                            at = mem.get(r).parent().some();
-                        }
-                        eprintln!(
-                            "ours {:?} theirs {:?}\n{css}",
-                            names.map(|n| ours.named(n)),
-                            names.map(|n| theirs.named(n))
-                        );
-                    }
                     assert!(
                         is_same(ours, theirs),
                         "seed {seed}, turn {turn}, behind {changes:?}: part {part} of element {i}: {:?}",
