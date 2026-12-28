@@ -212,14 +212,22 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Became) 
         }
         Became::Leaves { window } => {
             if let Some(frame) = find(interpreter, mem, *window) {
-                frames::leaves(mem, frame);
-                let mut all = all(interpreter, mem);
-                all.retain(|of| frames::is_known(mem, *of));
-                let all = List::default().extend(mem, all.into_iter().map(frames::value));
-                mem.edit(site).others = all;
+                is_left(interpreter, mem, frame);
             }
         }
     }
+}
+
+/// The navigable is gone, and with it those that were in it.
+pub fn is_left(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    if !frames::leaves(mem, frame) {
+        return;
+    }
+    let mut all = all(interpreter, mem);
+    all.retain(|of| frames::is_known(mem, *of));
+    let all = List::default().extend(mem, all.into_iter().map(frames::value));
+    let site = window::site(interpreter, mem);
+    mem.edit(site).others = all;
 }
 
 /// The next number for a window that this renderer has the container of, or opens.
