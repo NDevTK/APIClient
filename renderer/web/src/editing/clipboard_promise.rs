@@ -29,7 +29,7 @@ use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::realm::{Realm, realm_value};
 use renderer_js::store::{Name, Store};
-use renderer_js::unknown::Question;
+use renderer_js::unknown::{self, Question};
 use renderer_js::{need, text};
 use url::Url;
 
@@ -320,6 +320,9 @@ pub fn has_form(s: &mut Step<'_, '_>) -> Next {
         _ => {
             let said = |of: Value| {
                 let of = Some(of).filter(|of| *of != Value::NULL && *of != Value::HOLE);
+                // The bytes of a blob may be an unknown: its example is written, or nothing.
+                let of = of.map(|of| unknown::example(s.mem, of).filter(|of| text::is_text(*of)));
+                let of = of.map(|of| of.unwrap_or(Value::name(Name::EMPTY.0)));
                 of.map(|of| text::whole(store, s.mem, of).to_string())
             };
             let clip = Clip {
