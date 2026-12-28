@@ -13,11 +13,27 @@ use renderer_page::{
 };
 use std::collections::VecDeque;
 
-/// Where a message comes from: `others::From` with its text.
-#[derive(Clone, PartialEq, Eq, Debug)]
+/// Where a message comes from: from the first of these windows to the second, or to the port of this number.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sender {
-    Window([u32; 2], String),
+    Window([u32; 2]),
     Port(u32),
+}
+
+/// A message of another renderer, which that posted on the visit.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Posted {
+    pub from: Sender,
+    /// That of who sent it, by the zone's record.
+    pub origin: String,
+    /// The first that came has 1, and each behind it one more.
+    pub number: u32,
+    /// How many messages the page had posted, wherever those went, up to the last that had come to the sender by then.
+    pub read: u32,
+    /// Whether the person had done something in the sender's page.
+    pub is_acted: bool,
+    pub value: Vec<u8>,
+    pub ports: Vec<u32>,
 }
 
 /// What another document of the page finds, which who runs it has.
@@ -114,11 +130,7 @@ pub enum Input {
         window: u32,
         number: u32,
     },
-    Posted {
-        from: Sender,
-        value: Vec<u8>,
-        ports: Vec<u32>,
-    },
+    Posted(Posted),
     PortCloses(u32),
     Focuses {
         window: u32,
@@ -282,13 +294,14 @@ impl Input {
                 replaces: *replaces,
             },
             Input::PostsTaken(bytes) => Changed::PostsTaken(*bytes),
-            Input::Posted { from, value, ports } => Changed::Posted {
-                from: match from {
-                    Sender::Window(windows, origin) => From::Window(*windows, origin),
-                    Sender::Port(number) => From::Port(*number),
+            Input::Posted(of) => Changed::Posted {
+                from: match of.from {
+                    Sender::Window(windows) => From::Window(windows, &of.origin),
+                    Sender::Port(number) => From::Port(number),
                 },
-                value,
-                ports,
+                number: of.number,
+                value: &of.value,
+                ports: &of.ports,
             },
             Input::PortCloses(number) => Changed::PortCloses(*number),
             Input::Focuses { window, is_left } => Changed::Focuses {

@@ -1,6 +1,6 @@
 // The document of a frame of another site is solved as any other, under its own origin: apiclient-host --seed runs a loopback page with one,
-// which has a request behind a question about its address and a sink that its fragment reaches. Of these the solver of that document says a record
-// and a finding, and the server is asked what the visit does, once, and nothing else.
+// which has a request behind a question about its address and a sink that its fragment reaches. The two post to each other all the time. Of the
+// request and the sink the solver of that document says a record and a finding, and the server is asked what the visit does, once, and nothing else.
 //
 //   node testing/frame_solver_native.mjs --host <apiclient-host>
 "use strict";
@@ -8,12 +8,16 @@ import { createServer } from 'node:http';
 import { hostArguments, hostSession, report } from './host_session.mjs';
 
 const args = hostArguments('frame_solver_native.mjs', ['host']);
-const INNER = `<!doctype html><title>inner</title><body><p id=at></p><script>(async () => {
+const INNER = `<!doctype html><title>inner</title><body><p id=at></p><script>onmessage = (e) => { document.title = e.data.n; parent.postMessage(e.data, "*"); };
+(async () => {
   const me = await (await fetch('/api/me')).json();
   if (new URLSearchParams(location.search).get('admin') === 'yes') fetch('/forced/of/' + me.id, { method: 'POST', body: 'a=1' });
   at.innerHTML = decodeURIComponent(location.hash.slice(1));
 })();</script>`;
-const PAGE = (port) => `<!doctype html><title>page</title><p>text</p><iframe src="http://b.test:${port}/inner?x=1"></iframe>`;
+const PAGE = (port) => `<!doctype html><title>page</title><p>text</p><iframe src="http://b.test:${port}/inner?x=1"></iframe><script>
+  let n = 0;
+  setInterval(() => frames[0].postMessage({ n: ++n }, "*"), 100);
+</script>`;
 
 const asked = [];
 const server = createServer((req, res) => {

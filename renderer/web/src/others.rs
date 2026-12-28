@@ -75,6 +75,8 @@ pub struct Post {
     pub to: To,
     pub ports: Vec<PortGoes>,
     pub value: Vec<u8>,
+    /// The number of the last message from outside that had come by then, or 0.
+    pub came: u32,
 }
 
 /// A port that goes along with it.
@@ -107,7 +109,8 @@ record! {
         /// What waits to be said, each a `Row`, and how many bytes of messages were said that were not taken yet.
         waits: List<Value>,
         said: u32,
-        gap2: u32,
+        /// The number of the last message from outside.
+        came: u32,
     }
 }
 
@@ -355,10 +358,11 @@ pub fn posts(
         Some(_) => [to, Value::HOLE, Value::HOLE],
         None => channel::window_of(mem, Row::at(to)),
     };
+    let came = Value::number(mem.get(posting(interpreter, mem)).came.into());
     waits(
         interpreter,
         mem,
-        to.into_iter().chain([Row::value(kept), said]),
+        to.into_iter().chain([Row::value(kept), said, came]),
     );
     let numbers = |mem: &Mem, of: Value| {
         let of = *mem.get(Row::at(of)).cells;
@@ -440,7 +444,7 @@ fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
             visit::happened(interpreter, mem, || Happened::Port(does));
             continue;
         }
-        let [to, from, target, kept, ports] = cells(mem, Row::at(post));
+        let [to, from, target, kept, ports, came] = cells(mem, Row::at(post));
         let to = match from {
             Value::HOLE => To::Port(number(to)),
             from => To::Window {
@@ -460,6 +464,7 @@ fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
             to,
             ports: ports.collect(),
             value: kept::bytes(interpreter, mem, Row::at(kept)),
+            came: number(came),
         };
         mem.edit(posting).said += weight(&post);
         visit::happened(interpreter, mem, || Happened::Posts(post));
@@ -480,14 +485,15 @@ pub enum From<'a> {
     Port(u32),
 }
 
-/// A message comes, with ports that have these numbers: §9.3.3 step 8, the task, or §9.4.4 step 7.
+/// The message of this number comes, with ports that have these: §9.3.3 step 8, the task, or §9.4.4 step 7.
 pub fn posted(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    from: From<'_>,
-    value: &[u8],
-    ports: &[u32],
+    (from, number): (From<'_>, u32),
+    (value, ports): (&[u8], &[u32]),
 ) {
+    let of = posting(interpreter, mem);
+    mem.edit(of).came = number;
     let ([from, to], origin) = match from {
         From::Port(number) => return channel::hears(interpreter, mem, number, (value, ports)),
         From::Window(windows, origin) => (windows, origin),
