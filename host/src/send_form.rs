@@ -882,6 +882,7 @@ mod tests {
                 })
                 .collect(),
             stands: None,
+            is_optional: false,
             domain: Default::default(),
         }];
         let node = |depth, name: Option<&str>, value| Node {
@@ -1064,6 +1065,7 @@ mod tests {
                 unknown: None,
                 examples: vec![example("b%20c"), example("a")],
                 stands: None,
+                is_optional: false,
                 domain: Default::default(),
             }],
             headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],

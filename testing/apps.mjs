@@ -12,10 +12,12 @@
  *                spell either: what they spell is no invention, whatever the archive says of it
  * The others in scripts are counted by where they are spelled, and those not usable by what their best request lacks. */
 
-/* Of the request of each endpoint that says the most: how many are whole without anything made up, which is the number to raise; how many of its
+/* Of the request of each endpoint that says the most: how many are whole but for identifiers that the server gives, which nobody
+ * has while logged out: the number to raise; how many of its
  * bodies are JSON as they are written with what the record puts where no path had a value, and how many of them have members that only the
  * function's caller knows, which is no empty body; and of each value of a body and each part of an address that a path computed whether it is
- * `known`, an `example` (another request or a reply had it, the page compares it with that, or its code has it there), or `made up`. */
+ * `known`, an `example` (another request or a reply had it, the page compares it with that, or its code has it there), `optional` (a parameter
+ * of the query that the page leaves out where it has none), an `identifier` of the server, or `made up`. */
 
 /* --defaults gives the app's files to the visit alone, as the product does where nobody allowed more: a request of a forced path, for a further
  * file of the app too, is recorded and not sent. --read reads what the last run said without a new one. --list names each endpoint that is
@@ -149,8 +151,8 @@ function runsOf(body) {
 function written(record) {
   const holes = new Map(record.holes.map((of) => [of.run, of]));
   const worst = (runs, first) => {
-    const all = runs.map((of, i) => (of.text !== null ? 'known' : holes.get(first + i).why === 'made' ? 'made up' : 'example'));
-    return ['made up', 'example', 'known'].find((of) => all.includes(of)) ?? 'known';
+    const all = runs.map((of, i) => (of.text !== null ? 'known' : holes.get(first + i).optional ? 'optional' : { made: 'made up', server: 'identifier' }[holes.get(first + i).why] ?? 'example'));
+    return ['made up', 'optional', 'identifier', 'example', 'known'].find((of) => all.includes(of)) ?? 'known';
   };
   const text = (runs, first) => runs.map((of, i) => of.text ?? holes.get(first + i).text).join('');
   let at = record.method.length;
@@ -239,7 +241,7 @@ function read(records, endpoints, app, scripts, most) {
   };
   const unstated = new Set([...wrong].filter(isSpelled));
   for (const of of unstated) wrong.delete(of);
-  const count = (all) => all.reduce((sum, how) => ({ ...sum, [how]: sum[how] + 1 }), { known: 0, example: 0, 'made up': 0 });
+  const count = (all) => all.reduce((sum, how) => ({ ...sum, [how]: sum[how] + 1 }), { known: 0, example: 0, optional: 0, identifier: 0, 'made up': 0 });
   const says = [...bestOf.values()].map((of) => of.says);
   const isJson = (text) => {
     try {
@@ -251,7 +253,8 @@ function read(records, endpoints, app, scripts, most) {
   const json = says.filter((of) => of.json !== null);
   const holds = {
     json: json.length, isJson: json.filter((of) => isJson(of.json)).length, open: says.filter((of) => of.isOpen).length, empty: says.filter((of) => of.json === '{}' && !of.isOpen).length,
-    whole: says.filter((of) => !of.isOpen && !of.address.includes('made up') && !of.values.includes('made up')).length,
+    whole: says.filter((of) => !of.isOpen && ![...of.address, ...of.values].includes('made up')).length,
+    sure: says.filter((of) => !of.isOpen && [...of.address, ...of.values].every((how) => ['known', 'example', 'optional'].includes(how))).length,
     forms: [...bestOf.values()].filter((of) => of.record.body?.entries).length,
     address: count(says.flatMap((of) => of.address)), values: count(says.flatMap((of) => of.values)),
   };
@@ -312,7 +315,8 @@ for (const name of names) {
   const { holds } = last;
   console.log(`  bodies: ${holds.json} of JSON, ${holds.isJson} valid, ${holds.open} with members that only the caller knows, ${holds.empty} that the page makes empty; ${holds.forms} forms`);
   const { size } = last.named;
-  console.log(`  whole without anything made up: ${holds.whole} of ${size} named (${Math.round((holds.whole / size) * 1000) / 10}%)`);
+  const share = (of) => `${of} of ${size} named (${Math.round((of / size) * 1000) / 10}%)`;
+  console.log(`  whole but for identifiers of the server: ${share(holds.whole)}; without those too: ${share(holds.sure)}`);
   console.log(`  values of bodies: ${listed(holds.values)}; parts of addresses: ${listed(holds.address)}`);
   const functions = lines.filter((line) => line.startsWith('{"came":')).map((line) => JSON.parse(line));
   const came = new Map(functions.map((of) => [of.came, of.functions]));

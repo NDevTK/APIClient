@@ -88,12 +88,14 @@ fn hole_in_json(of: &Hole) -> String {
         Why::Elsewhere(said) => ("elsewhere", quoted(said)),
         Why::Asked => ("asked", "null".to_owned()),
         Why::Page(said) => ("page", quoted(said)),
+        Why::Server(list) => ("server", list.as_deref().map_or("null".to_owned(), quoted)),
         Why::Made => ("made", "null".to_owned()),
     };
     let called = of.called.as_deref().map_or("null".to_owned(), quoted);
     let (run, kind, text) = (of.run, of.kind, quoted(&of.stands.text));
     format!(
-        "{{\"run\":{run},\"kind\":\"{kind:?}\",\"called\":{called},\"text\":{text},\"why\":\"{why}\",\"said\":{said}}}"
+        "{{\"run\":{run},\"kind\":\"{kind:?}\",\"called\":{called},\"optional\":{},\"text\":{text},\"why\":\"{why}\",\"said\":{said}}}",
+        of.is_optional
     )
 }
 
