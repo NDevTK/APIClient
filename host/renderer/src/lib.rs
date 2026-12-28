@@ -276,6 +276,15 @@ impl Renderer {
         });
     }
 
+    /// Something is done to a document, so many milliseconds after its page began.
+    pub fn input(&mut self, document: Document, at: u32, input: Input) {
+        self.say(&ToRenderer::Input {
+            document,
+            at,
+            input,
+        });
+    }
+
     /// Tells a document what its origin's stores have by another.
     pub fn stores(&mut self, document: Document, at: u32, stores: &Stores) {
         self.pieces(&stores.bytes(), |bytes, last| ToRenderer::Stores {
