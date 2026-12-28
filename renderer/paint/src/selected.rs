@@ -16,6 +16,8 @@ use std::sync::Arc;
 pub struct Highlight {
     pub ground: Option<Color>,
     pub ink: Option<Color>,
+    /// The ground is as high as the letters, and not as their line.
+    pub is_low: bool,
 }
 
 impl Highlight {
@@ -23,6 +25,19 @@ impl Highlight {
     pub const DEFAULT: Highlight = Highlight {
         ground: Some([0, 65, 198, 204]),
         ink: Some([255; 4]),
+        is_low: false,
+    };
+
+    /// Of the words that a person looks for: each of their places, and the one that they are at. Chrome 159's, whatever is below.
+    pub const FOUND: Highlight = Highlight {
+        ground: Some([255, 255, 0, 255]),
+        ink: Some([0, 0, 0, 255]),
+        is_low: true,
+    };
+    pub const FOUND_NOW: Highlight = Highlight {
+        ground: Some([255, 150, 50, 255]),
+        ink: Some([0, 0, 0, 255]),
+        is_low: true,
     };
 }
 
@@ -39,10 +54,12 @@ pub struct Chosen {
 /// Those of some lines, in their order.
 pub type InLines = Arc<Vec<Chosen>>;
 
-/// What of a page is selected.
+/// What of a page is selected, or found: what is drawn over with the colours of a highlight.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Selected {
     texts: HashMap<usize, InLines, Seeded>,
+    /// What is found, below that.
+    found: HashMap<usize, InLines, Seeded>,
     /// The elements that show something of their own.
     boxes: HashMap<Ref<Node>, Highlight, Seeded>,
 }
@@ -91,16 +108,23 @@ impl Selected {
         Arc::make_mut(all).push(chosen);
     }
 
+    /// Behind all that was found in these lines before.
+    pub fn found(&mut self, inline: &Inline, chosen: Chosen) {
+        let all = self.found.entry(number(inline)).or_default();
+        Arc::make_mut(all).push(chosen);
+    }
+
     pub fn element(&mut self, r: Ref<Node>, highlight: Highlight) {
         self.boxes.insert(r, highlight);
     }
 
     pub fn is_empty(&self) -> bool {
-        self.texts.is_empty() && self.boxes.is_empty()
+        self.texts.is_empty() && self.boxes.is_empty() && self.found.is_empty()
     }
 
-    pub fn of_lines(&self, inline: &Inline) -> Option<InLines> {
-        self.texts.get(&number(inline)).cloned()
+    /// What is found in some lines, and then what is selected there.
+    pub fn of_lines(&self, inline: &Inline) -> [Option<InLines>; 2] {
+        [&self.found, &self.texts].map(|of| of.get(&number(inline)).cloned())
     }
 
     pub fn of_element(&self, r: Ref<Node>) -> Option<Highlight> {
@@ -111,9 +135,10 @@ impl Selected {
     fn differs(&self, other: &Selected) -> Marks {
         let mut marks = Marks::default();
         for (one, two) in [(self, other), (other, self)] {
-            let texts = one.texts.iter();
-            for (number, _) in texts.filter(|(of, own)| two.texts.get(of) != Some(own)) {
-                marks.add(Marks::of(*number as u64));
+            for (own, other) in [(&one.texts, &two.texts), (&one.found, &two.found)] {
+                for (number, _) in own.iter().filter(|(of, own)| other.get(of) != Some(own)) {
+                    marks.add(Marks::of(*number as u64));
+                }
             }
             let boxes = one.boxes.iter();
             for (r, _) in boxes.filter(|(r, own)| two.boxes.get(r) != Some(own)) {
