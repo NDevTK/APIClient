@@ -505,6 +505,7 @@ impl Rules {
     /// styles of pseudo-elements. Absence shows as: a page that styles by `@scope` stands unstyled there, and
     /// `::-webkit-scrollbar-thumb:hover` changes nothing.
     pub fn new(sheets: Vec<Used>, machine: &Machine) -> Rules {
+        let _zs = renderer_base::zz::scope(9);
         let mut rules = Rules::default();
         let mut keyed = Keyed::default();
         let mut layers = Layers::default();

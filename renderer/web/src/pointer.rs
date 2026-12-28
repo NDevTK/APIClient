@@ -42,6 +42,7 @@ pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, what: &Pointer) {
     let given = held(mem, what, 1.0);
     tasks::queue_of_person(interpreter, mem, web(interpreter.store).points, [given]);
     if matches!(what.act, Act::Press(..) | Act::Release(..)) {
+        renderer_base::zz::totals();
         renderer_base::zz::say(&format!(
             "K at {:.0} cpu {:.2} {:?}",
             renderer_base::zz::now(),

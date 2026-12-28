@@ -347,6 +347,7 @@ fn resize(s: &mut Step<'_, '_>, target: Ref<Object>, got: usize, then: i32) -> N
 
 /// The task of a frame.
 pub fn frame(s: &mut Step<'_, '_>) -> Next {
+    let _zs = renderer_base::zz::scope(10);
     /// The scrolls that the frame tells of, and how many had their turn.
     const SCROLLS: usize = OWN;
     const DONE: usize = OWN + 1;
@@ -625,6 +626,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                 pace::ends(s.interpreter, s.mem);
                 {
                     use renderer_base::zz;
+                    zz::totals();
                     zz::take(40);
                     zz::take(41);
                     let t: Vec<String> = (42..70)

@@ -208,6 +208,7 @@ impl One {
         mem: &mut Mem,
         (faces, parts, work): (&Shared, &mut Parts, &mut Work),
     ) -> Poll<There> {
+        let _zs = renderer_base::zz::scope(4);
         if !std::mem::replace(&mut self.is_begun, true) {
             boxes::part_for_picture(interpreter, mem);
         }
@@ -379,6 +380,7 @@ impl One {
         renderer_base::zz::add(12, renderer_base::zz::cpu() - zc);
         if step.is_ready() {
             use renderer_base::zz;
+            zz::totals();
             zz::say(&format!(
                 "P at {:.0} doc {:?} boxes {:.2} paint {:.2} moving {:.2}",
                 zz::now(),

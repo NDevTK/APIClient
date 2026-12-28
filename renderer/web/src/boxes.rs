@@ -209,6 +209,7 @@ impl Making {
         until: Until,
         work: &mut Work,
     ) -> Poll<There> {
+        let _zs = renderer_base::zz::scope(3);
         let mut stage = held(&self.stage);
         let States { store, mem } = source.answers.states;
         let document = source.document;

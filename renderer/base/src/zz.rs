@@ -41,3 +41,40 @@ pub fn add(at: usize, by: f64) {
 pub fn take(at: usize) -> f64 {
     std::mem::take(&mut NOTES.lock().unwrap()[at])
 }
+
+pub static TOTALS: std::sync::Mutex<[f64; 16]> = std::sync::Mutex::new([0.0; 16]);
+thread_local! {
+    static STACK: std::cell::RefCell<(Vec<usize>, f64)> = const { std::cell::RefCell::new((Vec::new(), 0.0)) };
+}
+/// The time from now on until it is dropped is of this kind, but for that of those within.
+pub struct Scope;
+fn turn(change: impl FnOnce(&mut Vec<usize>)) {
+    STACK.with(|of| {
+        let (stack, last) = &mut *of.borrow_mut();
+        let c = cpu();
+        TOTALS.lock().unwrap()[stack.last().copied().unwrap_or(15)] += c - *last;
+        *last = c;
+        change(stack);
+    });
+}
+pub fn scope(kind: usize) -> Scope {
+    turn(|stack| stack.push(kind));
+    Scope
+}
+impl Drop for Scope {
+    fn drop(&mut self) {
+        turn(|stack| {
+            stack.pop();
+        });
+    }
+}
+pub fn totals() {
+    turn(|_| {});
+    let t: Vec<String> = TOTALS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|t| format!("{t:.2}"))
+        .collect();
+    say(&format!("S at {:.0} totals {}", now(), t.join(" ")));
+}
