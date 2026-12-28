@@ -18,7 +18,7 @@ use renderer_heap::{List, Mem, Ref, Value, record};
 
 record! {
     /// One that waits at a place of bytes that agents share: a script that stands still, or a promise.
-    pub struct Waiter = 164 {
+    pub struct Waiter = 166 {
         /// What became of it, an `End`, or 0.
         end: u16,
         at: u32,
