@@ -64,6 +64,8 @@ pub struct Visit<'a> {
     pub is_plain: bool,
     /// Whether who opened the page has no hold on its window, for whoever says what a page of another origin can do to it.
     pub is_apart: bool,
+    /// See `window::is_isolated`.
+    pub is_isolated: bool,
     /// What its bytes were in.
     pub encoding: Encoding,
     /// What is around it, where a frame of another renderer shows it.
@@ -609,15 +611,7 @@ fn finds(
         "" => loading::HTML,
         kind => kind,
     };
-    let document = window::open(
-        interpreter,
-        mem,
-        at,
-        visit.sources,
-        &visit.browser,
-        visit.window,
-        kind,
-    );
+    let document = window::open(interpreter, mem, at, visit, kind);
     let policies = visit.policies.iter();
     let enforced = policies.filter(|(is_enforced, _)| *is_enforced);
     let stated = Flags::stated(enforced.map(|(_, header)| *header));

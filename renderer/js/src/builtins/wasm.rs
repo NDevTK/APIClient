@@ -1,7 +1,7 @@
 //! WebAssembly JavaScript Interface §5 The WebAssembly Namespace, but for what is done in a task: `compile` and `instantiate` are the web's.
 
 use crate::bigint::{self, BigInt};
-use crate::builtins::buffer::buffer_of;
+use crate::builtins::buffer::viewed_of;
 use crate::builtins::error::construct as construct_error;
 use crate::builtins::function_::{Compiles, ask_host};
 use crate::builtins::wasm_thrown as thrown;
@@ -11,7 +11,7 @@ use crate::convert::Unary;
 use crate::machine::native::{A, B, NEW_TARGET, OWN, THIS};
 use crate::machine::{Early, Machine, Next, Step};
 use crate::need;
-use crate::object::{Class, Object, ObjectValue, tag as tags};
+use crate::object::{Class, Object, ObjectValue, flag, tag as tags};
 use crate::property::Key;
 use crate::realm::Intrinsic::{self, *};
 use crate::store::{CONFIGURABLE, HIDDEN, Name, PLAIN};
@@ -50,7 +50,7 @@ pub const NATIVES: &[Native] = &[
     constructor("Instance", 1, construct_instance)
         .constructor(WasmInstanceConstructor, WasmInstancePrototype),
     constructor("Table", 5, construct_table).constructor(WasmTableConstructor, WasmTablePrototype),
-    constructor("Memory", 4, construct_memory)
+    constructor("Memory", 5, construct_memory)
         .constructor(WasmMemoryConstructor, WasmMemoryPrototype),
     constructor("Global", 5, construct_global)
         .constructor(WasmGlobalConstructor, WasmGlobalPrototype),
@@ -236,7 +236,7 @@ pub(super) fn too_far(s: &mut Step<'_, '_>, name: &str, why: &str) -> Next {
 
 /// The bytes of a BufferSource, as the name of a text of them in the store, or none for another value.
 pub fn bytes_of(s: &mut Step<'_, '_>, v: Value) -> Option<Name> {
-    let (bytes, from, count) = match buffer_of(s.mem, v) {
+    let (bytes, from, count) = match viewed_of(s.mem, v) {
         Some(r) => {
             let bytes = Bytes::at(s.mem, r);
             (bytes, 0, s.mem.get(bytes).length())
@@ -553,8 +553,6 @@ fn limits(s: &mut Step<'_, '_>, name: &str, from: i32) -> Option<Next> {
                 Err(next) => next,
             }
         }
-        // Residual. Not covered: a memory that agents share, which is one that they do not. The diff of the agents builds it. Absence shows
-        // as: a memory made with `shared` whose buffer is no SharedArrayBuffer.
         8 if is_memory => get(s, "shared", PROTOTYPE, from + LIMITS),
         8 => s.to(from + LIMITS),
         _ => return None,
@@ -578,6 +576,7 @@ fn maximum(s: &Step<'_, '_>) -> Option<u64> {
 /// §5.3 Memory(descriptor).
 fn construct_memory(s: &mut Step<'_, '_>) -> Next {
     const NAME: &str = "Memory()";
+    const SHARED: usize = OWN + 4;
     if s.stage() == 0 {
         need!(is_called(s, "Memory"));
         if s.at(A).as_object().is_none() {
@@ -589,12 +588,19 @@ fn construct_memory(s: &mut Step<'_, '_>) -> Next {
         return next;
     }
     if s.stage() == 1 + LIMITS {
+        let is_shared = need!(s.truth(s.at(PROTOTYPE)));
+        if is_shared && maximum(s).is_none() {
+            let why = "If shared is true, maximum property should be defined.";
+            return wrong(s, NAME, why);
+        }
+        s.set(SHARED, Value::boolean(is_shared));
         return s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, PROTOTYPE, 2 + LIMITS);
     }
     let above = s.class_above(PROTOTYPE);
     let limits = Limits {
         least: size_in(s, INITIAL) as u32,
         most: maximum(s).map(|most| most as u32),
+        is_shared: s.at(SHARED) == Value::TRUE,
     };
     let Some(r) = Memory::new(s.mem, limits) else {
         return too_far(s, NAME, "could not allocate memory");
@@ -623,12 +629,22 @@ fn grow_memory(s: &mut Step<'_, '_>) -> Next {
 fn buffer_over(call: &mut Call<'_, '_>, r: Ref<Object>) -> Value {
     let memory = Memory::at(call.mem.get(r).own_cell(0));
     let of = call.mem.get(memory);
-    if of.buffer != Value::HOLE {
+    let bytes = of.bytes;
+    let is_shared = call.mem.get(bytes).is_shared();
+    // One of a fixed length that agents share has the length no more once the memory grew.
+    let is_its = |buffer| Bytes::length_of(call.mem, buffer) == call.mem.get(bytes).length();
+    if of.buffer.as_object().is_some_and(is_its) {
         return of.buffer;
     }
-    let bytes = of.bytes;
-    let above = call.interpreter.intrinsic(call.mem, BufferPrototype);
-    let buffer = call.interpreter.buffer_under(call.mem, bytes, above);
+    let buffer = if is_shared {
+        let above = call.interpreter.intrinsic(call.mem, SharedBufferPrototype);
+        let buffer = call.interpreter.shared_buffer(call.mem, bytes, above);
+        call.mem.edit(buffer).raise(flag::FIXED);
+        buffer
+    } else {
+        let above = call.interpreter.intrinsic(call.mem, BufferPrototype);
+        call.interpreter.buffer_under(call.mem, bytes, above)
+    };
     let buffer = Value::object(buffer);
     call.mem.edit(memory).buffer = buffer;
     buffer
