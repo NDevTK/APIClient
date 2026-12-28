@@ -30,7 +30,7 @@ use crate::window;
 use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_dom::custom;
-use renderer_dom::node::{self, Node};
+use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::shadow;
 use renderer_dom::{Attributes, Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -287,6 +287,10 @@ pub fn begins(
     mem: &mut Mem,
     r: Ref<Node>,
 ) -> Option<Ref<Frame>> {
+    if sheets::is_owner(mem, r) {
+        // As where a script puts one in.
+        Changes::note(mem, r);
+    }
     if sheets::is_instruction(mem, r) {
         sheets::load(interpreter, mem, r, true);
         return None;

@@ -4,9 +4,12 @@
 mod change;
 #[path = "common/page.rs"]
 mod page;
+#[path = "common/random.rs"]
+mod random;
 
-use change::{Random, change};
+use change::change;
 use page::Page;
+use random::Random;
 use renderer_base::Work;
 use renderer_css::cascade::Origin;
 use renderer_css::compute::Environment;
@@ -196,7 +199,7 @@ fn styles_follow_changes() {
         };
         let browsers = renderer_css::browser_sheet::read(&page.store);
         let mut sheets = vec![used(Origin::Browser, browsers), read(&page, &css)];
-        let made = |sheets: &[Used]| Arc::new(Rules::new(sheets.to_vec(), &Machine::default()));
+        let made = |sheets: &[Used]| Arc::new(Rules::new(sheets, &Machine::default()));
         let mut rules = Scopes::new(made(&sheets));
         let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
         let mut resolver = Resolver::new(&page.heap, &page.store);
@@ -225,7 +228,8 @@ fn styles_follow_changes() {
                 let new = (goes == 0 || random.below(3) == 0)
                     .then(|| read(&page, &sheet(&mut random, 20)));
                 sheets.splice(at..at + goes, new);
-                let new = made(&sheets);
+                let machine = Machine::default();
+                let new = Arc::new(Rules::after(rules.document(), &sheets, &machine));
                 let by = new.since(rules.document()).expect("selectors alone");
                 rules.exchange(new);
                 resolver.exchange(&page.world.mem, &rules, page.document, &by);
@@ -251,7 +255,9 @@ fn styles_follow_changes() {
             let piece = random.of(&[1, 7, u32::MAX]);
             let ours = styles(&page, &rules, (&mut maker, &mut resolver), &elements, piece);
             let mut fresh = Resolver::new(&page.heap, &page.store);
-            let theirs = styles(&page, &rules, (&mut maker, &mut fresh), &elements, u32::MAX);
+            // By the same sheets, read as if none had been there before.
+            let anew = Scopes::new(made(&sheets));
+            let theirs = styles(&page, &anew, (&mut maker, &mut fresh), &elements, u32::MAX);
             for (i, (ours, theirs)) in ours.iter().zip(&theirs).enumerate() {
                 for (part, (ours, theirs)) in ours.iter().zip(theirs).enumerate() {
                     let differs = |name: &&str| ours.named(name) != theirs.named(name);
@@ -282,7 +288,7 @@ fn a_change_costs_what_it_reaches() {
         unreachable!("it rests with work left");
     };
     let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
-    let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
+    let rules = Scopes::new(Arc::new(Rules::new(&sheets, &Machine::default())));
     let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
     let mut resolver = Resolver::new(&page.heap, &page.store);
     let elements = page.elements();
@@ -330,7 +336,7 @@ fn a_change_is_none_of_a_state() {
         unreachable!("it rests with work left");
     };
     let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
-    let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
+    let rules = Scopes::new(Arc::new(Rules::new(&sheets, &Machine::default())));
     let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
     let mut resolver = Resolver::new(&page.heap, &page.store);
     let elements = page.elements();
@@ -389,7 +395,7 @@ fn an_element_that_comes_and_is_filled_costs_itself() {
         unreachable!("it rests with work left");
     };
     let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
-    let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
+    let rules = Scopes::new(Arc::new(Rules::new(&sheets, &Machine::default())));
     let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
     let mut resolver = Resolver::new(&page.heap, &page.store);
     let elements = page.elements();
@@ -438,7 +444,7 @@ fn a_sheet_costs_whom_it_reaches() {
         Used::whole(Origin::Author, Arc::new(sheet), None)
     };
     let own = read("b { top: 1px } li:first-child i { left: 1px }");
-    let made = |sheets: Vec<Used>| Arc::new(Rules::new(sheets, &Machine::default()));
+    let made = |sheets: Vec<Used>| Arc::new(Rules::new(&sheets, &Machine::default()));
     let mut rules = Scopes::new(made(vec![own.clone()]));
     let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
     let mut resolver = Resolver::new(&page.heap, &page.store);
@@ -476,7 +482,7 @@ fn a_question_stops_where_it_is_none() {
         unreachable!("it rests with work left");
     };
     let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
-    let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
+    let rules = Scopes::new(Arc::new(Rules::new(&sheets, &Machine::default())));
     let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
     let mut resolver = Resolver::new(&page.heap, &page.store);
     let elements = page.elements();
