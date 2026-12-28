@@ -295,6 +295,10 @@ pub trait Source {
     fn has_line(&self, _: Ref<Node>) -> bool {
         false
     }
+    /// The texts of what a `use` of a drawing shows, each in the element that has this style there: SVG 2 §5.6 The use element.
+    fn copied(&mut self, _: Ref<Node>, _: &Arc<Style>) -> Vec<(Ref<Node>, Arc<Style>)> {
+        Vec::new()
+    }
     /// None for an element that shows an image or waits for one, or is no `img`.
     fn missing(&mut self, _: Ref<Node>) -> Option<Missing> {
         None
@@ -1296,7 +1300,8 @@ impl Builder {
         }
         let is_break = name.is_html() && tag == "br";
         let (level, begun) = (self.depth(), self.counters.begin());
-        let is_later = !is_itself && !is_replaced && styled.own.container[0];
+        // A break has no box, whatever its style says of one.
+        let is_later = !is_itself && !is_replaced && !is_break && styled.own.container[0];
         let before = is_later.then(|| Arc::new(self.counters.apart()));
         self.count(source, r, &styled, level);
         if is_later {
@@ -1515,21 +1520,27 @@ impl Builder {
             return Poll::Ready(());
         }
         let next = node::after(mem, root, at).map(|next| next.0);
-        let parent = of.parent();
-        let name = mem.get(parent).name();
-        let tag = source.store().text(name.local()).to_string();
-        let is_text = matches!(of.kind(), Kind::Text | Kind::CDataSection)
-            && name.space() == Space::Svg
-            && matches!(&tag[..], "text" | "tspan" | "a" | "textPath");
-        if is_text {
-            let Poll::Ready(style) = source.style(parent, work) else {
+        let is_copy = of.is_a(Kind::Element) && of.name() == QName::svg(source.store().name("use"));
+        let texts = if is_copy {
+            let Poll::Ready(style) = source.style(at, work) else {
                 return Poll::Pending;
             };
+            source.copied(at, &style)
+        } else if drawing::is_text(source.store(), mem, at) {
+            let Poll::Ready(style) = source.style(of.parent(), work) else {
+                return Poll::Pending;
+            };
+            vec![(at, style)]
+        } else {
+            Vec::new()
+        };
+        work.charge(texts.len() as u64);
+        for (text, style) in texts {
             let style = contents.styles.of(source.store(), &style).text;
-            let units = text::units(source.store(), source.mem(), source.mem().get(at).data());
-            looks
-                .texts
-                .push((style.clone(), transformed(&units, style.case(), SPACE)));
+            let units = source.mem().get(text).data();
+            let units = text::units(source.store(), source.mem(), units);
+            let units = transformed(&units, style.case(), SPACE);
+            looks.texts.push((style, units));
         }
         looks.next = next;
         Poll::Ready(())

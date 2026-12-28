@@ -409,15 +409,12 @@ impl Resolver {
         if self.round.is_done() {
             return Poll::Ready(());
         }
-        let zc = renderer_base::zz::cpu();
         loop {
             if work.is_done() {
-                renderer_base::zz::add(20, renderer_base::zz::cpu() - zc);
                 return Poll::Pending;
             }
             // What the changes were of may be gone by now, and nothing goes by it any more.
             if let Some(r) = self.round.nodes.pop() {
-                renderer_base::zz::add(21, 1.0);
                 if of.mem.stands(r) {
                     self.look(rules, of, r);
                 }
@@ -450,7 +447,6 @@ impl Resolver {
                     .is_pending()
                 {
                     self.round.now = Some((r, matches));
-                    renderer_base::zz::add(20, renderer_base::zz::cpu() - zc);
                     return Poll::Pending;
                 }
             } else {
@@ -461,16 +457,6 @@ impl Resolver {
         self.round.climbed.clear();
         self.round.beside.clear();
         self.round.changed = Asks::default();
-        {
-            use renderer_base::zz;
-            zz::add(20, zz::cpu() - zc);
-            let t: Vec<String> = (20..30).map(|at| format!("{:.2}", zz::take(at))).collect();
-            zz::say(&format!(
-                "F at {:.0} ms,changed,matched,again,differ,tried,rest,rows,walked,made {}",
-                zz::now(),
-                t.join(" ")
-            ));
-        }
         Poll::Ready(())
     }
 
@@ -881,7 +867,6 @@ impl Resolver {
             (has_more || !walk.deep.is_empty() || walk.forgets) && self.entries.get(at).is_some()
         });
         walk.at = walk.next(of.mem, enters);
-        renderer_base::zz::add(28, 1.0);
         let Some((r, depth)) = walk.at else {
             return;
         };
@@ -1001,13 +986,11 @@ impl Resolver {
                 return Poll::Pending;
             };
             self.now = None;
-            renderer_base::zz::add(22, 1.0);
             split(rules, found)
         } else {
             (old.rules.clone(), old.pseudo.clone())
         };
         work.charge(8);
-        renderer_base::zz::add(23, 1.0);
         let asked = Cell::new(pseudo.as_ref().is_some_and(|all| may_ask(rules, all)));
         let subject = Subject {
             rules,
@@ -1039,7 +1022,6 @@ impl Resolver {
         }
         let is_same = Arc::ptr_eq(&style, &old.style) && Arc::ptr_eq(&passed, &old.passed);
         if !is_same {
-            renderer_base::zz::add(24, 1.0);
             self.round.anew |= parent.is_none();
             if node::has_shadows(of.mem, of.mem.get(r).owner()) {
                 for heir in scopes::heirs(of, r) {

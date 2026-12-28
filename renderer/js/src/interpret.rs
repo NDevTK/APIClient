@@ -199,6 +199,9 @@ fn elements_of(mem: &Mem, array: Value) -> Cells {
     *mem.get(array_elements(mem.get(r))).list
 }
 
+/// How many jobs run before the list of them is made shorter.
+const RAN: u64 = 1024;
+
 impl<'s> Interpreter<'s> {
     pub fn new(store: &'s Store) -> Interpreter<'s> {
         let ordinary = ShapeId::root(0);
@@ -362,7 +365,15 @@ impl<'s> Interpreter<'s> {
             return None;
         };
         list.set(mem, run as u32, Value::HOLE);
-        mem.edit(path).jobs_run = run + 1;
+        let run = run + 1;
+        // One that always has another job is never empty, so what ran is let go of now and then.
+        let is_many = run >= RAN;
+        mem.edit(path).jobs_run = if is_many { 0 } else { run };
+        if is_many {
+            let all = std::mem::take(&mut mem.edit(jobs).cells);
+            let left = all.without_first(mem, run as u32);
+            mem.edit(jobs).cells = left;
+        }
         let cells = *mem.get(Row::at(job)).cells;
         let mut given = [Value::HOLE; machine::OPERANDS];
         for (i, cell) in given.iter_mut().enumerate() {

@@ -928,7 +928,6 @@ impl Finding {
                     self.matcher.ask(entry.complex, entry.part, element, false);
                     self.asked = Asked::Element;
                     self.tried += 1;
-                    renderer_base::zz::add(25, 1.0);
                     memo.beyond = false;
                 }
                 let Poll::Ready(found) = self.matcher.step(of, memo, work) else {
@@ -976,13 +975,11 @@ impl Finding {
         if let Some(chain) = chain.filter(|_| self.row.is_none()) {
             let mut row = std::mem::take(&mut self.making);
             settle(&mut row.found);
-            renderer_base::zz::add(27, 1.0);
             let row = Arc::new(row);
             let row = memo.found(chain, row);
             self.done = row.rest.len();
             self.row = Some(row);
         }
-        renderer_base::zz::add(26, self.done as f64);
         let of_row = self.row.as_ref().map_or(0, |row| row.found.len());
         if self.found.len() != of_row {
             settle(&mut self.found);
