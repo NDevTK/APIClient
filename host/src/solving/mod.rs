@@ -3041,8 +3041,11 @@ impl Solving {
 
     /// When the next visit has something to do, or the next solver that waits for a moment.
     pub fn next_run(&self) -> Option<Instant> {
+        // With every slot taken one of those that work rests before another goes on.
+        let has_slot = self.has_slot();
         let all = self.pages.values().flat_map(|page| {
-            let solver = page.solver.as_ref().and_then(Worker::moment);
+            let solver = page.solver.as_ref().filter(|_| has_slot);
+            let solver = solver.and_then(Worker::moment);
             [page.due(), solver].map(|at| Some(page.moment(at?)))
         });
         let hides = self.pages.values().filter(|page| page.is_heard());
@@ -3157,10 +3160,11 @@ impl Solving {
         })
     }
 
-    /// How many solvers work.
-    pub fn running(&self) -> usize {
-        let solvers = self.solvers();
-        solvers.filter(|(_, of)| of.state == State::Runs).count()
+    /// Whether one more solver may work: as many do at once as leave a core of the machine to all else.
+    pub fn has_slot(&self) -> bool {
+        let most = std::thread::available_parallelism().map_or(1, |n| n.get().max(2) - 1);
+        let running = self.solvers().filter(|(_, of)| of.state == State::Runs);
+        running.count() < most
     }
 
     /// Ends every renderer, and says how far each solver came: in the solver's units, but for the slice it is at.
