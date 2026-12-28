@@ -30,6 +30,8 @@ pub const NATIVES: &[Native] = &[
     steps(Global, "URIError", 1, 3, construct).constructor(UriErrorConstructor, UriErrorPrototype),
     steps(Global, "AggregateError", 2, 3, construct_aggregate)
         .constructor(AggregateErrorConstructor, AggregateErrorPrototype),
+    steps(Global, "SuppressedError", 3, 3, construct_suppressed)
+        .constructor(SuppressedErrorConstructor, SuppressedErrorPrototype),
     steps(ErrorPrototype, "toString", 0, 2, to_text).is(ErrorToText),
     // V8's, as Chrome 159 has them: <https://v8.dev/docs/stack-trace-api>.
     steps(ErrorConstructor, "captureStackTrace", 2, 0, capture),
@@ -124,6 +126,18 @@ pub const CONSTANTS: &[ConstantOf] = &[
         AggregateErrorPrototype,
         "name",
         Constant::Text("AggregateError"),
+        HIDDEN,
+    ),
+    (
+        SuppressedErrorPrototype,
+        "name",
+        Constant::Text("SuppressedError"),
+        HIDDEN,
+    ),
+    (
+        SuppressedErrorPrototype,
+        "message",
+        Constant::Text(""),
         HIDDEN,
     ),
 ];
@@ -340,6 +354,22 @@ fn construct_aggregate(s: &mut Step<'_, '_>) -> Next {
         }
         _ => fill(s, B, C, 9),
     }
+}
+
+/// Explicit Resource Management §10.1.1.1.1 SuppressedError ( error, suppressed, message ).
+fn construct_suppressed(s: &mut Step<'_, '_>) -> Next {
+    // It takes no options, so nothing is ever in their cell.
+    const OPTIONS: usize = OWN + 2;
+    if s.stage() != 9 {
+        return fill(s, C, OPTIONS, 9);
+    }
+    let r = s.object(OWN);
+    for (name, cell) in [(Name::ERROR_OF, A), (Name::SUPPRESSED, B)] {
+        let v = s.frame[cell];
+        s.interpreter
+            .define_own(s.mem, r, Key::Name(name), v, HIDDEN);
+    }
+    Next::Return(s.at(OWN))
 }
 
 /// §20.5.3.4 Error.prototype.toString ( ).

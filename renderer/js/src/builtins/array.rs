@@ -2,8 +2,8 @@
 //! step where the element may run code.
 
 use crate::assumed::Assumed;
-use crate::builtins::typed_array;
 use crate::builtins::{Constant, ConstantOf, Native, iterator, now, quick, steps, tail};
+use crate::builtins::{array_async, typed_array};
 use crate::call::{Args, is_constructor};
 use crate::convert::Unary;
 use crate::machine::native::{A, ARGUMENTS, B, C, CALLEE, NEW_TARGET, OWN, THIS};
@@ -27,6 +27,13 @@ use std::cmp::Ordering;
 pub const NATIVES: &[Native] = &[
     steps(Global, "Array", 1, 2, construct).constructor(OF, PROTOTYPE),
     steps(OF, "from", 1, 7, from).is(ArrayFrom),
+    steps(
+        OF,
+        "fromAsync",
+        1,
+        array_async::CELLS,
+        array_async::from_async,
+    ),
     steps(OF, "isArray", 1, 1, |s| match s.stage() {
         0 => s.run(Machine::IsArray, [s.at(A)], OWN, 1),
         _ => Next::Return(s.at(OWN)),
@@ -160,7 +167,7 @@ impl Step<'_, '_> {
     }
 
     /// ECMAScript §7.3.4 Set ( O, P, V, true ) of the length.
-    fn set_length(&mut self, r: Ref<Object>, length: f64, then: i32) -> Next {
+    pub fn set_length(&mut self, r: Ref<Object>, length: f64, then: i32) -> Next {
         self.put(r, Key::Name(Name::LENGTH), Value::number(length), then)
     }
 
@@ -175,7 +182,7 @@ impl Step<'_, '_> {
     }
 
     /// ECMAScript §10.4.2.2 ArrayCreate ( length ).
-    fn new_array(&mut self, length: f64) -> Result<Value, Next> {
+    pub fn new_array(&mut self, length: f64) -> Result<Value, Next> {
         if length > 4294967295.0 {
             return Err(self.range_error("Invalid array length"));
         }

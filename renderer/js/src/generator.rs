@@ -35,7 +35,7 @@ pub const ANSWERED: u32 = 3;
 
 impl Interpreter<'_> {
     /// Takes the frame on top off the stack, and keeps it.
-    fn put_aside(&self, mem: &mut Mem, stack: &mut Stack) -> Value {
+    pub fn put_aside(&self, mem: &mut Mem, stack: &mut Stack) -> Value {
         let size = stack.size();
         let cells: Vec<Value> = stack.frame()[1..size].to_vec();
         stack.pop(mem);
@@ -54,7 +54,14 @@ impl Interpreter<'_> {
     ) -> Leave {
         let list = *mem.get(Row::at(frame)).cells;
         let size = list.len() as usize + 1;
-        let function = list.get(mem, u32::from(cell::FUNCTION) - 1);
+        let machine = list.get(mem, u32::from(machine::cell::MACHINE) - 1);
+        let is_native = machine.is_some_and(|v| v.as_int().is_some());
+        let names = if is_native {
+            machine::native::CALLEE
+        } else {
+            cell::FUNCTION as usize
+        };
+        let function = list.get(mem, names as u32 - 1);
         let function = function.and_then(|v| v.as_object());
         let function = mem.get(function.expect("a frame names its function"));
         if self.leaves_realm(mem, function) {
@@ -65,6 +72,12 @@ impl Interpreter<'_> {
         let cells = stack.frame();
         for (i, cell) in cells[1..size].iter_mut().enumerate() {
             *cell = list.get(mem, i as u32).unwrap_or(Value::HOLE);
+        }
+        if is_native {
+            return match how {
+                THROW => Leave::Throw(value),
+                _ => self.deliver(mem, stack, value),
+            };
         }
         let ops = &self.store.code(running(mem, cells)).ops;
         match ops[crate::interpret::resting(cells) - 1] {

@@ -13,7 +13,6 @@ use crate::property::{Got, Key, array_elements, elements};
 use crate::realm::Intrinsic;
 use crate::spot;
 use crate::store::Name;
-use crate::store::ShapeId;
 use crate::text;
 use crate::unknown::as_unknown;
 use renderer_heap::{Cells, List, Mem, Ref, Value};
@@ -215,24 +214,27 @@ pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
             }
             Next::Return(s.at(OWN))
         }
-        // §27.1.6.1 CreateAsyncFromSyncIterator ( syncIteratorRecord ).
         3 => s.get_name(s.at(OWN), Name::NEXT, OWN + 1, 4),
         NO_ITERATOR => {
             let text = s.show(s.at(OWN));
             s.type_error(&text)
         }
         _ => {
-            let above = s
-                .interpreter
-                .intrinsic(s.mem, Intrinsic::AsyncFromSyncPrototype);
-            let shape = ShapeId::root(Class::AsyncFromSync.own());
             let (iterator, next) = (s.at(OWN), s.at(OWN + 1));
-            let (r, object) = Object::make(s.mem, Class::AsyncFromSync, shape, above, 3);
-            object.set_own_cell(0, iterator);
-            object.set_own_cell(1, next);
-            Next::Return(Value::object(r))
+            Next::Return(async_from_sync(s, iterator, next))
         }
     }
+}
+
+/// §27.1.6.1 CreateAsyncFromSyncIterator ( syncIteratorRecord ).
+pub fn async_from_sync(s: &mut Step<'_, '_>, iterator: Value, next: Value) -> Value {
+    let above = Intrinsic::AsyncFromSyncPrototype;
+    let above = s.interpreter.intrinsic(s.mem, above);
+    let own = [iterator, next];
+    let made = s
+        .interpreter
+        .object_of(s.mem, Class::AsyncFromSync, above, &own);
+    Value::object(made)
 }
 
 /// ECMAScript §7.4.8 IteratorStepValue ( iteratorRecord ): a hole where the iterator is done.

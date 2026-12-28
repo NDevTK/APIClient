@@ -109,6 +109,11 @@ pub enum Next {
     Caller {
         into: usize,
     },
+    /// ECMAScript §27.7.5.3 Await ( value ) in the middle of a built-in: its frame is kept until then. Whoever called it gets the promise.
+    Wait {
+        value: Value,
+        promise: Value,
+    },
     /// Puts what `Interpreter::activation` finds into the cell.
     Activation {
         function: Value,
@@ -353,6 +358,9 @@ machines! {
     CountDown = builtins::promise::count_down, 0;
     /// ECMAScript §27.7.5.3 Await ( value ).
     Await = generator::await_, 1;
+    /// Explicit Resource Management §2.1.4 AddDisposableResource and §2.1.8 DisposeResources.
+    AddResource = builtins::dispose::add, 1;
+    Dispose = builtins::dispose::dispose, 2;
     /// Answers the requests of an asynchronous generator.
     Drain = generator::drain, 0;
     /// One turn of `yield*`.
@@ -550,6 +558,14 @@ impl Step<'_, '_> {
     pub fn expect(&mut self, into: usize, then: i32) {
         self.frame[cell::INTO as usize] = Value::int(into as i32);
         self.enter(then);
+    }
+
+    /// Waits for the value in the cell, which gets what comes of it, and goes on at the stage. A rejection is a throw there. The caller of
+    /// the built-in gets the promise now.
+    pub fn wait(&mut self, cell: usize, promise: Value, then: i32) -> Next {
+        let value = self.at(cell);
+        self.expect(cell, then);
+        Next::Wait { value, promise }
     }
 
     /// The value is the cell's, and the machine goes on at the stage.
