@@ -1870,6 +1870,11 @@ fn documents_without_a_window_are_as_in_chrome() {
 }
 
 #[test]
+fn live_collections_follow_the_changes_as_in_chrome() {
+    check("collection-changes");
+}
+
+#[test]
 fn an_element_is_what_it_is_whatever_its_prefix_as_in_chrome() {
     check("prefixed");
 }
