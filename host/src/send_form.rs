@@ -881,6 +881,7 @@ mod tests {
                     provenance: a.provenance,
                 })
                 .collect(),
+            stands: None,
             domain: Default::default(),
         }];
         let node = |depth, name: Option<&str>, value| Node {
@@ -894,6 +895,7 @@ mod tests {
             packed: Vec::new(),
             may_be_text: None,
             value,
+            is_open: false,
             submitter: false,
             filename: None,
             content_type: None,
@@ -905,6 +907,7 @@ mod tests {
                 spans: vec![Span {
                     text: text.map(str::to_owned),
                     unknown: from.map(|from| tests_unknown(false, from, &["role"])),
+                    ..Span::default()
                 }],
                 domain: Default::default(),
                 others: Vec::new(),
@@ -979,6 +982,7 @@ mod tests {
         let unknown = |source| Span {
             text: None,
             unknown: Some(tests_unknown(false, source, &[])),
+            ..Span::default()
         };
         a.method = unknown("window.name");
         a.headers = vec![Header {
@@ -1059,6 +1063,7 @@ mod tests {
                 location: Location::Query,
                 unknown: None,
                 examples: vec![example("b%20c"), example("a")],
+                stands: None,
                 domain: Default::default(),
             }],
             headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],

@@ -10,7 +10,7 @@ use crate::attack::Step;
 use crate::body::Composed;
 use crate::endpoint::{GroupKey, GroupRow, ObservedRow, Operation, RequestKind};
 use crate::identity::Identity;
-use crate::unknown::{Span, Unknown};
+use crate::unknown::{Span, Stands, Unknown};
 
 /// How the engine came to know a value.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -162,6 +162,8 @@ pub struct Param {
     /// What its value was read from, or None where the page's code wrote it.
     pub unknown: Option<Unknown>,
     pub examples: Vec<Example>,
+    /// What may stand there, where the one example is empty since no path had a value.
+    pub stands: Option<Stands>,
     pub domain: Domain,
 }
 

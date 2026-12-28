@@ -345,6 +345,7 @@ mod tests {
                 unknown: Some(Unknown {
                     reads: vec![read(of)],
                 }),
+                ..Span::default()
             })
         });
         let resolved = match parts[0] {

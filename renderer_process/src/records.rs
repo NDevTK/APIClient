@@ -6,9 +6,9 @@
 use crate::document::gap;
 use crate::requests::credentials_mode;
 use apiclient_messages::records::{
-    About, At, Behind, Bound, Class, CodePlace, Content, Finding, HeaderOf, Held, Kept, Key,
-    LONGEST, Left, Long, Named, PartOf, Place, Question, Record, Run, Runs, Sighting, SourceOf,
-    Step, Text, TextsOf, What, Words,
+    About, At, Behind, Bound, Class, CodePlace, Content, Entry, Finding, HeaderOf, Held, Hole,
+    Kept, Key, Kind, LONGEST, Left, Long, Named, Node, Place, Question, Record, Run, Runs,
+    Sighting, SourceOf, Step, Text, TextsOf, Value, What, Why, Words,
 };
 use apiclient_messages::{
     Bytes, Document as Number, Field, List, Request, Str, ToHost, ToRenderer,
@@ -139,18 +139,70 @@ fn place(of: &solver::Place) -> Option<Place> {
     })
 }
 
+fn kind_of(of: solver::Kind) -> Kind {
+    match of {
+        solver::Kind::Text => Kind::Text,
+        solver::Kind::Number => Kind::Number,
+        solver::Kind::Truth => Kind::Truth,
+        solver::Kind::Null => Kind::Null,
+        solver::Kind::Json => Kind::Json,
+    }
+}
+
+fn hole(of: &solver::Hole) -> Option<Hole> {
+    Some(Hole {
+        run: of.run,
+        kind: kind_of(of.kind),
+        called: maybe(of.called.as_ref(), |of| text(of))?,
+        text: text(&of.stands.text)?,
+        why: match &of.stands.why {
+            solver::Why::Elsewhere(said) => Why::Elsewhere { said: text(said)? },
+            solver::Why::Asked => Why::Asked,
+            solver::Why::Page(said) => Why::Page { said: text(said)? },
+            solver::Why::Made => Why::Made,
+        },
+    })
+}
+
+pub fn better(of: &solver::Better) -> Option<Long> {
+    let (record, hole) = (of.record, hole(&of.hole)?);
+    Some(Long::Better { record, hole })
+}
+
 fn body(of: &solver::Body) -> Option<Content> {
     Some(match of {
         solver::Body::Text { kind, runs: of } => Content::Text {
             kind: text(kind)?,
             runs: runs(of)?,
         },
-        solver::Body::Parts(parts) => Content::Parts {
-            parts: list(parts.iter().map(|part| {
-                Some(PartOf {
-                    name: runs(&part.name)?,
-                    file: maybe(part.file.as_ref(), |of| runs(of))?,
-                    value: runs(&part.value)?,
+        solver::Body::Json { kind, nodes } => Content::Json {
+            kind: text(kind)?,
+            nodes: list(nodes.iter().map(|node| {
+                Some(Node {
+                    depth: node.depth,
+                    name: maybe(node.name.as_ref(), |of| runs(of))?,
+                    value: match &node.value {
+                        solver::Value::Object { count, is_open } => Value::Object {
+                            count: *count,
+                            open: *is_open,
+                        },
+                        solver::Value::List(count) => Value::List { count: *count },
+                        solver::Value::Leaf { kind, runs: of } => Value::Leaf {
+                            kind: kind.map(kind_of),
+                            runs: runs(of)?,
+                        },
+                    },
+                })
+            }))?,
+        },
+        solver::Body::Form { kind, entries } => Content::Form {
+            kind: text(kind)?,
+            entries: list(entries.iter().map(|of| {
+                Some(Entry {
+                    name: runs(&of.name)?,
+                    value: runs(&of.value)?,
+                    file: maybe(of.file.as_ref(), |of| runs(of))?,
+                    kind: maybe(of.kind.as_ref(), |of| text(of))?,
                 })
             }))?,
         },
@@ -262,6 +314,7 @@ pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) ->
             })
         }))?,
         body: maybe(of.body.as_ref(), body)?,
+        holes: list(of.holes.iter().map(hole))?,
         at: maybe(of.at.as_ref(), |at| {
             Some(CodePlace {
                 script: text(&at.script)?,
@@ -275,6 +328,16 @@ pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) ->
         made_up: list(of.made_up.iter().map(|of| text(of)))?,
         uncalled: maybe(of.uncalled.as_ref(), |of| text(of))?,
     };
+    debug_assert!(
+        {
+            let runs = record.runs().into_iter().zip(0..);
+            let holes = runs.filter(|(run, _)| run.text.is_none());
+            holes
+                .map(|(_, i)| i)
+                .eq(record.holes.iter().map(|of| of.run))
+        },
+        "something stands for each run of a record without a text, by the number that both sides count"
+    );
     Some(Long::Record { record })
 }
 
