@@ -70,6 +70,14 @@ function browserPid(child, profile) {
   return parseInt(browsers[0], 10);
 }
 
+// Takes the directory of a Chrome away that ended. Its other processes may write there a moment longer, and rmSync looks into a directory once.
+export async function removeProfile(dir) {
+  for (let tries = 0; ; tries++) {
+    try { return rmSync(dir, { recursive: true, force: true }); } catch (e) { if (tries === 40) throw e; }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
 // Starts `chrome` on `url` with the caller's `flags` after the common ones, and answers `pid()`, its browser process, and `stop()`, which ends
 // Chrome and removes the profile once none of its processes is left. Only the browser process is signalled, and it
 // ends the others: a browser that outlives its network process starts another, whose StartNetLog opens the
@@ -98,7 +106,7 @@ export function launchChrome(chrome, url, flags = []) {
       while (alive()) await new Promise((r) => setTimeout(r, 200));
     }
     // Windows releases a killed process's files shortly after it ends.
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    await removeProfile(profile);
   };
   return { stop, pid: () => browserPid(child, profile) };
 }

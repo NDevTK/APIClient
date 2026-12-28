@@ -4,10 +4,11 @@
 //   node testing/wire_caches_native.mjs --host <apiclient-host> --chrome <Chrome's binary>
 "use strict";
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { removeProfile } from './chrome_launch.mjs';
 import { hostArguments, killsLate, report } from './host_session.mjs';
 
 const args = hostArguments('wire_caches_native.mjs', ['host', 'chrome']);
@@ -99,7 +100,7 @@ async function told(run, looks = () => null) {
   server.closeAllConnections();
   server.close();
   const kept = looks(profile);
-  rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  await removeProfile(profile);
   return [new Map(all), ends, kept];
 }
 
