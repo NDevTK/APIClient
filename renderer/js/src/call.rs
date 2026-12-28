@@ -147,7 +147,31 @@ pub fn is_constructor(interpreter: &Interpreter<'_>, mem: &Mem, v: Value) -> boo
 
 impl<'s> Interpreter<'s> {
     /// Runs the call as far as a frame of its own on the stack, or to its end if that takes no step.
-    pub fn invoke(&mut self, mem: &mut Mem, stack: &mut Stack, mut call: Invoke) -> Leave {
+    pub fn invoke(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        work: &mut Work,
+        call: Invoke,
+    ) -> Leave {
+        self.room = work.left();
+        let leave = self.begin_call(mem, stack, call);
+        work.charge((work.left() - self.room) as u64);
+        leave
+    }
+
+    /// Charges what a machine would for what a built-in does in one step, unless the machine would rest in the midst of it: then it has to
+    /// do it.
+    pub fn spend(&mut self, units: u64) -> bool {
+        let left = self.room.saturating_sub_unsigned(units);
+        let fits = units == 0 || left > 0;
+        if fits {
+            self.room = left;
+        }
+        fits
+    }
+
+    fn begin_call(&mut self, mem: &mut Mem, stack: &mut Stack, mut call: Invoke) -> Leave {
         loop {
             let Some(r) = call.callee.as_object() else {
                 if as_unknown(call.callee).is_some() {
@@ -185,7 +209,16 @@ impl<'s> Interpreter<'s> {
                     self.cross(mem, stack, realm);
                 }
                 Class::Function => return self.invoke_function(mem, stack, r, call),
-                Class::Native => return self.invoke_native(mem, stack, r, &call),
+                Class::Native => {
+                    if let Run::Passes(passes, ..) = self.native_of(mem, r).run
+                        && !call.constructs()
+                        && let Some(passed) = passes(self, mem, &call)
+                    {
+                        call = passed;
+                        continue;
+                    }
+                    return self.invoke_native(mem, stack, r, &call);
+                }
                 Class::Bound => {
                     let target = object.own_cell(0);
                     if !call.constructs() {
@@ -547,7 +580,7 @@ impl<'s> Interpreter<'s> {
                 made.map(Some)
             }
             Run::Quick(run, ..) => Ok(run(&mut call)),
-            Run::Steps(..) => Ok(None),
+            Run::Steps(..) | Run::Passes(..) => Ok(None),
         }
     }
 
@@ -669,7 +702,11 @@ impl<'s> Interpreter<'s> {
             let lays = machine::frame(Machine::LayFlat, &operands([*this]));
             self.at_once(mem, lays);
         }
-        match self.run_native(mem, callee, *this, Value::UNDEFINED, given) {
+        // The solver's own work, which no path is charged for.
+        let room = std::mem::replace(&mut self.room, i64::MAX);
+        let made = self.run_native(mem, callee, *this, Value::UNDEFINED, given);
+        self.room = room;
+        match made {
             Ok(Some(value)) => Ok(value),
             Ok(None) => {
                 let mut frame = [Value::HOLE; FRAME];
