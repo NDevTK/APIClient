@@ -185,53 +185,8 @@ fn multiply(pixel: &mut [u8; 4]) {
 
 #[cfg(test)]
 mod tests {
-    use crate::crc32::crc32;
-    use crate::{Goal, decode};
-
-    fn bytes(hex: &str) -> Vec<u8> {
-        let digits = hex.as_bytes().as_chunks::<2>().0;
-        let digit = |of: u8| char::from(of).to_digit(16).expect("a digit") as u8;
-        let byte = |[high, low]: &[u8; 2]| digit(*high) << 4 | digit(*low);
-        digits.iter().map(byte).collect()
-    }
-
-    /// Every case is answered as Chrome answered it, whatever the work of a step is.
     #[test]
     fn as_chrome() {
-        let cases = include_str!("webp/testdata/cases.txt").lines();
-        let (mut wrong, mut count) = (Vec::new(), 0);
-        for case in cases.filter(|line| !line.starts_with('#')) {
-            let fields: Vec<&str> = case.split(' ').collect();
-            let (name, file) = (fields[0], bytes(fields[1]));
-            for work in [usize::MAX, 1] {
-                count += 1;
-                let (end, image, mut rgba, _) = decode(&file, Goal::FirstFrame, work);
-                let is_multiplied = image.is_some_and(|of| of.is_multiplied);
-                for [color @ .., alpha] in rgba.as_chunks_mut::<4>().0 {
-                    // What is no colour multiplied by its alpha was one for the canvas that said them.
-                    color.iter_mut().for_each(|part| {
-                        *part = match is_multiplied {
-                            true => (*part).min(*alpha),
-                            false => ((u32::from(*part) * u32::from(*alpha) + 127) / 255) as u8,
-                        }
-                    });
-                }
-                let found = image.map_or("none".to_owned(), |of| {
-                    format!("{}x{} {:08x}", of.width, of.height, crc32(&rgba))
-                });
-                let expected = fields[2..].join(" ");
-                if found != expected {
-                    wrong.push(format!(
-                        "{name} by {work}: {found}, not {expected}: {end:?}"
-                    ));
-                }
-            }
-        }
-        assert!(
-            wrong.is_empty(),
-            "{} of {count}\n{}",
-            wrong.len(),
-            wrong.join("\n")
-        );
+        crate::as_chrome(include_str!("webp/testdata/cases.txt"));
     }
 }

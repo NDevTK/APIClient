@@ -39,6 +39,8 @@ pub enum LeafKind {
     Boolean,
     Null,
     File,
+    /// A list or an object that stands for an unknown: its text is JSON.
+    Json,
     /// An unknown the page's path proved no one type of.
     Unknown,
 }
@@ -46,7 +48,7 @@ pub enum LeafKind {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Leaf {
     pub kind: LeafKind,
-    /// The type of an unknown's example, where `kind` is Unknown and it has one.
+    /// The type of an unknown's example, or of what stands for it, where `kind` is Unknown and it has one.
     pub example_kind: Option<LeafKind>,
     pub spans: Vec<Span>,
     pub domain: Domain,
@@ -107,6 +109,9 @@ pub struct Node {
     pub packed: Vec<String>,
     pub may_be_text: Option<String>,
     pub value: NodeValue,
+    /// Of an object, whether it has members of which not even the names are known: whoever calls the function makes it. One without that has no
+    /// others than those that stand here.
+    pub is_open: bool,
     /// Whether it is the entry of the control that submitted its form.
     pub submitter: bool,
     pub filename: Option<String>,

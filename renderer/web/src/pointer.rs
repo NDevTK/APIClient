@@ -36,18 +36,19 @@ use renderer_js::store::Store;
 
 /// Has the page do what an act of the person's leads to, in a task of its own.
 pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, what: &Pointer) {
-    let given = held(mem, what);
+    // It is in pixels of the screen already.
+    let given = held(mem, what, 1.0);
     tasks::queue(interpreter, mem, web(interpreter.store).points, [given]);
 }
 
-/// The `Row` that `act` reads.
-fn held(mem: &mut Mem, what: &Pointer) -> Value {
+/// The `Row` that `act` reads, in pixels of the screen, of an act in the pixels of a window with this zoom.
+fn held(mem: &mut Mem, what: &Pointer, zoom: f64) -> Value {
     let (act, of) = match what.act {
         Act::Move => (0, [0.0; 2]),
         Act::Leave => (1, [0.0; 2]),
         Act::Press(button, clicks) => (2, [button, clicks].map(f64::from)),
         Act::Release(button, clicks) => (3, [button, clicks].map(f64::from)),
-        Act::Wheel(delta) => (4, delta),
+        Act::Wheel(delta) => (4, delta.map(|side| side * zoom)),
     };
     let Keys {
         alt,
@@ -56,7 +57,8 @@ fn held(mem: &mut Mem, what: &Pointer) -> Value {
         shift,
     } = what.keys;
     let numbers = [f64::from(act), of[0], of[1]].into_iter();
-    let numbers = numbers.chain([what.at, what.screen, what.moved].concat());
+    let at = what.at.map(|side| side * zoom);
+    let numbers = numbers.chain([at, what.screen, what.moved].concat());
     let numbers = numbers.chain([f64::from(what.buttons)]).map(Value::number);
     let keys = [alt, control, meta, shift].map(Value::boolean);
     let own = Value::number(what.number.into());
@@ -85,12 +87,16 @@ fn at_in(s: &mut Step<'_, '_>, container: Ref<Node>, at: [f64; 2]) -> Early<[f64
 /// The same act, for the document in this realm.
 fn goes_in(s: &mut Step<'_, '_>, realm: Ref<Realm>, act: &Pointer, into: usize, then: i32) -> Next {
     let points = Value::int(web(s.interpreter.store).points.number());
-    let given = [realm_value(realm), points, held(s.mem, act)];
+    let zoom = window::sizes(s.interpreter, s.mem).zoom;
+    let given = [realm_value(realm), points, held(s.mem, act, zoom)];
     s.run(Machine::InRealm, given, into, then)
 }
 
-/// The act that a task has.
+/// The act that a task has, in the pixels of the window that runs.
 fn act(s: &Step<'_, '_>) -> Pointer {
+    // In single floats as Chrome 159 has it: a place that was whole in these pixels is so again.
+    let part = 1.0 / window::sizes(s.interpreter, s.mem).zoom as f32;
+    let own = |pair: [f64; 2]| pair.map(|side| f64::from(side as f32 * part));
     let cells = *s.mem.get(s.row(A)).cells;
     let cell = |i: u32| cells.get(s.mem, i).expect("`queue` gave it each");
     let number = |i: u32| cell(i).as_number().expect("a number");
@@ -104,9 +110,9 @@ fn act(s: &Step<'_, '_>) -> Pointer {
             1 => Act::Leave,
             2 => Act::Press(of[0], of[1]),
             3 => Act::Release(of[0], of[1]),
-            _ => Act::Wheel(pair(1)),
+            _ => Act::Wheel(own(pair(1))),
         },
-        at: pair(3),
+        at: own(pair(3)),
         screen: pair(5),
         moved: pair(7),
         buttons: number(9) as u32,
@@ -408,7 +414,8 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     && old != found
                     && (inside(s, found).is_some() || elsewhere(s, found).is_some());
                 let moved = if is_frame { [0.0; 2] } else { moved };
-                let row = held(s.mem, &Pointer { moved, ..act });
+                let zoom = window::sizes(s.interpreter, s.mem).zoom;
+                let row = held(s.mem, &Pointer { moved, ..act }, zoom);
                 s.set(A, row);
             }
             if act.act == Act::Leave {
@@ -474,7 +481,8 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     // The release of a press that closed a picker, which the page did not hear of.
                     if pressed.is_none() && slide.is_none() && !is_off(s, r) {
                         let none = Act::Release(button, 0);
-                        let row = held(s.mem, &Pointer { act: none, ..act });
+                        let zoom = window::sizes(s.interpreter, s.mem).zoom;
+                        let row = held(s.mem, &Pointer { act: none, ..act }, zoom);
                         s.set(A, row);
                     }
                     let on = pressed.and_then(|pressed| common(store, s.mem, pressed, r));
@@ -528,7 +536,8 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 };
                 if let Act::Wheel(delta) = act.act {
                     let is_its = |r: &Ref<Node>| frames::is_free(s.interpreter, s.mem, *r);
-                    if let Some(r) = over.filter(|_| far.is_some()).filter(is_its)
+                    let is_turn = far.is_some() && !act.keys.control;
+                    if let Some(r) = over.filter(|_| is_turn).filter(is_its)
                         && !need!(view::turn(s, r, delta))
                     {
                         turns_around(s, delta);
@@ -634,6 +643,10 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     let [left, top] = act.at.map(Value::number);
                     let given = [at.expect("a target"), left, top, Value::FALSE];
                     return s.run(web(store).menu_opens, given, GOT, TELLS);
+                }
+                // The browser makes the page larger or smaller by it.
+                "wheel" if !is_canceled && act.keys.control => {
+                    happened(s.interpreter, s.mem, || Happened::LeavesWheel(act.number));
                 }
                 "wheel" if !is_canceled => return s.to(SCROLLS),
                 "mousemove" if !is_canceled && act.buttons & 1 != 0 => return s.to(DRAGS),
@@ -765,9 +778,12 @@ pub fn turns_around(s: &mut Step<'_, '_>, delta: [f64; 2]) {
     let Some(container) = s.mem.get(own).element.some() else {
         return happened(s.interpreter, s.mem, || Happened::Turns(delta));
     };
+    let zoom = window::sizes(s.interpreter, s.mem).zoom;
+    let delta = delta.map(|side| side * zoom);
     turns_over(s.interpreter, s.mem, container, delta);
 }
 
+/// The wheel was turned by so many pixels of the screen over a container.
 fn turns_over(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -800,7 +816,8 @@ pub fn turned(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, del
 
 /// The task that has the wheel turned over the container in `A`, by the sides in `B` and `C`, by a document that has no use for it.
 pub fn turns(s: &mut Step<'_, '_>) -> Next {
-    let delta = [s.number(B), s.number(C)];
+    let zoom = window::sizes(s.interpreter, s.mem).zoom;
+    let delta = [s.number(B) / zoom, s.number(C) / zoom];
     let at = s.object(A);
     if !need!(view::turn(s, at, delta)) {
         turns_around(s, delta);

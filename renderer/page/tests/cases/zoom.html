@@ -1,0 +1,85 @@
+<!doctype html>
+<!-- at 1.1x1 1.25x1 1.5x1 0.5x1 0.75x1 0.9x1 1x1.25 1.1x1.25 -->
+<!-- person move 41 31; press; release; wheel 0 30; move 60 60 -->
+<title>zoom</title>
+<style>
+body { margin: 0; font: 10px/1.2 Ahem; height: 2000px; letter-spacing: 1px; }
+#z { zoom: 2; width: 100px; height: 60px; border: 3px solid; position: relative; margin: 4px; }
+#in { position: absolute; left: 10px; top: 5px; width: 20%; height: 1em; border: 1px solid; }
+#s { width: 60px; height: 30px; overflow: scroll; border: 2px solid; }
+#s div { width: 150px; height: 150px; }
+#vw { width: 10vw; height: 1em; min-width: 5.5px; }
+#cq { container-type: inline-size; width: 60px; }
+#cq div { width: 50cqw; height: 5px; }
+#moved { width: 20px; height: 10px; transform: translate(5px, 2.5px); }
+#inner { zoom: 1.5; width: 10px; height: 10px; margin-top: 1px; }
+#a { width: 100.3px; height: 33px; border: 1px solid; padding: 2.5px; margin: 7px; outline: 1px solid; }
+#b { width: 10em; border: 0.5px solid red; border-left: thin solid; border-top: medium solid; font-size: 13px; line-height: normal; box-shadow: 1px 2px 3px red; outline: 3px solid; outline-offset: 1.5px; }
+#c { width: 10vw; height: 5vh; display: none; }
+@media (min-width: 600px) { #c { display: block; } }
+#t { width: 20px; height: 10px; transform: matrix(2, 0, 0, 2, 10.5, 3); }
+#p { text-indent: 5px; letter-spacing: 0.5px; width: 15em; margin: 1em 0; }
+#per { zoom: 50%; width: 100px; height: 5px; }
+#reset { zoom: normal; }
+canvas { letter-spacing: 0; }
+iframe { border: 0; width: 100px; height: 50px; }
+#f { zoom: 2; }
+#grid { display: grid; grid-template-columns: 20px 1fr; width: 100px; gap: 3px; }
+</style>
+<div id="z"><div id="in"></div><div id="s"><div id="si"></div></div><div id="vw"></div><span id="sp">wo rd</span><div id="cq"><div id="cc"></div></div><div id="inner"></div></div>
+<div id="moved"></div><div id="a"><span id="x">hello wide world</span></div><div id="b">text</div><div id="c"></div><div id="t"></div><p id="p">para graph of so many words</p><div id="per"><div id="reset">x</div></div>
+<div id="grid"><i></i><i></i></div>
+<img id="i" src="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='30' height='15'/>"><canvas id="k" width="30" height="15"></canvas><canvas id="k300"></canvas><input id="check" type="checkbox"><input id="range" type="range">
+<iframe id="f" srcdoc="<!doctype html><body style='margin: 0'><div style='width: 50vw; height: 10px'></div>"></iframe><iframe id="g" srcdoc="<!doctype html><body style='margin: 0'><div style='width: 50vw; height: 10px'></div>"></iframe>
+<div style="font-size: 0"><svg id="v" width="60" height="30" style="zoom: 2"><g id="gg" style="zoom: 3"><rect id="r" x="1" y="2" width="10" height="5" stroke-width="1" stroke="red"/></g></svg><svg id="w" width="60" height="30" viewBox="0 0 30 15"><rect id="wr" x="1" y="2" width="50%" height="5"/></svg></div>
+<script>/*print*/
+const at = (id) => document.getElementById(id), short = (of) => typeof of === "number" ? +of.toFixed(2) : of;
+const all = (of) => of.map(short).join(" "), rect = (r) => all([r.x, r.y, r.width, r.height]);
+const IDS = ["z", "in", "s", "si", "vw", "sp", "cq", "cc", "inner", "moved", "a", "x", "b", "c", "t", "p", "per", "reset", "grid", "i", "k", "k300", "check", "range", "f", "g", "v", "gg", "r", "w", "wr"];
+const style = (id, ...names) => names.map((name) => getComputedStyle(at(id)).getPropertyValue(name)).join(", ");
+const sees = new IntersectionObserver((all) => all.forEach((of) => print(`seen ${rect(of.boundingClientRect)} in ${rect(of.rootBounds)}`)), { rootMargin: "5px" });
+sees.observe(at("a"));
+new ResizeObserver((all) => all.forEach((of) => print(`${of.target.id} ${rect(of.contentRect)}, ${all_of(of)}`))).observe(at("a"));
+const all_of = (of) => all([of.contentBoxSize[0].inlineSize, of.borderBoxSize[0].inlineSize, of.devicePixelContentBoxSize[0].inlineSize, of.devicePixelContentBoxSize[0].blockSize]);
+addEventListener("resize", () => print(`resize ${innerWidth} ${innerHeight} ${short(devicePixelRatio)}`));
+for (const kind of ["pointermove", "mousemove", "mousedown", "click", "wheel"]) {
+  addEventListener(kind, (e) => print(`${kind} ${e.target.id} ${all([e.clientX, e.clientY, e.x, e.pageY, e.offsetX, e.offsetY, e.layerX, e.movementX, e.deltaY ?? 0])}`), { passive: kind !== "wheel" });
+}
+addEventListener("scroll", () => print(`scroll ${short(scrollY)}`));
+const tell = () => {
+  scrollTo(0, 0);
+  const root = document.documentElement;
+  print("--", all([devicePixelRatio, innerWidth, innerHeight, visualViewport.width, visualViewport.height, root.clientWidth, root.clientHeight, root.scrollHeight, root.offsetWidth]));
+  for (const id of IDS) {
+    const e = at(id), more = e.offsetWidth === undefined ? [] : [e.offsetWidth, e.offsetHeight, e.offsetLeft, e.offsetTop, e.clientWidth, e.clientLeft, e.scrollWidth, e.scrollHeight];
+    print(id, rect(e.getBoundingClientRect()), "|", all(more), "|", short(e.currentCSSZoom));
+  }
+  print(style("z", "width", "border-top-width", "zoom", "letter-spacing", "line-height"));
+  print(style("in", "width", "height", "left", "right", "bottom", "letter-spacing"), style("vw", "width", "min-width"), style("cc", "width"));
+  print(style("moved", "transform", "transform-origin"), style("t", "transform"), style("inner", "zoom", "margin-top", "font-size"));
+  print(style("a", "width", "border-top-width", "padding-top", "margin-top", "outline-width"), style("per", "zoom", "width"), style("reset", "zoom", "width"));
+  print(style("b", "width", "border-top-width", "border-left-width", "border-bottom-width", "outline-width", "outline-offset", "box-shadow", "height"));
+  print(style("p", "text-indent", "letter-spacing", "width", "height"), style("grid", "grid-template-columns"), style("gg", "zoom"), style("r", "zoom", "stroke-width"));
+  at("s").scrollTop = 7; at("s").scrollLeft = 1000;
+  print("scrolled", all([at("s").scrollTop, at("s").scrollLeft]), rect(at("si").getBoundingClientRect()));
+  at("s").scrollTo(0, 0); scrollTo(0, 33.3); print(short(scrollY)); scrollBy(0, 10); print(short(scrollY)); at("t").scrollIntoView(); print(short(scrollY)); scrollTo(0, 0);
+  for (const id of ["f", "g"]) {
+    const { devicePixelRatio, innerWidth, innerHeight, visualViewport, document } = at(id).contentWindow;
+    print(id, all([devicePixelRatio, innerWidth, innerHeight, visualViewport.width]), rect(document.querySelector("div").getBoundingClientRect()));
+  }
+  for (const id of ["v", "r", "wr"]) {
+    const box = at(id).getBBox(), screen = at(id).getScreenCTM(), own = at(id).getCTM();
+    print(id, rect(box), all([screen.a, screen.e, screen.f, own.a, own.e]));
+  }
+  print(all([at("v").width.baseVal.value, at("wr").width.baseVal.value, at("i").width, at("i").naturalWidth, at("i").x, at("i").y]));
+  const range = document.createRange();
+  range.setStart(at("sp").firstChild, 1); range.setEnd(at("sp").firstChild, 4);
+  print("range", rect(range.getBoundingClientRect()));
+  const middle = (id) => { const { x, y, width, height } = at(id).getBoundingClientRect(); return [x + width / 2, y + height / 2]; };
+  print(["in", "si", "inner", "a", "r"].map((id) => document.elementFromPoint(...middle(id))?.id).join(), document.caretRangeFromPoint(...middle("x"))?.startOffset);
+  print([`(width: ${innerWidth}px)`, `(resolution: ${devicePixelRatio}dppx)`, "(resolution: 1dppx)", "(min-resolution: 1.2dppx)", "(-webkit-min-device-pixel-ratio: 1.5)", "(width >= 900px)"].map((of) => matchMedia(of).matches).join());
+  const canvas = at("k").getContext("2d"); canvas.font = "10px Ahem"; print(all([canvas.measureText("hello").width]));
+};
+onload = () => setTimeout(tell, 300);
+matchMedia("(resolution: 1dppx)").onchange = (e) => print(`dppx ${e.matches}`);
+</script>

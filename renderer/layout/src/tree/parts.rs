@@ -5,6 +5,7 @@ use crate::fields::{self, Drawn, Field, Held, Part, Wide};
 use crate::lists;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{BoxStyle, Inner, Length, Outer, Styled, TextStyle};
+use crate::unit::LayoutUnit;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::style::Style;
 use renderer_dom::Node;
@@ -223,6 +224,9 @@ impl Builder {
                         self.open_part(r, (&style, &styled), own, Ref::NONE);
                         let field = part.wide.map(|(all, more)| {
                             let shown = self.stack.last().expect("it is open").shown;
+                            // Residual. Not covered: Chrome 159 has these pixels larger with the page and not by a style's `zoom`. The next
+                            // diff builds: the page's own zoom in a style. Absence shows as: a date field with a `zoom` a pixel wider.
+                            let more = LayoutUnit::of(more as f32 * style.zoom as f32);
                             let text = contents.styles.text(fields::in_line(&styled.text));
                             let each = all.iter();
                             let each = each.map(|texts| self.apart(contents, &text, texts, shown));

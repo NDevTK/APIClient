@@ -30,14 +30,30 @@ fn mouse(call: &Call<'_, '_>, name: &str) -> Value {
     member(call.mem, this(call), Home::MouseEvent, name)
 }
 
+/// The coordinate in the window. In Chrome 159 the events of a pointer have the parts of a pixel that a zoom makes, and those of a mouse, a
+/// click among them, have none.
+fn place(call: &Call<'_, '_>, name: &str) -> Value {
+    let at = mouse(call, name).as_number().expect("a coordinate");
+    let is_whole = !is_of_pointer(call.interpreter.store, call.mem, this(call));
+    Value::number(if is_whole { at.floor() } else { at })
+}
+
+fn is_of_pointer(store: &Store, mem: &Mem, r: Ref<Object>) -> bool {
+    let kind = mem.get(event::of(mem, r)).kind.as_name();
+    let kind = store.text(Name(kind.expect("a type is a name")));
+    kind.to_string().starts_with("pointer")
+}
+
 /// Chrome 159 gives the movements without their fractions.
 fn whole(v: Value) -> Value {
     Value::number(v.as_number().expect("a movement is a number").trunc())
 }
 
 pub const MOUSE: &[Built] = &[
-    does("x", |call| Ok(mouse(call, "clientX"))),
-    does("y", |call| Ok(mouse(call, "clientY"))),
+    does("clientX", |call| Ok(place(call, "clientX"))),
+    does("clientY", |call| Ok(place(call, "clientY"))),
+    does("x", |call| Ok(place(call, "clientX"))),
+    does("y", |call| Ok(place(call, "clientY"))),
     steps("pageX", 0, page::<0>),
     steps("pageY", 0, page::<1>),
     does("movementX", |call| Ok(whole(mouse(call, "movementX")))),
@@ -73,7 +89,8 @@ pub const MOUSE: &[Built] = &[
 /// CSSOM View §8 `pageX` and `pageY`: from the corner of the page.
 fn page<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     let at = need!(on_page(s, AXIS));
-    Next::Return(Value::number(at))
+    let is_whole = !is_of_pointer(s.interpreter.store, s.mem, s.object(B));
+    Next::Return(Value::number(if is_whole { at.floor() } else { at }))
 }
 
 /// Chrome 159 knows of no page for an event that a script gave no `view`, whose place is that in the window.
@@ -105,7 +122,7 @@ fn beside(call: &Call<'_, '_>, goes: bool) -> Value {
     node.map_or(Value::NULL, Value::object)
 }
 
-/// CSSOM View §8 `offsetX` and `offsetY`: from the corner of the target's padding box, without a part of a pixel. In Chrome 159 the content of
+/// CSSOM View §8 `offsetX` and `offsetY`: from the corner of the target's padding box, without a part of a pixel but for a pointer's own events. In Chrome 159 the content of
 /// a line counts from the box around it.
 fn offset<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     let r = s.object(B);
@@ -118,7 +135,9 @@ fn offset<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
         None => None,
     };
     let corner = corner.map_or(0.0, |corner| corner[AXIS]);
-    Next::Return(Value::number((at - corner).round() + 0.0))
+    let at = at - corner;
+    let is_whole = !is_of_pointer(s.interpreter.store, s.mem, r);
+    Next::Return(Value::number(if is_whole { at.round() + 0.0 } else { at }))
 }
 
 /// UI Events §B.2.1 `layerX` and `layerY`, which it does not define: in Chrome 159 from the corner of the nearest box around the target that
@@ -132,7 +151,9 @@ fn layer<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
         None => None,
     };
     let corner = corner.map_or(0.0, |corner| corner[AXIS]);
-    Next::Return(Value::number((at - corner).trunc() + 0.0))
+    // What the numbers of a zoom lose takes no pixel away.
+    let by = f64::from((at - corner) as f32);
+    Next::Return(Value::number(by.trunc() + 0.0))
 }
 
 /// The four angles of a pointer: Pointer Events §4.1.4 and §4.1.5, where the ones that were given say what the others are.

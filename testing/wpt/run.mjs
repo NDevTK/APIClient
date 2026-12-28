@@ -9,7 +9,8 @@
  * result), with how many of its subtests passed. A crash test has one, which passes where nothing ended, and so has one that is compared
  * with another page, as pictures of the first 800 by 600 pixels of each in a window with no screen: it passes where it is like one of
  * those it names as like it, within the difference it allows, and unlike each that it names so. The last line counts what this runner does
- * not run: what a person has to look at or drive, and pages as printed. The browser runs without its solver (--disable-solver).
+ * not run: what a person has to look at or drive, and pages as printed. The browser runs without its solver (--disable-solver)
+ * and opens a page's windows without a click, as wptrunner has Chrome do (--disable-popup-blocking).
  * What a test asks for as of a person is done in that window, by driver.js. */
 import { spawn } from 'node:child_process';
 import { copyFileSync, createWriteStream, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -138,8 +139,8 @@ const SECONDS = { short: 10, long: 60 };
 function browse(url, long, args, heard, ended = () => {}) {
   return new Promise((done) => {
     const profile = mkdtempSync(join(own, 'p-')), home = homes.shift();
-    const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', profile, '--disable-solver', '--host-resolver-rules', `MAP * ${home}`,
-      '--additional-trust-anchors', join(resolve(wpt), 'tools/certs/cacert.pem'), ...args, '--seed', address(url)], { stdio: ['pipe', 'ignore', 'pipe'] });
+    const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', profile, '--disable-solver', '--disable-popup-blocking', '--host-resolver-rules',
+      `MAP * ${home}`, '--additional-trust-anchors', join(resolve(wpt), 'tools/certs/cacert.pem'), ...args, '--seed', address(url)], { stdio: ['pipe', 'ignore', 'pipe'] });
     let last = '', end = null, why;
     const close = (as, because) => { if (end) return; end = as; why = because; host.kill('SIGKILL'); };
     open.set(host.pid, close);

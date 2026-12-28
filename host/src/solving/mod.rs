@@ -31,7 +31,7 @@ use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
     Act as OfPointer, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place,
-    Saved, Size, Stores, Target, Window,
+    Saved, Size, Stores, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -232,7 +232,7 @@ pub struct Heard {
     /// The pieces of files that its documents had the person keep.
     saved: Vec<(Document, Saved)>,
     /// Those that show one and have another size now.
-    sized: Vec<(Root, (Size, Owner))>,
+    sized: Vec<(Root, (Size, Zoom, Owner))>,
     /// Those that no frame shows any more.
     left: Vec<Root>,
 }
@@ -479,6 +479,8 @@ pub struct Solving {
     paused: Option<PageId>,
     /// `--disable-solver`: a page has its visit alone.
     pub is_disabled: bool,
+    /// `--disable-popup-blocking`: a window needs no act of the person.
+    pub opens_freely: bool,
     /// Whether a page may open a tab.
     pub has_tabs: bool,
     windows: Windows,
@@ -1272,6 +1274,9 @@ impl Solving {
         let Some(page) = page.filter(|_| self.has_tabs && may) else {
             return false;
         };
+        if self.opens_freely {
+            return true;
+        }
         let pressed = page.pressed;
         let is_new = pressed.is_some_and(|at| at.elapsed() < ACTIVE) && page.opened != pressed;
         if is_new {
@@ -1972,11 +1977,11 @@ impl Solving {
     }
 
     /// The document that a frame shows has a window of this size from now on.
-    fn sizes(&mut self, root: Root, (size, owner): (Size, Owner)) {
+    fn sizes(&mut self, root: Root, (size, zoom, owner): (Size, Zoom, Owner)) {
         let Some(Shown { sizes, .. }) = self.shown(root) else {
             return;
         };
-        (sizes.page, sizes.owner) = (size, owner);
+        (sizes.page, sizes.zoom, sizes.owner) = (size, zoom, owner);
         let window = sizes.clone();
         self.tells(root.0, root.1, Input::Window { window });
     }
@@ -2888,7 +2893,7 @@ impl Visited {
         // One that was cut off ends where it does, as in Chrome.
         let (bytes, last) = match event {
             FromStream::Bytes(bytes) => (&bytes[..], None),
-            FromStream::Ended(length) => (&[][..], Some(*length.as_ref().unwrap_or(&0))),
+            FromStream::Ended(length) => (&[][..], Some(length.clone().unwrap_or_default())),
         };
         let visit = self.visit.iter_mut();
         visit.for_each(|of| of.reads(document, at, bytes, last));
@@ -2964,7 +2969,7 @@ impl Visited {
         // One that was cut off ends where it does, as in Chrome.
         let (bytes, last) = match event {
             FromStream::Bytes(bytes) => (&bytes[..], None),
-            FromStream::Ended(length) => (&[][..], Some(*length.as_ref().unwrap_or(&0))),
+            FromStream::Ended(length) => (&[][..], Some(length.clone().unwrap_or_default())),
         };
         let workers = self.visit.iter_mut().chain(&mut self.solver);
         workers.for_each(|of| of.reads(DOCUMENT, at, bytes, last));
@@ -3151,21 +3156,22 @@ impl Visited {
             Event::Said(ToHost::FrameSized {
                 request,
                 size,
+                zoom,
                 owner,
                 ..
             }) => {
                 match self.far.remove(&request) {
                     Some(Far::Comes(mut framed)) => {
-                        framed.sized = (size, owner);
+                        framed.sized = (size, zoom, owner);
                         heard.framed.push(*framed);
                         self.far.insert(request, Far::Nothing);
                     }
                     Some(Far::Is(root, loads)) => {
-                        heard.sized.push((root, (size, owner)));
+                        heard.sized.push((root, (size, zoom, owner)));
                         self.far.insert(request, Far::Is(root, loads));
                     }
                     Some(Far::Moves(root)) => {
-                        heard.sized.push((root, (size, owner)));
+                        heard.sized.push((root, (size, zoom, owner)));
                         self.far.insert(request, Far::Is(root, None));
                         self.far_is_loaded(request, 0);
                     }
@@ -3186,11 +3192,21 @@ impl Visited {
             }
             Event::Long(document, long) => match *long {
                 Long::Record { record } => {
+                    worker.told.entry(document).or_default().record(&record);
                     let asked = record.asked.and_then(|number| self.asked.get(&number));
                     let worker = if is_visits { &self.visit } else { &self.solver };
                     let told = &worker.as_ref().expect("just seen").told;
                     let none = Told::default();
                     let told = told.get(&document).unwrap_or(&none);
+                    let row = self.solved(|of| rows::record(of, &record, asked, told));
+                    Said::Record(Box::new(row))
+                }
+                Long::Better { record, hole } => {
+                    let told = worker.told.get_mut(&document);
+                    let record = told.and_then(|told| told.better(record, hole).cloned())?;
+                    let asked = record.asked.and_then(|number| self.asked.get(&number));
+                    let worker = if is_visits { &self.visit } else { &self.solver };
+                    let told = &worker.as_ref().expect("just seen").told[&document];
                     let row = self.solved(|of| rows::record(of, &record, asked, told));
                     Said::Record(Box::new(row))
                 }

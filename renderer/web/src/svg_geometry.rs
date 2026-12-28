@@ -61,17 +61,17 @@ fn bounds_of(view: &View<'_>, r: Ref<Node>, faces: &mut dyn Faces) -> Option<Rec
     bounds(&tree, r, &stands.style, &stands.around, of).ok()?
 }
 
-/// The map from an element's coordinates to the window: the box of the drawing, and the element in it.
+/// The map from an element's coordinates to the window, in the pixels of its document: the box of the drawing, and the element in it.
 fn onto_window(view: &View<'_>, r: Ref<Node>) -> Option<Flat> {
     let tree = Tree { laid: view.laid() };
     let (root, stands) = (root(&tree, r)?, stands(view, r)?);
     let own = view.own(root)?;
     let corner = [LEFT, TOP].map(|side| own.style.border[side] + own.fragment.padding[side]);
     let map = view.laid().map(root, view.window().at)?;
-    Some(
-        map.after(&Flat::shift(corner.map(LayoutUnit::pixels)))
-            .after(&flat(&stands.matrix)),
-    )
+    let map = map.after(&Flat::shift(corner.map(LayoutUnit::pixels)));
+    let map = map.after(&flat(&stands.matrix));
+    let less = |[x, y, by]: [f64; 3]| [x / view.zoom(), y / view.zoom(), by];
+    Some(Flat(map.0.map(less)))
 }
 
 /// cssom-view-1 §6 getClientRects() of an element in a drawing: the rectangle around its bounds in the window, none for one that is not shown.

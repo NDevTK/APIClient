@@ -1,7 +1,7 @@
 //! What is said of the requests that a page's paths make.
 
 use renderer_base::Text;
-use renderer_solver::record::{At, Body, Kept, Question, Record, Run, Source, What};
+use renderer_solver::record::{At, Body, Kept, Question, Record, Run, Source, What, json};
 use renderer_solver::{Answer, Came, Explorer, Reply, Visit, Waits};
 use std::fmt::{Display, Write};
 
@@ -153,6 +153,11 @@ fn requests(script: &str) -> Vec<String> {
             None => {}
             Some(Body::Text { kind, runs }) => {
                 write!(out, " = {kind} {}", spelled(&record.sources, runs)).unwrap();
+            }
+            Some(Body::Json { kind, nodes }) => {
+                let mut run = |run: &Run| Some(spelled(&record.sources, std::slice::from_ref(run)));
+                let text = json(nodes, &mut run).unwrap();
+                write!(out, " = {kind} {text}").unwrap();
             }
             Some(body) => write!(out, " = {body:?}").unwrap(),
         }

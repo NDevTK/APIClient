@@ -42,8 +42,8 @@ pub struct PointerInput {
 }
 
 impl PointerInput {
-    /// The act as the page is told it, without a number, whose area's corner is at `corner` of the window in its pixels, which has `scale` to one of CSS and
-    /// stands at `origin` of the screen in those of CSS.
+    /// The act as the page is told it, without a number, whose area's corner is at `corner` of the window in its pixels, which has `scale` to one of
+    /// its own and stands at `origin` of the screen in those.
     pub fn person(&self, corner: (f64, f64), scale: f64, origin: (f64, f64)) -> visit::Pointer {
         let Modifiers {
             alt,
@@ -61,13 +61,10 @@ impl PointerInput {
                 PointerKind::Press => Act::Press { button, clicks },
                 PointerKind::Release => Act::Release { button, clicks },
                 PointerKind::Wheel => Act::Wheel {
-                    by: Place(self.turned.0, self.turned.1),
+                    by: Place(self.turned.0 * scale, self.turned.1 * scale),
                 },
             },
-            at: Place(
-                (self.client.0 - corner.0) / scale,
-                (self.client.1 - corner.1) / scale,
-            ),
+            at: Place(self.client.0 - corner.0, self.client.1 - corner.1),
             screen: Place(origin.0 + self.screen.0, origin.1 + self.screen.1),
             moved: Place(self.movement.0, self.movement.1),
             buttons: self.buttons,

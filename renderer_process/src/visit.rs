@@ -5,7 +5,7 @@ use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
 use apiclient_messages::visit::{
     self as told, Area, Choice, DIALOG, Delta, Dialog, Did, Header, How, Input as Given, Item,
-    Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes,
+    Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes, Zoom,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
@@ -121,6 +121,7 @@ impl<'a> Found<'a> {
             is_plain,
             is_apart: self.of.apart,
             is_isolated: self.of.isolated,
+            opens_freely: self.of.popups,
             encoding,
             others: &self.others,
             by: self.navigated(),
@@ -184,6 +185,8 @@ fn size(of: &Size) -> [u32; 2] {
 pub fn sizes(of: &Sizes) -> Window {
     Window {
         view: size(&of.page),
+        zoom: of.zoom.get(),
+        scale: of.scale.get(),
         outer: size(&of.whole),
         screen: size(&of.screen),
         prefers_dark: of.owner.asks_dark,
@@ -460,7 +463,7 @@ pub enum Told {
     /// No frame shows any more what the request of this number led to.
     Gone(u32),
     /// The content box of that frame is so large and of this owner.
-    Sized(u32, (Size, Owner)),
+    Sized(u32, (Size, Zoom, Owner)),
     /// With the request of this number, at this moment: a socket, or one that it gives up.
     Says {
         at: f64,
@@ -480,7 +483,7 @@ pub fn did((at, did): (f64, Done)) -> Told {
             ..
         }) => return Told::Gone(number),
         Done::Here(Noted {
-            what: Happened::FrameSized(number, [width, height], (of, asks_dark)),
+            what: Happened::FrameSized(number, ([width, height], zoom), (of, asks_dark)),
             ..
         }) => {
             let owner = Owner {
@@ -490,7 +493,7 @@ pub fn did((at, did): (f64, Done)) -> Told {
                 margin_width: of.margins[0],
                 margin_height: of.margins[1],
             };
-            return Told::Sized(number, (Size { width, height }, owner));
+            return Told::Sized(number, (Size { width, height }, Zoom::near(zoom), owner));
         }
         Done::Here(of) => (of.document, happened(of.what)),
         Done::Left(of) => {
@@ -629,6 +632,7 @@ fn happened(of: Happened) -> Option<Did> {
             window: Navigable(window),
         },
         Happened::LeavesKey(act) => Did::LeavesKey { act },
+        Happened::LeavesWheel(act) => Did::LeavesWheel { act },
         Happened::Stops => Did::Stops,
         Happened::Focuses { window, is_left } => Did::Focuses {
             window: Navigable(window),

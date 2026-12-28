@@ -8,6 +8,8 @@
 //! An animated file is read frame by frame (`png::Reader`, `animation::Canvas`), and `Decode` gives its first picture alone.
 
 pub mod animation;
+pub mod av1;
+mod avif;
 mod color;
 pub mod crc32;
 pub mod exif;
@@ -35,6 +37,8 @@ pub enum End {
     Incomplete,
     /// The bytes are not the format's, and how.
     Corrupt(&'static str),
+    /// The bytes are of a kind that is not built, which Chrome shows.
+    Unbuilt(&'static str),
 }
 
 /// The colour a file states its samples are in, as its chunks hold it.
@@ -90,6 +94,7 @@ enum Reader {
     Jpeg(Box<jpeg::Reader>),
     Gif(Box<gif::Reader>),
     WebP(Box<webp::Reader>),
+    Avif(Box<avif::Reader>),
 }
 
 impl Reader {
@@ -99,6 +104,7 @@ impl Reader {
             Reader::Jpeg(r) => r.open(work),
             Reader::Gif(r) => r.open(work),
             Reader::WebP(r) => r.open(work),
+            Reader::Avif(r) => r.open(work),
         }
     }
 
@@ -110,6 +116,8 @@ impl Reader {
             // It names no colour space.
             Reader::Gif(_) => (&[], rows),
             Reader::WebP(r) => (r.to_srgb(), rows),
+            // Its rows are sRGB's already.
+            Reader::Avif(_) => (&[], rows),
         }
     }
 }
@@ -140,6 +148,8 @@ impl Decode {
             Reader::Gif(Box::new(gif::Reader::new(bytes)))
         } else if webp::is(&bytes) {
             Reader::WebP(Box::new(webp::Reader::new(bytes)))
+        } else if avif::is(&bytes) {
+            Reader::Avif(Box::new(avif::Reader::new(bytes)))
         } else {
             Reader::Png(Box::new(png::Reader::new(bytes)))
         };
@@ -181,6 +191,7 @@ impl Decode {
                         Reader::Png(r) => r.next_frame(work),
                         Reader::Gif(r) => r.next_frame(work),
                         Reader::WebP(r) => r.next_frame(),
+                        Reader::Avif(r) => r.next_frame(),
                     };
                     match frame {
                         Poll::Pending => return Step::Rest,
@@ -199,6 +210,7 @@ impl Decode {
                         Reader::Jpeg(r) => r.draw(work, rgba),
                         Reader::Gif(r) => r.draw(work, &mut rgba[first.min(all)..], stride),
                         Reader::WebP(r) => r.draw(work, &mut rgba[first..], stride),
+                        Reader::Avif(r) => r.draw(work, rgba, stride),
                     };
                     match drawn {
                         Poll::Pending => return Step::Rest,
@@ -252,6 +264,63 @@ fn decode(bytes: &[u8], goal: Goal, work: usize) -> (End, Option<Image>, Vec<u8>
         }
     }
     unreachable!()
+}
+
+/// Cases of a format: a file of each, and what Chrome made of it, which is the same whatever the work of a step is. A line is a
+/// name, the file's bytes in hexadecimal, and `none` or the picture's size and the CRC-32 of its RGBA8, its colours multiplied by
+/// their alpha, with the orientation it is turned by behind it where that is not the first.
+#[cfg(test)]
+fn as_chrome(cases: &str) {
+    let byte = |digits: &[u8; 2]| {
+        let digit = |of: u8| char::from(of).to_digit(16).expect("a digit") as u8;
+        digit(digits[0]) << 4 | digit(digits[1])
+    };
+    let (mut wrong, mut count) = (Vec::new(), 0);
+    for case in cases.lines().filter(|line| !line.starts_with('#')) {
+        let fields: Vec<&str> = case.splitn(3, ' ').collect();
+        let file: Vec<u8> = fields[1]
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(byte)
+            .collect();
+        for work in [usize::MAX, 1] {
+            count += 1;
+            let (end, image, mut rgba, _) = decode(&file, Goal::FirstFrame, work);
+            let is_multiplied = image.is_some_and(|of| of.is_multiplied);
+            for [color @ .., alpha] in rgba.as_chunks_mut::<4>().0 {
+                // What is no colour multiplied by its alpha was one for the canvas that said them.
+                color.iter_mut().for_each(|part| {
+                    *part = match is_multiplied {
+                        true => (*part).min(*alpha),
+                        false => ((u32::from(*part) * u32::from(*alpha) + 127) / 255) as u8,
+                    }
+                });
+            }
+            let found = image.map_or("none".to_owned(), |of| {
+                let turned = of
+                    .exif
+                    .orientation
+                    .map_or(String::new(), |by| format!(" {by}"));
+                format!(
+                    "{}x{} {:08x}{turned}",
+                    of.width,
+                    of.height,
+                    crc32::crc32(&rgba)
+                )
+            });
+            if found != fields[2] {
+                let name = fields[0];
+                wrong.push(format!(
+                    "{name} by {work}: {found}, not {}: {end:?}",
+                    fields[2]
+                ));
+            }
+        }
+    }
+    let all = wrong.join("\n");
+    assert!(wrong.is_empty(), "{} of {count}\n{all}", wrong.len());
 }
 
 /// What the samples of a JPEG or WebP image stand for, which an embedded profile has to be one of (Blink's JPEGImageReader::Decode

@@ -70,6 +70,8 @@ pub struct Visit<'a> {
     pub is_apart: bool,
     /// See `window::is_isolated`.
     pub is_isolated: bool,
+    /// See `window::may_open`.
+    pub opens_freely: bool,
     /// What its bytes were in.
     pub encoding: Encoding,
     /// What is around it, where a frame of another renderer shows it.
@@ -218,10 +220,14 @@ impl Default for Browser<'_> {
     }
 }
 
-/// How large the page's window, the browser's around it and the screen are, in CSS pixels.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// How large the page's window is, in pixels of the screen, and the browser's around it and the screen, in CSS pixels at no zoom.
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Window {
     pub view: [u32; 2],
+    /// `devicePixelRatio`: how many pixels of the screen a CSS pixel is wide, by the screen's own scale and what the person zoomed to.
+    pub zoom: f64,
+    /// The first of these alone: how many pixels of the screen one of its own is wide.
+    pub scale: f64,
     pub outer: [u32; 2],
     pub screen: [u32; 2],
     /// mediaqueries-5 §11.5: the person asks for the dark scheme.
@@ -250,10 +256,19 @@ impl Framing {
     };
 }
 
+impl Window {
+    /// How large what shows the page is in its own pixels.
+    pub fn viewport(&self) -> [f64; 2] {
+        self.view.map(|side| f64::from(side) / self.zoom)
+    }
+}
+
 impl Default for Window {
     fn default() -> Window {
         Window {
             view: [1280, 720],
+            zoom: 1.0,
+            scale: 1.0,
             outer: [1280, 807],
             screen: [1920, 1080],
             prefers_dark: false,
@@ -263,10 +278,11 @@ impl Default for Window {
     }
 }
 
-/// Pointer Events 4 §11.1 MouseEvent interface, of what the person does: places are in CSS pixels, of the window and of the screen.
+/// Pointer Events 4 §11.1 MouseEvent interface, of what the person does. `at` and a wheel's way come in pixels of the screen, and the window that hears of it
+/// has them in its own: see `pointer::held`. The other two are in CSS pixels at no zoom.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pointer {
-    /// Who runs the page knows it by this: see `Happened::Passes`.
+    /// Who runs the page knows it by this: see `Happened::Passes` and `Happened::LeavesWheel`.
     pub number: u32,
     pub act: Act,
     pub at: [f64; 2],
@@ -401,9 +417,9 @@ pub enum Happened {
     },
     /// No frame shows any more what the request of this number led to in another renderer.
     FrameGone(u32),
-    /// The frame that shows it has a content box of this size from now on, and gives what it shows this, with whether the dark scheme is asked
+    /// The frame that shows it has a content box of this size and with this `Window::zoom` from now on, and gives what it shows this, with whether the dark scheme is asked
     /// for: first as it begins to.
-    FrameSized(u32, [u32; 2], (Framing, bool)),
+    FrameSized(u32, window::Framed, (Framing, bool)),
     /// A window of a frame is there, or gone, or a window of the page has another name.
     Windows(Became),
     /// A message goes to a window of another renderer.
@@ -417,6 +433,8 @@ pub enum Happened {
     Closes(u32),
     /// The page let the keydown of this `Key::act` go, and had no use of its own for it.
     LeavesKey(u32),
+    /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: nothing in the page goes by it.
+    LeavesWheel(u32),
     /// The document of the page's own window, or of one whose container is in another renderer, is loaded no further.
     Stops,
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
@@ -718,11 +736,19 @@ fn at_root(
     }
 }
 
-/// Notes it for who runs the page, if that one asks for it. What a picker does in its own document is nothing of the page's.
+/// Notes it for who runs the page, if that one asks for it. What a picker does in its own document is nothing of the page's. Places in the
+/// window of the document go out in pixels of the screen.
 pub fn happened(interpreter: &mut Interpreter<'_>, mem: &Mem, what: impl FnOnce() -> Happened) {
     if thread(interpreter).notes && !picker::is_own(interpreter, mem) {
         let document = frames::number(interpreter, mem);
-        let what = what();
+        let mut what = what();
+        if let Happened::Turns(at)
+        | Happened::Passes { at, .. }
+        | Happened::Menu(context_menu::Asked { at, .. }) = &mut what
+        {
+            let zoom = window::sizes(interpreter, mem).zoom;
+            *at = at.map(|side| side * zoom);
+        }
         thread(interpreter).happened.push(Noted { document, what });
     }
 }

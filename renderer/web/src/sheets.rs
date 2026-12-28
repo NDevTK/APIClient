@@ -79,13 +79,16 @@ pub struct Read {
     sets: Vec<Set>,
     /// The browser's own sheet. Its rows are found by its place, so all have the one.
     own: Option<Arc<Sheet>>,
-    /// The browser's rules alone, and those of shadow trees by the places of their sheets in memory and the size of the window.
+    /// The browser's rules alone, and those of shadow trees.
     browser: Option<Arc<Rules>>,
-    trees: HashMap<(Vec<Place>, [u32; 2]), Arc<Rules>, Seeded>,
+    trees: HashMap<OfTree, Arc<Rules>, Seeded>,
     /// What the units of fonts are, by the page's own faces, which stand before those of the system.
     fonts: HashMap<Arc<PageFaces>, Arc<Fonts>, Seeded>,
     layouts: Option<Arc<Mutex<Layouts>>>,
 }
+
+/// The places of its sheets in memory, and the size and the zoom of the window.
+type OfTree = (Vec<Place>, [u32; 2], u64);
 
 /// Texts and rows kept. A page that makes more has them read again.
 const SHEETS: usize = 1 << 14;
@@ -838,7 +841,9 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             let base = base.map(Arc::new);
             let (used, owners) = sheets(interpreter, mem, document, base.as_ref());
             let environment = Environment {
-                viewport: sizes.view.map(f64::from),
+                viewport: sizes.viewport(),
+                zoom: sizes.zoom,
+                scale: sizes.scale,
                 quirks: is_quirky,
                 base: base.clone(),
                 fonts: fonts.clone(),
@@ -1047,7 +1052,7 @@ fn tree_rules(interpreter: &mut Interpreter<'_>, used: Vec<Used>, window: Window
     let places: Vec<Place> = used.iter().map(place).collect();
     let made = || Arc::new(Rules::new(used, &media::machine(window)));
     trees
-        .entry((places, window.view))
+        .entry((places, window.view, window.zoom.to_bits()))
         .or_insert_with(made)
         .clone()
 }

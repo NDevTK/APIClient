@@ -66,6 +66,7 @@ mod ui;
 mod visit;
 mod web_storage;
 mod wire_body;
+mod zoom_levels;
 
 use std::path::{Path, PathBuf};
 
@@ -332,7 +333,7 @@ pub fn refused(r: &Refused) -> ! {
     std::process::exit(1);
 }
 
-const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--download-dir <dir>] | --sandbox-selftest | --version";
+const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
 
 /// `link`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where it has it
 /// already.
@@ -374,10 +375,15 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
     let downloads = option("--download-dir").map(PathBuf::from);
     let downloads = downloads.or_else(apiclient_sandbox::platform::downloads);
     let downloads = downloads.unwrap_or_else(|| Path::new(&dir).join("Downloads"));
-    let mut session = Session::new(pump, net, zone, store, fonts, downloads);
+    let zooms = zoom_levels::ZoomLevels::at(&profile.zoom_levels());
+    let mut session = Session::new(pump, net, zone, store, fonts, downloads, zooms);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {
         session.disable_solver();
+    }
+    // The same: a page opens windows without an act of the person, with a window of the host's or without (testing/wpt).
+    if has("--disable-popup-blocking") {
+        session.disable_popup_blocking();
     }
     session.stand_on(singleton);
     if let Some((link, confirm)) = link {

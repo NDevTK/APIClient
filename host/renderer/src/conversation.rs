@@ -586,7 +586,12 @@ impl Conversation {
         };
         let questions = self.questions.entry(document).or_default();
         let last = match long {
-            Long::Record { record } => record.needs,
+            Long::Record { record } => {
+                if record.body.as_ref().is_some_and(|body| !body.is_whole()) {
+                    return Err(Broken::Order(document));
+                }
+                record.needs
+            }
             Long::Question { question } => {
                 let names = question.of.iter().flat_map(|part| part.from.iter());
                 let mut names = names.map(|place| place.source as usize);
@@ -687,7 +692,7 @@ mod tests {
     use apiclient_messages::picture::{Area, Layer, Number, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
-    use apiclient_messages::visit::{Owner, Size};
+    use apiclient_messages::visit::{Owner, Size, Zoom};
     use apiclient_messages::windows::Navigable;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
@@ -1379,6 +1384,7 @@ mod tests {
                 width: 300,
                 height: 150,
             },
+            zoom: Zoom::ONE,
             owner: Owner::NONE,
         };
         let wrong = |request| Err(Broken::Request(Request(request)));

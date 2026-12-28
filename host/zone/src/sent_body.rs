@@ -31,6 +31,7 @@ fn node(depth: usize, name: Option<String>, value: NodeValue) -> Node {
         packed: Vec::new(),
         may_be_text: None,
         value,
+        is_open: false,
         submitter: false,
         filename: None,
         content_type: None,

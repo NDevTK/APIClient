@@ -18,7 +18,7 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::ports::{Does, Goes, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
-use apiclient_messages::visit::{Area, Delta, Did, How, LONGEST, Owner, Place, Size, Target};
+use apiclient_messages::visit::{Area, Delta, Did, How, LONGEST, Owner, Place, Size, Target, Zoom};
 use apiclient_messages::windows::{self, Navigable, Post, To};
 use apiclient_messages::{Bytes, Document, Field, List, Piece, Request, Str, ToHost, Waits, frame};
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
@@ -280,6 +280,7 @@ fn did(chance: &mut Chance) -> Did {
                 4 => Did::Captures { is_held: is },
                 5 => Did::Closes { window },
                 6 => Did::LeavesKey { act: window.0 },
+                7 => Did::LeavesWheel { act: window.0 },
                 0 => Did::Focuses {
                     window,
                     is_left: is,
@@ -440,6 +441,7 @@ fn made(last: u32, how: u64) -> ToHost {
                 width: chance.one(&[0, 300, u32::MAX]),
                 height: 150,
             },
+            zoom: Zoom::near(chance.one(&[0.0, 1.0, 1.25, 1e9])),
             owner: Owner {
                 is_dark: true,
                 asks_dark: chance.one(&[false, true]),

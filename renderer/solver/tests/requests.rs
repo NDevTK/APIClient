@@ -1,7 +1,7 @@
 //! What the paths of a page ask for, and when the answers come: a page is driven with a server that is a function, whose answers
 //! take a time that it says, and what each path printed is compared.
 
-use renderer_solver::record::{Body, Record};
+use renderer_solver::record::Record;
 use renderer_solver::{
     Answer, Ask, Came, Comes, Destination, Did, Ends, Explorer, Happened, Heard, Left, Reply,
     Visit, Waits, Wants,
@@ -139,7 +139,7 @@ fn a_failure_is_an_answer() {
     };
     let source =
         "fetch('x').catch(e => print(e.name)); fetch('about:x').catch(e => print('none'));";
-    check(source, fails, &[&["none", "TypeError"]], &["x"]);
+    check(source, fails, &[&["none"], &["none", "TypeError"]], &["x"]);
 }
 
 /// Paths that hold more than there is memory for run again to where they stood, and have each answer at the moment they had it.
@@ -350,17 +350,10 @@ fn a_socket_of_the_visit_is_every_path_s() {
         .iter()
         .find(|record| record.asked == send.asked);
     assert_eq!(live.expect("the opening").address, send.address);
-    let Some(Body::Text { runs, .. }) = &send.body else {
-        panic!("{send:?}");
-    };
-    let runs: Vec<_> = runs
-        .iter()
-        .map(|run| (run.text.as_deref(), run.from.len()))
-        .collect();
-    assert_eq!(
-        runs,
-        [(Some("{\"join\":\""), 0), (Some(""), 1), (Some("\"}"), 0)]
-    );
+    let runs = send.runs().into_iter();
+    let runs = runs.map(|run| (run.text.as_deref(), run.from.len()));
+    let runs: Vec<_> = runs.skip(send.method.len() + send.address.len()).collect();
+    assert_eq!(runs, [(Some("join"), 0), (Some(""), 1)]);
 }
 
 /// The pieces of the visit's event stream come at their moments on every path that opens it, and the text of an event leads where the page

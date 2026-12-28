@@ -211,7 +211,7 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
 
 /// What the person does to the page one after the other, once it has nothing left to do, as `chrome.mjs` has it. What stands together is
 /// done at once.
-fn acts(markup: &str) -> Vec<Vec<Changed<'_>>> {
+fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
     let named = markup.split_once("<!-- person ");
     let named = named.and_then(|(_, rest)| rest.split_once(" -->"));
     let number = |of: &str| of.parse::<f64>().expect("a number");
@@ -250,9 +250,13 @@ fn acts(markup: &str) -> Vec<Vec<Changed<'_>>> {
                 );
             }
             "move" | "drag" => {
-                let at = [number(words[1]), number(words[2])];
+                // As DevTools has it: a place of single floats, and a way in whole pixels.
+                let place = [1, 2].map(|at| number(words[at]) as f32);
+                pointer.at = place.map(|side| f64::from(side * window.zoom as f32));
+                let by = (window.zoom / window.scale) as f32;
+                let at = place.map(|side| f64::from((side * by).floor()));
                 let from: [f64; 2] = was.replace(at).unwrap_or(at);
-                (pointer.at, pointer.moved) = (at, [at[0] - from[0], at[1] - from[1]]);
+                pointer.moved = [at[0] - from[0], at[1] - from[1]];
                 pointer.screen = at;
                 Act::Move
             }
@@ -266,7 +270,7 @@ fn acts(markup: &str) -> Vec<Vec<Changed<'_>>> {
                 pointer.buttons &= !bit;
                 Act::Release(button, clicks)
             }
-            "wheel" => Act::Wheel([number(words[1]), number(words[2])]),
+            "wheel" => Act::Wheel([1, 2].map(|at| number(words[at]) * window.zoom)),
             // Files that have their names in them.
             "choose" => {
                 let files = words[1..].iter().map(|name| File {
@@ -376,14 +380,39 @@ fn serves(
     true
 }
 
+/// The window that `chrome.mjs` had for the zoom and the scale that a case names behind an `@`.
+fn window_at(name: &str) -> Window {
+    let (view, zoom, scale) = match name {
+        "" => ([1280, 720], 1.0, 1.0),
+        "1.1x1" => ([1280, 720], 1.1, 1.0),
+        "1.25x1" => ([1280, 720], 1.25, 1.0),
+        "1.5x1" => ([1280, 720], 1.5, 1.0),
+        "0.5x1" => ([1280, 720], 0.5, 1.0),
+        "0.75x1" => ([1280, 720], 0.75, 1.0),
+        "0.9x1" => ([1280, 720], 0.9, 1.0),
+        "1x1.25" => ([1603, 903], 1.0, 1.25),
+        "1.1x1.25" => ([1603, 903], 1.1, 1.25),
+        name => panic!("no window was measured for {name}"),
+    };
+    Window {
+        view,
+        // `devicePixelRatio` is a product of single floats.
+        zoom: f64::from(zoom as f32 * scale as f32),
+        scale,
+        ..Window::default()
+    }
+}
+
 /// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest, and with
 /// `parks` it is parked there and goes on from its bytes. A request
 /// is answered after as many milliseconds of the page's clock as the number behind its `?` says.
 fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
+    let (name, at) = name.split_once('@').unwrap_or((name, ""));
+    let window = window_at(at);
     let bytes = std::fs::read(file(&format!("{name}.html"))).expect("a page");
     let (units, encoding) = encoding::text(&bytes, Kind::Html, None, None);
     let markup = String::from_utf16(&units).expect("whole characters");
-    let mut acts = acts(&markup).into_iter();
+    let mut acts = acts(&markup, window).into_iter();
     let mut asked = 0;
     let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
@@ -415,6 +444,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             timing: Some(&timing),
             ..Navigated::default()
         },
+        window,
         ..Visit::of(&sources)
     };
     pages.open(&mut world, &visit);
@@ -845,7 +875,7 @@ fn check_in(name: &str, modes: &[(u32, bool)]) {
             let found = found.get(i).map_or("nothing", |line| line);
             (found != *line).then(|| format!("{}: {found}\n  not {line}\n", i + 1))
         });
-        let wrong: String = wrong.take(40).collect();
+        let wrong: String = wrong.take(100).collect();
         assert!(
             wrong.is_empty(),
             "lines of {name}, {quantum} units a turn, parked: {parks}\n{wrong}"
@@ -956,6 +986,17 @@ fn sheets_import_others_as_in_chrome() {
 #[test]
 fn a_page_hears_of_its_windows_size_as_in_chrome() {
     check("resized");
+}
+
+/// A document at the zooms that a person gives it, and on screens of many pixels, with elements that have a `zoom` of their own.
+#[test]
+fn a_zoomed_page_measures_as_in_chrome() {
+    check("zoom");
+    for size in [
+        "1.1x1", "1.25x1", "1.5x1", "0.5x1", "0.75x1", "0.9x1", "1x1.25", "1.1x1.25",
+    ] {
+        check_in(&format!("zoom@{size}"), &[MODES[0], MODES[3]]);
+    }
 }
 
 #[test]
