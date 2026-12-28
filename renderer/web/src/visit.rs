@@ -27,7 +27,7 @@ use crate::security_policy;
 use crate::simple_dialog;
 use crate::storage::{self, Kind};
 use crate::tasks;
-use crate::window::{self, Site};
+use crate::window;
 use csp::sandbox::Flags;
 use encoding::Encoding;
 use renderer_dom::node::{self, Node};
@@ -795,8 +795,9 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             tasks::queue(interpreter, mem, web(interpreter.store).ask_to_leave, [own]);
         }),
         Changed::Retires(window) => at_root(interpreter, mem, window, |interpreter, mem| {
-            let own = frames::value(frames::current(interpreter, mem));
-            tasks::queue(interpreter, mem, web(interpreter.store).retires, [own]);
+            let own = frames::current(interpreter, mem);
+            let given = [frames::value(own), Value::int(mem.get(own).shown as i32)];
+            tasks::queue(interpreter, mem, web(interpreter.store).retires, given);
         }),
         Changed::Content { edits, seen } => own_page::queue(interpreter, mem, edits, seen),
     }
@@ -873,18 +874,23 @@ pub fn joins(
     visit: &Visit<'_>,
 ) {
     let site = window::site(interpreter, mem);
-    let realm = frames::is_joined(interpreter, mem, (frame, number));
+    let (realm, is_kept) = frames::is_joined(interpreter, mem, (frame, number));
+    let at = window::At {
+        frame,
+        site,
+        is_kept,
+    };
     frames::within(interpreter, mem, realm, |interpreter, mem| {
-        finds(interpreter, mem, Some((frame, site)), visit);
+        finds(interpreter, mem, Some(at), visit);
         loading::begin(interpreter, mem, frame);
     });
 }
 
-/// Makes the realm that runs, which is new, one of a Window with a new document. `at`: see `window::open`.
+/// Makes the realm that runs one of a Window with a new document. `at`: see `window::open`.
 fn finds(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    at: Option<(Ref<Frame>, Ref<Site>)>,
+    at: Option<window::At>,
     visit: &Visit<'_>,
 ) -> Ref<Node> {
     let kind = match visit.kind {
