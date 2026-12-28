@@ -13,7 +13,7 @@ use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::temporal::{self, Goes};
 use crate::typing;
-use crate::visit::{Key, Keys};
+use crate::visit::{Happened, Key, Keys, happened};
 use crate::{control, document, event, frames, page_focus, picker, pointer, tasks, view, window};
 use renderer_dom::Node;
 use renderer_dom::focus as kept;
@@ -38,8 +38,14 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
     let texts = [what.key, what.code, what.text];
     let texts = texts.map(|of| Value::name(interpreter.store.name(of).0));
     let numbers = [what.number, what.location].map(|of| Value::int(of as i32));
+    let act = Value::number(what.act.into());
     let is = [what.is_down, what.repeats, alt, control, meta, shift].map(Value::boolean);
-    let cells: Vec<Value> = texts.into_iter().chain(numbers).chain(is).collect();
+    let cells: Vec<Value> = texts
+        .into_iter()
+        .chain(numbers)
+        .chain(is)
+        .chain([act])
+        .collect();
     let cells = List::default().extend(mem, cells);
     let given = Row::value(Row::of(mem, cells));
     // They go to the picker that is open, or to the document that has the focus. Who runs the page knows which of its renderers has that.
@@ -62,6 +68,7 @@ struct Given {
     is_down: bool,
     repeats: bool,
     keys: Keys,
+    act: u32,
 }
 
 fn given(s: &Step<'_, '_>) -> Given {
@@ -84,6 +91,7 @@ fn given(s: &Step<'_, '_>) -> Given {
             meta: is(9),
             shift: is(10),
         },
+        act: cell(11).as_number().expect("a number") as u32,
     }
 }
 
@@ -125,6 +133,14 @@ impl Given {
             flags,
             &given,
         ))
+    }
+
+    /// Neither the page nor what it is shown by has a use for the key.
+    fn is_left(&self, s: &mut Step<'_, '_>) -> Next {
+        if self.is_down {
+            happened(s.interpreter, s.mem, || Happened::LeavesKey(self.act));
+        }
+        Next::Return(Value::UNDEFINED)
     }
 
     /// How far the key scrolls, in pixels of a window of this height.
@@ -185,6 +201,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     const DONE: i32 = 8;
     const CHOOSES: i32 = 9;
     const LOOKS: i32 = 10;
+    const ESCAPED: i32 = 11;
     let store: &Store = s.interpreter.store;
     let dispatch = web(store).dispatch;
     let of = given(s);
@@ -231,8 +248,9 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
         // §6.10.1 "close request".
         DOWN if of.key == "Escape" => {
             let machine = web(store).raised.escapes;
-            s.run(machine, [], GOT, DONE)
+            s.run(machine, [], GOT, ESCAPED)
         }
+        ESCAPED if s.at(GOT) == Value::FALSE => of.is_left(s),
         DOWN if by == Some(person::Presses::Link) && of.key == "Enter" => clicks(s, at, GOT, DONE),
         DOWN if is_choice => s.to(CHOOSES),
         CHOOSES | LOOKS => {
@@ -307,14 +325,15 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                 }
                 _ if is_free || of.key == "Home" || of.key == "End" => {
                     let height = window::sizes(s.interpreter, s.mem).view[1];
-                    if let Some(by) = of.scrolls(height.into())
-                        && !need!(view::turn(s, at, by))
-                    {
+                    let Some(by) = of.scrolls(height.into()) else {
+                        return of.is_left(s);
+                    };
+                    if !need!(view::turn(s, at, by)) {
                         pointer::turns_around(s, by);
                     }
                     Next::Return(Value::UNDEFINED)
                 }
-                _ => Next::Return(Value::UNDEFINED),
+                _ => of.is_left(s),
             }
         }
         WRITES if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),

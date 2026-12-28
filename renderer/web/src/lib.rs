@@ -133,6 +133,7 @@ pub mod smil;
 pub mod source_set;
 pub mod speech;
 pub mod state;
+pub mod stopping;
 pub mod storage;
 pub mod streams;
 pub mod style;
@@ -703,6 +704,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         media::WINDOW,
         computed::WINDOW,
         history::WINDOW,
+        stopping::WINDOW,
         navigation::WINDOW,
                 ambient::VIEWS,
         focus::WINDOW,

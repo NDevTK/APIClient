@@ -269,7 +269,9 @@ pub fn run_scripted<S: Shell>(
                     paint((&mut shell, &mut pixels), size, &mut look);
                 }
             }
-            Ok(Told::Wake(Wake::Raise)) | Err(RecvTimeoutError::Timeout) => {}
+            // Its screen is as large as it is.
+            Ok(Told::Wake(Wake::Raise | Wake::FillsScreen(_))) | Err(RecvTimeoutError::Timeout) => {
+            }
             Ok(Told::Wake(Wake::Close)) | Err(RecvTimeoutError::Disconnected) => return,
         }
     }

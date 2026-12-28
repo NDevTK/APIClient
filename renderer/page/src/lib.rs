@@ -43,6 +43,7 @@ use renderer_web::script::{self, Prepared, Prepares};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::simple_dialog::Kind as Asks;
 use renderer_web::simple_dialog::{self, Dialog};
+use renderer_web::stopping;
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
@@ -143,8 +144,8 @@ enum Phase {
     Loads,
     /// What its styles name was asked for, which delays it too.
     Shows,
-    /// The load event is queued.
-    Done,
+    /// The load event is queued, or the document was stopped.
+    Done = stopping::DONE,
 }
 
 /// What a document did that had its turn.
@@ -403,7 +404,8 @@ impl<'s> Pages<'s> {
     fn feeds(&mut self, world: &mut World, frame: Ref<Frame>, text: Option<Value>) {
         let realm = world.mem.get(frame).realm;
         self.at(world, realm, |interpreter, mem| {
-            if mem.get(tasks::of(interpreter, mem)).opened != Opened::No as u16 {
+            let is_stopped = mem.get(frame).phase == stopping::DONE;
+            if is_stopped || mem.get(tasks::of(interpreter, mem)).opened != Opened::No as u16 {
                 return;
             }
             match text {

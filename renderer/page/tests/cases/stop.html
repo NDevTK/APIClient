@@ -1,0 +1,28 @@
+<!doctype html>
+<body>
+<script>/*print*/</script>
+<script>
+  // What `window.stop()` leaves of a document that is loaded and of one that is not, in a frame.
+  const all = [], inside = [], failed = [], say = (...of) => all.push(of.join(" "));
+  window.told = (...of) => inside.push(of.join(" "));
+  const lists = { img: failed, script: failed, link: failed };
+  const hears = (of, name, ...kinds) => { for (const kind of kinds) of.addEventListener(kind, () => name in lists ? lists[name].push(kind) : say(name, kind)); return of; };
+  const add = (name, given) => document.body.append(hears(Object.assign(document.createElement(name), given), name, "load", "error"));
+</script>
+<iframe src="stop-inside.html" onload="say('the frame loads')"></iframe>
+<script>
+  const slow = "echo?4000", fails = name => [() => say(name, "is there"), e => say(name, e.name)];
+  document.addEventListener("readystatechange", () => say(document.readyState));
+  onload = () => {
+    say("load");
+    add("img", { src: slow + "&image" }); add("script", { src: slow + "&script" }); add("link", { rel: "stylesheet", href: slow + "&sheet" }); add("iframe", { src: slow + "&frame" });
+    fetch(slow).then(...fails("fetch")); fetch(slow, { keepalive: true }).then(...fails("keepalive"));
+    const request = hears(new XMLHttpRequest, "request", "readystatechange", "error", "abort", "loadend"); request.open("GET", slow); request.send();
+    setTimeout(() => {
+      say("stops"); stop(); say("stopped", document.readyState, request.readyState);
+      setTimeout(() => say("timer"));
+      setTimeout(() => { say(request.readyState, request.status); fetch("echo?1").then(...fails("later")); }, 300);
+      setTimeout(() => { for (const line of [...all, ...inside, "elements " + failed]) print(line); }, 600);
+    }, 200);
+  };
+</script>

@@ -263,6 +263,8 @@ choice! {
         /// Another document is to take the place of this one: HTML §7.5.9 Unloading documents, "steps to fire beforeunload". `Did::MayLeave` says what
         /// came of it.
         AsksToLeave = 18,
+        /// They stop the document, HTML §7.2.2.1 `window.stop()`.
+        Stops = 41,
     }
 }
 
@@ -301,6 +303,8 @@ choice! {
 record! {
     /// UI Events §3.5.1 Interface KeyboardEvent.
     pub struct Key {
+        /// Greater than that of the act before it. By this a page says what it left of it: `Did::LeavesKey`.
+        pub act: u32,
         pub is_down: bool,
         pub key: Str<32>,
         pub code: Str<32>,
@@ -417,6 +421,10 @@ choice! {
         MayLeave { asks: bool, } = 22,
         /// The document has the person keep a file whose bytes it has itself.
         Saves { file: Saved, } = 23,
+        /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
+        LeavesKey { act: u32, } = 42,
+        /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.
+        Stops = 43,
     }
 }
 

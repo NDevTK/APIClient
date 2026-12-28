@@ -141,6 +141,7 @@ impl OwnPage {
             from: None,
             body: self.of.document.as_bytes().to_vec(),
             stream: None,
+            is_anew: false,
         }
     }
 }
