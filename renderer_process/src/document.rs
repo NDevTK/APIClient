@@ -361,15 +361,15 @@ impl<'s> Document<'s> {
         self.paths == Paths::Visit
     }
 
-    pub fn is_painting(&self) -> bool {
-        self.explorer.as_ref().is_some_and(|of| of.is_painting())
+    pub fn is_painted(&self) -> bool {
+        self.explorer.as_ref().is_some_and(|of| of.is_painted())
     }
 
-    /// Goes on with the pictures of the visit. The next one once it is whole, with the number of the document beside this one that it is of,
-    /// or 0, what was left out of it said, and when the page was so.
-    pub fn paint(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Option<(u32, u32, Shown)> {
+    /// The next picture of the visit, with the number of the document beside this one that it is of, or 0, and when the page was so. What was
+    /// left out of it is said.
+    pub fn picture(&mut self, say: &mut dyn FnMut(Said)) -> Option<(u32, u32, Shown)> {
         let explorer = self.explorer.as_mut()?;
-        let (number, at, shown) = explorer.paint(quantum)?;
+        let (number, at, shown) = explorer.picture()?;
         if let Shown::Page(picture) = &shown {
             for what in &picture.painted.gaps {
                 if let Some((what, on)) = self.gaps.of(what, true) {
@@ -699,9 +699,11 @@ impl<'s> Document<'s> {
         waits
     }
 
-    /// Whether the document rests behind a turn that said this, once all that it asked is on its way.
+    /// Whether the document rests behind a turn that said this, once all that it asked is on its way. One that waits for answers goes on by
+    /// itself, but for the visit: the zone has the clock by which something moves in it meanwhile.
     pub fn rests(&mut self, waits: &Waits) -> bool {
-        let rests = !self.runs && (self.work == 0 || *waits != Waits::Answers);
+        let goes_on = *waits == Waits::Answers && !self.is_visits();
+        let rests = !self.runs && (self.work == 0 || !goes_on);
         if rests {
             self.work = 0;
             self.moves = None;
@@ -709,16 +711,20 @@ impl<'s> Document<'s> {
         rests
     }
 
-    /// The window takes another picture of a document, this one or one beside it, from now on, or no more until it says so.
-    pub fn looks(&mut self, beside: Option<Number>, is_on: bool) {
+    /// The window takes another picture of a document, this one or one beside it, from now on, or no more until it says so. Whether its next
+    /// turn is due now and was not before.
+    pub fn looks(&mut self, beside: Option<Number>, is_on: bool) -> bool {
         // It may be gone by now.
         let number = match beside {
             None => Some(0),
             Some(document) => self.beside.get(&document).map(|of| of.number),
         };
         if let Some((explorer, number)) = self.explorer.as_mut().zip(number) {
-            explorer.looks(number, is_on);
+            let was = self.runs;
+            self.runs |= explorer.looks(number, is_on) && self.work > 0;
+            return self.runs && !was;
         }
+        false
     }
 
     /// When something that the person sees of the visit at rest moves, once for each such moment.

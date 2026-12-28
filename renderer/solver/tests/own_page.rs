@@ -34,8 +34,8 @@ fn runs(page: &mut Explorer<'_>, at: &mut f64) -> Option<Picture> {
         *at += 100.0;
         page.clock(*at);
         while matches!(page.turn(100_000), Waits::New) {}
-        while page.is_painting() {
-            if let Some((_, _, Shown::Page(picture))) = page.paint(1_000_000) {
+        while let Some((.., shown)) = page.picture() {
+            if let Shown::Page(picture) = shown {
                 last = Some(*picture);
             }
         }
