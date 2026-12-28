@@ -1,0 +1,32 @@
+# Google Chrome for Testing 159.0.8154.112
+one NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation. off InvalidStateError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on immutable controls.
+focus one FocusEvent false true false true  0
+click one PointerEvent true true true true  0
+input one Event true true false true C:\fakepath\a.txt 1
+change one Event true false false true C:\fakepath\a.txt 1
+File,a.txt,text/plain,5,1000000000000 true true true
+a.txt
+[["n","a.txt","text/plain"],["m","","application/octet-stream"]]
+blur one FocusEvent false true false true C:\fakepath\a.txt 1
+focus all FocusEvent false true false true  0
+click all PointerEvent true true true true  0
+input all Event true true false true C:\fakepath\b.png 3
+change all Event true false false true C:\fakepath\b.png 3
+File,b.png,image/png,5,1000000000000 File,c,,1,1000000000000 File,d.txt,text/plain,5,1000000000000 true true true
+b.png,c,d.txt
+[["n","a.txt","text/plain"],["m","b.png","image/png"],["m","c",""],["m","d.txt","text/plain"]]
+blur all FocusEvent false true false true C:\fakepath\b.png 3
+focus last FocusEvent false true false true  0
+click last PointerEvent true true true true  0
+input last Event true true false true C:\fakepath\e.txt 1
+change last Event true false false true C:\fakepath\e.txt 1
+File,e.txt,text/plain,5,1000000000000 true true true
+e.txt
+[["n","a.txt","text/plain"],["m","b.png","image/png"],["m","c",""],["m","d.txt","text/plain"]]
+0 0 true
+one shown
+input one Event true true false true C:\fakepath\f.txt 1
+change one Event true false false true C:\fakepath\f.txt 1
+File,f.txt,text/plain,5,1000000000000 true true true
+f.txt
+[["n","f.txt","text/plain"],["m","b.png","image/png"],["m","c",""],["m","d.txt","text/plain"]]

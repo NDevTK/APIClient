@@ -2,9 +2,10 @@
 //! the person, and the records of both. Everything of it happens on one thread, in the order that the pump reports it, and
 //! nothing of it waits in place: a page, a server and the person are each taken when they have something.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::mpsc::TryRecvError;
 use std::time::Instant;
 
 use apiclient_messages::visit::{
@@ -45,6 +46,7 @@ use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type, get,
     origin_of_url, serialized_origin, site_of_origin, type_is_inside,
 };
+use crate::file_chooser::{self, Accept, FileChooser, Giving};
 use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
 use crate::lettering;
@@ -133,6 +135,8 @@ struct Tab {
     dialog: Option<PageDialog>,
     /// The bar that finds words in the page.
     find: Option<Find>,
+    /// What of that is where it is the one of files.
+    chooser: Option<FileChooser>,
     /// What waits until the page may be left.
     leaving: Option<PageLeave>,
     /// What waits for whether a form is sent once more.
@@ -158,6 +162,7 @@ impl Tab {
             title: String::new(),
             dialog: None,
             find: None,
+            chooser: None,
             leaving: None,
             resends: None,
         }
@@ -189,8 +194,13 @@ struct View {
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
     areas: [[u32; 2]; 3],
     display: Option<Display>,
-    /// Whether another state than the one shown last is to be shown.
+    /// Whether another state than the one shown last is to be shown, and the same of the panel's, which waits until that has drawn its last.
     changed: bool,
+    is_panel_due: bool,
+    /// How many acts the panel's page had with the person's last press in it, until it is through with that; and the keys that came since, which
+    /// are for what the press leads to.
+    pressed: Option<u32>,
+    keys: VecDeque<Key>,
 }
 
 /// What a document wrote to its storage, as `Did::Stored` has it.
@@ -232,6 +242,9 @@ pub struct Session {
     cookies_told: u64,
     view: Option<View>,
     downloads: Downloads,
+    /// Where the person chose files last, and those that are on their way to pages.
+    files_dir: Option<PathBuf>,
+    giving: Vec<Giving>,
     /// What waits for the person's credentials, for which tab, in the order that it asked.
     sign_ins: Vec<(TabId, FetchId, SignIn, AuthChallengeInfo)>,
     /// The person closed the window, and no page has them stay.
@@ -366,6 +379,8 @@ impl Session {
         let tabs = TabStripModel::new(Tab::new(solving.tab()));
         Session {
             downloads: Downloads::new(downloads, pump.waker()),
+            files_dir: None,
+            giving: Vec::new(),
             pump,
             net,
             zone,
@@ -416,6 +431,9 @@ impl Session {
             areas: [[0; 2]; 3],
             display: None,
             changed: true,
+            is_panel_due: false,
+            pressed: None,
+            keys: VecDeque::new(),
         });
     }
 
@@ -1329,6 +1347,14 @@ impl Session {
                 let shown = (&kind, said.to_string(), &first[..]);
                 return self.asks((page, of), number, shown, &document);
             }
+            Did::Chooses {
+                number,
+                accept,
+                is_several,
+            } => {
+                let asked = (Accept::of(&accept), is_several);
+                return self.asks_files(((page, of), number), asked, &document);
+            }
             Did::Saves { .. } => unreachable!("it was kept as it came"),
             Did::MayLeave { asks } => return self.may_leave((page, of), asks),
             Did::Leaves { to } => return self.leaves((page, of), to, document, false),
@@ -1402,6 +1428,7 @@ impl Session {
             | Did::Picks { .. }
             | Did::PickerGone { .. }
             | Did::Asks { .. }
+            | Did::Chooses { .. }
             | Did::Captures { .. }
             | Did::Closes { .. }
             | Did::MayLeave { .. }
@@ -1453,6 +1480,92 @@ impl Session {
         self.shows_dialog(tab, dialog);
     }
 
+    /// A control of a page asks for files of the person's, who chooses them in a window of the zone's own where they see that page and just did
+    /// something in it.
+    fn asks_files(
+        &mut self,
+        (root, number): (solving::Root, u32),
+        asked: (Accept, bool),
+        document: &DocumentRecord,
+    ) {
+        let tab = self.tab_of(root).filter(|_| self.view.is_some());
+        let tab = tab.filter(|tab| {
+            let is_free = self.tabs[*tab].leaving.is_none() && self.tabs[*tab].dialog.is_none();
+            *tab == self.tabs.active() && is_free && self.solving.may_choose(root.0)
+        });
+        let Some(tab) = tab else {
+            return self.solving.chosen(root, number, true);
+        };
+        let top = self.tabs[tab].stands.as_ref().map(|of| of.origin.clone());
+        let title =
+            page_dialog::for_files(&document.origin, &top.unwrap_or(document.origin.clone()));
+        let dir = self.files_dir.get_or_insert_with(file_chooser::begins);
+        let chooser = FileChooser::new((root, number), title, asked, dir, self.pump.waker());
+        let shown = chooser.shown();
+        self.tabs[tab].chooser = Some(chooser);
+        self.shows_dialog(
+            tab,
+            PageDialog::of(shown, By::Files(Asker { root, number })),
+        );
+    }
+
+    /// Something was done in the window of files of the tab before the person.
+    fn chooses(&mut self, does: impl FnOnce(&mut FileChooser) -> file_chooser::Does) {
+        let tab = self.tabs.active();
+        let of = &mut self.tabs[tab];
+        let Some(chooser) = &mut of.chooser else {
+            return;
+        };
+        let done = does(chooser);
+        if done == file_chooser::Does::Nothing {
+            return;
+        }
+        let shown = chooser.shown();
+        if let Some(dialog) = &mut of.dialog {
+            dialog.shown = shown;
+        }
+        if let file_chooser::Does::Chose(files) = done {
+            let chooser = of.chooser.take().expect("it is there");
+            of.dialog = None;
+            self.files_dir = Some(chooser.dir().to_owned());
+            let by = (chooser.root, chooser.number);
+            let giving = file_chooser::gives(by, files, self.pump.waker());
+            self.giving.push(giving);
+        }
+        self.is_changed();
+    }
+
+    /// Takes on what was read of directories and of the files that pages are given.
+    fn files_go_on(&mut self) {
+        let tab = self.tabs.active();
+        if self.tabs[tab]
+            .chooser
+            .as_mut()
+            .is_some_and(FileChooser::hears)
+        {
+            self.chooses(|_| file_chooser::Does::Changed);
+        }
+        let mut giving = std::mem::take(&mut self.giving);
+        giving.retain(|of| {
+            loop {
+                match of.pieces.try_recv() {
+                    // The page may be gone.
+                    Ok(piece) => {
+                        if !self.solving.gives(of.root, piece) {
+                            return false;
+                        }
+                    }
+                    Err(TryRecvError::Empty) => return true,
+                    Err(TryRecvError::Disconnected) => {
+                        self.solving.chosen(of.root, of.number, false);
+                        return false;
+                    }
+                }
+            }
+        });
+        self.giving.append(&mut giving);
+    }
+
     /// What of the page is open in the window is closed by it.
     fn shows_dialog(&mut self, tab: TabId, dialog: PageDialog) {
         if tab == self.tabs.active() {
@@ -1477,6 +1590,10 @@ impl Session {
                 own.history.stop();
             }
         }
+        if let By::Files(of) = dialog.by {
+            own.chooser = None;
+            self.solving.chosen(of.root, of.number, true);
+        }
         let asker = dialog.by.asker().filter(|_| !dialog.is_answered);
         if let Some(of) = asker {
             self.solving.answers(of.root.0, of.number, None);
@@ -1486,6 +1603,9 @@ impl Session {
     /// The person answers the dialog before them.
     fn answers_dialog(&mut self, is_ok: bool) {
         let tab = self.tabs.active();
+        if self.tabs[tab].chooser.is_some() && is_ok {
+            return self.chooses(FileChooser::takes);
+        }
         let Some(dialog) = self.tabs[tab].dialog.take() else {
             return;
         };
@@ -1499,6 +1619,10 @@ impl Session {
                 self.solving.answers(of.root.0, of.number, answer);
             }
             By::Page(_) => {}
+            By::Files(of) => {
+                self.tabs[tab].chooser = None;
+                self.solving.chosen(of.root, of.number, true);
+            }
             By::SignIn(of) => {
                 let [name, word] = [(); 2].map(|()| written.next().expect("it has two fields"));
                 let given = is_ok.then(|| AuthCredentials::new(&name, &word));
@@ -1618,6 +1742,14 @@ impl Session {
             unreachable!("asked while there is one");
         };
         let is_meant = !key.repeat && dialog.is_meant(Instant::now());
+        if let By::Files(_) = dialog.by {
+            return match &key.key[..] {
+                "Escape" => self.answers_dialog(false),
+                "Enter" if is_meant => self.answers_dialog(true),
+                "Enter" => {}
+                _ => self.chooses(|of| of.key(key)),
+            };
+        }
         let shown = &mut dialog.shown;
         let count = shown.fields.len();
         match (&key.key[..], shown.fields.get_mut(shown.at)) {
@@ -1963,7 +2095,7 @@ impl Session {
         {
             // An alert stays for when the person comes back, and its page goes on. So does whether the page is left. The others are over.
             match of.by {
-                By::Leave | By::Resend | By::SignIn(_) => {}
+                By::Leave | By::Resend | By::SignIn(_) | By::Files(_) => {}
                 By::Page(_) if of.shown.may_cancel => self.closes_dialog(was),
                 By::Page(_) if std::mem::replace(&mut of.is_answered, true) => {}
                 By::Page(by) => self.solving.answers(by.root.0, by.number, None),
@@ -2251,6 +2383,7 @@ impl Session {
             let next_act = self.take_acts();
             self.zone.start_due(&mut self.net, Instant::now());
             self.downloads_go_on();
+            self.files_go_on();
             self.asks_credentials();
             let next_news = self.solving.tells_windows();
             let next_picture = self.take_pictures();
@@ -2273,8 +2406,8 @@ impl Session {
             self.fold();
             self.take_person();
             self.aborts();
+            self.show_panel();
             if let Some(view) = &mut self.view {
-                view.panel_page.goes_on(&mut self.solving);
                 view.title_page.goes_on(&mut self.solving);
             }
             self.give_work();
@@ -2395,6 +2528,7 @@ impl Session {
 
     /// Takes what the person did since the last turn, one act after what follows from the one before it.
     fn take_person(&mut self) {
+        self.panel_keys();
         while let Some(act) = self.view.as_ref().and_then(|v| v.link.acts.try_recv().ok()) {
             self.act(act);
             self.follow();
@@ -2472,13 +2606,21 @@ impl Session {
             PersonAct::Sees(sees) => self.solving.sees(&sees),
             PersonAct::Picker(act) => self.solving.picked(act),
             PersonAct::Page(root, pointer) => {
+                let is_button = matches!(
+                    pointer.act,
+                    OfPointer::Press { .. } | OfPointer::Release { .. }
+                );
+                let is_panel = view.panel_page.own.page() == Some(root.0);
+                if is_button && is_panel {
+                    view.pressed = Some(self.solving.inputs(root.0) + 1);
+                }
                 if matches!(pointer.act, OfPointer::Press { .. }) {
                     let tab = self.tabs.active();
                     self.tabs[tab].editing = None;
                     if let Some(find) = &mut self.tabs[tab].find {
                         find.has_keys = false;
                     }
-                    view.is_in_page = view.panel_page.own.page() != Some(root.0);
+                    view.is_in_page = !is_panel;
                     if view.is_in_page {
                         view.panel.leave_field();
                     }
@@ -2533,6 +2675,15 @@ impl Session {
                 find_bar::Part::Goes(is_on) => self.finds_next(is_on),
                 find_bar::Part::Closes => self.closes_find(),
             },
+            PersonAct::On(Act::DialogRow(row)) => {
+                let now = Instant::now();
+                let dialog = self.tabs[self.tabs.active()].dialog.as_ref();
+                if dialog.is_some_and(|of| of.is_meant(now)) {
+                    self.chooses(|of| of.presses(row, now));
+                }
+            }
+            PersonAct::On(Act::DialogOther) => self.chooses(FileChooser::other),
+            PersonAct::On(Act::DialogTurn(by)) => self.chooses(|of| of.turns(by)),
             PersonAct::On(Act::EndsDownload(number)) => {
                 view.changed = true;
                 let stream = self.downloads.ends(number);
@@ -2778,9 +2929,27 @@ impl Session {
             }
         } else {
             let view = self.view.as_mut().expect("just seen");
+            view.keys.push_back(key.clone());
+            self.panel_keys();
+        }
+    }
+
+    /// The panel has the keys that wait, once its page has said what the person's last press in it is for.
+    fn panel_keys(&mut self) {
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let page = view.panel_page.own.page();
+        let is_behind = |pressed| page.is_some_and(|page| self.solving.is_before(page, pressed));
+        if view.pressed.is_some_and(is_behind) {
+            return;
+        }
+        view.pressed = None;
+        for key in std::mem::take(&mut view.keys) {
+            view.changed = true;
             // One that the panel has no use for scrolls its document.
-            if !(key.pressed && view.panel.key(key))
-                && let (Some(page), Some(key)) = (view.panel_page.own.page(), keyed(key))
+            if !(key.pressed && view.panel.key(&key))
+                && let (Some(page), Some(key)) = (page, keyed(&key))
             {
                 self.solving.key((page, solving::DOCUMENT), key, None);
             }
@@ -2919,6 +3088,9 @@ impl Session {
             | Act::Answers(_)
             | Act::DialogField(_)
             | Act::Find(_)
+            | Act::DialogRow(_)
+            | Act::DialogOther
+            | Act::DialogTurn(_)
             | Act::EndsDownload(_) => {
                 unreachable!("they were taken before");
             }
@@ -2954,11 +3126,25 @@ impl Session {
     }
 
     /// Hands the window what it is to show, where that is not what it shows.
+    /// Hands the panel its state, once it is through with the one before: what changes meanwhile is drawn at once.
+    fn show_panel(&mut self) {
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let own = (&self.pump, &mut self.solving);
+        let is_due = view.is_panel_due && view.is_panel_open;
+        if is_due && view.panel_page.is_ready(own, view.areas[1]) {
+            let state = view.panel.state(&self.store, &self.zone, &self.speakers);
+            view.panel_page.show(&mut self.solving, state);
+            view.is_panel_due = false;
+        }
+    }
+
     fn show_state(&mut self) {
         let Some(view) = self.view.as_mut().filter(|view| view.changed) else {
             return;
         };
-        view.changed = false;
+        (view.changed, view.is_panel_due) = (false, true);
         let active = self.tabs.active();
         let dialog = self.tabs[active].dialog.as_mut().map(|of| {
             of.is_shown(Instant::now());
@@ -2970,14 +3156,9 @@ impl Session {
             (Page::None, Some(_)) => Page::Crashed,
             (page, _) => page.clone(),
         };
-        let panel = view.panel.state(&self.store, &self.zone, &self.speakers);
-        let [findings, requests, ..] = panel.counts.map(|(held, _)| held);
-        let is_early = panel.solver.is_early();
+        let [findings, requests, ..] = view.panel.counts().map(|(held, _)| held);
+        let is_early = view.panel.solver().is_early();
         let is_panel_gone = view.panel_page.own.is_gone();
-        if view.is_panel_open {
-            let own = (&self.pump, &mut self.solving);
-            view.panel_page.show(own, panel, view.areas[1]);
-        }
         let is_live = |root: Root| self.solving.is_live(root.0);
         let tabs = self.tabs.all();
         let mut tabs: Vec<TabShown> = tabs.map(|(id, tab)| shown(id, tab, is_live)).collect();

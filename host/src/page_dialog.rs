@@ -17,9 +17,10 @@ use raster::path::{Area, Rect};
 
 use crate::confirmation::PROTECTION;
 use crate::fetch::{FetchId, serialized_origin};
+use crate::file_chooser::PAGE;
 use crate::lettering::{Sheet, Type, plain};
 use crate::page_view::Place;
-use crate::screen::{BLUE, FAINT, INK, PAPER};
+use crate::screen::{BLUE, CHOSEN, FAINT, INK, MUTED, PAPER};
 use crate::solving::Root;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
@@ -35,6 +36,28 @@ pub struct Shown {
     /// What the person writes into, and which of them has the keys.
     pub fields: Vec<Field>,
     pub at: usize,
+    pub rows: Option<Rows>,
+}
+
+/// A list to choose from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rows {
+    pub all: Vec<Row>,
+    /// The one that the keys are at, and the first that is seen.
+    pub at: usize,
+    pub first: usize,
+    /// What the button beside the others says, where there is one.
+    pub other: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub name: String,
+    /// It stands at the right end.
+    pub note: String,
+    pub is_dir: bool,
+    /// Whether it is marked, where several may be.
+    pub mark: Option<bool>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -73,6 +96,8 @@ pub enum By {
     Resend,
     /// A server or a proxy, for credentials.
     SignIn(SignIn),
+    /// A control of a page, for files: see `file_chooser`.
+    Files(Asker),
 }
 
 /// What waits for credentials.
@@ -88,7 +113,7 @@ impl By {
     pub fn asker(self) -> Option<Asker> {
         match self {
             By::Page(asker) => Some(asker),
-            By::Leave | By::Resend | By::SignIn(_) => None,
+            By::Leave | By::Resend | By::SignIn(_) | By::Files(_) => None,
         }
     }
 }
@@ -102,6 +127,7 @@ pub fn sends_again() -> Shown {
         may_cancel: true,
         fields: Vec::new(),
         at: 0,
+        rows: None,
     }
 }
 
@@ -127,6 +153,7 @@ pub fn sign_in(info: &AuthChallengeInfo) -> Shown {
         may_cancel: true,
         fields: vec![field("Username", false), field("Password", true)],
         at: 0,
+        rows: None,
     }
 }
 
@@ -163,6 +190,7 @@ impl PageDialog {
                 Dialog::Alert | Dialog::Confirm => Vec::new(),
             },
             at: 0,
+            rows: None,
         };
         PageDialog::of(shown, By::Page(asker))
     }
@@ -186,6 +214,13 @@ impl PageDialog {
         let stood = self.since.map_or(NONE, |since| now.duration_since(since));
         stood >= PROTECTION
     }
+}
+
+/// The same for files that a control of a document asks for.
+pub fn for_files(origin: &Origin, top: &Origin) -> String {
+    let title = title(origin, top);
+    let whose = title.strip_suffix(" says").expect("each ends so");
+    format!("{whose} asks for files")
 }
 
 /// Whose it is, in Chrome's words. `top`: the origin of the page that it stands over.
@@ -234,14 +269,88 @@ pub enum Part {
     /// Whether it is that of OK.
     Button(bool),
     Field(usize),
+    /// One of the rows, by its place among all.
+    Row(usize),
+    /// The button beside the others.
+    Other,
 }
 
 const WIDTH: f32 = 450.0;
 const PAD: f32 = 20.0;
 const LINE: f32 = 21.0;
 const BUTTON: f32 = 38.0;
+const ROW: f32 = 28.0;
+const FOLDER: u32 = 0x008a_b4f8;
 /// How far it covers the toolbar.
 const OVER: f32 = 5.0;
+
+/// Draws so many of the rows into their area, with the one that the keys are at among them.
+fn listed(
+    sheet: &mut Sheet,
+    by: f32,
+    (rows, seen): (&Rows, usize),
+    whole: Rect,
+    parts: &mut Vec<(Rect, Part)>,
+) {
+    let (own, small) = (plain(14.0 * by), plain(12.0 * by));
+    let first = rows.first.max((rows.at + 1).saturating_sub(seen));
+    sheet.frame_round(whole, 2.0 * by, by, FAINT);
+    for (line, (place, row)) in rows
+        .all
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(seen)
+        .enumerate()
+    {
+        let top = whole.top + line as f32 * ROW * by;
+        let area = Rect {
+            top,
+            bottom: top + ROW * by,
+            ..whole
+        };
+        parts.push((area, Part::Row(place)));
+        let inside = Rect {
+            left: area.left + by,
+            top: area.top + by,
+            right: area.right - by,
+            bottom: area.bottom - by,
+        };
+        if place == rows.at {
+            sheet.fill(inside, CHOSEN);
+        }
+        let mut left = area.left + 10.0 * by;
+        let middle = (area.top + area.bottom) / 2.0;
+        let square = |left: f32, [wide, high]: [f32; 2], below: f32| Rect {
+            left,
+            top: (middle - high * by / 2.0 + below * by).round(),
+            right: left + wide * by,
+            bottom: (middle + high * by / 2.0 + below * by).round(),
+        };
+        if let Some(is_on) = row.mark {
+            let area = square(left, [13.0; 2], 0.0);
+            sheet.frame_round(area, 2.0 * by, by, if is_on { BLUE } else { MUTED });
+            if is_on {
+                sheet.fill_round(square(left + 3.0 * by, [7.0; 2], 0.0), [by; 2], BLUE);
+            }
+            left += 22.0 * by;
+        }
+        match row.is_dir {
+            true => {
+                sheet.fill_round(square(left, [7.0, 11.0], -1.0), [by; 2], FOLDER);
+                sheet.fill_round(square(left, [16.0, 10.0], 1.0), [2.0 * by; 2], FOLDER);
+            }
+            false => sheet.frame_round(square(left + 2.0 * by, [12.0, 15.0], 0.0), by, by, MUTED),
+        }
+        left += 26.0 * by;
+        let note = small.width(&row.note);
+        let ends = area.right - 10.0 * by - note;
+        let name = own.cut(&row.name, (ends - 10.0 * by - left).max(1.0));
+        let line = own.baseline(area.top, area.bottom);
+        sheet.text(own, [left, line], &name, INK);
+        sheet.text(small, [ends, line], &row.note, MUTED);
+    }
+}
 
 impl Layout {
     pub fn of(shown: &Shown, page: Place, scale: f64) -> Layout {
@@ -262,8 +371,14 @@ impl Layout {
             count => 8.0 + 48.0 * count as f32,
         };
         let fields = below(shown.fields.len());
-        let rest = (PAD + 30.0 + fields + 18.0 + BUTTON + PAD) * by;
+        let mut rest = (PAD + 30.0 + fields + 18.0 + BUTTON + PAD) * by;
         let bottom = side(page.top + page.height);
+        // As many of the rows as there is room for, beside a line of the text.
+        let room_for = ((bottom - top - rest - LINE * by) / (ROW * by)).floor() - 1.0;
+        let seen = (room_for.max(1.0) as usize).min(PAGE);
+        if shown.rows.is_some() {
+            rest += (seen as f32 * ROW + 10.0) * by;
+        }
         let most = ((bottom - top - rest) / (LINE * by)).floor().max(1.0) as usize;
         let own = plain(14.0 * by);
         let mut said = lines(own, &shown.said, room);
@@ -334,6 +449,26 @@ impl Layout {
             }
             at += 48.0 * by;
         }
+        if let Some(rows) = &shown.rows {
+            let area = Rect {
+                left: from,
+                top: (at + 10.0 * by).round(),
+                right: from + room,
+                bottom: (at + (10.0 + seen as f32 * ROW) * by).round(),
+            };
+            listed(&mut sheet, by, (rows, seen), area, &mut parts);
+            if let Some(other) = &rows.other {
+                let area = Rect {
+                    left: from,
+                    top: frame.bottom - (PAD + BUTTON) * by,
+                    right: from + own.width(other),
+                    bottom: frame.bottom - PAD * by,
+                };
+                let begins = [area.left, own.baseline(area.top, area.bottom)];
+                sheet.text(own, begins, other, BLUE);
+                parts.push((area, Part::Other));
+            }
+        }
         let mut right = frame.right - PAD * by;
         let cancel = shown.may_cancel.then_some(("Cancel", false));
         for (label, is_ok) in [(shown.ok, true)].into_iter().chain(cancel) {
@@ -402,6 +537,7 @@ mod tests {
             may_cancel: field.is_some(),
             fields: field.map(Field::plain).into_iter().collect(),
             at: 0,
+            rows: None,
         }
     }
 

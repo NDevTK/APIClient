@@ -218,10 +218,23 @@ record! {
 }
 
 record! {
-    /// What a page of the browser's own holds in its body from now on.
+    /// Another content of an element of a page of the browser's own.
+    pub struct Edit {
+        /// The id of the element, a child of the body, or nothing for the body itself.
+        pub of: Str<16>,
+        /// Behind so many of its children, so many go, and these come in their place.
+        pub at: u32,
+        pub drops: u32,
+        /// Whole elements, written by the zone, in which every text that a site wrote is no markup.
+        pub puts: Text,
+    }
+}
+
+record! {
+    /// What a page of the browser's own holds from now on.
     pub struct Content {
-        /// Written by the zone, in which every text that a site wrote is no markup.
-        pub markup: Text,
+        /// One after the other, each of what those before left.
+        pub edits: List<Edit, { 1 << 16 }>,
         /// The id of the element that is to be seen of it, or nothing.
         pub seen: Text,
     }
@@ -278,6 +291,8 @@ choice! {
         AsksToLeave = 18,
         /// They stop the document, HTML §7.2.2.1 `window.stop()`.
         Stops = 41,
+        /// They chose the files that came by `ToRenderer::File` before this, or left without any, where `Did::Chooses` asked under this number.
+        Chosen { number: u32, is_left: bool, } = 19,
     }
 }
 
@@ -438,6 +453,9 @@ choice! {
         Copies { text: Str<CLIPBOARD>, } = 45,
         /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
         MayLeave { asks: bool, } = 22,
+        /// A control asks for files of the person's, or for one, under this number: HTML §4.10.5.1.17 File Upload state. `accept`: its attribute of
+        /// that name. The answer is `Input::Chosen`.
+        Chooses { number: u32, accept: Str<{ DIALOG }>, is_several: bool, } = 47,
         /// The document has the person keep a file whose bytes it has itself.
         Saves { file: Saved, } = 23,
         /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
@@ -503,6 +521,8 @@ record! {
         pub bar: u32,
         /// It begins at the field's right side.
         pub is_rtl: bool,
+        /// The keys and what the pointer does elsewhere are the page's while it is open: the suggestions of a field that is written in.
+        pub is_loose: bool,
     }
 }
 

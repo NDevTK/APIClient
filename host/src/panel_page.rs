@@ -2,17 +2,17 @@
 //! fragment, whose words are this module's: the number of the state that was shown, and what is asked of it. The page's process can say no
 //! more than such words, which the panel judges by what that state offered, and it grants, sends and stores nothing.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 use std::sync::Arc;
 
 use apiclient_sandbox::pump::Pump;
 
-use crate::own_page::{OwnPage, Plain, Written};
+use crate::own_page::{OwnPage, Part, Plain, Written};
 use crate::panel_state::{
-    Detail, Field, Mark, PanelIntent, PanelState, RowTone, RowView, Solver, Sort, TABS, Tab,
+    Detail, Field, Mark, PanelIntent, PanelState, RowRef, RowTone, RowView, Solver, Sort, TABS, Tab,
 };
-use crate::record_detail::{COPY_FORMS, DetailLine, Tone};
+use crate::record_detail::{Act, COPY_FORMS, DetailLine, Tone};
 use crate::record_row::marked;
 use crate::solving::Solving;
 
@@ -25,11 +25,11 @@ const KEPT: usize = 8;
 
 pub struct PanelPage {
     pub own: OwnPage,
-    /// The states that it was given last, each with its number.
+    /// The states that it was given last, each with a number, which those have the same of whose links ask the same but for the rows'.
     given: VecDeque<(u64, Arc<PanelState>)>,
     last: u64,
-    /// One that waits until the page has drawn the one before.
-    late: Option<Arc<PanelState>>,
+    /// By this number the link of a row says which one it is, whatever stands before it.
+    rows: HashMap<RowRef, u64>,
 }
 
 impl Default for PanelPage {
@@ -42,7 +42,7 @@ impl Default for PanelPage {
             }),
             given: VecDeque::new(),
             last: 0,
-            late: None,
+            rows: HashMap::new(),
         }
     }
 }
@@ -52,39 +52,28 @@ impl PanelPage {
     pub fn ended(&mut self) {
         self.own.ended();
         self.given.clear();
+        self.rows.clear();
     }
 
-    /// Has the panel show a state, in an area of so many pixels.
-    pub fn show(
-        &mut self,
-        (pump, solving): (&Pump, &mut Solving),
-        state: PanelState,
-        size: [u32; 2],
-    ) {
-        if !self.own.stands((pump, solving), size) {
-            return;
-        }
-        let is_new = |of: &Arc<PanelState>| **of != state;
-        let last = self.late.as_ref().or(self.given.back().map(|(_, of)| of));
-        if last.is_none_or(is_new) {
-            self.late = Some(Arc::new(state));
-        }
-        self.goes_on(solving);
+    /// Has it stand in an area of so many pixels. Whether it takes a state, which it does not before it has drawn the one before.
+    pub fn is_ready(&mut self, own: (&Pump, &mut Solving), size: [u32; 2]) -> bool {
+        let (pump, solving) = own;
+        self.own.stands((pump, solving), size) && self.own.is_ready(solving)
     }
 
-    /// Gives it the state that waits, once it is through with the one before.
-    pub fn goes_on(&mut self, solving: &mut Solving) {
-        if !self.own.is_ready(solving) {
-            return;
-        }
-        let Some(state) = self.late.take() else {
-            return;
-        };
-        self.last += 1;
+    /// Has it show a state, once it is ready.
+    pub fn show(&mut self, solving: &mut Solving, state: PanelState) {
         let was = self.given.back().map(|(_, was)| &**was);
-        let markup = markup(&state, self.last);
-        self.own.fill(solving, &markup, seen(was, &state));
-        self.given.push_back((self.last, state));
+        if was == Some(&state) {
+            return;
+        }
+        if was.is_none_or(|was| !asks_as(was, &state)) {
+            self.last += 1;
+        }
+        let seen = seen(was, &state);
+        let parts = parts(&state, self.last, &mut self.rows);
+        self.own.fill(solving, parts, seen);
+        self.given.push_back((self.last, Arc::new(state)));
         if self.given.len() > KEPT {
             self.given.pop_front();
         }
@@ -93,11 +82,41 @@ impl PanelPage {
     /// What an address asks that the page went to, with the state that offered it. None for one that is no link of a state that is kept.
     pub fn asked(&self, address: &str) -> Option<(PanelIntent, Arc<PanelState>)> {
         let words = address.strip_prefix(ADDRESS)?.strip_prefix('#')?;
+        let mut given = self.given.iter().rev();
+        if let Some(number) = words.strip_prefix(ROW) {
+            let number: u64 = number.parse().ok()?;
+            let (row, _) = self.rows.iter().find(|(_, own)| **own == number)?;
+            let at = |state: &PanelState| state.rows.iter().position(|of| of.key == *row);
+            let found = given.find_map(|(_, state)| Some((at(state)?, state)));
+            return found.map(|(at, state)| (PanelIntent::Row(at), state.clone()));
+        }
         let (number, word) = words.split_once('-')?;
         let number: u64 = number.parse().ok()?;
-        let (_, state) = self.given.iter().find(|(own, _)| *own == number)?;
+        let (_, state) = given.find(|(own, _)| *own == number)?;
         Some((intent(word)?, state.clone()))
     }
+}
+
+/// Before the number of a row in its link.
+const ROW: &str = "row";
+
+/// Whether a link that one of them offers asks the same of the other, but for the rows of a list.
+fn asks_as(one: &PanelState, other: &PanelState) -> bool {
+    let of = |state: &PanelState| {
+        let Some(of) = &state.detail else {
+            return (state.sort.is_some(), state.attacker.is_some(), None);
+        };
+        let acts: Vec<Option<Act>> = of.lines.iter().map(|line| line.act).collect();
+        let offers = (of.send, of.form, of.open, of.grant.clone());
+        let of = (
+            of.title.clone(),
+            offers,
+            of.copies.clone(),
+            of.lists.clone(),
+        );
+        (false, false, Some((of, acts)))
+    };
+    one.tab == other.tab && of(one) == of(other)
 }
 
 /// The element that is to be seen of a new state: the top of another list or detail, or the row that is another one than before.
@@ -108,7 +127,7 @@ fn seen(was: Option<&PanelState>, now: &PanelState) -> &'static str {
         Some(was) if is_same(was) && was.selected == now.selected => "",
         _ if now.detail.is_none() && now.selected.is_some() => "on",
         Some(was) if is_same(was) => "",
-        _ => "top",
+        _ => "up",
     }
 }
 
@@ -131,7 +150,7 @@ fn word(of: PanelIntent) -> String {
         PanelIntent::FilterClear => "clear".to_owned(),
         PanelIntent::Sort => "sort".to_owned(),
         PanelIntent::Attacker => "attacker".to_owned(),
-        PanelIntent::Row(k) => format!("row{k}"),
+        PanelIntent::Row(_) => unreachable!("a row's link has the row's own number"),
         PanelIntent::List => "list".to_owned(),
         PanelIntent::Grant => "grant".to_owned(),
         PanelIntent::Open => "open".to_owned(),
@@ -160,7 +179,6 @@ fn intent(word: &str) -> Option<PanelIntent> {
     ];
     let tabs = TAB_WORDS.map(|(tab, _)| PanelIntent::Tab(tab));
     match (name, number) {
-        ("row", Some(k)) => Some(PanelIntent::Row(k)),
         ("line", Some(k)) => Some(PanelIntent::Line(k)),
         ("copy", Some(k)) => COPY_FORMS.get(k).map(|(form, _)| PanelIntent::Copy(*form)),
         _ => plain
@@ -183,6 +201,11 @@ macro_rules! put {
 }
 
 impl Page {
+    /// What was written since this was asked last, which is one element.
+    fn takes(&mut self) -> String {
+        std::mem::take(&mut self.out)
+    }
+
     /// Where a link goes that asks this.
     fn link(&self, of: PanelIntent) -> String {
         format!("#{}-{}", self.number, word(of))
@@ -198,27 +221,31 @@ impl Page {
     }
 }
 
-fn markup(state: &PanelState, number: u64) -> String {
+/// What the elements of the document hold for a state: while a detail is there the list behind it stays as it was.
+fn parts(state: &PanelState, number: u64, rows: &mut HashMap<RowRef, u64>) -> Vec<Part> {
     let mut page = Page {
         out: String::new(),
         number,
     };
-    put!(page, "<div id=top></div><div class=top>");
+    let mut head = Vec::new();
+    put!(page, "<div class=top>");
     tabs(&mut page, state);
     match &state.detail {
         None => tools(&mut page, state),
         Some(detail) => title(&mut page, state, detail),
     }
     put!(page, "</div>");
+    head.push(page.takes());
     if let Some(why) = ended(state.solver) {
         let numbers = up_to_there(state);
         put!(page, "<div class=ended><b>{why}</b> {numbers}</div>");
+        head.push(page.takes());
     }
-    match &state.detail {
-        None => list(&mut page, state),
-        Some(detail) => details(&mut page, detail),
-    }
-    page.out
+    let Some(detail) = &state.detail else {
+        let list = list(&mut page, state, rows);
+        return vec![("head", head), ("detail", Vec::new()), ("list", list)];
+    };
+    vec![("head", head), ("detail", details(&mut page, detail))]
 }
 
 fn tabs(page: &mut Page, state: &PanelState) {
@@ -313,18 +340,26 @@ fn tools(page: &mut Page, state: &PanelState) {
     put!(page, "</div>");
 }
 
-fn list(page: &mut Page, state: &PanelState) {
+fn list(page: &mut Page, state: &PanelState, numbers: &mut HashMap<RowRef, u64>) -> Vec<String> {
+    let mut all = Vec::with_capacity(state.rows.len().max(1));
     if state.rows.is_empty() {
         put!(page, "<div class=none>{}</div>", Plain(&empty(state)));
+        all.push(page.takes());
     }
     for (k, row) in state.rows.iter().enumerate() {
-        let is_on = state.selected == Some(k);
-        self::row(page, k, row, is_on);
+        let next = numbers.len() as u64;
+        let number = match numbers.get(&row.key) {
+            Some(number) => *number,
+            None => *numbers.entry(row.key.clone()).or_insert(next),
+        };
+        self::row(page, number, row, state.selected == Some(k));
+        all.push(page.takes());
     }
+    all
 }
 
-fn row(page: &mut Page, k: usize, row: &RowView, is_on: bool) {
-    let link = page.link(PanelIntent::Row(k));
+fn row(page: &mut Page, number: u64, row: &RowView, is_on: bool) {
+    let link = format!("#{ROW}{number}");
     let (id, on) = if is_on { (" id=on", " on") } else { ("", "") };
     let (lead, main, sub) = (Plain(&row.lead), Plain(&row.main), Plain(&row.sub));
     if let RowTone::Heading { folded } = row.tone {
@@ -385,13 +420,13 @@ fn row(page: &mut Page, k: usize, row: &RowView, is_on: bool) {
         let class = if attack.is_relevant { "attack" } else { "sub" };
         put!(page, "<div class={class}>{}</div>", Plain(&attack.said));
     }
-    parts(page, &row.fields);
+    fields(page, &row.fields);
     below(page);
     put!(page, "</a>");
 }
 
 /// The parts of a request that have a name, a line for each place that a request has them in.
-fn parts(page: &mut Page, fields: &[Field]) {
+fn fields(page: &mut Page, fields: &[Field]) {
     /// How many a line shows: a row is read at a glance, and its detail has all.
     const SHOWN: usize = 12;
     for of in fields.chunk_by(|a, b| a.part == b.part) {
@@ -453,7 +488,8 @@ fn title(page: &mut Page, state: &PanelState, detail: &Detail) {
     );
 }
 
-fn details(page: &mut Page, detail: &Detail) {
+fn details(page: &mut Page, detail: &Detail) -> Vec<String> {
+    let mut all = Vec::with_capacity(detail.lines.len() + 1);
     put!(page, "<div class=acts>");
     if let Some(word) = detail.send {
         page.button(word, "first", PanelIntent::Send);
@@ -474,9 +510,12 @@ fn details(page: &mut Page, detail: &Detail) {
         "<span class=said>{}</span></div>",
         Plain(&detail.said)
     );
+    all.push(page.takes());
     for (k, line) in detail.lines.iter().enumerate() {
         self::line(page, k, line);
+        all.push(page.takes());
     }
+    all
 }
 
 fn line(page: &mut Page, k: usize, of: &DetailLine) {
@@ -566,6 +605,11 @@ mod tests {
         }
     }
 
+    fn markup(state: &PanelState) -> String {
+        let parts = parts(state, 3, &mut HashMap::new()).into_iter();
+        parts.flat_map(|(_, of)| of).collect()
+    }
+
     /// A text that a site wrote opens no element, ends no attribute and names no link, wherever it stands.
     #[test]
     fn what_a_site_wrote_is_no_markup() {
@@ -583,7 +627,7 @@ mod tests {
             is_attackers: true,
         }];
         (state.filter, state.typing) = (bad.to_owned(), Some((bad.to_owned(), bad.to_owned())));
-        let list = markup(&state, 3);
+        let list = markup(&state);
         state.detail = Some(Detail {
             title: bad.to_owned(),
             lines: vec![DetailLine {
@@ -602,7 +646,7 @@ mod tests {
             open: false,
             said: bad.to_owned(),
         });
-        for of in [list, markup(&state, 3)] {
+        for of in [list, markup(&state)] {
             assert!(!of.contains("onclick=x>"), "{of}");
             assert!(!of.contains("#1-send'"), "{of}");
             assert!(
@@ -621,7 +665,6 @@ mod tests {
             PanelIntent::Tab(Tab::NotSent),
             PanelIntent::Filter,
             PanelIntent::FilterClear,
-            PanelIntent::Row(12),
             PanelIntent::Line(0),
             PanelIntent::Copy(COPY_FORMS[4].0),
             PanelIntent::Grant,
@@ -630,8 +673,12 @@ mod tests {
             let address = format!("{ADDRESS}#7-{}", word(of));
             assert_eq!(page.asked(&address), Some((of, state.clone())));
         }
+        let row = |page: &PanelPage, number: u64| page.asked(&format!("{ADDRESS}#row{number}"));
+        page.rows.insert(state.rows[0].key.clone(), 5);
+        assert_eq!(row(&page, 5), Some((PanelIntent::Row(0), state.clone())));
+        assert_eq!(row(&page, 0), None);
         for none in [
-            "#8-send", "#7-", "#7-row", "#7-copy9", "#send", "", "?7-send",
+            "#8-send", "#7-", "#7-row", "#7-copy9", "#send", "", "?7-send", "#row", "#7-row5",
         ] {
             assert_eq!(page.asked(&format!("{ADDRESS}{none}")), None, "{none}");
         }
@@ -649,14 +696,14 @@ mod tests {
             (Solver::Full, "ran out of memory"),
         ] {
             state.solver = solver;
-            let of = markup(&state, 3);
+            let of = markup(&state);
             let (top, _) = of.split_once("/found").expect("the row");
             assert!(top.contains(why), "{of}");
             assert!(top.contains("Up to there: 1 finding, 12 requests."), "{of}");
         }
         for solver in [Solver::Running, Solver::Done] {
             state.solver = solver;
-            assert!(!markup(&state, 3).contains("Up to there"));
+            assert!(!markup(&state).contains("Up to there"));
         }
     }
 

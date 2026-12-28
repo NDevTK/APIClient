@@ -2,6 +2,7 @@
 
 use super::{Builder, Filled, How, Item, Open, ShownId, Source};
 use crate::fields::{self, Drawn, Field, Held, Part, Wide};
+use crate::lists;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{BoxStyle, Inner, Length, Outer, Styled, TextStyle};
 use renderer_css::pseudo::Element as Pseudo;
@@ -30,6 +31,35 @@ impl Builder {
             ..Field::default()
         });
         self.close_part((source, contents), r, field);
+    }
+
+    /// A field with parts beside what is written in it: Blink's `-webkit-textfield-decoration-container`.
+    pub(super) fn beside(
+        &mut self,
+        (source, contents): (&mut dyn Source, &mut Contents),
+        (r, style, styled): Around<'_>,
+        (units, field): (Vec<u16>, Field),
+        held: Vec<Held>,
+    ) {
+        self.open_part(r, (style, styled), (None, 0), r);
+        let name = "-webkit-textfield-decoration-container";
+        let row = Part::new((Pseudo::Webkit, name), Vec::new());
+        let row = source.part(r, &row, style);
+        let own = contents.styles.of(source.store(), &row);
+        self.open_part(r, (&row, &own), (None, 0), Ref::NONE);
+        let of = self.editing((source, contents), (r, style, styled), units, &field);
+        let (new, held_style) = (of.lines.0, of.placeholder);
+        let inside = self.show(held_style.as_ref(), r);
+        self.set_kids(inside, of.lines.1);
+        let editor = contents.get(new).style.clone();
+        let editor = Styled {
+            own: editor,
+            ..styled.clone()
+        };
+        self.put_box(contents, new, &editor, inside, Ref::NONE);
+        self.hold((source, contents), held);
+        self.close_part((source, contents), Ref::NONE, None);
+        self.close_part((source, contents), r, Some(field));
     }
 
     /// HTML §15.5.12 The input element as a file upload control: a button with the names of the files behind it.
@@ -173,8 +203,17 @@ impl Builder {
                     self.text_into(&mut run, (source, contents), &units, to, Ref::NONE);
                     *self.run() = run;
                 }
+                Held::Mark(mark) => {
+                    let text = contents.styles.of(source.store(), &around).text;
+                    let own = lists::inside(Some(mark), &text);
+                    let own = contents.styles.own(own);
+                    let run = self.run();
+                    run.put(Item::Open(own, text.clone()), Some(shown), Ref::NONE);
+                    run.put_marker(&lists::Shows::Mark(mark), &text, shown);
+                    run.put(Item::Close, None, Ref::NONE);
+                }
                 Held::Part(part) => {
-                    let style = source.part(r, (part.name, part.number), &around);
+                    let style = source.part(r, &part, &around);
                     let mut styled = contents.styles.of(source.store(), &style);
                     if part.name.0 == Pseudo::OptgroupLabel {
                         contents.styles.row(&mut styled);

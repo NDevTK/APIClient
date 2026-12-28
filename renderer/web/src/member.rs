@@ -12,9 +12,9 @@ use crate::style::Blocks;
 use crate::trusted_types::{self, Takes};
 use crate::visit::Noted;
 use crate::{
-    BUILT, canvas, collection, context_menu, custom_elements, event, handler, intersection,
-    iterable, module, named, picker, platform, popover, reflect, rendering, resize, script,
-    search_params, sheets, storage, svg, tasks, toggling, url_record, window,
+    BUILT, canvas, collection, context_menu, custom_elements, event, file_chooser, handler,
+    intersection, iterable, module, named, picker, platform, popover, reflect, rendering, resize,
+    script, search_params, sheets, storage, svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_base::Text;
@@ -250,6 +250,13 @@ pub struct Web {
     pub picker_shows: Machine,
     pub picker_chosen: Machine,
     pub picker_chose: Machine,
+    pub picker_draws: Machine,
+    pub files_chosen: Machine,
+    pub picker_offers: Machine,
+    pub picker_suggests: Machine,
+    pub picker_reads: Machine,
+    pub picker_sets: Machine,
+    pub picker_closed: Machine,
     pub attends: Machine,
     pub loses_focus: Machine,
     pub gets_focus: Machine,
@@ -1197,6 +1204,13 @@ pub fn tables(is_asked: bool) -> Tables {
     let picker_shows = machine(&mut tables, "picker_shows", 1, picker::shows_chosen);
     let picker_chosen = machine(&mut tables, "picker_chosen", 2, picker::brings_chosen);
     let picker_chose = machine(&mut tables, "picker_chose", 1, picker::chose);
+    let picker_draws = machine(&mut tables, "picker_draws", 1, picker::draws);
+    let picker_offers = machine(&mut tables, "picker_offers", 0, picker::offers);
+    let picker_suggests = machine(&mut tables, "picker_suggests", 2, picker::suggests);
+    let files_chosen = machine(&mut tables, "files_chosen", 1, file_chooser::has_chosen);
+    let picker_reads = machine(&mut tables, "picker_reads", 0, picker::reads);
+    let picker_sets = machine(&mut tables, "picker_sets", 1, picker::sets);
+    let picker_closed = machine(&mut tables, "picker_closed", 1, picker::closed);
     let attends = machine(&mut tables, "attends", 1, crate::page_focus::attends);
     let loses_focus = machine(&mut tables, "loses_focus", 1, crate::page_focus::loses);
     let gets_focus = machine(&mut tables, "gets_focus", 1, crate::page_focus::gains);
@@ -1287,7 +1301,7 @@ pub fn tables(is_asked: bool) -> Tables {
     );
     let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
     let player = machine(&mut tables, "player", 2, crate::player::run);
-    let fill = machine(&mut tables, "fill", 1, crate::own_page::fill);
+    let fill = machine(&mut tables, "fill", 2, crate::own_page::fill);
     let nears = machine(&mut tables, "nears", 2, crate::own_page::nears);
     let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
     let drawn = machine(&mut tables, "drawn", 1, crate::svg_files::drawn);
@@ -1494,6 +1508,13 @@ pub fn tables(is_asked: bool) -> Tables {
         picker_shows,
         picker_chosen,
         picker_chose,
+        picker_draws,
+        files_chosen,
+        picker_offers,
+        picker_suggests,
+        picker_reads,
+        picker_sets,
+        picker_closed,
         attends,
         loses_focus,
         gets_focus,

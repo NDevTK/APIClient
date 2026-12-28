@@ -47,6 +47,7 @@ pub mod event_source;
 pub mod exception;
 pub mod exchange;
 pub mod fetch;
+pub mod file_chooser;
 pub mod file_reader;
 pub mod focus;
 pub mod fonts;
@@ -228,6 +229,9 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<root::Root>(),
     Kind::of::<root::Partition>(),
     Kind::of::<picker::Picker>(),
+    Kind::of::<picker::Dates>(),
+    Kind::of::<picker::Colours>(),
+    Kind::of::<picker::Suggested>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),

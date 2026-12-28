@@ -1,6 +1,8 @@
 //! What a glyph looks like at a size: its outline as Skia is given it, or its picture.
 
 use crate::strikes::Picture;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// A piece of an outline, in pixels from the glyph's origin, with y growing downwards.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -18,9 +20,35 @@ pub enum Drawing {
     /// A space, a glyph that the font does not have, or one whose bytes do not hold together.
     Nothing,
     /// Filled by the nonzero rule.
-    Outline(Vec<Piece>),
+    Outline(Arc<[Piece]>),
     /// In colours of its own.
     Picture(Picture),
+}
+
+/// Those of a face that were asked for last: a page has a letter many times.
+#[derive(Clone, Default, Debug)]
+pub struct Drawings(Arc<Mutex<HashMap<Of, Drawing>>>);
+
+/// A glyph, its size, and whether it leans.
+type Of = (u16, u32, bool);
+
+/// How many are kept at the most.
+const KEPT: usize = 4096;
+
+impl Drawings {
+    pub(crate) fn of(&self, of: Of, make: impl FnOnce() -> Drawing) -> Drawing {
+        let all = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = all().get(&of) {
+            return known.clone();
+        }
+        let made = make();
+        let mut all = all();
+        if all.len() >= KEPT {
+            all.clear();
+        }
+        all.insert(of, made.clone());
+        made
+    }
 }
 
 /// Collects contours as Skia's `VerbsPointsPen` does: a contour begins with its first piece that goes anywhere.
@@ -74,7 +102,7 @@ impl Pen {
     pub fn end(self) -> Drawing {
         match self.pieces.is_empty() {
             true => Drawing::Nothing,
-            false => Drawing::Outline(self.pieces),
+            false => Drawing::Outline(self.pieces.into()),
         }
     }
 }
