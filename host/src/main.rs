@@ -31,6 +31,7 @@ mod gap_list;
 mod grant_store;
 mod history_page;
 mod history_store;
+mod hover;
 mod lettering;
 mod navigation_controller;
 mod opener_policy;
