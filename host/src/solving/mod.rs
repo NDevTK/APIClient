@@ -728,7 +728,12 @@ impl Worker {
         opens: &Opens,
         (body, whole): (&[u8], Option<u64>),
     ) -> Result<Worker, Refused> {
+        let is_visit = paths == Paths::Visit;
         let mut renderer = Renderer::start(pump, &program(), &[], paths)?;
+        eprintln!(
+            "[host] @RENDERER {}",
+            json_object!("url": &opens.address[..], "isVisit": is_visit, "pids": renderer.pids())
+        );
         renderer.open(DOCUMENT, (SLICE, memory), opens);
         renderer.reads(DOCUMENT, 0, body, whole);
         Ok(Worker {

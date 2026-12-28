@@ -13,7 +13,7 @@ out/apiclient-host --user-data-dir <profile directory> [--additional-trust-ancho
 
 `--scripted-window <file>` in place of `--window` runs the session in a window with no screen, whose person is the file:
 an act a line, listed in `host/window/src/scripted.rs`. `-` reads the acts from the standard input as they arrive, so a test
-makes each one after it saw what the last led to. The acts enter where a platform's window hands its own, so they are judged as
+makes each one after it saw what the last led to. Once that ends, the windows close. The acts enter where a platform's window hands its own, so they are judged as
 a person's. `testing/window_native.mjs` types an address, goes back, reloads, sends a request that the solver found and closes the
 window, over two sessions that share a profile, and keeps pictures of the window with `--pictures <dir>`:
 
