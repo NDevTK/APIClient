@@ -9,6 +9,7 @@
 mod accelerators;
 mod answer_record;
 mod backdrop;
+mod browser_list;
 mod compose;
 mod confirmation;
 mod context_menu;
@@ -75,6 +76,7 @@ mod wire_body;
 mod zoom_levels;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
@@ -239,9 +241,10 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
     };
     let session = |waker: apiclient_window::Waker| {
         let closer = waker.clone();
-        let (ui, link, confirm) = ui::ends(waker, width, is_panel_open);
+        let rests = Arc::<quit_watch::Rests>::default();
+        let (ui, link, confirm) = ui::ends(waker, rests.clone(), width, is_panel_open);
         let session = move || {
-            host_main(Some((link, confirm)), held);
+            host_main(Some(((link, confirm), rests)), held);
             // A session that never began has not closed it.
             closer.close();
         };
@@ -364,11 +367,14 @@ const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [-
 
 /// `link`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where it has it
 /// already.
-fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessSingleton>) {
+fn host_main(
+    link: Option<((ui::Link, panel::ConfirmLink), Arc<quit_watch::Rests>)>,
+    held: Option<ProcessSingleton>,
+) {
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
     apiclient_sandbox::available().unwrap_or_else(|r| refused(&r));
     // What the host keeps across sessions is the profile's (profile.rs).
-    if let (None, Some((link, _))) = (&held, &link) {
+    if let (None, Some(((link, _), _))) = (&held, &link) {
         (link.say)("Waiting for the last window to save its session...");
     }
     let Some(singleton) = held.or_else(|| profile_once_free(link.is_some())) else {
@@ -417,10 +423,10 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
         session.disable_popup_blocking();
     }
     session.stand_on(singleton);
-    if let Some((link, confirm)) = link {
+    if let Some((link, rests)) = link {
         let width = panel_width::PanelWidth::at(&profile.panel_width());
         let is_panel_open = panel_opens(&width);
-        session.show(link, confirm, (width, is_panel_open));
+        session.show(link, rests, (width, is_panel_open));
     }
     if has("--restore-last-session") {
         session.restores();
