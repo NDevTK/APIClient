@@ -7,7 +7,7 @@
 
 use crate::counters::{Counters, Says};
 use crate::lines::Metrics;
-use crate::style::{BoxStyle, Length, Outer};
+use crate::style::{BoxStyle, Length, Outer, TextStyle};
 use crate::tree::Source;
 use crate::unit::LayoutUnit;
 use renderer_content::store::Name;
@@ -376,17 +376,21 @@ pub fn place(mark: Mark, metrics: Metrics, size: f32) -> [[LayoutUnit; 2]; 2] {
     }
 }
 
-/// The inline box of a marker in the lines of its item, whose text is of a size.
-pub fn inside(mark: Option<Mark>, size: f32) -> BoxStyle {
+/// The inline box of a marker in the lines of its item, which has this text.
+pub fn inside(mark: Option<Mark>, text: &TextStyle) -> BoxStyle {
+    let size = text.font.size.get();
     let mut style = BoxStyle {
         outer: Outer::Inline,
         ..BoxStyle::anonymous()
     };
-    let margins = match mark {
+    let mut margins = match mark {
         None => return style,
         Some(Mark::Open | Mark::Closed) => [0.0, 0.4 * size],
         Some(_) => [-1.0, size],
     };
+    if text.is_rtl {
+        margins.reverse();
+    }
     let of = |length: f32| Some(Length::Of(LayoutUnit::of(length)));
     style.margin[crate::style::LEFT] = of(margins[0]);
     style.margin[crate::style::RIGHT] = of(margins[1]);

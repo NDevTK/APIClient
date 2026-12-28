@@ -444,3 +444,9 @@ fn the_words_of_a_person_are_found_and_drawn_over() {
     assert_eq!([at(5, 4), at(5, 12), at(35, 8)], [ORANGE, [0; 3], [255; 3]]);
     assert_eq!([at(135, 4), at(135, 1)], [YELLOW, [255; 3]]);
 }
+
+#[test]
+fn a_field_with_suggestions_has_its_arrow() {
+    let markup = include_str!("pictures/listed.html");
+    check(markup, include_str!("pictures/listed.txt"), 14);
+}

@@ -19,6 +19,7 @@ pub use self::suggestions::Suggested;
 use self::colours::Has;
 use self::dates::Given;
 use self::suggestions::Takes;
+use crate::editing::frame_selection;
 use crate::frames::{self, Frame};
 use crate::member::web;
 use crate::select_type::{self, Does, Fires};
@@ -27,8 +28,8 @@ use crate::target::OUTSIDE;
 use crate::tree::is_connected;
 use crate::visit::{Act, Happened, Keys, Pointer, Window, happened};
 use crate::{
-    boxes, computed, control, document, event, loading, markup, page_focus, tasks, tree, typing,
-    view, window,
+    boxes, computed, control, document, event, loading, markup, page_focus, scroll_bar, tasks,
+    tree, typing, view, window,
 };
 use renderer_css::block::Of;
 use renderer_css::properties::Property;
@@ -797,6 +798,9 @@ pub fn brings_chosen(s: &mut Step<'_, '_>) -> Next {
 /// An act of the pointer in the picker whose realm runs, but for a turn of the wheel: the option that it is over is selected, and a release
 /// chooses it. The page hears of neither.
 pub fn points(s: &mut Step<'_, '_>, act: &Pointer) -> Next {
+    if need!(on_bar(s, act)) {
+        return Next::Return(Value::UNDEFINED);
+    }
     if let Some(panel) = panel(s) {
         return points_at(s, panel, act);
     }
@@ -811,6 +815,27 @@ pub fn points(s: &mut Step<'_, '_>, act: &Pointer) -> Next {
         }
     }
     Next::Return(Value::UNDEFINED)
+}
+
+/// Whether an act is on a scroll bar of the picker, which has the pointer from a press on it until the release.
+fn on_bar(s: &mut Step<'_, '_>, act: &Pointer) -> Early<bool> {
+    let document = window::document(s.interpreter, s.mem);
+    if let Some(slide) = pointed::held(s.mem, document) {
+        match act.act {
+            Act::Move => scroll_bar::moves(s, slide, act.at)?,
+            Act::Release(..) => scroll_bar::lets_go(s)?,
+            _ => {}
+        }
+        return Ok(true);
+    }
+    if !matches!(act.act, Act::Press(0, _)) {
+        return Ok(false);
+    }
+    let Some(bar) = view::on_top(s, act.at)?.and_then(|top| top.bar) else {
+        return Ok(false);
+    };
+    scroll_bar::presses(s, bar, act.at)?;
+    Ok(true)
 }
 
 /// A key in the picker whose realm runs, which types this. The page hears of none.
@@ -1106,7 +1131,7 @@ pub fn suggests(s: &mut Step<'_, '_>) -> Next {
             let new = text::of_str(s.mem, &value);
             control::set_value(s.mem, field, new);
             let length = value.encode_utf16().count() as u32;
-            control::place(s.mem, field, Some((length, length)));
+            frame_selection::choose(s.interpreter, s.mem, field, (length, length), false);
             fires(s, field, "input", event::flag::COMPOSED, (GOT, WRITTEN))
         }
         WRITTEN => {
@@ -1198,8 +1223,9 @@ pub fn reads(s: &mut Step<'_, '_>) -> Next {
     let said = text::whole(store, s.mem, typed).to_string();
     // A press that brings the focus leaves all of it selected.
     if s.mem.get(colours).field() != Some(number) {
-        let length = said.encode_utf16().count() as u32;
-        control::place(s.mem, field, Some((0, length)));
+        frame_selection::enters(s.interpreter, s.mem, field);
+        let all = (0, said.encode_utf16().count() as u32);
+        frame_selection::choose(s.interpreter, s.mem, field, all, false);
     }
     let does = s.mem.edit(colours).reads(number, &said, typed, s.work);
     happens(s, does, web(store).types)
@@ -1324,7 +1350,8 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
         focus::set(s.mem, document, found.unwrap_or(Ref::NONE), is_seen);
         if let Some(r) = found.filter(|_| is_field && is_other) {
             let length = states_of(s.interpreter, s.mem).input_value(r).len() as u32;
-            control::place(s.mem, r, Some((0, length)));
+            frame_selection::enters(s.interpreter, s.mem, r);
+            frame_selection::choose(s.interpreter, s.mem, r, (0, length), false);
         }
     }
     s.to(LOOKS)

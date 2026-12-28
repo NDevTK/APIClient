@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; overflow: hidden; font: 10px/1 Ahem; }
+  input { position: absolute; box-sizing: border-box; width: 92px; height: 18px; font: 10px/1 Ahem; caret-color: #0000; outline: none; }
+  .seen::-webkit-calendar-picker-indicator { opacity: 1; }
+  .own::-webkit-calendar-picker-indicator { opacity: 1; background: gold; width: 20px; }
+</style>
+<datalist id=some><option>one<option>two</datalist><datalist id=none></datalist>
+<input list=some value=abc id=first><input list=some value=abc>
+<input list=some value=abc class=seen><input list=none value=abc class=seen>
+<input list=gone value=abc class=seen><input type=search list=some value=abc class=seen>
+<input type=url list=some value=12 class=seen><input type=tel list=some value=abcdefghijklmnop class=seen>
+<input list=some placeholder=what class=seen style="height: 24px; padding: 4px; border: 2px solid teal"><input list=some value=abc class=seen dir=rtl>
+<input list=some value=abc class=own><input list=some value=abc class=seen style="font-size: 16px; height: 20px">
+<input list=some value=abc class=seen readonly><input list=some value=abc class=seen disabled style="color: green">
+<script>
+  document.querySelectorAll('input').forEach((input, i) => { input.style.left = i % 2 * 98 + 4 + 'px'; input.style.top = (i >> 1) * 28 + 2 + 'px'; });
+  first.focus();
+</script>
