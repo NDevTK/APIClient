@@ -92,6 +92,9 @@ const SHEETS: usize = 1 << 14;
 const SETS: usize = 8;
 const TREES: usize = 1 << 12;
 
+/// A node, and what changed of it.
+type Changed = (Ref<Node>, Change);
+
 /// The styles of a world's document, as of one change of it.
 pub struct Styled {
     document: Ref<Node>,
@@ -831,7 +834,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     // Those of which nothing but their own style changed, apart.
     let (mut changed, mut restyled) = (None, Vec::new());
     if let Some(told) = told {
-        let is_own = |(_, what): &(Ref<Node>, Change)| *what == Change::Style;
+        let is_own = |(_, what): &Changed| *what == Change::Style;
         let (own, others): (Vec<_>, Vec<_>) = told.into_iter().partition(is_own);
         restyled = own.into_iter().map(|(r, _)| r).collect();
         changed = Some(others);
@@ -1009,7 +1012,7 @@ fn within(
     mem: &mut Mem,
     (document, base): (Ref<Node>, Option<&Arc<Base>>),
     sizes: Window,
-    old: Option<(&[(Ref<Node>, Change)], &Styled)>,
+    old: Option<(&[Changed], &Styled)>,
 ) -> Vec<Within> {
     make_browsers(interpreter, sizes);
     // Each root with what is known of it.
@@ -1225,7 +1228,7 @@ impl Styled {
         mem: &Mem,
         root: Option<Ref<Node>>,
         (owners, adopted): (&[Ref<Node>], &[Ref<Object>]),
-        changed: &[(Ref<Node>, Change)],
+        changed: &[Changed],
     ) -> bool {
         // A sheet that a script made says so by the document it was made in.
         if !adopted.is_empty() && changed.iter().any(|(r, _)| *r == self.document) {

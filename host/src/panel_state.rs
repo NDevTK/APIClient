@@ -113,6 +113,8 @@ pub struct Field {
     pub is_made: bool,
     /// It is an object of which nothing else is known.
     pub is_open: bool,
+    /// The page leaves it out where it has none.
+    pub is_left_out: bool,
 }
 
 /// What an attacker can do with a request, and through what. Nothing of it was proven by a run of an attack.

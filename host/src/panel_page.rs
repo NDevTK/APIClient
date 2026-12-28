@@ -457,6 +457,7 @@ fn fields(page: &mut Page, fields: &[Field]) {
                 Plain(&field.name)
             );
             match &field.example {
+                _ if field.is_left_out => put!(page, " <i>may be left out</i></span>"),
                 _ if field.is_open => put!(page, " <i>its fields are not known</i></span>"),
                 Some(example) if example.is_empty() => put!(page, " <i>empty</i></span>"),
                 Some(example) => put!(page, " {}</span>", Plain(&short(example))),
@@ -663,6 +664,7 @@ mod tests {
             is_attackers: true,
             is_made: false,
             is_open: false,
+            is_left_out: false,
         }];
         (state.filter, state.typing) = (bad.to_owned(), Some((bad.to_owned(), bad.to_owned())));
         let list = markup(&state);

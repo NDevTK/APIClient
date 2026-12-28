@@ -4,8 +4,10 @@
  * inside and whose depth an input can grow until the stack overflows. The graph comes from the program's own disassembly, so it is
  * what compiled, after inlining. A call through a function pointer does not appear there, so the count is a floor.
  *
- *   node tools/recgate.mjs --renderer
+ *   node tools/recgate.mjs --renderer [<crate> ...]
  *
+ * With crates it reads the unit tests of those alone (`renderer-web`), for who has changed them, and says nothing of the names in
+ * renderer/recursion.txt that it does not meet.
  * Exit 0: no cycle. 1: cycles found, or one named that is in none. 2: the census could not be taken (no objdump, or its own control
  * failed), so nothing was judged. */
 
@@ -91,7 +93,7 @@ async function calls(bin) {
 }
 
 /* The programs link Rust's library, whose own cycles are not judged. */
-async function renderer() {
+async function renderer(crates) {
   const root = fileURLToPath(new URL('../renderer/', import.meta.url));
   const fixed = readFileSync(root + 'recursion.txt', 'utf8').split('\n').filter((l) => l && !l.startsWith('#')).map((l) => {
     const [name, reason] = l.split(': ');
@@ -101,13 +103,14 @@ async function renderer() {
     return { name, is, met: false };
   });
   /* The renderer's tests link the crates beside it that it uses; the rasterizer has only its own. */
-  const built = execFileSync('cargo', ['test', '-p', 'renderer-*', '-p', 'raster', '--no-run', '--quiet', '--message-format=json'],
+  const which = crates.length ? [...crates.flatMap((c) => ['-p', c]), '--lib'] : ['-p', 'renderer-*', '-p', 'raster'];
+  const built = execFileSync('cargo', ['test', ...which, '--no-run', '--quiet', '--message-format=json'],
                              { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
   const programs = built.split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((m) => m.executable).filter(Boolean);
   if (!programs.length) die('cargo named no test program');
   const bad = new Set();
   let functions = 0;
-  for (const program of programs) {
+  const reads = async (program) => {
     const { addr, edges } = await calls(program);
     const own = [...addr.keys()].filter((n) => /renderer_|\d(audio|cookies|math|mime_sniff|encoding|fonts|raster|unicode|url)\d/.test(n));
     if (!own.length) die(`${program} has no function of the renderer's crates, so its names were not read`);
@@ -119,7 +122,11 @@ async function renderer() {
       const known = fixed.find((f) => names.some((n) => f.is.test(n)));
       if (known) known.met = true; else bad.add(names.join(' -> '));
     }
-  }
+  };
+  /* Three at a time: each graph is held whole while it is judged. */
+  const left = [...programs];
+  await Promise.all([1, 2, 3].map(async () => { while (left.length) await reads(left.pop()); }));
+  if (crates.length) for (const f of fixed) f.met = true;
   for (const line of bad) console.log(`[recgate] REFUSED ${line}`);
   for (const f of fixed) if (!f.met) console.log(`[recgate] renderer/recursion.txt names ${f.name}, which is in no cycle: take it out`);
   console.log(`[recgate] ${bad.size} cycle(s) not named in renderer/recursion.txt over ${functions} function(s) of the crates in ` +
@@ -128,5 +135,5 @@ async function renderer() {
 }
 
 control();
-if (argv.length !== 1 || argv[0] !== '--renderer') die('usage: node tools/recgate.mjs --renderer');
-process.exit(await renderer());
+if (argv[0] !== '--renderer' || argv.slice(1).some((c) => c.startsWith('-'))) die('usage: node tools/recgate.mjs --renderer [<crate> ...]');
+process.exit(await renderer(argv.slice(1)));

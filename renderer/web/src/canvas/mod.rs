@@ -589,6 +589,12 @@ pub const CONTEXT: &[&[Built]] = &[
 /// The pixels of the canvases that a document shows, for its picture: none of one on which nothing was drawn.
 pub type Shown = HashMap<Ref<Node>, Option<Arc<Pixels>>>;
 
+/// Whether something was drawn on the canvas.
+pub fn is_drawn(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> bool {
+    let context = kept(interpreter, mem, r);
+    context.is_some_and(|of| mem.get(of).last.some().is_some())
+}
+
 /// Goes on with those until all are there. Ready with false where a font comes first.
 pub fn for_picture(
     interpreter: &mut Interpreter<'_>,

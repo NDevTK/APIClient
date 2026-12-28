@@ -166,11 +166,98 @@ impl MimeType {
             || matches!(self.essence().as_str(), "text/xml" | "application/xml")
     }
 
+    /// §4.2 "minimize a supported MIME type", which is empty for one that the browser has no use for. Which it has one for is Chrome 159's, by
+    /// what `PerformanceResourceTiming.contentType` is for each.
+    pub fn minimized(&self) -> String {
+        let essence = self.essence();
+        let is_kept = match &self.type_[..] {
+            _ if javascript_essence(&essence) => return "text/javascript".to_owned(),
+            _ if essence == "text/json" || essence == "application/json" => {
+                return "application/json".to_owned();
+            }
+            "image" => IMAGES.contains(&&self.subtype[..]),
+            _ if self.subtype.ends_with("+json") => return "application/json".to_owned(),
+            _ if self.is_xml() => return "application/xml".to_owned(),
+            "text" => !TEXTS.contains(&&self.subtype[..]),
+            _ => OTHERS.contains(&&essence[..]),
+        };
+        if is_kept { essence } else { String::new() }
+    }
+
     /// §4.6: an HTML MIME type.
     pub fn is_html(&self) -> bool {
         self.essence() == "text/html"
     }
 }
+
+/// The images that Chrome 159 shows, the texts that it does not, and what else it has a use for: see `MimeType::minimized`.
+const IMAGES: [&str; 15] = [
+    "apng",
+    "avif",
+    "bmp",
+    "gif",
+    "jpeg",
+    "jpg",
+    "jxl",
+    "pjpeg",
+    "png",
+    "svg+xml",
+    "vnd.microsoft.icon",
+    "webp",
+    "x-icon",
+    "x-png",
+    "x-xbitmap",
+];
+const TEXTS: [&str; 21] = [
+    "calendar",
+    "comma-separated-values",
+    "csv",
+    "directory",
+    "ldif",
+    "ofx",
+    "qif",
+    "rtf",
+    "tab-separated-values",
+    "tsv",
+    "vcalendar",
+    "vcard",
+    "vnd.sun.j2me.app-descriptor",
+    "x-calendar",
+    "x-csv",
+    "x-ms-iqy",
+    "x-ms-odc",
+    "x-qif",
+    "x-vcalendar",
+    "x-vcard",
+    "x-vcf",
+];
+const OTHERS: [&str; 25] = [
+    "application/ogg",
+    "application/vnd.apple.mpegurl",
+    "application/x-mpegurl",
+    "audio/aac",
+    "audio/flac",
+    "audio/mp3",
+    "audio/mp4",
+    "audio/mpeg",
+    "audio/mpegurl",
+    "audio/ogg",
+    "audio/wav",
+    "audio/webm",
+    "audio/x-m4a",
+    "audio/x-mp3",
+    "audio/x-mpegurl",
+    "audio/x-wav",
+    "message/rfc822",
+    "multipart/related",
+    "multipart/x-mixed-replace",
+    "video/3gpp",
+    "video/mp4",
+    "video/ogg",
+    "video/webm",
+    "video/x-m4v",
+    "video/x-matroska",
+];
 
 /// §3: a binary data byte.
 fn binary_data_byte(b: u8) -> bool {
@@ -626,6 +713,23 @@ impl Comes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_type_that_the_browser_has_no_use_for_is_not_told() {
+        for (of, is) in [
+            ("text/jscript", "text/javascript"),
+            ("application/ld+json", "application/json"),
+            ("application/rss+xml", "application/xml"),
+            ("image/svg+xml", "image/svg+xml"),
+            ("image/foo+xml", ""),
+            ("text/foo", "text/foo"),
+            ("text/csv", ""),
+            ("video/x-matroska", "video/x-matroska"),
+            ("font/woff2", ""),
+        ] {
+            assert_eq!(MimeType::parse(of).expect("a type").minimized(), is);
+        }
+    }
 
     #[test]
     fn parse_and_serialize() {

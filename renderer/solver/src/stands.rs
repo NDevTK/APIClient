@@ -53,9 +53,17 @@ pub(crate) struct Examples {
     /// The first of each key: see [`keys`].
     known: HashMap<String, Known>,
     open: HashMap<String, Vec<Open>>,
+    /// The request that lists the identifiers behind an address, or those of a thing by its name, and the holes for such that wait for one.
+    lists: HashMap<String, String>,
+    unlisted: HashMap<String, Vec<(u32, Hole)>>,
+    /// What the addresses of the run name many of, each as one, and the holes behind a word that may be such a thing.
+    things: HashSet<String>,
+    behind: HashMap<String, Vec<(u32, Hole, At)>>,
     pub literals: Literals,
     /// The parts of records of which a better one was told.
     told: HashSet<(u32, u32)>,
+    /// Those of which the request was told that lists its identifiers.
+    listed: HashSet<(u32, u32)>,
 }
 
 /// A name without what tells `user_id`, `userId` and `user-id` apart.
@@ -167,6 +175,8 @@ pub(crate) struct Knows {
     /// What the page compares it with, or takes by default.
     pub asked: Option<(Kind, String, Why)>,
     pub called: Option<String>,
+    /// It was asked whether there is one, and the path has one.
+    pub is_asked_for: bool,
 }
 
 /// JSON of a text, a number, or true or false.
@@ -189,6 +199,17 @@ pub(crate) fn knows(way: &Way, name: Name) -> Knows {
     let is_wide = |sort| matches!(sort, None | Some(Sort::Object));
     let asked = |found: Option<(Kind, String)>| found.map(|(kind, text)| (kind, text, Why::Asked));
     for wanted in way.values.iter().filter(|wanted| wanted.held.name == name) {
+        of.is_asked_for |= match &wanted.what {
+            Asks::Nullish | Asks::Is(Sort::Nothing) => !wanted.yes,
+            Asks::Compare(compare, with)
+                if with.as_ref().is_none_or(|of| of.to_string() == "null") =>
+            {
+                let is_equal = matches!(compare, Compare::Equal | Compare::StrictEqual);
+                is_equal != wanted.yes
+            }
+            Asks::Truth => wanted.yes,
+            _ => false,
+        };
         match &wanted.what {
             Asks::Is(sort) if wanted.yes && *sort != Sort::Nothing && is_wide(of.sort) => {
                 of.sort = Some(*sort);
@@ -262,8 +283,23 @@ fn words(name: &str) -> Vec<String> {
 ///
 /// The names are a placeholder: they were seen on the six apps of testing/apps.mjs, and on no live site.
 fn filler(name: Option<&str>, sort: Option<Sort>, is_text: bool) -> (Kind, String) {
+    if !is_text {
+        return filler_value(name, sort);
+    }
+    // What stands in a text is the text of the value.
+    match filler_value(name, None) {
+        (Kind::Json, _) => (Kind::Text, "text".to_owned()),
+        (_, text) => (Kind::Text, text),
+    }
+}
+
+fn filler_value(name: Option<&str>, sort: Option<Sort>) -> (Kind, String) {
     let is = |kind, text: &str| (kind, text.to_owned());
-    let words = name.map(words).unwrap_or_default();
+    let mut words = name.map(words).unwrap_or_default();
+    // What a value is compared with there is of its kind: `start_date_gte`.
+    if words.len() > 1 {
+        words.pop_if(|last| matches!(&last[..], "gt" | "gte" | "lt" | "lte" | "eq" | "ne"));
+    }
     let last = words.last().map_or("", |word| &word[..]);
     let first = words.first().map_or("", |word| &word[..]);
     let text = match last {
@@ -275,9 +311,6 @@ fn filler(name: Option<&str>, sort: Option<Sort>, is_text: bool) -> (Kind, Strin
         }
         _ => "text",
     };
-    if is_text {
-        return is(Kind::Text, text);
-    }
     match sort {
         Some(Sort::Text) => return is(Kind::Text, text),
         Some(Sort::Number) => return is(Kind::Number, "1"),
@@ -286,9 +319,8 @@ fn filler(name: Option<&str>, sort: Option<Sort>, is_text: bool) -> (Kind, Strin
         Some(Sort::Object | Sort::Members) => return is(Kind::Json, "{}"),
         Some(Sort::Nothing) | None => {}
     }
-    const NUMBERS: [&str; 11] = [
+    const NUMBERS: [&str; 10] = [
         "count", "limit", "offset", "page", "size", "total", "index", "number", "skip", "port",
-        "order",
     ];
     const TRUTHS: [&str; 12] = [
         "enabled", "disabled", "active", "archived", "pinned", "public", "deleted", "stream",
@@ -501,6 +533,61 @@ fn noun(path: &str) -> String {
     key(all.rfind(is_many).unwrap_or(first))
 }
 
+/// One of what a word names many of, if it does.
+fn singular(word: &str) -> Option<String> {
+    let ends = |all: &[&str]| all.iter().any(|end| word.ends_with(end));
+    if word.len() < 4 || ends(&["ss", "us", "is"]) {
+        return None;
+    }
+    if let Some(stem) = word.strip_suffix("ies") {
+        return Some(format!("{stem}y"));
+    }
+    let by_two = ends(&["sses", "xes", "ches", "shes"]);
+    word.strip_suffix(if by_two { "es" } else { "s" })
+        .map(str::to_owned)
+}
+
+/// What a name is an identifier of, as `folder_id` is of a folder and `id` of something.
+fn identifies(name: &str) -> Option<String> {
+    let mut all = words(name);
+    let last = all.pop()?;
+    matches!(&last[..], "id" | "uuid" | "guid" | "slug").then(|| all.join("-"))
+}
+
+/// The thing of which the value there is an identifier that the server gives: by the name that the page's code has for it, or as a segment behind
+/// one that names many of a thing.
+fn thing(at: &At, called: Option<&str>, path: &str) -> Option<String> {
+    let of_path = || {
+        let noun = noun(path);
+        Some(singular(&noun).unwrap_or(noun))
+    };
+    let named = |name: &str| {
+        let of = identifies(name)?;
+        if of.is_empty() { of_path() } else { Some(of) }
+    };
+    match at {
+        At::Member(name) => named(name),
+        At::Segment(before) => {
+            let of = called.and_then(identifies);
+            let mut last = before
+                .rsplit('/')
+                .filter(|of| !of.is_empty() && *of != "id");
+            let many = || singular(last.next()?);
+            of.filter(|of| !of.is_empty()).or_else(many)
+        }
+        At::File(_) | At::Beside | At::Name => None,
+    }
+}
+
+/// The word that a segment stands behind, in the singular that it may have.
+fn word_behind(at: &At) -> Option<String> {
+    let At::Segment(before) = at else {
+        return None;
+    };
+    let last = before.trim_end_matches('/').rsplit('/').next()?;
+    words(last).pop().filter(|_| !last.contains('{'))
+}
+
 /// Where a value is looked for: by its key at this address, then by its key where a request is about the same.
 fn keys(at: &At, called: Option<&str>, path: &str) -> Vec<String> {
     let of = |name: &str| {
@@ -613,16 +700,20 @@ impl Examples {
         let is_bare = record.are_bare();
         let beside = beside(record, &query);
         let mut holes = Vec::new();
+        let in_address = record.method.len() + record.address.len();
         for (i, (run, at)) in runs.iter().zip(&places).enumerate() {
             if run.text.is_some() {
                 continue;
             }
             let mut of = knows(run);
             let is_text = !is_bare[i];
+            let is_query =
+                matches!(at, At::Member(_)) && (record.method.len()..in_address).contains(&i);
             let mut hole = Hole {
                 run: i as u32,
                 kind: Kind::Text,
                 called: of.called.clone(),
+                is_optional: is_query && of.is_asked_for,
                 stands: Stands {
                     text: String::new(),
                     why: Why::Made,
@@ -636,8 +727,11 @@ impl Examples {
                 holes.push(hole.with(&value, said));
                 continue;
             }
+            // An object of the code says nothing of what stands in an address: it is of another thing.
+            let is_in_body = i >= in_address;
             if let (At::Member(name), Some(beside)) = (at, beside.get(&(i as u32)))
                 && of.asked.is_none()
+                && is_in_body
             {
                 match self.literals.find(store, name, beside) {
                     Some(Spelled::Value(kind, text, said)) => {
@@ -646,6 +740,13 @@ impl Examples {
                     Some(Spelled::Sort(sort)) => of.sort = of.sort.or(Some(sort)),
                     None => {}
                 }
+            }
+            let is_named = matches!(of.sort, None | Some(Sort::Text | Sort::Number));
+            let thing = thing(at, of.called.as_deref(), &path);
+            let word = word_behind(at);
+            let is_number = of.sort == Some(Sort::Number);
+            if is_number && !is_text {
+                hole.kind = Kind::Number;
             }
             let asked = of.asked.clone();
             let asked =
@@ -656,6 +757,11 @@ impl Examples {
             if let Some((kind, text, why)) = asked {
                 hole.kind = if is_text { Kind::Text } else { kind };
                 hole.stands = Stands { text, why };
+            } else if is_named
+                && let Some(thing) =
+                    thing.or_else(|| word.clone().filter(|of| self.things.contains(of)))
+            {
+                self.is_of_server(record.number, &mut hole, &thing, at, is_number);
             } else {
                 let name = match at {
                     At::Member(name) => Some(&name[..]),
@@ -673,6 +779,10 @@ impl Examples {
                     _ => filler(name, of.sort, is_text),
                 };
                 (hole.kind, hole.stands.text) = (kind, text);
+                if let Some(word) = word.filter(|_| is_named) {
+                    let of = self.behind.entry(word).or_default();
+                    of.push((record.number, hole.clone(), at.clone()));
+                }
             }
             for key in keys {
                 self.open.entry(key).or_default().push(Open {
@@ -689,7 +799,79 @@ impl Examples {
         let said: Rc<str> = format!("{method} {path}").into();
         let mut better = Vec::new();
         self.learns_of(record, &path, &query, &places, &said, &mut better);
+        self.has_things(&path, &mut better);
+        if method == "GET" {
+            self.lists(&path, &said, &mut better);
+        }
         better
+    }
+
+    /// The hole is an identifier of such a thing.
+    fn is_of_server(
+        &mut self,
+        record: u32,
+        hole: &mut Hole,
+        thing: &str,
+        at: &At,
+        is_number: bool,
+    ) {
+        let before = match at {
+            At::Segment(before) => before.trim_end_matches('/'),
+            _ => "",
+        };
+        let keys = [before.to_owned(), format!("the {thing}")];
+        let list = keys.iter().find_map(|key| self.lists.get(key).cloned());
+        hole.stands.text = match is_number {
+            true => "1".to_owned(),
+            false => format!("{thing}-id"),
+        };
+        let is_known = list.is_some();
+        hole.stands.why = Why::Server(list);
+        for key in keys.into_iter().filter(|key| !is_known && !key.is_empty()) {
+            let of = self.unlisted.entry(key).or_default();
+            of.push((record, hole.clone()));
+        }
+    }
+
+    /// What the path names many of are things from here on, of which a value behind the word is an identifier.
+    fn has_things(&mut self, path: &str, better: &mut Vec<Better>) {
+        for segment in path.split('/').filter(|of| !of.contains(['{', '.'])) {
+            let word = words(segment).pop();
+            let Some(thing) = word.and_then(|word| singular(&word)) else {
+                continue;
+            };
+            if !self.things.insert(thing.clone()) {
+                continue;
+            }
+            for (record, mut hole, at) in self.behind.remove(&thing).unwrap_or_default() {
+                if !self.told.contains(&(record, hole.run)) {
+                    self.is_of_server(record, &mut hole, &thing, &at, false);
+                    better.push(Better { record, hole });
+                }
+            }
+        }
+    }
+
+    /// A request for this path, if that ends at what names many of a thing, lists those.
+    fn lists(&mut self, path: &str, said: &str, better: &mut Vec<Better>) {
+        let path = path.trim_end_matches('/');
+        let last = path.rsplit('/').next().unwrap_or_default();
+        let Some(thing) = singular(last).filter(|_| !last.contains(['{', '.'])) else {
+            return;
+        };
+        for key in [path.to_owned(), format!("the {thing}")] {
+            if self.lists.contains_key(&key) {
+                continue;
+            }
+            for (record, mut hole) in self.unlisted.remove(&key).unwrap_or_default() {
+                let is_told = self.told.contains(&(record, hole.run));
+                if !is_told && self.listed.insert((record, hole.run)) {
+                    hole.stands.why = Why::Server(Some(said.to_owned()));
+                    better.push(Better { record, hole });
+                }
+            }
+            self.lists.insert(key, said.to_owned());
+        }
     }
 
     fn learns_of(

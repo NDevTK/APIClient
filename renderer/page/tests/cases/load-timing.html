@@ -1,0 +1,41 @@
+<!doctype html>
+<title>load timing</title>
+<script>/*print*/
+const KNOWN = ['navigation', 'paint', 'visibility-state', 'mark'];
+const types = (all) => all.filter((of) => KNOWN.includes(of.entryType)).map((of) => of.entryType).join();
+const sorted = (all) => [...all].sort().join();
+const [nav, ...others] = performance.getEntriesByType('navigation');
+print('early', others.length, nav === performance.getEntriesByType('navigation')[0], types(performance.getEntries()));
+print(nav.duration, nav.domInteractive, nav.loadEventEnd, nav.responseEnd <= performance.now(), nav.name === document.URL, nav.startTime);
+print(Object.prototype.toString.call(nav), nav instanceof PerformanceResourceTiming, nav instanceof PerformanceEntry);
+print(sorted(Object.keys(nav.toJSON())));
+print(KNOWN.map((of) => PerformanceObserver.supportedEntryTypes.includes(of)).join());
+const told = [];
+const observe = (type, buffered) => new PerformanceObserver((list) => {
+  for (const of of list.getEntries()) told.push(`${type} ${buffered} ${of.name.split('/').pop()} ${of.duration > 0} ${of.startTime > 0}`);
+}).observe({ type, buffered });
+for (const type of ['navigation', 'visibility-state']) observe(type, true);
+observe('paint', false);
+document.addEventListener('DOMContentLoaded', () => { document.body.dataset.at = nav.domInteractive > 0 && nav.domContentLoadedEventStart >= nav.domInteractive && nav.domContentLoadedEventEnd; });
+addEventListener('load', () => {
+  print('load', document.body.dataset.at, nav.duration, nav.domComplete >= nav.domContentLoadedEventEnd, nav.loadEventStart >= nav.domComplete, nav.loadEventEnd);
+  setTimeout(() => {
+    print(told.sort().join('; '));
+    print(nav.duration === nav.loadEventEnd, nav.duration >= nav.loadEventStart, nav.type, nav.redirectCount, nav.initiatorType, nav.renderBlockingStatus, nav.unloadEventStart);
+    print(performance.navigation.type, performance.navigation.redirectCount, JSON.stringify(performance.navigation));
+    const paints = performance.getEntriesByType('paint');
+    print(paints.map((of) => `${of.name} ${of.duration} ${of.startTime > 0} ${of.paintTime > 0} ${of.presentationTime === of.startTime}`).join('; '));
+    print(sorted(Object.keys(paints[0].toJSON())), Object.prototype.toString.call(paints[0]));
+    const [seen] = performance.getEntriesByType('visibility-state');
+    print(seen.name, seen.startTime, seen.duration, Object.prototype.toString.call(seen), sorted(Object.keys(seen.toJSON())));
+    print(Object.prototype.toString.call(nav.confidence), typeof nav.confidence.randomizedTriggerRate, nav.notRestoredReasons, nav.serverTiming === nav.serverTiming, Object.isFrozen(nav.serverTiming));
+    print(types(performance.getEntries()), nav.navigationId === seen.navigationId, performance.getEntriesByName('first-paint').length);
+    const { timing } = performance;
+    print(timing.domComplete >= timing.domInteractive, timing.domInteractive >= timing.navigationStart, timing.unloadEventStart, timing.redirectStart, timing.secureConnectionStart);
+    const frame = document.body.appendChild(document.createElement('iframe')), inner = frame.contentWindow;
+    const own = inner.performance.getEntriesByType('navigation');
+    print(own.length, own[0].name, own[0].deliveryType, own[0].contentType === '', own[0].confidence, own[0].transferSize, own[0].decodedBodySize);
+  }, 300);
+});
+</script>
+<p>A text</p>

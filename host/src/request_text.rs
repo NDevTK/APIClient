@@ -27,6 +27,8 @@ pub enum Mark {
     Example,
     /// Something of its kind, for a value that nothing has said yet.
     Made,
+    /// Nothing, as by the page where it has none.
+    LeftOut,
     /// Nothing the run saw says what it is.
     Unknown,
 }
@@ -45,6 +47,7 @@ impl Mark {
             Mark::Computed => "computed",
             Mark::Example => "example",
             Mark::Made => "made up",
+            Mark::LeftOut => "left out",
             Mark::Unknown => "fill in",
         }
     }
@@ -103,12 +106,24 @@ pub fn kind_word(leaf: &Leaf) -> &'static str {
     }
 }
 
+/// Where the parameter of a query begins whose value stands next in the address, with its sign.
+fn parameter(address: &str) -> Option<usize> {
+    let at = address.rfind(['?', '&', '/', '#'])?;
+    let is_one = address[at..].starts_with(['?', '&']) && address.ends_with('=');
+    is_one.then_some(at)
+}
+
 /// What a text is that stands for a value that is not known.
 fn mark_of(of: &Stands) -> Mark {
-    match of.why {
-        Why::Made => Mark::Made,
-        _ => Mark::Example,
+    match is_made(of) {
+        true => Mark::Made,
+        false => Mark::Example,
     }
+}
+
+/// Whether nobody has the text: it has the look of what is to stand there.
+pub fn is_made(of: &Stands) -> bool {
+    matches!(of.why, Why::Made | Why::Server(_))
 }
 
 /// Whether nothing but that it is an object is known of what stands there.
@@ -745,9 +760,17 @@ impl RequestText {
         let (mut out, mut template) = (String::new(), String::new());
         // The last part of the path the page's own bytes name.
         let mut part = "address";
-        for s in &a.address {
+        // What was before the parameter that was left out last.
+        let mut cut: Option<char> = None;
+        for (k, s) in a.address.iter().enumerate() {
             let Some(unknown) = &s.unknown else {
                 let own = s.text.as_deref().expect("the page's own part has a text");
+                let (sign, own) = match (cut.take(), own.strip_prefix('&')) {
+                    (Some(sign), Some(rest)) => (Some(sign), rest),
+                    _ => (None, own),
+                };
+                out.extend(sign);
+                template.extend(sign);
                 out.push_str(own);
                 template.push_str(own);
                 let named = |p: &&str| p.contains(char::is_alphanumeric);
@@ -759,6 +782,16 @@ impl RequestText {
             let member = member.or_else(|| s.called.clone());
             let label = member.clone().unwrap_or_else(|| unnamed_part(part));
             let wanted = member.unwrap_or_else(|| format!("{part}-value"));
+            let next = a.address.get(k + 1).and_then(|next| next.text.as_deref());
+            let is_whole = next.is_none_or(|next| next.starts_with(['&', '#']));
+            let sign = parameter(&out).filter(|_| s.is_optional && s.text.is_none() && is_whole);
+            if let Some(at) = sign {
+                cut = out[at..].chars().next();
+                out.truncate(at);
+                template.truncate(parameter(&template).expect("they are of the same parts"));
+                self.leaves_out(wanted);
+                continue;
+            }
             let (text, mark) = self.spans(std::slice::from_ref(s), &wanted, None, as_it_is);
             let _ = write!(template, "<{label}>");
             self.address_values.push((wanted, text.clone(), mark));
@@ -766,6 +799,10 @@ impl RequestText {
         }
         let mut sep = if out.contains('?') { '&' } else { '?' };
         for p in &a.params {
+            if p.is_optional && p.stands.is_some() {
+                self.leaves_out(p.name.clone());
+                continue;
+            }
             let (text, mark) = self.param(p);
             let _ = write!(out, "{sep}{}={text}", p.name);
             let _ = match p.unknown.is_some() {
@@ -782,6 +819,11 @@ impl RequestText {
         } else {
             out
         };
+    }
+
+    fn leaves_out(&mut self, name: String) {
+        let said = plain_words::LEFT_OUT.to_owned();
+        self.address_values.push((name, said, Mark::LeftOut));
     }
 
     /// A request with no address yet and no body, whose known values are `known`, in a record of `origin`.
@@ -1262,6 +1304,7 @@ mod tests {
                 provenance: Provenance::Observed,
             }],
             stands: None,
+            is_optional: false,
             domain: Domain::default(),
         }];
         assert_eq!(

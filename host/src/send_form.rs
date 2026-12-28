@@ -13,7 +13,7 @@ use apiclient_net_stack::base::values::Value;
 use apiclient_view::body::{Encoding, Leaf, LeafKind, NodeValue};
 use apiclient_view::endpoint::ObservedRequest;
 use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Example, Location, Param};
-use apiclient_view::unknown::{Span, Unknown, Why};
+use apiclient_view::unknown::{Span, Stands, Unknown, Why};
 
 use apiclient_window::Key;
 
@@ -21,7 +21,9 @@ use crate::fetch::{FetchRequest, site_of_origin};
 use crate::person_send::{self, Speaker, stripped};
 use crate::plain_words;
 use crate::record_detail::{Lines, Piece, Tone};
-use crate::request_text::{Payload, RequestText, fits, is_open, kind_word};
+use crate::request_text::{
+    Mark, Payload, RequestText, fits, is_made as stands_for_none, is_open, kind_word,
+};
 use crate::text_edit::TextEdit;
 use crate::wire_body;
 
@@ -53,6 +55,9 @@ pub struct Field {
     pub is_made: bool,
     /// It is an object of which nothing else is known.
     pub is_open: bool,
+    /// The page leaves it out where it has none, and whether the request does.
+    pub is_optional: bool,
+    pub is_left_out: bool,
     /// Of a member of the body: how many containers of that hold it, and its kind.
     pub depth: usize,
     pub kind: &'static str,
@@ -71,6 +76,8 @@ impl Default for Field {
             attacker: false,
             is_made: false,
             is_open: false,
+            is_optional: false,
+            is_left_out: false,
             depth: 0,
             kind: "",
             others: Vec::new(),
@@ -184,8 +191,10 @@ fn known(spans: &[Span]) -> Option<String> {
 
 /// Whether a part of it is nobody's.
 fn is_made(spans: &[Span]) -> bool {
-    let mut why = spans.iter().filter_map(|of| of.stands.as_ref());
-    why.any(|of| of.why == Why::Made)
+    spans
+        .iter()
+        .filter_map(|of| of.stands.as_ref())
+        .any(stands_for_none)
 }
 
 fn json(text: &str) -> Option<Value> {
@@ -295,6 +304,7 @@ fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
                 depth: n.depth.saturating_sub(1),
                 kind: kind_word(leaf),
                 others: leaf.others.clone(),
+                ..Field::default()
             });
         }
     }
@@ -326,7 +336,7 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
         let Some(unknown) = &of.unknown else {
             continue;
         };
-        let (name, ..) = called.next().expect("the text names each unknown");
+        let (name, _, mark) = called.next().expect("the text names each unknown");
         fields.push(Field {
             place: Place::Path(k),
             part: "path",
@@ -338,6 +348,8 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
             ),
             attacker: unknown.is_attackers(),
             is_made: is_made(std::slice::from_ref(of)),
+            is_optional: mark == Mark::LeftOut,
+            is_left_out: mark == Mark::LeftOut,
             ..Field::default()
         });
     }
@@ -354,7 +366,9 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
             name: p.name.clone(),
             value: p.stands.as_ref().map(|of| of.text.clone()).or(first),
             from: from.unwrap_or_else(|| FIXED.to_owned()),
-            is_made: p.stands.as_ref().is_some_and(|of| of.why == Why::Made),
+            is_made: p.stands.as_ref().is_some_and(stands_for_none),
+            is_optional: p.is_optional,
+            is_left_out: p.is_optional && p.stands.is_some(),
             attacker: p.unknown.as_ref().is_some_and(Unknown::is_attackers),
             others: examples.collect(),
             ..Field::default()
@@ -479,7 +493,7 @@ impl SendForm {
     pub fn missing(&self) -> Vec<&str> {
         self.fields
             .iter()
-            .filter(|f| f.value.is_none())
+            .filter(|f| f.value.is_none() && !f.is_left_out)
             .map(|f| f.name.as_str())
             .collect()
     }
@@ -488,6 +502,10 @@ impl SendForm {
     fn edited(&self) -> Option<Request> {
         let mut request = self.request.clone();
         for f in &self.fields {
+            if f.is_left_out {
+                leave_out(&mut request, f.place);
+                continue;
+            }
             let mut value = f.value.clone()?;
             let text = !matches!(f.place, Place::Header(_) | Place::Method);
             if self.request.form_submitted() && text {
@@ -562,6 +580,24 @@ impl SendForm {
     }
 }
 
+/// Has the request be one of which the page has none for the parameter.
+fn leave_out(request: &mut Request, of: Place) {
+    let Request::Recorded(a) = request else {
+        unreachable!("the page sent what stands there")
+    };
+    match of {
+        Place::Path(k) => a.address[k].text = None,
+        Place::Param(k) => {
+            let of = &mut a.params[k];
+            of.stands.get_or_insert_with(|| Stands {
+                text: String::new(),
+                why: Why::Made,
+            });
+        }
+        _ => unreachable!("only a parameter of the query is left out"),
+    }
+}
+
 fn fill_param(request: &mut Request, k: usize, value: String) {
     let row = match request {
         Request::Recorded(a) => a,
@@ -601,6 +637,8 @@ pub enum LineAct {
     Use(usize, usize),
     /// Field `0`, which holds nothing yet, given the empty text.
     Empty(usize),
+    /// Field `0`, which the page may leave out, left out or put in again.
+    LeaveOut(usize),
     /// The request spoken by the document at `0` of the ones it can speak as.
     Speaker(usize),
     /// The cookies sent, or not.
@@ -740,6 +778,7 @@ impl SendView {
             LineAct::Edit(k) if self.editing.as_ref().is_some_and(|(at, _)| *at == k) => return,
             LineAct::Edit(k) => {
                 self.commit();
+                self.form.fields[k].is_left_out = false;
                 self.edit(k);
                 return;
             }
@@ -760,6 +799,10 @@ impl SendView {
                 let f = &mut self.form.fields[k];
                 f.value.get_or_insert_default();
                 TYPED.clone_into(&mut f.from);
+            }
+            LineAct::LeaveOut(k) => {
+                self.commit();
+                self.form.fields[k].is_left_out = true;
             }
             LineAct::Speaker(k) => self.speaker = k,
             LineAct::Follow => {
@@ -824,17 +867,29 @@ impl SendView {
                     let (before, after) = e.halves();
                     (format!("{before}\u{2502}{after}"), Tone::Editing)
                 }
+                _ if f.is_left_out => (
+                    format!("{}: press to add it", plain_words::LEFT_OUT),
+                    Tone::Unknown,
+                ),
                 (_, Some(value)) if f.is_made => (value.clone(), Tone::Made),
                 (_, Some(value)) => (value.clone(), Tone::Input),
                 (_, None) => ("fill in".to_owned(), Tone::Unknown),
             };
             l.part((&f.name, &value), tone, Some(LineAct::Edit(k)), part);
-            if f.value.is_none() {
+            if f.value.is_none() && !f.is_left_out {
                 l.acting(
                     "  or use",
                     "an empty text",
                     Tone::Link,
                     Some(LineAct::Empty(k)),
+                );
+            }
+            if f.is_optional && !f.is_left_out {
+                l.acting(
+                    "  or",
+                    "leave it out",
+                    Tone::Link,
+                    Some(LineAct::LeaveOut(k)),
                 );
             }
             for (o, other) in f.others.iter().enumerate() {
@@ -1014,6 +1069,7 @@ mod tests {
                 })
                 .collect(),
             stands: None,
+            is_optional: false,
             domain: Default::default(),
         }];
         let node = |depth, name: Option<&str>, value| Node {
@@ -1277,6 +1333,7 @@ mod tests {
                 unknown: None,
                 examples: vec![example("b%20c"), example("a")],
                 stands: None,
+                is_optional: false,
                 domain: Default::default(),
             }],
             headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
@@ -1349,6 +1406,89 @@ mod tests {
         let r = v.form.filled().expect("every field holds a value");
         assert_eq!(r.body.as_deref(), Some(&br#"{"email": "a@b.test"}"#[..]));
         assert_eq!(v.warning(), None);
+    }
+
+    /// A parameter that the page leaves out where it has none is no part of the request until the person has it there.
+    #[test]
+    fn a_parameter_that_may_be_left_out() {
+        let mut a = record();
+        a.body = None;
+        let unknown = |name: &str| Span {
+            unknown: Some(tests_unknown(
+                false,
+                "reply 1 to GET https://a.test/cfg",
+                &[name],
+            )),
+            stands: Some(Stands {
+                text: format!("{name}-id"),
+                why: Why::Server(Some("GET /api/folders/".to_owned())),
+            }),
+            ..Span::default()
+        };
+        let optional = |name| Span {
+            is_optional: true,
+            ..unknown(name)
+        };
+        a.address = vec![
+            Span::own("/api/folders/"),
+            unknown("folder"),
+            Span::own("/list?after="),
+            optional("after"),
+            Span::own("&sort=name&before="),
+            optional("before"),
+        ];
+        let of = optional("limit");
+        (a.params[0].unknown, a.params[0].stands) = (of.unknown, of.stands);
+        (a.params[0].name, a.params[0].is_optional) = ("limit".to_owned(), true);
+        a.params[0].examples.truncate(1);
+        a.params[0].examples[0].text.clear();
+        let text = RequestText::new(&a);
+        assert!(
+            text.address
+                .ends_with("/api/folders/folder-id/list?sort=name"),
+            "{}",
+            text.address
+        );
+        assert_eq!(text.template, "/api/folders/<folder>/list?sort=name");
+        let mut v = SendView::new(SendForm::new(&a).expect("a form"), vec![]);
+        let shown = |v: &SendView| {
+            let all = v
+                .form
+                .fields
+                .iter()
+                .map(|of| (of.name.clone(), of.is_left_out));
+            all.collect::<Vec<_>>()
+        };
+        let named = |all: [(&str, bool); 4]| all.map(|(name, is_out)| (name.to_owned(), is_out));
+        let all = [
+            ("folder", false),
+            ("after", true),
+            ("before", true),
+            ("limit", true),
+        ];
+        assert_eq!(shown(&v), named(all));
+        assert!(
+            v.form.fields[0]
+                .from
+                .ends_with("GET /api/folders/ lists them")
+        );
+        assert_eq!(
+            v.form.filled().expect("all are known or left out").address,
+            text.address
+        );
+        typed(&mut v, 1, "9");
+        typed(&mut v, 3, "5");
+        let address = v.form.filled().expect("all are known or left out").address;
+        assert!(
+            address.ends_with("/folder-id/list?after=9&sort=name&limit=5"),
+            "{address}"
+        );
+        v.act(LineAct::LeaveOut(1));
+        let address = v.form.filled().expect("all are known or left out").address;
+        assert!(
+            address.ends_with("/folder-id/list?sort=name&limit=5"),
+            "{address}"
+        );
     }
 
     /// A reply's JSON is laid out with its tokens untouched, and any other text stands as it came.

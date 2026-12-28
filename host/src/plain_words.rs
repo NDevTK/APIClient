@@ -203,6 +203,10 @@ fn stands(why: &Why) -> String {
         Why::Elsewhere(said) => format!("as in {said}"),
         Why::Asked => "the page compares it with this".to_owned(),
         Why::Page(place) => format!("the page's code has it at {place}"),
+        Why::Server(None) => "it stands for an identifier that the server gives".to_owned(),
+        Why::Server(Some(lists)) => {
+            format!("it stands for an identifier that the server gives: {lists} lists them")
+        }
         Why::Made => "made up, to be replaced".to_owned(),
     }
 }
@@ -211,6 +215,9 @@ fn stands(why: &Why) -> String {
 pub const OPEN: &str = "an object that the caller makes; its fields are not known";
 /// The same of one of which some fields are known.
 pub const MORE: &str = "and more that the caller makes";
+
+/// What becomes of a parameter that the page sends only where it has one.
+pub const LEFT_OUT: &str = "left out, as by the page where it has none";
 
 /// Where a value comes from, and why that stands for it where it is not known.
 pub fn from_and_why(from: String, spans: &[Span]) -> String {

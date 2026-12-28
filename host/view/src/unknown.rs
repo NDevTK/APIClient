@@ -79,6 +79,9 @@ pub enum Why {
     Asked,
     /// The page's code has it there by default, or in an object that has all members of this one: where.
     Page(String),
+    /// It stands for an identifier that the server gives, which nobody has who asked it for none: it is named by its thing. The request that lists
+    /// those, where the run knows one: a person sends that first and takes one from the reply.
+    Server(Option<String>),
     /// Nobody's: a filler by what the page does with the value, by its key or by its type, which is to be shown as made up.
     Made,
 }
@@ -99,6 +102,8 @@ pub struct Span {
     pub called: Option<String>,
     /// Only where there is no text.
     pub stands: Option<Stands>,
+    /// The page leaves the parameter of the query that it stands in out where there is none: so may the person.
+    pub is_optional: bool,
 }
 
 impl Span {

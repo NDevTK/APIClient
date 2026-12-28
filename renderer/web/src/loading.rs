@@ -5,9 +5,11 @@
 //! is kept as a file. The next diffs build: the two views in a shadow tree of the browser's, and a view of PDF. Absence shows as: the bare
 //! texts of a sitemap one behind the other.
 
+use crate::load_timing;
 use crate::picture_document;
 use crate::platform;
 use crate::scan;
+use crate::visit::Sizes;
 use crate::window;
 use renderer_base::{Text, Work};
 use renderer_dom::node::{self, Node};
@@ -109,6 +111,11 @@ pub fn feed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>,
         Comes::Picture => unreachable!("it has no text"),
     };
     Reads::of(mem, frame).feed(mem, given);
+}
+
+/// The last of the bytes of the document whose realm runs came, of which there were so many.
+pub fn is_whole(interpreter: &Interpreter<'_>, mem: &mut Mem, sizes: Sizes) {
+    load_timing::ends(interpreter, mem, sizes);
 }
 
 /// It had all of it.

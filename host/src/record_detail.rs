@@ -317,7 +317,7 @@ fn input_value(l: &mut Lines, i: &Input) {
 
 fn toned(mark: Mark) -> Tone {
     match mark {
-        Mark::Unknown => Tone::Unknown,
+        Mark::Unknown | Mark::LeftOut => Tone::Unknown,
         Mark::Made => Tone::Made,
         Mark::Seen | Mark::Computed | Mark::Example => Tone::Plain,
     }

@@ -41,6 +41,7 @@ pub use renderer_page::picture::{Further, Picture, ScrollArea};
 pub use renderer_page::{
     Act, Aim, Answer, Area, Around, Asks, Became, Browser, Choice, Client, Comes, Destination,
     Edit, Ends, Entry, File, Filter, Flags, Framing, Happened, Heard, Hints, How, Images, Keys,
-    Noted, Pointer, Post, Reply, Says, Sent, Visit, Wants, Window, fragment_of, others, picker,
+    Load, Navigated, NavigationType, Noted, Pointer, Post, Reply, Says, Sent, Sizes, TextPiece,
+    Timing, Visit, Wants, Window, fragment_of, others, picker,
 };
 pub use step::{Key, Step};
