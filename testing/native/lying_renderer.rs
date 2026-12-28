@@ -311,6 +311,21 @@ fn piece() -> Says {
     }
 }
 
+/// As the document that the zone numbers behind the page's own.
+fn by_next(mut message: ToHost) -> Act {
+    match &mut message {
+        ToHost::Ask { document, .. } | ToHost::Part { document, .. } => *document = Document(2),
+        _ => unreachable!("no other is said here"),
+    }
+    asks(message)
+}
+
+/// A cookie, whichever host it is for.
+fn sets_cookie() -> ToHost {
+    let cookie = Str::new("a=1; Path=/").expect("it is short");
+    did_of(Did::Cookie { cookie })
+}
+
 struct Lie {
     what: &'static str,
     /// Whether the renderer goes on behind it. Of a solver's, whether the visit does.
@@ -482,6 +497,7 @@ fn lies(own: &str) -> Vec<Lie> {
     let post = |of: &mut Shape<'_>| *of.method = Str::new("POST").expect("short");
     let json = [("Content-Type", "application/json")];
     let by_script = |of: &mut Shape<'_>| *of.destination = Destination::None;
+    let far = |path: &str| own(path).replace("localhost", "far.test");
     let of_visits = of_visits.into_iter().chain([
         (
             "deletes elsewhere without CORS",
@@ -587,6 +603,54 @@ fn lies(own: &str) -> Vec<Lie> {
             ],
         ),
         (
+            "has a cookie of a document that a window without a frame would show",
+            false,
+            vec![
+                asks(for_frame(ask(1, &far("bank")))),
+                Hears(1),
+                by_next(sets_cookie()),
+            ],
+        ),
+        (
+            "asks as a document that a window without a frame would show",
+            false,
+            vec![
+                asks(for_frame(ask(1, &far("bank")))),
+                Hears(1),
+                by_next(ask(2, &own("behind"))),
+            ],
+        ),
+        (
+            "has a frame go to an address that is none",
+            false,
+            vec![
+                asks(for_frame(ask(1, "x"))),
+                Hears(1),
+                by_next(sets_cookie()),
+            ],
+        ),
+        (
+            "has a cookie of a document of another site that its server does not send",
+            false,
+            vec![
+                enters(),
+                asks(for_frame(ask(1, &far("nothing")))),
+                Hears(1),
+                by_next(sets_cookie()),
+            ],
+        ),
+        (
+            "has frames whose servers send no document",
+            true,
+            vec![
+                enters(),
+                asks(for_frame(ask(1, &own("nothing")))),
+                Hears(1),
+                asks(for_frame(ask(2, &far("nothing")))),
+                Hears(2),
+            ],
+        ),
+        (
             "reports what is no report",
             false,
             crosses(&own(""), &json, |of| {
@@ -675,6 +739,9 @@ fn renderer() -> ! {
     if let Some((own, what)) = address.split_once("/left-by/") {
         does_as_it_is_left(&mut channel, reader, own, what);
     }
+    if let Some(own) = address.strip_suffix("/fills") {
+        fills_the_jar(&mut channel, reader, own);
+    }
     if let Some(own) = address.strip_suffix("/spells") {
         spells_its_address(&mut channel, reader, own);
     }
@@ -762,6 +829,12 @@ fn next(
 fn answer(asked: &Asked) -> Sends {
     if asked.path == "/later" {
         std::thread::sleep(Duration::from_millis(200));
+    }
+    if asked.path == "/nothing" {
+        return Sends {
+            bytes: "HTTP/1.1 204 No Content\r\n\r\n".into(),
+            closes: false,
+        };
     }
     let length = if asked.path == "/slow" { 9 } else { 3 };
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ";
@@ -1616,6 +1689,51 @@ fn a_sandboxed_page_sets_no_cookie(programs: &Programs) -> Result<(), String> {
         .ok_or_else(|| format!("{seen:?}"))
 }
 
+/// How many cookies it sets, each as long as this.
+const COOKIES: (usize, usize) = (3000, 2000);
+
+/// It sets cookies without an end to see, and asks for something with those that are kept.
+fn fills_the_jar(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    for at in 0..COOKIES.0 {
+        let cookie = format!("c{at}={}; Path=/", "x".repeat(COOKIES.1));
+        let cookie = Str::new(cookie).expect("it is short");
+        did_so(channel, Did::Cookie { cookie });
+    }
+    let after = with(ask(1, &format!("{own}/after")), |message| {
+        if let ToHost::Ask { credentials, .. } = message {
+            *credentials = Credentials::Include;
+        }
+    });
+    channel.write_all(&frame(&after)).expect("the zone hears");
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// Of the cookies that a site sets as many are kept as Chrome 159 keeps, and the last of them.
+fn a_jar_has_an_end(programs: &Programs) -> Result<(), String> {
+    let cookies = Arc::new(Mutex::new(String::new()));
+    let kept = cookies.clone();
+    let server: Server = Arc::new(move |asked: &Asked| {
+        if let Some((_, of)) = asked.headers.iter().find(|(name, _)| name == "cookie") {
+            kept.lock().expect("no other died").clone_from(of);
+        }
+        answer(asked)
+    });
+    let mut host = Host::start(programs, "fills", server, "/fills", Has::default());
+    if !waits_for(&mut host, "/after", Duration::from_secs(60))? {
+        return Err(host.states("the page does not go on".to_owned()));
+    }
+    host.stop()?;
+    let seen = cookies.lock().expect("no other died");
+    let count = seen.split("; ").count();
+    let last = format!("c{}=", COOKIES.0 - 1);
+    let is_right = (150..=180).contains(&count) && seen.contains(&last);
+    is_right
+        .then_some(())
+        .ok_or_else(|| format!("{count} cookies are kept"))
+}
+
 /// What a server says on a socket that a page gave up as it was left does nothing to the host.
 fn a_left_page_gives_up_its_socket(programs: &Programs) -> Result<(), String> {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
@@ -1955,6 +2073,9 @@ fn main() {
     }
     if let Err(why) = a_sandboxed_page_sets_no_cookie(&programs) {
         failed.push(format!("a page in a sandbox that sets a cookie: {why}"));
+    }
+    if let Err(why) = a_jar_has_an_end(&programs) {
+        failed.push(format!("a page that sets cookies without end: {why}"));
     }
     if let Err(why) = a_left_page_gives_up_its_socket(&programs) {
         failed.push(format!(

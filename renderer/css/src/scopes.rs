@@ -63,6 +63,11 @@ impl Scopes {
         &self.all[usize::from(DOCUMENT)]
     }
 
+    /// Has the document go by other rules.
+    pub fn exchange(&mut self, document: Arc<Rules>) {
+        self.all[usize::from(DOCUMENT)] = document;
+    }
+
     /// Has the tree of the root go by these rules behind those of the browser. None where it goes by them already, and else the number that
     /// they have if no other tree goes by them: what was found out under that number is of others.
     pub fn put(
@@ -177,6 +182,16 @@ impl Memos {
         }
     }
 
+    /// The document goes by these rules now. Whether what elements say of themselves stays, as it does where the rules ask the same of what
+    /// is around one.
+    pub fn exchange(&mut self, rules: &Rules) -> bool {
+        let Some(own) = self.all.get_mut(usize::from(DOCUMENT)) else {
+            return true;
+        };
+        *own = own.take().and_then(|memo| memo.under(rules));
+        own.is_some()
+    }
+
     /// That of the rules with the number.
     pub fn of(&mut self, rules: &Rules, store: &Store, set: u16) -> &mut Memo {
         let place = usize::from(set);
@@ -195,6 +210,15 @@ impl Memos {
         for set in sets.iter() {
             if let Some(Some(memo)) = self.all.get_mut(usize::from(set)) {
                 memo.forget(r);
+            }
+        }
+    }
+
+    /// See `Memo::hangs_elsewhere`.
+    pub fn hang_elsewhere(&mut self, sets: Sets, r: Ref<Node>) {
+        for set in sets.iter() {
+            if let Some(Some(memo)) = self.all.get_mut(usize::from(set)) {
+                memo.hangs_elsewhere(r);
             }
         }
     }

@@ -8,14 +8,14 @@
 //! record. "Secure" connections (§5.7 step 13) are the caller's to decide, as the user agent defines them.
 //!
 //! Modelled fields of §5.7 Storage Model: name, value, expiry-time, domain, path, creation-time, host-only,
-//! secure-only, http-only and same-site. The persistent-flag is read only when the session is over, and the
-//! last-access-time only by "remove excess cookies", a MAY this store does not take.
+//! secure-only, http-only, same-site and last-access-time. The persistent-flag is read only when the session is over.
 
 #[cfg(test)]
 mod chrome_rows;
+mod excess;
 
 pub use cookies::{Host, Ignored, SameSite, Source, Uri};
-use cookies::{domain_match, path_match};
+use cookies::{Priority, domain_match, path_match};
 
 /// A retrieval's type and same-site status (§5.8.1 The Cookie Header Field, §5.8.2 Non-HTTP APIs), with the
 /// facts §5.8.3 step 3's SameSite requirement reads of an HTTP one.
@@ -45,7 +45,54 @@ struct Cookie {
     secure_only: bool,
     http_only: bool,
     same_site: SameSite,
+    priority: Priority,
+    /// The last-access-time, by which too many of them go. As in Chrome 159 it is as much as `USED` behind.
+    used: i64,
 }
+
+impl Cookie {
+    /// §5.8.3 step 3.
+    fn is_for(&self, uri: Uri<'_>, retrieval: Retrieval) -> bool {
+        let c = self;
+        let host = uri.host.text();
+        let host_name = matches!(uri.host, Host::Domain(_));
+        let path = uri.path.as_bytes();
+        let domain = if c.host_only {
+            host == c.domain.as_slice()
+        } else {
+            domain_match(host, host_name, &c.domain)
+                && !(!c.domain_is_ip
+                    && public_suffix::is_public_suffix(
+                        std::str::from_utf8(&c.domain).expect("CHAR is ASCII"),
+                    ))
+        };
+        let same_site = match (c.same_site, retrieval) {
+            (SameSite::None, _) => true,
+            (_, Retrieval::NonHttp { same_site }) => same_site,
+            (
+                s,
+                Retrieval::Http {
+                    same_site,
+                    safe_method,
+                    top_level_navigation,
+                },
+            ) => {
+                same_site
+                    || (matches!(s, SameSite::Lax | SameSite::Default)
+                        && safe_method
+                        && top_level_navigation)
+            }
+        };
+        domain
+            && path_match(path, &c.path)
+            && (!c.secure_only || uri.secure)
+            && !(c.http_only && matches!(retrieval, Retrieval::NonHttp { .. }))
+            && same_site
+    }
+}
+
+/// So many seconds after the last use another one counts.
+const USED: i64 = 60;
 
 /// One cookie store.
 #[derive(Default)]
@@ -109,6 +156,8 @@ impl Jar {
             secure_only: c.secure_only,
             http_only: c.http_only,
             same_site: c.same_site,
+            priority: c.priority,
+            used: now,
         };
         // Step 23.
         if let Some(i) = self.cookies.iter().position(|c| {
@@ -129,13 +178,18 @@ impl Jar {
             }
         }
         // Step 24, then the eviction a cookie that is already expired needs.
+        let is_expired = cookie.expiry < now;
         self.cookies.push(cookie);
         self.evict_expired(now);
+        if !is_expired {
+            self.evict_excess(now);
+        }
         Ok(())
     }
 
     /// §5.8.3 Retrieval Algorithm: the cookie-string for `uri`, empty when no cookie is retrieved.
     pub fn cookie_string(&mut self, uri: Uri<'_>, retrieval: Retrieval, now: i64) -> Vec<u8> {
+        self.uses(uri, retrieval, now);
         let list = self.retrieve(uri, retrieval, now);
         // Step 6.
         let mut out = Vec::new();
@@ -154,6 +208,7 @@ impl Jar {
 
     /// The names of the cookies `cookie_string` answers, in its order, an empty one a cookie with no name.
     pub fn cookie_names(&mut self, uri: Uri<'_>, retrieval: Retrieval, now: i64) -> Vec<Vec<u8>> {
+        self.uses(uri, retrieval, now);
         let list = self.retrieve(uri, retrieval, now);
         list.iter().map(|c| c.name.clone()).collect()
     }
@@ -200,50 +255,19 @@ impl Jar {
             .collect()
     }
 
+    /// Those that `uri` retrieves are used now: §5.8.3 step 5.
+    fn uses(&mut self, uri: Uri<'_>, retrieval: Retrieval, now: i64) {
+        let its = self.cookies.iter_mut();
+        let its = its.filter(|c| now - c.used >= USED && c.is_for(uri, retrieval));
+        its.for_each(|c| c.used = now);
+    }
+
     /// §5.8.3 steps 1 to 4: the cookies `uri` retrieves, in the order step 4 sorts them.
     fn retrieve(&mut self, uri: Uri<'_>, retrieval: Retrieval, now: i64) -> Vec<&Cookie> {
         self.evict_expired(now);
-        let host = uri.host.text();
-        let host_name = matches!(uri.host, Host::Domain(_));
-        let path = uri.path.as_bytes();
         // Step 3.
-        let mut list: Vec<&Cookie> = self
-            .cookies
-            .iter()
-            .filter(|c| {
-                let domain = if c.host_only {
-                    host == c.domain.as_slice()
-                } else {
-                    domain_match(host, host_name, &c.domain)
-                        && !(!c.domain_is_ip
-                            && public_suffix::is_public_suffix(
-                                std::str::from_utf8(&c.domain).expect("CHAR is ASCII"),
-                            ))
-                };
-                let same_site = match (c.same_site, retrieval) {
-                    (SameSite::None, _) => true,
-                    (_, Retrieval::NonHttp { same_site }) => same_site,
-                    (
-                        s,
-                        Retrieval::Http {
-                            same_site,
-                            safe_method,
-                            top_level_navigation,
-                        },
-                    ) => {
-                        same_site
-                            || (matches!(s, SameSite::Lax | SameSite::Default)
-                                && safe_method
-                                && top_level_navigation)
-                    }
-                };
-                domain
-                    && path_match(path, &c.path)
-                    && (!c.secure_only || uri.secure)
-                    && !(c.http_only && matches!(retrieval, Retrieval::NonHttp { .. }))
-                    && same_site
-            })
-            .collect();
+        let its = self.cookies.iter();
+        let mut list: Vec<&Cookie> = its.filter(|c| c.is_for(uri, retrieval)).collect();
         // Step 4: longer paths first, then earlier creation-times.
         list.sort_by(|a, b| {
             b.path
