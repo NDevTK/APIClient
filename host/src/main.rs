@@ -16,6 +16,7 @@ mod data_url;
 mod download_box;
 mod download_name;
 mod downloads;
+mod edit_line;
 mod egress_list;
 mod embedder_policy;
 mod embeds;
@@ -26,6 +27,8 @@ mod find_bar;
 mod font_service;
 mod gap_list;
 mod grant_store;
+mod history_page;
+mod history_store;
 mod lettering;
 mod navigation_controller;
 mod opener_policy;
@@ -53,9 +56,12 @@ mod record_row;
 mod request_text;
 mod row_parts;
 mod screen;
+mod search_engine;
 mod send_form;
 mod session;
+mod session_store;
 mod solving;
+mod suggestions;
 mod tab_icon;
 mod tab_strip_model;
 mod text_edit;
@@ -76,8 +82,11 @@ use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
 use apiclient_zone::record_store::RecordStore;
 
+use history_store::HistoryStore;
 use process_singleton::{Asked, ProcessSingleton};
+use search_engine::SearchEngine;
 use session::Session;
+use session_store::SessionStore;
 
 /// The value of an option of the command line.
 fn option(name: &str) -> Option<String> {
@@ -351,7 +360,7 @@ pub fn refused(r: &Refused) -> ! {
     std::process::exit(1);
 }
 
-const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--window-size=<width>,<height>] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
+const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--window-size=<width>,<height>] [--restore-last-session] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
 
 /// `link`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where it has it
 /// already.
@@ -394,7 +403,11 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
     let downloads = downloads.or_else(apiclient_sandbox::platform::downloads);
     let downloads = downloads.unwrap_or_else(|| Path::new(&dir).join("Downloads"));
     let zooms = zoom_levels::ZoomLevels::at(&profile.zoom_levels());
-    let mut session = Session::new(pump, net, zone, store, fonts, downloads, zooms);
+    let visited = HistoryStore::at(&profile.history(), history_store::now());
+    let windows = SessionStore::at(&profile.session());
+    let engine = SearchEngine::at(&profile.search_engine());
+    let kept = (zooms, visited, windows, engine);
+    let mut session = Session::new(pump, net, zone, store, fonts, downloads, kept);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {
         session.disable_solver();
@@ -408,6 +421,9 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
         let width = panel_width::PanelWidth::at(&profile.panel_width());
         let is_panel_open = panel_opens(&width);
         session.show(link, confirm, (width, is_panel_open));
+    }
+    if has("--restore-last-session") {
+        session.restores();
     }
     session.starts(seed);
     session.run();
