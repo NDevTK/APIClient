@@ -108,6 +108,29 @@ pub fn request(to: To<'_>) -> FetchRequest {
     }
 }
 
+/// The page of an attacker that a finding is shown from: of a site of its own, as whom the browser opens the address that proves it. It has no
+/// referrer to give, since the path that found it had none.
+pub fn attackers_page() -> DocumentRecord {
+    let url = "https://attacker.test/";
+    DocumentRecord {
+        name: ROOT.to_owned(),
+        url: url.to_owned(),
+        origin: origin_of_url(&Url::parse(url, None).expect("it is an address")),
+        referrer_policy: ReferrerPolicy::NoReferrer,
+        record: DocRecord {
+            reach: Reach::Observed,
+            driven: false,
+            pinned: false,
+        },
+        is_worker: false,
+        is_cross_site: false,
+        sandbox: Flags::NONE,
+        embedder: embedder_policy::Policy::UnsafeNone,
+        is_secure: true,
+        permissions: Arc::default(),
+    }
+}
+
 /// What a link of the document `by` has the person keep, within its origin. One that leads to another is a navigation as every other, which ends
 /// in a file (measured, Chrome 159).
 pub fn file(address: &str, by: &DocumentRecord, is_own: bool) -> FetchRequest {
@@ -160,6 +183,8 @@ pub struct Document {
     pub stream: Option<u64>,
     /// How long they were before their codings, of one that has all.
     pub length: u64,
+    /// See `Response::is_for_own_site`.
+    pub is_for_own_site: bool,
     /// When the navigation began, how it leads here, and what is said of its request.
     pub began: Instant,
     pub how: NavigationType,
@@ -228,6 +253,7 @@ pub fn document(
         began: response.timing.began(),
         how,
         length: response.length,
+        is_for_own_site: response.is_for_own_site,
         referrer: response.referrer.unwrap_or_default(),
         refresh: isomorphic(&refresh),
         status: response.status,
@@ -298,6 +324,7 @@ mod tests {
                 referrer: None,
                 violates: Box::default(),
                 is_posted: false,
+                is_for_own_site: false,
                 timing: crate::fetch_timing::FetchTiming::now(),
                 length: 0,
             };

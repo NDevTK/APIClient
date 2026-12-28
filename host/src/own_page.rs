@@ -176,6 +176,7 @@ impl OwnPage {
             stream: None,
             length: self.of.document.len() as u64,
             is_anew: false,
+            is_for_own_site: false,
         }
     }
 }

@@ -34,6 +34,8 @@ pub struct Solved<'a> {
     pub address: &'a str,
     /// Its origin, serialized.
     pub partition: &'a str,
+    /// See `Page::is_for_own_site`.
+    pub is_for_own_site: bool,
 }
 
 /// An identity over fields of which none is mistaken for two: each stands behind its length.
@@ -158,10 +160,10 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
                 class: InputClass::Domain,
             })
             .collect(),
-        not_asked: if finding.not_asked {
-            vec![RequestPart::Query]
-        } else {
-            Vec::new()
+        not_asked: {
+            let query = finding.not_asked.then_some(RequestPart::Query);
+            let site = page.is_for_own_site.then_some(RequestPart::Site);
+            query.into_iter().chain(site).collect()
         },
         is_apart: sandbox.is_alone(),
         is_silent: !sandbox.may_show_dialogs(),
@@ -908,6 +910,7 @@ mod tests {
         let page = Solved {
             address: "https://a.test/",
             partition: "https://a.test",
+            is_for_own_site: false,
         };
         let of = |given| {
             let row = record(&page, &record_of(given), None, &Told::default());
@@ -919,29 +922,32 @@ mod tests {
         assert_eq!(of(1), (RecordClass::PlainApi, false, 0));
     }
 
-    /// The person opens it as if they had typed it, with the cookies of the site.
+    fn finding_at(page: &str, address: &str, is_for_own_site: bool) -> FindingRow {
+        let of = Finding {
+            sink: Str::new("innerHTML").unwrap(),
+            sources: List::new(vec![]).unwrap(),
+            steps: List::new(vec![Step::Open {
+                address: Str::new(address).unwrap(),
+                name: None,
+                referrer: None,
+            }])
+            .unwrap(),
+            request: None,
+            not_asked: false,
+            sandbox: 0,
+        };
+        let page = Solved {
+            address: page,
+            partition: "https://a.test",
+            is_for_own_site,
+        };
+        finding(&page, &of)
+    }
+
     #[test]
     fn no_other_sites_address_is_there_to_open() {
-        let text = |of: &str| Str::new(of).unwrap();
         let is_offered = |page: &str, address: &str| {
-            let of = Finding {
-                sink: Str::new("innerHTML").unwrap(),
-                sources: List::new(vec![]).unwrap(),
-                steps: List::new(vec![Step::Open {
-                    address: text(address),
-                    name: None,
-                    referrer: None,
-                }])
-                .unwrap(),
-                request: None,
-                not_asked: false,
-                sandbox: 0,
-            };
-            let page = Solved {
-                address: page,
-                partition: "https://a.test",
-            };
-            crate::poc_steps::address_to_open(&finding(&page, &of)).is_some()
+            crate::poc_steps::address_to_open(&finding_at(page, address, false)).is_some()
         };
         assert!(is_offered("https://a.test/x", "https://a.test/y?z#w"));
         for other in [
@@ -953,6 +959,18 @@ mod tests {
             assert!(!is_offered("https://a.test/x", other), "{other}");
         }
         assert!(!is_offered("about:srcdoc", "data:,x"));
+    }
+
+    /// The solver runs the document that the visit got. Whether an attacker's link gets the same is not known where the visit was asked for
+    /// with more.
+    #[test]
+    fn what_only_the_sites_own_request_has_is_said_of_a_finding() {
+        let of = |is_for_own_site| {
+            let row = finding_at("https://a.test/x", "https://a.test/x#y", is_for_own_site);
+            crate::plain_words::not_asked(&row.not_asked)
+        };
+        assert_eq!(of(false), None);
+        assert!(of(true).unwrap().contains("comes from another site"));
     }
 
     #[test]

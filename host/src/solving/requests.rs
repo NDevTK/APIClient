@@ -637,6 +637,7 @@ pub mod tests {
             referrer: None,
             violates: Box::default(),
             is_posted: false,
+            is_for_own_site: false,
             timing: crate::fetch_timing::FetchTiming::now(),
             length: 0,
         }
