@@ -4,9 +4,9 @@
 //! ends, and an iteration where somebody hears of it. Between those the style at a time is found when it is asked, so an endless
 //! animation costs nothing while nobody looks.
 //!
-//! Residual. Not covered: timelines of scrolling, for which there is no interface; animations of pseudo-elements; and observers of a box
-//! that an animation moves, which look where one begins or ends. The next diffs build: the style of a pseudo-element with its effects;
-//! frames while an observer watches what moves; and timelines by what scrolls. Absence shows as: `::before` that stands still.
+//! Residual. Not covered: animations of pseudo-elements; and observers of a box that an animation moves, which look where one begins or
+//! ends. The next diffs build: the style of a pseudo-element with its effects; and frames while an observer watches what moves. Absence
+//! shows as: `::before` that stands still.
 
 pub mod argument;
 pub mod css;
@@ -15,6 +15,7 @@ pub mod keyframes;
 pub mod members;
 pub mod moving;
 pub mod playback;
+pub mod timeline;
 pub mod timing;
 
 use crate::member::thread;
@@ -72,7 +73,13 @@ pub mod of {
     pub const IS_PLAYED: u32 = 19;
     /// When its last event was due, or null.
     pub const TOLD: u32 = 20;
-    pub const COUNT: usize = 21;
+    /// Its style names a timeline that is no clock, and from where to where of that it goes: see `timeline`.
+    pub const LINKED: u32 = 21;
+    pub const FROM: u32 = 22;
+    pub const TO: u32 = 23;
+    /// It is at an end of that, and what scrolls goes no further.
+    pub const AT_LIMIT: u32 = 24;
+    pub const COUNT: usize = 25;
 }
 
 const NOTHING: Value = Value::int(0);
@@ -172,6 +179,9 @@ pub fn begins(interpreter: &Interpreter<'_>, mem: &mut Mem) {
 /// The timeline's current time.
 fn timeline_time(interpreter: &Interpreter<'_>, mem: &Mem, animation: Value) -> Option<f64> {
     let timeline = cell(mem, animation, of::TIMELINE);
+    if let Some(time) = timeline::time_of(mem, timeline) {
+        return time;
+    }
     (timeline != Value::NULL)
         .then(|| clock(interpreter, mem) - number(mem, timeline, 0).unwrap_or_default())
 }
@@ -182,14 +192,26 @@ pub(crate) fn timing(store: &Store, mem: &Mem, effect: Value) -> Timing {
     let (fill, direction) = (word(effect::FILL), word(effect::DIRECTION));
     let fill = timing::FILLS.iter().find(|of| of.0 == fill);
     let direction = timing::DIRECTIONS.iter().find(|of| of.0 == direction);
+    let delays = [effect::DELAY, effect::END_DELAY].map(|i| number(i).unwrap_or_default());
+    let (duration, iterations) = (
+        number(effect::DURATION),
+        number(effect::ITERATIONS).unwrap_or(1.0),
+    );
+    let animation = cell(mem, effect, effect::ANIMATION);
+    let is_on_one = animation != Value::NULL && timeline::is_on_one(mem, animation);
+    let [duration, delay, end_delay] = match is_on_one {
+        true => timeline::normalized(timeline::span(mem, animation), duration, iterations, delays),
+        false => [duration.unwrap_or_default(), delays[0], delays[1]],
+    };
     Timing {
-        delay: number(effect::DELAY).unwrap_or_default(),
-        end_delay: number(effect::END_DELAY).unwrap_or_default(),
+        delay,
+        end_delay,
         fill: fill.expect("a word of its type").1,
         iteration_start: number(effect::ITERATION_START).unwrap_or_default(),
-        iterations: number(effect::ITERATIONS).unwrap_or(1.0),
-        duration: number(effect::DURATION).unwrap_or_default(),
+        iterations,
+        duration,
         direction: direction.expect("a word of its type").1,
+        is_at_limit: is_on_one && cell(mem, animation, of::AT_LIMIT) == Value::TRUE,
     }
 }
 
@@ -299,6 +321,10 @@ pub(crate) fn target(mem: &Mem, animation: Value) -> Option<Ref<Node>> {
 /// §4.6.7 Relevant animations: "current" or "in effect".
 fn is_relevant(interpreter: &Interpreter<'_>, mem: &Mem, animation: Value) -> bool {
     let effect = cell(mem, animation, of::EFFECT);
+    // What scrolls may bring it back.
+    if effect != Value::NULL && timeline::is_linked(mem, animation) {
+        return true;
+    }
     if effect == Value::NULL || state(interpreter, mem, animation) == State::Idle {
         return false;
     }

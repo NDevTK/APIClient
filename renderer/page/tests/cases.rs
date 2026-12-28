@@ -1432,6 +1432,11 @@ fn a_key_asks_for_the_menu_as_in_chrome() {
 }
 
 #[test]
+fn a_scroller_moves_animations_as_in_chrome() {
+    check("scroll-timelines");
+}
+
+#[test]
 fn a_selection_beyond_the_edge() {
     check("selection-scrolls");
 }

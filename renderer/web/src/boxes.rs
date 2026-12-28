@@ -1104,6 +1104,22 @@ impl<'a> View<'a> {
         self.laid
     }
 
+    /// Where an element is along an axis from the corner of what is seen of a box that scrolls it, or of the window for the document, and how long,
+    /// as if nothing were scrolled.
+    pub fn resting_in(&self, r: Ref<Node>, scroller: Ref<Node>, axis: usize) -> Option<[f64; 2]> {
+        let own = self.resting_rects(r);
+        let own = (!own.is_empty()).then(|| around(&own))?;
+        let from = match self.mem().get(scroller).is_a(renderer_dom::Kind::Document) {
+            true => 0.0,
+            false => {
+                let (box_of, by) = self.laid.inside_of(scroller)?;
+                let corner = around(&self.resting_rects(scroller))[axis];
+                corner + (by[axis] + client_corner(&box_of)[axis]).pixels()
+            }
+        };
+        Some([own[axis] - from, own[axis + 2]])
+    }
+
     /// See `Laid::is_resting`.
     pub fn resting(&self) -> Laid<'a> {
         Laid {

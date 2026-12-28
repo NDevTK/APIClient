@@ -29,11 +29,205 @@ pub struct Named {
     pub name: Vec<u16>,
     /// The duration is 0 for `auto`.
     pub timing: Timing,
+    pub is_auto: bool,
+    pub line: Line,
+    /// Which part of the timeline it goes over.
+    pub range: [Edge; 2],
     pub iterations: f64,
     pub direction: &'static str,
     pub fill: &'static str,
     pub is_paused: bool,
     pub composite: &'static str,
+}
+
+/// `animation-timeline`: css-animations-2 §2.2 "The animation-timeline property" with the notations of scroll-animations-1.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Line {
+    /// The time of the page.
+    Document,
+    None,
+    Named(String),
+    Scroll(Scroller, Axis),
+    View(Axis, [Option<Offset>; 2]),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scroller {
+    Root,
+    Nearest,
+    Own,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Axis {
+    Block,
+    Inline,
+    X,
+    Y,
+}
+
+/// So many pixels and percent.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Offset {
+    pub pixels: f64,
+    pub percent: f64,
+}
+
+/// `animation-range-start` or `-end`: a place in the timeline, or in a part of that by its name. Both are none for `normal`.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Edge {
+    pub part: Option<String>,
+    pub at: Option<Offset>,
+}
+
+impl Axis {
+    fn of(word: &str) -> Option<Axis> {
+        Some(match word {
+            "block" => Axis::Block,
+            "inline" => Axis::Inline,
+            "x" => Axis::X,
+            "y" => Axis::Y,
+            _ => return None,
+        })
+    }
+}
+
+impl Offset {
+    /// Of a computed length or percentage.
+    ///
+    /// Residual. Not covered: one that is both and more than their sum, by `min()` and its like. The next diff builds: the calculation kept as it is,
+    /// with the range that it is a share of. Absence shows as: a range that ends at `min(50%, 200px)` and goes to the end.
+    fn of(text: &str) -> Option<Offset> {
+        let text = text.trim();
+        let mut all = Offset::default();
+        let sum = text
+            .strip_prefix("calc(")
+            .and_then(|of| of.strip_suffix(')'));
+        let mut sign = 1.0;
+        for word in sum.unwrap_or(text).split_whitespace() {
+            match word {
+                "+" => sign = 1.0,
+                "-" => sign = -1.0,
+                "0" => {}
+                word => {
+                    if let Some(percent) = word.strip_suffix('%') {
+                        all.percent += sign * percent.parse::<f64>().ok()?;
+                    } else {
+                        all.pixels += sign * word.strip_suffix("px")?.parse::<f64>().ok()?;
+                    }
+                }
+            }
+        }
+        Some(all)
+    }
+}
+
+/// The words of a text, each function with what is in it as one.
+fn words(text: &str) -> Vec<&str> {
+    let (mut all, mut from, mut depth) = (Vec::new(), 0, 0);
+    for (at, c) in text.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ' ' if depth == 0 => {
+                all.push(&text[from..at]);
+                from = at + 1;
+            }
+            _ => {}
+        }
+    }
+    all.push(&text[from..]);
+    all.retain(|word| !word.is_empty());
+    all
+}
+
+fn line(text: &str) -> Line {
+    let inside = |name: &str| text.strip_prefix(name)?.strip_suffix(')');
+    if let Some(inside) = inside("scroll(") {
+        let (mut scroller, mut axis) = (Scroller::Nearest, Axis::Block);
+        for word in words(inside) {
+            match word {
+                "root" => scroller = Scroller::Root,
+                "self" => scroller = Scroller::Own,
+                word => axis = Axis::of(word).unwrap_or(axis),
+            }
+        }
+        return Line::Scroll(scroller, axis);
+    }
+    if let Some(inside) = inside("view(") {
+        let mut axis = Axis::Block;
+        let mut insets = String::new();
+        for word in words(inside) {
+            match Axis::of(word) {
+                Some(own) => axis = own,
+                None => insets = format!("{insets} {word}"),
+            }
+        }
+        return Line::View(axis, inset(&insets));
+    }
+    match text {
+        "auto" | "" => Line::Document,
+        "none" => Line::None,
+        name => Line::Named(name.to_owned()),
+    }
+}
+
+/// `view-timeline-inset`: from the start and from the end, none of `auto`.
+fn inset(text: &str) -> [Option<Offset>; 2] {
+    let all: Vec<Option<Offset>> = words(text).into_iter().map(Offset::of).collect();
+    match all[..] {
+        [] => [None; 2],
+        [one] => [one; 2],
+        [first, last, ..] => [first, last],
+    }
+}
+
+fn edge(text: &str) -> Edge {
+    let mut edge = Edge::default();
+    for word in words(text) {
+        match Offset::of(word) {
+            Some(at) => edge.at = Some(at),
+            None if word != "normal" => edge.part = Some(word.to_owned()),
+            None => {}
+        }
+    }
+    edge
+}
+
+/// A timeline that an element declares: scroll-animations-1 §2.3 "Named Scroll Progress Timelines" and §3.4 "Named View Progress Timelines".
+#[derive(Clone, PartialEq, Debug)]
+pub enum Declared {
+    Scroll(Axis),
+    View(Axis, [Option<Offset>; 2]),
+}
+
+/// What an element declares by this name, a view before a scroll timeline.
+pub fn declared(store: &Store, style: &Style, name: &str) -> Option<Declared> {
+    let place = |property: &str| {
+        let value = style.named(property);
+        let is_it = |items: &&[Item]| written_part(store, value, items) == name;
+        parts(value).iter().rposition(is_it)
+    };
+    let axis = |property: &str, at| Axis::of(word(style, property, at)).unwrap_or(Axis::Block);
+    if let Some(at) = place("view-timeline-name") {
+        let (value, items) = part(style, "view-timeline-inset", at);
+        let insets = inset(&written_part(store, value, items));
+        return Some(Declared::View(axis("view-timeline-axis", at), insets));
+    }
+    let at = place("scroll-timeline-name")?;
+    Some(Declared::Scroll(axis("scroll-timeline-axis", at)))
+}
+
+/// Whether `timeline-scope` has what is in an element bring a name to all that is in it.
+pub fn scopes(store: &Store, style: &Style, name: &str) -> bool {
+    let value = style.named("timeline-scope");
+    parts(value)
+        .iter()
+        .any(|items| written_part(store, value, items) == name)
+}
+
+fn written_part(store: &Store, value: &Computed, items: &[Item]) -> String {
+    String::from_utf16_lossy(&value_text::write_exactly(store, value.values(), items))
 }
 
 /// The parts of a list, one behind each comma.
@@ -327,9 +521,16 @@ pub fn animations(store: &Store, style: &Style) -> Vec<Named> {
         };
         let (value, count) = part(style, "animation-iteration-count", at);
         let count = count.first().and_then(|item| value.values().number(*item));
+        let written = |name: &str| {
+            let (value, items) = part(style, name, at);
+            written_part(store, value, items)
+        };
         Some(Named {
             name,
             timing: timing(store, style, "animation", at),
+            is_auto: word(style, "animation-duration", at) == "auto",
+            line: line(&written("animation-timeline")),
+            range: ["animation-range-start", "animation-range-end"].map(|of| edge(&written(of))),
             iterations: count.map_or(f64::INFINITY, |(count, _)| count),
             direction: word(style, "animation-direction", at),
             fill: word(style, "animation-fill-mode", at),
