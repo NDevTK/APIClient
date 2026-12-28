@@ -1,4 +1,4 @@
-//! ECMAScript §25.1 ArrayBuffer Objects and §25.3 DataView Objects.
+//! ECMAScript §25.1 ArrayBuffer Objects, §25.2 SharedArrayBuffer Objects and §25.3 DataView Objects.
 
 use crate::builtins::{Call, ConstantOf, Native, Role, Stop, now, steps, tag};
 use crate::bytes::{Bytes, Element, MOST, Window};
@@ -13,7 +13,39 @@ use crate::store::Name;
 use renderer_heap::{Mem, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
-    steps(Global, "ArrayBuffer", 1, 3, construct).constructor(BufferConstructor, BufferPrototype),
+    steps(Global, "ArrayBuffer", 1, 3, |s| construct(s, false))
+        .constructor(BufferConstructor, BufferPrototype),
+    steps(Global, "SharedArrayBuffer", 1, 3, |s| construct(s, true))
+        .constructor(SharedBufferConstructor, SharedBufferPrototype),
+    now(
+        SharedBufferConstructor,
+        "@@species",
+        0,
+        |call| Ok(call.this),
+    )
+    .getter(),
+    now(SharedBufferPrototype, "byteLength", 0, |call| {
+        let r = shared_of(call, "byteLength")?;
+        Ok(number(Bytes::length_of(call.mem, r)))
+    })
+    .getter(),
+    steps(SharedBufferPrototype, "slice", 2, 4, |s| slice(s, true)),
+    now(SharedBufferPrototype, "maxByteLength", 0, |call| {
+        let r = shared_of(call, "maxByteLength")?;
+        let bytes = call.mem.get(Bytes::at(call.mem, r));
+        Ok(number(match Bytes::may_change(call.mem, r) {
+            true => bytes.most,
+            false => Bytes::length_of(call.mem, r),
+        }))
+    })
+    .getter(),
+    now(SharedBufferPrototype, "growable", 0, |call| {
+        let r = shared_of(call, "growable")?;
+        let is = Bytes::may_change(call.mem, r);
+        Ok(Value::boolean(is))
+    })
+    .getter(),
+    steps(SharedBufferPrototype, "grow", 1, 0, grow),
     now(BufferConstructor, "isView", 1, |call| {
         let r = call.argument(0).as_object();
         let is = r.is_some_and(|r| {
@@ -43,7 +75,7 @@ pub const NATIVES: &[Native] = &[
         Ok(Value::boolean(call.mem.get(bytes).is_detached()))
     })
     .getter(),
-    steps(BufferPrototype, "slice", 2, 4, slice),
+    steps(BufferPrototype, "slice", 2, 4, |s| slice(s, false)),
     steps(BufferPrototype, "resize", 1, 0, resize),
     steps(BufferPrototype, "transfer", 0, 0, |s| transfer(s, true)),
     steps(BufferPrototype, "transferToFixedLength", 0, 0, |s| {
@@ -97,6 +129,7 @@ pub const NATIVES: &[Native] = &[
 
 pub const CONSTANTS: &[ConstantOf] = &[
     tag(BufferPrototype, "ArrayBuffer"),
+    tag(SharedBufferPrototype, "SharedArrayBuffer"),
     tag(DataViewPrototype, "DataView"),
 ];
 
@@ -114,6 +147,24 @@ fn number(v: u32) -> Value {
 
 pub fn buffer_of(mem: &Mem, v: Value) -> Option<Ref<Object>> {
     v.as_object().filter(|r| mem.get(*r).is(Class::Buffer))
+}
+
+/// One that a view may be over: such a buffer, or one that agents share.
+pub fn viewed_of(mem: &Mem, v: Value) -> Option<Ref<Object>> {
+    let is_one =
+        |r: &Ref<Object>| matches!(mem.get(*r).class(), Class::Buffer | Class::SharedBuffer);
+    v.as_object().filter(is_one)
+}
+
+fn shared_of(call: &mut Call<'_, '_>, name: &str) -> Result<Ref<Object>, Stop> {
+    let r = call.this.as_object();
+    let r = r.filter(|r| call.mem.get(*r).is(Class::SharedBuffer));
+    r.ok_or_else(|| {
+        let v = call.interpreter.show(call.mem, call.this);
+        call.type_error(&format!(
+            "Method get SharedArrayBuffer.prototype.{name} called on incompatible receiver {v}"
+        ))
+    })
 }
 
 fn bytes_of(call: &mut Call<'_, '_>, name: &str) -> Result<Ref<Bytes>, Stop> {
@@ -136,6 +187,23 @@ impl Interpreter<'_> {
         self.object_of(mem, Class::Buffer, above, &own)
     }
 
+    /// One over bytes that agents share, with so many of them where its length is fixed.
+    pub fn shared_buffer(
+        &self,
+        mem: &mut Mem,
+        bytes: Ref<Bytes>,
+        above: Ref<Object>,
+    ) -> Ref<Object> {
+        let of = mem.get(bytes);
+        debug_assert!(of.is_shared(), "only such a buffer is over them");
+        let fixed = (!of.is_resizable()).then(|| number(of.length()));
+        let own = [
+            Value::handle::<{ tags::STATE }, _>(bytes),
+            fixed.unwrap_or(Value::HOLE),
+        ];
+        self.object_of(mem, Class::SharedBuffer, above, &own)
+    }
+
     /// A new buffer of the realm's own class, all zeros: §25.1.3.1 AllocateArrayBuffer ( constructor, byteLength ).
     pub fn new_buffer(&self, mem: &mut Mem, length: u32) -> Ref<Object> {
         let bytes = Bytes::of(mem, length, None);
@@ -144,13 +212,18 @@ impl Interpreter<'_> {
     }
 }
 
-/// §25.1.4.1 ArrayBuffer ( length [ , options ] ).
-fn construct(s: &mut Step<'_, '_>) -> Next {
+/// §25.1.4.1 ArrayBuffer ( length [ , options ] ) and §25.2.3.1 SharedArrayBuffer ( length [ , options ] ).
+fn construct(s: &mut Step<'_, '_>, is_shared: bool) -> Next {
     const NOW: usize = OWN;
     const MOST_LENGTH: usize = OWN + 1;
     match s.stage() {
         0 if s.at(NEW_TARGET) == Value::UNDEFINED => {
-            s.type_error("Constructor ArrayBuffer requires 'new'")
+            let name = if is_shared {
+                "SharedArrayBuffer"
+            } else {
+                "ArrayBuffer"
+            };
+            s.type_error(&format!("Constructor {name} requires 'new'"))
         }
         0 => {
             s.set(MOST_LENGTH, Value::UNDEFINED);
@@ -177,11 +250,19 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             let length = s.number(A);
             let most = s.at(MOST_LENGTH).as_number();
             if length > MOST || most.is_some_and(|most| most > MOST) {
-                return s.range_error("Array buffer allocation failed");
+                return s.range_error(match is_shared {
+                    true => "Invalid array buffer length",
+                    false => "Array buffer allocation failed",
+                });
             }
             let above = s.class_above(NOW);
             s.work.charge(1 + (length / 64.0) as u64);
             let bytes = Bytes::of(s.mem, length as u32, most.map(|most| most as u32));
+            if is_shared {
+                Bytes::share(s.mem, bytes);
+                let r = s.interpreter.shared_buffer(s.mem, bytes, above);
+                return Next::Return(Value::object(r));
+            }
             Next::Return(Value::object(
                 s.interpreter.buffer_under(s.mem, bytes, above),
             ))
@@ -193,8 +274,9 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
 pub const MOST_INDEX: f64 = 9007199254740991.0;
 
 /// The buffer that a method is called on, whose bytes are still its own.
-fn receiver(s: &mut Step<'_, '_>, name: &str) -> Result<Ref<Bytes>, Next> {
-    let Some(r) = buffer_of(s.mem, s.frame[THIS]) else {
+fn receiver(s: &mut Step<'_, '_>, name: &str, class: Class) -> Result<Ref<Bytes>, Next> {
+    let r = s.frame[THIS].as_object();
+    let Some(r) = r.filter(|r| s.mem.get(*r).is(class)) else {
         let v = s.show(s.at(THIS));
         let text = format!("Method {name} called on incompatible receiver {v}");
         return Err(s.type_error(&text));
@@ -207,17 +289,25 @@ fn receiver(s: &mut Step<'_, '_>, name: &str) -> Result<Ref<Bytes>, Next> {
     Ok(bytes)
 }
 
-/// §25.1.6.7 ArrayBuffer.prototype.slice ( start, end ).
-fn slice(s: &mut Step<'_, '_>) -> Next {
-    const NAME: &str = "ArrayBuffer.prototype.slice";
+/// §25.1.6.7 ArrayBuffer.prototype.slice ( start, end ) and §25.2.5.6 SharedArrayBuffer.prototype.slice ( start, end ).
+fn slice(s: &mut Step<'_, '_>, is_shared: bool) -> Next {
+    let (of, constructor, class) = match is_shared {
+        true => (
+            "SharedArrayBuffer",
+            SharedBufferConstructor,
+            Class::SharedBuffer,
+        ),
+        false => ("ArrayBuffer", BufferConstructor, Class::Buffer),
+    };
+    let name = &format!("{of}.prototype.slice")[..];
     const LENGTH: usize = OWN;
     const FROM: usize = OWN + 1;
     const COUNT: usize = OWN + 2;
     const NOW: usize = OWN + 3;
     match s.stage() {
         0 => {
-            let bytes = crate::need!(receiver(s, NAME));
-            let length = s.mem.get(bytes).length();
+            crate::need!(receiver(s, name, class));
+            let length = Bytes::length_of(s.mem, s.object(THIS));
             s.set(LENGTH, number(length));
             s.convert(Unary::Integer, A, 1)
         }
@@ -228,32 +318,40 @@ fn slice(s: &mut Step<'_, '_>) -> Next {
             let to = s.relative(B, length, length);
             s.set_number(FROM, from);
             s.set_number(COUNT, (to - from).max(0.0));
-            let default = Value::object(s.interpreter.intrinsic(s.mem, BufferConstructor));
+            let default = Value::object(s.interpreter.intrinsic(s.mem, constructor));
             s.run(Machine::Species, [s.at(THIS), default], NOW, 3)
         }
         3 => s.construct(s.at(NOW), &[s.frame[COUNT]], NOW, 4),
         _ => {
             let made = s.at(NOW);
-            let Some(r) = buffer_of(s.mem, made) else {
+            let r = made.as_object().filter(|r| s.mem.get(*r).is(class));
+            let Some(r) = r else {
                 let v = s.show(made);
                 return s.type_error(&format!(
-                    "Method {NAME} called on incompatible receiver {v}"
+                    "Method {name} called on incompatible receiver {v}"
                 ));
             };
             let into = Bytes::at(s.mem, r);
             if s.mem.get(into).is_detached() {
-                return s.type_error(&format!("Cannot perform {NAME} on a detached ArrayBuffer"));
+                return s.type_error(&format!("Cannot perform {name} on a detached ArrayBuffer"));
             }
-            if made == s.at(THIS) {
-                return s.type_error("ArrayBuffer subclass returned this from species constructor");
+            let is_same = match is_shared {
+                true => into == Bytes::at(s.mem, s.object(THIS)),
+                false => made == s.at(THIS),
+            };
+            if is_same {
+                return s.type_error(&format!(
+                    "{of} subclass returned this from species constructor"
+                ));
             }
             let count = s.number(COUNT);
-            if f64::from(s.mem.get(into).length()) < count {
-                return s.type_error("Species constructor returned a too small ArrayBuffer");
+            if f64::from(Bytes::length_of(s.mem, r)) < count {
+                return s.type_error(&format!("Species constructor returned a too small {of}"));
             }
             // The constructor may have cut or detached the buffer.
-            let bytes = crate::need!(receiver(s, NAME));
-            let (from, length) = (s.number(FROM), f64::from(s.mem.get(bytes).length()));
+            let bytes = crate::need!(receiver(s, name, class));
+            let length = Bytes::length_of(s.mem, s.object(THIS));
+            let (from, length) = (s.number(FROM), f64::from(length));
             if from < length {
                 let count = count.min(length - from) as u32;
                 s.work.charge(u64::from(count / 8));
@@ -298,6 +396,33 @@ fn resize(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
+/// §25.2.5.3 SharedArrayBuffer.prototype.grow ( newLength ).
+fn grow(s: &mut Step<'_, '_>) -> Next {
+    const NAME: &str = "SharedArrayBuffer.prototype.grow";
+    let r = s.frame[THIS].as_object();
+    let r = r.filter(|r| s.mem.get(*r).is(Class::SharedBuffer) && Bytes::may_change(s.mem, *r));
+    let Some(bytes) = r.map(|r| Bytes::at(s.mem, r)) else {
+        let v = s.show(s.at(THIS));
+        return s.type_error(&format!(
+            "Method {NAME} called on incompatible receiver {v}"
+        ));
+    };
+    if s.stage() == 0 {
+        return s.convert(Unary::Integer, A, 1);
+    }
+    let (new, of) = (s.number(A), s.mem.get(bytes));
+    let is_whole = !of.is_memory() || new % f64::from(crate::wasm::PAGE) == 0.0;
+    if !(f64::from(of.length())..=f64::from(of.most)).contains(&new) || !is_whole {
+        return s.range_error(&format!("{NAME}: Invalid length parameter"));
+    }
+    s.work.charge(1 + (new / 64.0) as u64);
+    match s.mem.get(bytes).is_memory() {
+        true => Bytes::lengthen(s.mem, bytes, new as u32),
+        false => Bytes::resize(s.mem, bytes, new as u32),
+    }
+    Next::Return(Value::UNDEFINED)
+}
+
 /// §25.1.6.9 ArrayBuffer.prototype.transfer ( [ newLength ] ) and §25.1.6.10 transferToFixedLength: §25.1.3.4
 /// ArrayBufferCopyAndDetach ( arrayBuffer, newLength, preserveResizability ).
 fn transfer(s: &mut Step<'_, '_>, keeps: bool) -> Next {
@@ -316,7 +441,7 @@ fn transfer(s: &mut Step<'_, '_>, keeps: bool) -> Next {
         0 if s.at(A) == Value::UNDEFINED => s.to(1),
         0 => s.convert(Unary::Index, A, 1),
         _ => {
-            let bytes = crate::need!(receiver(s, name));
+            let bytes = crate::need!(receiver(s, name, Class::Buffer));
             let old = s.mem.get(bytes);
             if old.is_memory() {
                 return s.type_error("ArrayBuffer is not detachable and could not be cloned.");
@@ -346,7 +471,7 @@ fn construct_view(s: &mut Step<'_, '_>) -> Next {
         0 if s.at(NEW_TARGET) == Value::UNDEFINED => {
             return s.type_error("Constructor DataView requires 'new'");
         }
-        0 if buffer_of(s.mem, s.frame[A]).is_none() => {
+        0 if viewed_of(s.mem, s.frame[A]).is_none() => {
             return s.type_error("First argument to DataView constructor must be an ArrayBuffer");
         }
         0 => return s.convert(Unary::Integer, B, 1),
@@ -355,8 +480,8 @@ fn construct_view(s: &mut Step<'_, '_>) -> Next {
     let buffer = s.object(A);
     let bytes = Bytes::at(s.mem, buffer);
     let (length, resizable) = (
-        f64::from(s.mem.get(bytes).length()),
-        s.mem.get(bytes).is_resizable(),
+        f64::from(Bytes::length_of(s.mem, buffer)),
+        Bytes::may_change(s.mem, buffer),
     );
     let offset = s.number(B);
     let outside = format!("Start offset {offset} is outside the bounds of the buffer");

@@ -324,6 +324,7 @@ impl<'s> Pages<'s> {
     pub fn new(store: &'s Store) -> Pages<'s> {
         let mut interpreter = Interpreter::new(store);
         interpreter.start = START;
+        interpreter.later = Some(tasks::later);
         Pages {
             store,
             interpreter,

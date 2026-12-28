@@ -34,7 +34,6 @@ const RESTS: u32 = 1 << 20;
 /// Features that a page of Chrome 159 does not have either, SharedArrayBuffer where the page is not isolated; whatever else the
 /// corpus names is run.
 const LEFT_OUT: &[&str] = &[
-    "SharedArrayBuffer",
     "ShadowRealm",
     "await-dictionary",
     "immutable-arraybuffer",
@@ -451,6 +450,11 @@ fn runs(
         return vec![("-", format!("left out: {feature}"))];
     }
     let has = |flag: &str| test.flags.iter().any(|f| f == flag);
+    // Residual. Not covered: several agents, and a first one that may stand still. The next diff builds: agents by the stacks of the world, as
+    // `renderer_page` has its workers. Absence shows as: tests of Atomics that are left out.
+    if source.contains("$262.agent") || has("CanBlockIsTrue") {
+        return vec![("-", "left out: agents".to_owned())];
+    }
     let modes: &[&str] = if has("module") {
         &["module"]
     } else if has("raw") || has("noStrict") {

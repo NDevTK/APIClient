@@ -201,6 +201,9 @@ texts, the CSS tokenizer and the parser of a sheet. One that walks page-sized in
   the calls are. A call of script or of another instance is a call of the one stack of section 3, so a fork inside an imported function is a fork.
 - Two instructions are one unit of work. A branch, a call and a return look at what is left; an instruction over many bytes or elements goes on
   in pieces, and says in the activation how far it is.
+- The agents of a page have turns inside one world, so memory that they share is the same words, and an atomic instruction is an ordinary one.
+  One that waits is a record at the bytes that it waits for (`js/src/builtins/atomics.rs`), and its agent has no turn until another wakes it
+  or its own clock has passed the time.
 - Where the standard leaves the bits of a NaN open they are those that V8 gives on x86-64, on every machine.
 - An unknown that reaches a number is its example, and the path says that it assumed so (`Assumed`).
   Residual. Not covered: questions about unknowns inside a module. The next diff builds: a second form of the loop in which a register, a
