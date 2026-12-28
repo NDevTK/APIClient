@@ -64,6 +64,7 @@ display=()
 # The function goes in the command's text: xvfb-run's shell passes no exported function on.
 step "a second start on one profile" "${display[@]}" bash -c "$(declare -f two_starts); two_starts \"\$@\"" - "${window[@]}"
 step "what a person does in the window" node testing/window_native.mjs --host "$pkg/apiclient-host$exe"
+step "the size that a page finds as it loads" node testing/window_size_native.mjs --host "$pkg/apiclient-host$exe" --starts 5
 step "each act of a person in the window" node testing/window_acts_native.mjs --host "$pkg/apiclient-host$exe"
 step "several pages in one window" node testing/window_tabs_native.mjs --host "$pkg/apiclient-host$exe"
 report_close

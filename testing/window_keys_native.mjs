@@ -120,13 +120,12 @@ if (!args.host) { for (const [name, of] of chrome) console.log(name, '\n   ', of
 
 const profile = mkdtempSync(join(tmpdir(), 'window-keys-'));
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
-const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-', '--seed', seed], { stdio: ['pipe', 'ignore', 'pipe'], env });
+const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-', '--window-size=1440,900', '--seed', seed], { stdio: ['pipe', 'ignore', 'pipe'], env });
 let text = '';
 host.stderr.on('data', (d) => { text += d; });
 host.stdin.on('error', () => { /* it ended, which `close` reads */ });
 const ended = new Promise((r) => host.on('close', (code, signal) => r(signal ?? String(code))));
 const does = (...lines) => host.stdin.write(`${lines.join('\n')}\n`);
-does('resize 1440 900', 'key F12 F12 123');
 /* The lines of a key's half, with the text that it enters. */
 const half = (codes) => (kind) => (code) => {
   const [, plain, shifted, number] = KEYS[code], shift = codes.includes(S), key = shift ? shifted : plain;

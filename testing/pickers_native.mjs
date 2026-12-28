@@ -230,8 +230,8 @@ const moved = (act) => {
   return `key ${a === 'Space' ? '\\s' : a} ${codeOf(a)} ${KEYS[a]} ${text}`.trim();
 };
 const lines = steps.flatMap(([, acts], i) => [...acts.flatMap((act) => [moved(act), 'wait 300']), 'wait 1000', `picture ${file(i)}`]);
-writeFileSync(script, ['wait 500', 'key F12 F12 123', `resize ${SIZE[0]} ${SIZE[1] + TOP}`, 'wait 8000', ...lines, 'key q KeyQ 81 q', 'wait 60000'].join('\n') + '\n');
-last = await hostSession(args, seed, { done: ended, ms: 90000, extra: ['--scripted-window', script] });
+writeFileSync(script, ['wait 500', 'key F12 F12 123', 'wait 8000', ...lines, 'key q KeyQ 81 q', 'wait 60000'].join('\n') + '\n');
+last = await hostSession(args, seed, { done: ended, ms: 90000, extra: ['--scripted-window', script, `--window-size=${SIZE[0]},${SIZE[1] + TOP}`] });
 
 const save = (i, ...both) => both.forEach((of, who) => writeFileSync(join(args.pictures, `${page}-${i}-${['chrome', 'host'][who]}.ppm`), Buffer.concat([Buffer.from(`P6\n${SIZE.join(' ')}\n255\n`), of])));
 for (const [i, [name]] of steps.entries()) {
