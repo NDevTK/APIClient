@@ -183,7 +183,15 @@ fn settle(interpreter: &mut Interpreter<'_>, mem: &mut Mem, styled: &Styled, mov
         }
     }
     let mut begun: HashSet<Ref<Node>> = HashSet::new();
-    for moved in ordered(mem, styled, document, moved) {
+    for moved in ordered(
+        States {
+            store: interpreter.store,
+            mem,
+        },
+        styled,
+        document,
+        moved,
+    ) {
         let parent = |r: &Ref<Node>| shadow::around(interpreter.store, mem, *r);
         let mut around = std::iter::successors(parent(&moved.element), parent);
         if around.any(|r| begun.contains(&r)) {
@@ -254,20 +262,22 @@ fn came_back(mem: &Mem, styled: &Styled, left: &[Ref<Node>], mut moved: Vec<Move
 }
 
 /// Those that changed, and what is in one that is shown from now on, in the order of the tree.
-fn ordered(mem: &Mem, styled: &Styled, document: Ref<Node>, mut moved: Vec<Moved>) -> Vec<Moved> {
+fn ordered(
+    States { store, mem }: States<'_>,
+    styled: &Styled,
+    document: Ref<Node>,
+    mut moved: Vec<Moved>,
+) -> Vec<Moved> {
     let mut has: HashSet<Ref<Node>> = moved.iter().map(|moved| moved.element).collect();
     let (mut others, mut shown) = (Vec::new(), HashSet::new());
     for one in &mut moved {
-        let was_none = |moved: &Moved| {
-            let before = moved.before.as_ref();
-            before.is_some_and(|before| motion::is_none(before))
-        };
-        if was_none(one) {
-            one.before = None;
-            if !motion::is_none(&one.after) {
-                shown.insert(one.element);
-                others.extend(styled.animated_in(mem, one.element));
-            }
+        let is_none = |before: &Arc<Style>| motion::is_none(before);
+        if let Some(before) = one.before.take_if(|before| is_none(before))
+            && !is_none(&one.after)
+            && motion::hides(store, mem, one.element, &before)
+        {
+            shown.insert(one.element);
+            others.extend(styled.animated_in(mem, one.element));
         }
     }
     for one in moved.iter_mut().filter(|_| !shown.is_empty()) {
