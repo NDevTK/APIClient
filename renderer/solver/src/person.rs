@@ -190,6 +190,10 @@ pub struct Typed {
 
 impl Input {
     /// Takes a move of the pointer into the one before it, which the page has not come to: Pointer Events §10 "coalesced events".
+    ///
+    /// Residual. Not covered: what the one was made of, so that getCoalescedEvents() of a move that a person made has nothing in it, where Chrome's
+    /// has each and at least one. The next diff builds: the moves kept beside the act, and an event for each as the page asks. Absence shows as: a
+    /// page to draw on that goes by that list, on which no line comes.
     fn goes_on_with(&mut self, next: &Input) -> bool {
         let (Input::Pointer(window, own), Input::Pointer(of, next)) = (self, next) else {
             return false;
