@@ -306,8 +306,15 @@ impl Source for Styled<'_> {
         )
     }
 
-    fn holds(&mut self, _: Ref<Node>) -> Vec<Held> {
-        fields::swatch("#000000")
+    fn holds(&mut self, r: Ref<Node>) -> Vec<Held> {
+        let kind = QName::plain(self.page.store.name("type"));
+        let kind = renderer_dom::attributes::get(self.mem(), r, kind);
+        let kind =
+            kind.map(|kind| renderer_js::text::whole(self.store(), self.mem(), kind).to_string());
+        match kind.as_deref() {
+            Some("color") => fields::swatch("#000000"),
+            _ => Vec::new(),
+        }
     }
 
     fn faces(&self) -> &Arc<PageFaces> {

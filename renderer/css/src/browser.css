@@ -176,6 +176,13 @@ input::-webkit-datetime-edit-week-field:focus, input::-webkit-datetime-edit-year
 input::-webkit-calendar-picker-indicator {
   display: inline-block; block-size: 1em; inline-size: 1em; padding: 2px; cursor: default; outline: none;
 }
+input::-webkit-textfield-decoration-container { display: flex !important; align-items: center; content: none !important; }
+input:not([type=date i], [type=datetime-local i], [type=month i], [type=time i], [type=week i])::-webkit-calendar-picker-indicator {
+  inline-size: 0.66em; padding: 0.17em 0.34em; opacity: 0; pointer-events: none; outline: revert;
+}
+input:not([type=date i], [type=datetime-local i], [type=month i], [type=time i], [type=week i]):enabled:read-write:is(:focus, :hover)::-webkit-calendar-picker-indicator {
+  opacity: 1; pointer-events: auto;
+}
 input[type=time i]::-webkit-calendar-picker-indicator { margin-inline-start: 8px; padding: 3px; block-size: 1.05em; inline-size: 1.05em; }
 input::-webkit-calendar-picker-indicator:focus-visible {
   outline: 2px solid light-dark(-webkit-focus-ring-color, white); outline-offset: -2px;

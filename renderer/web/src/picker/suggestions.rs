@@ -38,14 +38,33 @@ pub enum Takes {
     Closes,
 }
 
-/// Whether a field may have them.
-pub fn has(states: States<'_>, field: Ref<Node>) -> bool {
+/// The options of a list that are suggestions: HTML §4.10.8 The datalist element.
+fn offered(states: States<'_>, list: Ref<Node>) -> impl Iterator<Item = (String, String)> {
+    let options = states
+        .tree(list)
+        .skip(1)
+        .filter(move |r| states.mem.get(*r).is_a(Kind::Element) && states.is_one(*r, &["option"]));
+    let options = options.filter(move |r| !states.is_disabled(*r));
+    let both = options.map(move |r| (states.option_value(r), states.option_label(r)));
+    both.filter(|(value, _)| !value.is_empty())
+}
+
+/// HTMLInputElement::HasValidDataListOptions: whether a field has some, by which it has the arrow.
+///
+/// Residual. Not covered: a list whose options come behind the field's boxes. The next diff builds what Blink's DataListChanged does, by
+/// which the fields of a list are laid out again as its options change. Absence shows as: such a field without its arrow.
+pub fn takes(states: States<'_>, field: Ref<Node>) -> bool {
     const KINDS: [&str; 6] = ["text", "search", "url", "tel", "email", "number"];
     states.is_input(field, &KINDS)
         && states.has(field, "list")
-        && !states.is_disabled(field)
-        && !states.is_locked(field)
-        && states.suggestions(field).is_some()
+        && states
+            .suggestions(field)
+            .is_some_and(|list| offered(states, list).next().is_some())
+}
+
+/// Whether the person may have them there now.
+pub fn has(states: States<'_>, field: Ref<Node>) -> bool {
+    takes(states, field) && !states.is_disabled(field) && !states.is_locked(field)
 }
 
 /// HTMLInputElement::FilteredDataListOptions: the options that have what is written in them, in their value or their label, each as the two.
@@ -59,14 +78,9 @@ pub fn of(states: States<'_>, field: Ref<Node>) -> Vec<(String, String)> {
         false => &written,
     };
     let written = written.to_lowercase();
-    let options = states
-        .tree(list)
-        .skip(1)
-        .filter(|r| states.mem.get(*r).is_a(Kind::Element) && states.is_one(*r, &["option"]));
-    let options = options.filter(|r| !states.is_disabled(*r));
-    let both = options.map(|r| (states.option_value(r), states.option_label(r)));
     let fits = |of: &str| of.to_lowercase().contains(&written);
-    both.filter(|(value, label)| !value.is_empty() && (fits(value) || fits(label)))
+    offered(states, list)
+        .filter(|(value, label)| fits(value) || fits(label))
         .collect()
 }
 

@@ -153,7 +153,7 @@ const SUITES = { page: [
   ['written in', ['key Backspace', 'key Backspace', 'key Backspace', 'key Backspace', 'key Backspace']],
   ['the last', ['key ArrowUp']],
   ['taken by Tab', ['key Tab']],
-  ['one by the pointer', ['key Tab', 'key Tab', 'move 100 50', 'press', 'release', 'key Backspace', 'move 100 90']],
+  ['one by the pointer', ['key Tab', 'key Tab', 'move 100 50', 'press', 'release', 'key Backspace', 'move 150 90']],
   ['chosen', ['press', 'release']],
   ['by its label', ['move 300 50', 'press', 'release', 'key Backspace', 'key a']],
   ['pages', ['key PageDown', 'key PageUp']],
@@ -209,7 +209,11 @@ for (const [name, acts] of steps) {
     await nap(300);
   }
   await nap(700);
-  chrome.set(name, await pointer.picture(...corner, ...SIZE));
+  // Of a caret that blinks, with it and without.
+  const both = [await pointer.picture(...corner, ...SIZE)];
+  await nap(500);
+  both.push(await pointer.picture(...corner, ...SIZE));
+  chrome.set(name, both);
 }
 await key('q');
 for (let i = 0; i < 50 && !ended(); i++) await nap(100);
@@ -233,15 +237,19 @@ const save = (i, ...both) => both.forEach((of, who) => writeFileSync(join(args.p
 for (const [i, [name]] of steps.entries()) {
   if (!existsSync(file(i))) { rows.push([`${page}: ${name}`, false, 'no picture']); continue; }
   const bytes = readFileSync(file(i)), head = /^P6\s(\d+)\s(\d+)\s255\s/.exec(bytes.subarray(0, 40).toString('latin1'));
-  const own = bytes.subarray(head[0].length + SIZE[0] * TOP * 3), want = chrome.get(name);
+  const own = bytes.subarray(head[0].length + SIZE[0] * TOP * 3);
   const [few, little] = FEW[page] ?? FEW.others;
-  let differs = 0, most = 0, first = null;
   // Chrome's toolbar has a shadow over the first rows, and the corners of a picker's own window have another colour below them than the page.
-  for (let p = SIZE[0] * 8; p < SIZE[0] * SIZE[1]; p++) {
-    const by = Math.max(...[0, 1, 2].map((k) => Math.abs(own[p * 3 + k] - want[p * 3 + k])));
-    if (by > 14) { differs++; first ??= [p % SIZE[0], Math.floor(p / SIZE[0])]; }
-    most = Math.max(most, by);
-  }
+  const beside = (want) => {
+    let differs = 0, most = 0, first = null;
+    for (let p = SIZE[0] * 8; p < SIZE[0] * SIZE[1]; p++) {
+      const by = Math.max(...[0, 1, 2].map((k) => Math.abs(own[p * 3 + k] - want[p * 3 + k])));
+      if (by > 14) { differs++; first ??= [p % SIZE[0], Math.floor(p / SIZE[0])]; }
+      most = Math.max(most, by);
+    }
+    return { want, differs, most, first };
+  };
+  const { want, differs, most, first } = chrome.get(name).map(beside).sort((a, b) => a.differs - b.differs)[0];
   if (isApart) {
     // Whether a list is there, by a place below each field that only its list covers.
     const [theirs, ours] = [want, own].map((of) => [[160, 95], [330, 110], [470, 95], [160, 500]].map(([x, y]) => of.readUIntBE((y * SIZE[0] + x) * 3, 3) !== 0xeeeeff).join());

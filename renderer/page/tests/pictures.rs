@@ -387,3 +387,9 @@ fn what_replaced_elements_show_is_before_backgrounds() {
     let markup = include_str!("pictures/front.html");
     check(markup, include_str!("pictures/front.txt"), 0);
 }
+
+#[test]
+fn a_field_with_suggestions_has_its_arrow() {
+    let markup = include_str!("pictures/listed.html");
+    check(markup, include_str!("pictures/listed.txt"), 14);
+}

@@ -12,6 +12,7 @@ use crate::frames;
 use crate::gauges;
 use crate::hits::{Drawings, Hits};
 use crate::member::thread;
+use crate::picker::suggestions;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::shown;
@@ -448,7 +449,11 @@ impl Source for Sized<'_> {
         let states = self.answers.states;
         match states.temporal(element) {
             Some(kind) => states.holds_of_temporal(element, kind),
-            None => fields::swatch(&states.input_value(element)),
+            None if states.is_input(element, &["color"]) => {
+                fields::swatch(&states.input_value(element))
+            }
+            None if suggestions::takes(states, element) => fields::arrow(),
+            None => Vec::new(),
         }
     }
 

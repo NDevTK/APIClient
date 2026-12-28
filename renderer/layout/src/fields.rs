@@ -9,6 +9,7 @@ use crate::style::{BoxStyle, Collapse, Length, Overflow, TextStyle, word};
 use crate::tree::Natural;
 use crate::unit::LayoutUnit;
 use renderer_base::Text;
+use renderer_css::counter_style::Mark;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolver::{above_zero, rows};
 use renderer_css::style::Style;
@@ -135,6 +136,19 @@ impl Part {
 pub enum Held {
     Part(Part),
     Text(Vec<u16>),
+    /// What an item of a list has before its text, `inside`.
+    Mark(Mark),
+}
+
+/// The `DataListIndicatorElement` of Blink's text_field_input_type.cc: the arrow in a field that has suggestions.
+pub fn arrow() -> Vec<Held> {
+    let own = "display: list-item; block-size: 1em";
+    let name = (Pseudo::Webkit, "-webkit-calendar-picker-indicator");
+    vec![Held::Part(Part {
+        number: 1,
+        own: Some(Text::from(own)),
+        ..Part::new(name, vec![Held::Mark(Mark::Open)])
+    })]
 }
 
 /// ColorInputType::CreateShadowSubtree: what is in a field of a colour, which has this value.
