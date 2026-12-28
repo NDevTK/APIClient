@@ -239,12 +239,12 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
         at: None,
         size: window_size(),
     };
-    let session = |waker: apiclient_window::Waker| {
+    let session = |waker: apiclient_window::Waker, system| {
         let closer = waker.clone();
         let rests = Arc::<quit_watch::Rests>::default();
-        let (ui, link, confirm) = ui::ends(waker, rests.clone(), width, is_panel_open);
+        let (ui, link, confirm) = ui::ends(waker, rests.clone(), (width, is_panel_open, false));
         let session = move || {
-            host_main(Some(((link, confirm), rests)), held);
+            host_main(Some(((link, confirm), (system, rests))), held);
             // A session that never began has not closed it.
             closer.close();
         };
@@ -256,7 +256,10 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
         );
         ui
     };
-    run_windows(script, |windows| windows.open(spec, session));
+    run_windows(script, |windows| {
+        let system = windows.clone();
+        windows.open(spec, |waker| session(waker, system));
+    });
     let zone = zone.expect("the window's loop made the zone's thread");
     zone.join()
         .expect("a panic in the zone's thread is fatal before it unwinds");
@@ -365,10 +368,13 @@ pub fn refused(r: &Refused) -> ! {
 
 const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--window-size=<width>,<height>] [--restore-last-session] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
 
+/// What opens another window, and when the zone's thread rests.
+type Windowed = (apiclient_window::Windows<ui::Ui>, Arc<quit_watch::Rests>);
+
 /// `link`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where it has it
 /// already.
 fn host_main(
-    link: Option<((ui::Link, panel::ConfirmLink), Arc<quit_watch::Rests>)>,
+    link: Option<((ui::Link, panel::ConfirmLink), Windowed)>,
     held: Option<ProcessSingleton>,
 ) {
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
@@ -423,10 +429,10 @@ fn host_main(
         session.disable_popup_blocking();
     }
     session.stand_on(singleton);
-    if let Some((link, rests)) = link {
+    if let Some((link, own)) = link {
         let width = panel_width::PanelWidth::at(&profile.panel_width());
         let is_panel_open = panel_opens(&width);
-        session.show(link, rests, (width, is_panel_open));
+        session.show(link, own, (width, is_panel_open));
     }
     if has("--restore-last-session") {
         session.restores();
