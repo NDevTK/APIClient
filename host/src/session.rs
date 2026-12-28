@@ -2124,6 +2124,7 @@ impl Session {
             policies: List::new(policies.collect::<Option<_>>()?)?,
             permissions: Str::new(&document.permissions[..])?,
             permits: self.permits(top.as_ref()),
+            endpoints: Str::new(&document.endpoints[..])?,
             charset: charset(&document.computed_type),
             apart: document.opener_policy != opener_policy::Policy::UnsafeNone,
             isolated: document.is_isolated,
