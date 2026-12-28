@@ -2894,7 +2894,7 @@ impl Visited {
         // One that was cut off ends where it does, as in Chrome.
         let (bytes, last) = match event {
             FromStream::Bytes(bytes) => (&bytes[..], None),
-            FromStream::Ended(length) => (&[][..], Some(*length.as_ref().unwrap_or(&0))),
+            FromStream::Ended(length) => (&[][..], Some(length.clone().unwrap_or_default())),
         };
         let visit = self.visit.iter_mut();
         visit.for_each(|of| of.reads(document, at, bytes, last));
@@ -2970,7 +2970,7 @@ impl Visited {
         // One that was cut off ends where it does, as in Chrome.
         let (bytes, last) = match event {
             FromStream::Bytes(bytes) => (&bytes[..], None),
-            FromStream::Ended(length) => (&[][..], Some(*length.as_ref().unwrap_or(&0))),
+            FromStream::Ended(length) => (&[][..], Some(length.clone().unwrap_or_default())),
         };
         let workers = self.visit.iter_mut().chain(&mut self.solver);
         workers.for_each(|of| of.reads(DOCUMENT, at, bytes, last));
