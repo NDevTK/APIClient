@@ -114,6 +114,12 @@ impl Span {
         }
     }
 
+    /// What can be sent there: its text, or what stands for one that is not known.
+    pub fn value(&self) -> Option<&str> {
+        let stands = self.stands.as_ref().map(|of| &of.text);
+        self.text.as_ref().or(stands).map(String::as_str)
+    }
+
     /// The page's own bytes, or the unknown's spelling.
     pub fn spelled(&self) -> String {
         match (&self.unknown, &self.text) {

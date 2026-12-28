@@ -1748,16 +1748,10 @@ impl Solving {
         is_taken
     }
 
-    /// How many things were done to a page.
-    pub fn inputs(&self, id: PageId) -> u32 {
-        let visit = self.pages.get(&id).and_then(|page| page.visit.as_ref());
-        visit.map_or(0, |visit| visit.inputs)
-    }
-
-    /// Whether the page is still at one of the first so many of them.
-    pub fn is_before(&self, id: PageId, inputs: u32) -> bool {
-        let visit = self.pages.get(&id).and_then(|page| page.visit.as_ref());
-        visit.is_some_and(|visit| visit.taken < inputs)
+    /// Whether something that was done to a page may still lead to what the zone has not heard of.
+    pub fn is_behind(&self, id: PageId) -> bool {
+        let is_open = |page: &Visited| page.visit.is_some() && !page.acts.is_empty();
+        !self.has_taken(id) || self.pages.get(&id).is_some_and(is_open)
     }
 
     /// Whether the page has rested behind all that was done to it.

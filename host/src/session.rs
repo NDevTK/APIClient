@@ -197,9 +197,8 @@ struct View {
     /// Whether another state than the one shown last is to be shown, and the same of the panel's, which waits until that has drawn its last.
     changed: bool,
     is_panel_due: bool,
-    /// How many acts the panel's page had with the person's last press in it, until it is through with that; and the keys that came since, which
-    /// are for what the press leads to.
-    pressed: Option<u32>,
+    /// The person pressed in the panel, whose page is not through with that; and the keys that came since, which are for what the press leads to.
+    is_pressed: bool,
     keys: VecDeque<Key>,
 }
 
@@ -449,7 +448,7 @@ impl Session {
             display: None,
             changed: true,
             is_panel_due: false,
-            pressed: None,
+            is_pressed: false,
             keys: VecDeque::new(),
         });
     }
@@ -2749,9 +2748,7 @@ impl Session {
                     OfPointer::Press { .. } | OfPointer::Release { .. }
                 );
                 let is_panel = view.panel_page.own.page() == Some(root.0);
-                if is_button && is_panel {
-                    view.pressed = Some(self.solving.inputs(root.0) + 1);
-                }
+                view.is_pressed |= is_button && is_panel;
                 if matches!(pointer.act, OfPointer::Press { .. }) {
                     let tab = self.tabs.active();
                     self.tabs[tab].editing = None;
@@ -3078,11 +3075,10 @@ impl Session {
             return;
         };
         let page = view.panel_page.own.page();
-        let is_behind = |pressed| page.is_some_and(|page| self.solving.is_before(page, pressed));
-        if view.pressed.is_some_and(is_behind) {
+        if view.is_pressed && page.is_some_and(|page| self.solving.is_behind(page)) {
             return;
         }
-        view.pressed = None;
+        view.is_pressed = false;
         for key in std::mem::take(&mut view.keys) {
             view.changed = true;
             // One that the panel has no use for scrolls its document.

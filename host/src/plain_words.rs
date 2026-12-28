@@ -2,7 +2,7 @@
 //! every tab. The renderer's own name of a source stands wherever this table does not know it.
 
 use apiclient_view::surface::{InputClass, Provenance, RequestPart};
-use apiclient_view::unknown::{How, Unknown};
+use apiclient_view::unknown::{How, Span, Unknown, Why};
 
 /// How the solver came to know a record.
 pub fn provenance(p: Provenance) -> &'static str {
@@ -194,6 +194,25 @@ pub fn unknown(of: &Unknown, origin: &str) -> String {
     match all.is_empty() {
         true => "computed by the page's code".to_owned(),
         false => all.join(", and "),
+    }
+}
+
+/// Why a value stands for one that is not known.
+fn stands(why: &Why) -> String {
+    match why {
+        Why::Elsewhere(said) => format!("as in {said}"),
+        Why::Asked => "the page compares it with this".to_owned(),
+        Why::Page => "the page puts it there".to_owned(),
+        Why::Made => "made up, to be replaced".to_owned(),
+    }
+}
+
+/// Where a value comes from, and why that stands for it where it is not known.
+pub fn from_and_why(from: String, spans: &[Span]) -> String {
+    let mut why = spans.iter().filter_map(|of| of.stands.as_ref());
+    match why.next() {
+        Some(of) => format!("{from}; {}", stands(&of.why)),
+        None => from,
     }
 }
 
