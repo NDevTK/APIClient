@@ -17,7 +17,7 @@ use crate::queue::{BESIDE, Queue, Rank, To, Turn};
 use crate::record::{self, Better, Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
-use crate::stand::{Replay, Stand};
+use crate::stand::{Replay, Stand, drifts};
 use crate::stands::{self, Examples};
 use crate::trail::{self, Trail};
 use crate::uncalled::{Uncalled, is_arguments};
@@ -1424,6 +1424,7 @@ impl<'s> Explorer<'s> {
                             drop(self.leave());
                             return;
                         }
+                        Forked::Drifts => return self.loses(here),
                         Forked::Settled => {}
                         // The next round of a loop. What it asked in this turn already it asks behind the arms that it left there: a loop
                         // over what nobody knows leaves one with each round, and would take the memory that all others need.
@@ -1502,6 +1503,7 @@ impl<'s> Explorer<'s> {
                             }
                         }
                         Then::Rests(entry, until) => return self.pause(here, entry, until),
+                        Then::Drifts => return self.loses(here),
                     }
                     here.way.stood += 1;
                 }
@@ -1897,6 +1899,10 @@ impl<'s> Explorer<'s> {
             return Forked::Settled;
         }
         if let Some(replay) = &here.replay {
+            if !replay.has_answered(&here.way) {
+                drifts(&replay.says(&here.way));
+                return Forked::Drifts;
+            }
             if let Some(answer) = replay.next(&here.way) {
                 here.way = here.way.with(answer, likely, fact(answer));
                 let path = Pages::path(&self.world);
@@ -2145,6 +2151,8 @@ enum Forked {
     Parted,
     /// The path only repeats the one that it was led away from.
     Repeats,
+    /// It is made again and did not go the way that it went.
+    Drifts,
     /// It makes a request again, and nothing says which way that goes from here.
     Stops,
 }
@@ -2171,12 +2179,24 @@ impl Here {
         if self.way.composing.of.is_some() {
             return self.way.composing.given_next(&self.way.requests);
         }
-        self.replay.as_ref()?.given(&self.way)
+        let next = self.replay.as_ref()?.given(&self.way)?;
+        self.way.requests.has_open(next.id()).then_some(next)
+    }
+
+    /// The path is made again, and has an answer next to a request that its page did not make by now.
+    pub fn awaits_request(&self) -> Option<Given> {
+        let next = self.replay.as_ref()?.given(&self.way)?;
+        (!self.way.requests.has_open(next.id())).then_some(next)
     }
 
     /// Whether it is the path that a visit takes, as it goes the first time: the one of neither of [`Marks`].
     pub fn is_visits(&self) -> bool {
         Marks::of(&self.way) == Marks::default() && !self.is_made_again()
+    }
+
+    pub fn says_replay(&self) -> String {
+        let replay = self.replay.as_ref();
+        replay.map_or_else(String::new, |replay| replay.says(&self.way))
     }
 
     /// Whether the path does not stand yet where it stood.
