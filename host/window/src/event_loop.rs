@@ -485,6 +485,8 @@ pub fn run<S: Shell + Send + 'static>(begin: impl FnOnce(Windows<S>)) {
     let el = EventLoop::<Wake<S>>::with_user_event()
         .build()
         .unwrap_or_else(|e| panic!("the platform refused the host an event loop: {e}"));
+    #[cfg(target_os = "linux")]
+    crate::clipboard::follow(el.owned_display_handle());
     // Not each system's may be asked by two threads at once.
     let proxy: Mutex<EventLoopProxy<Wake<S>>> = Mutex::new(el.create_proxy());
     begin(Windows::new(move |wake| {

@@ -52,7 +52,10 @@ what becomes of the page that they exit.
 
 `testing/window_popups_native.mjs` has a page open popups, move, size, raise and close them, and does with each window what a person does, so that
 one goes on when another is closed and the session ends with the last. `testing/window_browsers_native.mjs` opens windows as the person does, takes a tab
-off its strip and into that of another window, and looks that its page goes on as it stood.
+off its strip and into that of another window, and looks that its page goes on as it stood. It begins with no address, as the desktop's menu starts it.
+
+`testing/window_clipboard_native.mjs` copies and pastes beside the system's own programs, under X11 on Linux. `cargo test -p apiclient-window --test wayland`
+has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself.
 
 `testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
 another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before
