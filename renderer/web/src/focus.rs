@@ -623,7 +623,7 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             let Some(old) = now else {
                 return s.to(TAKES);
             };
-            if let Some(event) = composition::over(s) {
+            if let Some(event) = composition::leaves(s) {
                 let given = [event, Value::object(old), Value::int(0)];
                 return s.run(web(s.interpreter.store).dispatch, given, GOT, BEGINS);
             }

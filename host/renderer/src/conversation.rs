@@ -172,6 +172,7 @@ fn names_what_it_has(frame: &Frame) -> bool {
         thumb: _,
         track: _,
         holds: _,
+        writes: _,
         map: _,
         ground: _,
     } = frame;
@@ -1073,6 +1074,7 @@ mod tests {
             embeds: List::new(Vec::new()).unwrap(),
             groups: List::new(Vec::new()).unwrap(),
             map: None,
+            writes: None,
         };
         ToHost::Drawn {
             document: Document(document),

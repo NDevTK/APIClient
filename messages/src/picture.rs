@@ -74,6 +74,8 @@ record! {
         pub track: u32,
         /// Where a turn may be for something else than the page: a box that scrolls, or all of it where a script may cancel one.
         pub holds: List<Area, HOLDS>,
+        /// Where the next text goes that the person writes, if they write in the document.
+        pub writes: Option<Writes>,
         /// Red, green and blue, the last in the least byte.
         pub ground: u32,
         /// The boxes that have layers of their own, each behind the one that it is in.
@@ -87,6 +89,17 @@ record! {
         pub backdrops: List<Backdrop, { LAYERS as usize }>,
         /// The layers that show documents of other renderers, each in one of its own.
         pub embeds: List<Embed, { LAYERS as usize }>,
+    }
+}
+
+record! {
+    pub struct Writes {
+        /// In pixels of the page, no wider than a caret.
+        pub at: Area,
+        /// How often the page left a text that an input method had under way, by which that method begins anew.
+        pub left: u32,
+        /// It is a password, of which no method hears: what the person writes is of their keys alone.
+        pub is_secret: bool,
     }
 }
 

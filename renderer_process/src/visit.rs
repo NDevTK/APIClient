@@ -268,6 +268,13 @@ pub fn done(own: u32, input: &Given) -> Input {
             Choice::OpensLinkApart => Chosen::OpensLinkApart,
             Choice::CopiesImage => Chosen::CopiesImage,
         }),
+        Given::Composes {
+            text,
+            selected,
+            now,
+        } => Input::Composes(text.to_string(), [*selected, *now]),
+        Given::Writes { text } => Input::Writes(text.to_string()),
+        Given::EndsComposing => Input::EndsComposing,
         Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),

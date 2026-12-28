@@ -211,7 +211,7 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
         (0, Some(has)) => focus::tell(s, has, kinds[0], Ref::NONE, GOT, 1),
         (1, Some(has)) => focus::tell(s, has, kinds[1], Ref::NONE, GOT, 2),
         // What is under way is written where the window has the keys no more.
-        (2, Some(has)) if !is_got && let Some(over) = composition::over(s) => {
+        (2, Some(has)) if !is_got && let Some(over) = composition::leaves(s) => {
             let given = [over, Value::object(has), Value::int(0)];
             s.run(web(s.interpreter.store).dispatch, given, GOT, 3)
         }
