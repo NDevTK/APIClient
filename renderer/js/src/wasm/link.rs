@@ -285,6 +285,14 @@ fn memory(mem: &Mem, v: Value, wants: Limits) -> Result<Value, String> {
     let Some(r) = held(mem, v, Class::WasmMemory) else {
         return Err("memory import must be a WebAssembly.Memory object".to_owned());
     };
+    let of = mem.get(Memory::at(r));
+    let is_shared = mem.get(of.bytes).is_shared();
+    if is_shared != wants.is_shared {
+        let [wants, has] = [wants.is_shared, is_shared].map(u8::from);
+        return Err(format!(
+            "mismatch in shared state of memory, declared = {wants}, imported = {has}"
+        ));
+    }
     let (pages, least) = (Memory::pages(mem, Memory::at(r)), wants.least);
     if pages < least {
         return Err(format!(

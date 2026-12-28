@@ -1,0 +1,69 @@
+load2101,store3101,add3101,sub3101,and3101,or3101,xor3101,exchange3101,compareExchange4101,isLockFree1101,wait4101,waitAsync4101,notify3101,pause0101 [object Atomics] object
+length001,name001,prototype000 constructor1101,byteLength get001,slice2101,maxByteLength get001,growable get001,grow1101 1 SharedArrayBuffer
+true [object SharedArrayBuffer]
+8 false 8 4 true 16 0
+TypeError: Constructor SharedArrayBuffer requires 'new' | RangeError: Invalid array buffer length | RangeError: Invalid array buffer max length | RangeError: Invalid array buffer length | RangeError: Invalid array buffer length
+9 2 9 RangeError: SharedArrayBuffer.prototype.grow: Invalid length parameter | RangeError: SharedArrayBuffer.prototype.grow: Invalid length parameter | TypeError: Method SharedArrayBuffer.prototype.grow called on incompatible receiver #<SharedArrayBuffer> | RangeError: SharedArrayBuffer.prototype.grow: Invalid length parameter
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver #<SharedArrayBuffer> | TypeError: Method SharedArrayBuffer.prototype.slice called on incompatible receiver #<ArrayBuffer> | TypeError: Method get ArrayBuffer.prototype.byteLength called on incompatible receiver #<SharedArrayBuffer> | TypeError: Method get SharedArrayBuffer.prototype.growable called on incompatible receiver #<Object>
+3,4,5,6,7 true 0 772 false 513,1027,1541,2055
+Int8Array -3 -3 -3 2 -1 -1 -1 12 5 5 44 7 8 -3 -3 -3 2 -1 -1 -1 12 5 5 44 7 8
+Uint8Array -3 253 253 2 255 255 255 12 5 5 44 7 8 -3 253 253 2 255 255 255 12 5 5 44 7 8
+Int16Array -3 -3 -3 2 -1 -1 -1 12 5 5 300 7 8 -3 -3 -3 2 -1 -1 -1 12 5 5 300 7 8
+Uint16Array -3 65533 65533 2 65535 65535 65535 12 5 5 300 7 8 -3 65533 65533 2 65535 65535 65535 12 5 5 300 7 8
+Int32Array -3 -3 -3 2 -1 -1 -1 12 5 5 300 7 8 -3 -3 -3 2 -1 -1 -1 12 5 5 300 7 8
+Uint32Array -3 4294967293 4294967293 2 4294967295 4294967295 4294967295 12 5 5 300 7 8 -3 4294967293 4294967293 2 4294967295 4294967295 4294967295 12 5 5 300 7 8
+BigInt64Array -3n -3n -3n 2n -1n -1n -1n 12n 5n 5n 300n 7n 8n -3n -3n -3n 2n -1n -1n -1n 12n 5n 5n 300n 7n 8n
+BigUint64Array -3n 18446744073709551613n 18446744073709551613n 2n 18446744073709551615n 18446744073709551615n 18446744073709551615n 12n 5n 5n 300n 7n 8n -3n 18446744073709551613n 18446744073709551613n 2n 18446744073709551615n 18446744073709551615n 18446744073709551615n 12n 5n 5n 300n 7n 8n
+true 3 0 1099511627777 1 5 5 Infinity 0 0
+TypeError: [object Array] is not an integer typed array.
+TypeError: [object Float64Array] is not an integer typed array.
+TypeError: [object Uint8ClampedArray] is not an integer typed array.
+TypeError: #<DataView> is not an integer typed array.
+RangeError: Invalid atomic access index: 4
+RangeError: Invalid atomic access index: -1
+0
+RangeError: Invalid atomic access index: Infinity
+TypeError: Cannot convert 1 to a BigInt
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert undefined to a BigInt
+TypeError: null is not an integer typed array.
+TypeError: Cannot perform Atomics.add on a detached or out-of-bounds ArrayBuffer
+RangeError: Invalid atomic access index: 6
+TypeError: Cannot perform Atomics.load on a detached or out-of-bounds ArrayBuffer
+TypeError: [object Int8Array] is not an int32 or BigInt64 typed array.
+TypeError: [object Array] is not an int32 or BigInt64 typed array.
+0
+0
+RangeError: Invalid atomic access index: 9
+0
+TypeError: [object Uint32Array] is not an int32 or BigInt64 typed array.
+TypeError: [object Int32Array] is not a shared typed array.
+TypeError: [object Int16Array] is not an int32 or BigInt64 typed array.
+RangeError: Invalid atomic access index: 9
+TypeError: Cannot convert a Symbol value to a number
+TypeError: [object Array] is not an int32 or BigInt64 typed array.
+TypeError: [object Int32Array] is not a shared typed array.
+TypeError: [object Float32Array] is not an int32 or BigInt64 typed array.
+RangeError: Invalid atomic access index: 7
+TypeError: Cannot convert 0 to a BigInt
+1 true
+2 true
+3 false
+4 true
+8 true
+16 false
+4 true
+undefined false
+-1 false
+undefined undefined undefined TypeError: Atomics.pause argument must be undefined or an integer | TypeError: Atomics.pause argument must be undefined or an integer | TypeError: Atomics.pause argument must be undefined or an integer
+async,value false not-equal
+async,value false timed-out
+async,value false timed-out
+async,value false not-equal
+65536 false true 1 false 65536 131072 TypeError: Method SharedArrayBuffer.prototype.grow called on incompatible receiver #<SharedArrayBuffer> | TypeError: WebAssembly.Memory(): If shared is true, maximum property should be defined. | RangeError: WebAssembly.Memory.grow(): Maximum memory size exceeded
+9
+true,true,true,true 2 1 0
+a job
+0 ok
+1 ok
+3 ok

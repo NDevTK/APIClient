@@ -32,7 +32,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OPERANDS, OWN, Operands, Step, operands};
 use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row, tag};
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::text;
 
 record! {
@@ -413,6 +413,21 @@ pub fn cancel(mem: &mut Mem, task: Value, place: u32) -> Option<Value> {
     let r = task.as_handle::<{ tag::STATE }, Task>()?;
     mem.edit(r).machine = Value::HOLE;
     mem.get(mem.get(r).given).cells.get(mem, place)
+}
+
+/// A task of the realm, which may be another agent's, so many milliseconds from now by the clock of who queues it: `Interpreter::later`.
+pub fn later(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    realm: Ref<Realm>,
+    (machine, given): (Machine, Value),
+    delay: f64,
+) {
+    let held = hold(interpreter, mem, machine, [given]);
+    mem.edit(task(held)).due += delay;
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        release(interpreter, mem, held);
+    });
 }
 
 /// The same after so many milliseconds.

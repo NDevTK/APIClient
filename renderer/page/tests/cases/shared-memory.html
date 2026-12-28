@@ -1,0 +1,27 @@
+<!-- header Cross-Origin-Opener-Policy: same-origin -->
+<!-- header Cross-Origin-Embedder-Policy: require-corp -->
+<!doctype html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>
+const tries=(f)=>{try{const v=f();return v&&typeof v==='object'?Object.prototype.toString.call(v):v}catch(e){return `${e.name}: ${e.message}`}};
+const m=new WebAssembly.Memory({initial:1,maximum:2,shared:true}),b=m.buffer,S=b.constructor;
+print(crossOriginIsolated,typeof SharedArrayBuffer,'SharedArrayBuffer' in window,typeof Atomics,isSecureContext);
+print(tries(()=>structuredClone(b)),'|',tries(()=>structuredClone(new Int32Array(b))),'|',tries(()=>structuredClone(m)),'|',tries(()=>structuredClone(b,{transfer:[b]})),'|',tries(()=>structuredClone(new S(4,{maxByteLength:8})).growable));
+print(tries(()=>{const c=structuredClone(b);new Uint8Array(b)[60]=7;return new Uint8Array(c)[60]+' '+(c===b)+' '+Object.isFrozen(c)+' '+c.byteLength}),'|',tries(()=>{const c=structuredClone(m);return c.buffer.byteLength+' '+c.grow(1)+' '+m.buffer.byteLength}));
+print(tries(()=>new MessageChannel().port1.postMessage(new S(1))),'|',tries(()=>window.postMessage(new S(1),'*')),'|',tries(()=>history.replaceState(new S(1),'')),'|',tries(()=>new BroadcastChannel('x').postMessage(new S(1))));
+const u=new Uint8Array(new S(8));
+print(tries(()=>new TextDecoder().decode(u)),'|',tries(()=>new TextDecoder().decode(new S(3))),'|',tries(()=>new TextEncoder().encodeInto('abc',u).written),'|',tries(()=>crypto.getRandomValues(u)),'|',tries(()=>new Blob([u]).size),'|',tries(()=>new ImageData(new Uint8ClampedArray(new S(4)),1,1)),'|',tries(()=>new WebSocket(location.origin.replace('http','ws')+'/ws').send(u)),'|',tries(()=>new FontFace('x',u).status),'|',tries(()=>new XMLHttpRequest().send(u)));
+(async()=>{
+ for(const f of [()=>crypto.subtle.digest('SHA-256',u),()=>new Response(new S(3)).text(),()=>WebAssembly.compile(u)]){try{{const v=await f();print(typeof v==='string'?v:Object.prototype.toString.call(v))}}catch(e){print(e.name+': '+e.message)}}
+ const w=new Worker('shared-worker-memory.js');const q=[],wq=[];w.onmessage=(e)=>{wq.length?wq.shift()(e.data):q.push(e.data)};const next=()=>new Promise((r)=>q.length?r(q.shift()):wq.push(r));
+ w.onerror=(e)=>{print('error',e.message);end()};
+ print(await next());print(await next());print(await next());
+ try{const i=new Int32Array(b);w.postMessage({b,m});print(await next());
+  const t0=performance.now();print(Atomics.waitAsync(i,5,0).async);print(await next());
+  await new Promise(r=>setTimeout(r,50));print('notify',Atomics.notify(i,0));print(await next());print('i5',i[5]);
+  await new Promise(r=>setTimeout(r,50));print('notify2',Atomics.notify(i,2));print(await next());print(await next());print(await next());await new Promise(r=>setTimeout(r,50));w.terminate();const late=Atomics.waitAsync(i,11,0,30),soon=Atomics.waitAsync(i,11,0);print(late.async,await late.value,Atomics.notify(i,11),await soon.value);
+ }catch(e){print(e.name+': '+e.message)}
+ end();
+})().catch((e)=>{print('X '+e);end()});
+const end=()=>{};
+</script>
