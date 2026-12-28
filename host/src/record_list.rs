@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use apiclient_view::endpoint::{GroupKey, Part, RequestKind};
-use apiclient_view::surface::{Change, Feed, Row, RowKey};
+use apiclient_view::identity::Identity;
+use apiclient_view::surface::{Change, Feed, MadeBy, Row, RowKey};
 use apiclient_zone::record_store::RecordStore;
 
 use apiclient_window::clipboard::{self, Contents, Selection};
@@ -22,7 +23,7 @@ use crate::poc_steps;
 use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines, Opened};
 use crate::record_row::{self, Record};
 use crate::request_text::RequestText;
-use crate::send_form::{SendForm, SendView};
+use crate::send_form::{Asks, Goes, Reply, SendForm, SendView, Sent};
 use crate::site;
 use crate::text_filter::Words;
 
@@ -71,6 +72,9 @@ pub struct Copied {
     pub of: String,
 }
 
+/// The selected row, the one of its requests that is shown, and its form.
+type Waits = (RowKey, Option<RowKey>, SendView);
+
 #[derive(Debug)]
 pub struct RecordList {
     /// Which tab's rows it holds: Findings or Api.
@@ -105,6 +109,12 @@ pub struct RecordList {
     said: String,
     /// The Send form of the shown record, where the person opened it, and whether they asked to send it.
     form: Option<SendView>,
+    /// What the solver makes for forms that are gone.
+    stops: Vec<(MadeBy, u32)>,
+    /// What servers answered last to the person's sends, by their requests.
+    answers: HashMap<Identity, Reply>,
+    /// The forms that wait for the reply of the one that is open, or of one that waits itself.
+    waiting: Vec<Waits>,
     send: bool,
     opening: bool,
     /// What of a detail the person has opened.
@@ -182,6 +192,9 @@ impl RecordList {
             copy: None,
             said: String::new(),
             form: None,
+            stops: Vec::new(),
+            answers: HashMap::new(),
+            waiting: Vec::new(),
             send: false,
             opening: false,
             opened: Opened::default(),
@@ -570,6 +583,7 @@ impl RecordList {
                 .unwrap_or_default(),
             open: row.is_some_and(|row| poc_steps::to_open(row).is_some()),
             said: self.said.clone(),
+            compose: self.form.as_ref().and_then(SendView::composes),
             warning: self.form.as_ref().and_then(SendView::warning),
         })
     }
@@ -630,6 +644,61 @@ impl RecordList {
         self.form.as_mut()
     }
 
+    /// What the form asks of the page's solver since this was last asked.
+    pub fn take_asks(&mut self) -> Option<Asks> {
+        if let Some((of, number)) = self.stops.pop() {
+            return Some(Asks::Stops(of, number));
+        }
+        self.form.as_mut()?.take_asks(&self.answers)
+    }
+
+    /// What came of the form's send, if that is the one of this number.
+    pub fn sent(&mut self, number: u64, came: Sent) -> bool {
+        let form = self.form.as_mut().filter(|of| of.sent == Sent::Out(number));
+        let Some(form) = form else {
+            return false;
+        };
+        if let (Some(of), Sent::Replied(reply)) = (form.identity(), &came) {
+            self.answers.insert(of, reply.clone());
+        }
+        form.sent = came;
+        true
+    }
+
+    /// Goes where the person asked to go from the form since: to the form of the request whose reply the page's code waits for, or back.
+    /// Whether it did.
+    pub fn goes(&mut self) -> bool {
+        let goes = self.form.as_mut().and_then(|form| form.goes.take());
+        let needs = match goes {
+            None => return false,
+            Some(Goes::Back) => {
+                let Some((selected, member, form)) = self.waiting.pop() else {
+                    return false;
+                };
+                let mut form = form.answered(&self.answers);
+                form.goes_on();
+                (self.selected, self.member, self.form) = (Some(selected), member, Some(form));
+                return true;
+            }
+            Some(Goes::To(needs)) => needs,
+        };
+        let is_it = |key: &&RowKey| matches!(key, RowKey::Record(_, of) if *of == needs);
+        let found = self.records.iter().find_map(|(key, of)| {
+            let own = is_it(&key).then_some(key);
+            let member = of.members.iter().find(is_it).or(own)?;
+            Some((key.clone(), member.clone()))
+        });
+        let (Some((key, member)), Some(selected)) = (found, self.selected.clone()) else {
+            return false;
+        };
+        let form = self.form.take().expect("the person goes from it");
+        let waits = (selected, self.member.take(), form);
+        self.waiting.push(waits);
+        (self.selected, self.member) = (Some(key), Some(member));
+        self.opening = true;
+        true
+    }
+
     /// Whether the person asked to send the form's request since this was last asked.
     pub fn take_send(&mut self) -> bool {
         std::mem::take(&mut self.send)
@@ -658,7 +727,7 @@ impl RecordList {
         };
         let form = match store.feed().get(&key) {
             Some(Row::Api(a)) => SendForm::new(a).map(|f| {
-                let mut v = SendView::new(f, store.seen_in(&key).to_vec());
+                let mut v = SendView::new(f, store.seen_in(&key).to_vec()).of(&a.partition);
                 v.cookies = record_row::has_cookies(a);
                 v
             }),
@@ -670,8 +739,12 @@ impl RecordList {
             }),
             _ => None,
         };
-        if form.is_some() {
-            self.form = form;
+        if let Some(form) = form {
+            let form = form.answered(&self.answers);
+            self.form = Some(match self.waiting.last() {
+                Some(waits) => form.waited_for(&waits.2),
+                None => form,
+            });
         }
     }
 
@@ -797,7 +870,16 @@ impl RecordList {
                 return Err("the panel showed the list".to_owned());
             }
             PanelIntent::List if self.form.is_some() => {
-                self.form = None;
+                let form = self.form.take();
+                self.stops.extend(form.and_then(|of| of.leaves()));
+                self.waiting.clear();
+            }
+            PanelIntent::Compose => {
+                let is_offered = seen.detail.as_ref().is_some_and(|d| d.compose.is_some());
+                match &mut self.form {
+                    Some(form) if is_offered => form.presses_compose(),
+                    _ => return Err("the panel offered no composing".to_owned()),
+                }
             }
             PanelIntent::List => self.detail = false,
             PanelIntent::Send => {
@@ -882,7 +964,7 @@ mod tests {
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
         ApiRow, AttackerPart, AttackerRoots, Domain, Example, FindingRow, LeftRequest, Location,
-        Param, PartKind, Provenance, RecordClass, RequestPart, UrlAuthority,
+        Param, PartKind, Provenance, RecordClass, RequestOf, RequestPart, UrlAuthority,
     };
     use apiclient_view::unknown::{Span, spelled};
 
@@ -972,6 +1054,80 @@ mod tests {
         let Row::Api(a) = &row else { unreachable!() };
         feed.remove(&RowKey::Group(endpoint_of(a)));
         feed.remove(&row.key());
+    }
+
+    /// The person goes from a request to the one whose reply it has values of, sends that, and is back at the first, which the page makes
+    /// again with the reply.
+    #[test]
+    fn a_request_waits_for_the_reply_of_another() {
+        let made = |record| {
+            Some(MadeBy {
+                page: 1,
+                document: 2,
+                record,
+            })
+        };
+        let of = |digest, address: &str| {
+            let Row::Api(mut row) = api(digest, address) else {
+                unreachable!("it is a record of the solver's");
+            };
+            row.made = made(digest as u32);
+            row
+        };
+        let (token, mut pays) = (of(4, "/token"), of(5, "/pay"));
+        let rests_on = RequestOf {
+            record: 4,
+            row: token.identity,
+        };
+        let source = "reply 1 to GET https://a.test/token".to_owned();
+        pays.replies = vec![(source, rests_on)];
+        let dir = std::env::temp_dir().join(format!("record-list-{}", std::process::id()));
+        let mut store = RecordStore::open(&dir);
+        store.solved(*token, 0);
+        store.solved(*pays, 0);
+        let mut l = api_list();
+        l.fold(store.feed());
+        let row = |l: &RecordList, path: &str| {
+            let all = view(l, store.feed()).rows;
+            let is_it = |row: &RowView| row.main.contains(path);
+            all.iter().position(is_it).expect("it is listed")
+        };
+        let at = row(&l, "/pay");
+        l.act(PanelIntent::Row(at), &view(&l, store.feed()))
+            .unwrap();
+        l.act(PanelIntent::Send, &view(&l, store.feed())).unwrap();
+        // The documents that it can speak as are the session's.
+        let opens = |l: &mut RecordList| {
+            l.open_form(&store);
+            l.form_mut().expect("it is open").speakers.clear();
+        };
+        opens(&mut l);
+        let press = |l: &mut RecordList, text: &str| {
+            let shown = view(l, store.feed());
+            let lines = &shown.detail.as_ref().expect("a form").lines;
+            let line = lines.iter().position(|of| of.value.contains(text));
+            l.act(PanelIntent::Line(line.expect("the line is there")), &shown)
+                .unwrap();
+            assert!(l.goes(), "the person goes from the form");
+            opens(l);
+        };
+        press(&mut l, "reply of /token");
+        let form = l.form_mut().expect("that one's form is open");
+        assert_eq!(form.identity(), Some(rests_on.row));
+        form.sent = Sent::Out(1);
+        let reply = Reply {
+            status: 200,
+            url: "https://a.test/token".to_owned(),
+            headers: vec![],
+            body: b"{}".to_vec(),
+        };
+        assert!(l.sent(1, Sent::Replied(reply)));
+        press(&mut l, "make that one with it");
+        let Some(Asks::Composes(of, _, renewed)) = l.take_asks() else {
+            panic!("the page makes it again at once");
+        };
+        assert_eq!((of.record, renewed[0].record), (5, 4));
+        std::fs::remove_dir_all(&dir).expect("it was made here");
     }
 
     /// What the page sent to `path`, three times.

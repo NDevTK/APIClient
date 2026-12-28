@@ -78,7 +78,7 @@ use crate::site::Site;
 use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
-pub use composing::Composed;
+pub use composing::{Composed, Renewed, Set};
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use pickers::Picker;

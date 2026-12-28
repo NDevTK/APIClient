@@ -234,6 +234,7 @@ impl EgressList {
                 copies: Vec::new(),
                 lists: Vec::new(),
                 send: None,
+                compose: None,
                 form: false,
                 open: false,
                 said: String::new(),
@@ -288,7 +289,7 @@ impl EgressList {
                 }
                 self.engine_record = !self.engine_record;
             }
-            PanelIntent::Copy(_) | PanelIntent::Open | PanelIntent::Send => {
+            PanelIntent::Copy(_) | PanelIntent::Open | PanelIntent::Send | PanelIntent::Compose => {
                 return Err("a refusal's detail offers no copy, no send and no proof".to_owned());
             }
             PanelIntent::Sort | PanelIntent::Attacker => {
