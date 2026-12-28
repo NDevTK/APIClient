@@ -1,5 +1,6 @@
-//! The pictures of the visit: whenever its page shows something else, the page is painted as it stands where its path rests, and between two
-//! of its tasks while it does not. Each document whose container is in another renderer has its own, by the number of `Pages::feed`.
+//! The pictures of the visit: a page that shows something else has a frame of its own, and is painted as it stands behind that, as HTML §8.1.7.3
+//! has it. What moves by its animations alone has pictures without a frame, as Chrome's compositor makes them. Each document whose container
+//! is in another renderer has its own, by the number of `Pages::feed`.
 
 use crate::explorer::Explorer;
 use renderer_base::Work;
@@ -9,12 +10,6 @@ use renderer_page::picture::{Further, Motion, Painting, Parts, Picture, Shows, S
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::task::Poll;
-
-/// How much more work than a picture took the page does before it has another while it does not rest: a load is made a fifth longer by its
-/// pictures at most.
-///
-/// A placeholder: Chrome 159 has a frame every 100 ms at least while it parses, and how long a picture takes was measured on no real site.
-const BETWEEN: u64 = 4;
 
 /// A frame of a screen that shows 60 of them in a second.
 const FRAME: f64 = 1000.0 / 60.0;
@@ -41,9 +36,6 @@ struct Pictured {
     /// Whether it needs a font that comes, and whether one came since it was begun.
     waits: bool,
     heard: bool,
-    /// The work of the visit's path as it was seen last, and that of the pictures since.
-    last: u64,
-    spent: u64,
     /// Whether the window takes another picture, as Chrome's BeginFrame says it.
     looks: bool,
     /// When the page shows something else by its animations alone, in milliseconds since it began: known once it is painted.
@@ -80,8 +72,6 @@ impl Default for Pictured {
             seen: None,
             waits: false,
             heard: false,
-            last: 0,
-            spent: 0,
             looks: true,
             moves: None,
             parts: Parts::default(),
@@ -194,6 +184,7 @@ impl Explorer<'_> {
             {
                 // The next picture says when something moves, be the page the same or not.
                 (pictures.moves, pictures.seen) = (None, None);
+                self.document_shows(number);
             }
         }
     }
@@ -240,25 +231,30 @@ impl Explorer<'_> {
         all.any(|of| of.moved.is_some() || of.now.is_some() && !of.waits)
     }
 
-    /// Whether the visit, which did so much work, has another picture before it rests.
-    pub(crate) fn shows_more(&self, work: u64) -> bool {
-        let is_due = |of: &Pictured| {
-            let is_painted = of.now.is_none();
-            is_painted && work.saturating_sub(of.last) > of.spent * BETWEEN
-        };
-        let mut all = self.pictures.iter().flat_map(|of| of.of.values());
-        all.any(is_due)
+    /// Has the page that runs, which is the visit's, have a frame where it shows something else than its last picture. Whether it had none to
+    /// come.
+    pub(crate) fn asks_frames(&mut self) -> bool {
+        let numbers = self.pictures.as_ref().map(Pictures::numbers);
+        let mut is_new = false;
+        for number in numbers.unwrap_or_default() {
+            let shows = self.pages.shows(&mut self.world, number);
+            let pictures = self.pictured(number).expect("it is one of them");
+            if pictures.looks && shows.is_some() && shows != pictures.seen {
+                is_new |= self.pages.asks_frame(&mut self.world, number);
+            }
+        }
+        is_new
     }
 
-    /// The path that runs is the visit, which did so much work, and no task of it runs or it rests.
-    pub(crate) fn visit_shows(&mut self, work: u64) {
+    /// The path that runs is the visit, and a frame of it is over.
+    pub(crate) fn visit_shows(&mut self) {
         let numbers = self.pictures.as_ref().map(Pictures::numbers);
         for number in numbers.unwrap_or_default() {
-            self.document_shows(number, work);
+            self.document_shows(number);
         }
     }
 
-    fn document_shows(&mut self, number: u32, work: u64) {
+    fn document_shows(&mut self, number: u32) {
         let ahead = self.pictured(number).and_then(|of| of.ahead.take());
         if let Some(ahead) = ahead {
             self.pages.takes(&mut self.world, number, &ahead);
@@ -268,8 +264,6 @@ impl Explorer<'_> {
         let Some(pictures) = self.pictured(number) else {
             return;
         };
-        // It is asked again once more is done, be there a picture or none.
-        (pictures.last, pictures.spent) = (work, 0);
         let Some(shows) = shows else {
             return;
         };
@@ -328,7 +322,6 @@ impl Explorer<'_> {
             .paint(&mut self.world, number, &mut painting, &faces, work);
         let root = self.leave();
         let pictures = self.pictured(number).expect("just seen");
-        pictures.spent += work.charged();
         pictures.parts = std::mem::take(&mut painting.parts);
         match step {
             Poll::Ready(Some(picture)) => {
