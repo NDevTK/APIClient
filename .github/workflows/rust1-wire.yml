@@ -1,0 +1,44 @@
+name: rust1-wire
+run-name: "rust1-wire ${{ github.sha }}"
+on:
+  push:
+    branches: [claude/lane-rust1]
+    paths: [.github/workflows/rust1-wire.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  wire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 8df73bd3064948c58cb0ec870faf086e68e71f31
+      - name: Programs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52255686036 -R "$GITHUB_REPOSITORY" -n wpt-programs -D out
+          chmod +x out/apiclient-*
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
+          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
+      - name: Letters
+        run: sudo cp testing/ci/unhinted.conf /etc/fonts/conf.d/12-unhinted.conf
+      - name: Checks
+        run: |
+          mkdir -p logs/pics
+          chrome="$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")"
+          { fc-match -v sans-serif; fc-match -v serif; fc-match -v monospace; fc-match -v Arial; fc-list | sort; ls /etc/fonts/conf.d; } > logs/fonts.txt 2>&1
+          run() { local name="$1" n="$2"; shift 2; for i in $(seq "$n"); do echo "== $name $i $(date +%T)"; timeout 600 node "testing/${name}_native.mjs" --chrome "$chrome" --host out/apiclient-host "$@" 2>&1 | cut -c1-3000; done > "logs/$name.log"; }
+          run frame_pictures 1 --pictures logs/pics
+          run wire_pieces 8
+          run wire_frames 3
+          run connections 2
+          run pickers 1
+          true
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: rust1-wire
+          path: logs
