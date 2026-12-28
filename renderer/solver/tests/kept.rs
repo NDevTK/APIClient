@@ -108,3 +108,36 @@ fn what_stands_behind_an_item_is_no_finding() {
     let made = vec!["localStorage.token".to_owned()];
     assert_eq!(records, [("shown".to_owned(), made)]);
 }
+
+/// Two paths of the visitor, which part at what a reply says, wait for the same answer, and go on at once when it comes.
+#[test]
+fn a_path_that_waited_finds_another_ahead() {
+    let store = renderer_page::asked_store();
+    let script = "const kept = localStorage.getItem('user');
+        fetch('me').then(r => r.json()).then(me => {
+            const is = kept === null ? 'none' : me.name ? 'named' : 'other';
+            fetch('who').finally(() => fetch('then-' + is));
+        });";
+    let markup = format!("<!doctype html><body><script>{script}</script>");
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+    let mut who = Vec::new();
+    for turn in 0..60 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            match ask.sent.address.ends_with("who") {
+                true => who.push(ask.number),
+                false => explorer.came(ask.number, Came::Unsent),
+            }
+        }
+        if turn >= 30 {
+            for number in std::mem::take(&mut who) {
+                explorer.came(number, Came::Unsent);
+            }
+        }
+    }
+    let records = explorer.records.iter();
+    let last = records.map(|of| of.address.last().unwrap().text.clone().unwrap());
+    let last: Vec<String> = last.filter(|of| of.contains("then")).collect();
+    assert_eq!(last.len(), 3, "{last:?}");
+}

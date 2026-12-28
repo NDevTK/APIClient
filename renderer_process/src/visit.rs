@@ -1,6 +1,7 @@
 //! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
 
 use crate::caches;
+use crate::standing;
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
@@ -138,6 +139,7 @@ impl<'a> Found<'a> {
             is_plain,
             is_apart: self.of.apart,
             is_isolated: self.of.isolated,
+            stands: self.of.stands.as_ref().map(standing::stands),
             opens_freely: self.of.popups,
             encoding,
             others: &self.others,
@@ -291,6 +293,10 @@ pub fn done(own: u32, input: &Given) -> Input {
         },
         Given::PostsTaken { weight } => Input::PostsTaken(*weight),
         Given::PortCloses { port } => Input::PortCloses(port.0),
+        Given::Connects { port } => Input::Connects(port.0),
+        Given::ConnectFails { port, thrown } => {
+            Input::ConnectFails(port.0, thrown.as_ref().map(standing::threw))
+        }
         Given::Focuses { window, is_left } => Input::Focuses {
             window: window.0,
             is_left: *is_left,
@@ -430,7 +436,7 @@ fn change(of: Became) -> Change {
     }
 }
 
-fn goes(of: &others::PortGoes) -> ports::Goes {
+pub fn goes(of: &others::PortGoes) -> ports::Goes {
     ports::Goes {
         port: Port(of.number),
         is_new: of.is_new,
@@ -787,6 +793,12 @@ fn happened(of: Happened) -> Option<Did> {
             at: Place(across, down),
             enters,
             leaves,
+        },
+        Happened::Connects(of) => Did::Connects {
+            to: standing::connects(of)?,
+        },
+        Happened::Worker(does) => Did::Worker {
+            does: standing::does(does),
         },
         Happened::Port(does) => Did::Ports {
             does: match does {

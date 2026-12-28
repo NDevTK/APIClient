@@ -1,0 +1,105 @@
+<!doctype html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>
+const own = location.origin, name = text => String(text).split(own).join("OWN").replace(/OWN\/[0-9a-f-]{36}/g, "UUID");
+const says = (what, f) => { try { print(what, name(f())); } catch (e) { print(what, e instanceof DOMException, e.name, name(e.message)); } };
+const wait = ms => new Promise(done => setTimeout(done, ms));
+addEventListener("error", e => print("the window hears", e.message));
+const at = text => URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+says("no arguments:", () => new SharedWorker());
+says("called:", () => SharedWorker("a.js"));
+says("no address:", () => new SharedWorker("http://["));
+says("another origin:", () => new SharedWorker("http://a.test/a.js"));
+says("a wrong type:", () => new SharedWorker("a.js", { type: "x" }));
+says("wrong cookies:", () => new SharedWorker("a.js", { sameSiteCookies: "x" }));
+const read = [];
+new SharedWorker("data:,", new Proxy({}, { get: (_, key) => { read.push(String(key)); } }));
+print(read.join(), Object.getOwnPropertyNames(SharedWorker.prototype).sort().join(), SharedWorker.length, typeof SharedWorkerGlobalScope);
+
+// What a port hears, one after the other, and what its worker does.
+const hears = (label, worker) => {
+  const heard = [], waits = [];
+  const comes = what => waits.length ? waits.shift()(what) : heard.push(what);
+  worker.onerror = e => comes(["error", e.constructor.name, e.target === worker, e.cancelable, e.bubbles, ...["message", "filename", "lineno", "error"].map(of => e[of]), e.colno > 0]);
+  worker.port.onmessage = e => comes(e.data);
+  const next = (ms = 3000) => heard.length ? Promise.resolve(heard.shift()) : Promise.race([new Promise(done => waits.push(done)), wait(ms).then(() => "nothing")]);
+  return { worker, takes: next, async next(ms) { const what = await next(ms); print(label, name(Array.isArray(what) ? what.join(" | ") : what)); return what; },
+    async asks(what) { worker.port.postMessage(what); return this.next(); } };
+};
+
+(async () => {
+  const one = hears("one", new SharedWorker("shared_worker_global.js?a=1#b", "its name"));
+  print(String(one.worker), one.worker.port === one.worker.port, one.worker.port.constructor.name);
+  for (const line of await new Promise(done => { one.worker.port.onmessage = e => done(e.data); })) print("one", name(line));
+  const again = hears("one", one.worker);
+  await again.asks({ a: [1, 2] });
+  await again.asks("throw");
+  await again.asks("fetch");
+  await again.asks("wait");
+  const two = hears("two", new SharedWorker("shared_worker_global.js?a=1#b", { name: "its name" }));
+  await two.next();
+  two.worker.port.postMessage("others");
+  await again.next();
+  // Who else is another one, and who is refused.
+  await hears("another name", new SharedWorker("shared_worker_global.js?a=1#b", "x")).asks("hi").then(() => 0);
+  await hears("another fragment", new SharedWorker("shared_worker_global.js?a=1#c", "its name")).asks("hi").then(() => 0);
+  for (const [label, more] of Object.entries({ type: { type: "module" }, credentials: { credentials: "omit" }, lifetime: { extendedLifetime: true } }))
+    await hears(`another ${label}`, new SharedWorker("shared_worker_global.js?a=1#b", { name: "its name", ...more })).next();
+
+  await hears("no script", new SharedWorker("none.js")).next();
+  await hears("wrong syntax", new SharedWorker(at("onconnect = ("))).next();
+  const throws = hears("throws", new SharedWorker(at("onconnect = e => e.source.postMessage('goes on'); throw new Error('x')")));
+  await throws.next();
+  await throws.next();
+  const handled = hears("handled", new SharedWorker(at("let said = 'nobody'; onerror = m => { said = m; return true; }; onconnect = e => e.source.postMessage(said); throw new Error('y')")));
+  await handled.next();
+  await handled.next(200);
+  const twice = at("onconnect = e => e.source.postMessage('goes on'); onerror = () => { throw new Error('beside'); }; throw new Error('own')");
+  const [first1, second1] = [1, 2].map(i => hears(`twice ${i}`, new SharedWorker(twice)));
+  for (let i = 0; i < 3; i++) { await first1.next(300); await second1.next(300); }
+  await hears("wrong within", new SharedWorker(at("onconnect = e => e.source.postMessage('goes on'); eval('(')"))).next();
+  await hears("wrong module", new SharedWorker(at("import 1"), { type: "module" })).next();
+  const module = hears("module", new SharedWorker("shared_worker_module.js", { type: "module" }));
+  await module.next();
+  const rejects = hears("rejects", new SharedWorker(at("onconnect = e => e.source.postMessage('goes on'); await 1; throw new Error('x')"), { type: "module" }));
+  const either = [await rejects.takes(), await rejects.takes()];
+  print("rejects", ...either.map(name).sort());
+  await hears("data", new SharedWorker("data:text/javascript," + encodeURIComponent("onconnect = e => e.source.postMessage(origin + ' ' + location.href.slice(0, 20))"))).next();
+
+  // One that closes itself, and the next of the same name.
+  await again.asks("close");
+  again.worker.port.postMessage("nobody hears");
+  await again.next(300);
+  const three = new SharedWorker("shared_worker_global.js?a=1#b", "its name");
+  print("three", (await new Promise(done => { three.port.onmessage = e => done(e.data); })).length);
+
+  // Its port is one that a script gives away.
+  const four = new SharedWorker(at("onconnect = e => { e.source.postMessage('for the frame'); e.source.onmessage = m => e.source.postMessage(m.data + ' came'); }"));
+  const { port1, port2 } = new MessageChannel();
+  port1.postMessage("", [four.port]);
+  const port = await new Promise(done => { port2.onmessage = e => done(e.ports[0]); });
+  const got = [];
+  const both = new Promise(done => { port.onmessage = e => { got.push(e.data); if (got.length === 2) done(); }; });
+  port.postMessage("it");
+  await both;
+  print(got.join());
+
+  // The documents of two frames have one, which ends with the last of them.
+  const count = at("let n = 0; onconnect = e => e.source.postMessage(++n)");
+  const frame = async () => {
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    const worker = new frame.contentWindow.SharedWorker(count);
+    const n = await new Promise(done => { worker.port.onmessage = e => done(e.data); });
+    return [frame, n];
+  };
+  const [a, first] = await frame(), [b, second] = await frame();
+  a.remove();
+  const [c, third] = await frame();
+  b.remove(); c.remove();
+  await wait(200);
+  print("frames", first, second, third, (await frame())[1]);
+  print("done");
+  document.title = "done";
+})();
+</script>
+<body>

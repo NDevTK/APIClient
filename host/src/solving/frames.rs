@@ -406,6 +406,7 @@ impl Container<'_> {
                 },
                 is_worker: false,
                 is_cross_site,
+                is_without_same_site: false,
                 sandbox,
                 embedder,
                 is_secure,

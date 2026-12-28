@@ -41,6 +41,8 @@ record! {
         heard: u32,
         /// The port it is entangled with, or a hole.
         other: Value,
+        /// The SharedWorker whose `port` it is, of one that has a number, or a hole.
+        of: Value,
         /// Messages that wait for the queue to be enabled: by turns the value and a `Row` of the ports with it.
         waiting: List<Value>,
         /// That of its object, in which what comes to it is made.
@@ -55,7 +57,8 @@ fn of(mem: &Mem, r: Ref<Object>) -> Ref<Port> {
 
 fn port(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Object> {
     let (r, new) = mem.make::<Port>(0);
-    (new.other, new.realm) = (Value::HOLE, interpreter.realm);
+    (new.other, new.of) = (Value::HOLE, Value::HOLE);
+    new.realm = interpreter.realm;
     let state = Value::handle::<{ tag::STATE }, _>(r);
     platform::make(interpreter, mem, Home::MessagePort, state)
 }
@@ -67,10 +70,49 @@ fn entangle(mem: &mut Mem, one: Ref<Object>, two: Ref<Object>) {
     }
 }
 
+/// Two that are entangled.
+pub fn pair(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> [Ref<Object>; 2] {
+    let ports = [(); 2].map(|()| port(interpreter, mem));
+    entangle(mem, ports[0], ports[1]);
+    ports
+}
+
+/// The port is that of this SharedWorker.
+pub fn is_of(mem: &mut Mem, r: Ref<Object>, worker: Value) {
+    let port = of(mem, r);
+    mem.edit(port).of = worker;
+}
+
+/// What the realm that runs has in the place of a port of another realm, which is transferred to it.
+pub fn brings(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -> Value {
+    let new = port(interpreter, mem);
+    takes_over(interpreter, mem, r, new);
+    Value::object(new)
+}
+
+/// A port that no script had leaves the page: the other one of its `pair` stays.
+pub fn goes_alone(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -> PortGoes {
+    let (goes, then, waiting) = departs(interpreter, mem, r);
+    debug_assert!(
+        then.is_none() && waiting.is_empty(),
+        "no script had a port of the pair"
+    );
+    goes
+}
+
+/// The SharedWorker whose port has this number, with the realm of the port.
+pub fn worker_of(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    number: u32,
+) -> Option<(Ref<Realm>, Value)> {
+    let port = mem.get(of(mem, numbered(interpreter, mem, number)?));
+    (port.of != Value::HOLE).then_some((port.realm, port.of))
+}
+
 pub const CHANNEL: &[Built] = &[
     does(NEW, |call| {
-        let ports = [(); 2].map(|()| port(call.interpreter, call.mem));
-        entangle(call.mem, ports[0], ports[1]);
+        let ports = pair(call.interpreter, call.mem);
         let ports = List::default().extend(call.mem, ports.map(Value::object));
         let ports = Row::value(Row::of(call.mem, ports));
         let r = platform::make(call.interpreter, call.mem, Home::MessageChannel, ports);

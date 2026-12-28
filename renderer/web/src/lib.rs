@@ -140,6 +140,7 @@ mod select_type;
 pub mod selection;
 mod sensors;
 pub mod shadow;
+pub mod shared_worker;
 pub mod sheets;
 mod shown;
 pub mod simple_dialog;
@@ -241,6 +242,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<event_source::Source>(),
     Kind::of::<coming::Coming>(),
     Kind::of::<worker::Worker>(),
+    Kind::of::<shared_worker::Shared>(),
     Kind::of::<root::Root>(),
     Kind::of::<root::Partition>(),
     Kind::of::<picker::Picker>(),
@@ -422,6 +424,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         Home::DedicatedWorkerGlobalScope,
         &[worker::DEDICATED, tasks::FRAMES],
     ),
+    (Home::SharedWorker, &[shared_worker::WORKER]),
+    (Home::SharedWorkerGlobalScope, &[shared_worker::GLOBAL]),
     (Home::Worker, &[worker::WORKER]),
     (Home::WorkerGlobalScope, &[worker::GLOBAL, fonts::SOURCE]),
     (Home::WorkerLocation, &[]),

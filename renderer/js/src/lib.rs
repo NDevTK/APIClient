@@ -14,6 +14,7 @@ pub mod convert;
 pub mod date;
 pub mod environment;
 pub mod generator;
+pub mod inside;
 pub mod interpret;
 pub mod iterate;
 pub mod keys;

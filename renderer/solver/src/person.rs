@@ -8,6 +8,7 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::caches::Change;
 use renderer_page::others::From;
+use renderer_page::shared_worker::Thrown;
 use renderer_page::{
     Act, Area, Became, Changed, Choice, Clip, Composes, Edit, File, Key, Keys, Pages, Permits,
     Pointer, TextPiece, Visit, Window,
@@ -137,6 +138,9 @@ pub enum Input {
     },
     Posted(Posted),
     PortCloses(u32),
+    /// See `Changed::Connects`, and the one behind it.
+    Connects(u32),
+    ConnectFails(u32, Option<Thrown>),
     Focuses {
         window: u32,
         is_left: bool,
@@ -323,6 +327,8 @@ impl Input {
                 ports: &of.ports,
             },
             Input::PortCloses(number) => Changed::PortCloses(*number),
+            Input::Connects(number) => Changed::Connects(*number),
+            Input::ConnectFails(number, thrown) => Changed::ConnectFails(*number, thrown.as_ref()),
             Input::Focuses { window, is_left } => Changed::Focuses {
                 window: *window,
                 is_left: *is_left,
