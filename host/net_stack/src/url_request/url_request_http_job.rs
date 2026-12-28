@@ -8,6 +8,7 @@ use std::rc::{Rc, Weak};
 
 use crate::base::completion_once_callback::CompletionOnceCallback;
 use crate::base::io_buffer::IoBuffer;
+use crate::base::load_timing_info::LoadTimingInfo;
 use crate::base::net_errors::*;
 use crate::base::proxy_chain::ProxyChain;
 use crate::base::request_priority::RequestPriority;
@@ -31,6 +32,8 @@ const K_READ_SIZE: usize = 64 * 1024;
 /// URLRequestJobSourceStream: the body as the transaction reads it, before its decoders.
 struct TransactionSourceStream {
     transaction: Rc<HttpNetworkTransaction>,
+    /// URLRequestJob's prefilter_bytes_read_: how many bytes of the body were read before its codings.
+    count: Rc<Cell<u64>>,
 }
 
 impl SourceStream for TransactionSourceStream {
@@ -40,7 +43,20 @@ impl SourceStream for TransactionSourceStream {
         buffer_size: usize,
         callback: CompletionOnceCallback,
     ) -> NetError {
-        self.transaction.read(dest_buffer, buffer_size, callback)
+        let adds = |count: &Cell<u64>, rv: NetError| {
+            count.set(count.get() + u64::try_from(rv).unwrap_or(0));
+        };
+        let count = self.count.clone();
+        let rv = self.transaction.read(
+            dest_buffer,
+            buffer_size,
+            Box::new(move |rv| {
+                adds(&count, rv);
+                callback(rv);
+            }),
+        );
+        adds(&self.count, rv);
+        rv
     }
 
     fn description(&self) -> String {
@@ -72,6 +88,10 @@ struct Body {
     read: RefCell<Vec<u8>>,
     /// How many more bytes may be read before some are taken.
     room: Cell<usize>,
+    /// How many bytes of it came, before its codings.
+    encoded: Rc<Cell<u64>>,
+    /// load_timing_info_, as the head came.
+    timing: Cell<LoadTimingInfo>,
     is_reading: Cell<bool>,
     /// The job's end: OK once the body is read to its end, or the error that ended it.
     done: Cell<Option<NetError>>,
@@ -85,6 +105,8 @@ impl Body {
             return;
         }
         assert_eq!(rv, OK, "Start answers OK or an error");
+        self.timing
+            .set(transaction.get_load_timing_info().unwrap_or_default());
         let types = {
             let response = transaction.get_response_info();
             let response = response.borrow();
@@ -97,6 +119,7 @@ impl Body {
         }
         let upstream = Rc::new(TransactionSourceStream {
             transaction: transaction.clone(),
+            count: self.encoded.clone(),
         });
         self.source
             .replace(Some(create_decoding_source_stream(upstream, &types)));
@@ -151,6 +174,7 @@ pub struct Head {
     pub status_text: Vec<u8>,
     pub connection_info: HttpConnectionInfo,
     pub headers: Vec<(Vec<u8>, Vec<u8>)>,
+    pub timing: LoadTimingInfo,
 }
 
 impl UrlRequestHttpJob {
@@ -204,6 +228,8 @@ impl UrlRequestHttpJob {
             source: RefCell::default(),
             read: RefCell::default(),
             room: Cell::new(usize::MAX),
+            encoded: Rc::default(),
+            timing: Cell::default(),
             is_reading: Cell::new(false),
             done: Cell::new((!host_allowed).then_some(ERR_INVALID_URL)),
         });
@@ -262,12 +288,18 @@ impl UrlRequestHttpJob {
             status_text: headers.get_status_text().to_vec(),
             connection_info: response.connection_info,
             headers: fields,
+            timing: self.body.timing.get(),
         })
     }
 
     /// What was read of the body since this was asked last, decoded through its content codings. `give_room` has as much more read.
     pub fn take_body(&self) -> Vec<u8> {
         self.body.read.take()
+    }
+
+    /// How many bytes of the body came so far, before its codings.
+    pub fn encoded_length(&self) -> u64 {
+        self.body.encoded.get()
     }
 
     /// No more than so many bytes of the body are read before some are taken. Asked as it starts.

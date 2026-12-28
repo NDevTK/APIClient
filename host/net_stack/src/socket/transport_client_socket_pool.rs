@@ -16,6 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::base::host_port_pair::HostPortPair;
 use crate::base::ip_endpoint::IpEndPoint;
+use crate::base::load_timing_info::ConnectTiming;
 use crate::base::net_errors::*;
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
 use crate::base::network_handle::INVALID_NETWORK_HANDLE;
@@ -375,12 +376,20 @@ struct ConnectJob {
     connect_cause: Cell<ConnectCause>,
     /// Why the zone made no connection.
     refusal: RefCell<Option<String>>,
+    /// connect_timing_.
+    timing: Cell<ConnectTiming>,
 }
 
 impl ConnectJob {
     fn number(&self) -> u64 {
         let number = self.number.get();
         number.expect("the zone was asked for its connection")
+    }
+
+    fn times(&self, set: impl FnOnce(&mut ConnectTiming)) {
+        let mut timing = self.timing.get();
+        set(&mut timing);
+        self.timing.set(timing);
     }
 }
 
@@ -597,6 +606,10 @@ pub struct SendStreamFactory {
 }
 
 impl HttpStreamFactory for SendStreamFactory {
+    fn now_ticks(&self) -> TimeTicks {
+        self.pool.now_ticks()
+    }
+
     fn request_stream(
         &self,
         request_info: &Rc<HttpRequestInfo>,
@@ -659,6 +672,12 @@ impl Pool {
         })
     }
 
+    /// base::TimeTicks::Now, by the clock that everything over this pool states its times by.
+    pub fn now_ticks(&self) -> TimeTicks {
+        let start = self.clock_start;
+        SystemClock { start }.now_ticks()
+    }
+
     /// RequestSocket, behind HttpStreamFactory::Job's look for an HTTP/2 session: it takes an idle socket, or waits, with a new job where
     /// there is room for one. `run` answers it, and never this call.
     fn request_socket(&self, request: Rc<Request>) {
@@ -714,7 +733,12 @@ impl Pool {
     fn request_socket_internal(&self, request: Rc<Request>) {
         let group = request.group.clone();
         if let Some((idle, reuse_type)) = self.assign_idle_socket(&group) {
-            return self.hand_out_socket(request, idle.socket, idle.connection, reuse_type);
+            return self.hand_out_socket(
+                request,
+                idle.socket,
+                idle.connection,
+                (reuse_type, ConnectTiming::default()),
+            );
         }
         let has_slot = self.with_group(&group, |g| g.has_available_socket_slot());
         if has_slot {
@@ -825,6 +849,7 @@ impl Pool {
             tunnel_restarted: Cell::new(false),
             connect_cause: Cell::new(ConnectCause::Job),
             refusal: RefCell::default(),
+            timing: Cell::default(),
         });
         self.with_group(group, |g| g.jobs.push(job.clone()));
         self.connect_queue.borrow_mut().push_back(job);
@@ -881,7 +906,12 @@ impl Pool {
         };
         if let Some((idle, reuse_type)) = self.assign_idle_socket(group) {
             self.with_group(group, |g| g.pop());
-            return self.hand_out_socket(first, idle.socket, idle.connection, reuse_type);
+            return self.hand_out_socket(
+                first,
+                idle.socket,
+                idle.connection,
+                (reuse_type, ConnectTiming::default()),
+            );
         }
         if self.with_group(group, |g| g.can_use_additional_socket_slot()) {
             self.create_connect_job(group, &first.request_info);
@@ -998,6 +1028,14 @@ impl Pool {
             job.number.set(Some(number));
             let was = self.asked.borrow_mut().insert(number, job.clone());
             assert!(was.is_none(), "a job asks one connection at a time");
+            let now = self.now_ticks();
+            // The zone finds the address of a proxy, which is no lookup of the request's.
+            let is_direct = job.group.proxy_chain.is_direct();
+            job.timing.set(ConnectTiming {
+                domain_lookup_start: if is_direct { now } else { TimeTicks::default() },
+                connect_start: now,
+                ..ConnectTiming::default()
+            });
             return Some((number, send, cause));
         }
     }
@@ -1018,7 +1056,18 @@ impl Pool {
             && job.progress.get() == Progress::ResolvingHost
         {
             job.progress.set(Progress::Connecting);
+            self.is_resolved(job);
         }
+    }
+
+    /// The lookup of the job's host is over, which one of an address had none of.
+    fn is_resolved(&self, job: &ConnectJob) {
+        let now = self.now_ticks();
+        job.times(|of| {
+            if !of.domain_lookup_start.is_null() && of.domain_lookup_end.is_null() {
+                (of.domain_lookup_end, of.connect_start) = (now, now);
+            }
+        });
     }
 
     /// The zone is told that the job is over, where it knows of it.
@@ -1054,6 +1103,7 @@ impl Pool {
         };
         if socket.is_ok() {
             job.progress.set(Progress::Established);
+            self.is_resolved(&job);
         }
         let pool = self.this.clone();
         let on_ready = Box::new(move |t: &Rc<TcpSocket>, write, read| {
@@ -1439,6 +1489,8 @@ impl Pool {
             return;
         }
         let record = record.expect("an https connection has its record in the zone");
+        let now = self.now_ticks();
+        job.times(|of| of.ssl_start = now);
         // Init's lookup is the zone's: the session it found offers here.
         let mut config = if job.group.is_websocket {
             SslConfig::http11_only()
@@ -1569,9 +1621,17 @@ impl Pool {
             })
         });
         self.job_ended(job);
+        let now = self.now_ticks();
+        job.times(|of| {
+            of.connect_end = now;
+            if !of.ssl_start.is_null() {
+                of.ssl_end = now;
+            }
+        });
         match (request, result) {
             (Some(request), Ok((socket, connection))) => {
-                self.hand_out_socket(request, socket, connection, SocketReuseType::Unused);
+                let how = (SocketReuseType::Unused, job.timing.get());
+                self.hand_out_socket(request, socket, connection, how);
             }
             (None, Ok((mut socket, _))) if job.group.is_websocket => {
                 socket.disconnect();
@@ -1599,16 +1659,16 @@ impl Pool {
         }
     }
 
-    /// HandOutSocket, to which `run` answers with the stream over it.
+    /// HandOutSocket, to which `run` answers with the stream over it. `how`: with the times of the connect that was for it, or null ones.
     fn hand_out_socket(
         &self,
         request: Rc<Request>,
         socket: Socket,
         connection: Connection,
-        reuse_type: SocketReuseType,
+        how: (SocketReuseType, ConnectTiming),
     ) {
         self.with_group(&request.group, |g| g.active += 1);
-        let outcome = match self.create_stream(&request, socket, connection, reuse_type) {
+        let outcome = match self.create_stream(&request, socket, connection, how) {
             Ok(stream) => Outcome::Ready(request, stream),
             Err(error) => Outcome::Failed(request, error),
         };
@@ -1624,7 +1684,7 @@ impl Pool {
         request: &Request,
         socket: Socket,
         connection: Connection,
-        reuse_type: SocketReuseType,
+        how: (SocketReuseType, ConnectTiming),
     ) -> Result<Rc<dyn HttpStream>, NetError> {
         let protocol = socket.get_negotiated_protocol();
         request.negotiated_protocol.set(protocol);
@@ -1633,13 +1693,14 @@ impl Pool {
         let released = connection.clone();
         let mut handle = StreamSocketHandle::from_pool(
             socket,
-            reuse_type,
+            how.0,
             Box::new(move |socket| {
                 if let Some(pool) = pool.upgrade() {
                     pool.release_socket(&group, socket, released);
                 }
             }),
         );
+        handle.set_connect_timing(how.1);
         if protocol == Some(NextProto::Http2) {
             let key = spdy_session_key(&request.group);
             if let Some(session) = self.spdy_session_pool.find_available_session(&key) {

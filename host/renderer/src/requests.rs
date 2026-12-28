@@ -3,6 +3,7 @@
 
 use crate::Broken;
 use apiclient_messages::streams::{Comes as Said, Ends, Wants};
+use apiclient_messages::timing::Load;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
     Redirect, Request, Str, ToHost, ToRenderer, Way,
@@ -209,6 +210,7 @@ pub struct Reply {
     pub violates: Vec<u32>,
     /// The `document.referrer` of a document that it brings.
     pub referrer: String,
+    pub load: Box<Load>,
 }
 
 /// The messages of an answer that took so many milliseconds. One that no message holds, by an address, a status text or a header
@@ -243,7 +245,8 @@ pub enum Comes {
     /// Without its body.
     Head(Reply),
     Bytes(Bytes<{ ToRenderer::BODY }>),
-    Ends(Ends),
+    /// With how long the body was before its codings, 0 where nobody may know.
+    Ends(Ends, u64),
     /// See [`Answer::Forbidden`].
     Forbidden(Vec<u32>),
 }
@@ -254,7 +257,7 @@ impl Comes {
         debug_assert!(reply.body.is_empty(), "the body comes behind it");
         match told(Request::default(), reply.clone()) {
             Some(_) => Comes::Head(reply),
-            None => Comes::Ends(Ends::Refused),
+            None => Comes::Ends(Ends::Refused, 0),
         }
     }
 
@@ -272,10 +275,13 @@ impl Comes {
                 (head, Said::Head)
             }
             Comes::Bytes(bytes) => (Vec::new(), Said::Bytes { bytes }),
-            Comes::Ends(how) => (Vec::new(), Said::Ends { how }),
+            Comes::Ends(how, length) => (Vec::new(), Said::Ends { how, length }),
             Comes::Forbidden(which) => (
                 violates(request, which).collect(),
-                Said::Ends { how: Ends::Refused },
+                Said::Ends {
+                    how: Ends::Refused,
+                    length: 0,
+                },
             ),
         };
         messages.push(ToRenderer::Stream {
@@ -319,5 +325,7 @@ fn told(request: Request, reply: Reply) -> Option<Vec<ToRenderer>> {
         let bytes = Bytes::new(bytes).expect("a chunk is no longer");
         messages.push(ToRenderer::AnswerBytes { request, bytes });
     }
+    let load = *reply.load;
+    messages.push(ToRenderer::Loaded { request, load });
     Some(messages)
 }

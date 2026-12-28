@@ -8,6 +8,8 @@
 
 use std::sync::Arc;
 
+use apiclient_messages::visit::NavigationType;
+
 use crate::fetch::DocumentRecord;
 use crate::visit::Form;
 
@@ -157,6 +159,15 @@ impl NavigationController {
     /// Whether `id` is the ongoing navigation, which none replaced or stopped.
     pub fn is_ongoing(&self, id: NavigationId) -> bool {
         self.ongoing.is_some_and(|of| of.id == id)
+    }
+
+    /// How the ongoing navigation leads to its document.
+    pub fn how(&self) -> NavigationType {
+        match self.ongoing.map(|of| of.application) {
+            Some(Application::Reload) => NavigationType::Reloads,
+            Some(Application::Traverse(_)) => NavigationType::Traverses,
+            Some(Application::Push | Application::Replace) | None => NavigationType::Navigates,
+        }
     }
 
     /// The document of the ongoing navigation becomes the traversable's, at this entry.
