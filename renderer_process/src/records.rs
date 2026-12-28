@@ -154,11 +154,15 @@ fn hole(of: &solver::Hole) -> Option<Hole> {
         run: of.run,
         kind: kind_of(of.kind),
         called: maybe(of.called.as_ref(), |of| text(of))?,
+        optional: of.is_optional,
         text: text(&of.stands.text)?,
         why: match &of.stands.why {
             solver::Why::Elsewhere(said) => Why::Elsewhere { said: text(said)? },
             solver::Why::Asked => Why::Asked,
             solver::Why::Page(said) => Why::Page { said: text(said)? },
+            solver::Why::Server(list) => Why::Server {
+                list: maybe(list.as_ref(), |of| text(of))?,
+            },
             solver::Why::Made => Why::Made,
         },
     })

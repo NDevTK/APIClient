@@ -1,6 +1,9 @@
 //! What the functions of a page ask for that nothing in it calls.
 
-use renderer_solver::{Came, Explorer, Visit, Waits};
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
+use renderer_solver::{Answer, Came, Explorer, Visit, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -366,4 +369,119 @@ fn a_body_that_the_caller_makes_is_open() {
         [own, kept, none].map(|script| of(&script)),
         [(1, true), (0, true), (0, false)]
     );
+}
+
+/// What stands where no path had a value, and why: what the same key has in another request of the same thing, what the page's code has there, an
+/// identifier of the server with the request that lists those, and else what is made up.
+#[test]
+fn a_hole_has_what_may_stand_there() {
+    use renderer_solver::record::{Hole, Why};
+    let script = "const send = (to, of) => fetch(to, { method: 'POST', body: JSON.stringify(of) });
+        window.api = {
+            list: () => fetch('folders/'),
+            save: (folderId, name, parent_id) => send(`folders/${folderId}/update`, { name, parent_id }),
+            make: () => send('folders/new', { name: 'My folder' }),
+            invite: (email, role) => { if (role === 'admin') fetch('log'); return send('users/invite', { email, role }); },
+            tag: (label, color) => send('tags/new', { label, color }),
+            open: id => fetch('table/' + id),
+            tables: () => fetch('tables'),
+            find: (q, limit) => fetch('rows?q=' + q + (limit === undefined ? '' : '&limit=' + limit)),
+            sorts: (page, { order = 'desc' }) => fetch(`rows?order=${order}`),
+        };
+        window.tags = [{ label: 'Work', color: 'red' }];";
+    let store = renderer_page::store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
+    for _ in 0..400 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    let mut all: Vec<String> = Vec::new();
+    for record in &explorer.records {
+        let better = explorer.better.iter();
+        let better = better.filter(|of| of.record == record.number);
+        let mut holes: Vec<Hole> = record.holes.clone();
+        for of in better {
+            let at = holes.iter().position(|hole| hole.run == of.hole.run);
+            holes[at.expect("it is one of the record's")] = of.hole.clone();
+        }
+        assert_eq!(
+            holes.len(),
+            record
+                .runs()
+                .iter()
+                .filter(|run| run.text.is_none())
+                .count()
+        );
+        let [_, address, _] = parts(record);
+        let address = address.replace(ADDRESS, "");
+        for hole in holes {
+            let why = match &hole.stands.why {
+                Why::Elsewhere(said) => format!("as in {}", said.replace("/p/", "")),
+                Why::Asked => "asked".to_owned(),
+                Why::Page(said) => said.split(" at ").next().unwrap().to_owned(),
+                Why::Server(None) => "of the server".to_owned(),
+                Why::Server(Some(list)) => format!("listed by {}", list.replace("/p/", "")),
+                Why::Made => "made up".to_owned(),
+            };
+            let may = if hole.is_optional {
+                ", or left out"
+            } else {
+                ""
+            };
+            all.push(format!("{address}: {} ({why}{may})", hole.stands.text));
+        }
+    }
+    all.sort();
+    all.dedup();
+    let expected = [
+        "folders/{}/update: My folder (as in POST folders/new)",
+        "folders/{}/update: folder-id (listed by GET folders/)",
+        "folders/{}/update: parent-id (of the server)",
+        "rows?order={}: desc (as in GET rows, or left out)",
+        "rows?q={}&limit={}: 1 (made up, or left out)",
+        "rows?q={}&limit={}: text (made up)",
+        "table/{}: table-id (listed by GET tables)",
+        "tags/new: Work (the page's code)",
+        "tags/new: red (the page's code)",
+        "users/invite: admin (as in POST users/invite)",
+        "users/invite: name@example.com (made up)",
+    ];
+    for of in expected {
+        assert!(all.iter().any(|one| one == of), "{of}: {all:#?}");
+    }
+}
+
+/// What stands behind a reply that never came is there on the path that has one made up, and is clicked, whether the request was held back or failed.
+/// What its listener asks for has the page's own values.
+#[test]
+fn a_click_behind_no_reply_sends_what_the_page_has() {
+    let script = "const box = document.createElement('input'); box.id = 'mail'; document.body.append(box);
+        const invite = (email, role) => fetch('invite', { method: 'POST', body: JSON.stringify({ email, role: role || 'viewer' }) });
+        fetch('me').then(r => r.json()).then(me => { if (me.admin) {
+            const b = document.createElement('button'); b.textContent = 'Invite';
+            b.onclick = () => invite(document.querySelector('#mail').value); document.body.append(b); } });";
+    let failed = || Came::Answer {
+        answer: Answer::Failed,
+        took: 5.0,
+    };
+    for came in [failed, || Came::Unsent] {
+        let store = renderer_page::asked_store();
+        let markup = format!("<!doctype html><body><script>{script}</script>");
+        let mut explorer =
+            Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
+        explorer.measures_with(Box::new(ahem::Ahem::read()));
+        for _ in 0..200 {
+            explorer.turn(1000);
+            for ask in explorer.asks() {
+                explorer.came(ask.number, came());
+            }
+        }
+        let sent = explorer.records.iter();
+        let mut sent = sent.filter(|of| of.uncalled.is_none() && of.body.is_some());
+        let sent = parts(sent.next().expect("the click leads there"));
+        assert_eq!(sent[2], r#"{"email":"","role":"viewer"}"#);
+    }
 }

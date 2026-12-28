@@ -223,6 +223,7 @@ fn one(spans: &[Span]) -> Span {
         text,
         unknown: (!unknowns.is_empty()).then(|| Unknown::of(unknowns)),
         called: spans.iter().find_map(|of| of.called.clone()),
+        is_optional: spans.iter().any(|of| of.is_optional),
     }
 }
 
@@ -347,6 +348,7 @@ fn param(field: &[Span], provenance: Provenance) -> Option<Param> {
     (!name.is_empty()).then(|| Param {
         name: name.to_owned(),
         location: Location::Query,
+        is_optional: of.is_optional,
         stands: of.stands.map(|of| Stands {
             text: of
                 .text
@@ -545,6 +547,7 @@ fn spans(record: &Record) -> Vec<Span> {
         Span {
             text: run.text.as_ref().map(|text| text.to_string()),
             unknown: unknown(record, run),
+            is_optional: hole.is_some_and(|of| of.optional),
             called: hole.and_then(|of| of.called.as_ref().map(|name| name.to_string())),
             stands: hole.map(|of| Stands {
                 text: of.text.to_string(),
@@ -552,6 +555,9 @@ fn spans(record: &Record) -> Vec<Span> {
                     records::Why::Elsewhere { said } => Why::Elsewhere(said.to_string()),
                     records::Why::Asked => Why::Asked,
                     records::Why::Page { said } => Why::Page(said.to_string()),
+                    records::Why::Server { list } => {
+                        Why::Server(list.as_ref().map(|list| list.to_string()))
+                    }
                     records::Why::Made => Why::Made,
                 },
             }),

@@ -1108,6 +1108,7 @@ mod tests {
                 provenance: Provenance::Observed,
             }],
             stands: None,
+            is_optional: false,
             domain: Domain::default(),
         }];
         assert_eq!(
