@@ -27,6 +27,7 @@ use crate::loading::{self, Comes, Reads};
 use crate::markup::{self, Gives};
 use crate::member::{Built, attribute, does, web};
 use crate::others;
+use crate::permissions_policy;
 use crate::picker;
 use crate::remote;
 use crate::rendering;
@@ -116,8 +117,13 @@ record! {
         pub number: u32,
         /// The `csp::sandbox::Flags` of the document that it shows, of one that is in this renderer.
         pub flags: u32,
+        /// See `permissions_policy`: what is withheld from that document, and the header of its response, or a hole.
+        pub withheld: [u32; 4],
+        pub permissions: Value,
         /// `document.referrer` of the document that its navigation brings, or a hole where that is what its container says.
         referrer: Value,
+        /// The "declared origin" of its container as its document was asked for, or a hole: see `permissions_policy`.
+        pub declared: Value,
         /// The origin of what one of `others` shows, or a hole.
         pub origin: Value,
     }
@@ -615,9 +621,10 @@ fn begin(
 }
 
 /// The document that the frame shows now has what its container and that one's document give it.
-fn sandboxes(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+fn sandboxes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     let flags = given(interpreter, mem, frame);
     keeps(interpreter, mem, flags);
+    permissions_policy::of_frame(interpreter, mem, frame, None);
 }
 
 /// §7.1.5 "determining the creation sandboxing flags" of a document of the frame: by its container, and by what is around that.
@@ -1292,6 +1299,11 @@ fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, r: 
     aim.window = target_name(interpreter, mem, frame);
     aim.give(store, mem, r);
     let (own, element) = (interpreter.realm, mem.get(frame).element);
+    let declared = permissions_policy::Stated::of(interpreter, mem, element).declared;
+    mem.edit(frame).declared = declared.map_or(Value::HOLE, |declared| {
+        let origin = declared.origin().to_string();
+        Value::name(interpreter.store.name(&origin).0)
+    });
     let of = mem.edit(r);
     (of.element, of.realm) = (element, own);
     of.set_purpose(Use::Frame);
@@ -1572,6 +1584,7 @@ fn comes_in(
             let stated = security_policy::sandbox(interpreter, mem);
             let flags = flags(interpreter, mem).with(stated);
             keeps(interpreter, mem, flags);
+            permissions_policy::of_frame(interpreter, mem, frame, Some(reply));
         }
         loading::begin(interpreter, mem, frame);
         let of = mem.edit(frame);

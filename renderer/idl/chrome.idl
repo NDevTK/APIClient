@@ -155,6 +155,10 @@ partial interface Document {
   [SameObject] readonly attribute PermissionsPolicy featurePolicy;
 };
 
+partial interface HTMLIFrameElement {
+  [SameObject] readonly attribute PermissionsPolicy featurePolicy;
+};
+
 partial interface Window {
   [SameObject] readonly attribute StyleMedia styleMedia;
 };

@@ -10,6 +10,7 @@ use crate::frames::{self, Frame};
 use crate::indexed_db::Factory;
 use crate::storage::Area;
 use crate::window::{self, Site};
+pub use csp::permissions::Inherited;
 pub use csp::sandbox::Flags;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
@@ -30,6 +31,8 @@ pub struct Around<'a> {
     pub base: &'a str,
     /// The origin that 'self' is in the policies that it has from the document around it, or nothing.
     pub own: &'a str,
+    /// See `csp::permissions`: what they withhold from it.
+    pub withheld: Inherited,
     /// Whether it, or a document around it, is of another site than the outermost.
     pub is_cross_site: bool,
     /// See `opens_alone`.

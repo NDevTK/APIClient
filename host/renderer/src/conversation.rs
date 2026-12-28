@@ -847,6 +847,8 @@ mod tests {
                 name: Str::new("").unwrap(),
                 sandbox: 0,
                 allow: Str::new("").unwrap(),
+                allows_full_screen: false,
+                declared: Str::new("").unwrap(),
                 replaces: true,
                 goes: 0,
             }),
