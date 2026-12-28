@@ -21,12 +21,13 @@ use crate::context_menu::{self, Came};
 use crate::edit_line::Field;
 use crate::embeds::TabView;
 use crate::lettering::{Sheet, plain};
+use crate::own_text::{Asked, OwnTexts, Writer};
 use crate::page_view::{PageView, Picture, Place, Sees};
 use crate::panel::ConfirmLink;
 use crate::picker::{Offer, Open, Picked};
 use crate::pointer::{Area, Pointer, PointerInput, PointerKind};
 use crate::quit_watch::{QuitWatch, Rests};
-use crate::screen::{Above, Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
+use crate::screen::{Above, Act, MUTED, PAPER, Page, Parts, Screen, Shown, panel_width};
 use crate::solving::{Hearer, Root};
 use crate::tab_strip_model::TabId;
 use crate::text_edit::Points;
@@ -54,8 +55,10 @@ pub enum PersonAct {
     PanelWidth(u32),
     /// The window is so large now, and on this screen.
     Display(Display),
-    /// The page's area, the panel's and a tab's title have these sizes now, in the window's pixels.
-    Areas([[u32; 2]; 3]),
+    /// The page's area and the panel's have these sizes now, in the window's pixels.
+    Areas([[u32; 2]; 2]),
+    /// The browser's own faces lack these texts, which a renderer draws.
+    Texts(Asked),
     /// The window is painted for the first time, so that it is as large as the system has it.
     Painted,
     /// The window shows this of the page.
@@ -77,10 +80,10 @@ pub enum PersonAct {
 pub struct Link {
     /// Shows a state of it.
     pub show: Box<dyn Fn(Arc<Shown>) + Send>,
-    /// Takes a picture of a page, or shows one of the panel, or none, or of the titles.
+    /// Takes a picture of a page, or shows one of the panel, or none, or of the texts that the browser's faces lack.
     pub show_page: Box<dyn Fn(Picture) + Send>,
     pub show_panel: Box<dyn Fn(Option<Picture>) + Send>,
-    pub show_title: Box<dyn Fn(Option<Picture>) + Send>,
+    pub show_texts: Box<dyn Fn(Writer, Option<Picture>) + Send>,
     /// Shows the picker of a field over the page, or none.
     pub pick: Box<dyn Fn(Option<Offer>) + Send>,
     /// Opens the browser's own menu over a page.
@@ -122,7 +125,7 @@ enum Told {
     Shows(Arc<Shown>),
     Page(Picture),
     Panel(Option<Picture>),
-    Title(Option<Picture>),
+    Texts(Writer, Option<Picture>),
     Picks(Option<Offer>),
     Menu(context_menu::Offer),
     Gone(Root),
@@ -151,11 +154,9 @@ pub struct Ui {
     pages: BTreeMap<Root, TabView>,
     front: Option<Root>,
     panel: PageView,
-    /// The titles that the toolbar does not draw: their picture, and what of it stands on each tab.
-    title: PageView,
-    titles: Vec<PageView>,
-    /// Where the page, the panel and the first tab's title are.
-    places: [Place; 3],
+    texts: OwnTexts,
+    /// Where the page and the panel are.
+    places: [Place; 2],
     said: &'static str,
     parts: Parts,
     above: Above,
@@ -221,9 +222,8 @@ pub fn ends(
         pages: BTreeMap::new(),
         front: None,
         panel: PageView::default(),
-        title: PageView::default(),
-        titles: Vec::new(),
-        places: [Place::default(); 3],
+        texts: OwnTexts::default(),
+        places: [Place::default(); 2],
         said: "",
         parts: Parts::default(),
         above: match is_popup {
@@ -258,7 +258,7 @@ pub fn ends(
         }
     };
     let (shows, says, confirms) = (teller(), teller(), teller());
-    let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
+    let (pictures, panels, texts, cursors) = (teller(), teller(), teller(), teller());
     let (goes, picks) = (teller(), teller());
     let (hands, takes) = (teller(), teller());
     let (raises, fills) = (window.clone(), window.clone());
@@ -268,7 +268,7 @@ pub fn ends(
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
         show_panel: Box::new(move |picture| panels(Told::Panel(picture))),
-        show_title: Box::new(move |picture| titles(Told::Title(picture))),
+        show_texts: Box::new(move |whose, picture| texts(Told::Texts(whose, picture))),
         pick: Box::new(move |offer| picks(Told::Picks(offer))),
         open_menu: Box::new(move |offer| menus(Told::Menu(offer))),
         lets_go: Box::new(move |root| goes(Told::Gone(root))),
@@ -375,27 +375,32 @@ impl Ui {
         (self.width, self.height) = (width, height);
         if parts != self.parts {
             self.parts = parts;
-            if let Some((shown, screen)) = &mut self.shown {
-                *screen = Screen::of(shown, parts, self.pointer);
-            }
+            self.lays_again();
         }
         self.place_pages();
     }
 
-    /// Gives the page and the panel the areas that the toolbar leaves, and the title its place on the tab.
+    /// Lays out what the window draws itself, and says which texts of that a renderer is to draw.
+    fn lays(&mut self, shown: Arc<Shown>) {
+        self.texts.is_laid();
+        let screen = Screen::of(&shown, self.parts, self.pointer, &mut self.texts);
+        self.shown = Some((shown, screen));
+        for asked in self.texts.asks() {
+            self.act(PersonAct::Texts(asked));
+        }
+    }
+
+    fn lays_again(&mut self) {
+        if let Some((shown, _)) = &self.shown {
+            self.lays(shown.clone());
+        }
+    }
+
+    /// Gives the page and the panel the areas that the toolbar leaves.
     fn place_pages(&mut self) {
         let is_open = self.is_panel_open();
         let parts = self.parts;
-        let lines: Vec<(usize, usize)> =
-            self.tabs()
-                .iter()
-                .enumerate()
-                .fold(Vec::new(), |mut all, (at, of)| {
-                    all.extend(of.line.map(|line| (at, line)));
-                    all
-                });
-        let count = self.tabs().len().max(1);
-        let places = [parts.page(is_open), parts.panel(), parts.title(0, count)];
+        let places = [parts.page(is_open), parts.panel()];
         if places != self.places {
             self.places = places;
             self.closes_menu(None);
@@ -407,31 +412,7 @@ impl Ui {
         if let Some(page) = self.page() {
             page.place(places[0]);
         }
-        // All of the lines are to be drawn, and each tab shows its own.
-        let [.., line] = places;
-        let whole = Place {
-            left: 0,
-            top: 0,
-            height: line.height * u32::try_from(lines.len()).unwrap_or(0),
-            ..line
-        };
-        self.title.place(whole);
-        self.titles.resize_with(lines.len(), PageView::default);
-        for (view, (at, line)) in self.titles.iter_mut().zip(lines) {
-            if view.is_empty() {
-                view.show(self.title.picture().cloned());
-            }
-            let place = parts.title(at, count);
-            view.place(place);
-            view.shows_from([0, place.height * u32::try_from(line).unwrap_or(0)]);
-        }
         self.sees();
-    }
-
-    fn tabs(&self) -> &[TabShown] {
-        self.shown
-            .as_ref()
-            .map_or(&[], |(shown, _)| &shown.tabs[..])
     }
 
     /// The page before the person.
@@ -459,7 +440,6 @@ impl Ui {
         // Nothing is seen of the others, whose renderers draw nothing further.
         let mut seen = self.page().map_or(Vec::new(), TabView::sees);
         seen.extend(self.panel.sees());
-        seen.extend(self.title.sees());
         for sees in seen {
             self.act(PersonAct::Sees(sees));
         }
@@ -642,7 +622,10 @@ impl Ui {
         if self.is_off_strip() {
             return;
         }
-        let tabs = self.tabs();
+        let Some((shown, _)) = &self.shown else {
+            return;
+        };
+        let tabs = &shown.tabs;
         let is = tabs.iter().position(|of| of.id == held);
         let to = self.parts.tab_at(self.pointer.0, tabs.len());
         if is.is_some_and(|is| is != to) {
@@ -963,16 +946,12 @@ impl Shell for Ui {
     fn woken(&mut self) -> bool {
         let mut repaint = false;
         while let Ok(told) = self.told.try_recv() {
-            let is_picture = matches!(
-                told,
-                Told::Page(_) | Told::Panel(_) | Told::Title(_) | Told::Gone(_)
-            );
+            let is_picture = matches!(told, Told::Page(_) | Told::Panel(_) | Told::Gone(_));
             let is_seen = !matches!(told, Told::Cursor(..) | Told::Drawn(..));
             self.is_other |= !is_picture && is_seen;
             repaint |= is_seen;
             match told {
                 Told::Shows(shown) => {
-                    let screen = Screen::of(&shown, self.parts, self.pointer);
                     let has_dialog = shown.dialog.is_some();
                     if self.front != shown.front || has_dialog {
                         self.closes_menu(None);
@@ -983,7 +962,7 @@ impl Shell for Ui {
                         // Another page says its own once the pointer moves over it.
                         self.cursors[0] = PLAIN;
                     }
-                    self.shown = Some((shown, screen));
+                    self.lays(shown);
                     self.lay_out(self.width, self.height);
                 }
                 Told::Page(picture) => {
@@ -1003,13 +982,11 @@ impl Shell for Ui {
                     self.panel.show(picture);
                     self.sees();
                 }
-                Told::Title(picture) => {
-                    self.is_other |= picture.is_none() || self.title.is_empty();
-                    for view in &mut self.titles {
-                        view.show(picture.clone());
+                Told::Texts(whose, picture) => {
+                    if let Some(sees) = self.texts.show(whose, picture) {
+                        self.act(PersonAct::Sees(sees));
                     }
-                    self.title.show(picture);
-                    self.sees();
+                    self.lays_again();
                 }
                 Told::Picks(offer) => self.is_picked(offer),
                 Told::Menu(offer) => self.opens_menu(offer),
@@ -1083,9 +1060,6 @@ impl Shell for Ui {
             Some((_, screen)) => {
                 if !has_last {
                     screen.paint(target);
-                }
-                for view in &mut self.titles {
-                    others.extend(view.paint(target, width, has_last));
                 }
                 if self.shows_page()
                     && let Some(page) = self.front.and_then(|of| self.pages.get_mut(&of))
