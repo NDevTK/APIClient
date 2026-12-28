@@ -470,7 +470,7 @@ impl RecordList {
                     1 => what,
                     _ => format!("{what} \u{B7} {count} that read the same"),
                 };
-                l.link(by, &said, Act::Member(k));
+                l.link(&format!("{}, {by}", k + 1), &said, Act::Member(k));
             }
         }
         l.0
@@ -1420,7 +1420,7 @@ mod tests {
         let d = view(&l, &feed).detail.expect("the detail is shown");
         assert_eq!(
             (d.title.as_str(), d.lines[1].label.as_str()),
-            ("GET /orders/", "the page's")
+            ("GET /orders/", "1, the page's")
         );
 
         feed.remove(&RowKey::Group(one.key.clone()));

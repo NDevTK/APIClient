@@ -221,7 +221,30 @@ pub enum Op {
         name: u32,
     },
     /// An assignment to a constant is a TypeError.
-    ConstantAssigned,
+    ConstantAssigned {
+        using: bool,
+    },
+    /// Explicit Resource Management §2.1.3 NewDisposeCapability ( ) into the cell.
+    OpenDisposal {
+        to: Reg,
+    },
+    /// §2.1.4 AddDisposableResource of the value to the capability in the cell `of`.
+    Use {
+        of: Reg,
+        a: Reg,
+        is_async: bool,
+    },
+    /// §2.1.8 DisposeResources: `to` gets what is to be waited for before this runs again, and at the end it goes on at `at`, or throws.
+    Dispose {
+        to: Reg,
+        of: Reg,
+        at: u32,
+    },
+    /// The value was thrown before or while the capability's resources are disposed of.
+    DisposeThrew {
+        of: Reg,
+        a: Reg,
+    },
     /// An assignment to a call and `delete` of a property of `super` are a ReferenceError; `what` is the constant with its
     /// message.
     NoReference {

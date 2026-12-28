@@ -907,7 +907,7 @@ impl<U: Unit> Parser<U> {
 
     pub(super) fn for_test(&mut self, store: &Store) -> Step {
         let semicolon = mark(";");
-        if !self.is(semicolon) {
+        if !self.is(semicolon) || self.for_().is_await {
             return self.unexpected(store);
         }
         self.goals.push(Goal::ForUpdate);

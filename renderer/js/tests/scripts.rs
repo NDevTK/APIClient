@@ -2596,3 +2596,46 @@ print(above(heir), above(heir)); a.k37 = "changed"; print(above(heir)); delete a
     ];
     check(source, &expected);
 }
+
+/// What an algorithm does at its edges, and where an error stands; made by Chrome 159, which printed the lines of `texts/edges.txt`.
+#[test]
+fn edges_are_as_in_chrome() {
+    let expected: Vec<&str> = include_str!("texts/edges.txt").lines().collect();
+    check(include_str!("texts/edges.js"), &expected);
+}
+
+/// What the messages of errors say; made by Chrome 159, which printed the lines of `texts/errors.txt`.
+#[test]
+fn errors_say_what_chrome_says() {
+    let expected: Vec<&str> = include_str!("texts/errors.txt").lines().collect();
+    check(include_str!("texts/errors.js"), &expected);
+}
+
+/// `using`, and stacks of what is disposed of; made by Chrome 159, which printed the lines of `texts/disposal.txt`.
+#[test]
+fn resources_are_disposed_of() {
+    let expected: Vec<&str> = include_str!("texts/disposal.txt").lines().collect();
+    check(include_str!("texts/disposal.js"), &expected);
+}
+
+/// `Array.fromAsync`; made by Chrome 159, which printed the lines of `texts/from_async.txt`.
+#[test]
+fn an_array_waits_for_what_it_is_of() {
+    let expected: Vec<&str> = include_str!("texts/from_async.txt").lines().collect();
+    check(include_str!("texts/from_async.js"), &expected);
+}
+
+/// The builtins of WebAssembly for texts; made by Chrome 159, which printed the lines of `texts/wasm_strings.txt`.
+#[test]
+fn a_module_has_the_functions_of_texts() {
+    let expected: Vec<&str> = include_str!("texts/wasm_strings.txt").lines().collect();
+    check(include_str!("texts/wasm_strings.js"), &expected);
+}
+
+/// Memories and tables of WebAssembly with addresses of 64 bits, and several memories of a module; made by Chrome 159, which printed the
+/// lines of `texts/wasm_wide.txt`.
+#[test]
+fn a_module_has_memories_of_each_width() {
+    let expected: Vec<&str> = include_str!("texts/wasm_wide.txt").lines().collect();
+    check(include_str!("texts/wasm_wide.js"), &expected);
+}

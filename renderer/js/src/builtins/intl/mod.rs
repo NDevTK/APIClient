@@ -489,7 +489,7 @@ fn supported_locales(s: &mut Step<'_, '_>) -> Next {
         0 => locales_of(s, A, TAGS, 1),
         1 if s.at(B) == Value::UNDEFINED => s.to(4),
         1 => {
-            let of = need!(s.to_object(s.at(B), "Intl"));
+            let of = need!(s.to_object(s.at(B)));
             let name = key_of(s.interpreter.store, "localeMatcher");
             s.get_name(Value::object(of), name, MATCHER, 2)
         }

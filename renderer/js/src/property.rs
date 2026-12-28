@@ -195,6 +195,8 @@ pub enum Put {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     ReadOnly,
+    /// A new key of what is no object.
+    NotMade,
     NoSetter,
     /// A new key of an object that takes none.
     Fixed,
@@ -257,15 +259,38 @@ pub fn array_elements(array: &Object) -> Ref<Elements> {
         .expect("an array names its elements")
 }
 
-/// Where the parameter lives that is the element of an `arguments`, if one is.
-pub fn shared(mem: &Mem, r: Ref<Object>, index: u32) -> Option<(Ref<Environment>, u32)> {
+/// An element of an `arguments` that is a parameter: where that lives, and the element's attributes.
+#[derive(Clone, Copy)]
+pub struct Shared {
+    environment: Ref<Environment>,
+    cell: u32,
+    pub attributes: u8,
+}
+
+/// The attributes that an element lost stand below the number of the parameter's cell.
+const LOST: u32 = PLAIN as u32 + 1;
+
+/// Element `index` of an `arguments`, if that is a parameter.
+pub fn shared(mem: &Mem, r: Ref<Object>, index: u32) -> Option<Shared> {
     let object = mem.get(r);
     if !object.is(Class::Arguments) || object.own_cell(1) == Value::HOLE {
         return None;
     }
     let cells = *mem.get(Row::at(object.own_cell(1))).cells;
-    let cell = cells.get(mem, index).and_then(Value::as_int)?;
-    Some((environment_of(object.own_cell(0)), cell as u32))
+    let cell = cells.get(mem, index).and_then(Value::as_int)? as u32;
+    Some(Shared {
+        environment: environment_of(object.own_cell(0)),
+        cell: cell / LOST,
+        attributes: PLAIN & !((cell % LOST) as u8),
+    })
+}
+
+/// §10.4.4.2 [[DefineOwnProperty]] ( P, Desc ): the element stays the parameter with other attributes.
+fn share_as(mem: &mut Mem, r: Ref<Object>, index: u32, cell: u32, attributes: u8) {
+    let cells = *mem.get(Row::at(mem.get(r).own_cell(1))).cells;
+    let lost = u32::from(PLAIN & !attributes);
+    cells.set(mem, index, Value::int((cell * LOST + lost) as i32));
+    mem.edit(r).raise(flag::SPECIAL_INDEX);
 }
 
 /// How many elements of an `arguments` may be parameters.
@@ -296,13 +321,13 @@ pub fn share(mem: &mut Mem, r: Ref<Object>, environment: Value, parameter: u16, 
     while mem.get(cells).cells.len() < index {
         Row::push(mem, cells, Value::HOLE);
     }
-    Row::push(mem, cells, Value::int(cell as i32));
+    Row::push(mem, cells, Value::int((cell * LOST) as i32));
 }
 
 /// Makes an element that is a parameter one of the object's own, with the same value.
 fn unshare(mem: &mut Mem, r: Ref<Object>, index: u32) {
-    let (environment, cell) = shared(mem, r, index).expect("just found");
-    let value = Environment::get(mem, environment, cell);
+    let of = shared(mem, r, index).expect("just found");
+    let value = Environment::get(mem, of.environment, of.cell);
     let cells = *mem.get(Row::at(mem.get(r).own_cell(1))).cells;
     cells.set(mem, index, Value::HOLE);
     let of = elements(mem, r).expect("an `arguments` has elements");
@@ -487,11 +512,11 @@ impl Interpreter<'_> {
     }
 
     fn own_element(&self, mem: &Mem, r: Ref<Object>, index: u32) -> Option<Property> {
-        if let Some((environment, cell)) = shared(mem, r, index) {
+        if let Some(of) = shared(mem, r, index) {
             return Some(Property {
-                value: Environment::get(mem, environment, cell),
-                attributes: PLAIN,
-                place: Place::Shared(environment, cell),
+                value: Environment::get(mem, of.environment, of.cell),
+                attributes: of.attributes,
+                place: Place::Shared(of.environment, of.cell),
             });
         }
         let of = mem.get(elements(mem, r)?);
@@ -735,7 +760,7 @@ impl Interpreter<'_> {
             }
         }
         let Some(r) = receiver.as_object() else {
-            return Put::Refused(Refusal::ReadOnly);
+            return Put::Refused(Refusal::NotMade);
         };
         if r != into || found.is_some() {
             let to = mem.get(r);
@@ -1177,12 +1202,12 @@ impl Interpreter<'_> {
         if attributes != old.attributes {
             let mut place = old.place;
             if let (Place::Shared(environment, cell), Key::Index(index)) = (place, key) {
-                // §10.4.4.2 [[DefineOwnProperty]] ( P, Desc ).
-                //
-                // Residual: an element that is only hidden or fixed stays the parameter in the standard. The diff that
-                // keeps attributes beside the shared cells keeps it so; until then it is one no more.
                 if !to.is_accessor() {
                     Environment::set(mem, environment, cell, value);
+                    if attributes & WRITABLE != 0 {
+                        share_as(mem, r, index, cell, attributes);
+                        return Put::Done;
+                    }
                 }
                 unshare(mem, r, index);
                 place = Place::Dense(index);
@@ -1249,7 +1274,7 @@ impl Interpreter<'_> {
     /// ECMAScript §10.1.10.1 OrdinaryDelete ( O, P ).
     pub fn delete(&mut self, mem: &mut Mem, r: Ref<Object>, key: Key) -> bool {
         if let Key::Index(index) = key
-            && shared(mem, r, index).is_some()
+            && shared(mem, r, index).is_some_and(|of| of.attributes & CONFIGURABLE != 0)
         {
             unshare(mem, r, index);
         }
@@ -1310,8 +1335,15 @@ impl Interpreter<'_> {
             attributes & !(CONFIGURABLE | write)
         };
         for index in 0..shared_end(mem, r) {
-            if shared(mem, r, index).is_some() {
+            let Some(of) = shared(mem, r, index) else {
+                continue;
+            };
+            let attributes = without(of.attributes);
+            if frozen {
                 unshare(mem, r, index);
+                self.change(mem, r, Key::Index(index), Place::Dense(index), attributes);
+            } else {
+                share_as(mem, r, index, of.cell, attributes);
             }
         }
         let shape = mem.get(r).shape();

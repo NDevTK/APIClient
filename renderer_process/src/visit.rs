@@ -432,18 +432,14 @@ fn goes(of: &others::PortGoes) -> ports::Goes {
 
 /// A message from a document of another renderer.
 pub fn posted(of: Posted) -> Input {
-    Input::Posted(renderer_solver::Posted {
+    Input::Posted {
         from: match of.from {
-            From::Window { from, to } => Sender::Window([from.0, to.0]),
+            From::Window { from, to, origin } => Sender::Window([from.0, to.0], origin.to_string()),
             From::Port { port } => Sender::Port(port.0),
         },
-        origin: of.origin.to_string(),
-        number: of.number,
-        read: of.read,
-        is_acted: of.is_acted,
         value: of.value.to_vec(),
         ports: of.ports.iter().map(|port| port.0).collect(),
-    })
+    }
 }
 
 /// What the stores of the document in this window have by another.
@@ -740,7 +736,6 @@ fn happened(of: Happened) -> Option<Did> {
                 },
                 ports: List::new(of.ports.iter().map(goes).collect())?,
                 value: Bytes::new(of.value)?,
-                came: of.came,
             },
         },
         Happened::Closes(window) => Did::Closes {

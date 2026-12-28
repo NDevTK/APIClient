@@ -38,8 +38,17 @@ fn trap(s: &mut Step<'_, '_>, name: &str) -> Early<(Value, Value, Option<Value>)
             Err(s.get_name(handler, name, TRAP, 1))
         }
         1 => {
-            let method = s.method(TRAP)?;
-            Ok((target, handler, method))
+            let method = s.at(TRAP);
+            if method == Value::UNDEFINED || method == Value::NULL {
+                return Ok((target, handler, None));
+            }
+            if operate::is_callable(s.mem, method) {
+                return Ok((target, handler, Some(method)));
+            }
+            let (method, of) = (s.show(method), s.show(handler));
+            Err(s.type_error(&format!(
+                "'{method}' returned for property '{name}' of object '{of}' is not a function"
+            )))
         }
         FORWARDED => Err(Next::Return(s.at(TRAP))),
         _ => Ok((target, handler, None)),
@@ -110,12 +119,16 @@ fn differs(s: &Step<'_, '_>, own: &Descriptor, v: Value) -> bool {
     own.writable == Some(false) && !operate::same_value(s.interpreter.store, s.mem, v, is)
 }
 
-fn refuse_key(s: &mut Step<'_, '_>, trap: &str, why: &str) -> Next {
+const TRUISH: &str = "trap returned truish for property";
+const ADDS: &str = "trap returned truish for adding property";
+const FIXES: &str = "trap returned truish for defining non-configurable property";
+const OPEN: &str = " which is either non-existent or configurable in the proxy target";
+
+/// The TypeError of what a trap answered for the key, with what is said around that.
+fn refuse_key(s: &mut Step<'_, '_>, trap: &str, before: &str, behind: &str) -> Next {
     let key = key_value(s);
     let key = s.show(key);
-    s.type_error(&format!(
-        "'{trap}' on proxy: the trap's result for property '{key}' {why}"
-    ))
+    s.type_error(&format!("'{trap}' on proxy: {before} '{key}'{behind}"))
 }
 
 /// §10.5.8 [[Get]] ( P, Receiver ).
@@ -135,14 +148,22 @@ pub fn get(s: &mut Step<'_, '_>) -> Next {
             let v = s.at(TRAP);
             if let Some(own) = target_own(s)
                 && own.configurable == Some(false)
-                && (differs(s, &own, v)
-                    || own.get == Some(Value::UNDEFINED) && v != Value::UNDEFINED)
             {
-                return refuse_key(
-                    s,
-                    "get",
-                    "is not the value of the fixed property of the target",
-                );
+                if differs(s, &own, v) {
+                    let is = own.value.unwrap_or(Value::UNDEFINED);
+                    let (is, v) = (s.show(is), s.show(v));
+                    let behind = format!(
+                        " is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '{is}' but got '{v}')"
+                    );
+                    return refuse_key(s, "get", "property", &behind);
+                }
+                if own.get == Some(Value::UNDEFINED) && v != Value::UNDEFINED {
+                    let v = s.show(v);
+                    let behind = format!(
+                        " is a non-configurable accessor property on the proxy target and does not have a getter function, but the trap did not return 'undefined' (got '{v}')"
+                    );
+                    return refuse_key(s, "get", "property", &behind);
+                }
             }
             Next::Return(v)
         }
@@ -167,13 +188,16 @@ pub fn set(s: &mut Step<'_, '_>) -> Next {
         _ => {
             if let Some(own) = target_own(s)
                 && own.configurable == Some(false)
-                && (differs(s, &own, s.at(C)) || own.set == Some(Value::UNDEFINED))
             {
-                return refuse_key(
-                    s,
-                    "set",
-                    "is truish, and the fixed property of the target has another value",
-                );
+                let differs = differs(s, &own, s.at(C));
+                if differs || own.set == Some(Value::UNDEFINED) {
+                    let behind = if differs {
+                        " which exists in the proxy target as a non-configurable and non-writable data property with a different value"
+                    } else {
+                        " which exists in the proxy target as a non-configurable and non-writable accessor property without a setter"
+                    };
+                    return refuse_key(s, "set", TRUISH, behind);
+                }
             }
             Next::Return(Value::TRUE)
         }
@@ -198,12 +222,14 @@ pub fn has(s: &mut Step<'_, '_>) -> Next {
             Some(own) if own.configurable == Some(false) => refuse_key(
                 s,
                 "has",
-                "is falsish, and the target has it as non-configurable",
+                "trap returned falsish for property",
+                " which exists in the proxy target as non-configurable",
             ),
             Some(_) => extensible(s, target, NOW, 4),
         },
         _ if s.at(NOW) == Value::FALSE => {
-            refuse_key(s, "has", "is falsish, and the target is not extensible")
+            let behind = " but the proxy target is not extensible";
+            refuse_key(s, "has", "trap returned falsish for property", behind)
         }
         _ => Next::Return(Value::FALSE),
     }
@@ -228,14 +254,16 @@ pub fn delete(s: &mut Step<'_, '_>) -> Next {
             Some(own) if own.configurable == Some(false) => refuse_key(
                 s,
                 "deleteProperty",
-                "is truish, and the target has it as non-configurable",
+                TRUISH,
+                " which is non-configurable in the proxy target",
             ),
             Some(_) => extensible(s, target, NOW, 4),
         },
         _ if s.at(NOW) == Value::FALSE => refuse_key(
             s,
             "deleteProperty",
-            "is truish, and the target is not extensible",
+            TRUISH,
+            " but the proxy target is non-extensible",
         ),
         _ => Next::Return(Value::TRUE),
     }
@@ -293,24 +321,29 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
             let own = target_own(s);
             let fixes = to.configurable == Some(false);
             let open = s.at(MORE) == Value::TRUE;
-            let hides = match &own {
-                None => fixes,
-                Some(own) => {
-                    fixes && own.configurable == Some(true)
-                        || own.is_data()
-                            && own.configurable == Some(false)
-                            && own.writable == Some(true)
-                            && to.writable == Some(false)
-                }
+            let is_fixed = |own: &Descriptor| own.configurable == Some(false);
+            let hides = own.as_ref().is_some_and(|own| {
+                let writes = own.is_data() && own.writable == Some(true);
+                is_fixed(own) && writes && to.writable == Some(false)
+            });
+            let (before, behind) = if own.is_none() && !open {
+                (ADDS, "  to the non-extensible proxy target")
+            } else if fixes && !own.as_ref().is_some_and(is_fixed) {
+                (FIXES, OPEN)
+            } else if !is_compatible(s, open, &to, own.as_ref()) {
+                (
+                    ADDS,
+                    "  that is incompatible with the existing property in the proxy target",
+                )
+            } else if hides {
+                (
+                    FIXES,
+                    " which cannot be non-writable, unless there exists a corresponding non-configurable, non-writable own property of the target object.",
+                )
+            } else {
+                return Next::Return(Value::TRUE);
             };
-            if hides || !is_compatible(s, open, &to, own.as_ref()) {
-                return refuse_key(
-                    s,
-                    "defineProperty",
-                    "is truish, and the target cannot have it so",
-                );
-            }
-            Next::Return(Value::TRUE)
+            refuse_key(s, "defineProperty", before, behind)
         }
     }
 }
@@ -329,7 +362,8 @@ pub fn get_own(s: &mut Step<'_, '_>) -> Next {
         }
         2 => {
             if s.at(TRAP) != Value::UNDEFINED && s.at(TRAP).as_object().is_none() {
-                return refuse_key(s, NAME, "is neither an object nor undefined");
+                let before = "trap returned neither object nor undefined for property";
+                return refuse_key(s, NAME, before, "");
             }
             own_of(s, target, s.at(B), NOW, 3)
         }
@@ -338,12 +372,16 @@ pub fn get_own(s: &mut Step<'_, '_>) -> Next {
             if s.at(TRAP) != Value::UNDEFINED {
                 return s.run(Machine::ToDescriptor, [s.at(TRAP)], TRAP, 5);
             }
-            match target_own(s) {
-                Some(own) if own.configurable == Some(false) || s.at(MORE) == Value::FALSE => {
-                    refuse_key(s, NAME, "is undefined, and the target cannot be without it")
+            let behind = match target_own(s) {
+                Some(own) if own.configurable == Some(false) => {
+                    " which is non-configurable in the proxy target"
                 }
-                _ => Next::Return(Value::UNDEFINED),
-            }
+                Some(_) if s.at(MORE) == Value::FALSE => {
+                    " which exists in the non-extensible proxy target"
+                }
+                _ => return Next::Return(Value::UNDEFINED),
+            };
+            refuse_key(s, NAME, "trap returned undefined for property", behind)
         }
         _ => {
             let mut result = descriptor_of(s.mem, s.at(TRAP));
@@ -358,15 +396,26 @@ pub fn get_own(s: &mut Step<'_, '_>) -> Next {
             result.enumerable = result.enumerable.or(Some(false));
             result.configurable = result.configurable.or(Some(false));
             let (own, open) = (target_own(s), s.at(MORE) == Value::TRUE);
-            let hides = result.configurable == Some(false)
-                && own.is_none_or(|own| {
-                    own.configurable == Some(true)
-                        || result.writable == Some(false) && own.writable == Some(true)
-                });
-            if hides || !is_compatible(s, open, &result, own.as_ref()) {
-                return refuse_key(s, NAME, "is not what the target can have");
-            }
-            Next::Return(descriptor_row(s.mem, &result))
+            let is_fixed = |own: &Descriptor| own.configurable == Some(false);
+            let writes = own.as_ref().is_some_and(|own| own.writable == Some(true));
+            let (before, behind) = if !is_compatible(s, open, &result, own.as_ref()) {
+                (
+                    "trap returned descriptor for property",
+                    " that is incompatible with the existing property in the proxy target",
+                )
+            } else if !is_fixed(&result) {
+                return Next::Return(descriptor_row(s.mem, &result));
+            } else if !own.as_ref().is_some_and(is_fixed) {
+                ("trap reported non-configurability for property", OPEN)
+            } else if result.writable == Some(false) && writes {
+                (
+                    "trap reported non-configurable and non-writable for property",
+                    " which is non-configurable, writable in the proxy target",
+                )
+            } else {
+                return Next::Return(descriptor_row(s.mem, &result));
+            };
+            refuse_key(s, NAME, before, behind)
         }
     }
 }
@@ -559,9 +608,10 @@ pub fn is_extensible(s: &mut Step<'_, '_>) -> Next {
         _ => {
             let yes = need!(s.truth(s.frame[TRAP]));
             if Value::boolean(yes) != s.at(NOW) {
-                return s.type_error(
-                    "'isExtensible' on proxy: trap result does not reflect extensibility of proxy target",
-                );
+                return s.type_error(&format!(
+                    "'isExtensible' on proxy: trap result does not reflect extensibility of proxy target (which is '{}')",
+                    !yes
+                ));
             }
             s.return_boolean(yes)
         }
@@ -628,7 +678,7 @@ pub fn call(s: &mut Step<'_, '_>) -> Next {
         2 if s.at(TRAP).as_object().is_none() => {
             let v = s.show(s.at(TRAP));
             s.type_error(&format!(
-                "proxy [[Construct]] must return an object, got {v}"
+                "'construct' on proxy: trap returned non-object ('{v}')"
             ))
         }
         _ => Next::Return(s.at(TRAP)),

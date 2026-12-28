@@ -160,6 +160,10 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             let Some(of) = elements(s.mem, r) else {
                 return s.to(3);
             };
+            let is_shared = |mem: &Mem, index| {
+                let of = shared(mem, r, index);
+                of.is_some_and(|of| wanted & VISIBLE == 0 || of.attributes & ENUMERABLE != 0)
+            };
             if let Some(map) = s.mem.get(of).sparse.some() {
                 // Residual: the elements that lie far apart are put in order in one step. The diff that sorts a list by a
                 // machine without a comparison of the page's takes it; until then a million such keys take one step.
@@ -171,7 +175,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
                         (wanted & VISIBLE == 0 || shown).then_some(index)
                     })
                     .collect();
-                found.extend((0..shared_end(s.mem, r)).filter(|i| shared(s.mem, r, *i).is_some()));
+                found.extend((0..shared_end(s.mem, r)).filter(|i| is_shared(s.mem, *i)));
                 found.sort_unstable();
                 let keys: Vec<_> = found.into_iter().map(|i| Key::Index(i).kept()).collect();
                 push(s, &keys);
@@ -180,9 +184,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             let list = *s.mem.get(of).list;
             let to = list.len().min(at + PIECE);
             let keys: Vec<_> = (at..to)
-                .filter(|i| {
-                    list.get(s.mem, *i) != Some(Value::HOLE) || shared(s.mem, r, *i).is_some()
-                })
+                .filter(|i| list.get(s.mem, *i) != Some(Value::HOLE) || is_shared(s.mem, *i))
                 .map(|i| Key::Index(i).kept())
                 .collect();
             push(s, &keys);
@@ -300,7 +302,7 @@ pub fn enumerate(s: &mut Step<'_, '_>) -> Next {
             if v == Value::UNDEFINED || v == Value::NULL {
                 return Next::Return(s.at(OUT));
             }
-            let r = need!(s.to_object(v, "for-in"));
+            let r = need!(s.to_object(v));
             s.set(A, Value::object(r));
             s.give(LEVEL, Value::object(r), 1)
         }
@@ -403,7 +405,7 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
             if from == Value::UNDEFINED || from == Value::NULL {
                 return Next::Return(s.at(A));
             }
-            let r = need!(s.to_object(from, "spread"));
+            let r = need!(s.to_object(from));
             s.set(B, Value::object(r));
             s.set(AT, Value::int(0));
             // A proxy says of each key only when its turn comes whether it is enumerable.

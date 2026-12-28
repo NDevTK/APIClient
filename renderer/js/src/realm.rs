@@ -6,7 +6,7 @@ use crate::machine::{self, A, B, C, D, E, Machine, Next, OWN, Step, operands};
 use crate::modules;
 use crate::object::{Accessor, Class, Elements, Object, ObjectValue, array, flag, function, tag};
 use crate::property::{Key, Place};
-use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, ShapeId, WRITABLE};
+use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, ShapeId};
 use crate::wasm::Tag;
 use renderer_content::store::{Symbol, SymbolSort};
 use renderer_heap::{Cells, Frame, List, Mem, Ref, Stack, Value, record};
@@ -67,6 +67,7 @@ intrinsics! {
     TypeErrorPrototype = Ordinary ErrorPrototype,
     UriErrorPrototype = Ordinary ErrorPrototype,
     AggregateErrorPrototype = Ordinary ErrorPrototype,
+    SuppressedErrorPrototype = Ordinary ErrorPrototype,
     IteratorPrototype = Ordinary ObjectPrototype,
     AsyncIteratorPrototype = Ordinary ObjectPrototype,
     ArrayIteratorPrototype = Ordinary IteratorPrototype,
@@ -87,6 +88,8 @@ intrinsics! {
     WeakMapPrototype = Ordinary ObjectPrototype,
     WeakSetPrototype = Ordinary ObjectPrototype,
     WeakRefPrototype = Ordinary ObjectPrototype,
+    DisposableStackPrototype = Ordinary ObjectPrototype,
+    AsyncDisposableStackPrototype = Ordinary ObjectPrototype,
     FinalizationRegistryPrototype = Ordinary ObjectPrototype,
     PromisePrototype = Ordinary ObjectPrototype,
     RegexpPrototype = Ordinary ObjectPrototype,
@@ -164,6 +167,7 @@ intrinsics! {
     TypeErrorConstructor = Native ErrorConstructor,
     UriErrorConstructor = Native ErrorConstructor,
     AggregateErrorConstructor = Native ErrorConstructor,
+    SuppressedErrorConstructor = Native ErrorConstructor,
     IteratorConstructor = Native FunctionPrototype,
     GeneratorFunctionConstructor = Native FunctionConstructor,
     AsyncFunctionConstructor = Native FunctionConstructor,
@@ -173,6 +177,8 @@ intrinsics! {
     WeakMapConstructor = Native FunctionPrototype,
     WeakSetConstructor = Native FunctionPrototype,
     WeakRefConstructor = Native FunctionPrototype,
+    DisposableStackConstructor = Native FunctionPrototype,
+    AsyncDisposableStackConstructor = Native FunctionPrototype,
     FinalizationRegistryConstructor = Native FunctionPrototype,
     PromiseConstructor = Native FunctionPrototype,
     RegexpConstructor = Native FunctionPrototype,
@@ -678,7 +684,10 @@ impl Interpreter<'_> {
                 }
             }
         }
-        debug_assert!(WRITABLE != 0 && !mem.get(r).has(flag::FIXED));
+        if native.is == Some(Intrinsic::ThrowTypeError as Home) {
+            // §10.2.4.1 %ThrowTypeError% ( ).
+            self.restrict(mem, r, true);
+        }
     }
 }
 

@@ -77,8 +77,7 @@ pub const NATIVES: &[Native] = &[
         if !call.constructs() {
             return Ok(v);
         }
-        let above = call.prototype(BooleanPrototype)?;
-        Ok(call.make(Class::Primitive, above, &[v]))
+        call.make_under(Class::Primitive, [v])
     })
     .constructor(BooleanConstructor, BooleanPrototype),
     now(BooleanPrototype, "toString", 0, |call| {
