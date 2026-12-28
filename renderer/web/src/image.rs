@@ -541,9 +541,15 @@ pub fn of_style(
     let address = text::of_str(mem, address);
     let (_, _, found) = listed(interpreter, mem, address, how);
     if let Some((_, first)) = found {
-        let is_coming = mem.get(first).answer == Value::HOLE;
-        if is_coming && mem.get(first).purpose() != Use::Backdrop {
+        let of = mem.get(first);
+        let is_new = of.purpose() != Use::Backdrop && of.is_in_style == 0;
+        let is_there = of.answer != Value::HOLE;
+        if is_new {
             mem.edit(first).is_in_style = 1;
+        }
+        // The page may have been painted without it before the style asked.
+        if is_new && is_there {
+            is_in_style(interpreter, mem);
         }
         return;
     }
