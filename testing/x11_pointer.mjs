@@ -16,7 +16,7 @@ function cookie(file, display) {
   return Buffer.alloc(0);
 }
 
-/** The pointer on the display that this process draws on: `move(x, y)`, `button(number, isDown)` and `close()`, with what is seen there as
+/** The pointer on the display that this process draws on: `move(x, y)`, `button(number, isDown)`, `key(code, isDown)`, by the keycode of an evdev keyboard, and `close()`, with what is seen there as
  * `picture(x, y, width, height)`. */
 export async function pointerOf(pid) {
   const env = Object.fromEntries(readFileSync(`/proc/${pid}/environ`, 'latin1').split('\0').map((of) => [of.split('=', 1)[0], of.slice(of.indexOf('=') + 1)]));
@@ -55,5 +55,5 @@ export async function pointerOf(pid) {
     for (let i = 0; i < width * height; i++) for (let k = 0; k < 3; k++) out[i * 3 + k] = all[i * 4 + 2 - k];
     return out;
   };
-  return { picture, move: (x, y) => fake(6, 0, x, y), button: (number, isDown) => fake(isDown ? 4 : 5, number), close: () => socket.destroy() };
+  return { picture, move: (x, y) => fake(6, 0, x, y), key: (code, isDown) => fake(isDown ? 2 : 3, code), button: (number, isDown) => fake(isDown ? 4 : 5, number), close: () => socket.destroy() };
 }
