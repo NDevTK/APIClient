@@ -49,7 +49,7 @@ impl Sets {
 impl Scopes {
     /// Whether a selector of any of them asks an attribute of this name.
     pub fn asks(&self, name: Name) -> bool {
-        self.all.iter().any(|rules| rules.asked.contains(&name))
+        self.all.iter().any(|rules| rules.asks(name))
     }
 
     pub fn new(document: Arc<Rules>) -> Scopes {
@@ -192,6 +192,11 @@ impl Memos {
         own.is_some()
     }
 
+    /// That of the document's rules, if there is one.
+    pub fn document(&self) -> Option<&Memo> {
+        self.all.get(usize::from(DOCUMENT))?.as_ref()
+    }
+
     /// That of the rules with the number.
     pub fn of(&mut self, rules: &Rules, store: &Store, set: u16) -> &mut Memo {
         let place = usize::from(set);
@@ -310,9 +315,8 @@ impl Gather {
                 let Some((Element::Part, wants)) = found.pseudo else {
                     continue;
                 };
-                let selectors = &scopes.get(found.set).sheets()[found.sheet(scopes)]
-                    .sheet
-                    .selectors;
+                let used = scopes.get(found.set).sheet(found.sheet(scopes));
+                let selectors = &used.sheet.selectors;
                 let wants = &selectors.names[wants as usize];
                 if wants.iter().all(|name| names.contains(name)) {
                     let context = match found.context {
@@ -405,8 +409,8 @@ impl Gather {
                 Asks::Slot(found, list) => {
                     let sheet = found.sheet(scopes);
                     let of = Matching {
-                        selectors: &scopes.get(found.set).sheets()[sheet].sheet.selectors,
-                        sheet: sheet as u32,
+                        selectors: &scopes.get(found.set).sheet(sheet).sheet.selectors,
+                        sheet,
                         ..of
                     };
                     if !self.begun {
@@ -459,8 +463,8 @@ pub(crate) fn root_of(mem: &Mem, r: Ref<Node>) -> Ref<Node> {
 
 impl Found {
     /// The place of its sheet among those of its row.
-    fn sheet(&self, scopes: &Scopes) -> usize {
+    fn sheet(&self, scopes: &Scopes) -> u32 {
         let of = scopes.get(self.set).get(self.rule);
-        of.expect("it was found").sheet as usize
+        of.expect("it was found").sheet
     }
 }

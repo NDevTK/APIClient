@@ -1,30 +1,11 @@
 //! Changes of a small document that are the same at each run.
 
 use super::page::Page;
+use super::random::Random;
 use renderer_dom::{Kind, Node, QName, Tree, attributes, focus, node};
 use renderer_heap::Mem;
 use renderer_heap::Ref;
 use renderer_js::text;
-
-/// Numbers that are the same at each run.
-pub struct Random(u64);
-
-impl Random {
-    pub fn new(seed: u64) -> Random {
-        Random(0x9E37_79B9_7F4A_7C15_u64.wrapping_mul(seed))
-    }
-
-    pub fn below(&mut self, count: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 % count as u64) as usize
-    }
-
-    pub fn of<T: Copy>(&mut self, all: &[T]) -> T {
-        all[self.below(all.len())]
-    }
-}
 
 const TAGS: [&str; 9] = [
     "div", "p", "span", "li", "ul", "input", "fieldset", "bdi", "legend",

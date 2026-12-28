@@ -39,6 +39,7 @@ pub mod recalc;
 pub mod registered;
 pub mod resolved;
 pub mod resolver;
+mod rule_set;
 pub mod rule_text;
 pub mod rules;
 pub mod scheme;

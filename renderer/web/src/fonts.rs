@@ -602,7 +602,7 @@ fn read_rules(store: &Store, rules: &Rules) -> Vec<Said> {
     let mut all: Vec<Said> = Vec::new();
     let mut seen: HashMap<String, u32, Seeded> = HashMap::default();
     for (sheet, nth) in &rules.faces {
-        let used = &rules.sheets()[*sheet as usize];
+        let used = rules.sheet(*sheet);
         let base = used.base.as_deref().map(|base| base.url.to_string());
         let encoding = used.base.as_deref().map(|base| base.encoding);
         let mut key = base.clone().unwrap_or_default();
