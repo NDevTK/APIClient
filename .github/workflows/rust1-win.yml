@@ -1,0 +1,35 @@
+name: rust1-win
+run-name: "rust1-win ${{ github.sha }}"
+on:
+  push:
+    branches: [claude/lane-rust1]
+permissions:
+  contents: read
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [fcc5127ad77838d0d1d12672d995a401f394c1a4, 0889d822a935b46f78753f2f21c2e53da1f62869]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      - name: Build
+        run: node tools/host_build.mjs
+      - name: Sends
+        if: "!cancelled()"
+        run: timeout 600 node testing/window_sends_native.mjs --host out/apiclient-host.exe
+      - name: Omnibox
+        if: "!cancelled()"
+        run: "[ ! -f testing/window_omnibox_native.mjs ] || timeout 600 node testing/window_omnibox_native.mjs --host out/apiclient-host.exe"
+      - name: Acts
+        if: "!cancelled()"
+        run: timeout 600 node testing/window_acts_native.mjs --host out/apiclient-host.exe
