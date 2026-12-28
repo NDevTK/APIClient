@@ -262,7 +262,7 @@ fn a_focus_that_moves_draws_two_rings_again() {
             right: (column + 1) * TILE,
             bottom: (row + 1) * TILE,
         };
-        if new.0.is_changed(&old.0, &changes, tile) {
+        if changes.is_in(tile) {
             changed.push([column, row]);
         }
     }

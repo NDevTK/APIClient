@@ -31,6 +31,7 @@ members = [
     "raster",
     "renderer/*",
     "renderer_process",
+    "request_headers",
     "unicode",
     "url",
 ]
@@ -67,6 +68,7 @@ audio = { path = "audio" }
 math = { path = "math" }
 media = { path = "media" }
 mime_sniff = { path = "mime_sniff" }
+request_headers = { path = "request_headers" }
 public_suffix = { path = "host/modules/public_suffix" }
 raster = { path = "raster" }
 renderer-base = { path = "renderer/base" }

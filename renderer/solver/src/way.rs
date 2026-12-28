@@ -296,7 +296,12 @@ impl Way {
 
     /// How much of what it rests on nobody did yet: acts of others, and replies that were made up.
     pub fn count_steps(&self) -> usize {
-        self.count_acts() + self.made.len() as usize
+        let replies = self.made.len() as usize - self.count_items();
+        self.count_acts() + replies
+    }
+
+    pub fn count_items(&self) -> usize {
+        self.made.iter().filter(|made| made.is_item()).count()
     }
 
     pub fn count_acts(&self) -> usize {

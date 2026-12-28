@@ -551,7 +551,13 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         l.field("rests on", &said);
     }
     for of in &a.made_up {
-        l.field("rests on", &format!("a made up reply to {of}"));
+        let said = match of.split_once('.') {
+            Some((area @ ("localStorage" | "sessionStorage"), key)) => {
+                format!("a made up item “{key}” in {area}, which the page did not find")
+            }
+            _ => format!("a made up reply to {of}"),
+        };
+        l.field("rests on", &said);
     }
     let reachable = row_parts::attack(a).is_some();
     if reachable {

@@ -5,7 +5,7 @@ use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
 use crate::protobuf;
 use crate::record::{
-    At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What, Why,
+    self, At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What, Why,
 };
 use crate::stands::{self, Knows};
 use crate::structure;
@@ -51,6 +51,17 @@ struct Said {
     held: HashSet<Vec<Text>>,
 }
 
+impl Said {
+    fn of(number: u32) -> Said {
+        Said {
+            number,
+            paths: Vec::new(),
+            held: HashSet::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 struct RestsOn {
     marks: Marks,
     /// Whether a value in JSON was made a text there that has none.
@@ -73,9 +84,9 @@ impl RestsOn {
 
 #[derive(Default)]
 pub(crate) struct Recorder {
-    said: HashMap<Shape, Said>,
+    said: HashMap<Rc<Shape>, Said>,
     count: u32,
-    /// Where requests went, each with the names in them: see [`names`].
+    /// Where requests went, each with the names in them: see [`Told::names`].
     names: HashSet<(String, String)>,
     questions: Questions,
     /// The record that was said of each `Ask`.
@@ -144,10 +155,12 @@ fn plain(runs: &Runs) -> String {
     runs.iter().map(of).collect()
 }
 
-/// The names of the members of JSON in a text, one text or many: each string before a colon. Of a member that says which operation of its
-/// server a request is for, as host/view/src/endpoint.rs has them, the value too.
+/// The members that say which operation of its server a request is for, as host/view/src/endpoint.rs has them.
+const OPERATIONS: [&str; 4] = ["operationName", "query", "sha256Hash", "method"];
+
+/// The names of the members of JSON in a text, one text or many: each string before a colon. Of one of the
+/// [`OPERATIONS`] the value too.
 fn members(text: &str) -> Vec<String> {
-    const OPERATIONS: [&str; 4] = ["operationName", "query", "sha256Hash", "method"];
     let mut found = Vec::new();
     let mut operation = None;
     let mut rest = text;
@@ -172,33 +185,6 @@ fn members(text: &str) -> Vec<String> {
         }
     }
     found
-}
-
-/// Where a request goes, without its parameters, and the names of these, of its headers and of the members of its body: what a request
-/// says of the API beside its values.
-fn names(
-    method: &Runs,
-    address: &Runs,
-    headers: &[(String, Runs)],
-    body: Option<&Body>,
-) -> (String, Vec<String>) {
-    let address = plain(address);
-    let address = address.split('#').next().unwrap_or_default();
-    let (path, query) = address.split_once('?').unwrap_or((address, ""));
-    let pairs = |text: &str| -> Vec<String> {
-        let name = |pair: &str| pair.split('=').next().unwrap_or_default().to_owned();
-        text.split('&').map(name).collect()
-    };
-    let mut all = pairs(query);
-    all.extend(headers.iter().map(|(name, _)| name.to_ascii_lowercase()));
-    if let Some(Body::Text { kind, runs }) = body {
-        let text = plain(runs);
-        all.extend(match kind.contains("urlencoded") {
-            true => pairs(&text),
-            false => members(&text),
-        });
-    }
-    (format!("{} {path}", plain(method)), all)
 }
 
 fn spelled(runs: Vec<Run<Text>>) -> Runs {
@@ -238,6 +224,94 @@ struct Told<'w> {
     body: Option<Body>,
     /// Of a body with parts the text of each that the path has.
     texts: Option<Vec<Option<String>>>,
+}
+
+impl<'w> Told<'w> {
+    /// Where the request goes, without its parameters, and the names of these, of its headers and of the members of its body: what it says of
+    /// the API beside its values.
+    fn names(&self) -> (String, Vec<String>) {
+        let address = plain(&self.address);
+        let address = address.split('#').next().unwrap_or_default();
+        let (path, query) = address.split_once('?').unwrap_or((address, ""));
+        let name = |pair: &str| pair.split('=').next().unwrap_or_default().to_owned();
+        let mut all: Vec<String> = query.split('&').map(name).collect();
+        let headers = self.headers.iter();
+        all.extend(headers.map(|(name, _)| name.to_ascii_lowercase()));
+        match &self.body {
+            Some(Body::Text { runs, .. }) => all.extend(members(&plain(runs))),
+            Some(Body::Form { entries, .. }) => {
+                all.extend(entries.iter().map(|entry| plain(&entry.name)));
+            }
+            Some(Body::Json { nodes, .. }) => {
+                for node in nodes {
+                    let Some(name) = node.name.as_ref().map(plain) else {
+                        continue;
+                    };
+                    if let record::Value::Leaf { runs, .. } = &node.value
+                        && OPERATIONS.contains(&&name[..])
+                    {
+                        all.push(format!("{name}={}", plain(runs)));
+                    }
+                    all.push(name);
+                }
+            }
+            _ => {}
+        }
+        (format!("{} {path}", plain(&self.method)), all)
+    }
+
+    /// What it has in common with others that are one record with it.
+    fn shape(&self) -> Shape {
+        let bits = |runs: &Runs| self.named.bits(runs);
+        let mark = |mark: &str| Bit::Known(Some(mark.to_owned()));
+        Shape {
+            method: bits(&self.method),
+            address: bits(&self.address),
+            headers: (self.headers.iter())
+                .map(|(name, runs)| (name.clone(), bits(runs)))
+                .collect(),
+            body: self.body.as_ref().map(|body| match body {
+                Body::Text { kind, runs } => (kind.clone(), bits(runs)),
+                Body::Bytes { length } => (length.to_string(), Vec::new()),
+                Body::Json { kind, nodes } => {
+                    let mut all = Vec::new();
+                    for node in nodes {
+                        all.extend(node.name.iter().flat_map(bits));
+                        match &node.value {
+                            record::Value::Object { is_open, .. } => {
+                                let open = if *is_open { "{ and more" } else { "{" };
+                                all.push(mark(&format!("{} {open}", node.depth)));
+                            }
+                            record::Value::List(_) => all.push(mark(&format!("{} [", node.depth))),
+                            record::Value::Leaf { kind, runs } => {
+                                all.push(mark(&format!("{} {kind:?}", node.depth)));
+                                all.extend(bits(runs));
+                            }
+                        }
+                    }
+                    (kind.clone(), all)
+                }
+                Body::Form { .. } | Body::Wire { .. } => {
+                    unreachable!("a request is told apart by the text of such a body")
+                }
+            }),
+        }
+    }
+
+    /// The same with its body read as what its type says it is.
+    fn structured(mut self, way: &Way) -> Told<'w> {
+        let texts = self.texts.take();
+        let body = self.body.take().map(|body| match body {
+            Body::Text { kind, runs } => {
+                let is_wire = protobuf::form_of(&kind).is_some();
+                let bytes = texts.as_deref().or(is_wire.then_some(&[]));
+                structure::read(kind, runs, bytes)
+            }
+            body => body,
+        });
+        self.body = body.map(|body| structure::with_open(body, &self.named.names, way));
+        self
+    }
 }
 
 /// Where a value in JSON stands in what the page read.
@@ -692,54 +766,27 @@ impl Explorer<'_> {
         }
         let (way, parts, made) = self.reads_request(here, asked);
         let way = &way;
-        let Told {
-            named,
-            method,
-            address,
-            headers,
-            body,
-            texts,
-        } = self.told(way, parts, &made);
-        let shape = Shape {
-            method: named.bits(&method),
-            address: named.bits(&address),
-            headers: headers
-                .iter()
-                .map(|(name, runs)| (name.clone(), named.bits(runs)))
-                .collect(),
-            body: body.as_ref().map(|body| match body {
-                Body::Text { kind, runs } => (kind.clone(), named.bits(runs)),
-                Body::Bytes { length } => (length.to_string(), Vec::new()),
-                Body::Json { .. } | Body::Form { .. } | Body::Wire { .. } => {
-                    unreachable!("it is read below")
-                }
-            }),
-        };
-        let (to, all) = names(&method, &address, &headers, body.as_ref());
-        let known = &mut self.recorder.names;
-        let mut brings = false;
-        for name in all {
-            brings |= known.insert((to.clone(), name));
-        }
-        let held = named.held();
+        let told = self.told(way, parts, &made);
+        let shape = Rc::new(told.shape());
+        let held = told.named.held();
         let rests = RestsOn {
             marks: Marks::of(way),
-            lacks: named.lacks,
+            lacks: told.named.lacks,
             is_called: way.called().is_some(),
             changed: way.sources.count_changed(),
         };
         let next = self.recorder.count;
-        let said = self.recorder.said.entry(shape).or_insert(Said {
-            number: next,
-            paths: Vec::new(),
-            held: HashSet::new(),
-        });
+        let said = self
+            .recorder
+            .said
+            .entry(shape.clone())
+            .or_insert(Said::of(next));
         let is_new = said.held.insert(held.clone());
         if let Some(number) = number {
             self.recorder.asked.insert(number, said.number);
         }
         if said.paths.iter().any(|of| of.covers(&rests)) {
-            let mut facts = named.names.iter().filter_map(|name| way.source(*name));
+            let mut facts = told.named.names.iter().filter_map(|name| way.source(*name));
             let is_found = way.found.len() > 0;
             let is_sought = facts.any(|of| of.is_sought);
             if is_new && (is_sought || is_found) {
@@ -748,24 +795,39 @@ impl Explorer<'_> {
                     held: (0..).zip(held).collect(),
                 });
             }
-            return brings;
+            return false;
         }
         said.paths.push(rests);
-        said.number = next;
+        // Two bodies that differ in what is no field alone are one.
+        let told = told.structured(way);
+        let mut number_of_it = next;
+        if let Some(Body::Json { .. }) = &told.body {
+            let of = self.recorder.said.entry(Rc::new(told.shape()));
+            let of = of.or_insert(Said::of(next));
+            if of.paths.iter().any(|of| of.covers(&rests)) {
+                number_of_it = of.number;
+            } else {
+                of.paths.push(rests);
+                of.number = next;
+            }
+        }
+        let said = self.recorder.said.get_mut(&shape);
+        said.expect("it was put there").number = number_of_it;
+        if let Some(number) = number {
+            self.recorder.asked.insert(number, number_of_it);
+        }
+        if number_of_it != next {
+            return false;
+        }
         self.recorder.count += 1;
-        let told = Told {
-            named,
-            method,
-            address,
-            headers,
-            body,
-            texts,
-        };
+        let (to, all) = told.names();
+        let known = &mut self.recorder.names;
+        let mut brings = false;
+        for name in all {
+            brings |= known.insert((to.clone(), name));
+        }
         let record = self.states(way, told, (next, number), true);
         self.keeps_recipe(here, asked, &record);
-        if let Some(number) = number {
-            self.recorder.asked.insert(number, record.number);
-        }
         self.records.push(record);
         brings
     }
@@ -800,7 +862,7 @@ impl Explorer<'_> {
     /// The request that the path asks for, whatever was said before, and nothing is learned of it.
     pub(crate) fn states_again(&mut self, here: &Here, asked: Asked) -> Record {
         let (way, parts, made) = self.reads_request(here, asked);
-        let told = self.told(&way, parts, &made);
+        let told = self.told(&way, parts, &made).structured(&way);
         let next = self.recorder.count;
         self.recorder.count += 1;
         self.states(&way, told, (next, None), false)
@@ -896,18 +958,9 @@ impl Explorer<'_> {
             address,
             headers,
             body,
-            texts,
+            texts: _,
         } = told;
         let (needs, given) = self.chain(&mut named, way);
-        let body = body.map(|body| match body {
-            Body::Text { kind, runs } => {
-                let is_wire = protobuf::form_of(&kind).is_some();
-                let bytes = texts.as_deref().or(is_wire.then_some(&[]));
-                structure::read(kind, runs, bytes)
-            }
-            body => body,
-        });
-        let body = body.map(|body| structure::with_open(body, &named.names, way));
         let mut record = Record {
             number: next,
             asked: number,

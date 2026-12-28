@@ -26,6 +26,7 @@ use renderer_js::property::{Got, Key, Place, Property};
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{Name, PLAIN, Store};
 use renderer_js::text;
+use renderer_js::unknown;
 
 record! {
     pub struct Area = 53 {
@@ -35,7 +36,7 @@ record! {
         size: u32,
         /// The items: each has 1 beside it until the path has read it, for one that came from outside.
         items: Ref<Map>,
-        /// What the path knows of keys without an item, by their names: null, or the unknown it read.
+        /// What the path knows of keys without an item, by their names: null, or the item that the path found there.
         absent: Ref<Map>,
         /// 1 once the page took away all that came from outside.
         is_cleared: u32,
@@ -359,9 +360,6 @@ fn known(store: &Store, mem: &Mem, of: Ref<Area>, key: Name) -> Option<Value> {
 
 /// Reads an item, the first time by asking for it. `otherwise` stands for no item: null for `getItem`, and undefined for a
 /// property.
-///
-/// Residual: a read of a missing key as a property and one by `getItem` are two sources, since the one gives undefined and the
-/// other null. The solver joins them once a source may hold nothing; until then a path may find a key by one and not by the other.
 fn read(s: &mut Step<'_, '_>, of: Ref<Area>, key: Value, otherwise: Value) -> Next {
     let store = s.interpreter.store;
     let name = match key.as_name() {
@@ -383,16 +381,17 @@ fn read(s: &mut Step<'_, '_>, of: Ref<Area>, key: Value, otherwise: Value) -> Ne
             1,
         );
     }
+    // Whoever answers gives a text to a path that finds an item: any other finds none, and knows that.
     let v = s.at(OWN);
-    match Map::find(store, s.mem, items, key) {
-        Some(position) => Map::set(s.mem, items, position, v, Value::int(0)),
-        None if otherwise == Value::NULL => {
-            let absent = s.mem.get(of).absent;
-            Map::add(store, s.mem, absent, key, v, Value::HOLE);
-        }
-        None => {}
+    let is_one = unknown::example(s.mem, v).is_some_and(text::is_text);
+    let v = if is_one { v } else { Value::NULL };
+    if let Some(position) = Map::find(store, s.mem, items, key) {
+        Map::set(s.mem, items, position, v, Value::int(0));
+    } else {
+        let absent = s.mem.get(of).absent;
+        Map::add(store, s.mem, absent, key, v, Value::HOLE);
     }
-    Next::Return(v)
+    Next::Return(if is_one { v } else { otherwise })
 }
 
 /// Takes all items away.

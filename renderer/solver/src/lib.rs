@@ -10,6 +10,7 @@ mod compose;
 mod explorer;
 mod fact;
 mod in_place;
+mod kept;
 mod literals;
 mod network;
 mod person;

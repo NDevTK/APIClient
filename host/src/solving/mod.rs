@@ -16,6 +16,7 @@ mod questions;
 mod replay;
 mod requests;
 mod rows;
+mod shapes;
 mod sockets;
 mod streams;
 mod windows;
@@ -120,7 +121,7 @@ fn most(all: u64) -> usize {
 const QUIET: u64 = 2 * SLICE as u64;
 
 /// HTML §6.4.1 "transient activation duration": 5 seconds in Chrome. What a page asks for so soon behind a press is the person's.
-const ACTIVE: Duration = Duration::from_secs(5);
+pub const ACTIVE: Duration = Duration::from_secs(5);
 
 /// How many such pages one line of them has solvers for.
 const BEHIND: usize = 8;
@@ -3446,6 +3447,13 @@ impl Visited {
                 return Err(format!("a page of {was} that stands at {is}"));
             }
             record.url = is.to_string();
+        }
+        if let Did::Leaves { to } = &did {
+            let headers = to.headers.iter();
+            let headers: Vec<_> = headers.map(|of| (&of.name[..], &of.value[..])).collect();
+            if !shapes::is_form(&to.method, &headers, to.body.is_some()) {
+                return Err(format!("a navigation by {:?} with {headers:?}", to.method));
+            }
         }
         let record = record.clone();
         // Residual. Not covered: an entry of a frame's document is none of the session history, and neither is one that a frame went to.

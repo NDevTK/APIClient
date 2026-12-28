@@ -5,6 +5,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 use std::sync::Arc;
+use std::time::Instant;
 
 use apiclient_sandbox::pump::Pump;
 
@@ -14,7 +15,7 @@ use crate::panel_state::{
 };
 use crate::record_detail::{Act, COPY_FORMS, DetailLine, Tone};
 use crate::record_row::marked;
-use crate::solving::Solving;
+use crate::solving::{ACTIVE, Solving};
 
 const ADDRESS: &str = "https://panel.invalid/";
 
@@ -30,6 +31,8 @@ pub struct PanelPage {
     last: u64,
     /// By this number the link of a row says which one it is, whatever stands before it.
     rows: HashMap<RowRef, u64>,
+    /// When the person last let a button go in it, until its page had one thing asked by that.
+    released: Option<Instant>,
 }
 
 impl Default for PanelPage {
@@ -43,6 +46,7 @@ impl Default for PanelPage {
             given: VecDeque::new(),
             last: 0,
             rows: HashMap::new(),
+            released: None,
         }
     }
 }
@@ -78,6 +82,17 @@ impl PanelPage {
         if self.given.len() > KEPT {
             self.given.pop_front();
         }
+    }
+
+    /// The page is given the end of a press of the person's.
+    pub fn is_released(&mut self) {
+        self.released = Some(Instant::now());
+    }
+
+    /// Whether something that the page asks for now is what the person did in it: one thing for each press, soon behind its end. The page's
+    /// process may be anybody's by the words that stand in it, and has no say without the person.
+    pub fn is_persons(&mut self) -> bool {
+        self.released.take().is_some_and(|at| at.elapsed() < ACTIVE)
     }
 
     /// What an address asks that the page went to, with the state that offered it. None for one that is no link of a state that is kept.
@@ -646,6 +661,16 @@ mod tests {
     fn markup(state: &PanelState) -> String {
         let parts = parts(state, 3, &mut HashMap::new()).into_iter();
         parts.flat_map(|(_, of)| of).collect()
+    }
+
+    #[test]
+    fn a_page_asks_one_thing_for_each_press() {
+        let mut page = PanelPage::default();
+        assert!(!page.is_persons());
+        page.is_released();
+        assert!(page.is_persons() && !page.is_persons());
+        page.released = Instant::now().checked_sub(ACTIVE);
+        assert!(!page.is_persons());
     }
 
     /// A text that a site wrote opens no element, ends no attribute and names no link, wherever it stands.

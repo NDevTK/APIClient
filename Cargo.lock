@@ -84,6 +84,7 @@ dependencies = [
  "mime_sniff",
  "public_suffix",
  "raster",
+ "request_headers",
  "unicode",
  "url",
 ]
@@ -209,6 +210,7 @@ dependencies = [
  "fetch_metadata",
  "mime_sniff",
  "public_suffix",
+ "request_headers",
  "url",
 ]
 
@@ -1525,6 +1527,7 @@ dependencies = [
  "renderer-layout",
  "renderer-svg",
  "renderer-xml",
+ "request_headers",
  "unicode",
  "url",
 ]
@@ -1539,6 +1542,13 @@ dependencies = [
  "renderer-heap",
  "renderer-html",
  "renderer-js",
+]
+
+[[package]]
+name = "request_headers"
+version = "0.0.0"
+dependencies = [
+ "mime_sniff",
 ]
 
 [[package]]
