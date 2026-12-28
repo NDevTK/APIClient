@@ -11,6 +11,7 @@
 
 mod again;
 mod composing;
+mod fit;
 mod frames;
 mod left;
 mod pickers;

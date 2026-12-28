@@ -1,6 +1,8 @@
 //! What the solver panel calls the engine's terms: the one table a person's words come from, so a word means one thing on
 //! every tab. The renderer's own name of a source stands wherever this table does not know it.
 
+use std::collections::HashSet;
+
 use apiclient_view::surface::{InputClass, Provenance, RequestPart};
 use apiclient_view::unknown::{How, Span, Stands, Unknown, Why};
 
@@ -202,12 +204,8 @@ pub fn read(name: &str, path: &[String], how: How, origin: &str) -> String {
 pub fn unknown(of: &Unknown, origin: &str) -> String {
     let each = of.reads.iter();
     let each = each.map(|of| read(&of.source, &of.path, of.how, origin));
-    let mut all: Vec<String> = Vec::new();
-    for said in each {
-        if !all.contains(&said) {
-            all.push(said);
-        }
-    }
+    let mut had = HashSet::new();
+    let all: Vec<String> = each.filter(|said| had.insert(said.clone())).collect();
     match all.is_empty() {
         true => "computed by the page's code".to_owned(),
         false => all.join(", and "),
