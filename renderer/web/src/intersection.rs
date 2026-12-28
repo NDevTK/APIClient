@@ -510,6 +510,7 @@ const NEAR_FRAME: [f64; 2] = [2500.0; 2];
 /// HTML §2.5.7 "lazy load intersection observer": sends the requests of `Frames::lazy` whose elements came near. Where nothing measures a
 /// text there are no boxes, and all are sent.
 pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
+    let _zs = renderer_base::zz::scope(6);
     let all_of = rendering::of(s.interpreter, s.mem);
     let mut waits = all(s.mem, *s.mem.get(all_of).lazy);
     waits.retain(|r| request::is_waited_for(s.mem, request::request(*r)));
@@ -564,6 +565,7 @@ pub fn comes_near(s: &mut Step<'_, '_>) -> Next {
 
 /// §3.2.10 "run the update intersection observations steps", of a frame.
 pub fn crossed(s: &mut Step<'_, '_>) -> Next {
+    let _zs = renderer_base::zz::scope(6);
     if rendering::is_crossed(s.interpreter, s.mem) {
         return Next::Return(Value::UNDEFINED);
     }
@@ -669,6 +671,7 @@ pub const ENTRY: &[Built] = &[
 
 /// §3.2.5 "notify intersection observers", a task.
 pub fn tells(s: &mut Step<'_, '_>) -> Next {
+    let _zs = renderer_base::zz::scope(6);
     /// The observers, how many had their turn, and what a callback gave.
     const ALL: usize = OWN;
     const DONE: usize = OWN + 1;
