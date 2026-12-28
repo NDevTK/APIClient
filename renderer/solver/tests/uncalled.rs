@@ -325,3 +325,15 @@ fn a_function_that_asked_for_nothing_is_called_again_later() {
         setTimeout(() => { base = ['v2', 'late']; const made = () => 1; made(); }, 3000);";
     assert_eq!(records(script), ["get: GET v2/late/api/{}"]);
 }
+
+/// Where the page takes something else for an argument that it was not given, that is what the other path has there.
+#[test]
+fn an_argument_has_what_the_page_takes_for_none() {
+    let script =
+        "window.invite = (role, sort) => fetch('invite/' + (role || 'viewer') + (sort ?? '/up'));";
+    let mut all = records(script);
+    all.sort();
+    let expected = ["viewer/up", "viewer{}", "{}/up", "{}{}"];
+    let expected = expected.map(|of| format!("a function: GET invite/{of}"));
+    assert_eq!(all, expected);
+}
