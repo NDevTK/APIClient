@@ -309,7 +309,10 @@ impl<'s> Document<'s> {
             explorer.paints_with(faces.clone());
         }
         for (at, input) in self.done_early.drain(..) {
-            explorer.does(at, input);
+            match is_visit {
+                true => explorer.does(at, input),
+                false => explorer.is_told(at, input),
+            }
         }
         self.explorer = Some(Box::new(explorer));
         self.runs = true;
@@ -565,7 +568,10 @@ impl<'s> Document<'s> {
         let Some(explorer) = &mut self.explorer else {
             return self.done_early.push((at.into(), input));
         };
-        explorer.does(at.into(), input);
+        match self.paths {
+            Paths::Visit => explorer.does(at.into(), input),
+            Paths::All => explorer.is_told(at.into(), input),
+        }
         self.runs = self.work > 0;
     }
 

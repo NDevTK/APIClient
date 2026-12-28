@@ -11,6 +11,7 @@
 
 mod again;
 mod composing;
+mod exchange;
 mod fit;
 mod frames;
 mod left;
@@ -117,6 +118,9 @@ const LEAST: u64 = 64 << 20;
 fn share(machine: u64, free: u64) -> u64 {
     (machine / PART).min(free)
 }
+
+/// How much of the messages that a visit hears its solver keeps for its paths, by `Post::weight`: a page may post for as long as it is there.
+const TOLD: u64 = 64 << 20;
 
 /// How many solvers go on within so many bytes.
 fn most(all: u64) -> usize {
@@ -461,6 +465,8 @@ struct Visited {
     is_anew: bool,
     /// See `Page::is_for_own_site`.
     is_for_own_site: bool,
+    /// How much of messages its solver was told, by `Post::weight`.
+    told: u64,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
     /// Whether the solver ended for want of memory.
@@ -1446,6 +1452,7 @@ impl Solving {
             is_told: false,
             is_anew: page.is_anew,
             is_for_own_site: page.is_for_own_site,
+            told: 0,
             written: 0,
             is_full: false,
             is_own: false,
@@ -2069,6 +2076,39 @@ impl Solving {
         is_taken
     }
 
+    /// Says to the page's own solver what its visit hears of other renderers, as `does` says that: with its moment on the clock of the visit.
+    fn tells_solver(&mut self, id: PageId, says: impl FnOnce(&mut Renderer, u32)) {
+        let Some(page) = self.pages.get_mut(&id) else {
+            return;
+        };
+        let at = page.at(Instant::now());
+        if let Some(solver) = page.solver.as_mut().filter(|of| of.state != State::Ends) {
+            solver.inputs += 1;
+            says(&mut solver.renderer, at);
+            solver.goes_on();
+            // It may have had nothing left before.
+            if let State::Rests(_) = solver.state {
+                solver.state = State::Rests(Waits::Paths);
+            }
+        }
+    }
+
+    /// Whether the solver of a page keeps one more message of this weight. Its paths are those of a visit that heard no more behind the last one.
+    fn may_tell_solver(&mut self, id: PageId, weight: u32) -> bool {
+        let Some(page) = self.pages.get_mut(&id).filter(|page| page.solver.is_some()) else {
+            return false;
+        };
+        let was = page.told;
+        page.told = was.saturating_add(weight.into());
+        if was <= TOLD && page.told > TOLD {
+            eprintln!(
+                "[host] @SOLVERMISSES {}",
+                json_object!("url": page.document.url(), "what": "the messages of its visit from here on")
+            );
+        }
+        page.told <= TOLD
+    }
+
     /// How much was done to the page's visit so far.
     pub fn inputs(&self, id: PageId) -> u32 {
         let visit = self.pages.get(&id).and_then(|page| page.visit.as_ref());
@@ -2555,7 +2595,8 @@ impl Solving {
 
     /// It posts a message to a window of another renderer.
     pub fn posts(&mut self, page: PageId, post: Post) {
-        self.windows.posts(page, post);
+        let is_acted = self.pages.get(&page).is_some_and(|of| of.pressed.is_some());
+        self.windows.posts(page, post, is_acted);
     }
 
     /// It does something with a port that the zone knows.
@@ -2680,11 +2721,7 @@ impl Solving {
     /// Something is done to a document of the page, now. Whether there is a visit that takes it.
     fn tells(&mut self, page: PageId, document: Document, input: Input) -> bool {
         self.does(page, |renderer, at| {
-            renderer.say(&ToRenderer::Input {
-                document,
-                at,
-                input,
-            });
+            renderer.input(document, at, input);
         })
     }
 
@@ -2806,13 +2843,25 @@ impl Solving {
     fn goes(&mut self, page: PageId, goes: Goes) {
         match goes {
             Goes::Window(change) => {
-                self.has(page, Input::Windows { change });
+                let input = Input::Windows { change };
+                self.tells_solver(page, |renderer, at| {
+                    renderer.input(DOCUMENT, at, input.clone())
+                });
+                self.has(page, input);
             }
             Goes::Message(posted) => {
+                let weight = Post::weight(posted.value.len(), posted.ports.len());
+                if self.may_tell_solver(page, weight) {
+                    self.tells_solver(page, |renderer, at| renderer.brings(DOCUMENT, at, &posted));
+                }
                 self.does(page, |renderer, at| renderer.brings(DOCUMENT, at, &posted));
             }
             Goes::PortCloses(port) => {
-                self.has(page, Input::PortCloses { port });
+                let input = Input::PortCloses { port };
+                self.tells_solver(page, |renderer, at| {
+                    renderer.input(DOCUMENT, at, input.clone())
+                });
+                self.has(page, input);
             }
             Goes::Focus(window, is_left) => {
                 self.has(page, Input::Focuses { window, is_left });
@@ -3144,7 +3193,10 @@ impl Solving {
             if solver.state == State::Ends || Some(*id) == shown {
                 continue;
             }
-            let mut is_over = solver.is_done();
+            // The visit in a frame may yet be told something by the documents around it.
+            let is_awaited = page.is_of_frame
+                && (page.visit.as_ref()).is_some_and(|visit| visit.state != State::Ends);
+            let mut is_over = solver.is_done() && !is_awaited;
             if page.is_left_so {
                 let behind = lines.entry(page.line).or_default();
                 *behind += 1;
