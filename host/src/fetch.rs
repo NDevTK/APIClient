@@ -4,10 +4,9 @@
 //! Who answers is the egress decision's answerer: the visit's own acts are fetched, and the tool's act that is identical to one
 //! already sent is answered from that one's record.
 //!
-//! Residual. Not covered: Fetch §4.3 Scheme fetch for other schemes than HTTP(S), §2.10's opaque-response blocking beyond the
-//! MIME-type and nosniff checks, the page's cache mode, a `fetch()`'s use-CORS-preflight flag, the use-URL-credentials flag, and
-//! an HTTP/1.x status message, which net::Reply does not carry. The next diff takes the cache mode and the flag from `Ask`.
-//! Absence shows as a `fetch(u, {cache: "no-store"})` answered from the HTTP cache and an empty `statusText` over HTTP/1.1.
+//! Residual. Not covered: Fetch §4.3 Scheme fetch for other schemes than HTTP(S), the use-CORS-preflight flag of an XMLHttpRequest whose upload has
+//! listeners, and the use-URL-credentials flag. The next diff builds: the first flag as a part of `ToHost::Ask`. Absence shows as: no `OPTIONS`
+//! before such a request, where Chrome 159 sends one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
@@ -41,6 +40,7 @@ use apiclient_zone::egress_policy::{
 };
 use apiclient_zone::egress_url::{NoAddress, origin_serialization, widenable};
 use apiclient_zone::observed;
+use apiclient_zone::orb;
 use apiclient_zone::subresource_integrity::Integrity;
 
 use crate::answer_record::AnswerRecord;
@@ -2801,6 +2801,27 @@ impl ZoneFetch {
             return Some(Outcome::NetworkError {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
             });
+        }
+        // A `fetch()` hears no less of one that is blocked, since it has nothing of an opaque body anyway.
+        let is_far = |client: &DocumentRecord| client.origin != from;
+        if f.tainting == Tainting::Opaque
+            && destination != Destination::None
+            && f.r.client.as_ref().is_some_and(is_far)
+        {
+            let mut ranges = headers.iter();
+            let range = ranges.find(|of| of.name.eq_ignore_ascii_case(b"content-range"));
+            let opaque = orb::Opaque {
+                status: reply.status,
+                essence,
+                is_nosniff: nosniff,
+                content_range: range.map(|of| &of.value[..]),
+                body: &reply.body,
+            };
+            if let Some(why) = opaque.is_blocked() {
+                return Some(Outcome::NetworkError {
+                    why: format!("{current} is blocked as an opaque response: {why}"),
+                });
+            }
         }
         // HTML §7.1.4.2 "check a global object's embedder policy".
         if f.r.destination == Destination::Worker

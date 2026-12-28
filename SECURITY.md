@@ -56,6 +56,8 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   `testing/native/lying_renderer.rs` tells such lies.
 - A reply whose bytes are not the ones its request's integrity metadata names is a network error
   (`host/zone/src/subresource_integrity.rs`), an opaque reply too.
+- An answer to a request without CORS that is of another origin and holds HTML, XML, JSON or a kind of document is given to no renderer, whatever
+  it was asked for as (`host/zone/src/orb.rs`, Chrome's opaque-response blocking; `testing/orb_native.mjs` compares it with Chrome).
 - A reply the page reads passes Fetch's CORS check (`host/zone/src/cors.rs`, `host/zone/src/cors_preflight.rs`),
   and the type a reply is ingested as is the zone's MIME sniff (`mime_sniff`), never a renderer's.
 - The send leaves from the network process, whose stack is a port of the followed Chrome's (`host/net_stack`),
