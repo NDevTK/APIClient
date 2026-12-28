@@ -102,7 +102,7 @@ async function run([, body, does, wanted]) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const profile = mkdtempSync(join(tmpdir(), 'window-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
-  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-',
+  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-', '--window-size=1280,900',
     '--seed', `http://127.0.0.1:${server.address().port}/page`], { env, stdio: ['pipe', 'ignore', 'pipe'] });
   let text = '';
   host.stderr.on('data', (d) => { text += d; });
@@ -110,11 +110,7 @@ async function run([, body, does, wanted]) {
   const nap = (t) => new Promise((r) => setTimeout(r, t));
   const until = async (done, ms) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await nap(50); return done(); };
   const put = (line) => host.stdin.write(`${line}\n`);
-  put('resize 1920 900');
   const is_ready = await until(() => all.includes('told ready'), 20000);
-  // The panel beside the page is closed, so that the page is as wide as the window.
-  put('move 1850 58'); put('press'); put('release'); put('resize 1280 900');
-  await until(() => all.some((of) => of.startsWith('told resize 1280')), 5000);
   all.splice(0, all.length, 'GET /page');
   for (const line of does) { put(line); put('wait 40'); }
   const holds = await until(() => wanted.test(all.join('\n')), 3000);

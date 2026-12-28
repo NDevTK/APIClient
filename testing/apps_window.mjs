@@ -59,10 +59,10 @@ async function opened(name) {
   await new Promise((done) => server.listen(0, '127.0.0.1', done));
   const profile = mkdtempSync(join(tmpdir(), 'apps-')), picture = join(opt.pictures ? resolve(opt.pictures) : profile, `${name}.ppm`);
   const places = [[640, 300], [640, 420], [200, 200], [1100, 120], [640, 600]];
-  const script = ['key F12 F12 123', `resize ${WIDTH} ${HEIGHT}`, `wait ${opt.seconds * 1000}`, `picture ${picture}`,
+  const script = ['key F12 F12 123', `wait ${opt.seconds * 1000}`, `picture ${picture}`,
     ...places.flatMap(([x, y]) => [...click(x, y), 'wait 200', ...type('a1'), 'wheel 0 240', 'wait 200']),
     'resize 700 800', 'wait 500', 'wheel 0 -900', 'key F12 F12 123', 'wait 1500', 'close'];
-  const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', join(profile, 'profile'), '--scripted-window', '-',
+  const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', join(profile, 'profile'), '--scripted-window', '-', `--window-size=${WIDTH},${HEIGHT}`,
     '--seed', `http://127.0.0.1:${server.address().port}${APPS[name].page ?? '/'}`], { stdio: ['pipe', 'ignore', 'pipe'] });
   host.stdin.on('error', () => { /* the host ended, which its code says */ });
   host.stdin.write(script.join('\n') + '\n');

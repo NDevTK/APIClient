@@ -41,6 +41,8 @@ pub enum PersonAct {
     Display(Display),
     /// The page's area, the panel's and a tab's title have these sizes now, in the window's pixels.
     Areas([[u32; 2]; 3]),
+    /// The window is painted for the first time, so that it is as large as the system has it.
+    Painted,
     /// The window shows this of the page.
     Sees(Sees),
     Picker(Picked),
@@ -104,6 +106,9 @@ pub struct Ui {
     zone: Option<Waker>,
     quit: Arc<QuitWatch>,
     shown: Option<(Arc<Shown>, Screen)>,
+    /// Whether the solver panel stands beside the page before a state was shown, and whether the window was painted.
+    opens_panel: bool,
+    is_painted: bool,
     /// The pages of all tabs, by the document of each, and which of them stands before the person.
     pages: BTreeMap<Root, TabView>,
     front: Option<Root>,
@@ -145,7 +150,11 @@ pub struct Ui {
 const PLAIN: Cursor = Cursor::Named(CursorIcon::Default);
 
 /// Both ends of a window whose event loop `window` wakes, with the panel as wide as the person made it last.
-pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, Link, ConfirmLink) {
+pub fn ends(
+    window: apiclient_window::Waker,
+    panel_width: Option<u32>,
+    is_panel_open: bool,
+) -> (Ui, Link, ConfirmLink) {
     let (tell, told) = std::sync::mpsc::channel();
     let (do_act, acts) = std::sync::mpsc::channel();
     let (answer, answers) = std::sync::mpsc::channel();
@@ -163,6 +172,8 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         wakers,
         zone: None,
         shown: None,
+        opens_panel: is_panel_open,
+        is_painted: false,
         pages: BTreeMap::new(),
         front: None,
         panel: PageView::default(),
@@ -372,7 +383,7 @@ impl Ui {
 
     fn is_panel_open(&self) -> bool {
         let shown = self.shown.as_ref();
-        shown.is_none_or(|(shown, _)| shown.is_panel_open)
+        shown.map_or(self.opens_panel, |(shown, _)| shown.is_panel_open)
     }
 
     /// Tells the zone what of them is seen, where that is another part or another picture.
@@ -903,6 +914,9 @@ impl Shell for Ui {
         let has_last = has_last && self.confirming.is_none() && !is_covered;
         let has_last = has_last && self.menu.is_none();
         self.lay_out(width, height);
+        if !std::mem::replace(&mut self.is_painted, true) {
+            self.act(PersonAct::Painted);
+        }
         let mut others = Vec::new();
         match &self.shown {
             Some((_, screen)) => {
