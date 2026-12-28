@@ -369,7 +369,6 @@ impl<'s> Document<'s> {
     /// or 0, what was left out of it said, and when the page was so.
     pub fn paint(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Option<(u32, u32, Shown)> {
         let explorer = self.explorer.as_mut()?;
-        let _z = renderer_base::zz::scope(17);
         let (number, at, shown) = explorer.paint(quantum)?;
         if let Shown::Page(picture) = &shown {
             for what in &picture.painted.gaps {
@@ -632,10 +631,7 @@ impl<'s> Document<'s> {
     pub fn turn(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Waits {
         let explorer = self.explorer.as_mut();
         let explorer = explorer.expect("a document runs once enough of it came");
-        let zz = renderer_base::zz::scope(16);
         let waits = explorer.turn(quantum);
-        drop(zz);
-        let _z = renderer_base::zz::scope(18);
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
         let ended = explorer.ended.drain(..);
         let gaps = ended.filter_map(|end| Some((end.gap?.to_owned(), end.is_visits)));

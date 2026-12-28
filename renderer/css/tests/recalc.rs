@@ -400,3 +400,40 @@ fn a_sheet_costs_whom_it_reaches() {
         assert_eq!(told, [page.elements()[3]]);
     }
 }
+
+/// A question is asked no further than it reaches: `:valid` where a control changes, and `:has()` of an element that has all that is named
+/// beside it.
+#[test]
+fn a_question_stops_where_it_is_none() {
+    const CSS: &[u8] = b".x:valid { top: 1px } .form:invalid .x { left: 1px } .all.few:has(.no) .menu { top: 1px }\n\
+                         .far > .all:has(.no) ~ * { left: 1px } .all:focus-within .none { top: 1px }";
+    let items = "<li class=all><b>x</b><i>y</i>".repeat(3300);
+    let mut page = Page::parse(&format!(
+        "<!doctype html><body class=all><form class='all form'><div class=all><p class=all>x</p></div><input></form><ul class=all>{items}</ul>"
+    ));
+    let read = Reader::new(false).step(CSS, &page.store, &mut Work::new(u32::MAX));
+    let Poll::Ready(sheet) = read else {
+        unreachable!("it rests with work left");
+    };
+    let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
+    let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
+    let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
+    let mut resolver = Resolver::new(&page.heap, &page.store);
+    let elements = page.elements();
+    let row = (&mut maker, &mut resolver);
+    styles(&page, &rules, row, &elements, u32::MAX);
+    let title = QName::plain(page.store.name("title"));
+    // The paragraph in the form, the field, and an item of the list.
+    for (at, walked) in [(5, 0), (6, page.elements().len()), (100, 0)] {
+        let value = text::of_str(&mut page.world.mem, "other");
+        attributes::set(&page.store, &mut page.world.mem, elements[at], title, value);
+        resolver.changed([elements[at]]);
+        let (plain, none) = (page.plain(), Selectors::default());
+        let of = page.matching(&none, &plain);
+        let done = resolver.follow(&mut maker, &rules, of, &mut Work::new(u32::MAX));
+        assert!(done.is_ready());
+        let [matched, nodes] = resolver.take_counts();
+        assert_eq!(matched, 1);
+        assert!(nodes as usize <= 2 * walked, "{at}: {nodes}");
+    }
+}

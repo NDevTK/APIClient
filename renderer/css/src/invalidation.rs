@@ -69,13 +69,6 @@ pub(crate) struct Asks {
 }
 
 impl Asks {
-    fn anything() -> Asks {
-        Asks {
-            any: true,
-            ..Asks::default()
-        }
-    }
-
     /// Whether what changed may be of these.
     pub fn meets(&self, changed: &Asks) -> bool {
         let (few, many) = match self.keys.len() < changed.keys.len() {
@@ -152,13 +145,19 @@ pub(crate) struct Invalidation {
     pub behind: Reach,
     /// A subject asks whether it is the first of the children or the last one.
     pub ends: bool,
-    /// By what an element that has the key is through any change of what is in it: `:has()` and `:focus-within`.
+    /// Something is asked for `:focus-within`.
+    pub focus: bool,
+    /// By what an element that has the key is through any change of what is in it: `:has()`.
     pub above: HashMap<Key, Vec<Above>, Seeded>,
     /// The same of the siblings before it and before what it is in: a `:has()` that looks beside its element.
     pub before: HashMap<Key, Vec<Above>, Seeded>,
     /// Wherever they are in the document.
     pub anywhere: Arc<Subjects>,
     /// The same by a change of a form or a control, whose states others of the form decide.
+    ///
+    /// Residual. Not covered: whether the control answers otherwise than before, without which nobody else of its form does. The next diff
+    /// builds: the form states beside `Entry::states`, and the controls of a form without a look through its document. Absence shows as: each
+    /// letter typed into a field has the whole document walked once.
     pub forms: Arc<Subjects>,
     /// Attributes whose value goes on to what is in the element, which selectors ask by another name.
     pub inherited: Vec<Name>,
@@ -362,8 +361,8 @@ impl Invalidation {
                 }
                 // It goes up from the element that has the focus, which the change is noted of.
                 State::FocusWithin => {
-                    let asks = Asks::anything();
-                    above(&mut self.above, ask, to, (keys, asks, names()));
+                    self.focus = true;
+                    self.state(ask, part, to, keys);
                 }
                 State::ReadOnly | State::ReadWrite => {
                     inherited(self, Name::CONTENTEDITABLE);
@@ -385,7 +384,9 @@ impl Invalidation {
     }
 
     fn state(&mut self, ask: &Ask<'_>, state: Simple, to: To, keys: &[Key]) {
-        for key in keys.iter().filter(|_| to != To::Itself) {
+        // An element that changes is matched again, so what is asked of itself is of no use here but where the change is of another.
+        let is_known = to == To::Itself && state != Simple::State(State::FocusWithin);
+        for key in keys.iter().filter(|_| !is_known) {
             let all = self.states.entry(*key).or_default();
             let at = all.iter().position(|(of, _)| *of == state);
             let at = at.unwrap_or_else(|| {
