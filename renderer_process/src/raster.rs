@@ -520,7 +520,14 @@ impl Now {
         let zc = renderer_base::zz::cpu();
         let is_part = before.is_some();
         self.zdraw(piece, before, memory);
-        renderer_base::zz::say(&format!("R at {:.0} ms {:.2} tiles {} layer {} part {is_part} first {:?}", renderer_base::zz::now(), renderer_base::zz::cpu() - zc, piece.len(), piece[0].0[0], piece[0].1));
+        renderer_base::zz::say(&format!(
+            "R at {:.0} ms {:.2} tiles {} layer {} part {is_part} first {:?}",
+            renderer_base::zz::now(),
+            renderer_base::zz::cpu() - zc,
+            piece.len(),
+            piece[0].0[0],
+            piece[0].1
+        ));
     }
 
     fn zdraw(&self, piece: &Piece, before: Option<Before>, memory: &Region) {

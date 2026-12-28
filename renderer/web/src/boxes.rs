@@ -409,7 +409,12 @@ impl Making {
         if done == Poll::Ready(There::Yes) && until == Until::Lines {
             use renderer_base::zz;
             let t: Vec<String> = (0..9).map(|at| format!("{:.2}", zz::take(at))).collect();
-            zz::say(&format!("B at {:.0} doc {:?} begin,make,sized,faces,lines,fits,rest,made,anew {}", zz::now(), document, t.join(" ")));
+            zz::say(&format!(
+                "B at {:.0} doc {:?} begin,make,sized,faces,lines,fits,rest,made,anew {}",
+                zz::now(),
+                document,
+                t.join(" ")
+            ));
         }
         *stage = Some(now);
         self.is_between.store(done.is_pending(), Ordering::Relaxed);
