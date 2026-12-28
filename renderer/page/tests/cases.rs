@@ -2368,3 +2368,8 @@ fn commands_write_in_a_field_as_in_chrome() {
     ];
     check_apart("commands-fields", &MODES, APART);
 }
+
+#[test]
+fn a_line_of_a_field_is_deleted_as_in_chrome() {
+    check("field-lines");
+}
