@@ -222,21 +222,6 @@ impl Matching<'_> {
     }
 
     /// §13.2 :empty, as in Chrome 159, which counts whitespace.
-    /// Whether the element is in this state, but for those that say its place among siblings of its type.
-    pub(crate) fn stands(self, r: Ref<Node>, state: Simple) -> bool {
-        match state {
-            Simple::State(State::FirstChild) => self.previous(r).is_none(),
-            Simple::State(State::LastChild) => self.next(r).is_none(),
-            Simple::State(State::OnlyChild) => self.previous(r).or_else(|| self.next(r)).is_none(),
-            Simple::State(State::Empty) => self.is_empty(r),
-            Simple::State(State::Root) => self.is_root(r),
-            Simple::State(State::Scope) => self.is_scope(r),
-            Simple::State(state) => self.elements.is(r, state),
-            Simple::Custom(state) => self.elements.has_state(r, state),
-            _ => unreachable!("a state"),
-        }
-    }
-
     fn is_empty(self, r: Ref<Node>) -> bool {
         node::children(self.mem, r).all(|child| match self.mem.get(child).kind() {
             Kind::Element => false,
@@ -782,6 +767,9 @@ impl Select {
                 }
             }
             Simple::Attribute(at) => of.has_attribute(r, &of.selectors.attributes[at as usize]),
+            Simple::State(State::FirstChild) => of.previous(r).is_none(),
+            Simple::State(State::LastChild) => of.next(r).is_none(),
+            Simple::State(State::OnlyChild) => of.previous(r).is_none() && of.next(r).is_none(),
             Simple::State(State::FirstOfType) => match memo.place(r, false, true) {
                 Some(place) => place == 1,
                 None => return Asked::count(r, false, true),
@@ -797,8 +785,10 @@ impl Select {
                     (_, None) => return Asked::count(r, true, true),
                 }
             }
-            Simple::NestingRoot => of.is_scope(r),
-            Simple::State(_) | Simple::Custom(_) => of.stands(r, part),
+            Simple::State(State::Empty) => of.is_empty(r),
+            Simple::State(State::Root) => of.is_root(r),
+            Simple::State(State::Scope) | Simple::NestingRoot => of.is_scope(r),
+            Simple::State(state) => of.elements.is(r, state),
             Simple::Is(list)
             | Simple::Where(list)
             | Simple::WebkitAny(list)
@@ -845,6 +835,7 @@ impl Select {
                 let rtl = of.elements.is_rtl(r);
                 is("rtl") && rtl || is("ltr") && !rtl
             }
+            Simple::Custom(state) => of.elements.has_state(r, state),
             Simple::Anchor => r == self.anchor,
             Simple::Combinator(combinator) => return Asked::Is(self.follow(of, memo, combinator)),
             // There are no view transitions yet, and no element is one.

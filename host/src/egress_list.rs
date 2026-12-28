@@ -218,11 +218,6 @@ impl EgressList {
             let grant = grants(&g.0, &g.1, &g.2);
             let lines = self.detail_lines(g, &grant);
             Detail {
-                of: vec![RowRef::Refusal {
-                    origin: g.0.clone(),
-                    signal: g.1.clone(),
-                    value: g.2.clone(),
-                }],
                 title: format!("Not sent: {}", plain_words::refusal(&g.1, &g.2)),
                 lines,
                 gone: !self.groups.contains_key(g),

@@ -3,8 +3,8 @@
 use renderer_faces::Shared;
 use renderer_js::store::Store;
 use renderer_solver::{
-    Act, Answer, Area, Came, Did, Explorer, Happened, Input, Keys, Pointer, Reply, Sizes,
-    TextPiece, Typed, Visit, Waits, Window,
+    Act, Answer, Came, Did, Explorer, Happened, Input, Keys, Pointer, Reply, Typed, Visit, Waits,
+    Window,
 };
 
 const PAGE: &str = "<!doctype html><script>
@@ -25,16 +25,12 @@ fn wide(width: u32) -> Input {
 }
 
 fn answer() -> Came {
-    answered(30.0)
-}
-
-fn answered(took: f64) -> Came {
     Came::Answer {
         answer: Answer::Reply(Reply {
             status: 200,
             ..Reply::default()
         }),
-        took,
+        took: 30.0,
     }
 }
 
@@ -105,70 +101,6 @@ fn an_input_has_its_moment_among_timers_and_answers() {
     assert_eq!(printed[..], expected);
 }
 
-/// The bytes of a document came at 10. An answer to what was asked at 5 came at 12: it was 4 on its way to who asks the server and 3 there, of which
-/// alone the page is told. The page has both in the order that it is told of them.
-#[test]
-fn what_comes_from_outside_keeps_its_order() {
-    let store = renderer_page::asked_store();
-    let markup = "<!doctype html><script>
-        document.onreadystatechange = () => print(document.readyState);
-        onstorage = (e) => print(e.key);
-        setTimeout(() => fetch('/a').then(() => print('answer')), 5);
-        </script>";
-    let sources = [("location.href", "https://a.test/"), ("window.name", "")];
-    let visit = Visit {
-        is_plain: true,
-        ..Visit::of(&sources)
-    };
-    let mut wrong = Vec::new();
-    for order in [
-        [0, 1, 2],
-        [0, 2, 1],
-        [1, 0, 2],
-        [1, 2, 0],
-        [2, 0, 1],
-        [2, 1, 0],
-    ] {
-        let mut page = Explorer::in_pieces(1 << 30, &store, &visit);
-        page.reads(TextPiece::Text(markup), 0.0);
-        runs(&mut page);
-        page.clock(5.9);
-        runs(&mut page);
-        assert_eq!(page.asks().len(), 1);
-        for what in order {
-            match what {
-                0 => page.reads(TextPiece::End(Sizes::default()), 10.0),
-                1 => page.came(1, answered(3.0)),
-                // Of the same moment as the bytes, by a clock of whole milliseconds.
-                _ => page.does(
-                    10.0,
-                    Input::Stored {
-                        window: 0,
-                        kind: Area::Local,
-                        key: Some("stored".to_owned()),
-                        value: Some(String::new()),
-                        by: "https://a.test/".to_owned(),
-                    },
-                ),
-            }
-        }
-        let last = (1..9).map(|at| {
-            page.clock(f64::from(at) * 100.0);
-            runs(&mut page)
-        });
-        assert_eq!(last.last(), Some(Waits::Nothing));
-        let printed = Vec::from_iter(page.ended.last().iter().flat_map(|of| &of.printed));
-        let said =
-            ["complete", "answer", "stored"].map(|of| printed.iter().position(|own| *own == of));
-        let places = order
-            .map(|what| said[what].unwrap_or_else(|| panic!("each came: {order:?} {printed:?}")));
-        if !places.is_sorted() {
-            wrong.push(format!("{order:?}: {printed:?}"));
-        }
-    }
-    assert_eq!(wrong, [""; 0]);
-}
-
 /// How long an answer took is said in whole milliseconds, and what was done before it came stays before it.
 #[test]
 fn an_answer_comes_behind_what_was_told_before() {
@@ -227,7 +159,7 @@ fn seen<'s>(store: &'s Store, page: &str) -> Explorer<'s> {
 fn asks(page: &mut Explorer<'_>) -> Vec<(String, f64)> {
     let mut asked = Vec::new();
     for ask in page.asks() {
-        page.came(ask.number, answered(0.0));
+        page.came(ask.number, answer());
         let name = ask.sent.address.trim_start_matches("https://a.test/");
         asked.push((name.to_owned(), ask.at));
     }

@@ -22,7 +22,6 @@ use url::Url;
 
 use super::shapes;
 use super::streams::{Begun, is_sniffed};
-use crate::document_place::DocumentPlace;
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response, origin_of_url, stated_policy};
 use apiclient_net::Header;
 
@@ -90,7 +89,7 @@ pub fn request(
             asked.address, asked.headers
         ));
     }
-    // A renderer answers what has another scheme itself.
+    // A renderer answers what has another scheme itself. The fetch says why there is none for an address that is none.
     let url = Url::parse(&asked.address, None).filter(|_| !is_socket);
     if url.is_some_and(|url| !matches!(url.scheme(), "http" | "https")) {
         return Err(format!("the address {:?}", asked.address));
@@ -136,14 +135,11 @@ pub fn request(
     }
     // Its referrer is its own address, and Referrer Policy §8.4 has none of one with a local scheme.
     let is_itself = asked.client == Client::Itself;
-    let referrer = namer.map_or(document.url(), |namer| &namer.address);
+    let referrer = namer.map_or(&document.url, |namer| &namer.address);
     let client = DocumentRecord {
-        place: match asked.client {
-            Client::Itself | Client::Blob => document.place.clone(),
-            Client::Data => {
-                let alone = Origin::Opaque(asked.request.0.into());
-                DocumentPlace::new(document.url().to_owned(), alone)
-            }
+        origin: match asked.client {
+            Client::Itself | Client::Blob => document.origin.clone(),
+            Client::Data => Origin::Opaque(asked.request.0.into()),
         },
         is_worker: document.is_worker || !is_itself,
         ..document.clone()
@@ -168,7 +164,7 @@ pub fn request(
             Mode::WebSocket => fetch_metadata::Mode::Websocket,
         },
         credentials: asked.credentials.clone(),
-        referrer: is_itself.then(|| referrer.to_owned()),
+        referrer: is_itself.then(|| referrer.clone()),
         referrer_policy: match (stated(asked), namer) {
             (Some(policy), None) => policy,
             (None, None) => document.referrer_policy,
@@ -275,7 +271,7 @@ pub fn is_far(asked: &Asked, page: &DocumentRecord) -> bool {
         return false;
     };
     let is_alone = Flags::held(frame.sandbox).is_alone();
-    let is_near = |url: Url| origin_of_url(&url) == *page.origin();
+    let is_near = |url: Url| origin_of_url(&url) == page.origin;
     is_alone || !Url::parse(&asked.address, None).is_some_and(is_near)
 }
 
@@ -568,9 +564,9 @@ pub mod tests {
         let address = "https://a.test/p";
         DocumentRecord {
             name: "d1".to_owned(),
-            place: DocumentPlace::new(
-                address.to_owned(),
-                crate::fetch::origin_of_url(&url::Url::parse(address, None).expect("an address")),
+            url: address.to_owned(),
+            origin: crate::fetch::origin_of_url(
+                &url::Url::parse(address, None).expect("an address"),
             ),
             referrer_policy: apiclient_zone::request_referrer::ReferrerPolicy::default(),
             record: DocRecord {
@@ -641,7 +637,6 @@ pub mod tests {
             referrer: None,
             violates: Box::default(),
             is_posted: false,
-            is_for_own_site: false,
             timing: crate::fetch_timing::FetchTiming::now(),
             length: 0,
         }
@@ -661,7 +656,7 @@ pub mod tests {
             (Bytes::Concrete, Body::Concrete)
         );
         assert_eq!(own.asker, Role::Person.into());
-        assert_eq!(own.client.expect("its document").url(), document().url());
+        assert_eq!(own.client.expect("its document").url, document().url);
         let way = Way {
             forced: true,
             pinned: true,
@@ -746,13 +741,9 @@ pub mod tests {
             let own = request(&asked, (&document(), None), true, Instant::now());
             let own = own.expect("a request");
             let client = own.client.expect("its document");
-            (
-                own.referrer.is_some(),
-                client.origin().clone(),
-                client.is_worker,
-            )
+            (own.referrer.is_some(), client.origin, client.is_worker)
         };
-        let origin = document().origin().clone();
+        let origin = document().origin;
         assert_eq!(of(Client::Itself), (true, origin.clone(), false));
         assert_eq!(of(Client::Blob), (false, origin, true));
         assert_eq!(of(Client::Data), (false, Origin::Opaque(1), true));

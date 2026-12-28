@@ -32,9 +32,9 @@ pub fn stripped(url: &str) -> &str {
 impl Speaker {
     /// Whether two documents make one request the same and read the same.
     pub fn same(&self, other: &Speaker) -> bool {
-        stripped(self.record.url()) == stripped(other.record.url())
+        stripped(&self.record.url) == stripped(&other.record.url)
             && self.place == other.place
-            && self.record.origin() == other.record.origin()
+            && self.record.origin == other.record.origin
             && self.top_level_site == other.top_level_site
     }
 }
@@ -76,8 +76,8 @@ pub fn adds(
         Some(headers.swap_remove(at).1)
     };
     Some(Adds {
-        page: stripped(s.record.url()).to_owned(),
-        page_origin: serialized_origin(s.record.origin()),
+        page: stripped(&s.record.url).to_owned(),
+        page_origin: serialized_origin(&s.record.origin),
         origin: take("origin"),
         referer: take("referer"),
         is_credentialed,
@@ -129,7 +129,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         } else {
             Credentials::Omit
         },
-        referrer: Some(s.record.url().to_owned()),
+        referrer: Some(s.record.url.clone()),
         referrer_policy: s.record.referrer_policy,
         page_headers,
         body_class: if f.body.is_some() {
@@ -164,7 +164,6 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document_place::DocumentPlace;
     use apiclient_zone::egress_policy::DocRecord;
     use apiclient_zone::request_referrer::ReferrerPolicy;
     use csp::sandbox::Flags;
@@ -174,7 +173,8 @@ mod tests {
         Speaker {
             record: DocumentRecord {
                 name: "d1".to_owned(),
-                place: DocumentPlace::new(url.to_owned(), crate::fetch::origin_of_url(&u)),
+                url: url.to_owned(),
+                origin: crate::fetch::origin_of_url(&u),
                 referrer_policy: ReferrerPolicy::default(),
                 record: DocRecord {
                     reach: Reach::Observed,
@@ -230,7 +230,7 @@ mod tests {
         assert_eq!(r.asker, Asker::PersonSend);
         assert!(r.asks_redirects, "one send is one request");
         assert_eq!(
-            *r.client.expect("a document").origin(),
+            r.client.expect("a document").origin,
             crate::fetch::origin_of_url(
                 &url::Url::parse("https://app.test/", None).expect("a URL")
             )

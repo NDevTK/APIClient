@@ -173,8 +173,6 @@ pub struct Page {
     pub length: u64,
     /// The person loaded it past the cache, as all that it asks for before it is loaded.
     pub is_anew: bool,
-    /// See `fetch::Response::is_for_own_site`.
-    pub is_for_own_site: bool,
 }
 
 /// What the visit of a page did, whose moment has come.
@@ -252,6 +250,8 @@ pub struct Heard {
     left: Vec<Root>,
     /// The dialogs of documents that are gone, which nobody sees.
     unasked: Vec<u32>,
+    /// Their messages, which nobody is to have.
+    unposted: Vec<Post>,
     /// What came behind the opening of a window, for which `goes_on` is owed once the tab is there: it may be about that one.
     pub rest: Vec<Event>,
 }
@@ -447,8 +447,6 @@ struct Visited {
     is_told: bool,
     /// The person loads it past the cache, until it is loaded.
     is_anew: bool,
-    /// See `Page::is_for_own_site`.
-    is_for_own_site: bool,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
     /// Whether the solver ended for want of memory.
@@ -725,6 +723,11 @@ impl Worker {
 
     /// Gives a document of it the next of its bytes, so many milliseconds after its page began. `last`: nothing comes behind them, and
     /// all were so many before their codings.
+    ///
+    /// Residual. Not covered: that these bytes and the answers to requests come in the order that they came here. The bytes have the moment that
+    /// they came at, and an answer comes so long after its script asked, by the page's clock, as it took: where that clock is behind, an answer
+    /// comes before what came before it. The next diff builds: a visit's clock that is the person's. Absence shows as: a page that has read a
+    /// reply to its last script's fetch() while its `readyState` is `loading` yet.
     fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: Option<u64>) {
         if self.state == State::Ends {
             return;
@@ -811,9 +814,9 @@ impl Worker {
                 Some(frame) => frames::hands_down(&by.permissions, frame, To::Own),
                 None => by.permissions.withheld(),
             };
-            let own = address_of(by.origin());
+            let own = address_of(&by.origin);
             let record = DocumentRecord {
-                place: by.place.at(address),
+                url: address,
                 referrer_policy: policy,
                 is_worker: asked.destination == Destination::Worker,
                 sandbox: sandbox.with(stated),
@@ -1053,7 +1056,7 @@ impl Solving {
         room: u64,
     ) -> Result<Root, Refused> {
         let whole = page.stream.is_none().then_some(page.length);
-        if let Some(id) = self.cluster(tab, page.document.origin()) {
+        if let Some(id) = self.cluster(tab, &page.document.origin) {
             let shown = Shown {
                 around: None,
                 site: page.top_level_site,
@@ -1140,7 +1143,7 @@ impl Solving {
         };
         let shown = Shown {
             around: None,
-            site: crate::fetch::site_of_origin(document.origin()),
+            site: crate::fetch::site_of_origin(&document.origin),
             window,
             sizes: sizes.clone(),
             stream: None,
@@ -1149,13 +1152,13 @@ impl Solving {
             cookies: List::new(Vec::new()).expect("none"),
         };
         let record = DocumentRecord {
-            place: document.place.at("about:blank".to_owned()),
+            url: "about:blank".to_owned(),
             is_cross_site: false,
             // Its opener is in no sandbox, or in one that windows escape.
             sandbox: Flags::NONE,
             permissions: Arc::new(Permissions::new(
                 Inherited::default(),
-                address_of(document.origin()),
+                address_of(&document.origin),
                 "",
             )),
             ..document
@@ -1177,7 +1180,7 @@ impl Solving {
     /// A page is not solved, for the room that this would take.
     fn has_no_room(&mut self, id: PageId) {
         self.paused = Some(id);
-        says_paused(self.pages[&id].document.url(), true);
+        says_paused(&self.pages[&id].document.url, true);
     }
 
     /// The page whose solver goes on for this one, which its own acts led back to the same document (`again`). Pages that load themselves again,
@@ -1185,9 +1188,9 @@ impl Solving {
     /// one before ends, and what it found is in the records. A document that is not all there may be the same: see `Again`.
     fn same(&mut self, to: &Page) -> Option<Again> {
         let line = self.pages.get(&to.from?)?.line;
-        let of = self.solved_at(line, to.document.url())?;
+        let of = self.solved_at(line, &to.document.url)?;
         let page = &self.pages[&of];
-        if page.address == to.document.url() && page.stream.is_none() {
+        if page.address == to.document.url && page.stream.is_none() {
             if to.stream.is_some() {
                 let unless = Some(Box::new(to.opens.clone()));
                 return Some(Again { of, unless });
@@ -1310,7 +1313,7 @@ impl Solving {
         let mut page = page;
         let id = PageId(self.last + 1);
         if around.is_none() {
-            let origin = Str::cut(&frames::shown(page.document.origin()));
+            let origin = Str::cut(&frames::shown(&page.document.origin));
             self.windows.opens(id, window, origin);
             let others = List::new(self.windows.news(id));
             page.opens.others = others.expect("no tabs have so many windows");
@@ -1340,7 +1343,7 @@ impl Solving {
         };
         let from = page.from.and_then(|from| self.pages.get(&from));
         let new = Visited {
-            address: page.document.url().to_owned(),
+            address: page.document.url.clone(),
             body: page.body,
             length: page.length,
             line: from.map_or(id, |from| from.line),
@@ -1369,7 +1372,6 @@ impl Solving {
             fates: BTreeMap::new(),
             is_told: false,
             is_anew: page.is_anew,
-            is_for_own_site: page.is_for_own_site,
             written: 0,
             is_full: false,
             is_own: false,
@@ -1551,6 +1553,11 @@ impl Solving {
         let gone: VecDeque<_> = gone;
         page.acts = stay;
         page.acts_size -= gone.iter().map(|(_, _, did, _)| size(did)).sum::<usize>();
+        for (_, _, did, _) in gone {
+            if let Did::Posts { post } = did {
+                self.windows.refuses(id, &post);
+            }
+        }
         self.tells(id, document, Input::Retires);
         let container = of.around.map(|around| around.page);
         self.windows.is_near((id, of.window), container);
@@ -2079,6 +2086,9 @@ impl Solving {
         for root in std::mem::take(&mut heard.left) {
             self.retires(root);
         }
+        for post in std::mem::take(&mut heard.unposted) {
+            self.windows.refuses(who.page, &post);
+        }
         for number in std::mem::take(&mut heard.unasked) {
             self.answers(who.page, number, None);
         }
@@ -2091,7 +2101,7 @@ impl Solving {
 
     /// The document of a page says this of a window.
     fn windows_are(&mut self, by: Root, change: Change, heard: &mut Heard) {
-        if let Change::Leaves { window } = &change {
+        if let Change::Leaves { window } | Change::Local { window } = &change {
             let page = self.pages.get_mut(&by.0).expect("it speaks");
             page.stands.comes(*window, by.1, None, Instant::now());
         }
@@ -2128,7 +2138,7 @@ impl Solving {
     /// What is around this window of a frame of the page, or none where it is no such one.
     fn among(&self, page: PageId, window: Navigable) -> Option<Among> {
         let place = self.windows.frame(page, window)?;
-        let origin = |page: &PageId| Some(self.pages.get(page)?.document.origin().clone());
+        let origin = |page: &PageId| Some(self.pages.get(page)?.document.origin.clone());
         let around = self.windows.around(page, window);
         let root = self.windows.root_around(page, window);
         let root = root.and_then(|root| self.root_at(page, root));
@@ -2164,7 +2174,7 @@ impl Solving {
     fn address(&self, (page, document): Root) -> Option<&str> {
         let page = self.pages.get(&page)?;
         let visit = page.visit.as_ref()?;
-        Some(visit.record(document, &page.document).url())
+        Some(&visit.record(document, &page.document).url)
     }
 
     /// The document of a frame goes to a fragment of itself, as its container asked.
@@ -2230,7 +2240,7 @@ impl Solving {
     fn cluster(&self, tab: WindowId, origin: &Origin) -> Option<PageId> {
         let is_one = |id: &PageId| {
             let page = self.pages.get(id);
-            page.is_some_and(|page| page.document.origin() == origin) && self.is_live(*id)
+            page.is_some_and(|page| &page.document.origin == origin) && self.is_live(*id)
         };
         let found = self.windows.pages(tab).into_iter().find(is_one);
         found.filter(|_| !matches!(origin, Origin::Opaque(_)))
@@ -2260,7 +2270,7 @@ impl Solving {
         self.windows.empties_at(of, window);
         self.lets_gone();
         let place = around.place;
-        if let Some(page) = self.cluster(place, document.record.origin()) {
+        if let Some(page) = self.cluster(place, &document.record.origin) {
             let shown = Shown {
                 around: Some(around),
                 site: framed.top_level_site,
@@ -2283,7 +2293,7 @@ impl Solving {
         let id = PageId(self.last + 1);
         let within = opens.within.as_mut().expect("what is around it was said");
         if has_room {
-            let origin = Str::cut(&frames::shown(document.record.origin()));
+            let origin = Str::cut(&frames::shown(&document.record.origin));
             let windows = List::new(self.windows.begins(id, (of, window), origin));
             within.windows = windows.expect("the origins of as many were said");
             let others = List::new(self.windows.news(id));
@@ -2298,7 +2308,6 @@ impl Solving {
             stream: document.stream,
             length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
-            is_for_own_site: document.is_for_own_site,
         };
         let nothing = page_view::first([0; 2]);
         let place = (place, Some(around));
@@ -2502,15 +2511,9 @@ impl Solving {
         let mut is_all = true;
         for page in self.windows.waiting() {
             loop {
-                let is_live = |of: &Visited| of.visit.as_ref().map(|of| of.renderer.unsent());
-                let unsent = self.pages.get(&page).and_then(is_live);
+                let visit = self.pages.get_mut(&page).and_then(|of| of.visit.as_mut());
+                let unsent = visit.map(|of| of.renderer.unread());
                 if unsent.is_some_and(|unsent| unsent > UNREAD) {
-                    if self.windows.is_unread(page)
-                        && let Some(visit) =
-                            self.pages.get_mut(&page).and_then(|of| of.visit.as_mut())
-                    {
-                        visit.renderer.is_unread();
-                    }
                     is_all = false;
                     break;
                 }
@@ -3028,7 +3031,7 @@ impl Solving {
         }
         let page = self.pages.get_mut(&id).expect("it is one of them");
         page.solver.iter_mut().for_each(Worker::end);
-        says_paused(page.document.url(), Some(id) == shown);
+        says_paused(&page.document.url, Some(id) == shown);
         true
     }
 
@@ -3055,7 +3058,7 @@ impl Solving {
                 let open: Vec<&str> = page.replay.open().take(8).collect();
                 eprintln!(
                     "[host] @SOLVERWORK {}",
-                    json_object!("url": page.document.url(), "units": solver.done, "memory": solver.holds,
+                    json_object!("url": &page.document.url, "units": solver.done, "memory": solver.holds,
                         "at": solver.at, "state": format!("{:?}", solver.state), "waits_for": open.join(" "))
                 );
             }
@@ -3194,7 +3197,7 @@ impl Visited {
             true => self.outer_of(asked.document),
             false => DOCUMENT,
         };
-        let stays = matches!(&answer, Answer::Reply(reply) if reply.stays());
+        let stays = matches!(&answer, Answer::Reply(reply) if matches!(reply.status, 204 | 205));
         let worker = self.worker(is_visits).as_mut();
         let document = worker.and_then(|worker| worker.answer(asked, answer, took, (&page, root)));
         if !is_visits {
@@ -3540,13 +3543,7 @@ impl Visited {
                     return done.err().and_then(|why| self.breaks(is_visits, &why));
                 }
                 Long::Finding { finding } => {
-                    let Some(row) = self.solved(|of| rows::finding(of, &finding)) else {
-                        eprintln!(
-                            "[host] @FINDINGREFUSED {}",
-                            json_object!("url": self.document.url(), "why": "its attack opens no page of the web")
-                        );
-                        return None;
-                    };
+                    let row = self.solved(|of| rows::finding(of, &finding));
                     Said::Found(Box::new(row))
                 }
             },
@@ -3575,12 +3572,12 @@ impl Visited {
                 self.answers(true, &asked, Answer::Failed, 0);
             }
             Event::Long(_, long) => {
-                if let Long::Did {
-                    did: Did::Asks { number, .. },
-                    ..
-                } = *long
-                {
-                    heard.unasked.push(number);
+                if let Long::Did { did, .. } = *long {
+                    match did {
+                        Did::Asks { number, .. } => heard.unasked.push(number),
+                        Did::Posts { post } => heard.unposted.push(post),
+                        _ => {}
+                    }
                 }
             }
             _ => unreachable!("no other is a document's"),
@@ -3621,13 +3618,13 @@ impl Visited {
         };
         if let Did::Entry { address, .. } = &mut did {
             let is = Url::parse(address, None).ok_or("an address that is none")?;
-            let was = Url::parse(record.url(), None).expect("the zone's record has a URL");
+            let was = Url::parse(&record.url, None).expect("the zone's record has a URL");
             if !is_near(&is, &was) {
                 return Err(format!("a page of {was} that stands at {is}"));
             }
             // As the zone spells it, since the renderer's text may seem another.
             *address = Str::new(is.as_str()).ok_or("an address longer than any")?;
-            record.place = record.place.at(is.to_string());
+            record.url = is.to_string();
         }
         if let Did::Leaves { to } = &did {
             let headers = to.headers.iter();
@@ -3661,9 +3658,8 @@ impl Visited {
 
     fn solved<T>(&self, row: impl FnOnce(&Solved<'_>) -> T) -> T {
         row(&Solved {
-            address: self.document.url(),
-            partition: &serialized_origin(self.document.origin()),
-            is_for_own_site: self.is_for_own_site,
+            address: &self.document.url,
+            partition: &serialized_origin(&self.document.origin),
         })
     }
 
@@ -3766,12 +3762,7 @@ impl Visited {
             self.shows_far(who, (&asked, place), came, 0);
             return Ok(None);
         }
-        // The visit asked by the person's clock. So what came of it has the moment that it came at, as the bytes of a document do, and the page hears
-        // both in the order that they came in.
-        let since = match who.is_visits {
-            true => self.moment(asked.at),
-            false => Instant::now().max(self.moment(asked.at)),
-        };
+        let since = Instant::now().max(self.moment(asked.at));
         let worker = match who.is_visits {
             true => self.visit.as_ref(),
             false => self.solver.as_ref(),

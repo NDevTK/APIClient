@@ -98,8 +98,6 @@ pub struct SourceInput {
 pub enum RequestPart {
     Path,
     Query,
-    /// Another site's page has the browser make it, so it has no cookies of SameSite=Strict, and says so.
-    Site,
 }
 
 /// An example value, at the provenance of the record it is on (a record's values share its grade).

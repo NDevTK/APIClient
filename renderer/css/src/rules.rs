@@ -3,7 +3,7 @@
 use crate::cascade::{NO_LAYER, Origin};
 use crate::containers;
 use crate::counter_style::CounterStyles;
-use crate::invalidation::{Ask, Invalidation, Subjects};
+use crate::invalidation::{Ask, Invalidation};
 use crate::matching::{Matcher, Matching};
 use crate::media::Machine;
 use crate::media::container::Queries;
@@ -105,21 +105,6 @@ impl Counts {
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Filter([u64; 16]);
 
-/// The hashes of some keys that all stand on the ancestors of an element which a selector is asked of, 0 for nothing.
-pub(crate) type Around = [u16; 4];
-
-/// Those of these that tell the most.
-pub(crate) fn around(keys: Vec<Key>) -> Around {
-    let mut named = once_each(keys);
-    named.retain(|key| !matches!(key, Key::State(_) | Key::Host | Key::Any));
-    named.sort_by_key(|key| key.rank());
-    let mut around = Around::default();
-    for (to, key) in around.iter_mut().zip(named) {
-        *to = Filter::hash(key);
-    }
-    around
-}
-
 impl Filter {
     /// A key's hash. A number of the store is no input: it decides only how much is asked in vain.
     fn hash(key: Key) -> u16 {
@@ -147,11 +132,6 @@ impl Filter {
         }
     }
 
-    pub(crate) fn may_have_all(&self, around: Around) -> bool {
-        let mut asked = around.into_iter().filter(|hash| *hash != 0);
-        asked.all(|hash| self.may_have(hash))
-    }
-
     fn may_have(&self, hash: u16) -> bool {
         Filter::bits(hash)
             .iter()
@@ -166,7 +146,8 @@ struct Entry {
     rule: u32,
     /// Its number in the sheet's `Selectors`.
     complex: u32,
-    around: Around,
+    /// The hashes of what its ancestors must have, 0 for nothing.
+    around: [u16; 4],
     /// The part from which it is matched: behind that of its pseudo-elements.
     part: u32,
     /// The key is all it asks, but of a tag name in a document that is not HTML's, where its case counts.
@@ -516,94 +497,7 @@ impl Wants {
     }
 }
 
-/// What the rules of a page have that those before them had not, or the other way around: Blink's RuleSetDiff, for sheets as a whole.
-pub struct Difference {
-    /// The numbers of those that are gone, and by how many further on the ones behind them stand.
-    gone: Range<u32>,
-    by: i64,
-    /// Whoever matches a rule that came or went has one of these.
-    pub(crate) subjects: Arc<Subjects>,
-}
-
-impl Difference {
-    /// The number that the rule of this one has now. One that is gone has none that another has.
-    pub(crate) fn number(&self, was: u32) -> u32 {
-        match was {
-            _ if was < self.gone.start => was,
-            _ if was < self.gone.end => u32::MAX,
-            _ => (i64::from(was) + self.by) as u32,
-        }
-    }
-}
-
-/// Whether nothing in the sheet reaches an element but by a selector.
-///
-/// Residual. Not covered: a sheet with `@keyframes`, `@property` or `@counter-style`, for which all styles are made anew. The next diff builds:
-/// the elements that name one of them. Absence shows as: a page that adds an animation with its sheet is slow at that frame.
-fn is_by_selectors(sheet: &Sheet) -> bool {
-    !sheet.rules.iter().any(|rule| {
-        matches!(
-            rule.kind,
-            RuleKind::Keyframes(_) | RuleKind::Property(..) | RuleKind::CounterStyle(_)
-        )
-    })
-}
-
 impl Rules {
-    /// How they differ from others on the same machine: by one row of sheets that came where another had stood. None where that reaches
-    /// elements by more than the selectors of these.
-    pub fn since(&self, old: &Rules) -> Option<Difference> {
-        let is_same = |(a, b): &(&Used, &Used)| {
-            Arc::ptr_eq(&a.sheet, &b.sheet)
-                && a.base == b.base
-                && (a.origin, &a.rules, &a.layers) == (b.origin, &b.rules, &b.layers)
-        };
-        let before = self.sheets.iter().zip(&old.sheets);
-        let before = before.take_while(is_same).count();
-        let (now, was) = (&self.sheets[before..], &old.sheets[before..]);
-        let behind = now.iter().rev().zip(was.iter().rev());
-        let behind = behind.take_while(is_same).count();
-        let mut others = now[..now.len() - behind]
-            .iter()
-            .chain(&was[..was.len() - behind]);
-        if !others.all(|used| is_by_selectors(&used.sheet)) {
-            return None;
-        }
-        // The rules of the sheets in between, of both.
-        let between = |rules: &Rules| {
-            let place = |sheet: usize| {
-                let is_before = |rule: &Placed| (rule.sheet as usize) < sheet;
-                rules.rules.partition_point(is_before) as u32
-            };
-            place(before)..place(rules.sheets.len() - behind)
-        };
-        let (new, gone) = (between(self), between(old));
-        let is_alike = |a: &Placed, b: &Placed| a.layer == b.layer;
-        let start = new.start as usize;
-        let mut kept = self.rules[..start].iter().zip(&old.rules[..start]);
-        let mut last = self.rules[new.end as usize..]
-            .iter()
-            .zip(&old.rules[gone.end as usize..]);
-        // A layer that comes may have the others stand in another order.
-        if !kept.all(|(a, b)| is_alike(a, b)) || !last.all(|(a, b)| is_alike(a, b)) {
-            return None;
-        }
-        let mut subjects = Subjects::default();
-        for (rules, between) in [(self, &new), (old, &gone)] {
-            for (key, run) in &rules.keys {
-                let run = &rules.entries[run.start as usize..run.end as usize];
-                if run.iter().any(|entry| between.contains(&entry.rule)) {
-                    subjects.put(*key);
-                }
-            }
-        }
-        Some(Difference {
-            by: i64::from(new.end) - i64::from(gone.end),
-            gone,
-            subjects: Arc::new(subjects),
-        })
-    }
-
     /// The style rules of the sheets, each with whose it is, on the machine.
     ///
     /// Residual. Not covered: rules in `@scope` and `@starting-style`, and those for a pseudo-element that is in a state or belongs to
@@ -761,7 +655,13 @@ impl Rules {
             let part = complex.start + skipped;
             let wants = Wants::of(all, of, complex, part);
             self.asked_around.extend(&wants.asked_around);
-            let around = around(wants.around);
+            let mut named = once_each(wants.around);
+            named.retain(|key| !matches!(key, Key::State(_) | Key::Host | Key::Any));
+            named.sort_by_key(|key| key.rank());
+            let mut around = [0; 4];
+            for (to, key) in around.iter_mut().zip(named) {
+                *to = Filter::hash(key);
+            }
             let whole = complex.end == part
                 || complex.end - part == 1
                     && matches!(
@@ -1013,7 +913,12 @@ impl Finding {
             // The runs of the chain stand behind those of the attributes, and are taken first.
             let of_chain = self.row.is_none() && self.runs.len() > self.first;
             let (mut matches, mut beyond) = (entry.whole && of.html && !open, false);
-            if !matches && above.may_have_all(entry.around) {
+            if !matches
+                && entry
+                    .around
+                    .iter()
+                    .all(|hash| *hash == 0 || above.may_have(*hash))
+            {
                 let of = Matching {
                     selectors,
                     sheet,

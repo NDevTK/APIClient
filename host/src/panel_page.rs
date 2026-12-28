@@ -125,7 +125,7 @@ fn asks_as(one: &PanelState, other: &PanelState) -> bool {
         let acts: Vec<Option<Act>> = of.lines.iter().map(|line| line.act).collect();
         let offers = (of.send, of.form, of.open, of.grant.clone());
         let of = (
-            (of.of.clone(), of.title.clone()),
+            of.title.clone(),
             offers,
             of.copies.clone(),
             of.lists.clone(),
@@ -695,7 +695,6 @@ mod tests {
         (state.filter, state.typing) = (bad.to_owned(), Some((bad.to_owned(), bad.to_owned())));
         let list = markup(&state);
         state.detail = Some(Detail {
-            of: Vec::new(),
             title: bad.to_owned(),
             lines: vec![DetailLine {
                 heading: false,

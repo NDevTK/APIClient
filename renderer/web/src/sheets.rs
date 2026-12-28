@@ -898,16 +898,12 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let schemes = scheme::of_page(interpreter.store, mem, document, sizes.prefers_dark);
     let faces = fonts::of_page(interpreter, mem);
     let fonts = fonts_of(interpreter, &faces);
-    // Those that may go on under other rules.
-    let near = changed.as_ref().zip(old.as_ref()).filter(|(_, old)| {
+    let stand = changed.as_ref().zip(old.as_ref()).filter(|(changed, old)| {
         old.base.as_deref() == base.as_ref()
             && old.is_quirky == is_quirky
             && old.schemes == schemes
             && old.fonts == fonts
-            && !held(&old.resolver).is_full()
-    });
-    let stand = near.filter(|(changed, old)| {
-        old.adopted == adopted
+            && old.adopted == adopted
             && !old.has_other_sheets(mem, None, (&old.owners, &old.adopted.sheets), changed)
     });
     let (rules, maker, base, owners) = match stand {
@@ -930,17 +926,14 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
                 schemes,
                 ..Environment::default()
             };
-            let near = near.map(|(_, old)| &**old);
-            let (rules, maker) = set(interpreter, used, environment, (sizes, near));
+            let (rules, maker) = set(interpreter, used, environment, sizes);
             (rules, maker, base, owners.into())
         }
     };
-    let by = near.filter(|(_, old)| !Arc::ptr_eq(&old.rules, &rules));
-    let by = by.map(|(_, old)| rules.since(&old.rules));
-    let is_kept = near.is_some() && by.as_ref().is_none_or(Option::is_some);
-    let by = by.flatten();
+    let is_alike =
+        |old: &Arc<Styled>| Arc::ptr_eq(&old.rules, &rules) && !held(&old.resolver).is_full();
     let old = match old {
-        Some(old) if is_kept => Some(old),
+        Some(old) if changed.is_some() && is_alike(&old) => Some(old),
         Some(old) => {
             before = Some(Arc::new(held(&old.resolver).past()));
             None
@@ -965,11 +958,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let kept = old.as_ref().filter(|old| old.faces == faces);
     let boxes = Making::new(layouts, kept.map(|old| &old.boxes));
     let mut scopes = match &old {
-        Some(old) => {
-            let mut scopes = old.scopes.clone();
-            scopes.exchange(rules.clone());
-            scopes
-        }
+        Some(old) => old.scopes.clone(),
         None => Scopes::new(rules.clone()),
     };
     let mut others = Vec::new();
@@ -996,9 +985,6 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             }
             resolver.changed(changed.into_iter().map(|(r, _)| r));
             resolver.restyled(restyled);
-            if let Some(by) = &by {
-                resolver.exchange(mem, &scopes, document, by);
-            }
             for (root, renewed) in others {
                 resolver.restyles(mem, root, renewed);
             }
@@ -1215,13 +1201,12 @@ fn shares(face: &Face) -> Shares {
     }
 }
 
-/// The rules of some sheets for a document, and what makes styles of them: what did for those before, where they are for the same page and
-/// differ by selectors alone, so that a style that says the same is the same.
+/// The rules of some sheets for a document, and what makes styles of them.
 fn set(
     interpreter: &mut Interpreter<'_>,
     used: Vec<Used>,
     environment: Environment,
-    (sizes, near): (Window, Option<&Styled>),
+    sizes: Window,
 ) -> (Arc<Rules>, Arc<Mutex<Maker>>) {
     let sheets: Vec<_> = used.iter().map(place).collect();
     let store = interpreter.store;
@@ -1232,16 +1217,12 @@ fn set(
         None => {
             sets.truncate(SETS - 1);
             let rules = Arc::new(Rules::new(used, &media::machine(sizes)));
-            let near = near.filter(|old| rules.since(&old.rules).is_some());
-            let maker = near.map(|old| old.maker.clone()).unwrap_or_else(|| {
-                let new = Maker::new(store, &rules, environment.clone());
-                Arc::new(Mutex::new(new))
-            });
+            let maker = Maker::new(store, &rules, environment.clone());
             Set {
                 sheets,
                 environment,
                 rules,
-                maker,
+                maker: Arc::new(Mutex::new(maker)),
             }
         }
     };

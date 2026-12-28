@@ -19,14 +19,14 @@ use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use renderer_css::style::Style;
 use renderer_dom::node::{Change, Changes};
-use renderer_dom::{Node, QName, Tree, attributes, node};
+use renderer_dom::{Node, QName, attributes};
 use renderer_heap::Ref;
 use renderer_js::text;
 use std::sync::Arc;
 use std::task::Poll;
 
 /// What a rule asks, each with a declaration that nothing else has.
-const SELECTORS: [&str; 78] = [
+const SELECTORS: [&str; 70] = [
     ".a:has(.b) .c",
     ".b:has(> .c) + *",
     "p:is(:where(.a):has(.c) *)",
@@ -97,21 +97,13 @@ const SELECTORS: [&str; 78] = [
     ".b:has(.c) ~ * > * > *",
     ".a > .b > * > * > * > *",
     ".a:has(+ * .c) > * > :last-child",
-    "input:disabled ~ *",
-    ":disabled > :enabled + *",
-    ":empty ~ .a > *",
-    ":not(:empty) + .b",
-    ".b:enabled ~ .a",
-    ".a > :is(.b:has(> *), :has(.c > *)) ~ :is(.a:has(> *), :has(.b > *))",
-    ".c :has(.a) + *",
-    "ul > .a:not(:has(.b)) .c",
 ];
 
-/// One of so many of the rules, so that one does not hide that another was not asked again.
-fn sheet(random: &mut Random, of: usize) -> String {
+/// A third of the rules, so that one does not hide that another was not asked again.
+fn sheet(random: &mut Random) -> String {
     let mut css = String::new();
     for (i, selector) in SELECTORS.iter().enumerate() {
-        if random.below(of) != 0 {
+        if random.below(3) != 0 {
             continue;
         }
         // Some go on to what is in the element, some do not.
@@ -124,9 +116,6 @@ fn sheet(random: &mut Random, of: usize) -> String {
             _ => format!("word-spacing: {i}rem; width: 2em"),
         };
         css += &format!("{selector} {{ {sets} }}\n");
-    }
-    if of > 3 {
-        return css;
     }
     css + "html.a { font-size: 20px } li { order: sibling-index() } ::before { content: attr(title) }\n\
            p { width: inherit; color: currentcolor } .c { color: red } .b { all: unset }"
@@ -169,23 +158,23 @@ fn is_same(one: &Style, other: &Style) -> bool {
 
 #[test]
 fn styles_follow_changes() {
-    for seed in 1..=16 {
+    for seed in 1..=8 {
         let mut random = Random::new(seed);
-        let css = sheet(&mut random, 3);
+        let css = sheet(&mut random);
         let mut page = Page::parse(&change::html());
-        let used = |origin, sheet| Used::whole(origin, sheet, None);
-        let read = |page: &Page, css: &str| {
-            let work = &mut Work::new(u32::MAX);
-            let Poll::Ready(sheet) = Reader::new(false).step(css.as_bytes(), &page.store, work)
-            else {
-                unreachable!("it rests with work left");
-            };
-            used(Origin::Author, Arc::new(sheet))
+        let read = Reader::new(false).step(css.as_bytes(), &page.store, &mut Work::new(u32::MAX));
+        let Poll::Ready(sheet) = read else {
+            unreachable!("it rests with work left");
         };
-        let browsers = renderer_css::browser_sheet::read(&page.store);
-        let mut sheets = vec![used(Origin::Browser, browsers), read(&page, &css)];
-        let made = |sheets: &[Used]| Arc::new(Rules::new(sheets.to_vec(), &Machine::default()));
-        let mut rules = Scopes::new(made(&sheets));
+        let used = |origin, sheet| Used::whole(origin, sheet, None);
+        let sheets = vec![
+            used(
+                Origin::Browser,
+                renderer_css::browser_sheet::read(&page.store),
+            ),
+            used(Origin::Author, Arc::new(sheet)),
+        ];
+        let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
         let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
         let mut resolver = Resolver::new(&page.heap, &page.store);
         let mut seen = Changes::count(&page.world.mem, page.document);
@@ -202,19 +191,6 @@ fn styles_follow_changes() {
                 nodes.partition(|(_, what)| *what == Change::Style && !asks);
             resolver.changed(others.into_iter().map(|(r, _)| r));
             resolver.restyled(own.into_iter().map(|(r, _)| r));
-            // A sheet comes, goes, or takes the place of another, be it before one that is there.
-            if random.below(5) == 0 {
-                let at = 1 + random.below(sheets.len());
-                let goes =
-                    usize::from(sheets.len() > 2 && at < sheets.len() && random.below(2) == 0);
-                let new = (goes == 0 || random.below(3) == 0)
-                    .then(|| read(&page, &sheet(&mut random, 20)));
-                sheets.splice(at..at + goes, new);
-                let new = made(&sheets);
-                let by = new.since(rules.document()).expect("selectors alone");
-                rules.exchange(new);
-                resolver.exchange(&page.world.mem, &rules, page.document, &by);
-            }
             let mut elements = page.elements();
             if random.below(3) == 0 {
                 // The page asks one alone, and changes more before it goes on.
@@ -297,104 +273,5 @@ fn a_change_costs_what_it_reaches() {
         assert_eq!(told, others);
         // Whoever has it above has another chain, which is all that is looked through.
         assert!(r == body || work.charged() < 200, "{}", work.charged());
-    }
-}
-
-/// Whom rules reach from a state of the body has nothing to do with a child that it gets, nor with a class of its own that they do not ask.
-#[test]
-fn a_change_is_none_of_a_state() {
-    const CSS: &[u8] = b"body:hover * { top: 1px } :focus + * { left: 1px } :hover ~ * u { left: 2px } .open .menu { left: 1px }\n\
-                         :disabled > * { top: 2px } body:not(:hover) > :first-child b { color: red } p:empty + * { top: 3px }";
-    let items = "<li><b>x</b><i>y</i>".repeat(3300);
-    let html = format!("<!doctype html><body><p class=menu><u>x</u></p><ul>{items}</ul><p></p><p>");
-    let mut page = Page::parse(&html);
-    let read = Reader::new(false).step(CSS, &page.store, &mut Work::new(u32::MAX));
-    let Poll::Ready(sheet) = read else {
-        unreachable!("it rests with work left");
-    };
-    let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
-    let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
-    let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
-    let mut resolver = Resolver::new(&page.heap, &page.store);
-    let elements = page.elements();
-    styles(
-        &page,
-        &rules,
-        (&mut maker, &mut resolver),
-        &elements,
-        u32::MAX,
-    );
-    let (body, menu, list) = (elements[2], elements[3], elements[5]);
-    let [before, last] = [2, 1].map(|at| elements[elements.len() - at]);
-    let mut counts = |page: &Page, r: Ref<Node>| {
-        resolver.changed([r]);
-        let (plain, none) = (page.plain(), Selectors::default());
-        let of = page.matching(&none, &plain);
-        let done = resolver.follow(&mut maker, &rules, of, &mut Work::new(u32::MAX));
-        assert!(done.is_ready());
-        resolver.take_counts()
-    };
-    let new = |page: &mut Page, into: Ref<Node>| {
-        let (store, mem) = (&page.store, &mut page.world.mem);
-        let (document, name) = (mem.get(into).owner(), QName::html(store.name("div")));
-        let new = node::element(store, mem, document, name, Ref::NONE, 0);
-        node::insert(mem, into, new, Ref::NONE);
-    };
-    new(&mut page, body);
-    // The body, and the one that is new is looked at.
-    assert_eq!(counts(&page, body), [1, 1]);
-    new(&mut page, list);
-    assert_eq!(counts(&page, list), [1, 1]);
-    // What is behind one that is empty no more.
-    new(&mut page, before);
-    let [matched, walked] = counts(&page, before);
-    assert_eq!(matched, 2, "the paragraph and the element behind it");
-    assert!(walked < 8, "{walked}");
-    let class = QName::plain(page.store.name("class"));
-    for (r, value) in [(body, "none"), (last, "none"), (menu, "menu none")] {
-        let value = text::of_str(&mut page.world.mem, value);
-        attributes::set(&page.store, &mut page.world.mem, r, class, value);
-        let [matched, walked] = counts(&page, r);
-        // The chain of each that is in the body is another, which all of them are looked through for.
-        assert_eq!(matched, 1);
-        assert!(r == body || walked < 8, "{walked}");
-    }
-}
-
-/// A sheet that comes is asked of whoever has what its selectors name, and so it is as it goes.
-#[test]
-fn a_sheet_costs_whom_it_reaches() {
-    let items = "<li><b>x</b><i>y</i>".repeat(3300);
-    let page = Page::parse(&format!(
-        "<!doctype html><body><p id=menu>x</p><ul>{items}</ul><p>"
-    ));
-    let read = |css: &str| {
-        let read = Reader::new(false).step(css.as_bytes(), &page.store, &mut Work::new(u32::MAX));
-        let Poll::Ready(sheet) = read else {
-            unreachable!("it rests with work left");
-        };
-        Used::whole(Origin::Author, Arc::new(sheet), None)
-    };
-    let own = read("b { top: 1px } li:first-child i { left: 1px }");
-    let made = |sheets: Vec<Used>| Arc::new(Rules::new(sheets, &Machine::default()));
-    let mut rules = Scopes::new(made(vec![own.clone()]));
-    let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
-    let mut resolver = Resolver::new(&page.heap, &page.store);
-    let row = (&mut maker, &mut resolver);
-    styles(&page, &rules, row, &page.elements(), u32::MAX);
-    let new = read("#menu { position: absolute } ul > #menu { color: red } i.gone { top: 2px }");
-    for sheets in [vec![new, own.clone()], vec![own]] {
-        let new = made(sheets);
-        let by = new.since(rules.document()).expect("selectors alone");
-        rules.exchange(new);
-        resolver.changed([]);
-        resolver.exchange(&page.world.mem, &rules, page.document, &by);
-        let (plain, none) = (page.plain(), Selectors::default());
-        let of = page.matching(&none, &plain);
-        let done = resolver.follow(&mut maker, &rules, of, &mut Work::new(u32::MAX));
-        assert!(done.is_ready());
-        assert_eq!(resolver.take_counts()[0], 1);
-        let told = resolver.take_told().expect("few");
-        assert_eq!(told, [page.elements()[3]]);
     }
 }

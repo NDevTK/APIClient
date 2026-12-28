@@ -1,6 +1,6 @@
 //! What a renderer may say, by what it was told. It holds no process, so a fuzzer drives it alone.
 
-use crate::requests::{Asked, Asking, is_first_of_worker, stays};
+use crate::requests::{Asked, Asking, is_first_of_worker};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, Ground, TILES, UNSHOWN};
@@ -28,7 +28,7 @@ pub enum Broken {
     /// An attack that it found opens no page.
     Attack(Document),
     /// It gave a request a number that is not greater than all before it, or did not say all of it in its order and nothing else,
-    /// or more than a request may have, or an address that is none.
+    /// or more than a request may have.
     Request(Request),
     /// It gave a question about fonts a number that is not greater than those before it, or asked for a file that it was not given or
     /// has asked for.
@@ -198,22 +198,16 @@ impl Conversation {
             self.posted = left.expect("it posted what went on");
         }
         let (document, from, to) = match message {
-            ToRenderer::Answered {
-                request, status, ..
-            } => {
+            ToRenderer::Answered { request, .. }
+            | ToRenderer::AnswerHeader { request, .. }
+            | ToRenderer::AnswerBytes { request, .. }
+            | ToRenderer::Loaded { request, .. } => {
                 let open = self.open.get(request).expect("it has its answer");
-                let is_one = match open.brings {
-                    Brings::Nothing => false,
-                    Brings::Frame => !stays(*status),
-                    Brings::Worker => true,
-                };
+                let is_one = open.brings != Brings::Nothing;
                 assert_eq!(is_one, open.comes.is_some(), "{message:?}");
                 return;
             }
-            ToRenderer::AnswerHeader { request, .. }
-            | ToRenderer::AnswerBytes { request, .. }
-            | ToRenderer::Loaded { request, .. }
-            | ToRenderer::Violates { request, .. } => {
+            ToRenderer::Violates { request, .. } => {
                 assert!(self.open.contains_key(request), "it has its answer");
                 return;
             }
