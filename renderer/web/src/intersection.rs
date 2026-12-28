@@ -304,7 +304,7 @@ const ALL: Sides = [
     f64::INFINITY,
 ];
 
-fn sides([left, top, width, height]: Rect) -> Sides {
+pub fn sides([left, top, width, height]: Rect) -> Sides {
     [left, top, left + width, top + height]
 }
 
@@ -398,15 +398,46 @@ fn left_by(view: &View<'_>, asks: &Asks, r: Option<Ref<Node>>, known: &mut Left)
 
 /// What the window and all boxes around an element leave of it, or none where they leave nothing.
 pub fn left_around(view: &View<'_>, r: Ref<Node>) -> Option<Sides> {
-    let nothing = [(0.0, false); 4];
-    let asks = Asks {
-        root: None,
-        root_margin: nothing,
-        scroll_margin: nothing,
-        thresholds: Vec::new(),
-    };
-    let left = left_by(view, &asks, view.container(r), &mut Left::default())?;
-    Some(common(left, sides(window(view))))
+    Clips::default().left_around(view, r)
+}
+
+/// What the window and the boxes around leave of what is asked for, one box after the other while nothing moves.
+pub struct Clips {
+    asks: Asks,
+    known: Left,
+}
+
+impl Default for Clips {
+    fn default() -> Clips {
+        let nothing = [(0.0, false); 4];
+        let asks = Asks {
+            root: None,
+            root_margin: nothing,
+            scroll_margin: nothing,
+            thresholds: Vec::new(),
+        };
+        Clips {
+            asks,
+            known: Left::default(),
+        }
+    }
+}
+
+impl Clips {
+    fn left(&mut self, view: &View<'_>, r: Option<Ref<Node>>) -> Option<Sides> {
+        let left = left_by(view, &self.asks, r, &mut self.known)?;
+        Some(common(left, sides(window(view))))
+    }
+
+    /// Of an element, or none where nothing is left.
+    pub fn left_around(&mut self, view: &View<'_>, r: Ref<Node>) -> Option<Sides> {
+        self.left(view, view.container(r))
+    }
+
+    /// Of what lies in an element.
+    pub fn left_in(&mut self, view: &View<'_>, r: Ref<Node>) -> Option<Sides> {
+        self.left(view, Some(r))
+    }
 }
 
 /// What a frame finds of a target.

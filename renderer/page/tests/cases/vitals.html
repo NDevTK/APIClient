@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- lasts 4000 -->
+<title>vitals</title>
+<style>
+body { margin: 0; font: 10px/1.2 Ahem; }
+#big { font-size: 20px; width: 300px; }
+#box { width: 100px; height: 50px; background: #ccc; }
+#clip { width: 60px; height: 40px; overflow: hidden; position: relative; }
+#clip div { position: absolute; left: 20px; top: 10px; width: 100px; height: 20px; }
+</style>
+<p id="first">some <b id="bold">words</b> here</p><p id="big">larger words that take two lines</p>
+<div id="late"></div><div id="box">in a box</div><div id="clip"><div id="inner">cut</div></div><p style="opacity: 0; font-size: 60px" id="hidden">unseen</p>
+<script>/*print*/
+const rect = (of) => [of.x, of.y, of.width, of.height].join(" ");
+const name = (of) => of && (of.id || of.nodeName);
+print(PerformanceObserver.supportedEntryTypes.filter((type) => !["element", "interaction-contentful-paint", "long-animation-frame", "soft-navigation"].includes(type)));
+const watch = (type, tell) => new PerformanceObserver((list) => list.getEntries().forEach(tell)).observe({ type, buffered: true });
+// The first pictures of a page come while it is read, in Chrome too.
+let largest = null;
+watch("largest-contentful-paint", (of) => { largest = of; });
+const tell = (of) => print("largest", of.size, of.id, name(of.element), of.url, of.duration, of.name, of.startTime === of.renderTime, of.loadTime > 0);
+watch("layout-shift", (of) => {
+  print("shift", of.value.toFixed(5), of.hadRecentInput, of.lastInputTime);
+  for (const source of of.sources) print("  from", name(source.node), rect(source.previousRect), "to", rect(source.currentRect));
+});
+const steps = [
+  () => { late.style.height = "40px"; },
+  () => { box.style.transform = "translateY(30px)"; },
+  () => { late.textContent = "words that came later and are many of them, more than any others here were"; late.style.fontSize = "30px"; },
+  () => { late.style.height = "42px"; },
+  () => { inner.style.left = "50px"; },
+  () => { hidden.style.opacity = 1; },
+  () => { box.style.marginLeft = "80px"; clip.style.marginTop = "20px"; },
+  () => { const gone = document.createElement("p"); gone.id = "gone"; gone.textContent = "x".repeat(20); gone.style.fontSize = "40px"; document.body.prepend(gone); setTimeout(() => gone.remove(), 100); },
+  () => print(performance.getEntriesByType("layout-shift").length, performance.getEntriesByType("largest-contentful-paint").length, performance.getEntries().map((of) => of.entryType).filter((type) => !["resource", "long-animation-frame"].includes(type))),
+  () => print(Object.keys(new PerformanceObserver(() => {}).takeRecords()), String(performance.eventCounts), performance.eventCounts.size, performance.eventCounts.get("click"), performance.eventCounts.has("wheel"), performance.interactionCount),
+];
+let at = 0;
+const next = () => { if (largest) tell(largest); largest = null; if (at < steps.length) { print("step", at); steps[at++](); setTimeout(next, 200); } };
+addEventListener("load", () => setTimeout(next, 200));
+</script>

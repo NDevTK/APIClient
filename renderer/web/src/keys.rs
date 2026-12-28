@@ -7,6 +7,7 @@
 
 use crate::editing::edits;
 use crate::editing::frame_selection::{self, Moves};
+use crate::event_timing;
 use crate::member::web;
 use crate::person;
 use crate::picker::suggestions;
@@ -260,6 +261,9 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     const ESCAPED: i32 = 11;
     let store: &Store = s.interpreter.store;
     let dispatch = web(store).dispatch;
+    if s.stage() == 0 {
+        event_timing::acts(s.interpreter, s.mem);
+    }
     let of = given(s);
     let at = target(s);
     let states = States { store, mem: s.mem };
