@@ -253,7 +253,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             address: address.to_string(),
             replaces: *replaces,
         },
-        Given::PostsTaken { weight } => Input::PostsTaken(*weight),
+        Given::PostsTaken { bytes } => Input::PostsTaken(*bytes),
         Given::PortCloses { port } => Input::PortCloses(port.0),
         Given::Focuses { window, is_left } => Input::Focuses {
             window: window.0,

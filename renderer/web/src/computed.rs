@@ -1,14 +1,16 @@
 //! cssom-1 §7.2 Extensions to the Window Interface: getComputedStyle(), whose object says at each use what the element's style is then.
 //!
-//! Residual. Not covered: the tracks of a grid and the box of a pseudo-element, for which the computed value is said and a gap; the pseudo-elements that are named by an argument; and a charge or a question for what a member of the object finds
-//! after a change, where a machine cannot rest. The next diffs build: each of the boxes with its layout; the names in
-//! `Resolver::pseudo`; and a [[Get]] of an exotic object as a machine. Absence shows as: `width` that is `auto`, `::highlight(a)`
-//! without a style, and a page that turns a class and reads a style in a loop taking far longer than its work.
+//! Residual. Not covered: the tracks of a grid and the box of a pseudo-element, for which the computed value is said and a gap; the pseudo-elements
+//! that are named by an argument; a charge or a question for a member of the object that goes by the style alone and finds a change; and what
+//! Object.getOwnPropertyDescriptor() says of the size of a box whose face is not there yet. The next diffs build: each of the boxes with its
+//! layout; the names in `Resolver::pseudo`; the styles in `box_ready`; and a [[GetOwnProperty]] of an exotic object as a machine. Absence shows
+//! as: `width` that is `auto`, `::highlight(a)` without a style, and a page that turns a class and reads a colour in a loop taking far longer
+//! than its work.
 
 use crate::animation::{self, css};
 use crate::frames;
 use crate::given::Given;
-use crate::member::{Built, steps};
+use crate::member::{Built, steps, thread};
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::state::States;
@@ -124,14 +126,8 @@ fn get(s: &mut Step<'_, '_>) -> Next {
         let document = s.mem.get(element).owner();
         if window::showing(s.mem, document).is_some() && is_connected(s.mem, element) {
             need!(frames::step_in(s, document, |s| ready(s, element)));
-            return s.to(1);
         }
-        return s.to(2);
-    }
-    if s.stage() == 1 {
-        let document = s.mem.get(element).owner();
-        need!(frames::step_in(s, document, boxes::faces_come));
-        return s.to(2);
+        return s.to(1);
     }
     let given = s.given(1);
     let given = if text::is_text(given) {
@@ -144,6 +140,30 @@ fn get(s: &mut Step<'_, '_>) -> Next {
     let state = Row::value(Row::of(s.mem, state));
     let r = platform::make(s.interpreter, s.mem, Home::CSSStyleDeclaration, state);
     Next::Return(Value::object(r))
+}
+
+/// Whether the text of a property waits for the boxes of the element's document, which are not made: it goes by the machine `text_ready` then.
+pub fn waits(interpreter: &mut Interpreter<'_>, mem: &mut Mem, subject: Subject, of: Of) -> bool {
+    let document = mem.get(subject.element).owner();
+    let asks = matches!(of, Of::Property(property) if resolved::asks_for_box(property.name()));
+    if !asks || window::showing(mem, document).is_none() || !is_connected(mem, subject.element) {
+        return false;
+    }
+    frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
+        let is_top = frames::is_top(interpreter, mem);
+        // Without fonts nothing is measured, and nothing comes.
+        let has_faces = thread(interpreter).faces.is_some();
+        has_faces && !(is_top && sheets::styled(interpreter, mem).boxes.is_done())
+    })
+}
+
+/// The text of a property once what it goes by is there, or what the machine is to do before it asks again.
+pub fn text_ready(s: &mut Step<'_, '_>, subject: Subject, of: Of) -> Early<Value> {
+    if waits(s.interpreter, s.mem, subject, of) {
+        let document = s.mem.get(subject.element).owner();
+        frames::step_in(s, document, boxes::ready)?;
+    }
+    Ok(text(s.interpreter, s.mem, subject, of))
 }
 
 /// Whose style the object is, or none for that of a style attribute.

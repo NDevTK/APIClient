@@ -416,25 +416,30 @@ fn bytes_say_what_of_them_is_unknown() {
     assert_eq!(told, ["/x?held from 3"; 6]);
 }
 
-/// Faces that nobody has at first.
+/// Faces that nobody has at first, or but one that has all but this unit.
 struct Late {
     is_there: Arc<AtomicBool>,
+    lacks: Option<u16>,
     ahem: Ahem,
 }
 
+impl Late {
+    fn has(&self, text: &[u16]) -> bool {
+        let is_met = self.lacks.is_none_or(|lacks| text.contains(&lacks));
+        !is_met || self.is_there.load(Ordering::Relaxed)
+    }
+}
+
 impl Faces for Late {
-    fn there(&mut self, _: &TextStyle, _: &[u16]) -> There {
-        match self.is_there.load(Ordering::Relaxed) {
+    fn there(&mut self, _: &TextStyle, text: &[u16]) -> There {
+        match self.has(text) {
             true => There::Yes,
             false => There::Comes,
         }
     }
 
     fn metrics(&mut self, style: &TextStyle) -> Metrics {
-        assert!(
-            self.is_there.load(Ordering::Relaxed),
-            "measured before it came"
-        );
+        assert!(self.has(&[]), "measured before it came");
         self.ahem.metrics(style)
     }
 
@@ -445,10 +450,7 @@ impl Faces for Late {
         units: Units,
         to: &mut Vec<f32>,
     ) -> Others {
-        assert!(
-            self.is_there.load(Ordering::Relaxed),
-            "measured before it came"
-        );
+        assert!(self.has(text), "measured before it came");
         self.ahem.advances(style, text, units, to)
     }
 
@@ -503,12 +505,37 @@ fn a_size_waits_for_the_faces_that_it_needs() {
     let comes = Arc::new(AtomicBool::new(false));
     let late = Late {
         is_there: comes.clone(),
+        lacks: None,
         ahem: Ahem::read(),
     };
     let markup = "<body style='font-size:20px'><b id=b>xx</b><script>print(getComputedStyle(b.parentNode).height, b.offsetWidth); requestAnimationFrame(() => print(b.offsetHeight))</script>";
     let (printed, rested, rest) = measured(markup, Some(Box::new(late)), &comes);
     assert_eq!((rested, rest), (2, Rest::Done), "{printed:?}");
     assert_eq!(printed, ["704px 40", "20"]);
+}
+
+/// The object of a computed style says the size of a box whose text needs another face than those before it, however it is asked.
+#[test]
+fn a_computed_size_waits_for_a_later_face() {
+    for reads in [
+        "s.width",
+        "s.getPropertyValue('width')",
+        "({ ...s }).width",
+        "Object.entries(s).find(([of]) => of === 'width')[1]",
+    ] {
+        let comes = Arc::new(AtomicBool::new(false));
+        let late = Late {
+            is_there: comes.clone(),
+            lacks: Some(0x79),
+            ahem: Ahem::read(),
+        };
+        let markup = format!(
+            "<body style='font-size:20px'><b id=b style='float:left'>xx</b><script>const s = getComputedStyle(b); print(s.width); b.textContent = 'yyy'; print({reads}, s.height)</script>"
+        );
+        let (printed, rested, rest) = measured(&markup, Some(Box::new(late)), &comes);
+        assert_eq!((rested, rest), (2, Rest::Done), "{reads}: {printed:?}");
+        assert_eq!(printed, ["40px", "60px 20px"], "{reads}");
+    }
 }
 
 /// The looks of a frame for the largest paint and for shifts go with what it changed, and not with how much there is.

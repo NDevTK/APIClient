@@ -335,7 +335,7 @@ impl TabView {
 /// Where the picture of a frame is on a ground that begins there, with no numbers beyond those that a page has.
 pub fn placed(of: &Embed, [x, y]: [i64; 2]) -> Area {
     const MOST: i64 = 1 << 24;
-    let at = [of.at[0].0, of.at[1].0].map(|at| (at as i64).clamp(-MOST, MOST));
+    let at = [of.at[0].0, of.at[1].0].map(|at| at as i64);
     let left = (x + at[0]).clamp(-MOST, MOST);
     let top = (y + at[1]).clamp(-MOST, MOST);
     Area {

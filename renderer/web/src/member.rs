@@ -14,7 +14,7 @@ use crate::visit::Noted;
 use crate::{
     BUILT, canvas, collection, context_menu, custom_elements, event, file_chooser, handler,
     intersection, iterable, module, named, picker, platform, popover, reflect, rendering, resize,
-    script, search_params, sheets, storage, svg, tasks, toggling, url_record, window,
+    script, search_params, sheets, svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_base::Text;
@@ -483,8 +483,6 @@ pub struct Thread {
     pub faces: Option<Box<dyn Faces + Send>>,
     /// What reads the images that the page itself has the bytes of: none without them, and then none of those comes.
     pub images: Option<Box<ReadsImage>>,
-    /// The faces of a document's texts were there once.
-    pub has_measured: bool,
     pub handlers: handler::Names,
     pub queries: Queries,
     /// Those read as XPath expressions.
@@ -1175,7 +1173,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let finishes = machine(&mut tables, "finishes", 1, crate::navigation::finishes);
     let aborts = machine(&mut tables, "aborts", 2, crate::navigation::aborts);
     let forward = machine(&mut tables, "forward", 1, forward);
-    let read_named = machine(&mut tables, "read_named", 1, storage::reads_name);
+    let read_named = machine(&mut tables, "read_named", 1, named::reads_name);
     let write_named = machine(&mut tables, "write_named", 0, named::writes_name);
     let mut function = |run| {
         let number = tables.natives.len() as u32;
@@ -1720,7 +1718,6 @@ pub fn tables(is_asked: bool) -> Tables {
             policies: RefCell::default(),
             faces: None,
             images: None,
-            has_measured: false,
             handlers: handler::Names::new(store),
             queries: Queries::default(),
             xpaths: crate::xpath::Programs::default(),

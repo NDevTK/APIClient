@@ -1,5 +1,9 @@
 //! A host of its own for a test, with a program in the renderer's place beside it, and the server that its pages come from.
 
+use apiclient_messages::records::Long;
+use apiclient_messages::visit::Did;
+use apiclient_messages::windows::{Change, Navigable};
+use apiclient_messages::{Bytes, Document, Str, ToHost};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -398,4 +402,23 @@ pub fn all<T: Sync>(
     });
     drop(to);
     from.into_iter().collect()
+}
+
+/// What a renderer says as a frame comes into this document of its page: the window that the frame has.
+pub fn enters(document: Document, window: Navigable) -> ToHost {
+    let name = Str::new("").expect("it is short");
+    let (around, place) = (Navigable::OWN, 0);
+    let change = Change::Enters {
+        window,
+        around,
+        place,
+        name,
+    };
+    let did = Did::Windows { change };
+    let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
+    ToHost::Part {
+        document,
+        bytes: Bytes::new(bytes).expect("it is short"),
+        last: true,
+    }
 }

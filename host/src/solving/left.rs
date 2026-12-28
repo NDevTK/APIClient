@@ -5,7 +5,7 @@
 //! Residual. Not covered: a frame that goes to `about:blank`, of which the zone is not asked. The next diff builds: a word of the renderer for that.
 //! Absence shows as: a script of the document before it that still sets a cookie.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use apiclient_messages::Document;
@@ -18,44 +18,17 @@ const HELD: Duration = crate::page_leave::HELD;
 pub struct Stands {
     /// The document that each frame shows, or is about to.
     shown: HashMap<Navigable, Document>,
-    /// That which each document of a frame stands in, whose number is less.
-    around: BTreeMap<Document, Document>,
+    /// That which each document of a frame stands in.
+    around: HashMap<Document, Document>,
     /// Those that made place, each until it can have heard so: until the one behind it speaks, where that is here, and for `HELD` at the most.
     going: Vec<(Document, Option<Document>, Instant)>,
-    gone: Numbers,
-}
-
-/// Numbers of documents, by the first and the last of those that follow each other: a page may have a frame show one after the other all day.
-#[derive(Default)]
-struct Numbers(BTreeMap<u32, u32>);
-
-impl Numbers {
-    fn has(&self, of: Document) -> bool {
-        let before = self.0.range(..=of.0).next_back();
-        before.is_some_and(|(_, last)| of.0 <= *last)
-    }
-
-    fn adds(&mut self, of: Document) {
-        if self.has(of) {
-            return;
-        }
-        let last = self.0.remove(&(of.0 + 1)).unwrap_or(of.0);
-        match self.0.range_mut(..of.0).next_back() {
-            Some((_, end)) if *end + 1 == of.0 => *end = last,
-            _ => _ = self.0.insert(of.0, last),
-        }
-    }
+    gone: HashSet<Document>,
 }
 
 impl Stands {
     /// The frame has this document now, or one that no visit of this renderer has.
     pub fn comes(&mut self, window: Navigable, by: Document, new: Option<Document>, now: Instant) {
         let was = match new {
-            // Its answer came behind the end of the one that asked for it.
-            Some(new) if self.gone.has(by) => {
-                self.gone.adds(new);
-                self.shown.remove(&window)
-            }
             Some(new) => {
                 self.around.insert(new, by);
                 self.shown.insert(window, new)
@@ -75,23 +48,10 @@ impl Stands {
     pub fn hears(&mut self, document: Document, now: Instant) -> bool {
         let is_over =
             |of: &mut (Document, Option<Document>, Instant)| of.1 == Some(document) || of.2 <= now;
-        let mut is_one = false;
-        for (of, ..) in self.going.extract_if(.., is_over) {
-            self.gone.adds(of);
-            is_one = true;
-        }
-        if is_one {
-            let gone = &mut self.gone;
-            // Those in it with it, each behind the one that it stands in.
-            self.around.retain(|of, around| {
-                if gone.has(*around) {
-                    gone.adds(*of);
-                }
-                !gone.has(*of)
-            });
-            self.shown.retain(|_, of| !gone.has(*of));
-        }
-        !self.gone.has(document)
+        let over = self.going.extract_if(.., is_over).map(|of| of.0);
+        self.gone.extend(over);
+        let mut all = std::iter::successors(Some(document), |of| self.around.get(of).copied());
+        !all.any(|of| self.gone.contains(&of))
     }
 }
 
@@ -127,32 +87,5 @@ mod tests {
         assert!(all.hears(c, now) && all.hears(page, now));
         all.leaves(c, now);
         assert!(all.hears(c, now) && !all.hears(c, now + HELD));
-    }
-
-    #[test]
-    fn a_frame_that_goes_to_and_fro_leaves_no_more_than_it_shows() {
-        let (mut all, now) = (Stands::default(), Instant::now());
-        let (page, frame, inner) = (Document(1), Navigable(1), Navigable(2));
-        // Each has a frame of its own.
-        for number in (2..20_000).step_by(2) {
-            let [own, within] = [number, number + 1].map(Document);
-            all.comes(frame, page, Some(own), now);
-            assert!(all.hears(own, now));
-            all.comes(inner, own, Some(within), now);
-            assert!(all.hears(within, now) && all.hears(page, now));
-        }
-        assert_eq!((all.around.len(), all.shown.len()), (2, 2));
-        assert_eq!(Vec::from_iter(all.gone.0), [(2, 19_997)]);
-    }
-
-    #[test]
-    fn numbers_are_one_span_where_they_follow_each_other() {
-        let mut of = Numbers::default();
-        for at in [5, 9, 7, 6, 8, 8, 2] {
-            of.adds(Document(at));
-        }
-        assert_eq!(Vec::from_iter(&of.0), [(&2, &2), (&5, &9)]);
-        let has = (1..=10).filter(|at| of.has(Document(*at)));
-        assert_eq!(Vec::from_iter(has), [2, 5, 6, 7, 8, 9]);
     }
 }

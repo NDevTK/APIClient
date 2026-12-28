@@ -185,10 +185,10 @@ impl Area {
 
     pub fn shifted(self, x: i32, y: i32) -> Area {
         Area {
-            left: self.left.saturating_add(x),
-            top: self.top.saturating_add(y),
-            right: self.right.saturating_add(x),
-            bottom: self.bottom.saturating_add(y),
+            left: self.left + x,
+            top: self.top + y,
+            right: self.right + x,
+            bottom: self.bottom + y,
         }
     }
 

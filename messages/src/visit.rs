@@ -343,8 +343,8 @@ choice! {
         Goes { delta: Delta, } = 4,
         /// A window of the page that another renderer shows, or whose container it has, is another one now.
         Windows { change: Change, } = 5,
-        /// So much of the messages that the page posted to other renderers went on, by `Post::weight`, so it may say as much more.
-        PostsTaken { weight: u32, } = 6,
+        /// So many bytes of the messages that the page posted to other renderers went on, so it may say as many more.
+        PostsTaken { bytes: u32, } = 6,
         /// A document of another renderer has a window go somewhere whose container is in this one, which asks for it as a frame's document, with
         /// this number.
         FrameGoes { window: Navigable, number: u32, } = 7,

@@ -98,8 +98,8 @@ pub struct Place {
 /// height more above and below as far as half of the shared memory has room for them.
 fn wanted(size: [u32; 2], at: [u32; 2]) -> [[u32; 4]; 2] {
     let [left, top] = at;
-    let columns = [left / TILE, left.saturating_add(size[0]).div_ceil(TILE)];
-    let rows = [top / TILE, top.saturating_add(size[1]).div_ceil(TILE)];
+    let columns = [left / TILE, (left + size[0]).div_ceil(TILE)];
+    let rows = [top / TILE, (top + size[1]).div_ceil(TILE)];
     let wide = (columns[1] - columns[0]).max(1);
     let room = u32::try_from(TILES / 2).expect("a few hundred") / wide;
     let more = room.saturating_sub(rows[1] - rows[0]) / 2;

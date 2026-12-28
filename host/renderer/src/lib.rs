@@ -5,7 +5,6 @@
 mod conversation;
 mod requests;
 mod sockets;
-mod unread;
 
 pub use conversation::{Broken, Conversation, Heard};
 use requests::is_first_of_worker;
@@ -24,7 +23,6 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use unread::Unread;
 
 /// What came of a renderer's event.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -42,9 +40,6 @@ pub enum Event {
 pub struct Renderer {
     peer: Peer,
     conversation: Conversation,
-    unread: Unread,
-    /// It does not read what it is sent, which its next event says.
-    is_deaf: bool,
     is_broken: bool,
     /// The greatest number that a document has here.
     last: u32,
@@ -83,8 +78,6 @@ impl Renderer {
         Ok(Renderer {
             peer: pump.add(child, ours),
             conversation: Conversation::default(),
-            unread: Unread::default(),
-            is_deaf: false,
             is_broken: false,
             last: 0,
             paths,
@@ -105,23 +98,7 @@ impl Renderer {
 
     pub fn say(&mut self, message: &ToRenderer) {
         self.conversation.say(message);
-        if self.is_broken {
-            return;
-        }
-        let bytes = frame(message);
-        let size = bytes.len();
-        self.peer.send(bytes);
-        if !self.unread.has(message, size, self.peer.unsent()) {
-            self.is_unread();
-        }
-    }
-
-    /// More is kept for it than there may be, since it does not read. It is ended.
-    pub fn is_unread(&mut self) {
-        if !self.is_broken {
-            (self.is_deaf, self.is_broken) = (true, true);
-            self.peer.end(Duration::ZERO);
-        }
+        self.peer.send(frame(message));
     }
 
     /// Gives it a document whole, with what that finds, to run for as much work within so many bytes of memory.
@@ -324,11 +301,7 @@ impl Renderer {
     /// What this event of its peer says.
     pub fn hear(&mut self, event: PeerEvent) -> Vec<Event> {
         let heard = match event {
-            PeerEvent::Ended(exit) => {
-                let broken = std::mem::take(&mut self.is_deaf).then_some(Broken::Unread);
-                let broken = broken.map(Event::Broke).into_iter();
-                return broken.chain([Event::Ended(exit)]).collect();
-            }
+            PeerEvent::Ended(exit) => return vec![Event::Ended(exit)],
             _ if self.is_broken => return Vec::new(),
             PeerEvent::Bytes(bytes) => self.conversation.hear(&bytes),
             PeerEvent::Closed => (Vec::new(), self.conversation.closed()),

@@ -22,34 +22,6 @@ impl Passing {
     pub const MOST: usize = 256;
 }
 
-/// How far the person turned the wheel for a document, each way along each axis, less what it said that it has no use for.
-#[derive(Default)]
-pub struct Turned([[f64; 2]; 2]);
-
-impl Turned {
-    fn way(&mut self, axis: usize, by: f64) -> &mut f64 {
-        &mut self.0[axis][usize::from(by > 0.0)]
-    }
-
-    pub fn adds(&mut self, by: Place) {
-        for (axis, by) in [by.0, by.1].into_iter().enumerate() {
-            *self.way(axis, by) += by.abs();
-        }
-    }
-
-    /// As much of this as there was, or none where that is nothing.
-    pub fn takes(&mut self, by: Place) -> Option<Place> {
-        let mut take = |axis: usize, by: f64| {
-            let left = self.way(axis, by);
-            let some = by.abs().min(*left);
-            *left -= some;
-            some.copysign(by)
-        };
-        let by = Place(take(0, by.0), take(1, by.1));
-        (by != Place(0.0, 0.0)).then_some(by)
-    }
-}
-
 /// The document that the last press went to.
 pub struct Held {
     /// That of the tab, which has the acts by itself.
@@ -245,22 +217,5 @@ impl Solving {
             }
             self.person_at(shown, (window, document), Input::Pointer { pointer });
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn no_more_is_left_to_the_one_around_than_the_person_turned() {
-        let mut of = Turned::default();
-        assert_eq!(of.takes(Place(0.0, 9.0)), None);
-        of.adds(Place(0.0, 120.0));
-        of.adds(Place(-30.0, 0.0));
-        assert_eq!(of.takes(Place(0.0, 100.0)), Some(Place(0.0, 100.0)));
-        assert_eq!(of.takes(Place(30.0, -5.0)), None);
-        assert_eq!(of.takes(Place(-40.0, 100.0)), Some(Place(-30.0, 20.0)));
-        assert_eq!(of.takes(Place(-1.0, 1.0)), None);
     }
 }
