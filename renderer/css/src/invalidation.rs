@@ -47,7 +47,13 @@ pub(crate) struct Above {
     pub itself: Arc<Subjects>,
     pub ways: Ways,
     pub asks: Asks,
-    /// What the ancestors of the element have where any selector goes by this.
+    pub names: Names,
+}
+
+/// What an element and its ancestors have where any selector goes by this: all of these.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Names {
+    pub own: Vec<Key>,
     pub around: Around,
 }
 
@@ -253,8 +259,11 @@ impl Invalidation {
                         all.extend(&outer);
                         all
                     };
-                    let around = || rules::around(above());
-                    if let Some(list) = self.part(ask, *part, to, (&keys, &around)) {
+                    let names = || Names {
+                        own: names(ask.all, compound),
+                        around: rules::around(above()),
+                    };
+                    if let Some(list) = self.part(ask, *part, to, (&keys, &names)) {
                         let (each, above) = (ask.all.of(list).iter(), above());
                         open.extend(
                             each.map(|one| (one.start..one.end, to, keys.clone(), above.clone())),
@@ -301,7 +310,7 @@ impl Invalidation {
         ask: &Ask<'_>,
         part: Simple,
         to: To,
-        (keys, around): (&[Key], &dyn Fn() -> Around),
+        (keys, names): (&[Key], &dyn Fn() -> Names),
     ) -> Option<ListId> {
         let inherited = |this: &mut Invalidation, name: Name| {
             let ways = this.facts.entry(Key::Attribute(name)).or_default();
@@ -321,11 +330,11 @@ impl Invalidation {
             Simple::Has(list) => match looks(ask.all, list) {
                 Looks::Within => {
                     let asks = Asks::of(ask, list);
-                    above(&mut self.above, ask, to, (keys, asks, around()));
+                    above(&mut self.above, ask, to, (keys, asks, names()));
                 }
                 Looks::Beside => {
                     let asks = Asks::of(ask, list);
-                    above(&mut self.before, ask, to, (keys, asks, around()));
+                    above(&mut self.before, ask, to, (keys, asks, names()));
                 }
                 Looks::Around => Subjects::add(&mut self.anywhere, ask.subject),
             },
@@ -354,7 +363,7 @@ impl Invalidation {
                 // It goes up from the element that has the focus, which the change is noted of.
                 State::FocusWithin => {
                     let asks = Asks::anything();
-                    above(&mut self.above, ask, to, (keys, asks, around()));
+                    above(&mut self.above, ask, to, (keys, asks, names()));
                 }
                 State::ReadOnly | State::ReadWrite => {
                     inherited(self, Name::CONTENTEDITABLE);
@@ -388,6 +397,13 @@ impl Invalidation {
     }
 }
 
+/// Those that a compound names by itself.
+fn names(all: &Selectors, compound: &[Simple]) -> Vec<Key> {
+    let own = compound.iter().filter_map(|part| Key::of(all, *part));
+    own.filter(|key| !matches!(key, Key::State(_) | Key::Host))
+        .collect()
+}
+
 /// The names that the ancestors of an element have, of which these are the parts from its own compound on.
 fn names_above(all: &Selectors, parts: &[Simple]) -> Vec<Key> {
     let mut names = Vec::new();
@@ -410,16 +426,16 @@ fn above(
     all: &mut HashMap<Key, Vec<Above>, Seeded>,
     ask: &Ask<'_>,
     to: To,
-    (keys, asks, around): (&[Key], Asks, Around),
+    (keys, asks, names): (&[Key], Asks, Names),
 ) {
     for key in keys {
         let all = all.entry(*key).or_default();
-        let is_it = |above: &Above| above.around == around && above.asks == asks;
+        let is_it = |above: &Above| above.names == names && above.asks == asks;
         let at = all.iter().position(is_it);
         let at = at.unwrap_or_else(|| {
             all.push(Above {
                 asks: asks.clone(),
-                around,
+                names: names.clone(),
                 ..Above::default()
             });
             all.len() - 1
