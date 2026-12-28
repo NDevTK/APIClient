@@ -1,8 +1,6 @@
-//! HTML §10 Web workers: a dedicated worker is an agent of its own in the world of its page. It has a realm whose global object is no window,
-//! an event loop and a clock, and who runs the page gives it a stack (`renderer_page::workers`); the page's `Site` is its own too.
-//!
-//! Residual. Not covered: a SharedWorker. The next diff builds: one that is found by its name, among all pages of its origin. Absence shows
-//! as: `SharedWorker` is undefined.
+//! HTML §10 Web workers: a worker is an agent of its own in the world of its page. It has a realm whose global object is no window,
+//! an event loop and a clock, and who runs the page gives it a stack (`renderer_page::workers`); the page's `Site` is its own too. What a shared one
+//! has beside this is in `shared_worker`.
 
 use crate::address::{self, Resolved};
 use crate::body;
@@ -14,8 +12,9 @@ use crate::given::Given;
 use crate::member::{Built, NEW, does, steps, web};
 use crate::module;
 use crate::platform;
-use crate::request::{self, Client, How, Request, Use};
+use crate::request::{self, Client, Destination, How, Request, Use};
 use crate::security_policy;
+use crate::shared_worker::{self, Shared};
 use crate::target::{self, OUTSIDE};
 use crate::tasks;
 use crate::window;
@@ -42,9 +41,11 @@ record! {
         /// What of its page's path is its own: its clock, jobs and modules.
         pub path: Ref<Path>,
         pub realm: Ref<Realm>,
-        /// The realm that made it, and the Worker object there.
+        /// The realm that made it, and the Worker object there, or a hole for a shared one.
         owner: Ref<Realm>,
         object: Value,
+        /// What a shared one has beside this, or none.
+        pub shared: Ref<Shared>,
         /// The request for its script.
         request: Ref<Request>,
         /// The text of that, or what the graph of a module came to, from when it came until it runs.
@@ -63,7 +64,9 @@ record! {
         /// 1 while a task of it runs, behind which its jobs do.
         pub runs: u32,
         /// 1 for one whose type is `module`, and 2 once that ran.
-        module: u32,
+        module: u16,
+        /// 1 while what its own script threw is reported.
+        pub throws: u16,
     }
 }
 
@@ -114,6 +117,19 @@ pub fn of_realm(mem: &Mem, realm: Ref<Realm>) -> Option<Ref<Worker>> {
     mem.get(window::of_realm(mem, realm)).worker.some()
 }
 
+/// The one that this request for a script is for.
+pub fn for_whom(mem: &Mem, r: Ref<Request>) -> Ref<Worker> {
+    at(mem.get(r).promise)
+}
+
+/// §10.2.4 "run a worker", step 12: what its script is to a server.
+pub fn destination(mem: &Mem, r: Ref<Worker>) -> Destination {
+    match mem.get(r).shared.is_none() {
+        true => Destination::Worker,
+        false => Destination::SharedWorker,
+    }
+}
+
 /// The realm that made it.
 pub fn owner(mem: &Mem, r: Ref<Worker>) -> Ref<Realm> {
     mem.get(r).owner
@@ -144,6 +160,20 @@ impl Worker {
         self.state == State::Closes as u16
     }
 
+    /// Whether it is no more, or will not be behind its task.
+    pub fn is_closing(&self) -> bool {
+        self.state >= State::Closes as u16
+    }
+
+    pub fn is_module(&self) -> bool {
+        self.module != 0
+    }
+
+    /// That for its script.
+    pub fn request(&self) -> Ref<Request> {
+        self.request
+    }
+
     pub fn is_ended(&self) -> bool {
         self.state >= State::Ended as u16
     }
@@ -172,15 +202,19 @@ pub const WORKER: &[Built] = &[
     }),
 ];
 
-/// §10.2.6.3 The Worker() constructor, and what of §10.2.4 "run a worker" comes before the script.
-fn make(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+/// What a constructor of a worker was given: the address, as it was written and as it is, the name, and of its options these.
+pub struct Given4 {
+    pub written: Value,
+    pub address: Value,
+    pub name: Value,
+    pub is_module: bool,
+    /// The place in `request::CREDENTIALS`.
+    pub credentials: u8,
+}
+
+/// The address that a worker is made of, whose origin is that of who makes it.
+pub fn address_of(call: &mut Call<'_, '_>, given: Value) -> Result<Value, Stop> {
     let store: &Store = call.interpreter.store;
-    let (given, field) = (call.given(0), |call: &Call<'_, '_>, i| {
-        call.given_field(1, i)
-    });
-    let (credentials, name) = (field(call, 0), field(call, 1));
-    let is_module = text::whole(store, call.mem, field(call, 2)).to_string() == "module";
-    let credentials = text::whole(store, call.mem, credentials).to_string();
     let document = window::document(call.interpreter, call.mem);
     let Resolved::Is(address) = address::resolve(call.interpreter, call.mem, document, given)
     else {
@@ -196,19 +230,72 @@ fn make(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         let why = format!("Script at '{whole}' cannot be accessed from origin '{own}'.");
         return Err(exception::throw(call, "SecurityError", &why));
     }
+    Ok(address)
+}
+
+/// The words of `WorkerOptions`: the place of the credentials, and whether its type is `module`.
+pub fn options(call: &Call<'_, '_>, [credentials, kind]: [Value; 2]) -> (u8, bool) {
+    let is = |v, word: &str| text::whole(call.interpreter.store, call.mem, v).to_string() == word;
+    let found = request::CREDENTIALS
+        .iter()
+        .position(|of| is(credentials, of));
+    let found = found.expect("a word of the enumeration") as u8;
+    (found, is(kind, "module"))
+}
+
+/// §10.2.6.3 The Worker() constructor.
+fn make(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let written = call.given(0);
+    let field = |i| call.given_field(1, i);
+    let (said, name) = ([field(0), field(2)], field(1));
+    let (credentials, is_module) = options(call, said);
+    let address = address_of(call, written)?;
+    let given = Given4 {
+        written,
+        address,
+        name,
+        is_module,
+        credentials,
+    };
     let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
+    let r = begins(interpreter, mem, global::DEDICATED_WORKER, &given);
+    let object = platform::make(interpreter, mem, Home::Worker, value(r));
+    mem.edit(r).object = Value::object(object);
+    let request = mem.get(r).request;
+    request::ask(interpreter, mem, request);
+    platform::made(call, object)
+}
+
+/// What of §10.2.4 "run a worker" comes before the script, whose request the caller asks: the worker of the realm that runs.
+pub fn begins(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    kind: u8,
+    given: &Given4,
+) -> Ref<Worker> {
+    let store: &Store = interpreter.store;
     let (r, _) = mem.make::<Worker>(0);
     let owner = interpreter.realm;
-    let realm = interpreter.another_realm(mem, global::DEDICATED_WORKER);
+    let realm = interpreter.another_realm(mem, kind);
     let path = interpreter.another_agent(mem, realm);
     mem.edit(path).can_suspend = 1;
     let new = mem.edit(r);
     (new.path, new.realm, new.owner) = (path, realm, owner);
+    (new.object, new.shared, new.throws) = (Value::HOLE, Ref::NONE, 0);
     let above = window::window(interpreter, mem);
+    let home = match kind {
+        global::SHARED_WORKER => Home::SharedWorkerGlobalScope,
+        _ => Home::DedicatedWorkerGlobalScope,
+    };
     frames::within(interpreter, mem, realm, |interpreter, mem| {
-        window::begin_worker(interpreter, mem, above, r, [name, address]);
+        window::begin_worker(
+            interpreter,
+            mem,
+            above,
+            (r, home),
+            [given.name, given.address],
+        );
     });
-    let object = platform::make(interpreter, mem, Home::Worker, value(r));
     let site = window::site(interpreter, mem);
     let workers = *mem.get(site).workers;
     let free = workers.iter(mem).position(|v| v == Value::HOLE);
@@ -223,34 +310,28 @@ fn make(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let how = How {
         mode: How::SAME_ORIGIN,
         // Chrome 159 takes no notice of the word for a classic one, whose imports of others have none for another origin.
-        credentials: match is_module {
-            true => {
-                let mut all = request::CREDENTIALS.iter();
-                let found = all.position(|of| *of == credentials);
-                found.expect("a word of the enumeration") as u8
-            }
+        credentials: match given.is_module {
+            true => given.credentials,
             false => How::SAME_ORIGIN,
         },
         ..How::FETCH
     };
-    let request = Request::new(interpreter, mem, address, how);
-    request::keep_written(store, mem, request, given);
+    let request = Request::new(interpreter, mem, given.address, how);
+    request::keep_written(store, mem, request, given.written);
     let of = mem.edit(request);
     of.set_purpose(Use::Worker);
-    of.promise = Value::object(object);
+    of.promise = value(r);
     let new = mem.edit(r);
-    (new.number, new.object, new.state) = (number, Value::object(object), State::Comes as u16);
+    (new.number, new.state) = (number, State::Comes as u16);
     (new.request, new.script) = (request, Value::HOLE);
-    new.module = is_module.into();
-    request::ask(interpreter, mem, request);
-    platform::made(call, object)
+    new.module = given.is_module.into();
+    r
 }
 
 /// §10.2.4 "run a worker", "onComplete": the script came, or none.
 pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let store: &Store = interpreter.store;
-    let object = mem.get(r).promise;
-    let me = of(mem, object.as_object().expect("the worker that it is for"));
+    let me = for_whom(mem, r);
     if mem.get(me).is_ended() {
         return;
     }
@@ -297,8 +378,7 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
 
 /// The same behind the graph of a module worker, whose request `r` is: its answer is what the graph came to.
 pub fn loaded(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
-    let (object, answer) = (mem.get(r).promise, mem.get(r).answer);
-    let me = of(mem, object.as_object().expect("the worker that it is for"));
+    let (me, answer) = (for_whom(mem, r), mem.get(r).answer);
     if mem.get(me).is_ended() {
         return;
     }
@@ -315,7 +395,20 @@ pub fn loaded(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>)
 /// "onComplete", step 1: there is nothing for the worker to run.
 fn has_none(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Worker>) {
     let (owner, object) = (mem.get(r).owner, mem.get(r).object);
+    if !mem.get(r).shared.is_none() {
+        shared_worker::fails(interpreter, mem, r);
+        return ends(interpreter, mem, r);
+    }
     ends(interpreter, mem, r);
+    is_missed(interpreter, mem, (owner, object));
+}
+
+/// The task that fires `error` at an object of this realm that stands for a worker, whose script did not come.
+pub fn is_missed(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    (owner, object): (Ref<Realm>, Value),
+) {
     let machine = web(interpreter.store).dispatch;
     frames::within(interpreter, mem, owner, |interpreter, mem| {
         let flags = event::flag::CANCELABLE;
@@ -366,24 +459,43 @@ fn script_of(store: &Store, mem: &mut Mem, r: Ref<Request>, answer: Value) -> Op
 
 /// §10.2.4 "terminate a worker".
 pub fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Worker>) {
+    if let Some(realm) = stops(interpreter, mem, r) {
+        is_left(interpreter, mem, realm);
+    }
+}
+
+/// The same but for what its realm has, which is given where that did not end before.
+fn stops(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Worker>) -> Option<Ref<Realm>> {
     if mem.get(r).is_ended() {
-        return;
+        return None;
+    }
+    if mem.get(r).closes() && !mem.get(r).shared.is_none() {
+        shared_worker::is_closed(interpreter, mem, r);
     }
     let of = mem.edit(r);
     of.state = State::Ended as u16;
     let (realm, request, path) = (of.realm, of.request, of.path);
     mem.edit(path).is_over = 1;
     request::cancel(interpreter, mem, request);
-    frames::drop_requests(interpreter, mem, realm);
-    is_left(interpreter, mem, realm);
+    Some(realm)
 }
 
-/// The document or the worker of this realm is no more, and with it the workers that it made.
-pub fn is_left(interpreter: &mut Interpreter<'_>, mem: &mut Mem, owner: Ref<Realm>) {
-    let its = all(interpreter, mem).into_iter();
-    let its: Vec<_> = its.filter(|r| mem.get(*r).owner == owner).collect();
-    for r in its {
-        ends(interpreter, mem, r);
+/// The document or the worker of this realm is no more. So nobody waits for what it asked for, and the workers go that it made, each with its own,
+/// and the shared ones that it alone was connected to.
+pub fn is_left(interpreter: &mut Interpreter<'_>, mem: &mut Mem, realm: Ref<Realm>) {
+    let mut gone = vec![realm];
+    while let Some(realm) = gone.pop() {
+        frames::drop_requests(interpreter, mem, realm);
+        for r in all(interpreter, mem) {
+            let of = mem.get(r);
+            let is_over = match of.shared.some() {
+                Some(shared) => shared_worker::is_left_by(mem, shared, realm),
+                None => of.owner == realm,
+            };
+            if is_over {
+                gone.extend(stops(interpreter, mem, r));
+            }
+        }
     }
 }
 
@@ -464,15 +576,42 @@ pub fn runs(s: &mut Step<'_, '_>) -> Next {
                     s.call(Value::object(script), Value::object(global), &[], GOT, RAN)
                 }
                 Err(error) if throws => Next::Throw(error),
-                Err(error) => s.run(report, [error], GOT, RAN),
+                Err(error) => {
+                    if let Some(r) = shared_here(s.interpreter, s.mem) {
+                        shared_worker::fails(s.interpreter, s.mem, r);
+                    }
+                    s.run(report, [error], GOT, RAN)
+                }
             }
         }
         THREW => {
             let thrown = s.caught();
+            is_thrown(s.interpreter, s.mem);
             s.run(report, [thrown], GOT, RAN)
         }
         _ => Next::Return(Value::UNDEFINED),
     }
+}
+
+/// The shared worker whose realm runs, if it is one's.
+fn shared_here(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Worker>> {
+    of_realm(mem, interpreter.realm).filter(|r| !mem.get(*r).shared.is_none())
+}
+
+/// The script that the worker whose realm runs begins with ended by an exception, which is reported now.
+pub fn is_thrown(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    if let Some(r) = shared_here(interpreter, mem) {
+        mem.edit(r).throws = 1;
+    }
+}
+
+/// The worker whose realm runs, where who made it or connects to it hears of what is reported there now.
+pub fn who_tells(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Worker>> {
+    let is_heard = |r: &Ref<Worker>| {
+        let of = mem.get(*r);
+        of.shared.is_none() || of.throws != 0
+    };
+    of_realm(mem, interpreter.realm).filter(is_heard)
 }
 
 fn is_silent(mem: &Mem, object: Ref<Object>) -> bool {
@@ -492,6 +631,9 @@ pub fn says(s: &mut Step<'_, '_>) -> Next {
 /// are what `target::reported` has.
 pub fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, parts: Ref<Row>, known: Value) {
     let r = of_realm(mem, interpreter.realm).expect("a worker's realm runs");
+    if !mem.get(r).shared.is_none() {
+        return shared_worker::throws(interpreter, mem, r, parts);
+    }
     let (owner, object) = (mem.get(r).owner, mem.get(r).object);
     let machine = web(interpreter.store).worker_failed;
     // The value itself stays with the worker.
@@ -540,22 +682,23 @@ pub const GLOBAL: &[Built] = &[
 /// §10.2.1.2 Dedicated workers and the DedicatedWorkerGlobalScope interface.
 pub const DEDICATED: &[Built] = &[
     steps("postMessage", 1, |s| channel::post(s, Kind::Global)),
-    does("name", |call| {
-        Ok(window::visited_value(
-            call.interpreter,
-            call.mem,
-            "window.name",
-        ))
-    }),
-    does("close", |call| {
-        let window = window::window(call.interpreter, call.mem);
-        let r = call.mem.get(window).worker;
-        if call.mem.get(r).goes_on() {
-            call.mem.edit(r).state = State::Closes as u16;
-        }
-        Ok(Value::UNDEFINED)
-    }),
+    NAME,
+    CLOSE,
 ];
+
+pub const NAME: Built = does("name", |call| {
+    let (interpreter, mem) = (&*call.interpreter, &*call.mem);
+    Ok(window::visited_value(interpreter, mem, "window.name"))
+});
+
+pub const CLOSE: Built = does("close", |call| {
+    let window = window::window(call.interpreter, call.mem);
+    let r = call.mem.get(window).worker;
+    if call.mem.get(r).goes_on() {
+        call.mem.edit(r).state = State::Closes as u16;
+    }
+    Ok(Value::UNDEFINED)
+});
 
 /// §10.3.1 Importing scripts and libraries: each is asked for at once, and run in its turn.
 fn imports(s: &mut Step<'_, '_>) -> Next {

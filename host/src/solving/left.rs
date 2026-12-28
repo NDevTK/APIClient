@@ -83,6 +83,18 @@ impl Stands {
         self.going.push((document, None, now + HELD));
     }
 
+    /// Whether it is shown, and all that it stands in.
+    pub fn is_shown(&self, document: Document) -> bool {
+        let mut of = Some(document);
+        while let Some(here) = of {
+            if self.gone.has(here) || self.going.iter().any(|(gone, ..)| *gone == here) {
+                return false;
+            }
+            of = self.around.get(&here).copied();
+        }
+        true
+    }
+
     /// Whether this one is heard, which speaks now.
     pub fn hears(&mut self, document: Document, now: Instant) -> bool {
         let is_over =

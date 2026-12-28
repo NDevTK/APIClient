@@ -164,6 +164,8 @@ choice! {
         /// Of the script that a dedicated worker begins with, which has the mode "same-origin". Where one comes, the worker is a document
         /// to the zone, as a frame's is: `ToRenderer::FrameIs`.
         Worker = 14,
+        /// The same of a shared one.
+        SharedWorker = 17,
         /// Of a report of what a Content Security Policy forbids, whose answer nobody hears.
         Report = 15,
         /// Of no resource: what a script does to its caches, a `caches::Does`, and what came of it. It never leaves the zone.

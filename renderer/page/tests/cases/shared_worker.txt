@@ -1,0 +1,53 @@
+# Google Chrome for Testing 159.0.8154.112
+no arguments: false TypeError Failed to construct 'SharedWorker': 1 argument required, but only 0 present.
+called: false TypeError Failed to construct 'SharedWorker': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+no address: true SyntaxError Failed to construct 'SharedWorker': 'http://[' is not a valid URL.
+another origin: true SecurityError Failed to construct 'SharedWorker': Script at 'http://a.test/a.js' cannot be accessed from origin 'OWN'.
+a wrong type: false TypeError Failed to construct 'SharedWorker': Failed to read the 'type' property from 'WorkerOptions': The provided value 'x' is not a valid enum value of type WorkerType.
+wrong cookies: false TypeError Failed to construct 'SharedWorker': Failed to read the 'sameSiteCookies' property from 'SharedWorkerOptions': The provided value 'x' is not a valid enum value of type SharedWorkerSameSiteCookies.
+credentials,name,type,extendedLifetime,sameSiteCookies constructor,onerror,port 1 undefined
+[object SharedWorker] true MessagePort
+one undefined undefined true true SharedWorkerGlobalScope [object SharedWorkerGlobalScope]
+one SharedWorkerGlobalScope SharedWorkerGlobalScope WorkerGlobalScope EventTarget Object
+one true true undefined
+one postMessage false,close true,name true,onmessage false,onconnect true,fetch false,requestAnimationFrame false
+one constructor
+one its name OWN/shared_worker_global.js?a=1#b OWN/shared_worker_global.js?a=1#b OWN true false object
+one TypeError: Failed to construct 'SharedWorkerGlobalScope': Illegal constructor
+one undefined undefined function undefined undefined object object
+one came
+one connect true connect MessageEvent  true true 1 true true false false true true
+one had | [object Object]
+one throws
+one 200 OWN/shared_worker_imported.js
+one waits
+two connect true connect MessageEvent  true true 1 true true false false true true
+one from another
+another name undefined undefined true true SharedWorkerGlobalScope [object SharedWorkerGlobalScope] | SharedWorkerGlobalScope SharedWorkerGlobalScope WorkerGlobalScope EventTarget Object | true true undefined | postMessage false,close true,name true,onmessage false,onconnect true,fetch false,requestAnimationFrame false | constructor | x OWN/shared_worker_global.js?a=1#b OWN/shared_worker_global.js?a=1#b OWN true false object | TypeError: Failed to construct 'SharedWorkerGlobalScope': Illegal constructor | undefined undefined function undefined undefined object object | came | connect true connect MessageEvent  true true 1 true true false false true true
+another fragment undefined undefined true true SharedWorkerGlobalScope [object SharedWorkerGlobalScope] | SharedWorkerGlobalScope SharedWorkerGlobalScope WorkerGlobalScope EventTarget Object | true true undefined | postMessage false,close true,name true,onmessage false,onconnect true,fetch false,requestAnimationFrame false | constructor | its name OWN/shared_worker_global.js?a=1#c OWN/shared_worker_global.js?a=1#c OWN true false object | TypeError: Failed to construct 'SharedWorkerGlobalScope': Illegal constructor | undefined undefined function undefined undefined object object | came | connect true connect MessageEvent  true true 1 true true false false true true
+another type error | Event | true | true | false |  |  |  |  | false
+another credentials error | Event | true | true | false |  |  |  |  | false
+another lifetime error | Event | true | true | false |  |  |  |  | false
+no script error | Event | true | true | false |  |  |  |  | false
+wrong syntax error | Event | true | true | false |  |  |  |  | false
+throws error | ErrorEvent | true | true | false | Uncaught Error: x | blob:UUID | 1 |  | true
+throws goes on
+handled Uncaught Error: y
+handled nothing
+twice 1 error | ErrorEvent | true | true | false | Uncaught Error: own | blob:UUID | 1 |  | true
+twice 2 error | ErrorEvent | true | true | false | Uncaught Error: own | blob:UUID | 1 |  | true
+twice 1 goes on
+twice 2 goes on
+twice 1 error | ErrorEvent | true | true | false | Uncaught Error: beside | blob:UUID | 1 |  | true
+twice 2 error | ErrorEvent | true | true | false | Uncaught Error: beside | blob:UUID | 1 |  | true
+wrong within error | Event | true | true | false |  |  |  |  | false
+wrong module error | Event | true | true | false |  |  |  |  | false
+module string | OWN/shared_worker_module.js | true | 
+rejects error,ErrorEvent,true,true,false,Uncaught Error: x,blob:UUID,1,,true goes on
+data null data:text/javascript
+one closed
+one nothing
+three 10
+for the frame,it came
+frames 1 2 3 1
+done

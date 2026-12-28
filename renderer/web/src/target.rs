@@ -914,7 +914,7 @@ pub fn reported(s: &mut Step<'_, '_>) -> Next {
         s.mem.edit(window).reports = 0;
     }
     let is_open = s.at(GOT) == Value::TRUE;
-    if let Some(me) = worker::of_realm(s.mem, s.interpreter.realm) {
+    if let Some(me) = worker::who_tells(s.interpreter, s.mem) {
         let own = is_open.then(|| [s.at(A), s.at(B)]);
         let beside = std::mem::take(&mut s.mem.edit(me).thrown_beside);
         // Chrome 159 tells of what a listener threw behind what it heard of.
@@ -927,6 +927,7 @@ pub fn reported(s: &mut Step<'_, '_>) -> Next {
         for [parts, known] in Vec::from_iter(all).as_chunks::<2>().0 {
             worker::fails(s.interpreter, s.mem, Row::at(*parts), *known);
         }
+        s.mem.edit(me).throws = 0;
         return Next::Return(Value::UNDEFINED);
     }
     if !is_open {

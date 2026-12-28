@@ -268,6 +268,11 @@ impl Windows {
         id.map(|id| self.outermost(id))
     }
 
+    /// Whether the window is not closed.
+    pub fn is_there(&self, id: Id) -> bool {
+        self.all.contains_key(&id)
+    }
+
     /// The page that has the document of a tab, and the number of its window there.
     pub fn shown(&self, tab: Id) -> Option<(PageId, Navigable)> {
         let page = self.all.get(&tab)?.shown?;
