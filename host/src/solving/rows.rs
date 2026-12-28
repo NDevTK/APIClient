@@ -95,6 +95,8 @@ fn step(of: &Step) -> attack::Step {
             }
         }
         Step::Click { on } => act(attack::Gesture::Click, on),
+        Step::Type { on, text } => act(attack::Gesture::Type(Some(text.to_string())), on),
+        Step::Choose { on, text } => act(attack::Gesture::Choose(text.to_string()), on),
         Step::Press { on, key } => {
             let key = match key {
                 Key::Enter => attack::Key::Enter,
@@ -153,7 +155,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
 }
 
 fn is_attackers(source: &SourceOf) -> bool {
-    source.class != Class::Other
+    matches!(source.class, Class::Attacker | Class::Address)
 }
 
 /// The names on the way that a JSON pointer (RFC 6901) goes.

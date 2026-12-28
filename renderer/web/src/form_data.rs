@@ -269,8 +269,9 @@ fn fields(
             .filter(|(option, is)| *is && !states.is_disabled(*option))
             .map(|(option, _)| option)
             .collect();
+        let is_one = chosen.len() == 1;
         for option in chosen {
-            let value = control::value(store, mem, option);
+            let value = control::value(store, mem, if is_one { r } else { option });
             list.push([name, value]);
         }
         return;

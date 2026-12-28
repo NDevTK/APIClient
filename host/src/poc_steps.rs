@@ -101,6 +101,7 @@ fn act(act: &Act) -> String {
         Gesture::Blur => format!("Focus {at}, then move the focus elsewhere"),
         Gesture::Type(None) => format!("Type into {at}"),
         Gesture::Type(Some(text)) => format!("Type {text} into {at}"),
+        Gesture::Choose(text) => format!("Choose {text} in {at}"),
         Gesture::Enter => format!("Type into {at}, then move the focus out of it"),
         Gesture::Key => format!("Press a key in {at}"),
         Gesture::KeyUp => format!("Press and release a key in {at}"),
