@@ -38,14 +38,6 @@ impl Text {
     pub fn units(&self) -> impl Iterator<Item = u16> + '_ {
         (0..self.len()).filter_map(|i| self.unit(i))
     }
-
-    /// Whether it says this, without a `Text` of it made to compare.
-    pub fn is(&self, text: &str) -> bool {
-        match self {
-            Text::Latin1(bytes) if text.is_ascii() => **bytes == *text.as_bytes(),
-            _ => self.units().eq(text.encode_utf16()),
-        }
-    }
 }
 
 impl From<&str> for Text {
@@ -77,8 +69,5 @@ mod tests {
             (2, Some(0xD800), "a\u{FFFD}")
         );
         assert_eq!(Text::from("a\u{1F600}").to_string(), "a\u{1F600}");
-        let is = |text: &str, other| Text::from(text).is(other);
-        assert!(is("form", "form") && is("caf\u{e9}", "caf\u{e9}") && is("\u{1F600}", "\u{1F600}"));
-        assert!(!is("form", "for") && !is("caf\u{e9}", "caf\u{c3}\u{a9}") && !is("", "a"));
     }
 }

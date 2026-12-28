@@ -28,10 +28,8 @@ use renderer_heap::{Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Next, OWN, Step, operands};
-use renderer_js::map::Map;
 use renderer_js::need;
-use renderer_js::object::{Class, Object, ObjectValue, tag};
-use renderer_js::property;
+use renderer_js::object::{Class, Object, ObjectValue};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -1110,96 +1108,26 @@ pub fn named(
     if name == Name::EMPTY {
         return None;
     }
-    let past = is_form.then(|| past_name(store, mem, form, name)).flatten();
-    // Pages read keys of their own of a form, which no control has for a name.
-    if past.is_none() && !node::has_name(store, mem, mem.get(form).owner(), name) {
-        return None;
-    }
+    let said = store.text(name).to_string();
     let states = States { store, mem };
     let is = |r: &Ref<Node>| {
-        [Name::ID, Name::NAME].iter().any(|of| {
-            let value = attributes::get(states.mem, *r, QName::plain(*of));
-            value.is_some_and(|value| match value.as_name() {
-                Some(value) => value == name.0,
-                None => text::whole(store, states.mem, value) == *store.text(name),
-            })
-        })
+        ["id", "name"]
+            .iter()
+            .any(|of| states.text(*r, of).as_ref() == Some(&said))
     };
-    let within = |root| {
-        let all = states.tree(root);
-        all.filter(|r| states.mem.get(*r).is_a(Kind::Element) && is(r))
-    };
-    let mut all: Vec<_> = within(states.root(form))
-        .filter(|r| is_shown(states, *r) && states.form(*r) == Some(form))
-        .collect();
+    let mut all = states.controls(form, is_shown);
+    all.retain(is);
     if all.is_empty() && is_form {
-        all = within(form)
-            .filter(|r| states.is_one(*r, &["img"]))
+        let images = |states: States<'_>, r: Ref<Node>| states.is_one(r, &["img"]);
+        all = states
+            .tree(form)
+            .filter(|r| states.mem.get(*r).is_a(Kind::Element))
             .collect();
-    }
-    // The standard notes a name that one element has, and Chrome 159 the first of several as well.
-    if let Some(first) = all.first().filter(|r| is_form && past != Some(**r)) {
-        note_past_name(interpreter, mem, form, name, *first);
+        all.retain(|r| images(states, *r) && is(r));
     }
     match all[..] {
-        [] => past.map(Value::object),
+        [] => None,
         [one] => Some(Value::object(one)),
         _ => Some(collection::radios(interpreter, mem, form, name)),
-    }
-}
-
-/// HTML §4.10.3 The form element, "past names map": under this key a form keeps a map from the names that a script asked it for to the one
-/// element that had each.
-fn past_names(store: &Store, mem: &Mem, form: Ref<Node>) -> Option<Ref<Map>> {
-    let kept = property::kept(store, mem, form, platform::own_name(store, "past names"))?;
-    kept.as_handle::<{ tag::STATE }, _>()
-}
-
-/// The element that the form had by the name before, unless it is another form's now.
-///
-/// Residual: an entry is let go of only when the name goes to another element, so that of an element which left the form and came back holds
-/// again. The diff that has a removal and a change of `form` tell the form that a control leaves takes it out there; until then a script that
-/// takes a renamed control out and puts it back reads it by its first name, where Chrome has undefined.
-fn past_name(store: &Store, mem: &Mem, form: Ref<Node>, name: Name) -> Option<Ref<Node>> {
-    let entry = Map::get(
-        store,
-        mem,
-        past_names(store, mem, form)?,
-        Value::name(name.0),
-    )?;
-    let r = node::of_value(entry.value);
-    let states = States { store, mem };
-    let is_within = || states.ancestors(r).any(|above| above == form);
-    let is_its = match states.is_one(r, &["img"]) {
-        true => is_within(),
-        false => states.form(r) == Some(form),
-    };
-    is_its.then_some(r)
-}
-
-fn note_past_name(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    form: Ref<Node>,
-    name: Name,
-    r: Ref<Node>,
-) {
-    let store = interpreter.store;
-    let all = past_names(store, mem, form).unwrap_or_else(|| {
-        let new = Map::new(mem);
-        let key = platform::own_name(store, "past names");
-        platform::keep(
-            interpreter,
-            mem,
-            form,
-            key,
-            Value::handle::<{ tag::STATE }, _>(new),
-        );
-        new
-    });
-    let (name, r) = (Value::name(name.0), Value::object(r));
-    match Map::find(store, mem, all, name) {
-        Some(at) => Map::set(mem, all, at, r, Value::HOLE),
-        None => _ = Map::add(store, mem, all, name, r, Value::HOLE),
     }
 }
