@@ -48,6 +48,10 @@ await step('a tab alone goes into the strip of another window, whose own window 
 await step('and has the keys there', ['window 1', key('e')], ['taken key e 3']);
 await seen('where it is drawn', [], [[500, 400]], '1000x700 00ffff');
 await step('a tab alone takes its window along', ['window 2', ...drag('60 18', '160 118')], ['[window 2] @STANDS 100 100 1000 700']);
-await step('each window closes alone', ['close', 'window 1', 'close', 'window 3', key('f')], ['[window 2] @CLOSED', 'apart key f 1']);
+await step('a window with two tabs closes, and Ctrl+Shift+T has it again, of which one tab loads', ['window 1', 'close', 'wait 500', 'window 3', ...held(CONTROL, ...held(SHIFT, 'key T KeyT 84'))], ['[window 6] @OPENED 0 0 1000 700', 'taken loads visible false true'], ['first loads visible false true', 'first loads hidden false true']);
+await step('the other loads as the person goes to it', ['window 6', ...click(300, 18)], ['first loads visible false true', 'taken hidden']);
+await step('a tab of it closes', held(CONTROL, 'key w KeyW 87'), ['taken visible']);
+await step('and from another window comes back into it', ['window 3', ...held(CONTROL, ...held(SHIFT, 'key T KeyT 84'))], ['first loads visible false true', '[window 6] @RAISED']);
+await step('each window closes alone', ['window 2', 'close', 'window 6', 'close', 'window 3', key('f')], ['[window 2] @CLOSED', '[window 6] @CLOSED', 'apart key f 1']);
 await step('and the last ends the session', ['close'], ['[window 3] @CLOSED']);
 await ends();
