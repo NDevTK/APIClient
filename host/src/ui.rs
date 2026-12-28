@@ -45,6 +45,8 @@ pub enum PersonAct {
     Painted,
     /// The window shows this of the page.
     Sees(Sees),
+    /// The window wants to know, by this number, when the document is drawn as it is now.
+    Draws(Root, u32),
     Picker(Picked),
     /// The text of the clipboard came, for a paste of theirs into this page, or into the field of the window's own that has the keys.
     Pastes(Option<Root>, String),
@@ -66,6 +68,8 @@ pub struct Link {
     pub open_menu: Box<dyn Fn(context_menu::Offer) + Send>,
     /// This document, of a tab or of a frame in one, is there no more.
     pub lets_go: Box<dyn Fn(Root) + Send>,
+    /// The document has what `PersonAct::Draws` asked by the first number in its frame of the second.
+    pub is_drawn: Box<dyn Fn(Root, u32, u32) + Send>,
     /// Says why nothing else is shown yet.
     pub say: Box<dyn Fn(&'static str) + Send>,
     /// Has the pointer look so over the page or the panel.
@@ -92,6 +96,7 @@ enum Told {
     Picks(Option<Offer>),
     Menu(context_menu::Offer),
     Gone(Root),
+    Drawn(Root, u32, u32),
     Says(&'static str),
     /// The pointer looks so over the page or the panel.
     Cursor(Area, Cursor),
@@ -144,6 +149,9 @@ pub struct Ui {
     menu: Option<context_menu::Open>,
     /// Something of the window is another than the pictures in it.
     is_other: bool,
+    /// The last number of `PersonAct::Draws`, and what it was asked of while somebody waits for that: each document with the frame that has it.
+    asks: u32,
+    asked: BTreeMap<Root, Option<u32>>,
 }
 
 /// The pointer over what says nothing of it.
@@ -196,6 +204,8 @@ pub fn ends(
         confirming: None,
         menu: None,
         is_other: true,
+        asks: 0,
+        asked: BTreeMap::new(),
     };
     // A window whose loop has ended is told nothing.
     let teller = || {
@@ -210,7 +220,7 @@ pub fn ends(
     let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
     let (goes, picks) = (teller(), teller());
     let (raises, fills) = (window.clone(), window.clone());
-    let menus = teller();
+    let (menus, drawn) = (teller(), teller());
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
@@ -219,6 +229,7 @@ pub fn ends(
         pick: Box::new(move |offer| picks(Told::Picks(offer))),
         open_menu: Box::new(move |offer| menus(Told::Menu(offer))),
         lets_go: Box::new(move |root| goes(Told::Gone(root))),
+        is_drawn: Box::new(move |root, number, frame| drawn(Told::Drawn(root, number, frame))),
         say: Box::new(move |text| says(Told::Says(text))),
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
         raise: Box::new(move || {
@@ -834,8 +845,9 @@ impl Shell for Ui {
                 told,
                 Told::Page(_) | Told::Panel(_) | Told::Title(_) | Told::Gone(_)
             );
-            self.is_other |= !is_picture && !matches!(told, Told::Cursor(..));
-            repaint |= !matches!(told, Told::Cursor(..));
+            let is_seen = !matches!(told, Told::Cursor(..) | Told::Drawn(..));
+            self.is_other |= !is_picture && is_seen;
+            repaint |= is_seen;
             match told {
                 Told::Shows(shown) => {
                     let screen = Screen::of(&shown, self.parts);
@@ -884,6 +896,13 @@ impl Shell for Ui {
                     let is_its = |_: &Root, of: &mut TabView| of.page.root() == Some(root);
                     self.pages.extract_if(.., is_its).for_each(drop);
                     self.pages.values_mut().for_each(|of| of.gone(root));
+                }
+                Told::Drawn(root, number, frame) => {
+                    if number == self.asks
+                        && let Some(of) = self.asked.get_mut(&root)
+                    {
+                        *of = Some(frame);
+                    }
                 }
                 Told::Says(text) => self.said = text,
                 Told::Cursor(over, cursor) => {
@@ -998,9 +1017,34 @@ impl Shell for Ui {
         }
     }
 
-    fn is_whole(&self) -> bool {
+    fn is_whole(&mut self) -> bool {
+        let Some((shown, _)) = &self.shown else {
+            return false;
+        };
+        if shown.page != Page::Runs {
+            // Words of the browser's, or nothing.
+            return !shown.front_tab().is_loading;
+        }
         let page = self.front.and_then(|of| self.pages.get(&of));
-        self.shows_page() && page.is_some_and(TabView::is_whole)
+        let page = page.filter(|of| self.shows_page() && of.is_whole());
+        let Some(page) = page else {
+            return false;
+        };
+        let shown = page.frames();
+        if !shown.keys().eq(self.asked.keys()) {
+            self.asks += 1;
+            self.asked = shown.into_keys().map(|root| (root, None)).collect();
+            for root in self.asked.keys().copied().collect::<Vec<_>>() {
+                self.act(PersonAct::Draws(root, self.asks));
+            }
+            return false;
+        }
+        let has = |(root, shown): (&Root, &u32)| self.asked[root].is_some_and(|of| of <= *shown);
+        let is_whole = shown.iter().all(has);
+        if is_whole {
+            self.asked.clear();
+        }
+        is_whole
     }
 
     fn closed(&mut self) {

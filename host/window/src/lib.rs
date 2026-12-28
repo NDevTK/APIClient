@@ -207,8 +207,9 @@ pub trait Shell {
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part>;
     /// What the pointer looks like where it is.
     fn cursor(&self) -> Cursor;
-    /// Whether the page before the person is there, with all that is in it. Before its first picture a press reaches no page.
-    fn is_whole(&self) -> bool;
+    /// Whether the page before the person is there as it was when this was asked first, with all that is in it: its pictures are decoded and
+    /// drawn. It is asked again until that is so. Before its first picture a press reaches no page.
+    fn is_whole(&mut self) -> bool;
     /// The person asked to close the window; it stays open, and the loop ends once `Waker::close` closes it.
     fn closed(&mut self);
 }
