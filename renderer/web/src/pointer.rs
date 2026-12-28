@@ -20,7 +20,7 @@ use crate::target::{self, OUTSIDE};
 use crate::temporal;
 use crate::view;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
-use crate::{frames, hover, others, pace, picker, rendering, scroll_bar, tasks, window};
+use crate::{frames, others, pace, picker, rendering, scroll_bar, tasks, window};
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
@@ -431,9 +431,6 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             }
             if let Some(cursor) = cursor.filter(|_| !is_inside) {
                 happened(s.interpreter, s.mem, || Happened::Cursor(cursor));
-            }
-            if old != found {
-                hover::goes(s, old, found.filter(|_| !is_inside));
             }
             let mut plan = Plan {
                 store,

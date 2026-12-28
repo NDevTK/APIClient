@@ -404,11 +404,6 @@ pub enum Happened {
     Cursor(&'static str),
     /// A script has the window of its popup stand so: see `window_features`.
     Places(Bounds),
-    /// What is under the pointer from now on leads there and has these words, each empty for none.
-    Under {
-        link: String,
-        title: String,
-    },
     /// A text goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
     /// page just now.
     Copies(String),

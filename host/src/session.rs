@@ -46,7 +46,7 @@ use crate::download_name::{self, Asked};
 use crate::downloads::{self, Downloads, From};
 use crate::edit_line::Field;
 use crate::fetch::{
-    DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type, get,
+    DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, address_of, computed_type, get,
     origin_of_url, serialized_origin, site_of_origin, type_is_inside,
 };
 use crate::file_chooser::{self, Accept, FileChooser, Giving};
@@ -59,7 +59,7 @@ use crate::navigation_controller::{Entry, NavigationController, NavigationId, Wi
 use crate::opener_policy::{self, Stands};
 use crate::own_page::OwnPage;
 use crate::page_dialog::{self, Asker, By, PageDialog, SignIn};
-use crate::page_leave::{self, Load, PageLeave, Why};
+use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_page::PanelPage;
@@ -267,31 +267,6 @@ const BESIDE: u32 = 4;
 /// How long a reading of the machine's free memory holds.
 const READING: Duration = Duration::from_millis(100);
 
-/// What the page has under the pointer: where a link leads, and words for it, which are shown once the pointer rests there.
-struct Under {
-    link: String,
-    title: String,
-    due: Instant,
-}
-
-/// How long it rests: views::TooltipController's delay.
-const RESTS: Duration = Duration::from_millis(500);
-
-impl Under {
-    fn nothing() -> Under {
-        Under {
-            link: String::new(),
-            title: String::new(),
-            due: Instant::now(),
-        }
-    }
-
-    /// When the words are to be shown that are not yet.
-    fn due(&self) -> Option<Instant> {
-        (!self.title.is_empty() && self.due > Instant::now()).then_some(self.due)
-    }
-}
-
 /// How the person came to name an address.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Named {
@@ -325,9 +300,6 @@ struct View {
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
     areas: [[u32; 2]; 3],
     display: Option<Display>,
-    under: Under,
-    /// When the window has to show another state for that alone.
-    tells_at: Option<Instant>,
     /// Whether another state than the one shown last is to be shown, and the same of the panel's, which waits until that has drawn its last.
     changed: bool,
     is_panel_due: bool,
@@ -457,8 +429,6 @@ impl View {
             panel_width,
             areas: [[0; 2]; 3],
             display: None,
-            under: Under::nothing(),
-            tells_at: None,
             changed: true,
             is_panel_due: false,
             has_news: false,
@@ -843,7 +813,13 @@ impl Session {
             is_attack: by == Named::Attack,
             ..Entry::default()
         };
-        self.load(tab, entry, CacheMode::Default, (navigation, true), None);
+        self.load(
+            tab,
+            entry,
+            CacheMode::Default,
+            (navigation, Whose::Person),
+            None,
+        );
     }
 
     /// The person came to a page by an act of theirs or of the page's, which a window alone keeps.
@@ -901,14 +877,10 @@ impl Session {
         tab: TabId,
         entry: Entry,
         cache_mode: CacheMode,
-        (navigation, is_person): (NavigationId, bool),
+        (navigation, whose): (NavigationId, Whose),
         form: Option<Form>,
     ) {
         self.is_changed(tab);
-        let is_seen = self.tabs.is_active(tab);
-        if let Some(view) = self.view_mut(tab).filter(|_| is_seen) {
-            view.under = Under::nothing();
-        }
         let of = &mut self.tabs[tab];
         of.loads.clone_from(&entry.address);
         of.is_anew = cache_mode == CacheMode::Reload;
@@ -920,7 +892,7 @@ impl Session {
             entry,
             cache_mode,
             navigation,
-            is_person,
+            whose,
         };
         if kept.is_some() && is_again {
             if self.views.is_empty() {
@@ -932,7 +904,7 @@ impl Session {
             let shown = page_dialog::sends_again();
             return self.shows_dialog(tab, PageDialog::of(shown, By::Resend));
         }
-        self.leaves_page_for(tab, Why::Loads(Box::new(load)), is_person);
+        self.leaves_page_for(tab, Why::Loads(Box::new(load)), whose == Whose::Person);
     }
 
     /// The page of the tab, where there is one, is to be left. Its documents are asked first whether they want the person to be asked.
@@ -1060,7 +1032,7 @@ impl Session {
             page_leave::Then::Asks => {
                 let (shown, is_pages) = (
                     of.why.shown(),
-                    matches!(&of.why, Why::Loads(load) if !load.is_person),
+                    matches!(&of.why, Why::Loads(load) if load.whose != Whose::Person),
                 );
                 self.closes_dialog(tab);
                 if !is_pages {
@@ -1115,7 +1087,7 @@ impl Session {
             entry,
             cache_mode,
             navigation,
-            is_person,
+            whose,
             form,
         } = load;
         if !self.tabs[tab].history.is_ongoing(navigation) {
@@ -1125,7 +1097,7 @@ impl Session {
             address: &entry.address,
             cache_mode,
             by: entry.by.as_ref(),
-            is_person,
+            whose,
             form,
         });
         let fetch = self.zone.begin(&mut self.net, request, None);
@@ -1642,13 +1614,15 @@ impl Session {
         );
     }
 
-    /// The key of an origin's storage: Storage Standard §5 "storage key", in which a document within one of another site has the page's too.
-    fn storage_key(document: &DocumentRecord, top_level_site: &str) -> String {
+    /// The key of an origin's storage: Storage Standard §5 "storage key", in which a document within one of another site has the page's too. An
+    /// origin that is no one else's has none.
+    fn storage_key(document: &DocumentRecord, top_level_site: &str) -> Option<String> {
+        address_of(&document.origin)?;
         let origin = serialized_origin(&document.origin);
-        match document.is_cross_site {
+        Some(match document.is_cross_site {
             true => format!("{origin}^{top_level_site}"),
             false => origin,
-        }
+        })
     }
 
     /// What the page finds as it opens, from the zone's own stores. `of`: for a document in a frame.
@@ -1661,6 +1635,10 @@ impl Session {
     ) -> Option<Opens> {
         let own = site_of_origin(&document.record.origin);
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
+        let items = |of: &StorageAreas| match &origin {
+            Some(origin) => of.items(origin),
+            None => List::new(Vec::new()).expect("nothing is no more than there may be"),
+        };
         let cookies = self.zone.document_cookies(&document.record);
         let (before, behind) = self.tabs[tab].history.around();
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
@@ -1690,8 +1668,8 @@ impl Session {
             kind,
             referrer: Str::new(&document.referrer[..])?,
             cookies: List::new(cookies.into_iter().map(Str::new).collect::<Option<_>>()?)?,
-            local: self.local.items(&origin),
-            session: self.tabs[tab].session.items(&origin),
+            local: items(&self.local),
+            session: items(&self.tabs[tab].session),
             state: Bytes::new(state)?,
             before: count(before),
             behind: count(behind),
@@ -1883,7 +1861,6 @@ impl Session {
             }
             Did::Captures { is_held } => return self.solving.captures((page, of), is_held),
             Did::Cursor { name } => return self.points((page, of), &name),
-            Did::Under { link, title } => return self.is_under((page, of), &link, &title),
             Did::Copies { text } => return self.copies((page, of), &text),
             Did::Menu { asked } => return self.opens_menu((page, of), asked),
             Did::Found {
@@ -1931,7 +1908,6 @@ impl Session {
         let Some(tab) = self.tab_of((page, of)) else {
             return;
         };
-        let origin = serialized_origin(&document.origin);
         match did {
             Did::Title { title } => {
                 let of = &mut self.tabs[tab];
@@ -1960,12 +1936,9 @@ impl Session {
             }
             Did::Cookie { cookie } => self.sets_cookie(page, &document, &cookie),
             Did::Stored { area, key, value } => {
-                self.stored(
-                    (Some(tab), page),
-                    (area, key, value),
-                    &origin,
-                    &document.url,
-                );
+                // No other site is around it.
+                let origin = Session::storage_key(&document, "");
+                self.stored((Some(tab), page), (area, key, value), origin, &document.url);
             }
             Did::Entry {
                 address,
@@ -1979,8 +1952,8 @@ impl Session {
                 };
                 let address = address.to_string();
                 let history = &mut self.tabs[tab].history;
-                history.stands(address.clone(), state.to_vec(), how);
-                if how == Goes::Pushed && !self.tabs[tab].history.is_attack() {
+                let is_there = history.stands(address.clone(), state.to_vec(), how);
+                if is_there && how == Goes::Pushed && !self.tabs[tab].history.is_attack() {
                     self.visits(tab, &address, false);
                 }
                 self.is_changed(tab);
@@ -1992,7 +1965,7 @@ impl Session {
                         by: Some(document),
                         ..entry
                     };
-                    let by = (navigation, false);
+                    let by = (navigation, Whose::Page { is_active: false });
                     self.load(tab, entry, CacheMode::NoCache, by, None);
                 }
             }
@@ -2004,7 +1977,6 @@ impl Session {
             | Did::Tabs { .. }
             | Did::Passes { .. }
             | Did::Cursor { .. }
-            | Did::Under { .. }
             | Did::Copies { .. }
             | Did::Menu { .. }
             | Did::Found { .. }
@@ -2025,7 +1997,7 @@ impl Session {
             Did::Goes { delta } => {
                 let history = &mut self.tabs[tab].history;
                 if let Some((navigation, entry)) = history.traverse_by_delta(delta.0, false) {
-                    let by = (navigation, true);
+                    let by = (navigation, Whose::Page { is_active: true });
                     self.load(tab, entry, CacheMode::Default, by, None);
                 }
             }
@@ -2367,7 +2339,7 @@ impl Session {
             Did::Stored { area, key, value } => {
                 let origin = Session::storage_key(document, site);
                 let tab = tab.and_then(|tab| self.tab_with(tab));
-                self.stored((tab, page), (area, key, value), &origin, &document.url);
+                self.stored((tab, page), (area, key, value), origin, &document.url);
             }
             did => unreachable!("{did:?} is not taken of such a page"),
         }
@@ -2379,15 +2351,18 @@ impl Session {
         &mut self,
         (tab, page): (Option<TabId>, solving::PageId),
         (area, key, value): Wrote,
-        origin: &str,
+        origin: Option<String>,
         by: &str,
     ) {
+        let Some(origin) = origin else {
+            return;
+        };
         let areas = match (&area, tab) {
             (Area::Local, _) => &mut self.local,
             (Area::Session, Some(tab)) => &mut self.tabs[tab].session,
             (Area::Session, None) => return,
         };
-        areas.stored(origin, (key.as_deref(), value.as_deref()));
+        areas.stored(&origin, (key.as_deref(), value.as_deref()));
         if area == Area::Local {
             let by = Str::cut(by);
             let stores = Stores::Stored {
@@ -2397,7 +2372,7 @@ impl Session {
                 by,
             };
             self.solving.stored(page, &stores, |document, site| {
-                Session::storage_key(document, site) == origin
+                Session::storage_key(document, site).as_ref() == Some(&origin)
             });
         }
     }
@@ -2444,19 +2419,6 @@ impl Session {
         }
     }
 
-    /// The page says what is under the pointer, which the window shows where the person sees that page.
-    fn is_under(&mut self, root: Root, link: &str, title: &str) {
-        let seen = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
-        if let Some(view) = seen.and_then(|tab| self.view_mut(tab)) {
-            view.under = Under {
-                link: kept_as(link).unwrap_or_default(),
-                title: title.trim().to_owned(),
-                due: Instant::now() + RESTS,
-            };
-            view.changed = true;
-        }
-    }
-
     /// The document that a frame shows did something. Its title and its icon are nothing of the page's.
     ///
     /// Residual. Not covered: its entries are none of the page's session history, `history.back()` in it does nothing, and one that a form brought is
@@ -2479,12 +2441,7 @@ impl Session {
                 let site = self.solving.site((page, of));
                 let origin = Session::storage_key(document, &site);
                 if let Some(tab) = self.tab_of((page, of)) {
-                    self.stored(
-                        (Some(tab), page),
-                        (area, key, value),
-                        &origin,
-                        &document.url,
-                    );
+                    self.stored((Some(tab), page), (area, key, value), origin, &document.url);
                 }
             }
             Did::Reloads => {
@@ -2684,7 +2641,7 @@ impl Session {
             tab,
             entry,
             CacheMode::Default,
-            (navigation, false),
+            (navigation, Whose::Page { is_active: false }),
             Some(form),
         );
     }
@@ -3023,7 +2980,13 @@ impl Session {
         if std::mem::take(&mut self.tabs[tab].is_restored)
             && let Some((navigation, entry)) = self.tabs[tab].history.again()
         {
-            self.load(tab, entry, CacheMode::Default, (navigation, true), None);
+            self.load(
+                tab,
+                entry,
+                CacheMode::Default,
+                (navigation, Whose::Person),
+                None,
+            );
         }
     }
 
@@ -3034,9 +2997,6 @@ impl Session {
             self.solving.comes_to_front(self.tabs[tab].window);
         }
         self.is_changed(tab);
-        if let Some(view) = self.views.get_mut(&at).filter(|_| tab != was) {
-            view.under = Under::nothing();
-        }
         self.loads_restored(tab);
         if tab != was
             && let Some(of) = &mut self.tabs.get_mut(was).and_then(|of| of.dialog.as_mut())
@@ -3544,7 +3504,6 @@ impl Session {
                 next_key,
                 self.ends_by,
                 self.views.values().filter_map(View::news_at).min(),
-                self.views.values().filter_map(|view| view.tells_at).min(),
             ];
             let due = due.into_iter().flatten().min();
             let waits = !self.waiting.is_empty()
@@ -3707,7 +3666,6 @@ impl Session {
             (view.copied, view.changed) = (Some(copied), true);
         }
         view.changed |= view.news_at().is_some_and(|at| at <= Instant::now());
-        view.changed |= view.tells_at.is_some_and(|at| at <= Instant::now());
         for (n, leaving) in view.panel.take_sends() {
             let fetch = match leaving {
                 Leaving::First(mut request, site) => {
@@ -3786,16 +3744,6 @@ impl Session {
                 | PersonAct::Draws(..)
                 | PersonAct::Picker(_)
         );
-        let is_rest = match &act {
-            PersonAct::Page(_, pointer) => matches!(pointer.act, OfPointer::Move),
-            PersonAct::Key(_) | PersonAct::On(_) | PersonAct::Points(..) => false,
-            _ => true,
-        };
-        // The words are gone as the person does something, until the pointer goes to another place.
-        if !is_rest && !view.under.title.is_empty() {
-            view.under.title.clear();
-            view.changed = true;
-        }
         match act {
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
             // Residual. Not covered: that the page of another window has the focus no more, where that one is of no group with this one or is
@@ -4366,7 +4314,7 @@ impl Session {
 
     fn reloads(&mut self, tab: TabId, cache_mode: CacheMode) {
         if let Some((navigation, entry)) = self.tabs[tab].history.reload(true) {
-            self.load(tab, entry, cache_mode, (navigation, true), None);
+            self.load(tab, entry, cache_mode, (navigation, Whose::Person), None);
         }
     }
 
@@ -4410,7 +4358,13 @@ impl Session {
             }
             let history = &mut session.tabs[tab].history;
             if let Some((navigation, entry)) = history.traverse_by_delta(by, true) {
-                session.load(tab, entry, CacheMode::Default, (navigation, true), None);
+                session.load(
+                    tab,
+                    entry,
+                    CacheMode::Default,
+                    (navigation, Whose::Person),
+                    None,
+                );
             }
         };
         match act {
@@ -4623,10 +4577,6 @@ impl Session {
         if of.page != Page::History {
             view.history_page.leaves(&mut self.solving);
         }
-        view.tells_at = view.under.due();
-        let link = Some(view.under.link.clone()).filter(|link| !link.is_empty());
-        let tip = Some(view.under.title.clone());
-        let tip = tip.filter(|tip| !tip.is_empty() && view.tells_at.is_none());
         let own = view.history_page.own.page();
         let own = own.map(|page| (page, solving::DOCUMENT));
         let front = of.solved.or(own);
@@ -4680,8 +4630,6 @@ impl Session {
                 let own = self.engine.own();
                 own.map_or(String::new(), |own| own.name.clone())
             }),
-            link,
-            tip,
             suggestions: of.editing.as_ref().and_then(Omnibox::shown),
             can_back: of.history.around().0 > 0,
             can_forward: of.history.around().1 > 0,

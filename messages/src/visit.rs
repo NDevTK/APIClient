@@ -510,8 +510,6 @@ choice! {
         Icon { address: Text, } = 10,
         /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`.
         Cursor { name: Str<16>, } = 11,
-        /// What is under the pointer from now on leads to this address and has these words in its `title`, each empty for none.
-        Under { link: Str<{ DIALOG }>, title: Str<{ DIALOG }>, } = 51,
         /// A window whose container it has is there, or gone, or has another name, or its own has.
         Windows { change: Change, } = 12,
         /// It posts a message to a window or a port of another renderer.

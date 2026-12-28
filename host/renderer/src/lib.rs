@@ -23,7 +23,7 @@ use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spe
 use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use unread::Unread;
 
 /// What came of a renderer's event.
@@ -111,17 +111,18 @@ impl Renderer {
         let bytes = frame(message);
         let size = bytes.len();
         self.peer.send(bytes);
-        if !self.unread.has(message, size, self.peer.unsent()) {
-            self.is_unread();
-        }
+        self.unread.adds(message, size, Instant::now());
+        self.unread();
     }
 
-    /// More is kept for it than there may be, since it does not read. It is ended.
-    pub fn is_unread(&mut self) {
-        if !self.is_broken {
+    /// How many messages to it the channel has not taken whole. One that does not read is ended.
+    pub fn unread(&mut self) -> usize {
+        let left = self.peer.unsent();
+        if !self.is_broken && !self.unread.is_read(left, Instant::now()) {
             (self.is_deaf, self.is_broken) = (true, true);
             self.peer.end(Duration::ZERO);
         }
+        left
     }
 
     /// Gives it a document whole, with what that finds, to run for as much work within so many bytes of memory.
@@ -265,11 +266,6 @@ impl Renderer {
             bytes,
             last,
         });
-    }
-
-    /// How many messages to it the channel has not taken whole.
-    pub fn unsent(&self) -> usize {
-        self.peer.unsent()
     }
 
     /// Says bytes in as many messages as they take, one where there are none.

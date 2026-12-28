@@ -573,10 +573,6 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Cursor(name) => Did::Cursor {
             name: Str::new(name)?,
         },
-        Happened::Under { link, title } => Did::Under {
-            link: Str::cut(&link),
-            title: Str::cut(&title),
-        },
         Happened::Asks {
             number,
             kind,

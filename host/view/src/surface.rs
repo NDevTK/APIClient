@@ -206,6 +206,8 @@ pub struct ApiRow {
     pub made_up: Vec<String>,
     /// The function of the page whose call its path began with, where nothing in the page was seen to call it.
     pub uncalled: Option<String>,
+    /// The renderer said more of it than is read: the rest is not here.
+    pub is_cut: bool,
     /// How many of the texts that its path read were not the visit's, and how many answers the path was told that no text of it has.
     pub strays: u32,
     /// What its path was asked on its way.
@@ -309,6 +311,8 @@ pub struct FindingRow {
     pub is_apart: bool,
     /// Whether one keeps that document from showing a dialog, so that nobody sees the one that the payload opens.
     pub is_silent: bool,
+    /// Whether an address that the attack opens is of another origin than the page: only the renderer says that the page is reached by it.
+    pub is_elsewhere: bool,
     pub attack: Vec<Step>,
 }
 

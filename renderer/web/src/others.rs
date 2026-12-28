@@ -296,9 +296,6 @@ pub fn is_named(interpreter: &mut Interpreter<'_>, mem: &Mem, name: Value) {
 }
 
 /// How much of messages may be with who runs the page, beside a first one of any length. Who runs it counts too, and ends a page that says more.
-///
-/// Residual. Not covered: a room for each receiver. The next diff builds: what waits by who is to have it. Absence shows as: a page that posts
-/// more than 16 MB to a port that is not started, and whose messages to every other window wait until it is.
 const ROOM: u32 = 1 << 20;
 
 /// What a message counts for, by its bytes and its ports: apiclient_messages has the same.
