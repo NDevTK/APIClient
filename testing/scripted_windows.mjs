@@ -31,6 +31,19 @@ export async function scripted(program, answer) {
     for (const line of lines) if (/^\[window( \d+)?\] @(OPENED|STANDS|CLOSED|RAISED)/.test(line)) told.push(line);
   });
   const ended = new Promise((r) => host.on('close', (c, sig) => { code = sig ?? String(c); r(); }));
+  /** The window as it is after these acts. */
+  async function picture(acts) {
+    const file = join(profile, 'picture.ppm');
+    for (const act of [...acts, `picture ${file}`]) host.stdin.write(`${act}\n`);
+    let bytes = null;
+    for (const end = Date.now() + 10000; !bytes && Date.now() < end;) { await nap(100); try { bytes = readFileSync(file); } catch { /* not yet */ } }
+    if (!bytes) return {};
+    await nap(200);
+    bytes = readFileSync(file);
+    rmSync(file);
+    const [, width, height] = /^P6 (\d+) (\d+) 255\n/.exec(bytes.subarray(0, 30).toString('latin1')).map(Number);
+    return { width, height, pixels: bytes.subarray(bytes.length - width * height * 3) };
+  }
   return {
     origin,
     /** Does these acts and waits until each of `wanted` was told since then, and none of `never`. */
@@ -44,19 +57,19 @@ export async function scripted(program, answer) {
     },
     /** The size of the window and its colours at these places. */
     async seen(what, acts, places, wanted) {
-      const file = join(profile, 'picture.ppm');
-      for (const act of [...acts, 'drawn', `picture ${file}`]) host.stdin.write(`${act}\n`);
-      let bytes = null;
-      for (const end = Date.now() + 10000; !bytes && Date.now() < end;) { await nap(100); try { bytes = readFileSync(file); } catch { /* not yet */ } }
-      if (!bytes) return rows.push([what, false, 'no picture came']);
-      await nap(200);
-      bytes = readFileSync(file);
-      rmSync(file);
-      const [, width, height] = /^P6 (\d+) (\d+) 255\n/.exec(bytes.subarray(0, 30).toString('latin1')).map(Number);
-      const pixels = bytes.subarray(bytes.length - width * height * 3);
+      const { width, height, pixels } = await picture([...acts, 'drawn']);
+      if (!width) return rows.push([what, false, 'no picture came']);
       const found = [`${width}x${height}`, ...places.map(([x, y]) => pixels.subarray((y * width + x) * 3).subarray(0, 3).toString('hex'))].join(' ');
       return rows.push([what, found === wanted, `${found}, and it is to be ${wanted}`]);
     },
+    /** What the window shows in this area of its own after these acts, to be compared. No `drawn` is over while an empty tab loads. */
+    async area(acts, [left, top, right, bottom]) {
+      const { width, pixels } = await picture(acts);
+      if (!width) rows.push(['the window has a picture', false, 'none came']);
+      const lines = Array.from({ length: width ? bottom - top : 0 }, (_, y) => pixels.subarray(((top + y) * width + left) * 3, ((top + y) * width + right) * 3));
+      return Buffer.concat(lines).toString('hex');
+    },
+    holds(what, is, said = '') { rows.push([what, is, said]); },
     /** The script is over, by which the host ends. */
     async ends() {
       host.stdin.end();

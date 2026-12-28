@@ -84,7 +84,7 @@ impl Customs<'_> {
             path.push(Open::new(*name, *winner));
             while let Some(open) = path.last_mut() {
                 let at = places[&open.name];
-                let of = &self.all[usize::from(open.winner.of)];
+                let of = &self.all[open.winner.of as usize];
                 let comes = match *of.values.get(open.winner.value) {
                     [Item::Keyword(word)] => self.worded(open, word),
                     [Item::Tokens(text)] => {
@@ -191,7 +191,7 @@ impl Customs<'_> {
                 Comes::To(variable(self.registered, variables, alone, open.name))
             }
             word => {
-                let of = &self.all[usize::from(open.winner.of)];
+                let of = &self.all[open.winner.of as usize];
                 let reverted = of.reverted(&[Item::Keyword(word)]);
                 let below = reverted.and_then(|reverted| {
                     let what = Of::Custom(open.name);

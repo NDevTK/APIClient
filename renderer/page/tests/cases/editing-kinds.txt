@@ -1,0 +1,198 @@
+# Google Chrome for Testing 159.0.8154.112
+a<a href="/a">[bc]</a>d insertText x => a<a href="/a">x</a>d #text 1
+a<a href="/a">[bc]</a>d insertText xy => a<a href="/a">xy</a>d #text 2
+<a href="/a">[bc]</a>d insertText x => xd #text 1
+<a href="/a">[bc]</a>d insertText xy => <a href="/a">xy</a>d #text 2
+a<a href="/a">b[c]</a>d insertText x => a<a href="/a">bx</a>d #text 2
+a<a href="/a">b[c]</a>d insertText xy => a<a href="/a">bxy</a>d #text 3
+a[<a href="/a">bc]</a>d insertText x => a<a href="/a">x</a>d #text 1
+a[<a href="/a">bc]</a>d insertText xy => a<a href="/a">xy</a>d #text 2
+a<a href="/a">[bc</a>d]e insertText x => axe #text 2
+a<a href="/a">[bc</a>d]e insertText xy => axye #text 3
+a<a href="/a"><b>[bc]</b></a>d insertText x => a<a href="/a"><b>x</b></a>d #text 1
+a<a href="/a"><b>[bc]</b></a>d insertText xy => a<a href="/a"><b>xy</b></a>d #text 2
+a<a href="/a"><font color="red">[bc</font></a>d] insertText x => a<font color="#ff0000">x</font> #text 1
+a<a href="/a"><font color="red">[bc</font></a>d] insertText xy => a<font color="#ff0000">xy</font> #text 2
+a<font color="red"><a href="/a">[bc</a></font>d] insertText x => ax #text 2
+a<font color="red"><a href="/a">[bc</a></font>d] insertText xy => axy #text 3
+a<b>[bc</b>d]e insertText x => a<b>x</b>e #text 1
+a<strong>[bc</strong>d]e insertText x => a<strong>x</strong>e #text 1
+a<i>[bc</i>d]e insertText x => a<i>x</i>e #text 1
+a<em>[bc</em>d]e insertText x => a<em>x</em>e #text 1
+a<u>[bc</u>d]e insertText x => a<u>x</u>e #text 1
+a<s>[bc</s>d]e insertText x => a<s>x</s>e #text 1
+a<strike>[bc</strike>d]e insertText x => a<strike>x</strike>e #text 1
+a<sub>[bc</sub>d]e insertText x => a<sub>x</sub>e #text 1
+a<sup>[bc</sup>d]e insertText x => a<sup>x</sup>e #text 1
+a<code>[bc</code>d]e insertText x => a<font face="monospace">x</font>e #text 1
+a<mark>[bc</mark>d]e insertText x => a<span style="background-color: rgb(255, 255, 0);">x</span>e #text 1
+a<sub>[bc</sub>d]e styleWithCSS true,insertText x => a<sub>x</sub>e #text 1
+a<b>[bc</b>d]e styleWithCSS true,insertText x => a<span style="font-weight: 700;">x</span>e #text 1
+a<sub><font size="5">[bc</font></sub>d]e insertText x => a<sub>x</sub>e #text 1
+a<sup><b>[bc</b></sup>d]e delete,insertText x,insertText x => a<b><sup>xx</sup></b>e #text 2
+a[<b><img>bc]</b>d insertText x,insertText x => axxd #text 3
+a[<b><i>bc]</i>d</b> insertText x => a<b><i>x</i>d</b> #text 1
+a<b>[bc</b><s>d]e</s> insertText x => a<b>x</b><s>e</s> #text 1
+<table><tr><td>a<td>[b<td>c<td>d]<td>e</table> insertText x => <table><tbody><tr><td>a</td><td>x</td><td></td><td></td><td>e</td></tr></tbody></table> #text 1
+<table><tr><td>[a<td>b<td>c]</table> insertText x => <table><tbody><tr><td>x</td><td></td><td><br></td></tr></tbody></table> #text 1
+<table><tr><td>a<tr><td>[b<td>c<td>d]</table> insertText x => <table><tbody><tr><td>a</td></tr><tr><td>x</td><td></td><td><br></td></tr></tbody></table> #text 1
+<div style="white-space: pre-line">ab|\n</div> insertText x => <div style="white-space: pre-line">abx\n</div> #text 3
+<div style="white-space: pre-line">ab |\ncd</div> insertText x => <div style="white-space: pre-line">abx\ncd</div> #text 3
+<b> </b>|ab insertText   => <b></b>&nbsp;ab #text 1
+ab| insertText 	 => ab<span style="white-space:pre">	</span> #text 1
+<p>ab<br><br></p><p>|cd</p> delete => <p>ab<br>cd</p> #text 0
+<p>ab<br>|<br></p><p>cd</p> forwardDelete => <p>ab<br>cd</p> #text 0
+<p>ab<br>[<br></p><p>]cd</p> delete => <p>ab<br>cd</p> #text 0
+<p>ab<br><br></p>|cd delete => <p>ab<br>cd</p> #text 0
+<p>ab<br>|<br></p>cd forwardDelete => <p>ab<br>cd</p> #text 0
+<p>ab<br>[<br></p>]cd delete => <p>ab<br>cd</p> #text 0
+<ul><li>ab<br><br></ul><p>|cd</p> delete => <ul><li>ab<br>cd</li></ul> #text 0
+<ul><li>ab<br>|<br></ul><p>cd</p> forwardDelete => <ul><li>ab<br>cd</li></ul> #text 0
+<ul><li>ab<br>[<br></ul><p>]cd</p> delete => <ul><li>ab<br>cd</li></ul> #text 0
+<ul><li><br></ul>|<br> delete => <ul><li><br></li></ul> LI 0
+<ul><li><br>|</ul><br> forwardDelete => <ul><li><br></li></ul> LI 0
+<ul><li><br>[</ul>]<br> delete => <ul><li><br></li></ul> LI 0
+<ul><li>ab<li><br></ul><p>|<br></p> delete => <ul><li>ab</li><li><br></li></ul> LI 0
+<ul><li>ab<li><br>|</ul><p><br></p> forwardDelete => <ul><li>ab</li><li><br></li></ul> LI 0
+<ul><li>ab<li><br>[</ul><p>]<br></p> delete => <ul><li>ab</li><li><br></li></ul> LI 0
+ab<blockquote><div>|cd</div></blockquote> delete => abcd #text 2
+ab|<blockquote><div>cd</div></blockquote> forwardDelete => abcd #text 2
+ab[<blockquote><div>]cd</div></blockquote> delete => abcd #text 2
+ab<div><div><div>|cd</div></div></div> delete => abcd #text 2
+ab|<div><div><div>cd</div></div></div> forwardDelete => abcd #text 2
+ab[<div><div><div>]cd</div></div></div> delete => abcd #text 2
+ab<section><div>|cd</div></section><p>ef</p> delete => abcd<p>ef</p> #text 2
+ab|<section><div>cd</div></section><p>ef</p> forwardDelete => abcd<p>ef</p> #text 2
+ab[<section><div>]cd</div></section><p>ef</p> delete => abcd<p>ef</p> #text 2
+<p>ab</p><section>|cd</section> delete => <p>abcd</p> #text 2
+<p>ab|</p><section>cd</section> forwardDelete => <p>abcd</p> #text 2
+<p>ab[</p><section>]cd</section> delete => <p>abcd</p> #text 2
+<p style="color: blue">ab</p><p style="color: rgb(0, 0, 255)">|cd</p> delete => <p style="color: blue">abcd</p> #text 2
+<p style="color: blue">ab|</p><div style="color: rgb(0, 0, 255)"><p>cd</p><p>ef</p></div> forwardDelete => <p style="color: blue">abcd</p><div style="color: rgb(0, 0, 255)"><p>ef</p></div> #text 2
+<p style="color: blue">ab</p><span style="color: rgb(0, 0, 255)">|cd</span> delete => <p style="color: blue">abcd</p> #text 2
+<p style="color: blue">ab</p><p style="color: red">|cd</p> delete => <p style="color: blue">ab<span style="color: red;">cd</span></p> #text 2
+<p style="color: blue">ab|</p><div style="color: red"><p>cd</p><p>ef</p></div> forwardDelete => <p style="color: blue">ab<span style="color: red;">cd</span></p><div style="color: red"><p>ef</p></div> #text 2
+<p style="color: blue">ab</p><span style="color: red">|cd</span> delete => <p style="color: blue">ab<span style="color: red;">cd</span></p> #text 2
+<p style="">ab</p><p style="background-color: tan">|cd</p> delete => <p style="">ab<span style="background-color: tan;">cd</span></p> #text 2
+<p style="">ab|</p><div style="background-color: tan"><p>cd</p><p>ef</p></div> forwardDelete => <p style="">ab<span style="background-color: tan;">cd</span></p><div style="background-color: tan"><p>ef</p></div> #text 2
+<p style="">ab</p><span style="background-color: tan">|cd</span> delete => <p style="">ab<span style="background-color: tan;">cd</span></p> #text 2
+<p style="text-decoration: underline">ab</p><p style="text-decoration: line-through">|cd</p> delete => <p style="text-decoration: underline">ab<span style="text-decoration-line: line-through;">cd</span></p> #text 2
+<p style="text-decoration: underline">ab|</p><div style="text-decoration: line-through"><p>cd</p><p>ef</p></div> forwardDelete => <p style="text-decoration: underline">ab<span style="text-decoration-line: line-through;">cd</span></p><div style="text-decoration: line-through"><p>ef</p></div> #text 2
+<p style="text-decoration: underline">ab</p><span style="text-decoration: line-through">|cd</span> delete => <p style="text-decoration: underline">ab<span style="text-decoration-line: line-through;">cd</span></p> #text 2
+<p style="">ab</p><p style="letter-spacing: 3px; word-spacing: 2px; line-height: 2; text-transform: uppercase">|cd</p> delete => <p style="">ab<span style="letter-spacing: 3px; text-transform: uppercase; word-spacing: 2px;">cd</span></p> #text 2
+<p style="">ab|</p><div style="letter-spacing: 3px; word-spacing: 2px; line-height: 2; text-transform: uppercase"><p>cd</p><p>ef</p></div> forwardDelete => <p style="">ab<span style="letter-spacing: 3px; text-transform: uppercase; word-spacing: 2px;">cd</span></p><div style="letter-spacing: 3px; word-spacing: 2px; line-height: 2; text-transform: uppercase"><p>ef</p></div> #text 2
+<p style="">ab</p><span style="letter-spacing: 3px; word-spacing: 2px; line-height: 2; text-transform: uppercase">|cd</span> delete => <p style="">ab<span style="letter-spacing: 3px; text-transform: uppercase; word-spacing: 2px;">cd</span></p> #text 2
+<p style="letter-spacing: 1px; font-variant: small-caps">ab</p><p style="text-indent: 3px; font-variant: small-caps; letter-spacing: 2px">|cd</p> delete => <p style="letter-spacing: 1px; font-variant: small-caps">ab<span style="letter-spacing: 2px; text-indent: 3px;">cd</span></p> #text 2
+<p style="letter-spacing: 1px; font-variant: small-caps">ab|</p><div style="text-indent: 3px; font-variant: small-caps; letter-spacing: 2px"><p>cd</p><p>ef</p></div> forwardDelete => <p style="letter-spacing: 1px; font-variant: small-caps">ab<span style="letter-spacing: 2px; text-indent: 3px;">cd</span></p><div style="text-indent: 3px; font-variant: small-caps; letter-spacing: 2px"><p>ef</p></div> #text 2
+<p style="letter-spacing: 1px; font-variant: small-caps">ab</p><span style="text-indent: 3px; font-variant: small-caps; letter-spacing: 2px">|cd</span> delete => <p style="letter-spacing: 1px; font-variant: small-caps">ab<span style="letter-spacing: 2px; text-indent: 3px;">cd</span></p> #text 2
+<p style="">ab</p><p style="font: italic 20px monospace">|cd</p> delete => <p style="">ab<span style="font-family: monospace; font-size: 20px; font-style: italic;">cd</span></p> #text 2
+<p style="">ab|</p><div style="font: italic 20px monospace"><p>cd</p><p>ef</p></div> forwardDelete => <p style="">ab<span style="font-family: monospace; font-size: 20px; font-style: italic;">cd</span></p><div style="font: italic 20px monospace"><p>ef</p></div> #text 2
+<p style="">ab</p><span style="font: italic 20px monospace">|cd</span> delete => <p style="">ab<span style="font-family: monospace; font-size: 20px; font-style: italic;">cd</span></p> #text 2
+<p style="">ab</p><p style="text-align: right">|cd</p> delete => <p style="">ab<span style="text-align: right;">cd</span></p> #text 2
+<p style="">ab|</p><div style="text-align: right"><p>cd</p><p>ef</p></div> forwardDelete => <p style="">ab<span style="text-align: right;">cd</span></p><div style="text-align: right"><p>ef</p></div> #text 2
+<p style="">ab</p><span style="text-align: right">|cd</span> delete => <p style="">ab<span style="text-align: right;">cd</span></p> #text 2
+<p>ab</p><p><font color="red">|cd</font></p> delete => <p>ab<span style="color: red;">cd</span></p> #text 2
+<p>ab</p><p><font size="5">|c<b>d</b></font></p> delete => <p>ab<span style="font-size: x-large;">c</span><b style="font-size: x-large;">d</b></p> #text 2
+<p>ab</p><p><font face="serif"><b>|cd</b></font></p> delete => <p>ab<b style="font-family: serif;">cd</b></p> #text 2
+<p>ab</p><p><b><font color="red">|cd</font></b></p> delete => <p>ab<b><font color="red">cd</font></b></p> #text 2
+<p>ab</p><p><code>|cd</code></p> delete => <p>abcd</p> #text 2
+<p>ab</p><p><span>|cd</span></p> delete => <p>abcd</p> #text 2
+<p>ab</p><p><span class="a">|cd</span></p> delete => <p>abcd</p> #text 2
+<p>ab</p><p><a href="/a">|cd</a></p> delete => <p>ab<a href="/a">cd</a></p> #text 2
+<p>ab</p><p><sub>|cd</sub></p> delete => <p>ab<span style="vertical-align: sub;">cd</span></p> #text 2
+<p>ab</p><p><span style="color: red"><i>|cd</i></span></p> delete => <p>ab<i style="color: red;">cd</i></p> #text 2
+<p>ab</p><p><b>|c</b><i>d</i></p> delete => <p>ab<b>c</b><i>d</i></p> #text 2
+<pre>ab</pre>|cd delete => <pre>abcd</pre> #text 2
+<pre>ab|</pre><p>cd</p> forwardDelete => <pre>abcd</pre> #text 2
+<ul><li>ab[</ul>cd]<ul><li>ef</ul> delete => <ul><li>ab</li></ul><ul><li>ef</li></ul> #text 2
+<ul><li>ab[</ul>cd]<ul><li>ef</ul> insertParagraph => <ul><li>ab</li><li><br></li></ul><ul><li>ef</li></ul> LI 0
+<ul><li>ab[</ul><p>cd]</p><ul><li>ef</ul> delete => <ul><li>ab</li></ul><ul><li>ef</li></ul> #text 2
+<ul><li>ab[</ul><p>cd]</p><ul><li>ef</ul> insertParagraph => <ul><li>ab</li><li><br></li></ul><ul><li>ef</li></ul> LI 0
+<ul><li>ab</ul><p>[cd</p><ul><li>]ef</ul> delete => <ul><li>ab</li></ul><ul><li>ef</li></ul> #text 0
+<ul><li>ab</ul><p>[cd</p><ul><li>]ef</ul> insertParagraph => <ul><li>ab</li></ul><ul><li><br></li><li>ef</li></ul> #text 0
+<ul><li>ab[<li>cd]</ul><ul><li>ef</ul> delete => <ul><li>ab</li></ul><ul><li>ef</li></ul> #text 2
+<ul><li>ab[<li>cd]</ul><ul><li>ef</ul> insertParagraph => <ul><li>ab</li><li><br></li></ul><ul><li>ef</li></ul> LI 0
+<ul><li>ab[</ul><p>c]d</p><ul><li>ef</ul> delete => <ul><li>abd</li></ul><ul><li>ef</li></ul> #text 2
+<ul><li>ab[</ul><p>c]d</p><ul><li>ef</ul> insertParagraph => <ul><li>ab</li><li>d</li></ul><ul><li>ef</li></ul> #text 0
+<ul><li>a[b</ul><ul><li>c]d</ul> delete => <ul><li>a</li><li>d</li></ul> #text 1
+<ul><li>a[b</ul><ul><li>c]d</ul> insertParagraph => <ul><li>a</li><li><br></li><li>d</li></ul> LI 0
+<p>[ab</p><ul><li>c]d</ul> delete => <ul><li>d</li></ul> #text 0
+<p>[ab</p><ul><li>c]d</ul> insertParagraph => <ul><li><br></li><li>d</li></ul> #text 0
+<p>[ab</p><p>]cd</p> delete => <p>cd</p> #text 0
+<p>[ab</p><p>]cd</p> insertParagraph => <p><br></p><p>cd</p> #text 0
+<h1>[ab</h1><p>c]d</p> delete => <h1>d</h1> #text 0
+<h1>[ab</h1><p>c]d</p> insertParagraph => <h1><br></h1><h1>d</h1> #text 0
+<p>[ab</p>]<p>cd</p> delete => <p>cd</p> #text 0
+<p>[ab</p>]<p>cd</p> insertParagraph => <p><br></p><p>cd</p> #text 0
+<p>ab</p>[<h1>cd</h1>]<p>ef</p> delete => <p>ab</p><h1>ef</h1> #text 0
+<p>ab</p>[<h1>cd</h1>]<p>ef</p> insertParagraph => <p>ab</p><h1><br></h1><h1>ef</h1> #text 0
+<p>ab</p><p>|<br></p><ul><li>cd</ul> forwardDelete => <p>ab</p><ul><li>cd</li></ul> #text 0
+<p>|<br></p><blockquote>cd</blockquote> forwardDelete => <blockquote>cd</blockquote> #text 0
+<p>ab|</p><hr><p>cd</p> forwardDelete => <p>ab</p><p>cd</p> #text 2
+<p>ab</p><hr><p>|cd</p> delete => <p>ab</p><p>cd</p> #text 0
+<p>ab</p><div contenteditable="false">xx</div><p>|cd</p> delete => <p>abcd</p> #text 2
+<p>ab|</p><div contenteditable="false">xx</div><p>cd</p> forwardDelete => <p>abcd</p> #text 2
+ab<div contenteditable="false">xx</div>|cd delete => abcd #text 2
+ab|<div contenteditable="false">xx</div>cd forwardDelete => abcd #text 2
+<div contenteditable="false">xx</div><p>|cd</p> delete => <div contenteditable="false">xx</div><p>cd</p> P 0
+<p>ab|</p><div contenteditable="false">xx</div> forwardDelete => <p>ab</p><div contenteditable="false">xx</div> #text 2
+<div contenteditable="false">xx</div>|cd delete => <div contenteditable="false">xx</div>cd DIV 1
+ab|<div contenteditable="false">xx</div> forwardDelete => ab<div contenteditable="false">xx</div> #text 2
+<p>ab</p><ul><li contenteditable="false">xx</li></ul><p>|cd</p> delete => <p>abcd</p> #text 2
+<p>ab|</p><ul><li contenteditable="false">xx</li></ul><p>cd</p> forwardDelete => <p>abcd</p> #text 2
+ab<ul><li contenteditable="false">xx</li></ul>|cd delete => abcd #text 2
+ab|<ul><li contenteditable="false">xx</li></ul>cd forwardDelete => abcd #text 2
+<ul><li contenteditable="false">xx</li></ul><p>|cd</p> delete => <ul><li contenteditable="false">xx</li></ul><p>cd</p> P 0
+<p>ab|</p><ul><li contenteditable="false">xx</li></ul> forwardDelete => <p>ab</p><ul><li contenteditable="false">xx</li></ul> #text 2
+<ul><li contenteditable="false">xx</li></ul>|cd delete => <ul><li contenteditable="false">xx</li></ul>cd DIV 1
+ab|<ul><li contenteditable="false">xx</li></ul> forwardDelete => ab<ul><li contenteditable="false">xx</li></ul> #text 2
+<p>ab</p><div contenteditable="false">xx</div><div contenteditable="false">yy</div><p>|cd</p> delete => <p>abcd</p> #text 2
+<p>ab|</p><div contenteditable="false">xx</div><div contenteditable="false">yy</div><p>cd</p> forwardDelete => <p>abcd</p> #text 2
+ab<div contenteditable="false">xx</div><div contenteditable="false">yy</div>|cd delete => abcd #text 2
+ab|<div contenteditable="false">xx</div><div contenteditable="false">yy</div>cd forwardDelete => abcd #text 2
+<div contenteditable="false">xx</div><div contenteditable="false">yy</div><p>|cd</p> delete => <div contenteditable="false">xx</div><div contenteditable="false">yy</div><p>cd</p> P 0
+<p>ab|</p><div contenteditable="false">xx</div><div contenteditable="false">yy</div> forwardDelete => <p>ab</p><div contenteditable="false">xx</div><div contenteditable="false">yy</div> #text 2
+<div contenteditable="false">xx</div><div contenteditable="false">yy</div>|cd delete => <div contenteditable="false">xx</div><div contenteditable="false">yy</div>cd DIV 2
+ab|<div contenteditable="false">xx</div><div contenteditable="false">yy</div> forwardDelete => ab<div contenteditable="false">xx</div><div contenteditable="false">yy</div> #text 2
+<p contenteditable="false"><span contenteditable>[ab]</span></p> delete => <p contenteditable="false"><span contenteditable=""></span></p> SPAN 0
+<p contenteditable="false"><span contenteditable>[ab]</span></p> forwardDelete => <p contenteditable="false"><span contenteditable=""></span></p> SPAN 0
+<p contenteditable="false"><span contenteditable>[ab]</span></p> insertText x => <p contenteditable="false"><span contenteditable="">x</span></p> #text 1
+<p contenteditable="false"><span contenteditable>|<br></span></p> delete => <p contenteditable="false"><span contenteditable=""></span></p> SPAN 0
+<p contenteditable="false"><span contenteditable>|<br></span></p> forwardDelete => <p contenteditable="false"><span contenteditable=""><br></span></p> SPAN 0
+<p contenteditable="false"><span contenteditable>|<br></span></p> insertText x => <p contenteditable="false"><span contenteditable="">x<br></span></p> #text 1
+<p contenteditable="false"><span contenteditable>a[b]</span></p> delete => <p contenteditable="false"><span contenteditable="">a</span></p> #text 1
+<p contenteditable="false"><span contenteditable>a[b]</span></p> forwardDelete => <p contenteditable="false"><span contenteditable="">a</span></p> #text 1
+<p contenteditable="false"><span contenteditable>a[b]</span></p> insertText x => <p contenteditable="false"><span contenteditable="">ax</span></p> #text 2
+<p contenteditable="false"><span contenteditable><b>[ab]</b></span></p> delete => <p contenteditable="false"><span contenteditable=""></span></p> SPAN 0
+<p contenteditable="false"><span contenteditable><b>[ab]</b></span></p> forwardDelete => <p contenteditable="false"><span contenteditable=""></span></p> SPAN 0
+<p contenteditable="false"><span contenteditable><b>[ab]</b></span></p> insertText x => <p contenteditable="false"><span contenteditable=""><b>x</b></span></p> #text 1
+<p contenteditable="false"><span contenteditable><br>|</span></p> delete => <p contenteditable="false"><span contenteditable=""></span></p> SPAN 0
+<p contenteditable="false"><span contenteditable><br>|</span></p> forwardDelete => <p contenteditable="false"><span contenteditable=""><br></span></p> SPAN 1
+<p contenteditable="false"><span contenteditable><br>|</span></p> insertText x => <p contenteditable="false"><span contenteditable="">x<br></span></p> #text 1
+<p contenteditable="false"><span contenteditable>ab<br>|<br></span></p> delete => <p contenteditable="false"><span contenteditable="">ab<br></span></p> #text 2
+<p contenteditable="false"><span contenteditable>ab<br>|<br></span></p> forwardDelete => <p contenteditable="false"><span contenteditable="">ab<br><br></span></p> SPAN 2
+<p contenteditable="false"><span contenteditable>ab<br>|<br></span></p> insertText x => <p contenteditable="false"><span contenteditable="">ab<br>x<br></span></p> #text 1
+<dl><dt><p>ab|</p></dt></dl> insertParagraph => <dl><dt><p>ab</p></dt><dt><p><br></p></dt></dl> P 0
+<dl><dt><p>|ab</p></dt></dl> insertParagraph => <dl><dt><p><br></p></dt><dt><p>ab</p></dt></dl> #text 0
+<dl><dt><p>a|b</p></dt></dl> insertParagraph => <dl><dt><p>a</p></dt><dt><p>b</p></dt></dl> #text 0
+<dl><dt>a|b</dt></dl> insertParagraph => <dl><dt>a</dt><dt>b</dt></dl> #text 0
+<dl><dt>ab|</dt></dl> insertParagraph => <dl><dt>ab</dt><dt><br></dt></dl> DT 0
+<dl><dt><p>a|b</p>cd</dt></dl> insertParagraph => <dl><dt><p>a</p>cd</dt><dt><p>b</p></dt></dl> #text 0
+<dl><dd><p>ab|</p></dd></dl> insertParagraph => <dl><dd><p>ab</p></dd><dd><p><br></p></dd></dl> P 0
+<dl><dd><p>|ab</p></dd></dl> insertParagraph => <dl><dd><p><br></p></dd><dd><p>ab</p></dd></dl> #text 0
+<dl><dd><p>a|b</p></dd></dl> insertParagraph => <dl><dd><p>a</p></dd><dd><p>b</p></dd></dl> #text 0
+<dl><dd>a|b</dd></dl> insertParagraph => <dl><dd>a</dd><dd>b</dd></dl> #text 0
+<dl><dd>ab|</dd></dl> insertParagraph => <dl><dd>ab</dd><dd><br></dd></dl> DD 0
+<dl><dd><p>a|b</p>cd</dd></dl> insertParagraph => <dl><dd><p>a</p>cd</dd><dd><p>b</p></dd></dl> #text 0
+<p><b><a href="/a">ab|</a></b></p> insertParagraph => <p><b><a href="/a">ab</a></b></p><p><br></p> P 0
+<p><b><a href="/a">ab|</a></b></p> insertParagraph,insertText x => <p><b><a href="/a">ab</a></b></p><p>x</p> #text 1
+<p><b><a href="/a">|ab</a></b></p> insertParagraph => <p><br></p><p><b><a href="/a">ab</a></b></p> #text 0
+<p><b><a href="/a">|ab</a></b></p> insertParagraph,insertText x => <p><br></p><p><b>x<a href="/a">ab</a></b></p> #text 1
+<p><b><a href="/a">a|b</a></b></p> insertParagraph => <p><b><a href="/a">a</a></b></p><p><b><a href="/a">b</a></b></p> #text 0
+<p><b><a href="/a">a|b</a></b></p> insertParagraph,insertText x => <p><b><a href="/a">a</a></b></p><p><b>x<a href="/a">b</a></b></p> #text 1
+<p><b>ab<a href="/a">cd|</a></b></p> insertParagraph => <p><b>ab<a href="/a">cd</a></b></p><p><br></p> P 0
+<p><b>ab<a href="/a">cd|</a></b></p> insertParagraph,insertText x => <p><b>ab<a href="/a">cd</a></b></p><p>x</p> #text 1
+<p><i><b><a href="/a">ab|</a></b></i></p> insertParagraph => <p><i><b><a href="/a">ab</a></b></i></p><p><i><br></i></p> I 0
+<p><i><b><a href="/a">ab|</a></b></i></p> insertParagraph,insertText x => <p><i><b><a href="/a">ab</a></b></i></p><p><i>x</i></p> #text 1
+<p><a href="/a">ab|</a></p> insertParagraph => <p><a href="/a">ab</a></p><p><br></p> P 0
+<p><a href="/a">ab|</a></p> insertParagraph,insertText x => <p><a href="/a">ab</a></p><p>x</p> #text 1

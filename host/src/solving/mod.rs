@@ -8,6 +8,7 @@
 mod again;
 mod composing;
 mod frames;
+mod left;
 mod pickers;
 mod pointing;
 mod ports;
@@ -74,7 +75,7 @@ pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use pickers::Picker;
 pub use pointing::Passed;
-use pointing::{Held, Passing};
+use pointing::{Held, Passing, Turned};
 use questions::Told;
 use replay::{Came, Has, Replay};
 use requests::Namer;
@@ -242,6 +243,8 @@ pub struct Heard {
     sized: Vec<(Root, (Size, Zoom, Owner))>,
     /// Those that no frame shows any more.
     left: Vec<Root>,
+    /// The dialogs of documents that are gone, which nobody sees.
+    unasked: Vec<u32>,
 }
 
 /// A window that a document opened, and that is a tab's where it may be one: HTML §7.3.2.2 "create a new auxiliary browsing context".
@@ -347,6 +350,8 @@ struct Shown {
     stream: Option<u64>,
     /// Whether its container's page was told that it may have a use for the wheel: see `Input::Holds`.
     is_held: bool,
+    /// How far the wheel was turned for it.
+    turned: Turned,
     /// The cookies that it was told of last.
     cookies: List<Str<LONGEST>, 4096>,
 }
@@ -439,6 +444,8 @@ struct Visited {
     /// Those of its documents that a tab shows or whose containers are in other renderers, and of those of its frames which of its own they are in.
     roots: BTreeMap<Document, Shown>,
     inner: BTreeMap<Document, Document>,
+    /// Which of them the visit's frames show.
+    stands: left::Stands,
     /// Of the requests for documents of frames that have no answer.
     among: BTreeMap<Request, Among>,
     /// The sends of documents that nobody shows any more.
@@ -705,6 +712,11 @@ impl Worker {
 
     /// Gives a document of it the next of its bytes, so many milliseconds after its page began. `last`: nothing comes behind them, and
     /// all were so many before their codings.
+    ///
+    /// Residual. Not covered: that these bytes and the answers to requests come in the order that they came here. The bytes have the moment that
+    /// they came at, and an answer comes so long after its script asked, by the page's clock, as it took: where that clock is behind, an answer
+    /// comes before what came before it. The next diff builds: a visit's clock that is the person's. Absence shows as: a page that has read a
+    /// reply to its last script's fetch() while its `readyState` is `loading` yet.
     fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: Option<u64>) {
         if self.state == State::Ends {
             return;
@@ -1041,6 +1053,7 @@ impl Solving {
                 sizes: page.opens.window.clone(),
                 stream: page.stream,
                 is_held: true,
+                turned: Turned::default(),
                 cookies: page.opens.cookies.clone(),
             };
             let document = self.joins(
@@ -1125,6 +1138,7 @@ impl Solving {
             sizes: sizes.clone(),
             stream: None,
             is_held: true,
+            turned: Turned::default(),
             cookies: List::new(Vec::new()).expect("none"),
         };
         let record = DocumentRecord {
@@ -1314,6 +1328,7 @@ impl Solving {
             sizes: page.opens.window.clone(),
             stream: None,
             is_held: true,
+            turned: Turned::default(),
             cookies: page.opens.cookies.clone(),
         };
         let from = page.from.and_then(|from| self.pages.get(&from));
@@ -1352,6 +1367,7 @@ impl Solving {
             is_own: false,
             roots: BTreeMap::from([(DOCUMENT, shown)]),
             inner: BTreeMap::new(),
+            stands: left::Stands::default(),
             among: BTreeMap::new(),
             dropped: Vec::new(),
             goes: BTreeMap::new(),
@@ -1498,6 +1514,7 @@ impl Solving {
         let page = self.pages.get_mut(&id).expect("it has a document");
         for (document, of) in std::mem::take(&mut page.roots) {
             self.lost.push((id, document));
+            page.stands.leaves(document, Instant::now());
             page.dropped.extend(of.stream);
             let container = of.around.map(|around| around.page);
             self.windows.is_near((id, of.window), container);
@@ -1868,6 +1885,9 @@ impl Solving {
             if self.hand.len() == Passing::MOST {
                 self.hand.pop_front();
             }
+            if let OfPointer::Wheel { by } = pointer.act {
+                self.is_turned((id, of), by);
+            }
             self.hand.push_back(Passing {
                 root: (id, of),
                 pointer: pointer.clone(),
@@ -2023,6 +2043,9 @@ impl Solving {
         for root in std::mem::take(&mut heard.left) {
             self.retires(root);
         }
+        for number in std::mem::take(&mut heard.unasked) {
+            self.answers(who.page, number, None);
+        }
         self.lets_gone();
         for (root, size) in std::mem::take(&mut heard.sized) {
             self.sizes(root, size);
@@ -2032,6 +2055,10 @@ impl Solving {
 
     /// The document of a page says this of a window.
     fn windows_are(&mut self, by: Root, change: Change, heard: &mut Heard) {
+        if let Change::Leaves { window } = &change {
+            let page = self.pages.get_mut(&by.0).expect("it speaks");
+            page.stands.comes(*window, by.1, None, Instant::now());
+        }
         match change {
             Change::Opens {
                 window,
@@ -2199,6 +2226,7 @@ impl Solving {
                 sizes,
                 stream: document.stream,
                 is_held: true,
+                turned: Turned::default(),
                 cookies: opens.cookies.clone(),
             };
             let whole = document.stream.is_none().then_some(document.length);
@@ -2434,6 +2462,12 @@ impl Solving {
                 let is_live = |of: &Visited| of.visit.as_ref().map(|of| of.renderer.unsent());
                 let unsent = self.pages.get(&page).and_then(is_live);
                 if unsent.is_some_and(|unsent| unsent > UNREAD) {
+                    if self.windows.is_unread(page)
+                        && let Some(visit) =
+                            self.pages.get_mut(&page).and_then(|of| of.visit.as_mut())
+                    {
+                        visit.renderer.is_unread();
+                    }
                     is_all = false;
                     break;
                 }
@@ -2445,12 +2479,11 @@ impl Solving {
         }
         let owed = std::mem::take(&mut self.windows.ports.owed);
         let mut all: BTreeMap<PageId, u32> = BTreeMap::new();
-        for (page, bytes) in owed {
-            let of = all.entry(page).or_default();
-            *of = of.saturating_add(bytes);
+        for (page, weight) in owed {
+            *all.entry(page).or_default() += weight;
         }
-        for (page, bytes) in all {
-            self.has(page, Input::PostsTaken { bytes });
+        for (page, weight) in all {
+            self.has(page, Input::PostsTaken { weight });
         }
         (!is_all).then(|| Instant::now() + LOOKS)
     }
@@ -2541,23 +2574,39 @@ impl Solving {
         to.filter(|_| own != to)
     }
 
-    /// Tab goes on from this page into a window that another shows, or into what is around one of its own.
+    /// Tab goes on from this page into the window of a frame in it that another shows, or into what is around one of its own.
     pub fn tabs(&mut self, page: PageId, window: Navigable, is_on: bool) {
         let to = match self.windows.shows_document(page, window) {
             Some((shown, _)) if shown == page => self.windows.container(page, window),
-            shown => shown,
+            shown => shown.filter(|_| self.windows.root_around(page, window).is_some()),
         };
         if let Some((page, window)) = to {
             self.has(page, Input::Tabs { window, is_on });
         }
     }
 
-    /// This document of the page has no use for a turn of the wheel.
+    /// This document of the page has no use for a turn of the wheel, which the one around it may have. It says so of no more than the person turned.
     pub fn turns(&mut self, page: PageId, of: Document, by: Place) {
-        let own = self.shown_with(page, of).map(|of| of.window);
-        let container = own.and_then(|own| self.windows.container(page, own));
-        if let Some((page, window)) = container {
+        let shown = self.pages.get_mut(&page).and_then(|page| {
+            let root = page.outer_of(of);
+            page.roots.get_mut(&root)
+        });
+        let Some((own, by)) = shown.and_then(|of| Some((of.window, of.turned.takes(by)?))) else {
+            return;
+        };
+        if let Some((page, window)) = self.windows.container(page, own) {
+            let around = self.windows.root_around(page, window);
+            let around = around.and_then(|around| self.root_at(page, around));
+            self.is_turned((page, around.unwrap_or(DOCUMENT)), by);
             self.has(page, Input::Turns { window, by });
+        }
+    }
+
+    /// The wheel was turned for this document.
+    fn is_turned(&mut self, (page, root): Root, by: Place) {
+        let page = self.pages.get_mut(&page);
+        if let Some(of) = page.and_then(|page| page.roots.get_mut(&root)) {
+            of.turned.adds(by);
         }
     }
 
@@ -3100,11 +3149,18 @@ impl Visited {
             true => self.outer_of(asked.document),
             false => DOCUMENT,
         };
-        if let Some(worker) = self.worker(is_visits)
-            && let Some(document) = worker.answer(asked, answer, took, (&page, root))
-            && is_visits
-        {
+        let stays = matches!(&answer, Answer::Reply(reply) if matches!(reply.status, 204 | 205));
+        let worker = self.worker(is_visits).as_mut();
+        let document = worker.and_then(|worker| worker.answer(asked, answer, took, (&page, root)));
+        if !is_visits {
+            return;
+        }
+        if let Some(document) = document {
             self.inner.insert(document, root);
+        }
+        if let Some(frame) = asked.frame.as_ref().filter(|_| !stays) {
+            let by = asked.document;
+            (self.stands).comes(frame.window, by, document, Instant::now());
         }
     }
 
@@ -3230,6 +3286,20 @@ impl Visited {
         heard: &mut Heard,
     ) -> Option<String> {
         let is_visits = who.is_visits;
+        let speaks = match &event {
+            Event::Asked(asked) => Some(asked.document),
+            Event::Long(document, long) => match &**long {
+                // What became of a window is said by whichever document is there.
+                Long::Did { did, .. } if !matches!(did, Did::Windows { .. }) => Some(*document),
+                _ => None,
+            },
+            _ => None,
+        };
+        let speaks = speaks.filter(|_| is_visits);
+        if speaks.is_some_and(|by| !self.stands.hears(by, Instant::now())) {
+            self.refuses_left(event, heard);
+            return None;
+        }
         // The solver's run of the visit's path is not the visit.
         let on = |on: On| match on {
             On::Visit | On::VisitToo if !is_visits => On::Other,
@@ -3443,6 +3513,30 @@ impl Visited {
         };
         heard.said.push(said);
         None
+    }
+
+    /// A script of a document that is gone did this. As in Chrome 159 nothing comes of it: a request fails, and a dialog is not shown.
+    fn refuses_left(&mut self, event: Event, heard: &mut Heard) {
+        let visit = self.visit.as_mut().expect("the visit said it");
+        match event {
+            Event::Asked(asked) => {
+                visit.open += 1;
+                self.among.remove(&asked.request);
+                let place = self.replay.makes((*asked).clone());
+                self.replay.answered(place, Answer::Failed, 0, None);
+                self.answers(true, &asked, Answer::Failed, 0);
+            }
+            Event::Long(_, long) => {
+                if let Long::Did {
+                    did: Did::Asks { number, .. },
+                    ..
+                } = *long
+                {
+                    heard.unasked.push(number);
+                }
+            }
+            _ => unreachable!("no other is a document's"),
+        }
     }
 
     fn breaks(&mut self, is_visits: bool, why: &str) -> Option<String> {

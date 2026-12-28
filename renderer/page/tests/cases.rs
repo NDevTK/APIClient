@@ -1860,6 +1860,16 @@ fn a_use_shows_what_another_file_has_as_in_chrome() {
 }
 
 #[test]
+fn a_document_that_one_in_it_opens_keeps_its_origin() {
+    check("opened-from-within");
+}
+
+#[test]
+fn a_text_in_a_copy_has_its_faces() {
+    check("svg-use-text");
+}
+
+#[test]
 fn a_reference_of_svg_to_the_page_by_its_address_is_its_own_as_in_chrome() {
     check("svg-own-address");
 }
@@ -2357,6 +2367,11 @@ fn a_person_edits_around_controls_as_in_chrome() {
     )];
     check_apart("editing-focus", &MODES, APART);
     check("editing-order");
+}
+
+#[test]
+fn each_kind_of_edit_is_as_in_chrome() {
+    check("editing-kinds");
 }
 
 #[test]
