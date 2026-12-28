@@ -8,7 +8,7 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Key, Keys, Pages, Pointer, TextPiece, Visit, Window,
+    Act, Area, Became, Changed, Choice, File, Key, Keys, Pages, Pointer, TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -64,8 +64,25 @@ pub enum Input {
     PickerRefused(u32),
     /// See `Changed::Pastes`.
     Pastes(String),
+    /// See `Changed::Finds`, and the two behind it.
+    Finds {
+        window: u32,
+        number: u32,
+        text: String,
+    },
+    FindsNext {
+        window: u32,
+        number: u32,
+        how: [bool; 3],
+    },
+    EndsFind {
+        window: u32,
+        selects: bool,
+    },
     /// See `Changed::Menu`.
     Menu(Choice),
+    /// See `Changed::Chosen`.
+    Chosen(u32, Option<Vec<File>>),
     Moves {
         window: u32,
         address: String,
@@ -173,8 +190,31 @@ impl Input {
                 size: *size,
             },
             Input::Pastes(text) => Changed::Pastes(text),
+            Input::Finds {
+                window,
+                number,
+                text,
+            } => Changed::Finds {
+                window: *window,
+                number: *number,
+                text,
+            },
+            Input::FindsNext {
+                window,
+                number,
+                how,
+            } => Changed::FindsNext {
+                window: *window,
+                number: *number,
+                how: *how,
+            },
+            Input::EndsFind { window, selects } => Changed::EndsFind {
+                window: *window,
+                selects: *selects,
+            },
             Input::Menu(choice) => Changed::Menu(*choice),
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
+            Input::Chosen(number, files) => Changed::Chosen(*number, files.as_deref()),
             Input::Pointer(window, pointer) => Changed::Pointer(*window, *pointer),
             Input::Key(of) => Changed::Key(Key {
                 act: of.act,

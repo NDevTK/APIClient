@@ -1,0 +1,106 @@
+# Google Chrome for Testing 159.0.8154.112
+blue NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; black NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; red NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; list NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; own NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; fine NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; off InvalidStateError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on immutable controls.; read NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.
+false
+focus blue  "#3366cc" false FocusEvent false true false
+keyup blue Tab "#3366cc" false KeyboardEvent true true true
+keydown blue Enter "#3366cc" false KeyboardEvent true true true
+keypress blue Enter "#3366cc" false KeyboardEvent true true true
+click blue  "#3366cc" false PointerEvent true true true
+input blue  "#3769cd" true Event true true false
+input blue  "#4874cb" true Event true true false
+input blue  "#4974ca" true Event true true false
+input blue  "#3b5fa5" true Event true true false
+input blue  "#4974ca" true Event true true false
+input blue  "#4874cb" true Event true true false
+input blue  "#486fcb" true Event true true false
+input blue  "#48cbb1" true Event true true false
+input blue  "#48cbab" true Event true true false
+input blue  "#09cbab" true Event true true false
+input blue  "#63cbab" true Event true true false
+input blue  "#6302ab" true Event true true false
+input blue  "#6319ab" true Event true true false
+input blue  "#631907" true Event true true false
+input blue  "#3366cc" true Event true true false
+keyup blue Escape "#3366cc" false KeyboardEvent true true true
+keydown blue Enter "#3366cc" false KeyboardEvent true true true
+keypress blue Enter "#3366cc" false KeyboardEvent true true true
+click blue  "#3366cc" false PointerEvent true true true
+input blue  "#3300cc" true Event true true false
+input blue  "#0100cc" true Event true true false
+input blue  "#0c00cc" true Event true true false
+input blue  "#000005" true Event true true false
+input blue  "#030033" true Event true true false
+input blue  "#19191a" true Event true true false
+input blue  "#1a1919" true Event true true false
+input blue  "#1a1a19" true Event true true false
+input blue  "#00000a" true Event true true false
+input blue  "#000000" true Event true true false
+input blue  "#3366cc" true Event true true false
+keyup blue Enter "#3366cc" false KeyboardEvent true true true
+keydown blue Tab "#3366cc" false KeyboardEvent true true true
+blur blue  "#3366cc" false FocusEvent false true false
+focus black  "#000000" false FocusEvent false true false
+keyup black Tab "#000000" false KeyboardEvent true true true
+keydown black Enter "#000000" false KeyboardEvent true true true
+keypress black Enter "#000000" false KeyboardEvent true true true
+click black  "#000000" false PointerEvent true true true
+keyup black Enter "#000000" false KeyboardEvent true true true
+keydown black Tab "#000000" false KeyboardEvent true true true
+blur black  "#000000" false FocusEvent false true false
+focus red  "#ff0000" false FocusEvent false true false
+keyup red Tab "#ff0000" false KeyboardEvent true true true
+keydown red Enter "#ff0000" false KeyboardEvent true true true
+keypress red Enter "#ff0000" false KeyboardEvent true true true
+click red  "#ff0000" false PointerEvent true true true
+input red  "#ff00ea" true Event true true false
+input red  "#ff00f7" true Event true true false
+input red  "#0200f7" true Event true true false
+input red  "#1400f7" true Event true true false
+input red  "#c800f7" true Event true true false
+input red  "#f50031" true Event true true false
+change red  "#f50031" false Event true false false
+keyup red Enter "#f50031" false KeyboardEvent true true true
+keydown red Tab "#f50031" false KeyboardEvent true true true
+blur red  "#f50031" false FocusEvent false true false
+focus list  "#000000" false FocusEvent false true false
+keyup list Tab "#000000" false KeyboardEvent true true true
+keydown list Enter "#000000" false KeyboardEvent true true true
+keypress list Enter "#000000" false KeyboardEvent true true true
+click list  "#000000" false PointerEvent true true true
+keyup list Escape "#000000" false KeyboardEvent true true true
+keydown list Tab "#000000" false KeyboardEvent true true true
+blur list  "#000000" false FocusEvent false true false
+focus own  "#123456" false FocusEvent false true false
+keyup own Tab "#123456" false KeyboardEvent true true true
+keydown own Enter "#123456" false KeyboardEvent true true true
+keypress own Enter "#123456" false KeyboardEvent true true true
+click own  "#123456" false PointerEvent true true true
+keyup own Escape "#123456" false KeyboardEvent true true true
+keydown own Tab "#123456" false KeyboardEvent true true true
+blur own  "#123456" false FocusEvent false true false
+focus fine  "#abcdef" false FocusEvent false true false
+keyup fine Tab "#abcdef" false KeyboardEvent true true true
+keydown fine Enter "#abcdef" false KeyboardEvent true true true
+keypress fine Enter "#abcdef" false KeyboardEvent true true true
+click fine  "#abcdef" false PointerEvent true true true
+input fine  "#02080d" true Event true true false
+input fine  "#184d81" true Event true true false
+input fine  "#4c4d4d" true Event true true false
+input fine  "#454d54" true Event true true false
+input fine  "#004d99" true Event true true false
+input fine  "#990800" true Event true true false
+input fine  "#994d00" true Event true true false
+input fine  "#990099" true Event true true false
+input fine  "#990094" true Event true true false
+input fine  "#750071" true Event true true false
+input fine  "#52004f" true Event true true false
+input fine  "#290027" true Event true true false
+input fine  "#050005" true Event true true false
+input fine  "#000000" true Event true true false
+change fine  "#000000" false Event true false false
+keyup fine Enter "#000000" false KeyboardEvent true true true
+keydown fine a "#000000" false KeyboardEvent true true true
+keypress fine a "#000000" false KeyboardEvent true true true
+keyup fine a "#000000" false KeyboardEvent true true true
+off InvalidStateError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on immutable controls.; read shown truefalse
+keyup fine Escape "#000000" false KeyboardEvent true true true

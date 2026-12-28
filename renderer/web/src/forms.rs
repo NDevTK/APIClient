@@ -7,6 +7,7 @@ use crate::control::{self, Mode, mode, set_value, stepped, to_number};
 use crate::editing::frame_selection;
 use crate::element;
 use crate::exception;
+use crate::file_chooser;
 use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, FACTORY, attribute, does, steps, type_error, web};
@@ -163,6 +164,7 @@ fn is_numeric(kind: &str) -> bool {
 pub const INPUT: &[Built] = &[
     OWNER,
     LABELS,
+    steps("showPicker", 0, show_picker),
     FORM_ACTION,
     attribute("value", value, |call| {
         let (this, given) = (call.this_node(), call.text_or_empty(0));
@@ -313,18 +315,7 @@ pub const INPUT: &[Built] = &[
     does("list", |call| {
         let states = states(call);
         let this = call.this_node();
-        const NONE: [&str; 9] = [
-            "hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button",
-        ];
-        let id = states.text(this, "list");
-        let id = id.filter(|_| !NONE.contains(&&states.input_type(this)[..]));
-        let found = id.and_then(|id| {
-            let mut all = states.tree(states.root(this));
-            all.find(|r| {
-                call.mem.get(*r).is_a(Kind::Element) && states.text(*r, "id").as_ref() == Some(&id)
-            })
-        });
-        let found = found.filter(|r| states.is_one(*r, &["datalist"]));
+        let found = states.suggestions(this);
         Ok(or_null(found.unwrap_or(Ref::NONE)))
     }),
     does("select", |call| {
@@ -681,8 +672,7 @@ pub const OPTION: &[Built] = &[
     does("value", value),
     does("label", |call| {
         let (states, this) = (states(call), call.this_node());
-        let label = states.text(this, "label").filter(|label| !label.is_empty());
-        let label = label.unwrap_or_else(|| states.option_text(this));
+        let label = states.option_label(this);
         said(call, &label)
     }),
     Built {
@@ -848,9 +838,9 @@ fn remove(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 
 pub const OPTIONS: &[Built] = &[LENGTH, SELECTED_INDEX, ADD, does("remove", remove)];
 
-/// §4.10.5.4 `showPicker()` of a select, which lives in the browser's own window over the page.
+/// §4.10.5.4 `showPicker()` of an input and §4.10.7 of a select. The picker lives in a window of the browser's own over the page.
 fn show_picker(s: &mut Step<'_, '_>) -> Next {
-    let select = s.object(B);
+    let field = s.object(B);
     let own = frames::current(s.interpreter, s.mem);
     let top = frames::ancestors(s.interpreter, s.mem, own).pop();
     let is_own = top.is_none_or(|top| {
@@ -862,29 +852,32 @@ fn show_picker(s: &mut Step<'_, '_>) -> Next {
         store: s.interpreter.store,
         mem: s.mem,
     };
+    let is_input = states.is_one(field, &["input"]);
+    let is_own = is_own || states.is_input(field, &["color", "file"]);
     let why = if !is_own {
-        Some((
-            "SecurityError",
-            "showPicker() called from cross-origin iframe.",
-        ))
-    } else if states.is_disabled(select) {
-        let why = "showPicker() cannot be used on immutable controls.";
-        Some(("InvalidStateError", why))
+        Some(("SecurityError", "called from cross-origin iframe."))
+    } else if states.is_disabled(field) || states.is_locked(field) {
+        Some(("InvalidStateError", "cannot be used on immutable controls."))
     } else if !window::is_active(s.interpreter, s.mem) {
-        Some(("NotAllowedError", "showPicker() requires user activation."))
-    } else if need!(view::asked(s, select, |view| view.is_shown(select))) != Some(true) {
-        let why = "showPicker() requires the select is rendered.";
-        Some(("NotSupportedError", why))
+        Some(("NotAllowedError", "requires user activation."))
+    } else if !is_input && need!(view::asked(s, field, |view| view.is_shown(field))) != Some(true) {
+        Some(("NotSupportedError", "requires the select is rendered."))
     } else {
         None
     };
     if let Some((name, why)) = why {
-        return exception::next(s, name, why);
+        let whose = if is_input { "HTMLInputElement::" } else { "" };
+        return exception::next(s, name, &format!("{whose}showPicker() {why}"));
     }
     window::is_used(s.interpreter, s.mem);
+    let store = s.interpreter.store;
+    if file_chooser::has(States { store, mem: s.mem }, field) {
+        file_chooser::opens(s.interpreter, s.mem, field);
+        return Next::Return(Value::UNDEFINED);
+    }
     s.run_last(
         web(s.interpreter.store).picker_opens,
-        [Value::object(select)],
+        [Value::object(field), Value::FALSE],
     )
 }
 

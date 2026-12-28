@@ -5,7 +5,8 @@ use crate::auxiliary;
 use crate::channel;
 use crate::context_menu;
 use crate::cookie;
-use crate::editing::clipboard;
+use crate::editing::{clipboard, text_finder};
+use crate::file_chooser;
 use crate::frames::{self, Frame};
 use crate::history;
 use crate::kept;
@@ -369,6 +370,12 @@ pub enum Happened {
     /// A text goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
     /// page just now.
     Copies(String),
+    /// To the search of this number: how many places there are, and which the person is at, from 1 on, or 0.
+    Found {
+        number: u32,
+        count: u32,
+        active: u32,
+    },
     /// The menu of the browser is asked for: see `context_menu`.
     Menu(context_menu::Asked),
     /// A script set a cookie by this set-cookie-string.
@@ -437,9 +444,17 @@ pub enum Happened {
         /// How much wider it is where it has to be lower than that.
         bar: u32,
         is_rtl: bool,
+        /// The page has the keys all the while, and the pointer where that is elsewhere.
+        is_loose: bool,
     },
     /// The one of this number is there no more.
     PickerGone(u32),
+    /// A control asks for files of the person's, or for one, under this number: see `file_chooser`. `accept`: the attribute of that name.
+    Chooses {
+        number: u32,
+        accept: String,
+        is_several: bool,
+    },
     /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
     Took {
         request: u32,
@@ -454,11 +469,39 @@ pub struct Noted {
     pub what: Happened,
 }
 
+/// A file of the person's.
+#[derive(Clone, PartialEq, Debug)]
+pub struct File {
+    pub name: String,
+    /// Its media type, by its name, or nothing.
+    pub kind: String,
+    /// When it was changed last, in milliseconds since 1970.
+    pub modified: f64,
+    pub bytes: Vec<u8>,
+}
+
 /// What changed outside of the page.
 #[derive(Clone, Copy, Debug)]
 pub enum Changed<'a> {
     /// The person pastes this text.
     Pastes(&'a str),
+    /// They look for this text in the documents of this window that are here: see `text_finder`. The answer has the number.
+    Finds {
+        window: u32,
+        number: u32,
+        text: &'a str,
+    },
+    /// They go to another place of it: whether on or back, from the end of these documents, and from the last to the first.
+    FindsNext {
+        window: u32,
+        number: u32,
+        how: [bool; 3],
+    },
+    /// They are done, and what they were at is selected, or not.
+    EndsFind {
+        window: u32,
+        selects: bool,
+    },
     /// They chose this in the menu that `Happened::Menu` had last.
     Menu(context_menu::Choice),
     /// The cookies that a script of the document in this window may see are these from now on, as [`Visit::cookies`] has them. So many of the
@@ -548,6 +591,8 @@ pub enum Changed<'a> {
     AsksToLeave(u32),
     /// The person stops the document of this window: see `stopping`.
     Stops(u32),
+    /// The person chose these files, or left without any, where `Happened::Chooses` asked under this number.
+    Chosen(u32, Option<&'a [File]>),
     /// The document of this window, whose container is in another renderer, is to go: another renderer has the next, or none is left.
     Retires(u32),
     /// A page of the browser's own holds this markup in its body, of which the element of this id is seen: see `own_page`.
@@ -602,6 +647,25 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Pastes(text) => clipboard::queue_paste(interpreter, mem, text),
+        Changed::Finds {
+            window,
+            number,
+            text,
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            text_finder::queue(interpreter, mem, number, text);
+        }),
+        Changed::FindsNext {
+            window,
+            number,
+            how,
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            text_finder::queue_next(interpreter, mem, number, how);
+        }),
+        Changed::EndsFind { window, selects } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                text_finder::ends_search(interpreter, mem, selects);
+            });
+        }
         Changed::Menu(choice) => context_menu::queue(interpreter, mem, choice),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
             window::resize(interpreter, mem, sizes);
@@ -616,6 +680,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         Changed::Stops(window) => at_root(interpreter, mem, window, |interpreter, mem| {
             tasks::queue(interpreter, mem, web(interpreter.store).stop, []);
         }),
+        Changed::Chosen(number, files) => file_chooser::chosen(interpreter, mem, number, files),
         Changed::Retires(window @ picker::WINDOWS..) => picker::retires(interpreter, mem, window),
         Changed::Stands {
             window,

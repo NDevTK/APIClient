@@ -311,6 +311,21 @@ fn solves(
                     running.push_back(page);
                 }
             }
+            Some(ToRenderer::File {
+                document,
+                name,
+                kind,
+                modified,
+            }) => {
+                let page = *beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                of.file(&name, &kind, modified);
+            }
+            Some(ToRenderer::FileBytes { document, bytes }) => {
+                let page = *beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                of.file_bytes(&bytes);
+            }
             Some(ToRenderer::Posted {
                 document,
                 at,

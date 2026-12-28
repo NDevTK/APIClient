@@ -1,10 +1,10 @@
 //! The one picker that the window may have open, as the zone knows it: which document asked for it, and by which number the window's pictures and
 //! the person's acts go to it. `crate::picker` has where it stands.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use apiclient_messages::Document;
-use apiclient_messages::visit::{Input, Picks, Size};
+use apiclient_messages::visit::{Act, Input, Picks, Size};
 use raster::path::Area;
 
 use super::{DOCUMENT, PageId, Root, Solving, State};
@@ -21,6 +21,8 @@ pub(super) struct Picker {
     number: u32,
     /// What it is to the renderer, once the window has a place for it.
     document: Option<Document>,
+    /// Its page has the keys all the while.
+    is_loose: bool,
 }
 
 impl Picker {
@@ -50,6 +52,7 @@ impl Solving {
             root,
             number: asked.number,
             document: None,
+            is_loose: asked.is_loose,
         });
         if !is_active {
             self.leaves_picker();
@@ -75,6 +78,7 @@ impl Solving {
             size: [asked.size.width, asked.size.height],
             bar: asked.bar,
             is_rtl: asked.is_rtl,
+            is_loose: asked.is_loose,
         })
     }
 
@@ -95,6 +99,11 @@ impl Solving {
             Picked::Left(..) => self.leaves_picker(),
             Picked::Pointer(_, _, pointer) => {
                 if let Some(document) = document {
+                    // HTML §6.4.2: an act in the picker is one in the page, which may ask for another by it.
+                    let is_press = matches!(pointer.act, Act::Press { .. });
+                    if let Some(own) = self.pages.get_mut(&page).filter(|_| is_press) {
+                        own.pressed = Some(Instant::now());
+                    }
                     self.tells(page, document, Input::Pointer { pointer });
                 }
             }
@@ -138,7 +147,7 @@ impl Solving {
 
     /// Where the keys go that this page would have: to the picker, which has them as long as it is open.
     pub(super) fn picker_with_keys(&self, by: Root) -> Option<Root> {
-        let own = self.picker.as_ref()?;
+        let own = self.picker.as_ref().filter(|own| !own.is_loose)?;
         let document = own.document?;
         (self.tab_of(own.root) == self.tab_of(by)).then_some((own.root.0, document))
     }

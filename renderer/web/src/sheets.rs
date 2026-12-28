@@ -49,7 +49,7 @@ use renderer_js::object::{Object, Row, tag};
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_layout::fields::PartName;
+use renderer_layout::fields::Part;
 use renderer_layout::lines::There;
 use renderer_layout::style::{PageFaces, TextStyle};
 use std::collections::HashMap;
@@ -1292,23 +1292,23 @@ impl Styled {
         maker.alone(store, Some(&outer), None, own)
     }
 
-    /// That of a part of a control, by the name of its pseudo-element, in a box that has the other style.
+    /// That of a part of a control in these states, in a box that has the other style.
     pub fn part(
         &self,
         answers: &Answers<'_>,
         element: Ref<Node>,
-        ((pseudo, name), states): (PartName, u8),
+        (part, states): (&Part, u8),
         around: &Arc<Style>,
     ) -> Arc<Style> {
         let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
-        let name = pseudo.with(answers.states.store.name(name).0);
+        let name = part.name.0.with(answers.states.store.name(part.name.1).0);
         let of = self.matching(answers);
         resolver.pseudo_in(
             &mut maker,
             &self.scopes,
             of,
             (element, around),
-            (name, states),
+            (name, states, part.own.as_ref()),
         )
     }
 
@@ -1454,7 +1454,7 @@ impl Styled {
         around: &Arc<Style>,
     ) -> Arc<Style> {
         let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
-        let (of, name) = (self.matching(answers), ((Pseudo::FirstLetter, 0), 0));
+        let (of, name) = (self.matching(answers), ((Pseudo::FirstLetter, 0), 0, None));
         resolver.pseudo_in(&mut maker, &self.scopes, of, (element, around), name)
     }
 

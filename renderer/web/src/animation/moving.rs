@@ -130,6 +130,10 @@ pub fn next(
 fn changes(interpreter: &Interpreter<'_>, mem: &Mem, animation: Value) -> Option<(f64, Ref<Node>)> {
     let (store, own) = (interpreter.store, cell(mem, animation, of::EFFECT));
     let target = target(mem, animation).filter(|r| node::is_connected(mem, *r))?;
+    // One that goes by what is scrolled is another where that is.
+    if super::timeline::is_on_one(mem, animation) {
+        return None;
+    }
     if state(interpreter, mem, animation) != State::Running {
         return None;
     }

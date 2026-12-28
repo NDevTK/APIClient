@@ -80,7 +80,7 @@ enum By {
         /// The boxes around it whose decorations go on in it.
         decorated: Vec<Same<Style>>,
         caret: Option<u32>,
-        selected: Option<InLines>,
+        selected: [Option<InLines>; 2],
     },
     Drawing {
         own: Boxed,
@@ -162,9 +162,9 @@ impl Key {
             from,
             decorated: decorated(laid, found, unit.decoration),
             caret: caret_in(page, element),
-            selected: page
-                .selected
-                .and_then(|selected| selected.of_lines(unit.inline(laid))),
+            selected: page.selected.map_or([None, None], |selected| {
+                selected.of_lines(unit.inline(laid))
+            }),
         };
         Key::new(by, (unit.space, unit.clip))
     }

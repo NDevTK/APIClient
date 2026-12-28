@@ -107,7 +107,8 @@ record! {
 record! {
     /// What the windows of one origin in one agent have together. What lies in it is made when it is first asked for.
     pub struct Site = 125 {
-        gap: u16,
+        /// 1 behind a key that a picker took from the page: what goes up until the next one does is not the page's either.
+        pub mutes: u16,
         /// HTML §6.4.1 "sticky activation": how often the person did something with it.
         pub touched: u32,
         /// When that was last.
@@ -152,7 +153,9 @@ record! {
         pub leaving: u32,
         /// How many files the page had the person keep: see `saving`.
         pub saved: u32,
-        gap2: u32,
+        /// How often the person was asked for files, and the field that they are asked for now: see `file_chooser`.
+        pub chosen: u32,
+        pub chooses: Ref<Node>,
         /// The picker that is open.
         pub picker: Ref<Picker>,
         /// What the menu of the browser was asked for last: see `context_menu`.

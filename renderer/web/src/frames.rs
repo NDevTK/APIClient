@@ -1306,7 +1306,7 @@ fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>, r: 
 /// Those whose containers are in other renderers, or that have none, and whose documents are here: that of a picker last.
 pub fn roots(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Ref<Frame>> {
     let mut all = others::all(interpreter, mem);
-    all.extend(picker::has_keys(interpreter, mem));
+    all.extend(picker::frame(interpreter, mem));
     all.retain(|frame| realm_here(mem, *frame).is_some() && is_alive(mem, *frame));
     all
 }

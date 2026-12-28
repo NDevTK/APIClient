@@ -19,7 +19,7 @@ use crate::outline::Tracing;
 use crate::parts::{Key, Parts, Recording, caret_in};
 use crate::reach::Reach;
 use crate::scrolls::{self, Area, Scrolls};
-use crate::selected::{Chosen, Compared, Marks, Selected};
+use crate::selected::{Chosen, Compared, InLines, Marks, Selected};
 use crate::shadow;
 use crate::style::{Color, color, has, inks, unpainted, word};
 use crate::svg::{self, Aside, Canvas};
@@ -2151,7 +2151,10 @@ impl Drawing {
         }
         let at = [unit.at[0] + piece.at[0], unit.at[1] + piece.at[1]];
         let inline = unit.inline(laid);
+        // The arrow of a field with suggestions is one of its items too, and nobody writes there.
+        let is_mark = matches!(inline.items[piece.item as usize], OfText::Mark(..));
         if let Shows::Text(from, to) = piece.shows
+            && !is_mark
             && let Some(caret) = caret.filter(|caret| caret.of == laid.boxes.shown(shown).of)
             && (from..to).contains(&caret.at)
         {
@@ -2193,11 +2196,11 @@ impl Drawing {
                 let of = (style, own.decoration(piece.item));
                 let glyphs = drawn(&mut *faces, current[3], [from, to]);
                 let chosen = chosen_in(page, inline, (from, to));
-                let Some(chosen) = chosen else {
+                if chosen.is_empty() {
                     let along = (at, piece.size[0], ascent);
                     self.paint_glyphs((laid, found), own, of, glyphs, along, (None, true));
                     return;
-                };
+                }
                 for (shape, paint) in shadow::of_text(style, &glyphs.outlines, current) {
                     self.put_with(place_in, shape, paint);
                 }
@@ -2206,7 +2209,6 @@ impl Drawing {
                 if let Some(spread) = spread {
                     spread.widen(from, &mut widths);
                 }
-                let [first, last] = [chosen.units[0].max(from), chosen.units[1].min(to)];
                 // From the left end of the piece to a unit.
                 let across = |unit: u32| {
                     let before = &widths[..(unit - from) as usize];
@@ -2227,33 +2229,43 @@ impl Drawing {
                         || matches!(inline.items[of.item as usize], OfText::Aside(_))
                         || of.item_and_unit() <= piece.item_and_unit()
                 });
-                let goes_on = chosen.units[1] > to || chosen.units[1] == to && chosen.goes_on;
-                let [mut left, mut right] = sides([first, last]);
-                // Where a text goes against its paragraph Chrome 159 shows no end of the line.
-                if ends_line && goes_on && piece.is_rtl() == lines[line].is_rtl {
-                    let space = space_width(faces, text);
-                    match lines[line].is_rtl {
-                        true => left -= space,
-                        false => right += space,
+                let part_of =
+                    |chosen: &Chosen| [chosen.units[0].max(from), chosen.units[1].min(to)];
+                for chosen in &chosen {
+                    let goes_on = chosen.units[1] > to || chosen.units[1] == to && chosen.goes_on;
+                    let [mut left, mut right] = sides(part_of(chosen));
+                    // Where a text goes against its paragraph Chrome 159 shows no end of the line.
+                    if ends_line && goes_on && piece.is_rtl() == lines[line].is_rtl {
+                        let space = space_width(faces, text);
+                        match lines[line].is_rtl {
+                            true => left -= space,
+                            false => right += space,
+                        }
+                    }
+                    if let Some(ground) = chosen.highlight.ground {
+                        let rect = match chosen.highlight.is_low {
+                            true => pixels([at[0] + left, at[1]], [right - left, piece.size[1]]),
+                            false => line_high(&lines[line], piece, unit.at, [left, right]),
+                        };
+                        self.put(place_in, Shape::Rect(rect), ground);
                     }
                 }
-                if let Some(ground) = chosen.highlight.ground {
-                    let rect = line_high(&lines[line], piece, unit.at, [left, right]);
-                    self.put(place_in, Shape::Rect(rect), ground);
-                }
-                let ink = chosen.highlight.ink;
-                for (part, ink) in [
-                    ([from, first], None),
-                    ([first, last], ink),
-                    ([last, to], None),
-                ] {
-                    if part[0] < part[1] {
-                        let alpha = ink.unwrap_or(current)[3];
-                        let glyphs = drawn(&mut *faces, alpha, part);
-                        let [left, right] = sides(part);
-                        let along = ([at[0] + left, at[1]], right - left, ascent);
-                        self.paint_glyphs((laid, found), own, of, glyphs, along, (ink, false));
-                    }
+                // Each letter has the ink of the last that has it, from one end of any to the next.
+                let mut ends: Vec<u32> =
+                    chosen.iter().flat_map(part_of).chain([from, to]).collect();
+                ends.sort_unstable();
+                ends.dedup();
+                for ends in ends.windows(2) {
+                    let part = [ends[0], ends[1]];
+                    let has =
+                        |chosen: &&Chosen| chosen.units[0] <= part[0] && part[1] <= chosen.units[1];
+                    let ink = chosen.iter().rev().find(has);
+                    let ink = ink.and_then(|chosen| chosen.highlight.ink);
+                    let alpha = ink.unwrap_or(current)[3];
+                    let glyphs = drawn(&mut *faces, alpha, part);
+                    let [left, right] = sides(part);
+                    let along = ([at[0] + left, at[1]], right - left, ascent);
+                    self.paint_glyphs((laid, found), own, of, glyphs, along, (ink, false));
                 }
             }
             (Shows::Hyphen(_), OfText::Text(.., text)) => {
@@ -2270,7 +2282,7 @@ impl Drawing {
             // The part of a line that ends there.
             (Shows::Text(from, to), OfText::Break(_)) => {
                 let chosen = chosen_in(page, inline, (from, to.max(from + 1)));
-                if let Some(ground) = chosen.and_then(|chosen| chosen.highlight.ground) {
+                if let Some(ground) = chosen.last().and_then(|chosen| chosen.highlight.ground) {
                     let space = space_width(faces, &laid.contents.get(unit.of).text);
                     let sides = match lines[line].is_rtl {
                         true => [LayoutUnit::ZERO - space, LayoutUnit::ZERO],
@@ -2335,11 +2347,16 @@ impl Drawing {
     }
 }
 
-/// What is selected of these units of some lines.
-fn chosen_in(page: Page<'_>, inline: &Inline, (from, to): (u32, u32)) -> Option<Chosen> {
-    let all = page.selected?.of_lines(inline)?;
-    let meets = |of: &&Chosen| of.units[0] < to && from < of.units[1];
-    all.iter().find(meets).copied()
+/// What is found of these units of some lines, and then what is selected.
+fn chosen_in(page: Page<'_>, inline: &Inline, (from, to): (u32, u32)) -> Vec<Chosen> {
+    let all = page.selected.map(|selected| selected.of_lines(inline));
+    let of = |all: InLines| {
+        // They stand in order, and none in another.
+        let first = all.partition_point(|of| of.units[1] <= from);
+        let all = all[first..].iter().take_while(|of| of.units[0] < to);
+        all.copied().collect::<Vec<Chosen>>()
+    };
+    all.into_iter().flatten().flatten().flat_map(of).collect()
 }
 
 /// How wide the end of a line is that is selected.

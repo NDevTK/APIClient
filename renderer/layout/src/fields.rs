@@ -1,13 +1,15 @@
 //! HTML §15.5 Widgets: what stands in the box of a field, and how large that is where the style does not say.
 //!
-//! Residual. Not covered: a field of a colour, a meter, the options of a list box beyond their text, `field-sizing`, and a text that
-//! is longer than its field, which shows its beginning wherever the caret is. The next diffs build: the parts of a colour and of a
-//! meter; and the text as what its field scrolls. Absence shows as: a field of a colour that is not there, and a caret that is out of sight.
+//! Residual. Not covered: a meter, the options of a list box beyond their text, `field-sizing`, and a text that
+//! is longer than its field, which shows its beginning wherever the caret is. The next diffs build: the parts of a meter; and
+//! the text as what its field scrolls. Absence shows as: a meter that is not there, and a caret that is out of sight.
 
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Collapse, Length, Overflow, TextStyle, word};
 use crate::tree::Natural;
 use crate::unit::LayoutUnit;
+use renderer_base::Text;
+use renderer_css::counter_style::Mark;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolver::{above_zero, rows};
 use renderer_css::style::Style;
@@ -110,6 +112,8 @@ pub struct Part {
     /// Which one of the control's it is, for who asks what is at a point and in which state it is. 0 for one that nobody asks for.
     pub number: u32,
     pub drawn: Option<Drawn>,
+    /// Declarations of its own, as an element has them in its `style`.
+    pub own: Option<Text>,
     /// See `Wide::Row`: each of these is as wide as the widest of its texts.
     pub wide: Option<(Vec<Vec<Vec<u16>>>, u32)>,
     pub holds: Vec<Held>,
@@ -122,6 +126,7 @@ impl Part {
             name,
             number: 0,
             drawn: None,
+            own: None,
             wide: None,
             holds,
         }
@@ -131,6 +136,30 @@ impl Part {
 pub enum Held {
     Part(Part),
     Text(Vec<u16>),
+    /// What an item of a list has before its text, `inside`.
+    Mark(Mark),
+}
+
+/// The `DataListIndicatorElement` of Blink's text_field_input_type.cc: the arrow in a field that has suggestions.
+pub fn arrow() -> Vec<Held> {
+    let own = "display: list-item; block-size: 1em";
+    let name = (Pseudo::Webkit, "-webkit-calendar-picker-indicator");
+    vec![Held::Part(Part {
+        number: 1,
+        own: Some(Text::from(own)),
+        ..Part::new(name, vec![Held::Mark(Mark::Open)])
+    })]
+}
+
+/// ColorInputType::CreateShadowSubtree: what is in a field of a colour, which has this value.
+pub fn swatch(value: &str) -> Vec<Held> {
+    let own = format!("background-color: {value}");
+    let swatch = Part {
+        own: Some(Text::from(&own[..])),
+        ..Part::new((Pseudo::Webkit, "-webkit-color-swatch"), Vec::new())
+    };
+    let name = (Pseudo::Webkit, "-webkit-color-swatch-wrapper");
+    vec![Held::Part(Part::new(name, vec![Held::Part(swatch)]))]
 }
 
 /// What a control has in its box.
@@ -178,7 +207,7 @@ pub fn control(
     let kind = attribute(store, mem, r, "type").unwrap_or_default();
     let kind = kind.to_ascii_lowercase();
     let whole = |sides: [i32; 2]| Natural::of(sides.map(|side| Some(LayoutUnit::whole(side))));
-    // Chrome 159 has these stand on the line without their margins, and a colour with the edge of what is in it.
+    // Chrome 159 has these stand on the line without their margins.
     let standing = |sides: [i32; 2], above: i32| Natural {
         above: Some(LayoutUnit::whole(above)),
         ..whole(sides)
@@ -189,7 +218,6 @@ pub fn control(
             "image" => return None,
             "checkbox" | "radio" => Control::Other(standing([13; 2], 0)),
             "range" => Control::Other(standing([129, 16], 0)),
-            "color" => Control::Other(standing([0; 2], 6)),
             "file" => {
                 let is_several = attribute(store, mem, r, "multiple").is_some();
                 let label = if is_several {
@@ -209,7 +237,7 @@ pub fn control(
                     names: value(),
                 }
             }
-            "date" | "datetime-local" | "month" | "time" | "week" => Control::Parts,
+            "color" | "date" | "datetime-local" | "month" | "time" | "week" => Control::Parts,
             "submit" | "reset" | "button" => {
                 let said = attribute(store, mem, r, "value");
                 let label = said.unwrap_or_else(|| {

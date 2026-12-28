@@ -1,0 +1,95 @@
+/* Blink's picker_common.css, calendar_picker.css and time_picker.css with its rules for a dark scheme. */
+body { user-select: none; margin: 0; overflow: hidden; font: 12px Arial; background-color: light-dark(white, #3b3b3b); cursor: default; }
+button { font: 12px Arial; padding: 0; min-width: 0; }
+.calendar {
+  border: 1px solid light-dark(#bfbfbf, #858585); border-radius: 2px; position: absolute; padding: 10px; overflow: hidden;
+  box-sizing: border-box; width: 218px; height: 281px;
+  background-color: light-dark(white, #3b3b3b); color: light-dark(black, white);
+}
+.header { margin-bottom: 10px; display: flex; }
+.title { flex: 1; text-align: left; }
+.title-button { font-weight: bold; height: 24px; border: 0; background: transparent; color: light-dark(black, white); }
+.title-button:disabled { opacity: 0.7; color: light-dark(rgba(16, 16, 16, 0.9), white); }
+.title-button:focus { outline: auto 1px #101010; }
+.triangle { margin-inline-start: 4px; margin-inline-end: 1px; }
+.triangle svg { padding-bottom: 2px; }
+.triangle polygon { fill: light-dark(black, white); }
+.title-button:disabled polygon { fill: light-dark(rgba(16, 16, 16, 0.9), white); }
+.turn {
+  width: 28px; height: 24px; margin-inline-start: 4px; border: 1px solid transparent; text-align: center;
+  background-color: light-dark(white, #3b3b3b); color: light-dark(#101010, white);
+}
+.turn svg { padding-top: 4px; }
+.turn path { fill: light-dark(#101010, white); }
+.turn:disabled path { fill: light-dark(rgba(16, 16, 16, 0.3), white); }
+.turn:enabled:hover { background-color: light-dark(rgba(0, 117, 255, 0.3), #545454); border-color: light-dark(black, white); }
+.away { visibility: hidden; }
+.table { width: 196px; height: 225px; outline: none; }
+.week-picker { width: 266px; }
+.week-picker .table { width: 244px; }
+.names { height: 29px; }
+.week-name, .day-name { display: inline-block; text-align: center; padding-top: 1px; line-height: 28px; width: 28px; }
+.week-name { box-sizing: border-box; width: 48px; line-height: 23px; border-right: 1px solid #bfbfbf; }
+.rows { position: relative; overflow: hidden; height: 168px; }
+.row { position: absolute; left: 0; width: 100%; height: 28px; }
+.day, .week {
+  display: inline-block; box-sizing: border-box; height: 28px; text-align: center; line-height: 26px; border: 1px solid transparent;
+}
+.day { width: 28px; padding: 1px; border-radius: 2px; background-color: light-dark(white, #3b3b3b); color: light-dark(#767676, white); }
+.week { width: 47px; padding: 1px 0 1px 1px; margin-right: 1px; box-shadow: 1px 0 0 #bfbfbf; color: light-dark(black, white); }
+.day.current { color: light-dark(#101010, white); }
+.day.today, .month.today { border-color: light-dark(#767676, #767676); }
+.day.selected, .month.selected, .week.selected {
+  background-color: light-dark(#0075ff, #99c8ff); color: light-dark(white, #3b3b3b); font-weight: bold;
+}
+.table:focus .day.selected, .years:focus .month.selected, .table:focus .week.selected {
+  outline: solid 2px light-dark(#101010, white); outline-offset: -2px;
+}
+.day.disabled, .week.disabled, .month.disabled {
+  pointer-events: none; background-color: light-dark(white, #3b3b3b); color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3));
+}
+.calendar:not(.week-picker) .day:not(.selected):hover, .month:not(.selected):hover, .row:hover .week:not(.selected, .disabled),
+.week-picker .row:hover .day:not(.selected, .disabled, :nth-child(2)),
+.week-picker .row:hover + .row .day:not(.selected, .disabled):nth-child(2) {
+  background-color: light-dark(rgba(0, 117, 255, 0.3), #d1e6ff); border-color: light-dark(black, white); color: light-dark(#101010, #3b3b3b);
+}
+.below {
+  position: absolute; bottom: 12px; right: 20px; height: 20px; padding: 4px 0; border: 1px solid transparent; text-align: center;
+  background-color: light-dark(white, #3b3b3b); color: light-dark(#0078d4, #99c8ff);
+}
+.clear { left: 20px; right: auto; margin-inline-end: 4px; }
+.below:enabled:hover {
+  background-color: light-dark(rgba(0, 117, 255, 0.3), #545454); border-color: light-dark(black, white); color: light-dark(#0078d4, #d1e6ff);
+}
+.below:disabled { color: light-dark(rgba(16, 16, 16, 0.3), rgba(255, 255, 255, 0.3)); }
+.years { position: relative; width: 194px; outline: none; background-color: light-dark(white, #3b3b3b); }
+.list { position: absolute; width: 180px; height: 100%; overflow: hidden; }
+.year { position: absolute; left: 0; width: 100%; overflow: hidden; background-color: light-dark(white, #3b3b3b); }
+.label {
+  height: 24px; line-height: 24px; padding-inline-start: 8px; margin-bottom: 1px; border-bottom: 1px solid #cecece;
+  background-color: light-dark(#efefef, #3b3b3b); color: light-dark(black, white);
+}
+.buttons { display: flex; }
+.month {
+  flex: 1; height: 32px; line-height: 32px; text-align: center; border: 1px solid transparent; border-radius: 2px;
+  background-color: light-dark(white, #3b3b3b); color: light-dark(#101010, white);
+}
+.bar { position: absolute; top: 0; right: 0; width: 14px; background-color: light-dark(white, #3b3b3b); }
+.thumb { position: absolute; left: 0; width: 4px; height: 30px; margin: 2px; background-color: #d8d8d8; }
+.only-months { position: relative; width: 232px; height: 182px; box-shadow: inset 0 0 0 1px #bfbfbf; }
+.only-months .years { position: absolute; left: 12px; top: 12px; }
+.only-months .list { width: 194px; }
+.only-months .bar { left: 194px; }
+.time { border: 1px solid light-dark(#bfbfbf, #858585); height: 258px; background: light-dark(white, #3b3b3b); }
+.times { display: flex; height: 252px; margin: 1px; }
+.column { position: relative; flex: none; width: 52px; height: 252px; margin: 2px; overflow: hidden; outline: none; }
+.cell {
+  position: absolute; box-sizing: border-box; width: 52px; height: 36px; border: 2px solid transparent; border-radius: 2px;
+  font-size: 14px; line-height: 32px; text-align: center; color: light-dark(#101010, white);
+}
+.cell:hover { background-color: light-dark(rgba(0, 117, 255, 0.3), #d1e6ff); color: light-dark(#101010, #3b3b3b); }
+.cell.selected { background-color: light-dark(#0075ff, #99c8ff); color: light-dark(white, #3b3b3b); font-weight: bold; }
+.column:focus .cell.selected { border-color: light-dark(#101010, white); }
+.both { position: relative; height: 282px; }
+.both .calendar { left: 0; top: 0; border-color: transparent #cecece transparent transparent; }
+.both .time { position: absolute; border: 0; height: 254px; right: 3px; top: 12px; }

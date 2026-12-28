@@ -461,6 +461,16 @@ fn around(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
     all.find(is_one).unwrap_or(document)
 }
 
+/// The same around a text: the element that it is in may scroll it.
+fn scroller_of(view: &View<'_>, text: Ref<Node>) -> Ref<Node> {
+    let of = shadow::flat_parent(view.laid().store, view.mem(), text);
+    match of {
+        Some(of) if view.scroller(of).is_some() => of,
+        Some(of) => around(view, of),
+        None => view.mem().get(text).owner(),
+    }
+}
+
 /// The side that a keyword names: of a text that goes from the right the beginning is at the right.
 fn from_side(how: &str, is_turned: bool) -> &str {
     match how {
@@ -878,12 +888,45 @@ pub fn bring(
     how: [&str; 2],
     is_nearest: bool,
 ) -> Next {
+    bring_part(s, (r, None), behavior, how, is_nearest)
+}
+
+/// The boxes of an element, or those of a part of a text.
+fn boxes_of(
+    view: &View<'_>,
+    (r, part): (Ref<Node>, Option<[u32; 2]>),
+    faces: &mut dyn Faces,
+) -> Option<Vec<Rect>> {
+    let Some(part) = part else {
+        return rects_of(view, r, faces);
+    };
+    let mut advances = |style: &_, text: &[u16], units| {
+        let mut to = Vec::new();
+        faces.advances(style, text, units, &mut to);
+        to
+    };
+    let corner = view.window().at;
+    let all = view.laid().text_rects(r, part, corner, &mut advances);
+    (!all.is_empty()).then_some(all)
+}
+
+/// The same of the units of a text from the one to before the other, where `part` has them.
+pub fn bring_part(
+    s: &mut Step<'_, '_>,
+    (r, part): (Ref<Node>, Option<[u32; 2]>),
+    behavior: &str,
+    how: [&str; 2],
+    is_nearest: bool,
+) -> Next {
     /// The scroller whose turn it is, or null once the window had its, and the promise of the last scroll.
     const NEXT: usize = OWN;
     const PROMISE: usize = NEXT + 1;
     if s.stage() == 0 {
         let next = need!(asked_with(s, r, |view, faces| {
-            rects_of(view, r, faces).map(|_| around(view, r))
+            boxes_of(view, (r, part), faces).map(|_| match part {
+                Some(_) => scroller_of(view, r),
+                None => around(view, r),
+            })
         }));
         let Some(next) = next.flatten() else {
             return promised(s, None);
@@ -898,8 +941,15 @@ pub fn bring(
     };
     let document = window::document(s.interpreter, s.mem);
     let found = need!(asked_with(s, r, |view, faces| {
-        let own = boxes::around(&rects_of(view, r, faces).unwrap_or_default());
-        let margin = edges(view, r, "scroll-margin", [LayoutUnit::ZERO; 2]);
+        let own = boxes::around(&boxes_of(view, (r, part), faces).unwrap_or_default());
+        let r = match part {
+            Some(_) => view.mem().get(r).parent(),
+            None => r,
+        };
+        let margin = match part {
+            Some(_) => [0.0; 4],
+            None => edges(view, r, "scroll-margin", [LayoutUnit::ZERO; 2]),
+        };
         let own = [0, 1].map(|axis: usize| {
             let from = own[axis] - margin[axis];
             [from, own[axis] + own[axis + 2] + margin[axis + 2]]

@@ -5,6 +5,7 @@ use crate::command;
 use crate::control;
 use crate::details;
 use crate::event;
+use crate::file_chooser;
 use crate::focus;
 use crate::frames;
 use crate::history;
@@ -79,6 +80,8 @@ enum Does {
     Pops,
     /// HTML §4.11.2: opens or closes this details element.
     Unfolds(Ref<Node>),
+    /// Opens the picker of a field of a colour or of files.
+    Opens,
     /// Shows all of a picture that is a document of its own, or as much as fits the window.
     Zooms,
 }
@@ -111,6 +114,10 @@ fn does(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>, target: Ref<Node
         Some(Does::Checks)
     } else if states.is_input(r, &["radio"]) {
         Some(Does::Chooses)
+    } else if states.is_input(r, &["color"]) && !states.is_disabled(r)
+        || file_chooser::has(states, r)
+    {
+        Some(Does::Opens)
     } else if (is_reset() || states.submits(r)) && states.form(r).is_some() {
         let form = states.form(r).filter(|_| !states.is_disabled(r));
         form.map(if is_reset() {
@@ -291,6 +298,18 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
                     OWN,
                     FOLLOWS,
                 )
+            }
+            // ColorInputType::HandleDOMActivateEvent.
+            Some(Does::Opens) => {
+                if !window::is_active(s.interpreter, s.mem) {
+                    return Next::Return(Value::UNDEFINED);
+                }
+                window::is_used(s.interpreter, s.mem);
+                if file_chooser::has(States { store, mem: s.mem }, this) {
+                    file_chooser::opens(s.interpreter, s.mem, this);
+                    return Next::Return(Value::UNDEFINED);
+                }
+                s.run_last(web(store).picker_opens, [Value::object(this)])
             }
             Some(Does::Zooms) => s.run_last(
                 web(store).zooms,

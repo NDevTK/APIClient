@@ -304,7 +304,9 @@ impl Conversation {
             ToRenderer::Content { .. }
             | ToRenderer::Posted { .. }
             | ToRenderer::Stores { .. }
-            | ToRenderer::Pasted { .. } => {
+            | ToRenderer::Pasted { .. }
+            | ToRenderer::File { .. }
+            | ToRenderer::FileBytes { .. } => {
                 return;
             }
             ToRenderer::Commit {
@@ -1432,7 +1434,7 @@ mod tests {
             last => panic!("{last:?}"),
         };
         let whole = messages(Request(1), reply(1, 2 * ToRenderer::BODY + 1), 3);
-        assert_eq!((whole.len(), end(&whole)), (7, End::Whole));
+        assert_eq!((whole.len(), end(&whole)), (8, End::Whole));
         let long = messages(Request(1), reply(ToRenderer::HEADER_VALUE + 1, 1), 3);
         assert_eq!((long.len(), end(&long)), (1, End::Failed));
         assert_eq!(end(&messages(Request(1), Answer::Failed, 3)), End::Failed);

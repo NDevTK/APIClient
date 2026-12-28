@@ -126,6 +126,42 @@ pub struct Flow<'a> {
     behind: Option<Cursor>,
 }
 
+impl Flow<'_> {
+    /// Where a walk goes on behind it, for `Walk::flow_from`, or none at the end.
+    pub fn behind(&self) -> Option<(u32, Ref<Node>)> {
+        Some(match self.behind? {
+            Cursor::Before(r) => (0, r),
+            Cursor::Behind(r) => (1, r),
+            Cursor::In(r) => (2, r),
+        })
+    }
+
+    /// The box that this unit stands for, if it is one.
+    pub fn boxed(&self, unit: u32) -> Option<Ref<Node>> {
+        let next = self.runs.partition_point(|run| run.start <= unit);
+        match self.runs[..next].iter().rev().find(|run| run.count > 0)?.of {
+            Of::Box(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// The texts that some units are of, with which units of each those are.
+    pub fn nodes(&self, laid: Laid<'_>, [from, to]: [u32; 2]) -> Vec<(Ref<Node>, [u32; 2])> {
+        let parts = self.runs.iter().filter_map(|run| {
+            let first = from.max(run.start);
+            let last = to.min(run.start + run.count);
+            let Of::Text(r, _) = &run.of else {
+                return None;
+            };
+            let at = |unit: u32, is_behind| match run.place(laid, unit - run.start, is_behind) {
+                Place::Tree((_, at)) | Place::Field(_, at) => at,
+            };
+            (first < last).then(|| (*r, [at(first, false), at(last, true)]))
+        });
+        parts.collect()
+    }
+}
+
 /// A text or a box that lies between two places.
 pub struct Between<'a> {
     /// The element that a text is in, or whose box it is.
@@ -174,6 +210,8 @@ pub struct Walk<'a> {
     /// The first unit of each of the items of some lines.
     items: HashMap<*const Inline, Vec<u32>, Seeded>,
     lined: HashMap<Ref<Node>, Vec<Lined<'a>>, Seeded>,
+    /// What cannot be selected counts as well.
+    is_all: bool,
     /// How many nodes it came by.
     pub work: u64,
 }
@@ -186,7 +224,16 @@ impl<'a> Walk<'a> {
             seen: HashMap::default(),
             items: HashMap::default(),
             lined: HashMap::default(),
+            is_all: false,
             work: 0,
+        }
+    }
+
+    /// The same over all that is seen, whether it can be selected or not.
+    pub fn over_all(laid: Laid<'a>, root: Ref<Node>) -> Walk<'a> {
+        Walk {
+            is_all: true,
+            ..Walk::new(laid, root)
         }
     }
 
@@ -201,7 +248,7 @@ impl<'a> Walk<'a> {
     /// css-ui-4 §6.1 Controlling content selection: whether the used value of an element's `user-select` is `none`.
     fn is_off(&self, r: Ref<Node>) -> bool {
         let laid = self.laid;
-        word(&(laid.style)(r), "user-select") == "none"
+        !self.is_all && word(&(laid.style)(r), "user-select") == "none"
     }
 
     fn seen(&mut self, r: Ref<Node>) -> Seen {
@@ -579,6 +626,16 @@ impl<'a> Walk<'a> {
             }
             at = end?;
         }
+    }
+
+    /// The first flow from where `Flow::behind` says.
+    pub fn flow_from(&mut self, (way, r): (u32, Ref<Node>)) -> Option<Flow<'a>> {
+        let at = match way {
+            0 => Cursor::Before(r),
+            1 => Cursor::Behind(r),
+            _ => Cursor::In(r),
+        };
+        self.beyond(at, true)
     }
 
     /// The flow beside another, or none behind the last. That of a field has none.

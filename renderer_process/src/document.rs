@@ -146,6 +146,8 @@ pub struct Document<'s> {
     content: Vec<u8>,
     /// And of a text that the person pastes.
     pasted: Vec<u8>,
+    /// The files that the person chose, until they are the page's: `Input::Chosen` of the messages.
+    files: Vec<renderer_solver::File>,
     /// How many inputs it was given.
     pub inputs: u32,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
@@ -214,6 +216,7 @@ impl<'s> Document<'s> {
             threw: Known::default(),
             content: Vec::new(),
             pasted: Vec::new(),
+            files: Vec::new(),
             inputs: 0,
             runs: false,
             moves: None,
@@ -398,6 +401,21 @@ impl<'s> Document<'s> {
         }
     }
 
+    /// A file that the person chose, and the next bytes of the last one.
+    pub fn file(&mut self, name: &str, kind: &str, modified: u64) {
+        self.files.push(renderer_solver::File {
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            modified: modified as f64,
+            bytes: Vec::new(),
+        });
+    }
+
+    pub fn file_bytes(&mut self, bytes: &[u8]) {
+        let file = self.files.last_mut().expect("the zone names it before");
+        file.bytes.extend_from_slice(bytes);
+    }
+
     /// The next bytes of a message from a document of another renderer.
     pub fn posted(&mut self, at: u32, bytes: &[u8], last: bool) {
         self.content.extend_from_slice(bytes);
@@ -435,7 +453,14 @@ impl<'s> Document<'s> {
         if *input == Given::Retires {
             self.beside.remove(&document);
         }
-        self.does(at, done(window, input));
+        let input = match input {
+            Given::Chosen { number, is_left } => {
+                let files = std::mem::take(&mut self.files);
+                renderer_solver::Input::Chosen(*number, (!is_left).then_some(files))
+            }
+            input => done(window, input),
+        };
+        self.does(at, input);
     }
 
     /// The `about:blank` in the window that one of the documents opened is one beside them from now on: see `Input::Stands` of the messages.

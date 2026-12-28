@@ -1,0 +1,241 @@
+# Google Chrome for Testing 159.0.8154.112, drawn in software
+ffffff*200
+ffffff*200
+ffffff*5 767676*90 ffffff*8 767676*90 ffffff*7
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*44 c5c5c5 bfbfbf*5 dddddd ffffff*6 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*44 777777 000000*4 030303 d5d5d5 ffffff*6 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*44 f2f2f2 151515 000000*3 676767 ffffff*7 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*45 979797 000000*2 0d0d0d eaeaea ffffff*7 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*45 fcfcfc 2a2a2a 000000 878787 ffffff*8 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*46 b7b7b7 1e1e1e f8f8f8 ffffff*8 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*47 d7d7d7 ffffff*9 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*5 767676*90 ffffff*8 767676*90 ffffff*7
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*5 767676*90 ffffff*8 767676*90 ffffff*7
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*44 c5c5c5 bfbfbf*5 dddddd ffffff*6 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*44 777777 000000*4 030303 d5d5d5 ffffff*6 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*44 f2f2f2 151515 000000*3 676767 ffffff*7 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*45 979797 000000*2 0d0d0d eaeaea ffffff*7 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*45 fcfcfc 2a2a2a 000000 878787 ffffff*8 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*46 b7b7b7 1e1e1e f8f8f8 ffffff*8 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*47 d7d7d7 ffffff*9 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*5 767676*90 ffffff*8 767676*90 ffffff*7
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*5 767676*90 ffffff*8 767676*90 ffffff*7
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*44 c5c5c5 bfbfbf*5 dddddd ffffff*6 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*44 777777 000000*4 030303 d5d5d5 ffffff*6 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*44 f2f2f2 151515 000000*3 676767 ffffff*7 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*45 979797 000000*2 0d0d0d eaeaea ffffff*7 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*45 fcfcfc 2a2a2a 000000 878787 ffffff*8 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*46 b7b7b7 1e1e1e f8f8f8 ffffff*8 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*47 d7d7d7 ffffff*9 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*5 767676*90 ffffff*8 767676*90 ffffff*7
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*5 767676*90 ffffff*8 767676*90 ffffff*7
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*20 ffffff*67 767676 ffffff*6 767676 ffffff*3 000000*71 ffffff*16 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*20 ffffff*54 c5c5c5 bfbfbf*5 dddddd ffffff*6 767676 ffffff*6 767676 ffffff*3 000000*71 ffffff*3 c5c5c5 bfbfbf*5 dddddd ffffff*6 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*20 ffffff*54 777777 000000*4 030303 d5d5d5 ffffff*6 767676 ffffff*6 767676 ffffff*3 000000*71 ffffff*3 777777 000000*4 030303 d5d5d5 ffffff*6 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*20 ffffff*54 f2f2f2 151515 000000*3 676767 ffffff*7 767676 ffffff*6 767676 ffffff*3 000000*71 ffffff*3 f2f2f2 151515 000000*3 676767 ffffff*7 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*20 ffffff*55 979797 000000*2 0d0d0d eaeaea ffffff*7 767676 ffffff*6 767676 ffffff*3 000000*71 ffffff*4 979797 000000*2 0d0d0d eaeaea ffffff*7 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*20 ffffff*55 fcfcfc 2a2a2a 000000 878787 ffffff*8 767676 ffffff*6 767676 ffffff*3 000000*71 ffffff*4 fcfcfc 2a2a2a 000000 878787 ffffff*8 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*20 ffffff*56 b7b7b7 1e1e1e f8f8f8 ffffff*8 767676 ffffff*6 767676 ffffff*3 000000*71 ffffff*5 b7b7b7 1e1e1e f8f8f8 ffffff*8 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*20 ffffff*57 d7d7d7 ffffff*9 767676 ffffff*6 767676 ffffff*3 000000*71 ffffff*6 d7d7d7 ffffff*9 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*20 ffffff*67 767676 ffffff*6 767676 ffffff*3 000000*71 ffffff*16 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*20 ffffff*67 767676 ffffff*6 767676 ffffff*3 000000*71 ffffff*16 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*5 767676*90 ffffff*8 767676*90 ffffff*7
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*4 008080*92 ffffff*7 767676*90 ffffff*7
+ffffff*4 008080*92 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 008080*2 ffffff*88 008080*2 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 008080*2 ffffff*88 008080*2 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 008080*2 ffffff*88 008080*2 ffffff*6 767676 ffffff*57 000000*30 ffffff*3 767676 ffffff*6
+ffffff*4 008080*2 ffffff*88 008080*2 ffffff*6 767676 ffffff*6 dddddd bfbfbf*5 c5c5c5 ffffff*44 000000*30 ffffff*3 767676 ffffff*6
+ffffff*4 008080*2 ffffff*88 008080*2 ffffff*6 767676 ffffff*6 d5d5d5 030303 000000*4 777777 ffffff*44 000000*30 ffffff*3 767676 ffffff*6
+ffffff*4 008080*2 ffffff*4 757575*40 ffffff*44 008080*2 ffffff*6 767676 ffffff*7 676767 000000*3 151515 f2f2f2 ffffff*44 000000*30 ffffff*3 767676 ffffff*6
+ffffff*4 008080*2 ffffff*4 757575*40 ffffff*30 c5c5c5 bfbfbf*5 dddddd ffffff*7 008080*2 ffffff*6 767676 ffffff*7 eaeaea 0d0d0d 000000*2 979797 ffffff*45 000000*30 ffffff*3 767676 ffffff*6
+ffffff*4 008080*2 ffffff*4 757575*40 ffffff*30 777777 000000*4 030303 d5d5d5 ffffff*7 008080*2 ffffff*6 767676 ffffff*8 878787 000000 2a2a2a fcfcfc ffffff*45 000000*30 ffffff*3 767676 ffffff*6
+ffffff*4 008080*2 ffffff*4 757575*40 ffffff*30 f2f2f2 151515 000000*3 676767 ffffff*8 008080*2 ffffff*6 767676 ffffff*8 f8f8f8 1e1e1e b7b7b7 ffffff*46 000000*30 ffffff*3 767676 ffffff*6
+ffffff*4 008080*2 ffffff*4 757575*40 ffffff*31 979797 000000*2 0d0d0d eaeaea ffffff*8 008080*2 ffffff*6 767676 ffffff*9 d7d7d7 ffffff*47 000000*30 ffffff*3 767676 ffffff*6
+ffffff*4 008080*2 ffffff*4 757575*40 ffffff*31 fcfcfc 2a2a2a 000000 878787 ffffff*9 008080*2 ffffff*6 767676 ffffff*57 000000*30 ffffff*3 767676 ffffff*6
+ffffff*4 008080*2 ffffff*4 757575*40 ffffff*32 b7b7b7 1e1e1e f8f8f8 ffffff*9 008080*2 ffffff*6 767676 ffffff*57 000000*30 ffffff*3 767676 ffffff*6
+ffffff*4 008080*2 ffffff*4 757575*40 ffffff*33 d7d7d7 ffffff*10 008080*2 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 008080*2 ffffff*4 757575*40 ffffff*44 008080*2 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 008080*2 ffffff*4 757575*40 ffffff*44 008080*2 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 008080*2 ffffff*88 008080*2 ffffff*7 767676*90 ffffff*7
+ffffff*4 008080*2 ffffff*88 008080*2 ffffff*104
+ffffff*4 008080*2 ffffff*88 008080*2 ffffff*104
+ffffff*4 008080*2 ffffff*88 008080*2 ffffff*104
+ffffff*4 008080*2 ffffff*88 008080*2 ffffff*104
+ffffff*4 008080*92 ffffff*104
+ffffff*4 008080*92 ffffff*104
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*5 767676*90 ffffff*8 767676*90 ffffff*7
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*90 767676 ffffff*6
+ffffff*4 767676 ffffff*60 ffd700*27 ffffff*3 767676 ffffff*6 767676 ffffff*3 3a3a3a*48 ffffff*39 767676 ffffff*6
+ffffff*4 767676 ffffff*60 ffd700*27 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*39 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*27 ffd700*27 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*39 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*27 ffd700*3 ebc600 bfa100*6 f7d000 ffd700*16 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*20 6a6a6a 404040*9 bebebe ffffff*8 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*27 ffd700*3 f2cc00 151200 000000*4 372f00 ffd700*17 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*20 bbbbbb 000000*8 292929 fcfcfc ffffff*8 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*27 ffd700*4 977f00 000000*4 c8a800 ffd700*17 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*21 575757 000000*7 bbbbbb ffffff*9 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*27 ffd700*4 fcd400 372f00 000000*2 5f5000 ffd700*18 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*21 e1e1e1 070707 000000*5 575757 ffffff*10 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*27 ffd700*5 c8a800 000000 0d0b00 eac500 ffd700*18 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*22 7f7f7f 000000*4 0d0d0d e1e1e1 ffffff*10 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*27 ffd700*6 574900 877200 ffd700*19 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*22 f8f8f8 1e1e1e 000000*3 878787 ffffff*11 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*27 ffd700*6 dfbc00 f8d100 ffd700*19 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*23 a7a7a7 000000*2 1e1e1e f8f8f8 ffffff*11 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*27 ffd700*27 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*24 444444 000000 afafaf ffffff*12 767676 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*27 ffd700*27 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*24 d6d6d6 4a4a4a ffffff*13 767676 ffffff*6
+ffffff*4 767676 ffffff*60 ffd700*27 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*25 f3f3f3 ffffff*13 767676 ffffff*6
+ffffff*4 767676 ffffff*60 ffd700*27 ffffff*3 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*39 767676 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 767676 ffffff*3 000000*48 ffffff*39 767676 ffffff*6
+ffffff*5 767676*90 ffffff*7 767676 ffffff*3 000000*48 ffffff*39 767676 ffffff*6
+ffffff*102 767676 ffffff*90 767676 ffffff*6
+ffffff*103 767676*90 ffffff*7
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*5 767676*90 ffffff*8 d4d4d4 d0d0d0*88 d4d4d4 ffffff*7
+ffffff*4 767676 ffffff*90 767676 ffffff*6 d4d4d4 f8f8f8*90 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 d4d4d4 f8f8f8*90 d0d0d0 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 d0d0d0 f8f8f8*90 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 d0d0d0 f8f8f8*3 008000*30 f8f8f8*57 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 d0d0d0 f8f8f8*3 008000*30 f8f8f8*57 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 d0d0d0 f8f8f8*3 008000*30 f8f8f8*57 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 d0d0d0 f8f8f8*3 008000*30 f8f8f8*57 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 d0d0d0 f8f8f8*3 008000*30 f8f8f8*57 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 d0d0d0 f8f8f8*3 008000*30 f8f8f8*57 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 d0d0d0 f8f8f8*3 008000*30 f8f8f8*57 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 d0d0d0 f8f8f8*3 008000*30 f8f8f8*57 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 d0d0d0 f8f8f8*3 008000*30 f8f8f8*57 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*3 000000*30 ffffff*57 767676 ffffff*6 d0d0d0 f8f8f8*3 008000*30 f8f8f8*57 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 d0d0d0 f8f8f8*90 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 d0d0d0 f8f8f8*90 d4d4d4 ffffff*6
+ffffff*4 767676 ffffff*90 767676 ffffff*6 d4d4d4 f8f8f8*90 d4d4d4 ffffff*6
+ffffff*5 767676*90 ffffff*8 d4d4d4 d0d0d0 d4d4d4*88 ffffff*7
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200
+ffffff*200

@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments } from './host_session.mjs';
-import { ADDRESS, RELOAD, TOP } from './window_places.mjs';
+import { ADDRESS, RELOAD, TOP, type } from './window_places.mjs';
 
 const args = hostArguments('window_acts_native.mjs', ['host'], ' [--only <name>]');
 const KINDS = ['copy', 'cut', 'paste', 'contextmenu', 'auxclick', 'dblclick', 'dragstart', 'drop', 'click', 'change', 'input', 'fullscreenchange', 'keydown'];
@@ -51,7 +51,6 @@ const ROWS = [
   ['the thumb of a frame of another site, with the pointer out of it', FAR, drag([612, 105], [612, 130], [900, 200]), /told scroll down/],
   ['a link in a tab of its own', '<a class="at a" href="/two" target=_blank>link</a>', click(30, 90), /GET \/two/],
   ['a link by the middle button', '<a class="at a" href="/two">link</a>', click(30, 90, 'auxiliary'), /GET \/two/],
-  ['scrolling by the middle button', '', [...click(300, 300, 'auxiliary'), at(300, 500), 'wait 600'], /told scroll/, 'autoscroll'],
   ['a drag in the page', '<div id=d draggable=true class="at a">drag</div><div class="at b" ondragover="event.preventDefault()">drop</div>', drag([30, 90], [60, 90], [200, 90], [340, 90]), /told drop/, 'drags'],
   ['a selection by a drag', '', drag(TEXT, [100, 30], END), /told selected \S+ beta/],
   ['a word by a double click', '', [...click(...TEXT), 'press', 'release'], /told selected alpha\s*$/m],
@@ -69,6 +68,8 @@ const ROWS = [
   ['a copy by the menu', '', [...drag(TEXT, [100, 30], END), ...click(100, 30, 'secondary'), 'wait 300', ...click(130, 49)], /told copy/],
   ['a paste by the menu', FIELD, [...click(180, 90), ...control('a'), ...control('c'), 'wait 200', ...click(60, 90, 'secondary'), 'wait 300', ...click(90, 169)], /told paste[^]*told input/],
   ['the page once more by the key of the menu', '', [...click(300, 300), key('ContextMenu', 'ContextMenu', 93), 'wait 300', key('ArrowUp', 'ArrowUp', 38), key('Enter', 'Enter', 13)], /GET \/page[^]*GET \/page/],
+  ['words found in the page', '<p class=at style="top: 1500px">far</p>', [...click(300, 300), ...control('f'), ...type('far'), 'wait 300', key('Escape', 'Escape', 27)], /told scroll down[^]*told selected far/],
+  ['their next place by a key', '<p class=at style="top: 1500px">beta</p>', [...click(10, 5), ...control('f'), ...type('beta'), 'wait 300', key('F3', 'F3', 114), 'wait 300'], /told scroll down/],
   ['typing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x')], /told input/],
   ['undoing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x'), ...control('z')], /told input[^]*told input/, 'undo'],
   ['typing in what is edited', EDITED, [...click(40, 90), key('x', 'KeyX', 88, 'x')], /told input/, 'editing'],

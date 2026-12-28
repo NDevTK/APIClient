@@ -174,10 +174,14 @@ choice! {
             last: bool,
         } = 23,
         /// What is said of the request beside its answer: before the `Ended` of one, or the head of one that comes in pieces.
-        Loaded { request: Request, load: Load, } = 41,
+        Loaded { request: Request, load: Load, } = 43,
         /// An address that a redirect led the request to did not match the `AskGuard` of this place among its own, from 0 on. The answer comes
         /// behind these: that it failed where the guard is one to enforce. The address itself is not told.
         Violates { request: Request, guard: u32, } = 18,
+        /// A file that the person chose for a control of this document, of this name and type, changed last so many milliseconds after 1970 began. Its
+        /// bytes follow, and behind the last file `Input::Chosen`.
+        File { document: Document, name: Str<1024>, kind: Str<256>, modified: u64, } = 41,
+        FileBytes { document: Document, bytes: Bytes<{ ToRenderer::BODY }>, } = 42,
     }
 }
 

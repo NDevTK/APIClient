@@ -1,8 +1,7 @@
 //! Paint Timing §4.1 "mark paint timing": the frame that first shows something of the page, and the one that first shows a text or a picture.
 //! A frame of a document that did not come so far looks for both among what has a style.
 //!
-//! Residual. Not covered: the texts of fields, a picture that a style names, a video without its first frame, and what lies outside of the
-//! window. The next diff builds: the marks from the picture that is painted. Absence shows as: a page of nothing but a field, that has no
+//! Residual. Not covered: the texts of fields, a video without its first frame, and what lies outside of the window or has no size. The next diff builds: the marks from the picture that is painted. Absence shows as: a page of nothing but a field, that has no
 //! `first-contentful-paint`.
 
 use crate::boxes;
@@ -14,6 +13,8 @@ use crate::rendering;
 use crate::select::Answers;
 use crate::sheets;
 use crate::window;
+use renderer_css::numeric::Unit;
+use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::style::Style;
 use renderer_css::value::Item;
 use renderer_dom::node::{self, Node};
@@ -22,10 +23,12 @@ use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, OWN, Step};
+use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row};
-use renderer_js::store::Name;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_layout::style::word;
+use renderer_layout::tree::Pictured;
 
 /// How far a document came: `rendering::Frames::painted`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Debug)]
@@ -94,7 +97,13 @@ pub fn marks(s: &mut Step<'_, '_>) -> Next {
         let elements = elements.filter(|r| s.mem.get(**r).is_a(Kind::Element));
         waits.extend(elements.map(|r| Value::object(*r)));
         if is_seen && !is_content {
-            is_content = is_picture(s.interpreter, s.mem, r);
+            let pseudo = |of| styled.whole_style(&answers, r, Some(of));
+            let kids = [Pseudo::Before, Pseudo::After].map(pseudo);
+            let images = boxes::images(s.interpreter, s.mem);
+            let of = (store, &*s.mem);
+            is_content = names_picture(of, images, &style)
+                || kids.iter().any(|kid| is_shown(of, images, kid))
+                || is_picture(s.interpreter, s.mem, r);
         }
         if is_seen && has_ground(&style) {
             s.set(SEEN, Value::TRUE);
@@ -133,6 +142,38 @@ fn has_ground(style: &Style) -> bool {
         _ => false,
     };
     color || word(style, "background-image") != "none"
+}
+
+/// Whether the ground or the border of a style has a picture that is there.
+fn names_picture((store, mem): (&Store, &Mem), images: Ref<Map>, style: &Style) -> bool {
+    let has = |name: &str| {
+        let value = style.named(name);
+        value.items().iter().any(|item| match item {
+            Item::Url(at) => {
+                let address = value.values().texts[*at as usize].to_string();
+                let found = boxes::image(store, mem, images, (&address, false));
+                found.is_some_and(|found| found.shows != Pictured::Nothing)
+            }
+            _ => false,
+        })
+    };
+    has("background-image") || has("border-image-source")
+}
+
+/// Whether what the style of a pseudo-element puts there is a text or has a picture.
+fn is_shown(of: (&Store, &Mem), images: Ref<Map>, style: &Style) -> bool {
+    let content = style.named("content");
+    let has_text = |item: &Item| match item {
+        Item::String(at) => !content.values().texts[*at as usize]
+            .to_string()
+            .trim()
+            .is_empty(),
+        _ => false,
+    };
+    let is_there = !matches!(word(style, "content"), "none" | "normal") && !style.hides();
+    let is_clear = style.named("opacity").number() == Some((0.0, Unit::Number));
+    let is_seen = is_there && !is_clear && word(style, "visibility") == "visible";
+    is_seen && (content.items().iter().any(has_text) || names_picture(of, images, style))
 }
 
 /// Whether the element shows a picture that is there, or a drawing.

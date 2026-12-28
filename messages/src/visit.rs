@@ -14,6 +14,9 @@ pub const LONGEST: usize = 16 * 1024 * 1024;
 /// The longest name that a page gives a file, and how much of the file it says at once.
 pub const NAME: usize = 4096;
 pub const PIECE: usize = 1 << 20;
+/// The most bytes of what a person looks for in a page.
+pub const WORDS: usize = 4096;
+
 /// The most bytes of a text that a page puts on the system's clipboard or gets from there.
 pub const CLIPBOARD: usize = 1 << 20;
 
@@ -275,6 +278,12 @@ choice! {
         PickerRefused { picker: u32, } = 16,
         /// They answer the dialog of this number, by OK or not, with this in the field of a prompt.
         Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
+        /// They look for these words in the documents that are here of this one's window and of those in it. The answers have the number.
+        Finds { number: u32, text: Str<WORDS>, } = 45,
+        /// They go to the next place of that search, or to the one before: from the end of these documents, and from their last place to the first.
+        FindsNext { number: u32, is_on: bool, is_anew: bool, wraps: bool, } = 46,
+        /// They are done with it, and the place that they were at is selected, or nothing.
+        EndsFind { selects: bool, } = 47,
         /// They chose this in the menu for what `Did::Menu` had last.
         Menu { choice: Choice, } = 44,
         /// The window that one of the documents opened is a tab, of these sizes, and the `about:blank` that it shows has this number.
@@ -284,6 +293,8 @@ choice! {
         AsksToLeave = 18,
         /// They stop the document, HTML §7.2.2.1 `window.stop()`.
         Stops = 41,
+        /// They chose the files that came by `ToRenderer::File` before this, or left without any, where `Did::Chooses` asked under this number.
+        Chosen { number: u32, is_left: bool, } = 19,
     }
 }
 
@@ -436,12 +447,17 @@ choice! {
         Captures { is_held: bool, } = 40,
         /// A script closes the window of a tab, its own or another: HTML §7.2.2.1 `close()`.
         Closes { window: Navigable, } = 41,
+        /// To an `Input::Finds`, and then to each `Input::FindsNext`: how many places there are, and at which the person is, from 1 on, or 0.
+        Found { number: u32, count: u32, active: u32, } = 46,
         /// The person asked for the menu of the browser, and the page kept nothing back.
         Menu { asked: Menu, } = 44,
         /// A text is to go to the system's clipboard, which it does for something that the person did in the page just now.
         Copies { text: Str<CLIPBOARD>, } = 45,
         /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
         MayLeave { asks: bool, } = 22,
+        /// A control asks for files of the person's, or for one, under this number: HTML §4.10.5.1.17 File Upload state. `accept`: its attribute of
+        /// that name. The answer is `Input::Chosen`.
+        Chooses { number: u32, accept: Str<{ DIALOG }>, is_several: bool, } = 47,
         /// The document has the person keep a file whose bytes it has itself.
         Saves { file: Saved, } = 23,
         /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
@@ -507,6 +523,8 @@ record! {
         pub bar: u32,
         /// It begins at the field's right side.
         pub is_rtl: bool,
+        /// The keys and what the pointer does elsewhere are the page's while it is open: the suggestions of a field that is written in.
+        pub is_loose: bool,
     }
 }
 

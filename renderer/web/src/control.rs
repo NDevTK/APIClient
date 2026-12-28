@@ -201,6 +201,27 @@ impl States<'_> {
         (made != given).then_some(made)
     }
 
+    /// Whether neither an attribute nor a script nor the person ever gave it a value.
+    pub fn has_no_value(self, r: Ref<Node>) -> bool {
+        self.raw(r).is_none()
+    }
+
+    /// HTML §4.10.5.3.9 The list attribute: the "suggestions source element" of an input.
+    pub fn suggestions(self, r: Ref<Node>) -> Option<Ref<Node>> {
+        const NONE: [&str; 9] = [
+            "hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button",
+        ];
+        let id = self.text(r, "list")?;
+        if NONE.contains(&&self.input_type(r)[..]) {
+            return None;
+        }
+        let mut all = self.tree(self.root(r));
+        let found = all.find(|r| {
+            self.mem.get(*r).is_a(Kind::Element) && self.text(*r, "id").as_ref() == Some(&id)
+        });
+        found.filter(|r| self.is_one(*r, &["datalist"]))
+    }
+
     /// What `value` reads of an input as a text.
     pub fn input_value(self, r: Ref<Node>) -> String {
         let kind = self.input_type(r);
@@ -408,6 +429,12 @@ impl States<'_> {
         let is_space = |c| matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' ');
         let words = out.split(is_space).filter(|word| !word.is_empty());
         words.collect::<Vec<_>>().join(" ")
+    }
+
+    /// Its "label".
+    pub fn option_label(self, r: Ref<Node>) -> String {
+        let label = self.text(r, "label").filter(|label| !label.is_empty());
+        label.unwrap_or_else(|| self.option_text(r))
     }
 
     pub fn option_value(self, r: Ref<Node>) -> String {
