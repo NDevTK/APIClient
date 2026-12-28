@@ -18,6 +18,9 @@ pub const PIECE: usize = 1 << 20;
 /// The most bytes of what a person looks for in a page.
 pub const WORDS: usize = 4096;
 
+/// The most bytes of a text that an input method has the person write at once, or has under way.
+pub const COMPOSED: usize = 1 << 14;
+
 /// The most bytes of a text that a page puts on the system's clipboard or gets from there, and of markup.
 pub const CLIPBOARD: usize = 1 << 20;
 pub const MARKUP: usize = 1 << 22;
@@ -426,6 +429,13 @@ choice! {
         Permits { now: Permits, } = 49,
         /// The document does not get what is on the clipboard, for which `Did::ReadsClipboard` asked under this number.
         ReadsNothing { number: u32, } = 50,
+        /// An input method has this text under way where the person writes, in place of the one that it had there, or none any more. Of its units of
+        /// UTF-16 those from one of `selected` to the other are selected, and the method is at those of `now`.
+        Composes { text: Str<COMPOSED>, selected: [u32; 2], now: [u32; 2], } = 52,
+        /// It writes this, in place of what it has under way.
+        Writes { text: Str<COMPOSED>, } = 53,
+        /// What is under way is written as it stands.
+        EndsComposing = 54,
     }
 }
 

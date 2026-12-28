@@ -165,9 +165,8 @@ pub fn parts(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Part> {
     all
 }
 
-/// Where the next text goes that an input method writes, if one may write in what has the focus: TextInputType, which is a secret's for a password,
-/// where Chrome gives the keys to none.
-pub fn place(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Place> {
+/// Where the next text goes that the person writes, if they may in what has the focus, and whether it is a password.
+pub fn place(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<(Place, bool)> {
     let page = window::document(interpreter, mem);
     if !page_focus::has(interpreter, mem) {
         return None;
@@ -180,14 +179,14 @@ pub fn place(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Place> {
     let state = frame_selection::found(interpreter, mem);
     let chosen = state.and_then(|state| frame_selection::in_order(interpreter, mem, state));
     if typing::is_open(states, focused) {
-        let is_open = !states.is_input(focused, &["password"]);
+        let is_secret = states.is_input(focused, &["password"]);
         let ([from, _], _) = frame_selection::in_field(interpreter.store, mem, focused);
-        return is_open.then_some(Place::Field(focused, from));
+        return Some((Place::Field(focused, from), is_secret));
     }
     let host = edits::host(interpreter, mem)?;
     let is_there = renderer_dom::shadow::includes(mem, host, focused)
         || renderer_dom::shadow::includes(mem, focused, host);
-    chosen.map(|ends| ends[0]).filter(|_| is_there)
+    Some((chosen.filter(|_| is_there)?[0], false))
 }
 
 /// The person changed the field that it stood in, by so many units that others took the place of from one on: DOM §4.10 "replace data", its
@@ -296,6 +295,14 @@ pub fn over(s: &mut Step<'_, '_>) -> Option<Value> {
     put(s.interpreter, s.mem, None, [0; 2]);
     let data = text::of_units(s.mem, &said);
     Some(event(s, "compositionend", data))
+}
+
+/// The same where the page does that, and not the input method, who is to hear of it.
+pub fn leaves(s: &mut Step<'_, '_>) -> Option<Value> {
+    let event = over(s)?;
+    let site = window::site(s.interpreter, s.mem);
+    s.mem.edit(site).composed += 1;
+    Some(event)
 }
 
 /// What the input method does, of which `A` has the kind, `B` the text, and `C` what `units` reads.

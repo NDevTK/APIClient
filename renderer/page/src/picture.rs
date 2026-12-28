@@ -50,6 +50,8 @@ pub struct Picture {
     /// window beside what `areas` says: rectangles in the spaces of transforms.
     pub wheels: u32,
     pub holds: Vec<(Rect, Space)>,
+    /// For who gives the place of `Painted::writes` to an input method: see `composition::leaves`, and whether it is a password.
+    pub composed: (u32, bool),
     /// Those of the painted boxes that a wheel scrolls.
     pub areas: Vec<ScrollArea>,
     /// What changes without another painting: of each animation its transform and its group, and the transforms of what sticks.
@@ -84,6 +86,7 @@ impl Picture {
             },
             wheels,
             holds: Vec::new(),
+            composed: (0, false),
             areas: Vec::new(),
             moving: Vec::new(),
             stuck: Vec::new(),
@@ -259,6 +262,11 @@ impl One {
         let composed = composition::parts(interpreter, mem);
         let caret = frame_selection::caret(interpreter, mem);
         let writes = composition::place(interpreter, mem);
+        let composed_before = (
+            mem.get(window::site(interpreter, mem)).composed,
+            writes.is_some_and(|(_, is_secret)| is_secret),
+        );
+        let writes = writes.map(|(place, _)| place);
         let now = tasks::now(interpreter, mem);
         let mut waits = None;
         let answers = Answers::new(store, mem);
@@ -371,6 +379,7 @@ impl One {
                         is_within: self.is_within,
                         wheels: frames.wheels,
                         holds,
+                        composed: composed_before,
                         painted,
                         size,
                         window: window.size.map(whole),

@@ -530,7 +530,7 @@ impl Who {
 }
 
 /// The number of a page, which no other of this session has.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct PageId(u64);
 
 #[cfg(test)]
@@ -1934,6 +1934,15 @@ impl Solving {
             },
         }));
         None
+    }
+
+    /// What an input method does goes the same way, for the text alone: the key that it is of comes by itself.
+    pub fn has_method_do(&mut self, root: Root, input: Input) {
+        let Hearer { page, at, .. } = self.hearer(root);
+        match at {
+            Err(picker) => _ = self.tells(page, picker, input),
+            Ok(window) => _ = self.person_at(page, (window, DOCUMENT), input),
+        }
     }
 
     /// The page leaves the key of this number. What the browser does by it, and what the clipboard had when it was pressed, where the page was
