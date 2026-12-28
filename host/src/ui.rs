@@ -657,7 +657,7 @@ impl Ui {
             Input::PointerButton { pressed, .. } => menu.button(at, *pressed),
             Input::Key(key) if key.pressed => menu.key(&key.key),
             Input::Left => Came::Closes(None),
-            Input::Key(_) | Input::Wheel { .. } => return false,
+            Input::Key(_) | Input::Wheel { .. } | Input::Came => return false,
         };
         let Came::Closes(does) = came else {
             return true;
@@ -712,7 +712,7 @@ impl Ui {
         let mut hand = std::mem::take(&mut self.picker_hand);
         let area = |_| is_over.then_some(Area::Picker);
         let acts = match *input {
-            Input::Key(_) => None,
+            Input::Key(_) | Input::Came => None,
             Input::Left => {
                 self.leaves_picker();
                 self.page_has_pointer();

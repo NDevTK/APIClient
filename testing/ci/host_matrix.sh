@@ -23,6 +23,10 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
     "$PWD/target/debug/** $PWD/out/**"
 fi
 [ "$part" = all ] && step "test" cargo test --locked --workspace --no-fail-fast
+# Two windows in the system's own loop, on Linux of an X server that has no screen.
+display=()
+[ "${RUNNER_OS:-}" = Linux ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
+step "windows" "${display[@]}" cargo test --locked -p apiclient-window --test system
 step "sandbox probe" cargo run --locked -p apiclient-sandbox --features probe --example sandbox_probe
 # The other process that reads a stranger's files, and the zone's side of it. Under `test` where all runs.
 [ "$part" = all ] || step "font process" cargo test --locked -p apiclient-fonts --no-fail-fast
