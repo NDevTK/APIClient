@@ -1,0 +1,197 @@
+# Google Chrome for Testing 159.0.8154.112
+a|b
+  insertText x true "axb" 0:2 input insertText "x"  false
+  insertText   true "ax b" 0:3 input insertText " "  false
+  insertText y true "ax yb" 0:4 input insertText "y"  false
+|ab
+  insertText x true "xab" 0:1 input insertText "x"  false
+  insertText   true "x ab" 0:2 input insertText " "  false
+  insertText y true "x yab" 0:3 input insertText "y"  false
+ab|
+  insertText x true "abx" 0:3 input insertText "x"  false
+  insertText   true "abx&nbsp;" 0:4 input insertText " "  false
+  insertText y true "abx y" 0:5 input insertText "y"  false
+|
+  insertText x true "x" 0:1 input insertText "x"  false
+  insertText   true "x&nbsp;" 0:2 input insertText " "  false
+  insertText y true "x y" 0:3 input insertText "y"  false
+<br>|
+  insertText x true "x" 0:1 input insertText "x"  false
+  insertText   true "x&nbsp;" 0:2 input insertText " "  false
+  insertText y true "x y" 0:3 input insertText "y"  false
+|<br>
+  insertText x true "x" 0:1 input insertText "x"  false
+  insertText   true "x&nbsp;" 0:2 input insertText " "  false
+  insertText y true "x y" 0:3 input insertText "y"  false
+<p>|</p>
+  insertText x false "<p></p>" 0:0 
+  insertText   false "<p></p>" 0:0 
+  insertText y false "<p></p>" 0:0 
+<p>|<br></p>
+  insertText x true "<p>x</p>" 0.0:1 input insertText "x"  false
+  insertText   true "<p>x&nbsp;</p>" 0.0:2 input insertText " "  false
+  insertText y true "<p>x y</p>" 0.0:3 input insertText "y"  false
+<p>ab|</p>
+  insertText x true "<p>abx</p>" 0.0:3 input insertText "x"  false
+  insertText   true "<p>abx&nbsp;</p>" 0.0:4 input insertText " "  false
+  insertText y true "<p>abx y</p>" 0.0:5 input insertText "y"  false
+<p>|ab</p>
+  insertText x true "<p>xab</p>" 0.0:1 input insertText "x"  false
+  insertText   true "<p>x ab</p>" 0.0:2 input insertText " "  false
+  insertText y true "<p>x yab</p>" 0.0:3 input insertText "y"  false
+a<b>b|</b>c
+  insertText x true "a<b>bx</b>c" 1.0:2 input insertText "x"  false
+  insertText   true "a<b>bx&nbsp;</b>c" 1.0:3 input insertText " "  false
+  insertText y true "a<b>bx y</b>c" 1.0:4 input insertText "y"  false
+a|<b>b</b>
+  insertText x true "ax<b>b</b>" 0:2 input insertText "x"  false
+  insertText   true "ax&nbsp;<b>b</b>" 0:3 input insertText " "  false
+  insertText y true "ax y<b>b</b>" 0:4 input insertText "y"  false
+a<b>|b</b>
+  insertText x true "ax<b>b</b>" 0:2 input insertText "x"  false
+  insertText   true "ax&nbsp;<b>b</b>" 0:3 input insertText " "  false
+  insertText y true "ax y<b>b</b>" 0:4 input insertText "y"  false
+a<b>b</b>|c
+  insertText x true "a<b>bx</b>c" 1.0:2 input insertText "x"  false
+  insertText   true "a<b>bx&nbsp;</b>c" 1.0:3 input insertText " "  false
+  insertText y true "a<b>bx y</b>c" 1.0:4 input insertText "y"  false
+a[b]c
+  insertText x true "axc" 0:2 input insertText "x"  false
+  insertText   true "ax c" 0:3 input insertText " "  false
+  insertText y true "ax yc" 0:4 input insertText "y"  false
+[ab]
+  insertText x true "x" 0:1 input insertText "x"  false
+  insertText   true "x&nbsp;" 0:2 input insertText " "  false
+  insertText y true "x y" 0:3 input insertText "y"  false
+<p>[ab]</p>
+  insertText x true "<p>x</p>" 0.0:1 input insertText "x"  false
+  insertText   true "<p>x&nbsp;</p>" 0.0:2 input insertText " "  false
+  insertText y true "<p>x y</p>" 0.0:3 input insertText "y"  false
+<b>[ab]</b>
+  insertText x true "<b>x</b>" 0.0:1 input insertText "x"  false
+  insertText   true "<b>x&nbsp;</b>" 0.0:2 input insertText " "  false
+  insertText y true "<b>x y</b>" 0.0:3 input insertText "y"  false
+a[b<b>c]d</b>e
+  insertText x true "ax<b>d</b>e" 0:2 input insertText "x"  false
+  insertText   true "ax&nbsp;<b>d</b>e" 0:3 input insertText " "  false
+  insertText y true "ax y<b>d</b>e" 0:4 input insertText "y"  false
+<p>a[b</p><p>c]d</p>
+  insertText x true "<p>axd</p>" 0.0:2 input insertText "x"  false
+  insertText   true "<p>ax d</p>" 0.0:3 input insertText " "  false
+  insertText y true "<p>ax yd</p>" 0.0:4 input insertText "y"  false
+<p>a[b</p><ul><li>c]d<li>e</ul>
+  insertText x true "<p>axd</p><ul><li>e</li></ul>" 0.0:2 input insertText "x"  false
+  insertText   true "<p>ax d</p><ul><li>e</li></ul>" 0.0:3 input insertText " "  false
+  insertText y true "<p>ax yd</p><ul><li>e</li></ul>" 0.0:4 input insertText "y"  false
+a |b
+  insertText x true "a xb" 0:3 input insertText "x"  false
+  insertText   true "a x b" 0:4 input insertText " "  false
+  insertText y true "a x yb" 0:5 input insertText "y"  false
+a| b
+  insertText x true "ax b" 0:2 input insertText "x"  false
+  insertText   true "ax&nbsp; b" 0:3 input insertText " "  false
+  insertText y true "ax y b" 0:4 input insertText "y"  false
+ab |
+  insertText x true "abx" 0:3 input insertText "x"  false
+  insertText   true "abx&nbsp;" 0:4 input insertText " "  false
+  insertText y true "abx y" 0:5 input insertText "y"  false
+| ab
+  insertText x true "xab" 0:1 input insertText "x"  false
+  insertText   true "x ab" 0:2 input insertText " "  false
+  insertText y true "x yab" 0:3 input insertText "y"  false
+<p>a <b>|b</b></p>
+  insertText x true "<p>a x<b>b</b></p>" 0.0:3 input insertText "x"  false
+  insertText   true "<p>a x&nbsp;<b>b</b></p>" 0.0:4 input insertText " "  false
+  insertText y true "<p>a x y<b>b</b></p>" 0.0:5 input insertText "y"  false
+<a href=x>[ab]</a>
+  insertText x true "x" 0:1 input insertText "x"  false
+  insertText   true "x&nbsp;" 0:2 input insertText " "  false
+  insertText y true "x y" 0:3 input insertText "y"  false
+<a href=x>ab|</a>
+  insertText x true "<a href=\"x\">ab</a>x" 1:1 input insertText "x"  false
+  insertText   true "<a href=\"x\">ab</a>x&nbsp;" 1:2 input insertText " "  false
+  insertText y true "<a href=\"x\">ab</a>x y" 1:3 input insertText "y"  false
+<a href=x>|ab</a>
+  insertText x true "x<a href=\"x\">ab</a>" 0:1 input insertText "x"  false
+  insertText   true "x&nbsp;<a href=\"x\">ab</a>" 0:2 input insertText " "  false
+  insertText y true "x y<a href=\"x\">ab</a>" 0:3 input insertText "y"  false
+<img>|
+  insertText x true "<img>x" 1:1 input insertText "x"  false
+  insertText   true "<img>x&nbsp;" 1:2 input insertText " "  false
+  insertText y true "<img>x y" 1:3 input insertText "y"  false
+|<img>
+  insertText x true "x<img>" 0:1 input insertText "x"  false
+  insertText   true "x&nbsp;<img>" 0:2 input insertText " "  false
+  insertText y true "x y<img>" 0:3 input insertText "y"  false
+<ul><li>|</ul>
+  insertText x true "<ul><li>x</li></ul>" 0.0.0:1 input insertText "x"  false
+  insertText   true "<ul><li>x&nbsp;</li></ul>" 0.0.0:2 input insertText " "  false
+  insertText y true "<ul><li>x y</li></ul>" 0.0.0:3 input insertText "y"  false
+<ul><li>a|</ul>
+  insertText x true "<ul><li>ax</li></ul>" 0.0.0:2 input insertText "x"  false
+  insertText   true "<ul><li>ax&nbsp;</li></ul>" 0.0.0:3 input insertText " "  false
+  insertText y true "<ul><li>ax y</li></ul>" 0.0.0:4 input insertText "y"  false
+<table><tr><td>|<td>b</table>
+  insertText x true "<table><tbody><tr><td>x</td><td>b</td></tr></tbody></table>" 0.0.0.0.0:1 input insertText "x"  false
+  insertText   true "<table><tbody><tr><td>x&nbsp;</td><td>b</td></tr></tbody></table>" 0.0.0.0.0:2 input insertText " "  false
+  insertText y true "<table><tbody><tr><td>x y</td><td>b</td></tr></tbody></table>" 0.0.0.0.0:3 input insertText "y"  false
+<pre>a|b</pre>
+  insertText x true "<pre>axb</pre>" 0.0:2 input insertText "x"  false
+  insertText   true "<pre>ax b</pre>" 0.0:3 input insertText " "  false
+  insertText y true "<pre>ax yb</pre>" 0.0:4 input insertText "y"  false
+<p>a[b</p>c<p>]d</p>
+  insertText x true "<p>axd</p>" 0.0:2 input insertText "x"  false
+  insertText   true "<p>ax d</p>" 0.0:3 input insertText " "  false
+  insertText y true "<p>ax yd</p>" 0.0:4 input insertText "y"  false
+<p>a[b</p><hr><p>c]d</p>
+  insertText x true "<p>axd</p>" 0.0:2 input insertText "x"  false
+  insertText   true "<p>ax d</p>" 0.0:3 input insertText " "  false
+  insertText y true "<p>ax yd</p>" 0.0:4 input insertText "y"  false
+<div>a|<div>b</div></div>
+  insertText x true "<div>ax<div>b</div></div>" 0.0:2 input insertText "x"  false
+  insertText   true "<div>ax&nbsp;<div>b</div></div>" 0.0:3 input insertText " "  false
+  insertText y true "<div>ax y<div>b</div></div>" 0.0:4 input insertText "y"  false
+a\n|
+  insertText x true "ax" 0:2 input insertText "x"  false
+  insertText   true "ax&nbsp;" 0:3 input insertText " "  false
+  insertText y true "ax y" 0:4 input insertText "y"  false
+<p>[a</p><p>b]</p>
+  insertText x true "<p>x</p>" 0.0:1 input insertText "x"  false
+  insertText   true "<p>x&nbsp;</p>" 0.0:2 input insertText " "  false
+  insertText y true "<p>x y</p>" 0.0:3 input insertText "y"  false
+<p>[a</p><p>]b</p>
+  insertText x true "<p>xb</p>" 0.0:1 input insertText "x"  false
+  insertText   true "<p>x b</p>" 0.0:2 input insertText " "  false
+  insertText y true "<p>x yb</p>" 0.0:3 input insertText "y"  false
+<span style="white-space:pre-wrap">a |</span>
+  insertText x true "<span style=\"white-space:pre-wrap\">a x</span>" 0.0:3 input insertText "x"  false
+  insertText   true "<span style=\"white-space:pre-wrap\">a x </span>" 0.0:4 input insertText " "  false
+  insertText y true "<span style=\"white-space:pre-wrap\">a x y</span>" 0.0:5 input insertText "y"  false
+a|b
+  insertText   true "a b" 0:2 input insertText " "  false
+  insertText   true "a&nbsp; b" 0:3 input insertText " "  false
+  insertText   true "a&nbsp; &nbsp;b" 0:4 input insertText " "  false
+  insertText z true "a&nbsp; &nbsp;zb" 0:5 input insertText "z"  false
+|
+  insertText   true "&nbsp;" 0:1 input insertText " "  false
+  insertText   true "&nbsp;&nbsp;" 0:2 input insertText " "  false
+  insertText   true "&nbsp; &nbsp;" 0:3 input insertText " "  false
+  insertText z true "&nbsp; &nbsp;z" 0:4 input insertText "z"  false
+<p>a|</p>
+  insertText   true "<p>a&nbsp;</p>" 0.0:2 input insertText " "  false
+  insertText   true "<p>a&nbsp;&nbsp;</p>" 0.0:3 input insertText " "  false
+  insertText   true "<p>a&nbsp; &nbsp;</p>" 0.0:4 input insertText " "  false
+  insertText z true "<p>a&nbsp; &nbsp;z</p>" 0.0:5 input insertText "z"  false
+<p>|a</p>
+  insertText   true "<p>&nbsp;a</p>" 0.0:1 input insertText " "  false
+  insertText   true "<p>&nbsp; a</p>" 0.0:2 input insertText " "  false
+  insertText   true "<p>&nbsp; &nbsp;a</p>" 0.0:3 input insertText " "  false
+  insertText z true "<p>&nbsp; &nbsp;za</p>" 0.0:4 input insertText "z"  false
+a|b
+  insertText 	 true "a<span style=\"white-space:pre\">\t</span>b" 1.0:1 input insertText "\t"  false
+  insertText a\nb true "a<span style=\"white-space:pre\">\t</span>a<div>bb</div>" 3.0:1 input insertText "a"  false; input insertText null  false; input insertText "b"  false
+  insertText  true "a<span style=\"white-space:pre\">\t</span>a<div>bb</div>" 3.0:1 
+a[b]c
+  insertText 	 true "a<span style=\"white-space:pre\">\t</span>c" 1.0:1 input insertText "\t"  false
+  insertText a\nb true "a<span style=\"white-space:pre\">\t</span>a<div>bc</div>" 3.0:1 input insertText "a"  false; input insertText null  false; input insertText "b"  false
+  insertText  true "a<span style=\"white-space:pre\">\t</span>a<div>bc</div>" 3.0:1 

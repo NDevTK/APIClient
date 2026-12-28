@@ -1,0 +1,135 @@
+# Google Chrome for Testing 159.0.8154.112
+keydown one End "one" #text 3 #text 3
+keydown one x "one" #text 3 #text 3
+beforeinput one insertText "x" 1 true "one" #text 3 #text 3
+input one insertText "x" 0 false "onex" #text 4 #text 4
+keydown one y "onex" #text 4 #text 4
+beforeinput one insertText "y" 1 true "onex" #text 4 #text 4
+input one insertText "y" 0 false "onexy" #text 5 #text 5
+keydown one Control "onexy" #text 5 #text 5
+keydown one z "onexy" #text 5 #text 5
+beforeinput one historyUndo null 1 true "onexy" #text 5 #text 5
+input one historyUndo null 0 false "one" #text 3 #text 3
+keydown one Control "one" #text 3 #text 3
+keydown one z "one" #text 3 #text 3
+keydown one Control "one" #text 3 #text 3
+keydown one Shift "one" #text 3 #text 3
+keydown one Z "one" #text 3 #text 3
+beforeinput one historyRedo null 1 true "one" #text 3 #text 3
+input one historyRedo null 0 false "onexy" #text 5 #text 5
+keydown one Control "onexy" #text 5 #text 5
+keydown one y "onexy" #text 5 #text 5
+keydown one z "onexy" #text 5 #text 5
+beforeinput one insertText "z" 1 true "onexy" #text 5 #text 5
+input one insertText "z" 0 false "onexyz" #text 6 #text 6
+keydown one ArrowLeft "onexyz" #text 6 #text 6
+keydown one ArrowRight "onexyz" #text 5 #text 5
+keydown one w "onexyz" #text 6 #text 6
+beforeinput one insertText "w" 1 true "onexyz" #text 6 #text 6
+input one insertText "w" 0 false "onexyzw" #text 7 #text 7
+keydown one Control "onexyzw" #text 7 #text 7
+keydown one z "onexyzw" #text 7 #text 7
+beforeinput one historyUndo null 1 true "onexyzw" #text 7 #text 7
+input one historyUndo null 0 false "onexyz" #text 6 #text 6
+keydown one Control "onexyz" #text 6 #text 6
+keydown one z "onexyz" #text 6 #text 6
+beforeinput one historyUndo null 1 true "onexyz" #text 6 #text 6
+input one historyUndo null 0 false "onexy" #text 5 #text 5
+keydown one Control "onexy" #text 5 #text 5
+keydown one z "onexy" #text 5 #text 5
+beforeinput one historyUndo null 1 true "onexy" #text 5 #text 5
+input one historyUndo null 0 false "one" #text 3 #text 3
+keydown one Backspace "one" #text 3 #text 3
+beforeinput one deleteContentBackward null 1 true "one" #text 3 #text 3
+input one deleteContentBackward null 0 false "on" #text 2 #text 2
+keydown one Delete "on" #text 2 #text 2
+beforeinput one deleteContentForward null 1 true "on" #text 2 #text 2
+keydown one Enter "on" #text 2 #text 2
+beforeinput one insertParagraph null 1 true "on" #text 2 #text 2
+input one insertParagraph null 0 false "on<div><br></div>" DIV 0 DIV 0
+keydown one Enter "on<div><br></div>" DIV 0 DIV 0
+beforeinput one insertParagraph null 1 true "on<div><br></div>" DIV 0 DIV 0
+input one insertParagraph null 0 false "on<div><br></div><div><br></div>" DIV 0 DIV 0
+keydown one Control "on<div><br></div><div><br></div>" DIV 0 DIV 0
+keydown one z "on<div><br></div><div><br></div>" DIV 0 DIV 0
+beforeinput one historyUndo null 1 true "on<div><br></div><div><br></div>" DIV 0 DIV 0
+input one historyUndo null 0 false "one" #text 3 #text 3
+keydown one q "one" #text 3 #text 3
+beforeinput one insertText "q" 1 true "one" #text 3 #text 3
+input one insertText "q" 0 false "oneq" #text 4 #text 4
+keydown one Control "oneq" #text 4 #text 4
+keydown one Shift "oneq" #text 4 #text 4
+keydown one Z "oneq" #text 4 #text 4
+keydown two End "two" 1 1
+keydown two x "two" 3 3
+beforeinput two insertText "x" 0 true "two" 3 3
+input two insertText "x" 0 false "twox" 4 4
+keydown two y "twox" 4 4
+beforeinput two insertText "y" 0 true "twox" 4 4
+input two insertText "y" 0 false "twoxy" 5 5
+keydown two Backspace "twoxy" 5 5
+beforeinput two deleteContentBackward null 0 true "twoxy" 5 5
+input two deleteContentBackward null 0 false "twox" 4 4
+keydown two Control "twox" 4 4
+keydown two z "twox" 4 4
+beforeinput two historyUndo null 0 true "twox" 4 4
+input two historyUndo null 0 false "twoxy" 5 5
+keydown two Control "twoxy" 5 5
+keydown two z "twoxy" 5 5
+beforeinput two historyUndo null 0 true "twoxy" 5 5
+input two historyUndo null 0 false "two" 3 3
+keydown two Control "two" 3 3
+keydown two Shift "two" 3 3
+keydown two Z "two" 3 3
+beforeinput two historyRedo null 0 true "two" 3 3
+input two historyRedo null 0 false "twoxy" 5 5
+keydown two ArrowLeft "twoxy" 5 5
+keydown two z "twoxy" 4 4
+beforeinput two insertText "z" 0 true "twoxy" 4 4
+input two insertText "z" 0 false "twoxzy" 5 5
+keydown two Control "twoxzy" 5 5
+keydown two z "twoxzy" 5 5
+beforeinput two historyUndo null 0 true "twoxzy" 5 5
+input two historyUndo null 0 false "twoxy" 4 4
+keydown two Control "twoxy" 4 4
+keydown two z "twoxy" 4 4
+beforeinput two historyUndo null 0 true "twoxy" 4 4
+input two historyUndo null 0 false "two" 3 3
+keydown two Control "two" 3 3
+keydown two a "two" 3 3
+keydown two Delete "two" 0 3
+beforeinput two deleteContentForward null 0 true "two" 0 3
+input two deleteContentForward null 0 false "" 0 0
+keydown two Control "" 0 0
+keydown two z "" 0 0
+beforeinput two historyUndo null 0 true "" 0 0
+input two historyUndo null 0 false "two" 0 3
+keydown three End "three" 5 5
+keydown three x "three" 5 5
+beforeinput three insertText "x" 0 true "three" 5 5
+input three insertText "x" 0 false "threex" 6 6
+keydown three Enter "threex" 6 6
+beforeinput three insertLineBreak null 0 true "threex" 6 6
+input three insertLineBreak null 0 false "threex\n" 7 7
+keydown three y "threex\n" 7 7
+beforeinput three insertText "y" 0 true "threex\n" 7 7
+input three insertText "y" 0 false "threex\ny" 8 8
+keydown three Control "threex\ny" 8 8
+keydown three z "threex\ny" 8 8
+beforeinput three historyUndo null 0 true "threex\ny" 8 8
+input three historyUndo null 0 false "three" 5 5
+keydown three Control "three" 5 5
+keydown three Shift "three" 5 5
+keydown three Z "three" 5 5
+beforeinput three historyRedo null 0 true "three" 5 5
+input three historyRedo null 0 false "threex\ny" 8 8
+keydown three Control "threex\ny" 8 8
+keydown three z "threex\ny" 8 8
+beforeinput three historyUndo null 0 true "threex\ny" 8 8
+input three historyUndo null 0 false "three" 5 5
+keydown one Control "oneq" #text 4 #text 4
+keydown one z "oneq" #text 4 #text 4
+beforeinput one historyUndo null 1 true "oneq" #text 4 #text 4
+input one historyUndo null 0 false "one" #text 3 #text 3
+keydown one Control "one" #text 3 #text 3
+keydown one z "one" #text 3 #text 3

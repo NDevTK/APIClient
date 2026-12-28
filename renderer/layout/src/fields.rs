@@ -141,6 +141,9 @@ pub enum Held {
 }
 
 /// The `DataListIndicatorElement` of Blink's text_field_input_type.cc: the arrow in a field that has suggestions.
+///
+/// Residual. Not covered: the buttons behind it that count a number up and down. The next diff builds: Blink's SpinButtonElement as a part of
+/// a field, with its presses. Absence shows as: an arrow of a number that stands further to its end than in Chrome.
 pub fn arrow() -> Vec<Held> {
     let own = "display: list-item; block-size: 1em";
     let name = (Pseudo::Webkit, "-webkit-calendar-picker-indicator");

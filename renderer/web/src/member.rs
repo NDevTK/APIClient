@@ -335,6 +335,10 @@ pub struct Web {
     /// `editing::frame_selection::selects_all` and `editing::selection_controller::selects`.
     pub selects_all: Machine,
     pub selects: Machine,
+    /// `editing::edits`: has the tree have the changes of a command, and does one.
+    pub edits: Machine,
+    pub does_edit: Machine,
+    pub turns_back: Machine,
     /// `editing::clipboard`.
     pub copies: Machine,
     pub pastes: Machine,
@@ -1343,6 +1347,14 @@ pub fn tables(is_asked: bool) -> Tables {
         1,
         crate::editing::selection_controller::selects,
     );
+    let edits = machine(&mut tables, "edits", 2, crate::editing::edits::applies);
+    let does_edit = machine(&mut tables, "does_edit", 3, crate::editing::edits::does);
+    let turns_back = machine(
+        &mut tables,
+        "turns_back",
+        2,
+        crate::editing::edits::turns_back,
+    );
     let copies = machine(&mut tables, "copies", 1, crate::editing::clipboard::copies);
     let pastes = machine(&mut tables, "pastes", 1, crate::editing::clipboard::pastes);
     let selection_scrolls = machine(
@@ -1575,6 +1587,9 @@ pub fn tables(is_asked: bool) -> Tables {
         selected,
         selects_all,
         selects,
+        edits,
+        does_edit,
+        turns_back,
         copies,
         pastes,
         selection_scrolls,

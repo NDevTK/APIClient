@@ -5,6 +5,7 @@
 //! Residual. Not covered: typing into what is `contenteditable`, the arrows on a radio button, composition, and undoing. The next diff
 //! builds: editing commands on ranges of the document. Absence shows as: an editor whose keys are heard and write nothing.
 
+use crate::editing::edits;
 use crate::editing::frame_selection::{self, Moves};
 use crate::member::web;
 use crate::person;
@@ -18,6 +19,7 @@ use crate::visit::{Happened, Key, Keys, happened};
 use crate::{control, document, event, frames, page_focus, picker, pointer, tasks, view, window};
 use renderer_dom::Node;
 use renderer_dom::focus as kept;
+use renderer_dom::shadow;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
@@ -329,6 +331,23 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
         }
         DOWN | PRESSED => s.to(DOES),
         DOES => {
+            let is_open =
+                typing::is_open(states, at) || edits::host(s.interpreter, s.mem).is_some();
+            if let Some(is_again) = edits::turns_of_key(&of.key, of.keys).filter(|_| is_open) {
+                let given = [Value::boolean(is_again), Value::FALSE];
+                return s.run_last(web(store).turns_back, given);
+            }
+            if let Some((kind, text)) = edits::of_key(&of.key, &of.text, of.keys)
+                && let Some(host) = edits::host(s.interpreter, s.mem)
+                && shadow::includes(s.mem, host, at)
+            {
+                let data = match text.is_empty() {
+                    true => Value::HOLE,
+                    false => text::of_str(s.mem, &text),
+                };
+                let given = [Value::int(kind as i32), data, Value::FALSE];
+                return s.run_last(web(store).does_edit, given);
+            }
             if let Some(write) = typing::write_of(states, at, &of.key, &of.text, of.keys) {
                 let event = write.event(s, "beforeinput", event::flag::CANCELABLE);
                 return s.run(
