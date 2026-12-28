@@ -122,14 +122,15 @@ fn an_answer_comes_behind_what_was_told_before() {
 }
 
 /// A page that has all of its frames do much, and that goes on with its own work by messages, a little by each.
-const BUSY: &str = "<!doctype html><button style='width: 90px; height: 90px'></button><script>
+const BUSY: &str =
+    "<!doctype html><button style='position: fixed; inset: 0; width: 100px'></button><script>
 const burn = (n) => { for (let i = 0; i < n; i++); };
 let frames = 0, slices = 0, at = 0;
 const { port1, port2 } = new MessageChannel();
 port1.onmessage = () => { burn(1000); slices++; port2.postMessage(0); };
 port2.postMessage(0);
 requestAnimationFrame(function frame() { burn(20000); frames++; requestAnimationFrame(frame); });
-fetch('begins');
+
 addEventListener('pointerdown', () => {
   fetch('pressed');
   [frames, slices] = [0, 0];
