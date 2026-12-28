@@ -88,8 +88,10 @@ those of one origin reach each other, `wire_ports_native` what comes to the Mess
 where the focus and the keys go among them, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
 window without a screen, and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
-them, and `window_zoom_native` what a page has of the zoom that the person gives it. `testing/ci/wire_beside_chrome.sh` runs these seventeen, as each night does in
-`.github/workflows/wpt.yml`.
+them, and `window_zoom_native` what a page has of the zoom that the person gives it.
+`wire_partitioned_native` compares which cookies a page has under which others.
+`testing/ci/wire_beside_chrome.sh` runs all of these, as `programs.yml` does for each landing on main, and for a lane's revision by
+`node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 
 ## The host against who it cannot trust
 
