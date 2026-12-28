@@ -1,7 +1,7 @@
 //! What the solver says of a request that some path made: the API's side of an analysis. Nothing here says what a request is worth
 //! or whose it is: who reads a record finds that from what it states.
 
-use renderer_base::Text;
+use renderer_base::{Text, json};
 use renderer_page::source::Class;
 
 /// Where some units of a text come from: a stretch of what a source held.
@@ -61,23 +61,104 @@ pub enum Bound {
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Body {
+    /// What has no structure that is read.
     Text {
         kind: String,
         runs: Runs,
     },
-    Parts(Vec<Part>),
+    Json {
+        kind: String,
+        nodes: Vec<Node>,
+    },
+    /// URL §5 application/x-www-form-urlencoded, or HTML §4.10.22.7 Multipart form data, as the kind says.
+    Form {
+        kind: String,
+        entries: Vec<Entry>,
+    },
     /// So many bytes that are no text.
     Bytes {
         length: u64,
     },
 }
 
-/// XMLHttpRequest §4.4 FormData: an entry.
+/// A value of JSON. The first is the whole, and each container is followed by what it holds.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub struct Part {
+pub struct Node {
+    /// How many containers hold it.
+    pub depth: u32,
+    /// The name that it has in an object.
+    pub name: Option<Runs>,
+    pub value: Value,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Value {
+    Object {
+        /// How many nodes are right in it.
+        count: u32,
+        /// Whether it has members of which not even the names are known: whoever calls the function makes it.
+        is_open: bool,
+    },
+    /// With so many nodes.
+    List(u32),
+    /// The units of a text without its quotes and escapes, or what spells another value.
+    Leaf {
+        /// `None` for one that no path had.
+        kind: Option<Kind>,
+        runs: Runs,
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Kind {
+    Text,
+    Number,
+    Truth,
+    Null,
+    /// A list or an object, of which the text is JSON.
+    Json,
+}
+
+/// An entry of a form, without the escapes of its text.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Entry {
     pub name: Runs,
-    pub file: Option<Runs>,
     pub value: Runs,
+    /// The name of a file.
+    pub file: Option<Runs>,
+    /// Its own type, where it says one.
+    pub kind: Option<String>,
+}
+
+/// Why a text stands for a value that no path had, the best first.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Why {
+    /// The same key had it in another request of the same thing, or in a reply about that: which.
+    Elsewhere(String),
+    /// The page compares the value with it, or takes it for one.
+    Asked,
+    /// The page's code has it there by default, or in an object that has all members of this one: where.
+    Page(String),
+    /// Nobody's: a filler, by what the page does with the value, or by its key.
+    Made,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Stands {
+    pub text: String,
+    pub why: Why,
+}
+
+/// What may stand in the place of a run without a text, for who wants to send the request. It is no part of what the path did.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Hole {
+    /// The number of the run in [`Record::runs`].
+    pub run: u32,
+    /// What the text is there: of one inside of a text `Text`.
+    pub kind: Kind,
+    /// The name that the page's code has for it.
+    pub called: Option<String>,
+    pub stands: Stands,
 }
 
 /// Where in the page's code something stands.
@@ -153,6 +234,8 @@ pub struct Record {
     pub address: Runs,
     pub headers: Vec<(String, Runs)>,
     pub body: Option<Body>,
+    /// One for each run without a text.
+    pub holes: Vec<Hole>,
     pub at: Option<CodePlace>,
     /// The last question that led the path here.
     pub needs: Option<u32>,
@@ -176,4 +259,99 @@ pub struct Sighting {
     pub record: u32,
     /// Which source of the record, and what it held.
     pub held: Vec<(u32, Text)>,
+}
+
+impl Record {
+    /// Its runs by their numbers: the method's, the address's, those of the headers, and of the body, a name's before its value's and that before
+    /// a file's name.
+    pub fn runs(&self) -> Vec<&Run> {
+        self.each().map(|(run, _)| run).collect()
+    }
+
+    /// Of each run whether it is a whole value of JSON that no path had, so that it may be of any kind.
+    pub(crate) fn are_bare(&self) -> Vec<bool> {
+        self.each().map(|(_, is_bare)| is_bare).collect()
+    }
+
+    fn each(&self) -> impl Iterator<Item = (&Run, bool)> {
+        let headers = self.headers.iter().flat_map(|(_, runs)| runs);
+        let texts = self.method.iter().chain(&self.address).chain(headers);
+        let body: Vec<(&Run, bool)> = match &self.body {
+            Some(Body::Text { runs, .. }) => runs.iter().map(|run| (run, false)).collect(),
+            Some(Body::Json { nodes, .. }) => {
+                let of = nodes.iter().flat_map(|node| {
+                    let (value, is_bare) = match &node.value {
+                        Value::Leaf { kind, runs } => (&runs[..], kind.is_none()),
+                        Value::Object { .. } | Value::List(_) => (&[][..], false),
+                    };
+                    let name = node.name.iter().flatten().map(|run| (run, false));
+                    name.chain(value.iter().map(move |run| (run, is_bare)))
+                });
+                of.collect()
+            }
+            Some(Body::Form { entries, .. }) => {
+                let of = entries.iter().flat_map(|of| {
+                    let file = of.file.iter().flatten();
+                    of.name.iter().chain(&of.value).chain(file)
+                });
+                of.map(|run| (run, false)).collect()
+            }
+            Some(Body::Bytes { .. }) | None => Vec::new(),
+        };
+        texts.map(|run| (run, false)).chain(body)
+    }
+}
+
+/// A better text for one of its holes, which came after the record.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Better {
+    pub record: u32,
+    pub hole: Hole,
+}
+
+fn quoted(text: &str) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    String::from_utf16_lossy(&json::quoted(&units))
+}
+
+/// The text of a value of JSON and what it holds, each run as `spelled` has it: `None` where that has none.
+pub fn json(nodes: &[Node], spelled: &mut impl FnMut(&Run) -> Option<String>) -> Option<String> {
+    let mut out = String::new();
+    // Of each container that is open, what ends it, how many nodes are left, and whether one was written.
+    let mut open: Vec<(char, u32, bool)> = Vec::new();
+    let mut whole = |runs: &Runs| runs.iter().map(&mut *spelled).collect::<Option<String>>();
+    for node in nodes {
+        if let Some((_, left, is_behind)) = open.last_mut() {
+            if std::mem::replace(is_behind, true) {
+                out.push(',');
+            }
+            *left -= 1;
+        }
+        if let Some(name) = node.name.as_ref().filter(|_| !open.is_empty()) {
+            out += &quoted(&whole(name)?);
+            out.push(':');
+        }
+        match &node.value {
+            Value::Object { count, .. } => {
+                out.push('{');
+                open.push(('}', *count, false));
+            }
+            Value::List(count) => {
+                out.push('[');
+                open.push((']', *count, false));
+            }
+            Value::Leaf { kind, runs } => {
+                let text = whole(runs)?;
+                out += &match kind {
+                    Some(Kind::Text) => quoted(&text),
+                    _ => text,
+                };
+            }
+        }
+        while let Some((end, 0, _)) = open.last() {
+            out.push(*end);
+            open.pop();
+        }
+    }
+    Some(out)
 }

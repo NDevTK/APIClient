@@ -41,6 +41,8 @@ pub(crate) struct Held {
     pub steps: Rc<[Step]>,
     /// RFC 6901 JSON Pointer.
     pub pointer: String,
+    /// Whether it is a member that the page asked for by no name, as one more than those that it knows.
+    pub is_further: bool,
 }
 
 impl Held {
@@ -624,6 +626,8 @@ impl Named {
                 name: store.name(&format!("{of} {pointer}")),
                 steps,
                 pointer,
+                is_further: unknown::as_unknown(mem.get(spot).key).is_some()
+                    && !mem.get(spot).above.is_none(),
             });
             self.all.push(held.clone());
             self.of.insert(spot, held);
