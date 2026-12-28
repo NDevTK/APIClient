@@ -33,7 +33,11 @@ pub fn of_document(store: &Store, mem: &Mem, document: Ref<Node>) -> Text {
 /// behind a million nodes takes a long step for each.
 ///
 /// The flag: whether a base element gave it, whose text says then what of the address is unknown.
-fn base(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) -> (Value, bool) {
+pub fn base(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+) -> (Value, bool) {
     let own = fallback(interpreter, mem, document);
     base_in(interpreter, mem, document, own)
 }

@@ -14,7 +14,7 @@ use crate::state::States;
 use crate::style::tokenized;
 use crate::stylesheet::Adopted;
 use crate::tree::is_connected;
-use crate::visit::Window;
+use crate::visit::{Bounds, Window};
 use crate::{address, body, document, fonts, imports, media};
 use crate::{platform, scheme, script, stylesheet, svg_files, tasks, window};
 use ::fonts::Face;
@@ -32,7 +32,7 @@ use renderer_css::motion;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::recalc::{Moved, Past};
-use renderer_css::resolver::{Maker, Resolver};
+use renderer_css::resolver::{Maker, Resolver, Said};
 use renderer_css::rules::{InLayer, Rules, Used};
 use renderer_css::scheme::Schemes;
 use renderer_css::scopes::Scopes;
@@ -101,6 +101,8 @@ type Changed = (Ref<Node>, Change);
 /// The styles of a world's document, as of one change of it.
 pub struct Styled {
     document: Ref<Node>,
+    /// It is one of `staged`.
+    is_staged: bool,
     seen: u32,
     rules: Arc<Rules>,
     /// Those with the rules of the shadow trees.
@@ -737,6 +739,7 @@ fn canvases_in(store: &Store, mem: &Mem, mut open: Vec<Ref<Node>>, all: &mut Vec
 pub fn part(mem: &mut Mem, styled: &Arc<Styled>) {
     let mut all = taken(mem);
     let own = Styled {
+        is_staged: styled.is_staged,
         document: styled.document,
         seen: styled.seen,
         rules: styled.rules.clone(),
@@ -860,7 +863,10 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     }
     let adopted = Adopted::of(interpreter.store, mem, document);
     let mut all = taken(mem);
-    all.retain(|(of, _)| mem.stands(*of) && window::showing(mem, *of).is_some());
+    all.retain(|(of, what)| {
+        let is_staged = matches!(what, Of::Now(of) if of.is_staged);
+        mem.stands(*of) && (is_staged || window::showing(mem, *of).is_some())
+    });
     let own = all.iter().position(|(of, _)| *of == document);
     let (old, mut before) = match own.map(|own| all.swap_remove(own).1) {
         Some(Of::Now(old)) => (Some(old), None),
@@ -998,6 +1004,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     };
     let new = Arc::new(Styled {
         document,
+        is_staged: false,
         sizes,
         seen,
         rules,
@@ -1017,6 +1024,78 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         ids: Mutex::new(ids),
         canvases,
     });
+    all.push((document, Of::Now(new.clone())));
+    mem.keep_derived(Arc::new(All(all)));
+    new
+}
+
+/// The window of a document that nobody sees: CreateStagingDocumentForMarkupSanitization, which tells markup nothing of the real one.
+const STAGE: [u32; 2] = [800, 600];
+
+/// The styles of a document that no window shows, by its own sheets alone, as what is pasted has them where it is read: see
+/// `editing::sanitized`. Nothing is asked for that a sheet names.
+pub fn staged(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+) -> Arc<Styled> {
+    let seen = Changes::count(mem, document);
+    if let Some(all) = mem.derived::<All>()
+        && let Some((_, Of::Now(old))) = all.0.iter().find(|(of, _)| *of == document)
+        && old.seen == seen
+    {
+        return old.clone();
+    }
+    let sizes = Window {
+        view: STAGE,
+        bounds: Bounds {
+            at: [0; 2],
+            size: STAGE,
+        },
+        screen: STAGE,
+        ..Window::default()
+    };
+    let is_quirky = mem.get(document).has(flag::QUIRKS);
+    let schemes = scheme::of_page(interpreter.store, mem, document, false);
+    let faces = Arc::<PageFaces>::default();
+    let fonts = fonts_of(interpreter, &faces);
+    let (used, owners) = sheets(interpreter, mem, document, None);
+    let environment = Environment {
+        viewport: sizes.viewport(),
+        zoom: sizes.zoom,
+        scale: sizes.scale,
+        quirks: is_quirky,
+        fonts: fonts.clone(),
+        schemes,
+        ..Environment::default()
+    };
+    let (rules, maker) = set(interpreter, used, environment, sizes);
+    let boxes = Making::new(&mut thread(interpreter).sheets.layouts, None);
+    let resolver = Resolver::new(mem.heap(), interpreter.store);
+    let new = Arc::new(Styled {
+        document,
+        is_staged: true,
+        sizes,
+        seen,
+        scopes: Scopes::new(rules.clone()),
+        rules,
+        trees: Vec::new(),
+        maker,
+        resolver: Mutex::new(resolver),
+        boxes,
+        base: None,
+        is_quirky,
+        schemes,
+        owners: owners.into(),
+        faces,
+        fonts,
+        adopted: Adopted::of(interpreter.store, mem, document),
+        tree: Changes::of_tree(mem, document),
+        ids: Mutex::new(Ids::default()),
+        canvases: Arc::default(),
+    });
+    let mut all = taken(mem);
+    all.retain(|(of, _)| *of != document);
     all.push((document, Of::Now(new.clone())));
     mem.keep_derived(Arc::new(All(all)));
     new
@@ -1278,6 +1357,10 @@ impl Styled {
         all.into()
     }
 
+    pub fn document(&self) -> Ref<Node> {
+        self.document
+    }
+
     pub fn rules(&self) -> &Rules {
         &self.rules
     }
@@ -1370,6 +1453,11 @@ impl Styled {
         current: &Computed,
     ) -> bool {
         held(&self.maker).is_continuous(store, name, ends, current)
+    }
+
+    /// See `Resolver::said`.
+    pub fn said(&self, element: Ref<Node>) -> Said {
+        held(&self.resolver).said(&self.scopes, element)
     }
 
     /// See `Resolver::over`.

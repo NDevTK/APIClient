@@ -92,6 +92,7 @@ impl<'s> Trees<'s> {
             scripting,
             keeps_mode: false,
             shadow_roots: false,
+            is_inert: false,
         };
         let parser = match &case.context {
             None => Parser::new(&mut world.mem, start),
