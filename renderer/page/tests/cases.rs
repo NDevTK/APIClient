@@ -1672,6 +1672,11 @@ fn a_page_hears_which_boxes_moved() {
 }
 
 #[test]
+fn a_page_hears_which_boxes_moved_in_one_that_carries_them() {
+    check("layout-shifts-carried");
+}
+
+#[test]
 fn a_page_hears_how_long_the_person_waited() {
     check("event-timing");
 }
