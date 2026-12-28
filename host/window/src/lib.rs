@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 pub use event_loop::run;
-pub use scripted::run_scripted;
+pub use scripted::{Behind, run_scripted};
 pub use winit::window::CursorIcon;
 
 /// A window of the loop, from 1 on in the order that they were asked for.

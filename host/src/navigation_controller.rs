@@ -346,6 +346,13 @@ mod tests {
     }
 
     #[test]
+    fn a_document_at_no_entry_stands_at_none() {
+        let mut history = NavigationController::default();
+        assert!(!history.stands("a:1".to_owned(), Vec::new(), Within::Replaced));
+        assert_eq!(history.current_url(), None);
+    }
+
+    #[test]
     fn a_navigation_drops_what_lay_ahead() {
         let mut history = NavigationController::default();
         assert!(history.reload(true).is_none());
