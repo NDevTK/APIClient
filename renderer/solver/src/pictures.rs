@@ -55,6 +55,8 @@ struct Pictured {
     moved: Option<(f64, Further)>,
     /// What the page has of the last one: see `Pages::takes`.
     ahead: Option<Arc<Styled>>,
+    /// Who wants to know when it is painted as it was at a moment, by a number, and whether it is.
+    asked: Vec<(u32, f64, bool)>,
 }
 
 /// What the visit shows now.
@@ -86,6 +88,7 @@ impl Default for Pictured {
             motion: None,
             moved: None,
             ahead: None,
+            asked: Vec::new(),
         }
     }
 }
@@ -118,6 +121,12 @@ impl Pictured {
         (self.motion, self.ahead) = (None, None);
     }
 
+    /// It is painted as it was at this moment.
+    fn is_painted(&mut self, at: f64) {
+        let own = self.asked.iter_mut().filter(|(_, asked, _)| *asked <= at);
+        own.for_each(|(.., is_painted)| *is_painted = true);
+    }
+
     /// When what moves in the picture that the window has last has a frame, as long as the window takes any.
     fn moves_at(&self) -> Option<f64> {
         let is_free = self.looks && self.now.is_none();
@@ -143,6 +152,24 @@ impl Explorer<'_> {
         pictures
             .of
             .retain(|number, _| pages.has_document(world, *number));
+    }
+
+    /// The document is to be painted as it is now, which `is_drawn` says under this number.
+    pub(crate) fn draws(&mut self, document: u32, number: u32) {
+        let at = self.since();
+        if let Some(pictures) = self.pictured(document) {
+            pictures.asked.push((number, at, false));
+        }
+    }
+
+    /// What was asked by `draws` and has its picture, or had it before: the document, the number, and the moment of the asking.
+    pub fn is_drawn(&mut self) -> Vec<(u32, u32, f64)> {
+        let mut all = Vec::new();
+        for (document, of) in self.pictures.iter_mut().flat_map(|of| &mut of.of) {
+            let own = of.asked.extract_if(.., |(.., is_painted)| *is_painted);
+            all.extend(own.map(|(number, at, _)| (*document, number, at)));
+        }
+        all
     }
 
     /// Those of a document, while it is there.
@@ -246,7 +273,13 @@ impl Explorer<'_> {
         let Some(shows) = shows else {
             return;
         };
-        if pictures.seen == Some(shows) || self.follows(number) {
+        if pictures.seen == Some(shows) {
+            if pictures.now.is_none() && pictures.moved.is_none() {
+                pictures.is_painted(at);
+            }
+            return;
+        }
+        if self.follows(number) {
             return;
         }
         let root = self.world.fork();
@@ -279,7 +312,9 @@ impl Explorer<'_> {
 
     fn paint_of(&mut self, number: u32, quantum: u32) -> Option<(f64, Shown)> {
         let faces = self.pictures.as_ref()?.faces.clone();
-        if let Some((at, moves)) = self.pictured(number)?.moved.take() {
+        let pictures = self.pictured(number)?;
+        if let Some((at, moves)) = pictures.moved.take() {
+            pictures.is_painted(at);
             return Some((at, Shown::Moves(moves)));
         }
         let pictures = self.pictured(number).filter(|of| !of.waits)?;
@@ -301,6 +336,7 @@ impl Explorer<'_> {
                 let (later, motion) = painting.moves();
                 pictures.moves = later.map(|later| frame_at(at, later));
                 pictures.motion = motion;
+                pictures.is_painted(at);
                 if let Some(next) = pictures.next.take() {
                     self.goes_on_with(number, next);
                 }
