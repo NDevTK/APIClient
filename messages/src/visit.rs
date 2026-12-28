@@ -376,15 +376,17 @@ choice! {
         Window { window: Window, } = 1,
         Pointer { pointer: Pointer, } = 2,
         Key { key: Key, } = 3,
-        /// They go to another entry of the session history that is of this document.
-        Goes { delta: Delta, } = 4,
+        /// The session history of the page around all, whose window is this one, has so many entries, of which so many are before the current one.
+        /// `is_joint`: some are of its frames alone, so where one of its documents goes in it is asked for by `Did::Goes`. `heard`: how many the
+        /// renderer had made by then, by its `Did::Entry`. Those behind that come on top.
+        History { window: Navigable, at: u32, count: u32, is_joint: bool, heard: u32, } = 4,
         /// A window of the page that another renderer shows, or whose container it has, is another one now.
         Windows { change: Change, } = 5,
         /// So much of the messages that the page posted to other renderers went on, by `Post::weight`, so it may say as much more.
         PostsTaken { weight: u32, } = 6,
         /// A document of another renderer has a window go somewhere whose container is in this one, which asks for it as a frame's document, with
-        /// this number.
-        FrameGoes { window: Navigable, number: u32, } = 7,
+        /// this number. `is_first`: it stood there before its page was left, and does not go where it went somewhere by itself meanwhile.
+        FrameGoes { window: Navigable, number: u32, is_first: bool, } = 7,
         /// A document of another renderer has this one go to this address, which is its own but for the fragment.
         Moves { address: Str<{ ToRenderer::ADDRESS }>, replaces: bool, } = 8,
         /// The other end of this port, or its owner, is gone, and all that it posted came.
@@ -554,7 +556,7 @@ choice! {
         Leaves { to: Target, } = 7,
         /// `location.reload()`
         Reloads = 8,
-        /// It goes so many entries on, or back, to one of another document.
+        /// It goes so many entries on, or back, to one of another document, or in a history that is joint.
         Goes { delta: Delta, } = 9,
         /// The page's icon is another, or it has none where the address is empty.
         Icon { address: Text, } = 10,
@@ -621,6 +623,8 @@ choice! {
         LeavesWheel { act: u32, } = 48,
         /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.
         Stops = 43,
+        /// A frame shows an `about:` document that the renderer made without asking for it. `text`: the markup of an `about:srcdoc`.
+        FrameStands { window: Navigable, address: Text, text: Bytes<LONGEST>, replaces: bool, } = 55,
     }
 }
 
@@ -741,7 +745,34 @@ choice! {
         /// Behind the one that was, and those that were there are gone.
         Pushed = 1,
         Replaced = 2,
+        /// By so many of the document's own. None: it did not go where a `Goes` has it.
         Went { delta: Delta, } = 3,
+    }
+}
+
+choice! {
+    /// §7.4.6.1 Updating the traversable: what the zone has a document do for a traversal, in the bytes of `ToRenderer::Goes`.
+    pub enum Goes {
+        /// The document of this window goes so many of its own entries on, or back, to the one with this address and these states and names. One
+        /// that was loaded again since has none but the one that it stands at, and that one is made of these. `at`: which of all entries of the page it is.
+        Within { window: Navigable, delta: Delta, address: Text, state: Bytes<LONGEST>, at: u32, } = 1,
+        /// The next document of this frame stands at an entry with these states and names.
+        Frame { window: Navigable, state: Bytes<LONGEST>, } = 2,
+        /// This frame goes to an `about:` address, of which `about:srcdoc` has this markup. `is_first`: see `Input::FrameGoes`.
+        Blank { window: Navigable, address: Text, text: Bytes<LONGEST>, is_first: bool, } = 3,
+    }
+}
+
+impl Goes {
+    /// The bytes that the parts of the message carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Goes, Wrong> {
+        Piece::whole(bytes)
     }
 }
 
