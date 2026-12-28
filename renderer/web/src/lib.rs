@@ -210,6 +210,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
     Kind::of::<rendering::Frames>(),
+    Kind::of::<pace::Pace>(),
     Kind::of::<vitals::Vitals>(),
     Kind::of::<smil::Moving>(),
     Kind::of::<request::Request>(),

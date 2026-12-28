@@ -1305,7 +1305,7 @@ impl Styled {
             }
             // It stands elsewhere only where the children of what it is in are others.
             let mut around = std::iter::successors(Some(*r), |r| mem.get(*r).parent().some());
-            let is_moved = around.any(|r| changed.get(&r) == Some(&Change::Tree));
+            let is_moved = around.any(|r| changed.get(&r) == Some(&Change::Children));
             is_moved || changed.contains_key(r) || !is_connected(mem, *r)
         };
         // An element with a style stood there before, and what is in it.
