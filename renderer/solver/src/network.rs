@@ -207,6 +207,8 @@ pub(crate) struct Given {
     pub at: f64,
     /// It is none: the request did not leave, and the path is the one that goes on without a reply.
     is_none: bool,
+    /// It is one that is made up, whatever came.
+    is_made: bool,
 }
 
 /// What a path knows of its requests.
@@ -695,10 +697,7 @@ impl Explorer<'_> {
                 if passes.is_some_and(|passes| next.at > now + passes) {
                     return Then::Goes;
                 }
-                match self.is_unsent(next.open.entry) {
-                    true => self.makes_up(here, next),
-                    false => self.give_answer(here, next),
-                }
+                self.has_answer(here, next);
                 Then::Gives
             }
             (None, Some(_)) => Then::Goes,
@@ -722,9 +721,9 @@ impl Explorer<'_> {
         let Some(given) = next.filter(|given| given.at <= until) else {
             return;
         };
-        match had.is_none() && self.is_unsent(given.open.entry) {
-            true => self.makes_up(here, given),
-            false => self.give_answer(here, given),
+        match had {
+            None => self.has_answer(here, given),
+            Some(_) => self.give_answer(here, given),
         }
     }
 
@@ -746,6 +745,7 @@ impl Explorer<'_> {
                         open: *open,
                         at,
                         is_none,
+                        is_made: false,
                     });
                 }
             };
@@ -820,24 +820,51 @@ impl Explorer<'_> {
             Some(aim) if aim.made <= has_made => none,
             None if here.way.given() == 0 && given.open.behind != Behind::Reply => none,
             None if here.way.given() == 0 => {
-                let other = self.world.fork();
-                let mine = self.world.switch(other);
-                let mut way = here.way.clone();
-                way.printed = self.pages.interpreter.printed.clone();
-                self.gives(&mut way, given);
-                self.pages.waits_again(&mut self.world);
-                let other = self.world.switch(mine);
-                let sent = &self.network.entries[given.open.entry as usize].sent;
-                let to = self.without_query(sent);
-                let arm = self.queue.arm(To::Reply(to));
-                let rank = Rank::of([arm].into(), &way);
-                let mut path = Waiting::at(Stand::at(other, way));
-                path.rank = rank;
-                self.queue.put(Item::World(path.into()));
+                self.has_other(here, given);
                 none
             }
             _ => given,
         };
+        self.give_answer(here, given);
+    }
+
+    /// Another path goes on from here with this answer.
+    fn has_other(&mut self, here: &Here, given: Given) {
+        let other = self.world.fork();
+        let mine = self.world.switch(other);
+        let mut way = here.way.clone();
+        way.printed = self.pages.interpreter.printed.clone();
+        self.gives(&mut way, given);
+        self.pages.waits_again(&mut self.world);
+        let other = self.world.switch(mine);
+        let sent = &self.network.entries[given.open.entry as usize].sent;
+        let to = self.without_query(sent);
+        let arm = self.queue.arm(To::Reply(to));
+        let rank = Rank::of([arm].into(), &way);
+        let mut path = Waiting::at(Stand::at(other, way));
+        path.rank = rank;
+        self.queue.put(Item::World(path.into()));
+    }
+
+    /// The path has the answer that is next. Beside one that has an error of the network where a script reads the reply another goes on with
+    /// one that is made up, as beside one whose request did not leave: what the page does with a reply is to be seen all the same.
+    fn has_answer(&mut self, here: &mut Here, given: Given) {
+        if self.is_unsent(given.open.entry) {
+            return self.makes_up(here, given);
+        }
+        let came = &self.network.entries[given.open.entry as usize].came;
+        let has_failed = matches!(
+            came,
+            Some(Came::Answer {
+                answer: Answer::Failed | Answer::Forbidden(_),
+                ..
+            })
+        );
+        let is_free = here.aim.is_none() && here.way.given() == 0;
+        if has_failed && is_free && given.open.behind == Behind::Reply && given.open.heard == 0 {
+            let is_made = true;
+            self.has_other(here, Given { is_made, ..given });
+        }
         self.give_answer(here, given);
     }
 
@@ -884,21 +911,22 @@ impl Explorer<'_> {
             return;
         }
         let entry = &self.network.entries[given.open.entry as usize];
+        let is_unsent = matches!(entry.came, Some(Came::Unsent));
         let answer = match &entry.came {
-            Some(Came::Answer { answer, .. }) => answer.clone(),
+            Some(Came::Answer { answer, .. }) if !given.is_made => answer.clone(),
             Some(Came::Unsent) if given.open.behind == Behind::File => Answer::Failed,
             Some(Came::Unsent) if given.open.behind == Behind::Sheet => {
                 let empty = self.made_up(given.open.entry, "text/css", "");
                 Answer::Reply(empty)
             }
-            Some(Came::Unsent) => {
+            Some(_) if given.is_made || is_unsent => {
                 let to = format!("{} {}", entry.sent.method, entry.sent.address);
                 let id = given.open.id;
                 way.made = way.made.with(Rc::new(Made { id, to }));
                 way.force();
                 Answer::Reply(self.made_up(given.open.entry, "application/json", MADE))
             }
-            None => unreachable!("only what came is given"),
+            _ => unreachable!("only what came is given"),
         };
         let number = given.open.entry + 1;
         let load = &self.network.entries[given.open.entry as usize].load;

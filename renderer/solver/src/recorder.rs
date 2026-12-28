@@ -43,9 +43,9 @@ enum Bit {
 
 struct Said {
     /// The number of the record that was said last of it, and how the paths came to be of which one was said, each with whether a value
-    /// in JSON was made a text there that has none.
+    /// in JSON was made a text there that has none, and whether it began with a call that nothing in the page was seen to do.
     number: u32,
-    paths: Vec<(Marks, bool)>,
+    paths: Vec<(Marks, bool, bool)>,
     /// What the sources of its texts held.
     held: HashSet<Vec<Text>>,
 }
@@ -720,7 +720,9 @@ impl Explorer<'_> {
             held: HashSet::new(),
         });
         let is_new = said.held.insert(held.clone());
-        let covers = |of: &(Marks, bool)| of.0.are_of(marks) && of.1 <= lacks;
+        let is_called = way.called().is_some();
+        let covers =
+            |of: &(Marks, bool, bool)| of.0.are_of(marks) && of.1 <= lacks && of.2 <= is_called;
         if said.paths.iter().any(covers) {
             let mut facts = named.names.iter().filter_map(|name| way.source(*name));
             let is_found = way.found.len() > 0;
@@ -733,7 +735,7 @@ impl Explorer<'_> {
             }
             return brings;
         }
-        said.paths.push((marks, lacks));
+        said.paths.push((marks, lacks, is_called));
         said.number = next;
         self.recorder.count += 1;
         let facts = way.sources.iter().flat_map(|of| of.facts.iter());
