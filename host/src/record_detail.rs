@@ -2,8 +2,9 @@
 //! and its params; a finding states its sink, source, the exact payload that fired, its steps (poc_steps.rs) and for a request finding
 //! the request that left with its egress signals.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
+use apiclient_view::asked::From;
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
 use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
@@ -17,7 +18,7 @@ use crate::poc_page::{AttackPage, Look};
 use crate::poc_steps::{self, Actor};
 use crate::question_words;
 use crate::record_row::{self, counted};
-use crate::request_text::{Input, Mark, RequestText, unnamed_part};
+use crate::request_text::{Input, Mark, Member, RequestText, unnamed_part};
 use crate::row_parts;
 use crate::send_form::LineAct;
 use apiclient_view::attack::{Gesture, Step};
@@ -31,6 +32,23 @@ pub struct DetailLine {
     pub tone: Tone,
     /// What a click on it does.
     pub act: Option<Act>,
+    /// What else a value has that is a part of a request.
+    pub part: Option<Piece>,
+}
+
+/// Of a value in a request: how many containers of a body hold it, its kind, and where it comes from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Piece {
+    pub depth: usize,
+    pub kind: &'static str,
+    pub from: String,
+}
+
+/// What of a detail the person has opened that is folded at first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Opened {
+    pub engine_record: bool,
+    pub questions: bool,
 }
 
 /// What a click on a detail's line does.
@@ -40,6 +58,8 @@ pub enum Act {
     Form(LineAct),
     /// The engine's own record of what is shown, folded or opened.
     EngineRecord,
+    /// The questions of the page that decide nothing here, likewise.
+    Questions,
     /// Another of an endpoint's requests shown, by its place among them.
     Member(usize),
     /// The guess that a part of the endpoint's path, by its place, is a value split into its values, or put together again.
@@ -57,6 +77,8 @@ pub enum Tone {
     Attacker,
     /// Nothing the run saw says what it is.
     Unknown,
+    /// The same, and something of its kind stands there.
+    Made,
     /// The person can type another value.
     Input,
     /// The person is typing it.
@@ -94,6 +116,7 @@ impl Lines {
             value: String::new(),
             tone: Tone::Plain,
             act: None,
+            part: None,
         });
     }
 
@@ -146,7 +169,20 @@ impl Lines {
             value,
             tone,
             act: act.map(Act::Form),
+            part: None,
         });
+    }
+
+    /// The same of a value that is a part of a request.
+    pub fn part(
+        &mut self,
+        (label, value): (&str, &str),
+        tone: Tone,
+        act: Option<LineAct>,
+        of: Piece,
+    ) {
+        self.acting(label, value, tone, act);
+        self.0.last_mut().expect("the line just pushed").part = Some(of);
     }
 
     /// `label` and `value`, which do `act` when they are clicked.
@@ -250,6 +286,7 @@ fn input_value(l: &mut Lines, i: &Input) {
         Some(LeafKind::Number) => "a number from ",
         Some(LeafKind::Boolean) => "true or false from ",
         Some(LeafKind::File) => "a file from ",
+        Some(LeafKind::Json) => "a list or an object from ",
         Some(LeafKind::Null | LeafKind::Unknown) | None => "from ",
     };
     let tone = match (i.attacker, &i.example) {
@@ -278,27 +315,49 @@ fn input_value(l: &mut Lines, i: &Input) {
     }
 }
 
+fn toned(mark: Mark) -> Tone {
+    match mark {
+        Mark::Unknown => Tone::Unknown,
+        Mark::Made => Tone::Made,
+        Mark::Seen | Mark::Computed | Mark::Example => Tone::Plain,
+    }
+}
+
+fn member(l: &mut Lines, of: &Member) {
+    let tone = match of.mark {
+        _ if of.is_attackers => Tone::Attacker,
+        Some(mark) => toned(mark),
+        None => Tone::Plain,
+    };
+    let part = Piece {
+        depth: of.depth,
+        kind: of.kind,
+        from: of.from.clone(),
+    };
+    let value = match (&of.value[..], of.mark, of.kind) {
+        ("", Some(_), "text") => "(empty)",
+        (value, ..) => value,
+    };
+    l.part((&of.name, value), tone, None, part);
+}
+
 /// The request, under `title`, as one a person can send, each value marked with how it is known, and what it takes from elsewhere.
 fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) {
     l.heading(title);
     l.toned(&r.method, &r.address, Tone::Plain);
     for (name, value, mark) in &r.headers {
         let (label, tone) = match mark {
-            Mark::Unknown => (mark.word(), Tone::Unknown),
+            Mark::Unknown | Mark::Made => (mark.word(), toned(*mark)),
             m if *m == r.known() => ("", Tone::Plain),
             m => (m.word(), Tone::Plain),
         };
         l.toned(label, &format!("{name}: {value}"), tone);
     }
     let marked = |l: &mut Lines, mark: Option<Mark>, text: &str| {
-        let tone = if mark == Some(Mark::Unknown) {
-            Tone::Unknown
-        } else {
-            Tone::Plain
-        };
+        let tone = mark.map_or(Tone::Plain, toned);
         l.toned(mark.map_or("", Mark::word), text, tone);
     };
-    if !r.body_lines.is_empty() {
+    if !r.body_lines.is_empty() || !r.members.is_empty() {
         l.heading(match body {
             Some(Encoding::Json) => "Body, JSON",
             Some(Encoding::Form) => "Body, form fields",
@@ -308,21 +367,28 @@ fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) 
             Some(Encoding::Grpc | Encoding::GrpcText) => "Body, gRPC messages",
             Some(Encoding::Bytes) | None => "Body, bytes",
         });
-        for line in &r.body_lines {
+        for of in &r.members {
+            member(l, of);
+        }
+        for line in r.body_lines.iter().filter(|_| r.members.is_empty()) {
             marked(l, line.mark, &line.text);
         }
     }
     if !r.address_values.is_empty() {
         l.heading("Values in the address");
         for (name, value, mark) in &r.address_values {
-            marked(l, Some(*mark), &format!("{name} = {value}"));
+            l.part((name, value), toned(*mark), None, Piece::default());
         }
     }
-    if !r.inputs.is_empty() {
+    // A member says where its value comes from, but not what has to be true of it.
+    let is_said = |i: &&Input| {
+        let is_it = |of: &Member| of.name == i.name && !of.from.is_empty();
+        r.members.iter().any(is_it) && limits(&i.domain).is_empty() && i.others.is_empty()
+    };
+    let mut inputs = r.inputs.iter().filter(|i| !is_said(i)).peekable();
+    if inputs.peek().is_some() {
         l.heading("Where values come from");
-        for i in &r.inputs {
-            input_value(l, i);
-        }
+        inputs.for_each(|i| input_value(l, i));
     }
 }
 
@@ -492,7 +558,27 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     }
 }
 
-fn api(l: &mut Lines, a: &ApiRow) {
+/// Each source that a value of the request was read from, with the way to it in that.
+fn reads(a: &ApiRow) -> HashSet<(&str, &[String])> {
+    let address = a.address.iter().chain([&a.method]);
+    let spans = address.chain(a.headers.iter().flat_map(|of| &of.value));
+    let nodes = match a.body.as_ref().map(|body| &body.content) {
+        Some(BodyContent::Composed(of)) => &of.nodes[..],
+        _ => &[],
+    };
+    let leaves = nodes.iter().filter_map(|node| match &node.value {
+        NodeValue::Leaf(leaf) => Some(&leaf.spans),
+        _ => None,
+    });
+    let unknowns = spans
+        .chain(leaves.flatten())
+        .filter_map(|of| of.unknown.as_ref());
+    let params = a.params.iter().filter_map(|of| of.unknown.as_ref());
+    let reads = unknowns.chain(params).flat_map(|of| &of.reads);
+    reads.map(|of| (&of.source[..], &of.path[..])).collect()
+}
+
+fn api(l: &mut Lines, a: &ApiRow, opened: Opened) {
     request(
         l,
         "Request",
@@ -513,7 +599,16 @@ fn api(l: &mut Lines, a: &ApiRow) {
         l.field("", "the page's code decides it as it runs");
     }
     reach(l, a);
-    question_words::lines(l, &a.asked, &a.partition);
+    let reads = reads(a);
+    let of = question_words::Told {
+        asked: &a.asked,
+        decides: &|of| {
+            let is_read = |from: &From| reads.contains(&(&from.source[..], &from.path[..]));
+            of.is_given || of.of.iter().any(is_read)
+        },
+        is_opened: opened.questions,
+    };
+    question_words::lines(l, &of, &a.partition);
     engine_record(l, a);
 }
 
@@ -864,15 +959,15 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
 
 /// `row`'s detail lines, those of the engine's own record where it is `opened`; a row whose list details it (a gap, a refused
 /// request) has none.
-pub fn lines(row: &Row, opened: bool) -> Vec<DetailLine> {
+pub fn lines(row: &Row, opened: Opened) -> Vec<DetailLine> {
     let mut l = Lines::default();
     match row {
-        Row::Api(a) => api(&mut l, a),
+        Row::Api(a) => api(&mut l, a, opened),
         Row::Finding(f) => finding(&mut l, f),
         Row::Observed(o) => observed(&mut l, o),
         Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {}
     }
-    l.folded(opened)
+    l.folded(opened.engine_record)
 }
 
 /// What was read from a source by these names on the way.
@@ -899,6 +994,7 @@ pub fn tests_row() -> ApiRow {
     let span = |text: Option<&str>, unknown| Span {
         text: text.map(str::to_owned),
         unknown: Some(unknown),
+        ..Span::default()
     };
     ApiRow {
         partition: "https://a.test".to_owned(),
@@ -955,7 +1051,7 @@ mod tests {
         let mut a = tests_row();
         let bytes = |a: &ApiRow| -> Vec<(String, String)> {
             let mut l = Lines::default();
-            api(&mut l, a);
+            api(&mut l, a, Opened::default());
             l.0.iter()
                 .skip_while(|x| !(x.heading && x.label == "Address bytes"))
                 .skip(1)

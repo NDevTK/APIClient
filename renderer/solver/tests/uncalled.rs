@@ -249,13 +249,17 @@ fn first_record(script: &str) -> renderer_solver::record::Record {
 
 /// The method, the address and the body, with an unknown as `{}`.
 fn parts(record: &renderer_solver::record::Record) -> [String; 3] {
-    let spelled = |runs: &renderer_solver::record::Runs| -> String {
-        let runs = runs.iter();
-        let runs = runs.map(|run| run.text.as_deref().filter(|_| run.from.is_empty()));
-        runs.map(|text| text.unwrap_or("{}")).collect()
+    let one = |run: &renderer_solver::record::Run| {
+        let text = run.text.as_deref().filter(|_| run.from.is_empty());
+        text.unwrap_or("{}").to_owned()
     };
+    let spelled =
+        |runs: &renderer_solver::record::Runs| -> String { runs.iter().map(one).collect() };
     let body = match &record.body {
         Some(renderer_solver::record::Body::Text { runs, .. }) => spelled(runs),
+        Some(renderer_solver::record::Body::Json { nodes, .. }) => {
+            renderer_solver::record::json(nodes, &mut |run| Some(one(run))).unwrap()
+        }
         body => format!("{body:?}"),
     };
     [spelled(&record.method), spelled(&record.address), body]
@@ -324,4 +328,42 @@ fn a_function_that_asked_for_nothing_is_called_again_later() {
     let script = "let base; const get = id => fetch(base.join('/') + '/api/' + id);
         setTimeout(() => { base = ['v2', 'late']; const made = () => 1; made(); }, 3000);";
     assert_eq!(records(script), ["get: GET v2/late/api/{}"]);
+}
+
+/// Where the page takes something else for an argument that it was not given, that is what the other path has there.
+#[test]
+fn an_argument_has_what_the_page_takes_for_none() {
+    let script =
+        "window.invite = (role, sort) => fetch('invite/' + (role || 'viewer') + (sort ?? '/up'));";
+    let mut all = records(script);
+    all.sort();
+    let expected = ["viewer/up", "viewer{}", "{}/up", "{}{}"];
+    let expected = expected.map(|of| format!("a function: GET invite/{of}"));
+    assert_eq!(all, expected);
+}
+
+/// The object that a caller makes has members that nobody knows of, and no more of them are made up. One that the page's code makes has none.
+#[test]
+fn a_body_that_the_caller_makes_is_open() {
+    use renderer_solver::record::{Body, Value};
+    let of = |script: &str| {
+        let Some(Body::Json { nodes, .. }) = first_record(script).body else {
+            panic!("it sends JSON")
+        };
+        let Value::Object { count, is_open } = nodes[0].value else {
+            panic!("it sends an object")
+        };
+        (count, is_open)
+    };
+    let sends = "fetch('save', { method: 'POST', body: JSON.stringify(sent) })";
+    let own =
+        format!("const save = of => {{ const sent = {{ ...of, own: 1 }}; return {sends}; }};");
+    let kept = format!(
+        "const save = of => {{ const sent = {{}}; for (const [k, v] of Object.entries(of)) sent[k] = v; return {sends}; }};"
+    );
+    let none = format!("const save = () => {{ const sent = {{}}; return {sends}; }};");
+    assert_eq!(
+        [own, kept, none].map(|script| of(&script)),
+        [(1, true), (0, true), (0, false)]
+    );
 }

@@ -127,12 +127,38 @@ record! {
         /// How long the log is when it is gone through next.
         full: u32,
         more: u32,
-        /// Two words for each entry, by their numbers: the node, which it does not keep, and twice the number of its change, with one more
-        /// where nothing but what the node's own style has beside the rules changed. A node has its last change of either sort, and may have
-        /// earlier ones until the log is gone through: it is as long as so many nodes changed, however often they did.
+        /// Two words for each entry, by their numbers: the node, which it does not keep, and four times the number of its change with its
+        /// `Change`. A node has its last change of each sort, and may have earlier ones until the log is gone through: it is as long as so
+        /// many nodes changed, however often they did.
         log: List<u64>,
         /// Who observes nodes of the document, or none.
         watch: Ref<Watch>,
+    }
+}
+
+/// What changed of a node. Of several changes the last of these counts.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Change {
+    /// Nothing but what its own style has beside the rules: see `is_of_style`.
+    Style,
+    /// A state of it, or what was loaded for it.
+    State,
+    /// Its children, its attributes or its text.
+    Tree,
+}
+
+impl Change {
+    fn of_word(word: u64) -> Change {
+        match word & 3 {
+            0 => Change::Style,
+            1 => Change::State,
+            _ => Change::Tree,
+        }
+    }
+
+    /// The word of an entry of the log.
+    fn word(self, number: u32) -> u64 {
+        u64::from(number) << 2 | self as u64
     }
 }
 
@@ -1455,17 +1481,21 @@ impl Changes {
 
     /// Notes that a state of `r` changed, or that what it shows was loaded.
     pub fn note(mem: &mut Mem, r: Ref<Node>) {
+        Changes::note_as(mem, r, Change::State);
+    }
+
+    fn note_as(mem: &mut Mem, r: Ref<Node>, what: Change) {
         let changes = Changes::of(mem, mem.get(r).owner());
         let new = mem.edit(changes);
         new.count = new.count.wrapping_add(1);
         let (count, log) = (new.count, *new.log);
         let merged = match Changes::entry(mem, log, 0) {
-            Some((last, number, false)) if last == r => {
-                log.set(mem, log.len() - 1, u64::from(count) << 1);
+            Some((last, number, before)) if (last, before) == (r, what) => {
+                log.set(mem, log.len() - 1, what.word(count));
                 number
             }
             _ => {
-                Changes::put(mem, changes, (r, count, false));
+                Changes::put(mem, changes, (r, count, what));
                 0
             }
         };
@@ -1479,7 +1509,8 @@ impl Changes {
         let of = mem.edit(changes);
         let (count, merged, log) = (of.count, of.merged, std::mem::take(&mut of.log));
         let last = Changes::entry(mem, *log, 0);
-        debug_assert_eq!(last, Some((r, count, false)), "it was the last");
+        let (last, number, what) = last.expect("a change was noted");
+        debug_assert_eq!((last, number), (r, count), "it was the last");
         // It is taken back as it was noted.
         let log = match merged {
             0 => {
@@ -1487,54 +1518,56 @@ impl Changes {
                 log.cut(mem, len)
             }
             merged => {
-                log.set(mem, log.len() - 1, u64::from(merged) << 1);
+                log.set(mem, log.len() - 1, what.word(merged));
                 log
             }
         };
         let all = *log;
         mem.edit(changes).log = log;
         match Changes::entry(mem, all, 0) {
-            Some((last, _, true)) if last == r => {
-                all.set(mem, all.len() - 1, u64::from(count) << 1 | 1);
+            Some((last, _, Change::Style)) if last == r => {
+                all.set(mem, all.len() - 1, Change::Style.word(count));
             }
-            _ => Changes::put(mem, changes, (r, count, true)),
+            _ => Changes::put(mem, changes, (r, count, Change::Style)),
         }
     }
 
-    /// The entry of the log that so many stand behind: its node, the number of the change, and whether that was of its own style alone.
-    fn entry(mem: &Mem, log: Cells<u64>, behind: u32) -> Option<(Ref<Node>, u32, bool)> {
+    /// The entry of the log that so many stand behind: its node, the number of the change, and what changed.
+    fn entry(mem: &Mem, log: Cells<u64>, behind: u32) -> Option<(Ref<Node>, u32, Change)> {
         let at = log.len().checked_sub(2 * (behind + 1))?;
         let [node, number] = [at, at + 1].map(|at| log.get(mem, at).expect("inside the log"));
-        Some((Ref::of_number(node), (number >> 1) as u32, number & 1 != 0))
+        let what = Change::of_word(number);
+        Some((Ref::of_number(node), (number >> 2) as u32, what))
     }
 
-    fn put(mem: &mut Mem, changes: Ref<Changes>, (r, number, is_own): (Ref<Node>, u32, bool)) {
+    fn put(mem: &mut Mem, changes: Ref<Changes>, (r, number, what): (Ref<Node>, u32, Change)) {
         let of = mem.edit(changes);
         let (full, mut log) = (of.full, std::mem::take(&mut of.log));
         if log.len() >= full.max(LOG) {
             log = Changes::last_ones(mem, *log);
             mem.edit(changes).full = 2 * log.len();
         }
-        let entry = [r.number(), u64::from(number) << 1 | u64::from(is_own)];
+        let entry = [r.number(), what.word(number)];
         let log = log.extend(mem, entry);
         mem.edit(changes).log = log;
     }
 
-    /// The last entry of either sort for each node that there still is.
+    /// The last entry of each sort for each node that there still is.
     fn last_ones(mem: &mut Mem, log: Cells<u64>) -> List<u64> {
         let mut seen = HashSet::new();
         let entries = (0..log.len() / 2).filter_map(|behind| Changes::entry(mem, log, behind));
-        let entries = entries.filter(|(r, _, is_own)| seen.insert((*r, *is_own)) && mem.stands(*r));
+        let entries = entries.filter(|(r, _, what)| seen.insert((*r, *what)) && mem.stands(*r));
         let entries: Vec<_> = entries.collect();
-        let words = entries.into_iter().rev().flat_map(|(r, number, is_own)| {
-            [r.number(), u64::from(number) << 1 | u64::from(is_own)]
-        });
+        let words = entries
+            .into_iter()
+            .rev()
+            .flat_map(|(r, number, what)| [r.number(), what.word(number)]);
         List::default().extend(mem, words)
     }
 
     /// Notes that the children, the attributes or the text of `r` changed.
     pub fn note_tree(mem: &mut Mem, r: Ref<Node>) {
-        Changes::note(mem, r);
+        Changes::note_as(mem, r, Change::Tree);
         let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
         changes.tree = changes.tree.wrapping_add(1);
     }
@@ -1555,21 +1588,24 @@ impl Changes {
         told.map(|(r, _)| r).collect()
     }
 
-    /// The same, each with whether nothing but its own style changed: see `is_of_style`.
-    pub fn told(mem: &Mem, document: Ref<Node>, seen: u32) -> Vec<(Ref<Node>, bool)> {
+    /// The same, each with what changed.
+    pub fn told(mem: &Mem, document: Ref<Node>, seen: u32) -> Vec<(Ref<Node>, Change)> {
         let changes = mem.get(Changes::of(mem, document));
         let behind = changes.count.wrapping_sub(seen);
         let is_new = |number: u32| changes.count.wrapping_sub(number) < behind;
         let entries = (0..).map_while(|behind| Changes::entry(mem, *changes.log, behind));
         let entries = entries.take_while(|(_, number, _)| is_new(*number));
-        let mut all: Vec<(Ref<Node>, bool)> = Vec::new();
+        let mut all: Vec<(Ref<Node>, Change)> = Vec::new();
         let mut at: HashMap<Ref<Node>, usize> = HashMap::new();
-        for (r, _, is_own) in entries.filter(|(r, ..)| mem.stands(*r)) {
+        for (r, _, what) in entries.filter(|(r, ..)| mem.stands(*r)) {
             match at.entry(r) {
-                Entry::Occupied(at) => all[*at.get()].1 &= is_own,
+                Entry::Occupied(at) => {
+                    let known = &mut all[*at.get()].1;
+                    *known = what.max(*known);
+                }
                 Entry::Vacant(new) => {
                     new.insert(all.len());
-                    all.push((r, is_own));
+                    all.push((r, what));
                 }
             }
         }

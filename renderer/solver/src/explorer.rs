@@ -13,10 +13,11 @@ use crate::person::Person;
 use crate::pictures::Pictures;
 use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
-use crate::record::{self, Record, Sighting};
+use crate::record::{self, Better, Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand};
+use crate::stands::Examples;
 use crate::trail::{self, Trail};
 use crate::uncalled::{Uncalled, is_arguments};
 use crate::way::{Later, Mark, Way};
@@ -455,6 +456,9 @@ pub struct Explorer<'s> {
     pub records: Vec<Record>,
     /// Other values that a record's sources held on a path that made it too.
     pub sightings: Vec<Sighting>,
+    /// What may stand better in the holes of records that were said before.
+    pub better: Vec<Better>,
+    pub(crate) examples: Examples,
     /// The questions that the records name, each behind the one before it.
     pub questions: Vec<record::Question>,
     /// What the page did, in its order, on the path that is the visit: the one of neither of `Marks`, as it goes the first time.
@@ -574,6 +578,8 @@ impl<'s> Explorer<'s> {
             network,
             records: Vec::new(),
             sightings: Vec::new(),
+            better: Vec::new(),
+            examples: Examples::default(),
             questions: Vec::new(),
             did: Vec::new(),
             recorder: Recorder::default(),
@@ -1752,7 +1758,7 @@ impl<'s> Explorer<'s> {
             }
             here.replay = None;
         }
-        let answer = self.is_given(question).or(likely);
+        let answer = self.is_given(&here.way, question).or(likely);
         let answer = answer.unwrap_or_else(|| here.way.goes_round(question, yes));
         let (mine, other) = (fact(answer), fact(!answer));
         if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {

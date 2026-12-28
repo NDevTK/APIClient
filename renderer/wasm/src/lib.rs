@@ -2,6 +2,7 @@
 //! Validation in one pass). A module is a content of the store and holds nothing of a path.
 #![forbid(unsafe_code)]
 
+mod atomic;
 mod body;
 mod compiler;
 mod defined;
@@ -13,6 +14,7 @@ mod reader;
 pub mod simd;
 mod types;
 
+pub use atomic::{Access, Does};
 pub use compiler::{Compiler, Step};
 pub use defined::{Composite, Field, Storage, Types};
 pub use module::{

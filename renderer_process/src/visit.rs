@@ -116,6 +116,7 @@ impl<'a> Found<'a> {
             secret: Some(self.of.secret),
             is_plain,
             is_apart: self.of.apart,
+            is_isolated: self.of.isolated,
             encoding,
             others: &self.others,
             within: self.of.within.as_ref().map(|of| Around {

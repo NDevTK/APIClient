@@ -25,6 +25,8 @@ choice! {
         Finding { finding: Finding, } = 4,
         Text { text: Named, } = 5,
         Question { question: Question, } = 6,
+        /// What may stand better in a hole of a record that was said before.
+        Better { record: u32, hole: Hole, } = 7,
     }
 }
 
@@ -70,6 +72,8 @@ record! {
         pub address: Runs,
         pub headers: List<HeaderOf, 4096>,
         pub body: Option<Content>,
+        /// One for each run without a text.
+        pub holes: List<Hole, { LONGEST / 5 }>,
         pub at: Option<CodePlace>,
         /// The last question that led the path here.
         pub needs: Option<u32>,
@@ -189,19 +193,85 @@ record! {
 
 choice! {
     pub enum Content {
+        /// What has no structure that is read.
         Text { kind: Text, runs: Runs, } = 1,
-        Parts { parts: List<PartOf, 4096>, } = 2,
+        Json { kind: Text, nodes: List<Node, { LONGEST / 5 }>, } = 2,
         /// So many bytes that are no text.
         Bytes { length: u32, } = 3,
+        /// Urlencoded or multipart, as the kind says.
+        Form { kind: Text, entries: List<Entry, 4096>, } = 4,
     }
 }
 
 record! {
-    /// An entry of a FormData.
-    pub struct PartOf {
+    /// A value of JSON. The first is the whole, and each container is followed by what it holds.
+    pub struct Node {
+        /// How many containers hold it.
+        pub depth: u32,
+        /// The name that it has in an object.
+        pub name: Option<Runs>,
+        pub value: Value,
+    }
+}
+
+choice! {
+    pub enum Value {
+        /// With so many nodes right in it. Open: it has members of which not even the names are known, since whoever calls the function makes it.
+        Object { count: u32, open: bool, } = 1,
+        List { count: u32, } = 2,
+        /// The units of a text without its quotes and escapes, or what spells another value. The kind is none for one that no path had.
+        Leaf { kind: Option<Kind>, runs: Runs, } = 3,
+    }
+}
+
+choice! {
+    pub enum Kind {
+        Text = 1,
+        Number = 2,
+        Truth = 3,
+        Null = 4,
+        /// A list or an object, of which the text is JSON.
+        Json = 5,
+    }
+}
+
+record! {
+    /// An entry of a form, without the escapes of its text.
+    pub struct Entry {
         pub name: Runs,
-        pub file: Option<Runs>,
         pub value: Runs,
+        /// The name of a file.
+        pub file: Option<Runs>,
+        /// Its own type, where it says one.
+        pub kind: Option<Text>,
+    }
+}
+
+record! {
+    /// What may stand in the place of a run without a text, for who wants to send the request. It is no part of what the path did.
+    pub struct Hole {
+        /// The number of the run: see `Record::runs`.
+        pub run: u32,
+        /// What the text is there: of one inside of a text `Text`.
+        pub kind: Kind,
+        /// The name that the page's code has for it.
+        pub called: Option<Text>,
+        pub text: Text,
+        pub why: Why,
+    }
+}
+
+choice! {
+    /// Why a text stands for a value that no path had, the best first.
+    pub enum Why {
+        /// The same key had it in another request of the same thing, or in a reply about that: which.
+        Elsewhere { said: Text, } = 1,
+        /// The page compares the value with it, or takes it for one.
+        Asked = 2,
+        /// The page's code has it there by default, or in an object that has all members of this one: where.
+        Page { said: Text, } = 3,
+        /// Nobody's: a filler, by what the page does with the value, or by its key.
+        Made = 4,
     }
 }
 
@@ -343,6 +413,73 @@ choice! {
     }
 }
 
+impl Record {
+    /// Its runs by their numbers: the method's, the address's, those of the headers, and of the body, a name's before its value's and that before
+    /// a file's name.
+    pub fn runs(&self) -> Vec<&Run> {
+        let headers = self.headers.iter().flat_map(|of| of.value.iter());
+        let mut all: Vec<&Run> = self
+            .method
+            .iter()
+            .chain(self.address.iter())
+            .chain(headers)
+            .collect();
+        match &self.body {
+            Some(Content::Text { runs, .. }) => all.extend(runs.iter()),
+            Some(Content::Json { nodes, .. }) => {
+                for node in nodes.iter() {
+                    all.extend(node.name.iter().flat_map(|name| name.iter()));
+                    if let Value::Leaf { runs, .. } = &node.value {
+                        all.extend(runs.iter());
+                    }
+                }
+            }
+            Some(Content::Form { entries, .. }) => {
+                for of in entries.iter() {
+                    let file = of.file.iter().flat_map(|name| name.iter());
+                    all.extend(of.name.iter().chain(of.value.iter()).chain(file));
+                }
+            }
+            Some(Content::Bytes { .. }) | None => {}
+        }
+        all
+    }
+}
+
+impl Content {
+    /// Whether each container of JSON is followed by as many nodes as it says, each as deep as it stands: who reads the nodes goes by that.
+    pub fn is_whole(&self) -> bool {
+        let Content::Json { nodes, .. } = self else {
+            return true;
+        };
+        // How many nodes are left of each container that is open, and whether they have names.
+        let mut open: Vec<(u32, bool)> = Vec::new();
+        for (i, node) in nodes.iter().enumerate() {
+            let depth = open.len();
+            let is_named = match open.last_mut() {
+                None if i > 0 => return false,
+                None => false,
+                Some((left, is_object)) => {
+                    *left -= 1;
+                    *is_object
+                }
+            };
+            if node.depth as usize != depth || node.name.is_some() != is_named {
+                return false;
+            }
+            match node.value {
+                Value::Object { count, .. } => open.push((count, true)),
+                Value::List { count } => open.push((count, false)),
+                Value::Leaf { .. } => {}
+            }
+            while let Some((0, _)) = open.last() {
+                open.pop();
+            }
+        }
+        open.is_empty() && !nodes.is_empty()
+    }
+}
+
 impl What {
     fn words(&self) -> Option<&Words> {
         match self {
@@ -368,7 +505,9 @@ impl Long {
                 of.chain(question.what.words()).collect()
             }
             Long::Sighting { sighting } => sighting.held.iter().map(|of| &of.text).collect(),
-            Long::Did { .. } | Long::Finding { .. } | Long::Text { .. } => Vec::new(),
+            Long::Did { .. } | Long::Finding { .. } | Long::Text { .. } | Long::Better { .. } => {
+                Vec::new()
+            }
         }
     }
 
@@ -475,10 +614,38 @@ mod tests {
                 value: runs(Vec::new()),
             }])
             .unwrap(),
-            body: Some(Content::Text {
+            body: Some(Content::Json {
                 kind: text("application/json"),
-                runs: runs(vec![run(Some("{}"), Vec::new())]),
+                nodes: List::new(vec![
+                    Node {
+                        depth: 0,
+                        name: None,
+                        value: Value::Object {
+                            count: 1,
+                            open: true,
+                        },
+                    },
+                    Node {
+                        depth: 1,
+                        name: Some(runs(vec![run(Some("a"), Vec::new())])),
+                        value: Value::Leaf {
+                            kind: None,
+                            runs: runs(vec![run(None, vec![place.clone()])]),
+                        },
+                    },
+                ])
+                .unwrap(),
             }),
+            holes: List::new(vec![Hole {
+                run: 2,
+                kind: Kind::Text,
+                called: Some(text("id")),
+                text: text("7"),
+                why: Why::Elsewhere {
+                    said: text("POST /user"),
+                },
+            }])
+            .unwrap(),
             at: None,
             needs: Some(2),
             given: 2,
@@ -505,6 +672,8 @@ mod tests {
             yes: true,
             given: false,
         };
+        let is_hole: Vec<bool> = record.runs().iter().map(|run| run.text.is_none()).collect();
+        assert_eq!(is_hole, [false, false, false, true, false, true]);
         for long in [Long::Record { record }, Long::Question { question }] {
             let bytes = long.bytes().unwrap();
             assert_eq!(Long::of(&bytes), Ok(long));

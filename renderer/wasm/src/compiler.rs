@@ -875,11 +875,17 @@ fn in_function(why: Invalid, index: usize) -> Invalid {
     }
 }
 
-/// §5.3.9 Limits. `most`: the greatest that may be stated.
+/// §5.3.9 Limits, with the flag of the threads proposal for a memory. `most`: the greatest that may be stated.
 fn limits(reader: &mut Reader<'_>, what: &str, most: u32) -> Result<Limits, Invalid> {
     let at = reader.at;
     let form = reader.byte("limits flags")?;
-    if form > 1 {
+    let unit = match (what, form) {
+        ("memory", 2) => return wrong(at, "shared memory must have a maximum defined"),
+        ("memory", _) => "pages",
+        (_, 2 | 3) => return wrong(at, "invalid table limits flags"),
+        _ => "elements",
+    };
+    if form > 3 {
         return wrong(at, format!("invalid {what} limits flags 0x{form:x}"));
     }
     let at = reader.at;
@@ -891,18 +897,19 @@ fn limits(reader: &mut Reader<'_>, what: &str, most: u32) -> Result<Limits, Inva
         );
     }
     let at = reader.at;
-    let stated = (form == 1)
+    let stated = (form & 1 != 0)
         .then(|| reader.number("maximum size"))
         .transpose()?;
-    if stated.is_some_and(|stated| stated < least) {
+    if let Some(stated) = stated.filter(|stated| *stated < least) {
         return wrong(
             at,
-            format!("maximum {what} size is lower than the initial ({least})"),
+            format!("maximum {what} size ({stated} {unit}) is less than initial ({least} {unit})"),
         );
     }
     Ok(Limits {
         least,
         most: stated,
+        is_shared: form == 3,
     })
 }
 

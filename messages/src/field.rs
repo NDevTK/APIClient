@@ -127,7 +127,7 @@ impl Field for bool {
 }
 
 impl<T: Field> Field for Option<T> {
-    const MOST: usize = 1 + T::MOST;
+    const MOST: usize = T::MOST.saturating_add(1);
 
     fn write(&self, to: &mut Vec<u8>) {
         self.is_some().write(to);
@@ -235,7 +235,8 @@ impl<T, const N: usize> std::ops::Deref for List<T, N> {
 }
 
 impl<T: Field, const N: usize> Field for List<T, N> {
-    const MOST: usize = 4 + N * T::MOST;
+    // One of a list in a list may be more than a number says: what is that long has a limit of its own.
+    const MOST: usize = 4usize.saturating_add(N.saturating_mul(T::MOST));
 
     fn write(&self, to: &mut Vec<u8>) {
         write_count(self.0.len(), to);
@@ -259,7 +260,7 @@ macro_rules! record {
         pub struct $name { $($(#[$of])* pub $field: $type,)* }
 
         impl $crate::Field for $name {
-            const MOST: usize = 0 $(+ <$type as $crate::Field>::MOST)*;
+            const MOST: usize = 0usize $(.saturating_add(<$type as $crate::Field>::MOST))*;
 
             fn write(&self, to: &mut Vec<u8>) {
                 $(self.$field.write(to);)*
@@ -286,12 +287,12 @@ macro_rules! choice {
             const MOST: usize = {
                 let mut most = 0;
                 $(
-                    let size = 0 $($(+ <$type as $crate::Field>::MOST)*)?;
+                    let size = 0usize $($(.saturating_add(<$type as $crate::Field>::MOST))*)?;
                     if size > most {
                         most = size;
                     }
                 )*
-                1 + most
+                most.saturating_add(1)
             };
 
             fn write(&self, to: &mut Vec<u8>) {

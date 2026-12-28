@@ -123,7 +123,14 @@ fn asks_as(one: &PanelState, other: &PanelState) -> bool {
 fn seen(was: Option<&PanelState>, now: &PanelState) -> &'static str {
     let title = |of: &PanelState| of.detail.as_ref().map(|of| (of.title.clone(), of.form));
     let is_same = |was: &PanelState| was.tab == now.tab && title(was) == title(now);
+    // What became of a send stands above the form.
+    let first = |of: &PanelState| {
+        let form = of.detail.as_ref().filter(|of| of.form);
+        form.and_then(|of| of.lines.first())
+            .map(|of| of.label.clone())
+    };
     match was {
+        Some(was) if is_same(was) && first(was) != first(now) => "up",
         Some(was) if is_same(was) && was.selected == now.selected => "",
         _ if now.detail.is_none() && now.selected.is_some() => "on",
         Some(was) if is_same(was) => "",
@@ -430,7 +437,7 @@ fn fields(page: &mut Page, fields: &[Field]) {
     /// How many a line shows: a row is read at a glance, and its detail has all.
     const SHOWN: usize = 12;
     for of in fields.chunk_by(|a, b| a.part == b.part) {
-        put!(page, "<div class=part><i>{}</i>", of[0].part);
+        put!(page, "<div class=fields><i>{}</i>", of[0].part);
         for field in &of[..of.len().min(SHOWN)] {
             if field.name.is_empty() {
                 put!(
@@ -439,13 +446,18 @@ fn fields(page: &mut Page, fields: &[Field]) {
                 );
                 continue;
             }
-            let class = if field.is_attackers { " own" } else { "" };
+            let class = match (field.is_attackers, field.is_made) {
+                (true, _) => " own",
+                (false, true) => " made",
+                (false, false) => "",
+            };
             put!(
                 page,
                 "<span class='of{class}'><b>{}</b>",
                 Plain(&field.name)
             );
             match &field.example {
+                _ if field.is_open => put!(page, " <i>its fields are not known</i></span>"),
                 Some(example) if example.is_empty() => put!(page, " <i>empty</i></span>"),
                 Some(example) => put!(page, " {}</span>", Plain(&short(example))),
                 None => put!(page, " <i>no value known</i></span>"),
@@ -505,11 +517,11 @@ fn details(page: &mut Page, detail: &Detail) -> Vec<String> {
             page.button(&format!("Copy {word}"), "", PanelIntent::Copy(form));
         }
     }
-    put!(
-        page,
-        "<span class=said>{}</span></div>",
-        Plain(&detail.said)
-    );
+    put!(page, "<span class=said>{}</span>", Plain(&detail.said));
+    if let Some(warning) = detail.warning {
+        put!(page, "<span class=warning>{warning}</span>");
+    }
+    put!(page, "</div>");
     all.push(page.takes());
     for (k, line) in detail.lines.iter().enumerate() {
         self::line(page, k, line);
@@ -543,11 +555,34 @@ fn line(page: &mut Page, k: usize, of: &DetailLine) {
         Tone::Attacker => " attackers",
         Tone::Unknown if of.act.is_some() => " input unknown",
         Tone::Unknown => " unknown",
+        Tone::Made if of.act.is_some() => " input made",
+        Tone::Made => " made",
         Tone::Input => " input",
         Tone::Editing => " editing",
         Tone::Link => " link",
     };
-    let inner = format!("<div class=label>{label}</div><div class='value main'>{value}</div>");
+    let inner = match &of.part {
+        None => format!("<div class=label>{label}</div><div class='value main'>{value}</div>"),
+        Some(part) => {
+            // Those deep in a body keep some room for their names.
+            let depth = 14 * part.depth.min(6);
+            let from = match part.from.is_empty() {
+                true => String::new(),
+                false => format!("<div class=from>{}</div>", Plain(&part.from)),
+            };
+            let kind = match part.kind {
+                "" => String::new(),
+                kind => format!(" <span class=kind>{kind}</span>"),
+            };
+            format!(
+                "<div class=name style='padding-left:{depth}px'>{label}</div><div class=main><span class=value>{value}</span>{kind}{from}</div>"
+            )
+        }
+    };
+    let class = match of.part {
+        Some(_) => format!("{class} part"),
+        None => class.to_owned(),
+    };
     match of.act {
         None => put!(page, "<div class='line{class}'>{inner}</div>"),
         Some(_) => put!(page, "<a class='line{class}' href='{link}'>{inner}</a>"),
@@ -588,6 +623,7 @@ fn empty(panel: &PanelState) -> String {
 mod tests {
     use super::*;
     use crate::panel_state::{Attack, Heading, RowRef, Section, Site};
+    use crate::record_detail;
 
     fn request(main: &str) -> RowView {
         RowView {
@@ -625,6 +661,8 @@ mod tests {
             name: bad.to_owned(),
             example: Some(bad.to_owned()),
             is_attackers: true,
+            is_made: false,
+            is_open: false,
         }];
         (state.filter, state.typing) = (bad.to_owned(), Some((bad.to_owned(), bad.to_owned())));
         let list = markup(&state);
@@ -636,6 +674,11 @@ mod tests {
                 value: bad.to_owned(),
                 tone: Tone::Plain,
                 act: None,
+                part: Some(record_detail::Piece {
+                    depth: 1,
+                    kind: "text",
+                    from: bad.to_owned(),
+                }),
             }],
             gone: false,
             grant: None,
@@ -645,6 +688,7 @@ mod tests {
             form: false,
             open: false,
             said: bad.to_owned(),
+            warning: None,
         });
         for of in [list, markup(&state)] {
             assert!(!of.contains("onclick=x>"), "{of}");

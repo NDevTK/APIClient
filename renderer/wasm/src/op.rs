@@ -132,6 +132,15 @@ macro_rules! whats {
             /// `c` at the address `b`.
             VectorStore,
             VectorStoreLane,
+            /// `a` is what lay where the number `b` says, and the numbers behind that are what goes there: `k` has the offset in its lower half and the
+            /// number of the instruction above it (`atomic::Access`).
+            Atomic,
+            /// The same of one that gives nothing.
+            AtomicStore,
+            /// `a` is how many woke of the number behind `b` that wait there, or how the wait there ended. `k` has the offset, and above it the size of
+            /// what is compared.
+            AtomicNotify,
+            AtomicWait,
             /// The global `k` is `c`.
             SetGlobalVector,
             /// `b` where the register `k` is not zero, and else `c`.
@@ -333,6 +342,9 @@ impl What {
             | What::ArrayGet
             | What::Tests
             | What::Same
+            | What::Atomic
+            | What::AtomicNotify
+            | What::AtomicWait
             | What::GetSmall => Some(Row::Numbers),
             _ if self.is_branch() || self as u16 >= What::I32Store as u16 => None,
             _ => Some(Row::Numbers),

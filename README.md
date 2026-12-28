@@ -11,7 +11,7 @@ own copy of the page that can be paused and resumed. One run gives two views:
 - **Security findings**: cross-site scripting and requests an attacker can redirect, each proven by running the attack
   the engine built.
 
-![The window: a request that the solver found, sent by the person, with its reply](docs/screenshots/solver-panel-surface.png)
+![The window: the sign-in page of a NocoDB without an account on the left, and the requests that its code can make on the right](docs/screenshots/solver-panel-surface.png)
 
 By default it sends only what the page itself would send. A request it worked out by exploring is listed, not sent,
 until you allow it for that origin. `SECURITY.md` has the full model.
@@ -22,7 +22,8 @@ Each page has a tab on top, with its title: **+** or Ctrl+T opens one, its cross
 Ctrl+Tab goes to the next, and you can drag it to another place. A link opens in one behind with Ctrl or the middle button.
 Below stand back, forward, reload or stop, and the address, which you can type in. The count at the right of the address, or
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
-stands beside it and takes clicks, the wheel and the keys, once you have clicked in it. Of images it draws PNG, JPEG, GIF,
+stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
+Ctrl+F, the menu of the second button, downloads, and the shortcuts of Chrome. Of images it draws PNG, JPEG, GIF,
 WebP and SVG, the first picture of an animation alone; AVIF is not built.
 
 | Tab | What it lists |
@@ -40,8 +41,9 @@ sent from the panel.
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
-Not built yet: selecting and copying in the page, AVIF images, the places that attacker input reached
-without a proof, the events that others can cause, and a view of the worlds a run forked.
+Not built yet: a value for each field of a request that the page never sent (many say "no value known"), writing in a page's
+editors, dragging, full screen, zoom, sound, AVIF images, printing, the clipboard and a choice of files on Windows and macOS, the
+places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 

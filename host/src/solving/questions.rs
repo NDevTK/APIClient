@@ -1,9 +1,11 @@
 //! What a renderer says that the paths of a document were asked (messages/src/records.rs, `Question`), as what the panel shows of a record.
 //! Each text and each question stands once, and the conversation judged that none is named that was not said.
 
-use apiclient_messages::records::{self, Kept, Named};
+use apiclient_messages::List;
+use apiclient_messages::records::{self, Hole, Kept, Named, Record, Why};
 use apiclient_view::asked::{At, From, Question, Trail, What, Words};
 use apiclient_view::unknown::How;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::rows::way;
@@ -16,9 +18,31 @@ pub struct Told {
     texts: Vec<Arc<str>>,
     /// Up to each question, by its number.
     trails: Vec<Trail>,
+    /// The records in which something better may come to stand, by their numbers.
+    records: HashMap<u32, Record>,
 }
 
 impl Told {
+    pub fn record(&mut self, of: &Record) {
+        if of
+            .holes
+            .iter()
+            .any(|hole| !matches!(hole.why, Why::Elsewhere { .. }))
+        {
+            self.records.insert(of.number, of.clone());
+        }
+    }
+
+    /// The record with this in the hole.
+    pub fn better(&mut self, record: u32, hole: Hole) -> Option<&Record> {
+        let of = self.records.get_mut(&record)?;
+        let mut all: Vec<Hole> = of.holes.iter().cloned().collect();
+        let at = all.iter().position(|of| of.run == hole.run)?;
+        all[at] = hole;
+        of.holes = List::new(all)?;
+        Some(of)
+    }
+
     pub fn text(&mut self, of: &Named) {
         self.texts.push((&*of.text).into());
     }

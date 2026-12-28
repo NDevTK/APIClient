@@ -222,6 +222,41 @@ fn a_scroll_moves_without_another_painting() {
 }
 
 /// While the first picture is made the page has further frames of its own.
+/// What is far from the window is painted as that comes near, and something that reaches far or shows another document always.
+#[test]
+fn what_is_far_from_the_window_waits() {
+    let page = |more: &str, to: u32| {
+        format!(
+            "<style>body {{ margin: 0 }} div {{ height: 100px; border-top: 1px solid }}</style>{}{more}<script>setTimeout(() => scrollTo(0, {to}), 500)</script>",
+            "<div></div>".repeat(300)
+        )
+    };
+    let of = |more: &str, to| {
+        let run = run(&page(more, to), true, FAST);
+        let sizes: Vec<usize> = run.lists.iter().map(|(_, list)| list.runs.len()).collect();
+        (run.painted, sizes[0], sizes[sizes.len() - 1])
+    };
+    let (painted, first, last) = of("", 1500);
+    assert_eq!(
+        (painted, last),
+        (1, first),
+        "it went on by the same picture"
+    );
+    let (painted, _, last) = of("", 15000);
+    assert_eq!(painted, 2);
+    assert!(
+        first < last && last < 2 * first + 9,
+        "both sides of the window are painted: {first}, {last}"
+    );
+    for more in [
+        "<div style='box-shadow: 0 -29000px red'></div>",
+        "<div><iframe></iframe></div>",
+    ] {
+        let (.., more) = of(more, 1500);
+        assert!(more > first, "{more} and {first}");
+    }
+}
+
 #[test]
 fn a_picture_that_takes_longer_than_a_frame_is_not_made_again_for_what_moves() {
     let page = "<div class=turns></div><script>const own = () => requestAnimationFrame(own); own()</script>";

@@ -411,7 +411,7 @@ fn solves(
                 did.for_each(|did| say_did(&mut requests, document, of, did));
                 faces::asks(&mut faces.table()).iter().for_each(say);
                 // Behind the requests, whose numbers they name.
-                let (questions, records, sightings) = of.records();
+                let (questions, records, better) = of.records();
                 let mut say_long = |long| records::said(document, long).iter().for_each(say);
                 for question in &questions {
                     let long = records::question(question, &mut of.texts);
@@ -423,7 +423,8 @@ fn solves(
                     let long = records::record(record, asked, &mut of.texts);
                     of.texts.before(long).for_each(&mut say_long);
                 }
-                for sighting in &sightings {
+                better.iter().map(records::better).for_each(&mut say_long);
+                for sighting in &of.sightings() {
                     let long = records::sighting(sighting, &mut of.texts);
                     of.texts.before(long).for_each(&mut say_long);
                 }

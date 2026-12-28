@@ -1,6 +1,8 @@
 //! What of a style says in which order its box is painted, and whether it is seen.
 
+use crate::place::Laid;
 use crate::style::Position;
+use crate::tree::ShownId;
 use renderer_content::store::Store;
 use renderer_css::grammar::Grammar;
 use renderer_css::style::{Computed, Style};
@@ -13,6 +15,7 @@ pub mod fact {
     pub const RINGED: u32 = 2;
     pub const BARE: u32 = 3;
     pub const GROUND: u32 = 4;
+    pub const FAR: u32 = 5;
 }
 
 /// CSS 2 §9.9.1 `z-index`: none for `auto`.
@@ -138,6 +141,35 @@ pub fn is_out(position: Position) -> bool {
 /// CSS 2 §11.2 `visibility`. What is in a box that is not seen may be.
 pub fn is_visible(style: &Style) -> bool {
     is(style.named("visibility"), "visible")
+}
+
+/// Whether something of what is shown so may be drawn further from its box than this, in pixels.
+fn goes_far(style: &Style) -> bool {
+    const FAR: f64 = 1000.0;
+    const ALL: [&str; 4] = [
+        "box-shadow",
+        "outline-offset",
+        "outline-width",
+        "text-shadow",
+    ];
+    let is_so = || {
+        ALL.iter().any(|name| {
+            let of = style.named(name);
+            let all = Computed::lengths_of(of.values(), of.items(), 0.0);
+            all.into_iter().any(|length| length.abs() > FAR)
+        })
+    };
+    style.facts.ask(fact::FAR, is_so)
+}
+
+/// The same of what is in a box as well, for what stands in its lines.
+pub(crate) fn shows_far(laid: Laid<'_>, of: ShownId) -> bool {
+    let own = laid.boxes.shown(of);
+    let kids = own.kids.iter().flatten().map(|kid| laid.boxes.shown(*kid));
+    let mut all = std::iter::once(own)
+        .chain(kids)
+        .filter_map(|of| of.style.as_deref());
+    all.any(goes_far)
 }
 
 /// Whether the box has a decoration of its own for the texts in it.
