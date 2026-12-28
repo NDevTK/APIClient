@@ -59,7 +59,7 @@ impl TitlePage {
         self.own.leaves(solving)
     }
 
-    /// Has it show these titles in letters of this size, one below the other, each in so many pixels. Whether it can.
+    /// Has it show these titles in letters of this size, one below the other, each in so many pixels, both of the screen. Whether it can.
     pub fn show(
         &mut self,
         (pump, solving): (&Pump, &mut Solving),
@@ -68,7 +68,7 @@ impl TitlePage {
         [wide, high]: [u32; 2],
     ) -> bool {
         let whole = high.saturating_mul(u32::try_from(lines.len()).unwrap_or(u32::MAX));
-        if !self.own.stands((pump, solving), [wide, whole]) {
+        if !self.own.stands((pump, solving), ([wide, whole], 1.0)) {
             return false;
         }
         self.of = lines.iter().filter_map(|of| of.of).collect();

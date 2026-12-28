@@ -10,10 +10,12 @@
 pub mod animation;
 pub mod av1;
 mod avif;
+mod bmp;
 mod color;
 pub mod crc32;
 pub mod exif;
 mod gif;
+mod ico;
 mod jpeg;
 pub mod png;
 mod webp;
@@ -95,6 +97,8 @@ enum Reader {
     Gif(Box<gif::Reader>),
     WebP(Box<webp::Reader>),
     Avif(Box<avif::Reader>),
+    Bmp(Box<bmp::Reader>),
+    Ico(Box<ico::Reader>),
 }
 
 impl Reader {
@@ -105,6 +109,8 @@ impl Reader {
             Reader::Gif(r) => r.open(work),
             Reader::WebP(r) => r.open(work),
             Reader::Avif(r) => r.open(work),
+            Reader::Bmp(r) => r.open(),
+            Reader::Ico(r) => r.open(work),
         }
     }
 
@@ -118,6 +124,8 @@ impl Reader {
             Reader::WebP(r) => (r.to_srgb(), rows),
             // Its rows are sRGB's already.
             Reader::Avif(_) => (&[], rows),
+            Reader::Bmp(r) => (r.to_srgb(), rows),
+            Reader::Ico(r) => (r.to_srgb(), rows),
         }
     }
 }
@@ -150,6 +158,10 @@ impl Decode {
             Reader::WebP(Box::new(webp::Reader::new(bytes)))
         } else if avif::is(&bytes) {
             Reader::Avif(Box::new(avif::Reader::new(bytes)))
+        } else if bmp::is(&bytes) {
+            Reader::Bmp(Box::new(bmp::Reader::new(bytes, false)))
+        } else if ico::is(&bytes) {
+            Reader::Ico(Box::new(ico::Reader::new(bytes)))
         } else {
             Reader::Png(Box::new(png::Reader::new(bytes)))
         };
@@ -184,7 +196,7 @@ impl Decode {
                 },
                 At::Sized => {
                     let frame = match &mut self.reader {
-                        Reader::Jpeg(_) => {
+                        Reader::Jpeg(_) | Reader::Bmp(_) | Reader::Ico(_) => {
                             self.at = At::Draw(animation::Place::default());
                             continue;
                         }
@@ -211,6 +223,8 @@ impl Decode {
                         Reader::Gif(r) => r.draw(work, &mut rgba[first.min(all)..], stride),
                         Reader::WebP(r) => r.draw(work, &mut rgba[first..], stride),
                         Reader::Avif(r) => r.draw(work, rgba, stride),
+                        Reader::Bmp(r) => r.draw(work, rgba, stride),
+                        Reader::Ico(r) => r.draw(work, rgba, stride),
                     };
                     match drawn {
                         Poll::Pending => return Step::Rest,

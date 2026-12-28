@@ -180,12 +180,16 @@ record! {
         outer: [u32; 2],
         screen: [u32; 2],
         /// How large the first was at the last frame, which told the page of it.
-        pub framed: [u32; 2],
+        framed: [u32; 2],
         /// See `Framing`, of one whose container is in another renderer: each one more, or 0.
         margins: [u32; 2],
         /// 1 while the tab that it is in is behind another, whatever its document is.
         pub is_hidden: u32,
         gap: u32,
+        /// `visit::Window::zoom`, and what it was at the last frame.
+        zoom: f64,
+        framed_zoom: f64,
+        scale: f64,
     }
 }
 
@@ -514,6 +518,8 @@ pub fn begin(
         mem,
         Sizes {
             view: FRAME,
+            zoom: mem.get(mem.get(above).extent).zoom,
+            scale: mem.get(mem.get(above).extent).scale,
             ..Sizes::default()
         },
     );
@@ -916,17 +922,22 @@ pub fn of_realm(mem: &Mem, realm: Ref<Realm>) -> Ref<Window> {
     state.expect("the global object is a Window")
 }
 
+/// How large what a container shows is in pixels of the screen, and its `visit::Window::zoom`.
+pub type Framed = ([u32; 2], f64);
+
 impl Extent {
     fn new(mem: &mut Mem, sizes: Sizes) -> Ref<Extent> {
         let (r, new) = mem.make::<Extent>(0);
         new.set(sizes);
-        new.framed = sizes.view;
+        new.is_framed();
         r
     }
 
     pub fn sizes(&self) -> Sizes {
         Sizes {
             view: self.view,
+            zoom: self.zoom,
+            scale: self.scale,
             outer: self.outer,
             screen: self.screen,
             prefers_dark: self.scheme & scheme::ASKED != 0,
@@ -941,6 +952,7 @@ impl Extent {
 
     fn set(&mut self, of: Sizes) {
         self.is_hidden = of.is_hidden.into();
+        (self.zoom, self.scale) = (of.zoom, of.scale);
         (self.view, self.outer, self.screen) = (of.view, of.outer, of.screen);
         self.scheme = u16::from(of.prefers_dark) * scheme::ASKED;
         self.scheme |= u16::from(of.owner.is_dark) * scheme::AROUND;
@@ -951,15 +963,25 @@ impl Extent {
 
     /// The window of a frame, whose container was looked at with this count, is so large inside, and its document is of an element of this
     /// scheme. Whether it was looked at before and had another size or scheme, which a frame of its own tells it.
-    pub fn measure(&mut self, view: Option<[u32; 2]>, scheme: u16, count: u32) -> bool {
-        let (is_first, was) = (self.measured == 0, self.view);
+    pub fn measure(&mut self, view: Option<Framed>, scheme: u16, count: u32) -> bool {
+        let (is_first, was) = (self.measured == 0, (self.view, self.zoom));
         let is_other = self.scheme != scheme;
-        (self.view, self.measured) = (view.unwrap_or(was), count);
+        if let Some((view, zoom)) = view {
+            (self.view, self.zoom) = (view, zoom);
+        }
+        self.measured = count;
         self.scheme = scheme;
         if is_first {
-            self.framed = self.view;
+            self.is_framed();
         }
-        !is_first && (self.view != was || is_other)
+        !is_first && ((self.view, self.zoom) != was || is_other)
+    }
+
+    /// Whether it is another than at the last frame. It is not from now on.
+    pub fn is_framed(&mut self) -> bool {
+        let (now, was) = ((self.view, self.zoom), (self.framed, self.framed_zoom));
+        (self.framed, self.framed_zoom) = now;
+        now != was
     }
 }
 
@@ -972,6 +994,7 @@ pub fn sizes(interpreter: &Interpreter<'_>, mem: &Mem) -> Sizes {
         true => sizes,
         false => Sizes {
             view: sizes.view,
+            zoom: sizes.zoom,
             prefers_dark: sizes.prefers_dark,
             owner: sizes.owner,
             ..mem.get(mem.get(of_realm(mem, top.realm)).extent).sizes()
@@ -994,6 +1017,8 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
     let was = s.mem.get(extent).sizes();
     let new = Sizes {
         view: pair(0),
+        zoom: side(10).expect("a number"),
+        scale: side(11).expect("a number"),
         outer: pair(2),
         screen: pair(4),
         prefers_dark: side(6) == Some(1.0),
@@ -1006,7 +1031,11 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
     };
     visibility::set(s.interpreter, s.mem, new.is_hidden);
     s.mem.edit(extent).set(new);
-    let look = |of: &Sizes| (of.view, of.screen, of.prefers_dark, of.owner);
+    if was.zoom != new.zoom {
+        let document = document(s.interpreter, s.mem);
+        rendering::zoomed(s.interpreter, s.mem, document);
+    }
+    let look = |of: &Sizes| (of.view, of.zoom, of.screen, of.prefers_dark, of.owner);
     if look(&was) != look(&new) {
         is_resized(s.interpreter, s.mem);
     }
@@ -1039,7 +1068,10 @@ pub fn resize(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
     let schemes = schemes.map(u32::from);
     let sides = [to.view, to.outer, to.screen].into_iter().flatten();
     let sides = sides.chain(schemes);
-    let sides = sides.map(|side| Value::number(side.into()));
+    let sides = sides
+        .map(f64::from)
+        .chain([to.zoom, to.scale])
+        .map(Value::number);
     let sides = List::default().extend(mem, sides);
     let given = Row::value(Row::of(mem, sides));
     tasks::queue(interpreter, mem, web(interpreter.store).resizes, [given]);

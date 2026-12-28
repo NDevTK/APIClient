@@ -1,6 +1,7 @@
 //! In which order the paths of a page run, and the searches for the texts that lead them: docs/scheduler-policy.md.
 //!
-//! What waits is in a lane by how many acts of others its path has, the attacks apart; the lanes share the work. In a lane each item is there
+//! What waits is in a lane by how many acts of others its path has, the attacks apart, and apart what a person can do on the page as the visit
+//! has it; the lanes share the work. In a lane each item is there
 //! for an arm: an answer at a place in the page's code, an act on an element of a kind, or a place that an attacker's text comes to. The arm
 //! that had the fewest turns goes first. It is an order: each turn that an arm has makes what else waits for it later, and nothing is
 //! dropped.
@@ -26,6 +27,11 @@ const TURN: u64 = 1000;
 
 /// What a turn costs beside its work, in units of that: docs/scheduler-policy.md, "What a unit of work costs".
 pub(crate) const BESIDE: u64 = 400;
+
+/// How many turns the first stage of an act has.
+///
+/// A placeholder: on the apps of testing/apps.mjs a click takes up to thirty, and one that fills a form some hundreds.
+const ACT: u32 = 256;
 
 /// How many turns an attack has before those that had none go on.
 ///
@@ -81,8 +87,11 @@ pub(crate) struct Rank {
     pub turns: u32,
     /// When it was put here first.
     came: Option<u64>,
-    /// It is in what the page does at an act of others, and how many turns it had there.
-    pub act: Option<u32>,
+    /// It is in what the page does at an act of others, or in the making of what is derived from its world: when that began, and how many
+    /// turns it had.
+    pub goes_on: bool,
+    began: Option<u64>,
+    acted: u32,
 }
 
 impl Rank {
@@ -130,11 +139,13 @@ struct Lane {
     waiting: HashMap<u64, Item, Seeded>,
     /// Who came to something new in the last turn, by how often the arm had been served then, and by its place in the arm.
     fresh: BTreeSet<(u32, Place)>,
-    /// Who is in what the page does at an act, by when they go on, in turns of the lane: an act that is half done brings nothing, so that one
-    /// goes on before what else waits here, and has each second turn while it does not end.
-    acting: BTreeSet<(u64, u64)>,
-    /// How many turns it gave.
-    turns: u64,
+    /// Who is in what the page does at an act, by how many turns it had, as the number of its stage, and then by when it began. An act that is
+    /// half done brings nothing, so of a stage the first goes on to its end; and each stage has as many turns as another, the first together
+    /// with all else that waits here, so that none that takes long waits for ever, and none that never ends holds up the others.
+    acting: BTreeMap<u32, BTreeSet<(u64, u64)>>,
+    /// How many turns each stage had, and that of the last turn.
+    stages: BTreeMap<u32, u64>,
+    stage: u32,
     /// Who is there for an arm. One of those that had several may have gone by another.
     by_arm: HashMap<Arm, BTreeSet<Place>, Seeded>,
     /// The arms that somebody is there for, by their turns.
@@ -197,8 +208,8 @@ type Place = (u32, u64);
 /// Those of a function: how far each is from the first, when it came, the last first, and its number.
 type Paths = BTreeSet<(u32, Reverse<u64>, u64)>;
 
-/// How many acts, and what for.
-type Of = (usize, Kind);
+/// How many acts, what for, and how often a page took the same before the last of them.
+type Of = (usize, Kind, u32);
 
 /// Who has the next turn.
 pub(crate) enum Turn {
@@ -214,6 +225,8 @@ const CALLS: usize = 0;
 enum Kind {
     #[default]
     Path,
+    /// A path of the visit, with nothing told to it and no other text, and then an act: what a person can do on the page that is there.
+    Act,
     /// A call that nothing in the page was seen to do, until it asked a server for something.
     Call,
     /// What else came of one.
@@ -307,9 +320,17 @@ impl Lane {
             true => (rank.turns / ATTACK, number),
             false => (rank.asked + rank.led, number),
         };
-        if let Some(turns) = rank.act.filter(|_| !item.is_attack()) {
-            let at = self.turns + u64::from(turns > 0);
-            self.acting.insert((at, number));
+        if rank.goes_on && !item.is_attack() {
+            let began = rank.began.expect("it was put here");
+            let stage = u32::BITS - (rank.acted / ACT).leading_zeros();
+            if stage > 0 && !self.acting.contains_key(&stage) {
+                // It saved nothing up.
+                let now = self.stages.get(&self.stage).copied().unwrap_or(0);
+                let had = self.stages.entry(stage).or_default();
+                *had = now.max(*had);
+            }
+            let all = self.acting.entry(stage).or_default();
+            all.insert((began, number));
             self.waiting.insert(number, item);
             return;
         }
@@ -346,11 +367,17 @@ impl Lane {
 
     /// The next one and the arm that it goes on for.
     fn take(&mut self) -> Option<(Item, Option<Arm>)> {
-        self.turns += 1;
-        let is_alone = self.waiting.len() == self.acting.len();
-        let is_due = |(at, _): &(u64, u64)| *at < self.turns || is_alone;
-        if let Some((_, number)) = self.acting.first().copied().filter(is_due) {
-            self.acting.pop_first();
+        let acting: usize = self.acting.values().map(BTreeSet::len).sum();
+        let first = (self.waiting.len() > acting).then_some(0);
+        let stages = self.acting.keys().copied().chain(first);
+        let had = |stage: &u32| (self.stages.get(stage).copied().unwrap_or(0), *stage);
+        self.stage = stages.min_by_key(had)?;
+        *self.stages.entry(self.stage).or_default() += 1;
+        if let Some(mut all) = self.acting.remove(&self.stage) {
+            let (_, number) = all.pop_first().expect("a stage without one is not here");
+            if !all.is_empty() {
+                self.acting.insert(self.stage, all);
+            }
             let item = self.waiting.remove(&number);
             return Some((item.expect("it is still here"), None));
         }
@@ -394,7 +421,7 @@ impl Lane {
 impl Queue {
     /// The next of the functions that nothing called is one of this kind, or there is none.
     pub fn is_to_call(&mut self, kind: Option<usize>) {
-        let lane = (CALLS, Kind::Call);
+        let lane = (CALLS, Kind::Call, 0);
         if self.next_call.is_none() && kind.is_some() && !self.has_waiting(lane) {
             let new = || Lane {
                 brings: CALLS_BRING,
@@ -407,7 +434,7 @@ impl Queue {
     }
 
     fn has_waiting(&self, of: Of) -> bool {
-        let is_next = of == (CALLS, Kind::Call) && self.next_call.is_some();
+        let is_next = of == (CALLS, Kind::Call, 0) && self.next_call.is_some();
         is_next
             || self
                 .lanes
@@ -486,17 +513,24 @@ impl Queue {
         }
     }
 
+    /// How often the share of a lane is halved: once for each act, and for each time that the page took the same. What a person does first on the page that is there is as near as what the
+    /// page does by itself.
+    fn halves((acts, kind, repeats): Of) -> usize {
+        (acts - usize::from(kind == Kind::Act) + repeats as usize).min(32)
+    }
+
     fn lane_of(&self, item: &Item) -> Of {
         let call = item.rank().call;
         let kind = match call {
             _ if item.is_attack() => Kind::Attack,
             Some(arm) if self.calls.contains_key(&arm) => Kind::Call,
             Some(_) => Kind::Called,
+            None if item.is_visits_with_acts() => Kind::Act,
             None => Kind::Path,
         };
         // A call that nobody made is no act of somebody, and what comes of it is there for that alone.
         let is_calls = matches!(kind, Kind::Call | Kind::Called);
-        (item.steps() - usize::from(is_calls), kind)
+        (item.steps() - usize::from(is_calls), kind, item.repeats())
     }
 
     pub fn arm(&mut self, to: To) -> Arm {
@@ -511,7 +545,7 @@ impl Queue {
     /// The fewest acts that one of those that wait has.
     pub fn acts(&self) -> Option<usize> {
         let mut lanes = self.lanes.iter().filter(|(of, _)| self.has_waiting(**of));
-        let least = lanes.next().map(|((acts, _), _)| *acts);
+        let least = lanes.next().map(|((acts, ..), _)| *acts);
         least
             .into_iter()
             .chain(self.owed.iter().map(Item::steps))
@@ -547,7 +581,12 @@ impl Queue {
     pub fn put(&mut self, mut item: Item) {
         self.count += 1;
         let is_attack = item.is_attack();
-        let came = *item.rank_mut().came.get_or_insert(self.count);
+        let rank = item.rank_mut();
+        let came = *rank.came.get_or_insert(self.count);
+        match rank.goes_on {
+            true => _ = rank.began.get_or_insert(self.count),
+            false => (rank.began, rank.acted) = (None, 0),
+        }
         let number = if is_attack { came } else { self.count };
         let of = self.lane_of(&item);
         let lane = self.lanes.entry(of).or_default();
@@ -575,7 +614,7 @@ impl Queue {
         self.brings.counts(asked, work);
         let lane = self.lanes.entry(self.last).or_default();
         lane.brings.counts(asked, work);
-        lane.had += (work * 4 / lane.brings.share(self.brings)) << self.last.0.min(32);
+        lane.had += (work * 4 / lane.brings.share(self.brings)) << Self::halves(self.last);
     }
 
     /// The next one. Its turn is counted.
@@ -586,7 +625,7 @@ impl Queue {
         }
         let lanes = self.lanes.iter().filter(|(of, _)| self.has_waiting(**of));
         // By when it would have had one more: each act more is a lane of its own, which would else go on at once.
-        let next = |((acts, _), lane): &(&Of, &Lane)| lane.had + (TURN << (*acts).min(32));
+        let next = |(of, lane): &(&Of, &Lane)| lane.had + (TURN << Self::halves(**of));
         let next = lanes.min_by_key(next).map(|(of, lane)| (*of, lane.had));
         (self.last, self.now) = next?;
         if self.last.1 == Kind::Call {
@@ -596,8 +635,8 @@ impl Queue {
         let (mut item, arm) = lane.take().expect("something waits there");
         let rank = item.rank_mut();
         // What the page does at an act is one turn, however long it is.
-        if let Some(act) = rank.act.as_mut() {
-            *act += 1;
+        if rank.goes_on {
+            rank.acted += 1;
             return Some(Turn::Of(item));
         }
         rank.turns += 1;

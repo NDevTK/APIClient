@@ -3,12 +3,13 @@
 // request answers with the file of its name after as many milliseconds as its query says, and one for `echo` with what it was asked. The
 // person does to a page what it names, one act after the other: `<!-- person size 500x720; move 10 20; press; release -->`. A file
 // that begins with lines as `<!-- header Name: value -->` comes with these headers, and `to?address` is a redirect. `<!-- lasts 9000 -->` has
-// a page wait longer than others.
+// a page wait longer than others. `<!-- at 1.25x1 1x1.5 -->` has it loaded once more for each of these, whose lines go to a file of that name:
+// so many times as large by the person's zoom, on a screen with so many pixels for each of its own.
 //
 //   node renderer/page/tests/chrome.mjs <chrome> [<name>...]
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -166,7 +167,7 @@ let running = null;
 process.on("exit", () => running?.kill());
 for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => process.exit(1));
 
-async function load(name) {
+async function load(name, [zoom, scale] = [1, 1]) {
   const page = readFileSync(join(cases, `${name}.html`), "utf8");
   const named = /<!-- person ([^>]*) -->/.exec(page), lasts = /<!-- lasts (\d+) -->/.exec(page);
   const acts = named?.[1].split(/;\s*/).map(act => act.trim().split(/\s+/));
@@ -211,8 +212,14 @@ async function load(name) {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const profile = mkdtempSync(join(tmpdir(), "renderer-page-"));
   writeFileSync(join(profile, "fonts.conf"), FONTS);
+  if (zoom !== 1) {
+    // chrome/browser/ui/zoom/chrome_zoom_level_prefs.h: the zoom of all sites, by the partition, as a power of 1.2.
+    mkdirSync(join(profile, "Default"));
+    const default_zoom_level = { x: Math.log(zoom) / Math.log(1.2) };
+    writeFileSync(join(profile, "Default", "Preferences"), JSON.stringify({ partition: { default_zoom_level } }));
+  }
   const browser = spawn(chrome, ["--headless=new", "--window-size=1280,807", "--disable-infobars", "--no-sandbox", "--no-proxy-server", "--host-resolver-rules=MAP * 127.0.0.1",
-    ...acts ? ["--remote-debugging-pipe"] : [], `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/${name}.html`],
+    ...acts ? ["--remote-debugging-pipe"] : [], ...scale !== 1 ? [`--force-device-scale-factor=${scale}`] : [], `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/${name}.html`],
     { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"], env: { ...process.env, FONTCONFIG_FILE: join(profile, "fonts.conf") } });
   const ended = new Promise((_, reject) => browser.on("exit", () => reject(new Error("Chrome ended without an answer"))));
   running = browser;
@@ -230,7 +237,10 @@ async function load(name) {
 for (const file of readdirSync(cases).filter(file => file.endsWith(".html"))) {
   const name = file.slice(0, -5);
   if (names.length && !names.includes(name)) continue;
-  const lines = await load(name);
-  writeFileSync(`${cases}${name}.txt`, `${[`# ${version}`, ...lines].join("\n")}\n`);
-  console.log(`${file}: ${lines.length} lines`);
+  const sizes = /<!-- at ([^>]*) -->/.exec(readFileSync(join(cases, file), "utf8"))?.[1].split(" ") ?? [];
+  for (const size of ["", ...sizes]) {
+    const lines = await load(name, size ? size.split("x").map(Number) : undefined);
+    writeFileSync(`${cases}${name}${size && `@${size}`}.txt`, `${[`# ${version}`, ...lines].join("\n")}\n`);
+    console.log(`${file} ${size}: ${lines.length} lines`);
+  }
 }

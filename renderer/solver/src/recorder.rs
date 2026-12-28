@@ -3,6 +3,7 @@
 use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
+use crate::protobuf;
 use crate::record::{
     At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What, Why,
 };
@@ -685,6 +686,8 @@ impl Explorer<'_> {
         let headers =
             headers.map(|(name, value)| (text::whole(store, mem, name).to_string(), runs(value)));
         let headers: Vec<(String, Runs)> = headers.collect();
+        // Of a body with parts the text of each that the path has.
+        let mut texts: Option<Vec<Option<String>>> = None;
         let body = parts.body.map(|body| {
             let kind = headers
                 .iter()
@@ -693,6 +696,8 @@ impl Explorer<'_> {
                 kind.map(|(_, runs)| runs.iter().filter_map(|run| run.text.as_deref()).collect());
             let kind = kind.unwrap_or_default();
             if text::has_parts(store, mem, body) {
+                let own = |part: &Part| part.text.as_ref().map(ToString::to_string);
+                texts = Some(made[&body].iter().map(own).collect());
                 return Body::Text {
                     kind,
                     runs: runs(body),
@@ -704,11 +709,16 @@ impl Explorer<'_> {
                 .map(|unit| *unit as u8)
                 .collect();
             let length = bytes.len() as u64;
-            String::from_utf8(bytes).map_or(Body::Bytes { length }, |text| Body::Text {
+            let text = match protobuf::form_of(&kind) {
+                Some(_) => Some(bytes.iter().map(|byte| char::from(*byte)).collect()),
+                None => String::from_utf8(bytes).ok(),
+            };
+            let from = Vec::new();
+            text.map_or(Body::Bytes { length }, |text| Body::Text {
                 kind,
                 runs: vec![Run {
                     text: Some(text),
-                    from: Vec::new(),
+                    from,
                 }],
             })
         });
@@ -722,7 +732,9 @@ impl Explorer<'_> {
             body: body.as_ref().map(|body| match body {
                 Body::Text { kind, runs } => (kind.clone(), named.bits(runs)),
                 Body::Bytes { length } => (length.to_string(), Vec::new()),
-                Body::Json { .. } | Body::Form { .. } => unreachable!("it is read below"),
+                Body::Json { .. } | Body::Form { .. } | Body::Wire { .. } => {
+                    unreachable!("it is read below")
+                }
             }),
         };
         let (to, all) = names(&method, &address, &headers, body.as_ref());
@@ -777,7 +789,11 @@ impl Explorer<'_> {
             needs = Some(known.number);
         }
         let body = body.map(|body| match body {
-            Body::Text { kind, runs } => structure::read(kind, runs),
+            Body::Text { kind, runs } => {
+                let is_wire = protobuf::form_of(&kind).is_some();
+                let bytes = texts.as_deref().or(is_wire.then_some(&[]));
+                structure::read(kind, runs, bytes)
+            }
             body => body,
         });
         let body = body.map(|body| structure::with_open(body, &named.names, way));

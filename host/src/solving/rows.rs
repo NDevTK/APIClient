@@ -3,10 +3,13 @@
 
 use apiclient_messages::Credentials;
 use apiclient_messages::records::{
-    self, Bound, Class, Content, Finding, Key, Place, Record, Run, SourceOf, Step, Value,
+    self, Bound, Class, Content, Finding, Form, Holds, Key, Place, Record, Run, SourceOf, Step,
+    Tag, Value,
 };
 use apiclient_view::attack;
-use apiclient_view::body::{Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue};
+use apiclient_view::body::{
+    ByteSpan, Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue, Wire, WireKind,
+};
 use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
@@ -23,6 +26,7 @@ use fetch_metadata::Destination;
 use std::collections::BTreeSet;
 
 use super::questions::{Told, how};
+use crate::wire_body;
 
 /// The page that is solved, by the zone's record of it.
 pub struct Solved<'a> {
@@ -642,6 +646,22 @@ fn read_body(record: &Record, body: &Content, parts: &[Span]) -> Body {
             spans: if is_own { Vec::new() } else { spans },
         }
     };
+    let bytes = |spans: Vec<Span>| {
+        let span = |of: Span| {
+            // Each unit of what is known is a byte.
+            let known = of
+                .text
+                .as_deref()
+                .map(|of| of.chars().map(|c| c as u8).collect::<Vec<u8>>());
+            ByteSpan {
+                length: known.as_ref().map_or(0, |of| of.len() as u64),
+                bytes: known,
+                unknown: of.unknown,
+                domain: Domain::default(),
+            }
+        };
+        spans.into_iter().map(span).collect::<Vec<_>>()
+    };
     let (kind, encoding, nodes) = match body {
         Content::Text { kind, runs } => {
             return sent_body::read(
@@ -693,6 +713,45 @@ fn read_body(record: &Record, body: &Content, parts: &[Span]) -> Body {
                 false => Encoding::Form,
             };
             (kind, encoding, nodes)
+        }
+        Content::Wire { kind, form, fields } => {
+            let encoding = match form {
+                Form::Protobuf => Encoding::Protobuf,
+                Form::Grpc => Encoding::Grpc,
+                Form::GrpcText => Encoding::GrpcText,
+            };
+            let fields = fields.iter().map(|of| {
+                let wire = match of.tag {
+                    Tag::Whole => None,
+                    Tag::Frame { flags } => Some(Wire::Frame { flags: flags as u8 }),
+                    Tag::Field { number, wire } => Some(Wire::Field {
+                        number,
+                        kind: match wire {
+                            records::Wire::Varint => WireKind::Varint,
+                            records::Wire::I64 => WireKind::I64,
+                            records::Wire::Len => WireKind::Len,
+                            records::Wire::Group => WireKind::Group,
+                            records::Wire::I32 => WireKind::I32,
+                        },
+                    }),
+                };
+                let value = match &of.value {
+                    Holds::Message { count } => NodeValue::Message(*count as usize),
+                    Holds::Frames { count } => NodeValue::Frames(*count as usize),
+                    Holds::Leaf { kind, runs } => leaf(leaf_kind(kind), None, take(runs).1),
+                    Holds::Bytes { runs } => NodeValue::Bytes(bytes(take(runs).1)),
+                };
+                Node {
+                    wire,
+                    member: of.name.as_ref().map(|of| of.to_string()),
+                    ..node(of.depth as usize, None, value)
+                }
+            });
+            (
+                kind,
+                encoding,
+                fields.map(wire_body::with_readings).collect(),
+            )
         }
     };
     Body {

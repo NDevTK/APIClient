@@ -24,7 +24,7 @@ pub enum Way {
 }
 
 /// Goes over the document, or over the host of edits that the place is in, in which what is not edited is one thing.
-fn walk<'a>(laid: Laid<'a>, document: Ref<Node>, place: Option<Place>) -> Walk<'a> {
+pub fn walk<'a>(laid: Laid<'a>, document: Ref<Node>, place: Option<Place>) -> Walk<'a> {
     let states = States {
         store: laid.store,
         mem: laid.mem,
@@ -81,7 +81,7 @@ pub fn corner(s: &mut Step<'_, '_>, place: Place) -> Early<Option<[f64; 2]>> {
         let (flow, stop) = walk.around(place)?;
         let at = walk.corner(&flow, stop, advances)?;
         let port = view.window();
-        let at = [0, 1].map(|axis: usize| at[axis] - port.at[axis].pixels());
+        let at = [0, 1].map(|axis: usize| (at[axis] - port.at[axis].pixels()) / view.zoom());
         port.sees(at).then_some(at)
     })?;
     Ok(found.flatten())

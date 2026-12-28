@@ -14,7 +14,9 @@ use crate::object::{Class, Object, ObjectValue, Row};
 use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic::{self, *};
+use crate::said;
 use crate::store::{HIDDEN, Name, Store};
+use crate::unknown;
 use renderer_heap::{List, Mem, Ref, Value};
 use std::cmp::Ordering;
 
@@ -58,8 +60,13 @@ fn place(mem: &Mem, r: Ref<Object>, index: f64) -> Option<(Window, u32)> {
 }
 
 #[inline]
-pub fn element(_: &Store, mem: &mut Mem, r: Ref<Object>, index: f64) -> Option<Value> {
+pub fn element(store: &Store, mem: &mut Mem, r: Ref<Object>, index: f64) -> Option<Value> {
     let (window, index) = place(mem, r, index)?;
+    let bytes = Bytes::at(mem, window.buffer);
+    if window.element.is_byte() && !mem.get(bytes).texts.is_empty() {
+        let code = said::code(store, mem, bytes, window.offset + index);
+        return Some(code.unwrap_or_else(|| window.read(mem, index)));
+    }
     Some(window.read(mem, index))
 }
 
@@ -81,6 +88,20 @@ pub fn set_element(store: &Store, mem: &mut Mem, r: Ref<Object>, key: Key, v: Va
     let index = index(store, key).expect("a key that is a number");
     if let Some((window, index)) = place(mem, r, index) {
         window.write(mem, index, v);
+    }
+}
+
+/// An element of a byte was just written with a number that something from outside is in: the byte says that of it.
+pub fn say_element(store: &Store, mem: &mut Mem, r: Ref<Object>, key: Key, was: Value) {
+    if unknown::known(mem, was).is_some() {
+        return;
+    }
+    let index = index(store, key).expect("a key that is a number");
+    if let Some((window, index)) = place(mem, r, index)
+        && window.element.is_byte()
+    {
+        let bytes = Bytes::at(mem, window.buffer);
+        said::say_code(store, mem, bytes, window.offset + index, was);
     }
 }
 
@@ -241,7 +262,7 @@ pub const NATIVES: &[Native] = &[
     steps(HERE, "fill", 1, 0, fill),
     steps(HERE, "filter", 1, 5, |s| collect(s, true)),
     steps(HERE, "map", 1, 5, |s| collect(s, false)),
-    steps(HERE, "set", 1, 5, set),
+    steps(HERE, "set", 1, 6, set),
     steps(HERE, "slice", 2, 4, slice),
     steps(HERE, "sort", 1, 3, |s| sort(s, false)),
     steps(HERE, "subarray", 2, 3, subarray),
@@ -573,6 +594,9 @@ fn construct(s: &mut Step<'_, '_>, element: Element) -> Next {
                 Key::Index(at as u32),
                 s.frame[NOW],
             );
+            let list = s.interpreter.list_of(s.mem, s.object(LIST));
+            let was = list.get(s.mem, at as u32).unwrap_or(Value::UNDEFINED);
+            say_element(s.interpreter.store, s.mem, r, Key::Index(at as u32), was);
             s.set_number(AT, at + 1.0);
             s.to(7)
         }
@@ -872,6 +896,8 @@ fn set(s: &mut Step<'_, '_>) -> Next {
     const NOW: usize = OWN + 2;
     /// How many elements it had at first.
     const ROOM: usize = OWN + 3;
+    /// The value before it was a number.
+    const WAS: usize = OWN + 4;
     const OUTSIDE: &str = "offset is out of bounds";
     let Some(r) = typed(s.mem, s.frame[THIS]) else {
         return s.type_error("this is not a typed array.");
@@ -916,12 +942,17 @@ fn set(s: &mut Step<'_, '_>) -> Next {
             s.work.charge(1);
             s.get(s.at(A), key, NOW, 5)
         }
-        5 => s.convert(conversion(s.mem, r), NOW, 6),
+        5 => {
+            let v = s.at(NOW);
+            s.set(WAS, v);
+            s.convert(conversion(s.mem, r), NOW, 6)
+        }
         _ => {
             let at = s.number(AT);
             s.set_number(AT, at + 1.0);
             let key = Key::Index((s.number(B) + at) as u32);
             set_element(s.interpreter.store, s.mem, r, key, s.frame[NOW]);
+            say_element(s.interpreter.store, s.mem, r, key, s.at(WAS));
             s.to(4)
         }
     }

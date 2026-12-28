@@ -10,7 +10,7 @@ mod ahem;
 
 use renderer_js::store::Store;
 use renderer_page::Visit;
-use renderer_solver::record::{Body, Hole, Node, Record, Runs, Value, Why};
+use renderer_solver::record::{Body, Field, Hole, Node, Record, Runs, Value, Why, Wired};
 use renderer_solver::{Answer, Came, Destination, Explorer, Reply, Waits};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -79,6 +79,26 @@ fn body_in_json(record: &Record, body: &Body) -> String {
             format!("{{\"type\":{},\"entries\":{entries}}}", quoted(kind))
         }
         Body::Bytes { length } => format!("{{\"length\":{length}}}"),
+        Body::Wire { kind, form, fields } => {
+            let field = |of: &Field| {
+                let name = of.name.as_deref().map_or("null".to_owned(), quoted);
+                let value = match &of.value {
+                    Wired::Message(count) => format!("\"is\":\"message\",\"count\":{count}"),
+                    Wired::Frames(count) => format!("\"is\":\"frames\",\"count\":{count}"),
+                    Wired::Leaf { kind, runs: of } => {
+                        format!("\"is\":\"{kind:?}\",\"runs\":{}", runs(of))
+                    }
+                    Wired::Bytes(of) => format!("\"is\":\"bytes\",\"runs\":{}", runs(of)),
+                };
+                let (depth, tag) = (of.depth, of.tag);
+                format!("{{\"depth\":{depth},\"tag\":\"{tag:?}\",\"name\":{name},{value}}}")
+            };
+            let fields = listed(fields.iter().map(field));
+            format!(
+                "{{\"type\":{},\"form\":\"{form:?}\",\"fields\":{fields}}}",
+                quoted(kind)
+            )
+        }
     }
 }
 

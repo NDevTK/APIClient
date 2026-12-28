@@ -14,9 +14,10 @@ use crate::platform;
 use crate::range::{self, ends};
 use crate::state::States;
 use crate::target::OUTSIDE;
-use crate::{event, focus, inner_text, tasks, window};
+use crate::{boxes, event, focus, inner_text, page_focus, tasks, window};
 use renderer_dom::Tree;
 use renderer_dom::control::flag;
+use renderer_dom::focus as kept;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::ranges::{self, Point, index, length, position};
 use renderer_dom::shadow;
@@ -159,6 +160,25 @@ pub fn in_field(store: &Store, mem: &Mem, field: Ref<Node>) -> ([u32; 2], bool) 
         [from, to],
         held.is_some_and(|held| held.has(flag::BACKWARD)),
     )
+}
+
+/// Where the page draws a caret: FrameCaret::ShouldShowCaret, in the field that has the focus, or in a host that it is in or on.
+pub fn caret(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Place> {
+    let (store, page) = (interpreter.store, window::document(interpreter, mem));
+    if !page_focus::has(interpreter, mem) {
+        return None;
+    }
+    if let Some((field, at)) = boxes::caret(store, mem, page) {
+        return Some(Place::Field(field, at));
+    }
+    let [anchor, focus] = places(interpreter, mem, found(interpreter, mem)?)?;
+    let states = States { store, mem };
+    let host = edits::host_of(states, anchor).filter(|_| anchor == focus)?;
+    let focused = kept::focused(mem, page)?;
+    let mut path = std::iter::successors(Some(anchor.node()), |r| states.parent(*r));
+    let inside = path.by_ref().take_while(|r| *r != host);
+    let mut all = inside.chain([host]);
+    all.any(|r| r == focused).then_some(anchor)
 }
 
 /// From where to where the selection goes: its anchor and its focus.

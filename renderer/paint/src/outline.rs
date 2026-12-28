@@ -112,7 +112,7 @@ impl Tracing {
             let outsets = match self.asked.line {
                 None => {
                     let offset = ring_offset(style, self.asked.offset);
-                    vec![[offset + RING / 3.0, 0.0], [offset, 0.0]]
+                    vec![[offset + ring_width(style) / 3.0, 0.0], [offset, 0.0]]
                 }
                 Some(_) => vec![[self.asked.offset, self.asked.width]],
             };
@@ -142,7 +142,7 @@ impl Tracing {
                 let both = [(outer, around), (inner, self.asked.color)];
                 let fill = |(contours, color)| Fill {
                     clips: Vec::new(),
-                    shape: ring(contours, radii),
+                    shape: ring(contours, radii, ring_width(style)),
                     color,
                 };
                 painted(None, both.into_iter().map(fill).collect())
@@ -196,7 +196,9 @@ fn outset(area: Rect, [offset, more]: [f32; 2]) -> Rect {
 }
 
 /// FocusRingStrokeWidth: a third of it is that of its inner line which the outer one leaves.
-const RING: f32 = 3.0;
+fn ring_width(style: &Style) -> f32 {
+    3.0 * style.zoom.max(1.0) as f32
+}
 
 /// FocusRingOffset: the ring has the outermost pixel of a border that has one on each side.
 fn ring_offset(style: &Style, offset: f32) -> f32 {
@@ -206,16 +208,17 @@ fn ring_offset(style: &Style, offset: f32) -> f32 {
 
 /// GetFocusRingCornerRadii.
 fn ring_radii(style: &Style, (look, bordered): (Option<Look>, Rounded), offset: f32) -> Radii {
+    let least = ring_width(style);
     if !bordered.is_square() {
         let radii = bordered.outset([offset; 4]).radii();
-        return radii.map(|radius| radius.map(|of| of.max(RING)));
+        return radii.map(|radius| radius.map(|of| of.max(least)));
     }
     let own = look.and_then(|look| control::radius(look, style, bordered.rect));
-    [[own.unwrap_or(RING); 2]; 4]
+    [[own.unwrap_or(least); 2]; 4]
 }
 
 /// PaintSingleFocusRing.
-fn ring(contours: Vec<Vec<Point>>, radii: Radii) -> Shape {
+fn ring(contours: Vec<Vec<Point>>, radii: Radii, width: f32) -> Shape {
     let is_uniform = radii.as_flattened().iter().all(|of| *of == radii[0][0]);
     let path = match &contours[..] {
         [contour] if contour.len() == 4 => {
@@ -231,7 +234,7 @@ fn ring(contours: Vec<Vec<Point>>, radii: Radii) -> Shape {
         }
         _ => path(&bent(&straight(contours), [radii; 2])),
     };
-    Shape::Line(path, pen(RING / 3.0 * 2.0, true))
+    Shape::Line(path, pen(width / 3.0 * 2.0, true))
 }
 
 impl Asked {

@@ -26,7 +26,6 @@ use renderer_js::text;
 use renderer_layout::lines::Faces;
 use renderer_layout::shape;
 use renderer_layout::style::Overflow;
-use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
 
 /// The cells of an observer's `Row`: its callback, `root`, the margins of the root and of what scrolls, each a `Row` of its numbers and
@@ -353,10 +352,10 @@ fn cut(view: &View<'_>, r: Ref<Node>) -> Option<Sides> {
     let [left, top, right, bottom] = shape::clipped(&view.style(r), own.area[1])?;
     let [x, y, ..] = view.rect(r);
     Some([
-        x + left.pixels(),
-        y + top.pixels(),
-        x + right.pixels(),
-        y + bottom.pixels(),
+        x + view.pixels(left),
+        y + view.pixels(top),
+        x + view.pixels(right),
+        y + view.pixels(bottom),
     ])
 }
 
@@ -469,7 +468,7 @@ fn seen(
 fn window(view: &View<'_>) -> Rect {
     let window = view.window();
     let [[left, top], [width, height]] =
-        [window.start, window.size].map(|of| of.map(LayoutUnit::pixels));
+        [window.start, window.size].map(|of| of.map(|side| view.pixels(side)));
     [left, top, width, height]
 }
 

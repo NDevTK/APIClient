@@ -176,7 +176,7 @@ pub fn scrolls_to(area: Extent, start: Point, size: Point) -> [Point; 2] {
 }
 
 /// The content box of a box, from the corner of its border.
-fn inner(style: &BoxStyle, own: &Fragment) -> Area {
+pub(crate) fn inner(style: &BoxStyle, own: &Fragment) -> Area {
     let [corner, port] = own.port(style);
     let [start, end] = [[LEFT, TOP], [RIGHT, BOTTOM]].map(|of| of.map(|side| own.padding[side]));
     let size = |axis: usize| (port[axis] - start[axis] - end[axis]).or_zero();
@@ -241,8 +241,9 @@ enum Asks {
 pub struct Lined<'a> {
     pub inline: &'a Inline,
     pub lines: &'a [Line],
-    /// From where on the page the lines are.
+    /// From where on the page the lines are, and the box that has them with how wide it is.
     pub origin: Point,
+    pub within: (BoxId, LayoutUnit),
 }
 
 /// What is in an inline box: a child, or items of what it generates itself, where only the first counts if that has a box.
@@ -257,6 +258,7 @@ struct Texts<'a> {
     items: (u32, u32),
     pieces: Vec<&'a Piece>,
     lines: &'a [Line],
+    within: (BoxId, LayoutUnit),
 }
 
 /// A text with its areas and what moves them, and its `text_places`.
@@ -487,6 +489,7 @@ impl<'a> Laid<'a> {
                 inline: texts.of,
                 lines: texts.lines,
                 origin: [0, 1].map(|axis: usize| corner[axis] - piece.at[axis]),
+                within: texts.within,
             })
         });
         finds.collect()
@@ -522,6 +525,7 @@ impl<'a> Laid<'a> {
                     inline,
                     lines,
                     origin: at,
+                    within: (id, fragment.size[0]),
                 });
             }
             let mut kids = fragment.numbered();
@@ -665,6 +669,7 @@ impl<'a> Laid<'a> {
             items: (0, of.items.len() as u32),
             pieces: pieces.clone(),
             lines,
+            within: (own.id, own.fragment.size[0]),
         };
         Some((
             areas.collect(),
@@ -948,6 +953,7 @@ impl<'a> Laid<'a> {
                 items: (first, last),
                 pieces: pieces.clone(),
                 lines,
+                within: (stand.id, stand.fragment.size[0]),
             };
             return Some(Found::Inline(areas.collect(), stages, texts));
         }

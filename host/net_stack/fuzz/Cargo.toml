@@ -401,3 +401,17 @@ path = "fuzz_targets/color_profile.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "bmp_decoder"
+path = "fuzz_targets/bmp_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ico_decoder"
+path = "fuzz_targets/ico_decoder.rs"
+test = false
+doc = false
+bench = false

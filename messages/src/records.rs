@@ -202,6 +202,65 @@ choice! {
         Bytes { length: u32, } = 3,
         /// Urlencoded or multipart, as the kind says.
         Form { kind: Text, entries: List<Entry, 4096>, } = 4,
+        /// Messages of Protocol Buffers.
+        Wire { kind: Text, form: Form, fields: List<Wired, { LONGEST / 5 }>, } = 5,
+    }
+}
+
+choice! {
+    /// How the bytes of a body hold messages of Protocol Buffers: they are one, or each has its length before it, or that in base64.
+    #[derive(Copy)]
+    pub enum Form {
+        Protobuf = 1,
+        Grpc = 2,
+        GrpcText = 3,
+    }
+}
+
+record! {
+    /// A field of a message, or what stands around one. The first is the whole, and each container is followed by what it holds.
+    pub struct Wired {
+        /// How many containers hold it.
+        pub depth: u32,
+        pub tag: Tag,
+        /// The member that the page read its value from, which the bytes do not say.
+        pub name: Option<Text>,
+        pub value: Holds,
+    }
+}
+
+choice! {
+    #[derive(Copy)]
+    pub enum Tag {
+        Whole = 1,
+        /// Of a message with its length before it. The flags are a byte.
+        Frame { flags: u32, } = 2,
+        Field { number: u32, wire: Wire, } = 3,
+    }
+}
+
+choice! {
+    /// The wire types of Protocol Buffers.
+    #[derive(Copy)]
+    pub enum Wire {
+        Varint = 1,
+        I64 = 2,
+        Len = 3,
+        Group = 4,
+        I32 = 5,
+    }
+}
+
+choice! {
+    pub enum Holds {
+        /// With so many fields.
+        Message { count: u32, } = 1,
+        /// So many messages with their lengths.
+        Frames { count: u32, } = 2,
+        /// A number or a text.
+        Leaf { kind: Kind, runs: Runs, } = 3,
+        /// Each unit of the runs is a byte.
+        Bytes { runs: Runs, } = 4,
     }
 }
 
@@ -451,6 +510,13 @@ impl Record {
                     all.extend(of.name.iter().chain(of.value.iter()).chain(file));
                 }
             }
+            Some(Content::Wire { fields, .. }) => {
+                for of in fields.iter() {
+                    if let Holds::Leaf { runs, .. } | Holds::Bytes { runs } = &of.value {
+                        all.extend(runs.iter());
+                    }
+                }
+            }
             Some(Content::Bytes { .. }) | None => {}
         }
         all
@@ -458,10 +524,13 @@ impl Record {
 }
 
 impl Content {
-    /// Whether each container of JSON is followed by as many nodes as it says, each as deep as it stands: who reads the nodes goes by that.
+    /// Whether each container of JSON or of Protocol Buffers is followed by as many nodes as it says, each as deep as it stands: who reads the
+    /// nodes goes by that.
     pub fn is_whole(&self) -> bool {
-        let Content::Json { nodes, .. } = self else {
-            return true;
+        let nodes = match self {
+            Content::Json { nodes, .. } => nodes,
+            Content::Wire { fields, .. } => return are_whole(fields),
+            _ => return true,
         };
         // How many nodes are left of each container that is open, and whether they have names.
         let mut open: Vec<(u32, bool)> = Vec::new();
@@ -489,6 +558,40 @@ impl Content {
         }
         open.is_empty() && !nodes.is_empty()
     }
+}
+
+/// The same of fields, each of which stands in what holds such: the whole around them, a frame in frames, and a field in a message.
+fn are_whole(fields: &[Wired]) -> bool {
+    // How many fields are left of each container that is open, and whether it has frames.
+    let mut open: Vec<(u32, bool)> = Vec::new();
+    for (i, of) in fields.iter().enumerate() {
+        let depth = open.len();
+        let is_right = match (open.last_mut(), of.tag) {
+            (None, Tag::Whole) => i == 0,
+            (Some((left, true)), Tag::Frame { flags }) => {
+                *left -= 1;
+                flags < 256
+            }
+            (Some((left, false)), Tag::Field { number, .. }) => {
+                *left -= 1;
+                // A tag has 32 bits, of which three are the wire type.
+                (1..1 << 29).contains(&number)
+            }
+            _ => false,
+        };
+        if of.depth as usize != depth || !is_right {
+            return false;
+        }
+        match of.value {
+            Holds::Message { count } => open.push((count, false)),
+            Holds::Frames { count } => open.push((count, true)),
+            Holds::Leaf { .. } | Holds::Bytes { .. } => {}
+        }
+        while let Some((0, _)) = open.last() {
+            open.pop();
+        }
+    }
+    open.is_empty() && !fields.is_empty()
 }
 
 impl What {

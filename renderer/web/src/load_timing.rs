@@ -305,8 +305,10 @@ pub fn answers(
     let is_reload = of.how().cache == request::How::NO_CACHE;
     let row = new(store, mem);
     let cells = *mem.get(row).cells;
-    let start = frames::within(interpreter, mem, mem.get(r).realm, |interpreter, mem| {
-        began - tasks::origin(interpreter, mem)
+    let realm = mem.get(r).realm;
+    let [start, told] = frames::within(interpreter, mem, realm, |interpreter, mem| {
+        let start = began - tasks::origin(interpreter, mem);
+        [start, performance::coarse(interpreter, mem, start)]
     });
     let text = |text: &str| Value::name(store.name(text).0);
     for (name, value) in [
@@ -316,7 +318,7 @@ pub fn answers(
         ("deliveryType", text("")),
         ("contentType", text(&load.kind)),
         ("responseStatus", Value::int(load.status as i32)),
-        ("startTime", Value::number(performance::coarse(start))),
+        ("startTime", Value::number(told)),
         ("fetchStart", Value::number(start)),
         ("began", Value::number(began)),
         ("type", text(HOW[usize::from(is_reload)])),
@@ -397,7 +399,8 @@ pub fn is_over(
         let start = cells.get(mem, Part::of("startTime").0);
         let start = start.and_then(Value::as_number).expect("it was just set");
         cells.set(mem, Part::RESPONSE_END.0, Value::number(now));
-        cells.set(mem, Part::DURATION.0, Value::number(now - start));
+        let took = performance::coarse(interpreter, mem, now) - start;
+        cells.set(mem, Part::DURATION.0, Value::number(took));
         // Without its times nobody is told how large it is.
         let request = cells.get(mem, Part::of("requestStart").0);
         if request != Some(Value::int(0)) {
@@ -501,11 +504,12 @@ fn has_sizes(interpreter: &Interpreter<'_>, mem: &mut Mem, times: Cells<Value>, 
 
 /// This step of the load is now.
 pub fn came(interpreter: &Interpreter<'_>, mem: &mut Mem, part: Part) {
-    let now = Value::number(tasks::now(interpreter, mem));
+    let now = tasks::now(interpreter, mem);
     let times = own(interpreter, mem);
-    times.set(mem, part.0, now);
+    times.set(mem, part.0, Value::number(now));
     if part == Part::LOAD[1] {
-        times.set(mem, Part::DURATION.0, now);
+        let took = performance::coarse(interpreter, mem, now);
+        times.set(mem, Part::DURATION.0, Value::number(took));
     }
 }
 
@@ -544,7 +548,7 @@ pub fn entry(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Value {
     Value::object(platform::make(interpreter, mem, home, state))
 }
 
-/// What an entry has of this name: a time in tenths, and 0 for one that has not come.
+/// What an entry has of this name: a time as coarse as the page has it, and 0 for one that has not come.
 fn part(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
     let part = Part::named(name).expect("an attribute of the interfaces");
     let this = call.this.as_object().expect("checked by who calls");
@@ -553,7 +557,7 @@ fn part(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
     Ok(match value.expect("each part of an entry") {
         Value::HOLE => Value::int(0),
         value => value.as_number().map_or(value, |time| {
-            Value::number(crate::performance::coarse(time))
+            Value::number(performance::coarse(call.interpreter, call.mem, time))
         }),
     })
 }

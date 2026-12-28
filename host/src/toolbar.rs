@@ -8,6 +8,7 @@ use crate::page_view::Place;
 use crate::record_row::counted;
 use crate::screen::{Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
 use crate::text_edit::TextEdit;
+use crate::zoom_levels::Zooms;
 
 const STRIP: u32 = 0x00dd_e3ec;
 /// The ground of the address, and of the text in it that is selected.
@@ -99,6 +100,9 @@ const STOP: Sign = &[
     &[[-0.75, -0.75], [0.75, 0.75]],
     &[[0.75, -0.75], [-0.75, 0.75]],
 ];
+/// How wide each side of what has the zoom is.
+const SIDE: f32 = 26.0;
+const MINUS: Sign = &[&[[-1.0, 0.0], [1.0, 0.0]]];
 const PLUS: Sign = &[&[[0.0, -1.0], [0.0, 1.0]], &[[-1.0, 0.0], [1.0, 0.0]]];
 /// The head of the arrow that goes around.
 const HEAD: Sign = &[&[[0.95, -0.95], [0.95, -0.3], [0.3, -0.3]]];
@@ -117,6 +121,7 @@ pub fn lay_out(shown: &Shown, width: u32, scale: f64, sheet: &mut Sheet) -> Plac
     bar.tabs(shown, right);
     bar.buttons(shown);
     let left = bar.solver(shown, right);
+    let left = bar.zoom(shown.zoom, left);
     bar.address(shown, [8.0 + 3.0 * STEP + 4.0, left - 8.0]);
     bar.fill([0.0, bottom - 1.0, right, bottom], STRIP);
     bar.places
@@ -307,6 +312,35 @@ impl Bar<'_> {
         self.sheet.text(own, at, &word, ink);
         self.act(sides, Act::TogglePanel);
         sides[0]
+    }
+
+    /// How large the site is, where the person has it larger or smaller than it is by itself, between what does more of either. The word takes
+    /// that back. Its left side, or that of what is beside it where there is none.
+    fn zoom(&mut self, hundredths: u32, right: f32) -> f32 {
+        if hundredths == 100 {
+            return right;
+        }
+        let word = format!("{hundredths}%");
+        let own = self.of(13.0);
+        let wide = own.width(&word) / self.scale + 12.0;
+        let to = right - 8.0;
+        let [top, bottom] = [STRIP_HEIGHT + 7.0, STRIP_HEIGHT + 37.0];
+        let ends = [to - 2.0 * SIDE - wide, to - SIDE - wide, to - SIDE, to];
+        let area = self.area([ends[0], top, ends[3], bottom]);
+        let radius = (area.bottom - area.top) / 2.0;
+        self.sheet.fill_round(area, [radius; 2], CHOSEN);
+        let middle = f32::midpoint(top, bottom);
+        for (from, sign, does) in [(ends[0], MINUS, Zooms::Out), (ends[2], PLUS, Zooms::In)] {
+            self.sign([from + SIDE / 2.0, middle], 4.5, sign, 1.6, BLUE);
+            self.act([from, top, from + SIDE, bottom], Act::Zoom(does));
+        }
+        let at = [
+            (ends[1] + 6.0) * self.scale,
+            own.baseline(area.top, area.bottom),
+        ];
+        self.sheet.text(own, at, &word, BLUE);
+        self.act([ends[1], top, ends[2], bottom], Act::Zoom(Zooms::Reset));
+        ends[0]
     }
 
     fn address(&mut self, shown: &Shown, [left, right]: [f32; 2]) {

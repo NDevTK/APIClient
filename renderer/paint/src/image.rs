@@ -81,6 +81,8 @@ pub fn part(
     whole: Rect,
     shown: Rect,
 ) -> Stretched {
+    // A picture is as large as at no zoom, by which one of vectors is drawn with its own pixels.
+    let size = size.map(|side| side / style.zoom as f32);
     // gfx::MapRect of what is seen, from where it is drawn to the picture.
     let by = [
         size[0] / (whole.right - whole.left),

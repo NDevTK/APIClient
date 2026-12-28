@@ -38,7 +38,7 @@ use crate::security_policy;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
 use crate::visit::{self, Framing, Happened};
-use crate::window::{self, Window};
+use crate::window::{self, Framed, Window};
 use crate::worker;
 use csp::sandbox::Flags;
 use encoding::Encoding;
@@ -110,6 +110,8 @@ record! {
         pub deferred: f64,
         /// The size of its content box that who runs the page was told last, while its document is in another renderer.
         told: [u32; 2],
+        /// Its `visit::Window::zoom` then.
+        told_zoom: f64,
         /// The number of its window: see `others`.
         pub number: u32,
         /// The `csp::sandbox::Flags` of the document that it shows, of one that is in this renderer.
@@ -1004,7 +1006,7 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     let size = if is_there {
         need!(far_size(s, frame))
     } else {
-        Default::default()
+        (([0; 2], window::sizes(s.interpreter, s.mem).zoom), 0)
     };
     goes_far(s.interpreter, s.mem, frame);
     // The page has another picture.
@@ -1031,9 +1033,9 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// How large the content box of the frame's container is, which is in the document whose realm runs, with the bits of `scheme` for what it
+/// How large the content box of the frame's container is and what zoom that has, which is in the document whose realm runs, with the bits of `scheme` for what it
 /// shows: nothing where it has no box.
-fn far_size(s: &mut Step<'_, '_>, frame: Ref<Frame>) -> Result<([u32; 2], u16), Next> {
+fn far_size(s: &mut Step<'_, '_>, frame: Ref<Frame>) -> Result<(Framed, u16), Next> {
     let element = s.mem.get(frame).element;
     let styled = boxes::ready_as_is(s)?;
     let bare = u16::from(!gives_bars(s.interpreter, s.mem, element)) * scheme::BARE;
@@ -1042,15 +1044,16 @@ fn far_size(s: &mut Step<'_, '_>, frame: Ref<Frame>) -> Result<([u32; 2], u16), 
         let shows = scheme::within(&view.style(element), styled.schemes) | bare;
         let own = view.own(element).map(|own| content_size(&own))?;
         let size = own.map(|side| side.round().pixels().max(0.0) as u32);
-        Some((size, shows))
+        Some(((size, view.style(element).zoom), shows))
     };
     let size = boxes::view(s.interpreter, s.mem, &styled, size);
-    Ok(size.unwrap_or_default())
+    let zoom = window::sizes(s.interpreter, s.mem).zoom;
+    Ok(size.unwrap_or((([0; 2], zoom), 0)))
 }
 
-fn tells_size(s: &mut Step<'_, '_>, frame: Ref<Frame>, (size, shows): ([u32; 2], u16)) {
+fn tells_size(s: &mut Step<'_, '_>, frame: Ref<Frame>, (size, shows): (Framed, u16)) {
     let of = s.mem.edit(frame);
-    of.told = size;
+    (of.told, of.told_zoom) = size;
     of.is_far = (of.is_far & (SCHEME - 1)) | (shows * SCHEME);
     let number = of.shown;
     let element = of.element;
@@ -1086,7 +1089,7 @@ pub fn tells_sizes(s: &mut Step<'_, '_>) -> Result<(), Next> {
     for frame in far(s.interpreter, s.mem) {
         let size = far_size(s, frame)?;
         let of = s.mem.get(frame);
-        if size != (of.told, of.is_far / SCHEME) {
+        if size != ((of.told, of.told_zoom), of.is_far / SCHEME) {
             changed.push((frame, size));
         }
     }
@@ -1641,9 +1644,12 @@ pub fn measures(s: &mut Step<'_, '_>) -> Result<(), Next> {
                 let shows = view.as_ref().map_or(0, |view| {
                     scheme::within(&view.style(element), styled.schemes)
                 });
-                let own = view.and_then(|view| view.own(element).map(|own| content_size(&own)));
-                let size = own.map(|size| size.map(|side| side.round().pixels().max(0.0) as u32));
-                (size, shows)
+                let framed = view.and_then(|view| {
+                    let size = view.own(element).map(|own| content_size(&own))?;
+                    let size = size.map(|side| side.round().pixels().max(0.0) as u32);
+                    Some((size, view.style(element).zoom))
+                });
+                (framed, shows)
             };
             boxes::view(s.interpreter, s.mem, &styled, size)
         });
@@ -1722,13 +1728,13 @@ pub fn far_at(interpreter: &Interpreter<'_>, mem: &Mem, element: Ref<Node>) -> O
     (of.is_far & FAR != 0 && of.shown != 0).then_some(of.number)
 }
 
-/// The document that a container shows in its box of this size, with these bits of `scheme`, for a picture of it in a world of its own.
+/// The document that a container shows in its box of this size and zoom, with these bits of `scheme`, for a picture of it in a world of its own.
 /// None for one of another renderer.
 pub fn pictured(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     element: Ref<Node>,
-    size: [u32; 2],
+    size: Framed,
     shows: u16,
 ) -> Option<Ref<Node>> {
     let frame = of_element(interpreter, mem, element)?;
