@@ -1,0 +1,32 @@
+# Google Chrome for Testing 159.0.8154.112
+event,first-input,largest-contentful-paint,layout-shift,longtask,mark,measure,navigation,paint,resource,visibility-state
+largest 17680 big big  0  true false
+step 0
+shift 0.00039 false 0
+  from box 0 134 100 50 to 0 174 100 50
+  from clip 0 184 60 40 to 0 224 60 40
+  from inner 0 0 0 0 to 20 234 40 20
+step 1
+step 2
+largest 73260 late late  0  true false
+step 3
+step 4
+shift 0.00002 false 0
+  from inner 20 236 40 20 to 50 236 10 20
+step 5
+step 6
+shift 0.00872 false 0
+  from hidden 0 326 1280 72 to 0 346 1280 72
+  from box 0 206 100 50 to 80 206 100 50
+  from clip 0 226 60 40 to 0 246 60 40
+step 7
+shift 0.06735 false 0
+  from BODY 0 10 1280 408 to 0 40 1280 496
+  from inner 0 0 0 0 to 50 374 10 20
+shift 0.06735 false 0
+  from BODY 0 40 1280 496 to 0 10 1280 408
+  from inner 0 0 0 0 to 50 256 10 20
+step 8
+0 0 navigation,visibility-state,paint,paint
+step 9
+ [object EventCounts] 36 0 false 0

@@ -30,7 +30,7 @@ At 3000 as many turns take more than a millisecond as at 1000: those are single 
 
 It made no difference on linear.app (326, 326, 334 addresses, 360 at 120M) nor on youtube.com, whose own path ended at a function that is not built.
 
-**A request that a person has made again goes before all else** (`renderer/solver/src/compose.rs`): somebody waits for it, and it is one path, from which none parts. It is given up behind twice the work that the path of the record had and a million units, a placeholder, since a page whose timers never end would hold up all other paths: it then says that it did not come there.
+**A request that a person has made again goes before all else** (`renderer/solver/src/compose.rs`): somebody waits for it, and it is one path, from which none parts. It goes on until it comes to the request, or its page has nothing left to do, or the person stops it. Behind twice the work that the path of the record had and a million units, a placeholder, it has every other turn, since a page whose timers never end would else hold up all other paths.
 
 **What is left is shared by lanes, by their work.** A lane is what has so many acts of others on its path, a reply that no server sent counted as one (below), the attacks of those apart from the rest. Each lane has the same share of work, halved for each act: an act more is worth a turn of what has one less, twice over, so no depth of acts starves and none starves the page's own code. The attacks have a lane beside the paths because a place that an attacker's text has come to is proven while others are still found. The halves are the split that names no side; no site has spoken for them.
 

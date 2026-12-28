@@ -1,6 +1,8 @@
 # Google Chrome for Testing 159.0.8154.112
 a[b]c "ac" 0:1 "b" cut at :0 []; beforeinput deleteByCut null null 0:1 0:2 true; input deleteByCut null null  false
 [abc] "<br>" :0 "abc" cut at :0 []; beforeinput deleteByCut null null 0:0 0:3 true; input deleteByCut null null  false
+[<b>abc</b>] "<br>" :0 "abc" cut at 0:0 []; beforeinput deleteByCut null null 0.0:0 0.0:3 true; input deleteByCut null null  false
+<p>[<b>abc</b>]</p> "<p><br></p>" 0:0 "abc" cut at 0.0:0 []; beforeinput deleteByCut null null 0.0.0:0 0.0.0:3 true; input deleteByCut null null  false
 a|b "ab" 0:1 "nothing cut" cut at :0 []
 <p>[ab]</p> "<p><br></p>" 0:0 "ab" cut at 0:0 []; beforeinput deleteByCut null null 0.0:0 0.0:2 true; input deleteByCut null null  false
 <p>a[b</p><p>c]d</p> "<p>ad</p>" 0.0:1 "b\n\nc" cut at 0:0 []; beforeinput deleteByCut null null 0.0:1 1.0:1 true; input deleteByCut null null  false

@@ -18,7 +18,8 @@ use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::typing::Write;
 use crate::visit::{Happened, happened};
-use crate::{document, page_focus, platform, window};
+use crate::{document, page_focus, permissions_policy, platform, window};
+use csp::permissions::{Feature, To};
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
 use renderer_dom::node::Node;
@@ -26,7 +27,7 @@ use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, Next, OWN, Step};
+use renderer_js::machine::{A, B, Early, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::ObjectValue;
 use renderer_js::store::Store;
@@ -38,11 +39,19 @@ const PLAIN: &str = "text/plain";
 pub const MOST: usize = 1 << 20;
 
 /// What the events are fired at: §8.1.1 "fire a clipboard event", the element that the selection begins in, or the one with the focus.
-fn target(s: &mut Step<'_, '_>) -> Ref<Node> {
+/// By a script it is the body where nothing is selected.
+fn target(s: &mut Step<'_, '_>, by_script: bool) -> Early<Ref<Node>> {
     let page = window::document(s.interpreter, s.mem);
     let state = frame_selection::of_page(s.interpreter, s.mem);
-    let places = frame_selection::places(s.interpreter, s.mem, state);
-    let of = match places.map(|places| places[0]) {
+    let start = match frame_selection::places(s.interpreter, s.mem, state) {
+        Some(poles) => {
+            let [one, other] = frame_selection::adjusted(s, poles)?;
+            let is_back = frame_selection::order(s.mem, one, other).is_gt();
+            Some(if is_back { other } else { one })
+        }
+        None => None,
+    };
+    let of = match start {
         Some(Place::Field(field, _)) => Some(field),
         Some(Place::Tree((r, _))) if s.mem.get(r).is_a(renderer_dom::Kind::Text) => {
             s.mem.get(r).parent().some()
@@ -50,8 +59,11 @@ fn target(s: &mut Step<'_, '_>) -> Ref<Node> {
         Some(Place::Tree((r, _))) => Some(r),
         None => None,
     };
-    let own = || kept::focused(s.mem, page).or_else(|| document::body(s.mem, page).some());
-    of.or_else(own).unwrap_or(page)
+    let own = || {
+        let focused = kept::focused(s.mem, page).filter(|_| !by_script);
+        focused.or_else(|| document::body(s.mem, page).some())
+    };
+    Ok(of.or_else(own).unwrap_or(page))
 }
 
 /// A ClipboardEvent with a DataTransfer, which has this text if there is one. The event and the DataTransfer.
@@ -84,7 +96,58 @@ fn open_field(s: &Step<'_, '_>, at: Ref<Node>) -> Option<Ref<Node>> {
     crate::typing::is_open(states, at).then_some(at)
 }
 
-/// The commands Copy and Cut: `A` says whether it is the second.
+/// Whether a script may have the clipboard have something: Blink's CanWriteClipboard. The host asks the same of its own record.
+fn may_write(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    window::is_active(interpreter, mem) && page_focus::has(interpreter, mem)
+}
+
+/// Whether there is something to copy, or to cut: Blink's CanCopy and CanCut.
+fn has_some(s: &Step<'_, '_>, at: Ref<Node>, is_cut: bool) -> bool {
+    let (interpreter, mem) = (&*s.interpreter, &*s.mem);
+    let states = States {
+        store: interpreter.store,
+        mem,
+    };
+    let is_range = frame_selection::found(interpreter, mem)
+        .is_some_and(|state| frame_selection::is_range(interpreter, mem, state));
+    is_range
+        && !states.is_input(at, &["password"])
+        && (!is_cut || edits::host(interpreter, mem).is_some() || open_field(s, at).is_some())
+}
+
+/// Fires `beforecopy` or `beforecut`, or `copy` or `cut`, at an element. The DataTransfer of it.
+fn tells(s: &mut Step<'_, '_>, name: &str, at: Ref<Node>, into: usize, then: i32) -> (Value, Next) {
+    let [event, data] = event(s, name, None);
+    let given = [event, Value::object(at), Value::int(OUTSIDE)];
+    let dispatch = web(s.interpreter.store).dispatch;
+    (data, s.run(dispatch, given, into, then))
+}
+
+/// `queryCommandEnabled` of the two: a listener that takes the first event says yes, as nothing else tells that it would copy something.
+pub fn asks(s: &mut Step<'_, '_>, is_cut: bool) -> Next {
+    const GOT: usize = OWN;
+    const AT: usize = OWN + 1;
+    if s.stage() == 0 {
+        if !may_write(s.interpreter, s.mem) {
+            return Next::Return(Value::FALSE);
+        }
+        let at = need!(target(s, true));
+        let states = States {
+            store: s.interpreter.store,
+            mem: s.mem,
+        };
+        if states.is_input(at, &["password"]) {
+            return Next::Return(Value::FALSE);
+        }
+        s.set(AT, Value::object(at));
+        let name = if is_cut { "beforecut" } else { "beforecopy" };
+        return tells(s, name, at, GOT, 1).1;
+    }
+    let is_on = s.at(GOT) == Value::FALSE || has_some(s, s.object(AT), is_cut);
+    Next::Return(Value::boolean(is_on))
+}
+
+/// The commands Copy and Cut: `A` says whether it is the second, and `B` whether a script asks for it, who is told whether it may.
 pub fn copies(s: &mut Step<'_, '_>) -> Next {
     const AT: usize = OWN;
     const DATA: usize = OWN + 1;
@@ -92,22 +155,29 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
     const TOLD: i32 = 1;
     const DELETES: i32 = 2;
     const DONE: i32 = 3;
-    let is_cut = s.at(A) == Value::TRUE;
-    let done = Next::Return(Value::UNDEFINED);
+    const BEGINS: i32 = 4;
+    let (is_cut, by_script) = (s.at(A) == Value::TRUE, s.at(B) == Value::TRUE);
+    let done = Next::Return(Value::TRUE);
     let store: &Store = s.interpreter.store;
     let dispatch = web(store).dispatch;
     match s.stage() {
+        0 if by_script && !may_write(s.interpreter, s.mem) => Next::Return(Value::FALSE),
         0 => {
-            let at = target(s);
+            let at = need!(target(s, by_script));
             // What is secret is not copied, and nobody hears of that.
             if (States { store, mem: s.mem }).is_input(at, &["password"]) {
                 return done;
             }
-            let [event, data] = event(s, if is_cut { "cut" } else { "copy" }, None);
+            // What a listener says of this one tells whether the command is enabled, and it is done where it is not as well.
+            let name = if is_cut { "beforecut" } else { "beforecopy" };
+            tells(s, name, at, GOT, BEGINS).1
+        }
+        BEGINS => {
+            let at = need!(target(s, by_script));
+            let (data, next) = tells(s, if is_cut { "cut" } else { "copy" }, at, GOT, TOLD);
             s.set(AT, Value::object(at));
             s.set(DATA, data);
-            let given = [event, Value::object(at), Value::int(OUTSIDE)];
-            s.run(dispatch, given, GOT, TOLD)
+            next
         }
         // The page says itself what is copied.
         TOLD if s.at(GOT) == Value::FALSE => {
@@ -131,7 +201,9 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
             let text = String::from_utf16_lossy(&units).replace('\u{A0}', " ");
             puts(s.interpreter, s.mem, text);
             match is_cut {
-                true if is_host => edit(s, Kind::Cut, Value::HOLE),
+                true if is_host => edit(s, Kind::Cut, Value::HOLE, by_script),
+                // No `beforeinput` tells of what a script does.
+                true if by_script => s.to(DELETES),
                 true => {
                     let write = Write::cut(States { store, mem: s.mem }, at);
                     let event = write.event(s, "beforeinput", event::flag::CANCELABLE);
@@ -155,8 +227,8 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// Has a command go on in the host that the selection is in.
-fn edit(s: &mut Step<'_, '_>, kind: Kind, given: Value) -> Next {
-    let given = [Value::int(kind as i32), given, Value::FALSE];
+fn edit(s: &mut Step<'_, '_>, kind: Kind, given: Value, by_script: bool) -> Next {
+    let given = [Value::int(kind as i32), given, Value::boolean(by_script)];
     s.run_last(web(s.interpreter.store).does_edit, given)
 }
 
@@ -199,7 +271,7 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             window::touches(s.interpreter, s.mem);
-            let at = target(s);
+            let at = need!(target(s, false));
             s.set(AT, Value::object(at));
             let [event, _] = event(s, "paste", Some(&said));
             let given = [event, Value::object(at), Value::int(OUTSIDE)];
@@ -209,7 +281,7 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
         stage @ (TOLD | WRITES) => {
             let Some((write, at)) = write(s, s.object(AT)) else {
                 return match edits::host(s.interpreter, s.mem) {
-                    Some(_) => edit(s, Kind::Paste, s.at(A)),
+                    Some(_) => edit(s, Kind::Paste, s.at(A), false),
                     None => done,
                 };
             };
@@ -228,8 +300,22 @@ pub const NAVIGATOR: &[Built] = &[does("clipboard", |call| {
     platform::same(call, "clipboard", Home::Clipboard)
 })];
 
-fn refused(call: &mut Call<'_, '_>, promise: Value, why: &str) {
-    let error = exception::object(call.interpreter, call.mem, "NotAllowedError", why);
+/// Clipboard API and events §9.1 "check clipboard read permission" and "check clipboard write permission": why this member of `Clipboard`, which is
+/// for this feature, is refused at once, if it is. As in Chrome 159 the focus comes before the policy.
+fn why_not(call: &Call<'_, '_>, feature: &str) -> Option<&'static str> {
+    if !page_focus::has(call.interpreter, call.mem) {
+        return Some("Document is not focused.");
+    }
+    let feature = Feature::named(feature).expect("Chrome has it");
+    let is_blocked = !permissions_policy::own(call.interpreter, call.mem).allows(feature, To::Own);
+    is_blocked.then_some(
+        "The Clipboard API has been blocked because of a permissions policy applied to the current document. See https://crbug.com/414348233 for more details.",
+    )
+}
+
+fn refused(call: &mut Call<'_, '_>, promise: Value, (member, why): (&str, &str)) {
+    let said = format!("Failed to execute '{member}' on 'Clipboard': {why}");
+    let error = exception::object(call.interpreter, call.mem, "NotAllowedError", &said);
     call.interpreter
         .reject(call.mem, promise, Value::object(error));
 }
@@ -238,12 +324,10 @@ pub const CLIPBOARD: &[Built] = &[
     does("writeText", |call| {
         let promise = call.interpreter.new_promise(call.mem);
         let said = call.text_of(0).expect("it was converted").to_string();
-        // §9.1 "check clipboard write permission".
-        let is_focused = page_focus::has(call.interpreter, call.mem);
-        if !is_focused {
-            refused(call, promise, "Document is not focused.");
-        } else if !window::is_active(call.interpreter, call.mem) {
-            refused(call, promise, "Write permission denied.");
+        let is_active = window::is_active(call.interpreter, call.mem);
+        let denied = (!is_active).then_some("Write permission denied.");
+        if let Some(why) = why_not(call, "clipboard-write").or(denied) {
+            refused(call, promise, ("writeText", why));
         } else {
             puts(call.interpreter, call.mem, said);
             call.interpreter.fulfil(call.mem, promise, Value::UNDEFINED);
@@ -253,12 +337,8 @@ pub const CLIPBOARD: &[Built] = &[
     // Nobody is asked, and nobody said yes.
     does("readText", |call| -> Result<Value, Stop> {
         let promise = call.interpreter.new_promise(call.mem);
-        let is_focused = page_focus::has(call.interpreter, call.mem);
-        let why = match is_focused {
-            true => "Read permission denied.",
-            false => "Document is not focused.",
-        };
-        refused(call, promise, why);
+        let why = why_not(call, "clipboard-read").unwrap_or("Read permission denied.");
+        refused(call, promise, ("readText", why));
         Ok(promise)
     }),
 ];

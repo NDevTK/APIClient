@@ -48,6 +48,8 @@ pub struct Source {
     /// The two texts, the visit's first. `None` for a reply that was made up where the record names only values in it: the rest is nobody's.
     pub texts: Option<(Text, Text)>,
     pub bound: Bound,
+    /// Of a reply, the record of the request that it is to, if that was said.
+    pub reply_to: Option<u32>,
 }
 
 /// What the path was asked of a source.

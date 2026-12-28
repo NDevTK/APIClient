@@ -306,6 +306,7 @@ impl Conversation {
             | ToRenderer::Stores { .. }
             | ToRenderer::Pasted { .. }
             | ToRenderer::Compose { .. }
+            | ToRenderer::ComposeStops { .. }
             | ToRenderer::File { .. }
             | ToRenderer::FileBytes { .. } => {
                 return;
@@ -863,6 +864,8 @@ mod tests {
                 name: Str::new("").unwrap(),
                 sandbox: 0,
                 allow: Str::new("").unwrap(),
+                allows_full_screen: false,
+                declared: Str::new("").unwrap(),
                 replaces: true,
                 goes: 0,
             }),

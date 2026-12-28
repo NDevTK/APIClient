@@ -192,22 +192,6 @@ impl Field for Number {
     }
 }
 
-impl<const N: usize> Field for [Number; N] {
-    const MOST: usize = N * Number::MOST;
-
-    fn write(&self, to: &mut Vec<u8>) {
-        self.iter().for_each(|number| number.write(to));
-    }
-
-    fn read(from: &mut Piece<'_>) -> Result<[Number; N], Wrong> {
-        let mut all = [Number::default(); N];
-        for number in &mut all {
-            *number = Number::read(from)?;
-        }
-        Ok(all)
-    }
-}
-
 record! {
     /// It shows what of that layer begins so many tiles from the left and the upper edge of what moves it: the page, the window where it stands
     /// still, or all that is in a box that scrolls.

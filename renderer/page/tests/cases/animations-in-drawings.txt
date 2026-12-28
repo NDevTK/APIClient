@@ -1,0 +1,7 @@
+# Google Chrome for Testing 159.0.8154.112
+begun r,n,c,d,s,i,w,f,p
+ended r,n,c,d,s,i,w,f,p
+as they end 0.5 0.5 0.5 0.5 90deg
+a transition 1
+shown now m,r,n,c,d,s,i,w,f,p
+and the other m,r,n,c,d,s,i,w,f,p,h

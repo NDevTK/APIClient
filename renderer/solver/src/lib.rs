@@ -34,7 +34,7 @@ mod way;
 
 pub use attack::{Finding, Sink};
 pub use breakout::breakouts;
-pub use compose::{Composed, Input as ComposeInput, Present};
+pub use compose::{Composed, Input as ComposeInput, Present, Renewed};
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
 pub use network::{Ask, Came, Left, Marks};
 pub use person::{Finds, Input, Sender, Typed};
@@ -43,8 +43,8 @@ pub use renderer_heap::{Counting, taken};
 pub use renderer_page::picture::{Further, Picture, ScrollArea};
 pub use renderer_page::{
     Act, Aim, Answer, Area, Around, Asks, Became, Browser, Choice, Client, Comes, Destination,
-    Edit, Ends, Entry, File, Filter, Flags, Framing, Happened, Heard, Hints, How, Images, Keys,
-    Load, Navigated, NavigationType, Noted, Pointer, Post, Reply, Says, Sent, Sizes, TextPiece,
-    Timing, Visit, Wants, Window, fragment_of, others, picker,
+    Edit, Ends, Entry, File, Filter, Flags, Framing, Happened, Heard, Hints, How, Images,
+    Inherited, Keys, Load, Navigated, NavigationType, Noted, Pointer, Post, Reply, Says, Sent,
+    Sizes, TextPiece, Timing, Visit, Wants, Window, fragment_of, others, picker,
 };
 pub use step::{Key, Step};

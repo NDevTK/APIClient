@@ -1,0 +1,17 @@
+<!doctype html>
+<style>body { margin: 0; font: 10px/10px Ahem; width: 300px } i { font-style: normal } .wide { width: 200px }</style>
+<div id=all></div>
+<script>
+/*print*/
+  // The layout of these is of many pieces, each time that a place is asked for.
+  const all = document.getElementById('all');
+  all.innerHTML = '<div>one <i>two</i></div>'.repeat(3000);
+  const places = () => [0, 1499, 2999].map((at) => { const of = all.children[at].lastChild.getBoundingClientRect(); return `${of.x},${of.y},${of.width}`; }).join(' ');
+  print(all.offsetHeight, places());
+  all.children[1000].style.height = '25px';
+  print(all.offsetHeight, places());
+  all.className = 'wide';
+  print(all.offsetWidth, places());
+  all.children[2000].remove();
+  print(all.children.length, all.offsetHeight);
+</script>
