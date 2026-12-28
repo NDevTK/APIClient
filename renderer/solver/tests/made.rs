@@ -98,6 +98,17 @@ fn what_stands_behind_a_request_that_did_not_leave_is_seen() {
     );
 }
 
+/// A member that is there and is a text has what each text has, though the reply at hand holds none.
+#[test]
+fn a_member_that_is_a_text_has_its_methods() {
+    let script = "if (name === 'a') fetch('me').then(r => r.json()).then(me => {
+        const { nick } = me;
+        if (nick && typeof nick === 'string') fetch('nick/' + typeof nick.toString() + typeof nick.length + nick.length); });";
+    let all = explore(script, 200, "", records);
+    let me = "GET me";
+    assert_eq!(pairs(&all), [("me", ""), ("nick/stringnumber{}", me)]);
+}
+
 /// What a server says beside a refusal is not what it would have sent: the arm in which it did not refuse reads a text of its own.
 #[test]
 fn a_refusal_has_another_side() {
