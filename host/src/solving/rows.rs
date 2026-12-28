@@ -527,6 +527,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         uncalled: record.uncalled.as_ref().map(|of| of.to_string()),
         strays: record.sources.iter().filter(|of| !of.is_visits).count() as u32 + record.given,
         asked: told.trail(record.needs),
+        made: None,
         door: match asked.map(|asked| asked.destination) {
             Some(Destination::None) | None => "fetch".to_owned(),
             Some(destination) => destination.name().to_owned(),

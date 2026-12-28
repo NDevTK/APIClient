@@ -1,6 +1,7 @@
 //! What the driver knows of a path beside its world. The two sides of a fork share all of it but the last question.
 
 use crate::act::Act;
+use crate::compose::Composing;
 use crate::fact::{Fact, Held, Learned, Step, Wanted, digest};
 use crate::network::{Made, Requests};
 use crate::sources::{Read, Source, Sources};
@@ -84,6 +85,8 @@ pub(crate) struct Way {
     asked_at: Trail<(u32, u32)>,
     /// How many of the answers are not those of its texts: see [`Way::with`].
     given: u32,
+    /// Which of the questions had one of those.
+    told: Trail<u32>,
     /// How often it went on with what nobody did: see [`Way::force`].
     forces: u32,
     /// The comparisons of an unknown's size that a path with a call was asked once, by their arms: see [`Way::goes_round`].
@@ -131,6 +134,8 @@ pub(crate) struct Way {
     pub served: Vec<step::Step>,
     /// The last that it came to and that is not built, where it went on without it.
     pub missed: Option<&'static str>,
+    /// Whether it is there to make a request again, and how far it is.
+    pub composing: Composing,
 }
 
 impl Way {
@@ -143,6 +148,9 @@ impl Way {
         way.questions += 1;
         way.answers = self.answers.with(yes);
         way.given += u32::from(given);
+        if given {
+            way.told = way.told.with(self.questions);
+        }
         match learned {
             None => {}
             Some(Learned::Text(mut fact)) => {
@@ -362,6 +370,10 @@ impl Way {
 
     pub fn given_answers(&self) -> u32 {
         self.given
+    }
+
+    pub fn told(&self) -> &Trail<u32> {
+        &self.told
     }
 
     /// The path at its next question, which is asked at this place of the page's code.

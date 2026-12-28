@@ -169,6 +169,9 @@ pub struct Interpreter<'s> {
     pub registers: Vec<u64>,
     /// What the clock of a new path shows, in milliseconds since 1970 in UTC.
     pub start: f64,
+    /// How much later it is, by all that says a date, than the path's clock has it, in milliseconds: for a path that is made again at another
+    /// time.
+    pub skew: f64,
     /// What the draws of a new path begin with.
     pub seed: u64,
     /// The function whose next call a run rests at, as at the first one of any: its number, or -1 for none.
@@ -227,6 +230,7 @@ impl<'s> Interpreter<'s> {
             formats: Formats::default(),
             registers: Vec::new(),
             start: 0.0,
+            skew: 0.0,
             seed: 0,
             meets: -1,
         }
