@@ -1310,6 +1310,11 @@ fn shadow_trees_and_frames_animate_as_in_chrome() {
 }
 
 #[test]
+fn what_is_in_a_drawing_animates_as_in_chrome() {
+    check("animations-in-drawings");
+}
+
+#[test]
 fn keys_are_those_of_chrome() {
     check("idb-keys");
 }
