@@ -33,8 +33,8 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Act as OfPointer, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place,
-    Saved, Size, Stores, Target, Window, Zoom,
+    Act as OfPointer, Bounds, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner,
+    Place, Saved, Size, Stores, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -255,6 +255,8 @@ pub struct Opened {
     window: Navigable,
     opener: Navigable,
     name: Name,
+    /// It is a popup, which is to stand so.
+    pub popup: Option<Bounds>,
     /// What the documents of its renderer said of their windows since then, for each of which `changes` is owed once the tab is there.
     pub then: Vec<(Root, Change)>,
 }
@@ -419,6 +421,8 @@ struct Visited {
     hides: Option<Hides>,
     /// The pictures of the visit that the window did not get yet, no more than its renderer may have unseen.
     frames: VecDeque<(Document, Frame)>,
+    /// What it said to `Input::Draws`: the number of the asking, and that of the frame.
+    drawn: Vec<(Document, u32, u32)>,
     /// What each request that the solver made was asked for, by its number.
     asked: BTreeMap<u32, AskedFor>,
     /// The style sheets and scripts that each of the renderers was given, by whether it is the visit's and by the number of its request.
@@ -576,7 +580,7 @@ const KEYS: usize = 64;
 /// Where a navigation of a page's document leads.
 pub enum Leads {
     /// This tab goes there.
-    Tab(WindowId, Target),
+    Tab(WindowId, Box<Target>),
     /// A frame does, or a document goes to a fragment of itself.
     Done,
     /// The document may not have the window go there.
@@ -1109,6 +1113,7 @@ impl Solving {
             opener,
             name,
             document,
+            popup: _,
             then: _,
         } = opened;
         let may = may && self.opens_window((id, of));
@@ -1341,6 +1346,7 @@ impl Solving {
             is_left_so: false,
             hides: None,
             frames: VecDeque::new(),
+            drawn: Vec::new(),
             asked: BTreeMap::new(),
             namers: BTreeMap::new(),
             fates: BTreeMap::new(),
@@ -1655,6 +1661,21 @@ impl Solving {
                 wants: sees.wants(),
             });
         }
+    }
+
+    /// The window wants to know which frame has the document as it is now: `is_drawn` says it, under this number.
+    pub fn draws(&mut self, (page, document): Root, number: u32) {
+        self.tells(page, document, Input::Draws { number });
+    }
+
+    /// What was asked by `draws` and is answered since this was asked last.
+    pub fn is_drawn(&mut self) -> Vec<(Root, u32, u32)> {
+        let mut all = Vec::new();
+        for (id, page) in &mut self.pages {
+            let own = page.drawn.drain(..);
+            all.extend(own.map(|(of, number, frame)| ((*id, of), number, frame)));
+        }
+        all
     }
 
     /// The person does this to the document of a tab, now. Whether there is a visit that takes it.
@@ -2030,6 +2051,7 @@ impl Solving {
                 window,
                 opener,
                 name,
+                popup,
             } => {
                 let page = self.pages.get(&by.0).expect("it speaks");
                 let visit = page.visit.as_ref().expect("the visit alone says it");
@@ -2039,6 +2061,7 @@ impl Solving {
                     window,
                     opener: opener.unwrap_or(Navigable::OWN),
                     name,
+                    popup,
                     then: Vec::new(),
                 });
             }
@@ -2396,7 +2419,7 @@ impl Solving {
             return Leads::Done;
         }
         let (shown, window) = match leads {
-            windows::Leads::Tab(tab) => return Leads::Tab(tab, to),
+            windows::Leads::Tab(tab) => return Leads::Tab(tab, Box::new(to)),
             windows::Leads::Frame(shown, window) => (shown, window),
         };
         self.goes += 1;
@@ -3295,6 +3318,14 @@ impl Visited {
             }
             Event::Said(ToHost::Drawn { document, frame }) => {
                 self.frames.push_back((document, frame));
+                return None;
+            }
+            Event::Said(ToHost::IsDrawn {
+                document,
+                number,
+                frame,
+            }) => {
+                self.drawn.push((document, number, frame));
                 return None;
             }
             Event::Said(ToHost::Socket { request, says }) => {

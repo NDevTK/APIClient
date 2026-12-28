@@ -16,6 +16,8 @@ a link without an address
 ran
 the inner one
 ran
+with altKey,ctrlKey
+ran
 false
 as a listener changed it
 false

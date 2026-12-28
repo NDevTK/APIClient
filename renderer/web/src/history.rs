@@ -20,13 +20,14 @@ use crate::kept;
 use crate::member::{Act, Built, attribute, does, steps, thread, web};
 use crate::navigation::{self, Api, By, Going, Kind};
 use crate::platform;
-use crate::request::{self, Aim, Request, Use};
+use crate::request::{self, Aim, Disposition, Request, Use};
 use crate::root;
 use crate::saving;
 use crate::security_policy;
 use crate::tasks;
 use crate::visit::{self, Entry, Happened, How};
 use crate::window;
+use crate::window_features::Features;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -392,25 +393,21 @@ pub fn open(s: &mut Step<'_, '_>) -> Next {
     if !frames::flags(s.interpreter, s.mem).may_open() {
         return Next::Return(Value::NULL);
     }
-    let word = |word: &str| {
-        let mut all = features.split([',', ' ']).map(str::trim);
-        all.any(|part| {
-            let (name, value) = part.split_once('=').unwrap_or((part, ""));
-            name.eq_ignore_ascii_case(word) && !matches!(value, "no" | "0" | "false")
-        })
-    };
-    let is_hidden = word("noreferrer");
+    let features = Features::of(&features);
+    let popup = features.popup(&window::sizes(s.interpreter, s.mem));
+    let is_hidden = features.has("noreferrer");
     let opens_alone = root::opens_alone(s.interpreter, s.mem);
     let name = match &lowered[..] {
         "" | "_blank" => "",
         _ if opens_alone => "",
         _ => &target,
     };
-    let is_alone = is_hidden || opens_alone || word("noopener");
-    let opened = (!is_alone).then(|| auxiliary::opens(s.interpreter, s.mem, name));
+    let is_alone = is_hidden || opens_alone || features.has("noopener");
+    let opened = (!is_alone).then(|| auxiliary::opens(s.interpreter, s.mem, name, popup));
     let aim = Aim {
         window: if name.is_empty() { "_blank" } else { name }.to_owned(),
         is_alone,
+        popup,
         policy: if is_hidden { "no-referrer" } else { "" }.to_owned(),
         ..Aim::default()
     };
@@ -863,13 +860,13 @@ pub fn send(s: &mut Step<'_, '_>, r: Ref<Request>) {
         (aim.window, aim.is_alone) = ("_blank".to_owned(), true);
         aim.give(s.interpreter.store, s.mem, r);
     }
-    let is_apart = aim.download.is_some() || aim.is_alone || aim.is_behind;
+    let is_apart = aim.download.is_some() || aim.is_alone || aim.stands != Disposition::Front;
     let Some(frame) = frame.or_else(|| {
         let name = match aim.window.eq_ignore_ascii_case("_blank") {
             true => "",
             false => &aim.window,
         };
-        let opens = || auxiliary::opens(s.interpreter, s.mem, name);
+        let opens = || auxiliary::opens(s.interpreter, s.mem, name, None);
         (!is_apart).then(opens).flatten()
     }) else {
         let flags = frames::flags(s.interpreter, s.mem);

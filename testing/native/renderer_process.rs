@@ -16,7 +16,8 @@ use apiclient_messages::records::{
 };
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Area, Delta, Did, How, Item, Opens, Owner, Size, Target, Window, Zoom,
+    Area, Bounds, Delta, Did, Disposition, How, Input, Item, Opens, Owner, Size, Target, Window,
+    Zoom,
 };
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, Filter, List, Mode, On, Paths,
@@ -800,7 +801,8 @@ fn a_visit_finds_what_another_left() {
         window: text(""),
         policy: Str::new("").expect("short"),
         download: None,
-        is_behind: false,
+        stands: Disposition::Front,
+        popup: None,
         other: None,
     };
     let expected = [
@@ -846,10 +848,16 @@ fn a_visit_finds_what_another_left() {
             page: size(700, 500),
             zoom: Zoom::ONE,
             scale: Zoom::ONE,
-            whole: size(710, 600),
+            whole: Bounds {
+                left: -5,
+                top: 7,
+                width: 710,
+                height: 600,
+            },
             screen: size(1600, 900),
             owner: Owner::NONE,
             is_hidden: false,
+            is_popup: false,
         },
         referrer: text("https://b.test/"),
         cookies: List::new(vec![text("c=1; Path=/")]).expect("short"),
@@ -1235,6 +1243,26 @@ fn a_page_is_drawn_where_it_is_wanted() {
         (frame.number, pixels),
         (5, vec![BLUE, BLUE, BLUE, BLUE, GREEN])
     );
+    // Who asks hears which frame has the page as it is by then, also where that is there already.
+    heard.renderer.say(&ToRenderer::Input {
+        document: Document(1),
+        at: 6000,
+        input: Input::Draws { number: 7 },
+    });
+    heard.renderer.say(&ToRenderer::Solve {
+        document: Document(1),
+        work: WORK,
+        memory: u64::MAX,
+        at: 6000,
+    });
+    let said = loop {
+        match heard.next() {
+            Event::Said(ToHost::IsDrawn { number, frame, .. }) => break [number, frame],
+            Event::Said(ToHost::Resting { .. } | ToHost::Moves { .. }) => {}
+            event => panic!("{event:?}"),
+        }
+    };
+    assert_eq!(said, [7, 5]);
     heard.end();
 }
 
