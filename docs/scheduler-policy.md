@@ -77,6 +77,19 @@ Which function is next, and how long one goes on that asked for nothing yet, is 
 
 All these numbers are placeholders: they were seen on Directus, NocoDB and MLflow, and on no live site.
 
+**A function that nobody made is called too, where it calls one that sent what it was given.** (`renderer/solver/src/callers.rs`, `inside.rs`, `renderer/js/src/inside.rs`.) A method of an interface's client sends its argument, so its request has a body of which no field is known. Who calls it makes the body, mostly in a function inside a component's `setup`, which did not come so far, or which is behind a guard whose value is known there. When a request sends an argument whole, those that call its function are looked for in the texts: by the name that the module gives it, an import among them, or by the member that it is, where the object has the same name in both places or no other function of the page is held by that name. Each is made with the scopes around it made up, and is called once: a name that is declared as a function is that function, one that is written once with a constant has it, what stands outside of all functions is the page's own, and any other is a value of which nothing is known, named by the property that the text takes it from. A call of such a value goes to the page's function of that name, if one led to a request before, and gives else one more unknown. The record names these as variables of the function, apart from arguments.
+
+What it brought (`testing/apps.mjs`, dev builds, one run each, 2026-12-28), bodies that name a field at 100M units, and in brackets the fields:
+
+| | before | with it |
+|---|---|---|
+| Open WebUI | 143 of 239 (271) | 154 of 241 (326) |
+| NocoDB | 6 of 116 (12) | 11 of 116 (28) |
+| Directus | 16 of 22 (49) | 17 of 23 (51) |
+| Airflow | 2 of 41 (3) | 4 of 41 (15) |
+
+Of NocoDB's 116, 65 are called by no script of the app, and 25 by scripts whose functions no path had made by then. Tried and dropped: going on behind what throws in a function that we call (Airflow 51 usable for 55, no field more on NocoDB), and calls of what a caller gave (NocoDB 4 of 116).
+
 A call that asked goes on in the lane of what came of calls, beside that of the calls.
 
 **A lane that brings more has more.** The requests by scripts that no path had made are counted for the work of each lane, the last two million units for the most. A lane that brings more for its work than all together has up to four times its share; the four is a placeholder. The lane of the calls begins as one that brings 700 for two million units, which is what Open WebUI's first two million gave. A request that differs in its query alone from one that was made is new the first time and then each time that there are twice as many: a poll with the time in its address is not news each minute.

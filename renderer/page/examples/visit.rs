@@ -78,6 +78,7 @@ fn main() {
             | Rest::Leaves(_)
             | Rest::Fired(_)
             | Rest::Acts(_)
+            | Rest::Whose(_)
             | Rest::Gave => None,
             Rest::Ask(asked) => {
                 let address = pages.sent(&world, asked).address;

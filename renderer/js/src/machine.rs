@@ -322,7 +322,7 @@ machines! {
     /// `reads::member` of the object in the first cell under the unknown text in the second.
     MemberOf = reads::member, 0;
     /// `call::call_of_page` of the function in the first cell.
-    CallUnknown = call::call_of_page, 0;
+    CallUnknown = call::call_of_page, 1;
     NameIn = reads::name_in, 0;
     OwnNameIn = reads::own_name_in, 0;
     OfSpot = reads::of_spot, 0;
