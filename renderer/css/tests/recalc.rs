@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 /// What a rule asks, each with a declaration that nothing else has.
-const SELECTORS: [&str; 78] = [
+const SELECTORS: [&str; 80] = [
     ".a:has(.b) .c",
     ".b:has(> .c) + *",
     "p:is(:where(.a):has(.c) *)",
@@ -105,6 +105,8 @@ const SELECTORS: [&str; 78] = [
     ".a > :is(.b:has(> *), :has(.c > *)) ~ :is(.a:has(> *), :has(.b > *))",
     ".c :has(.a) + *",
     "ul > .a:not(:has(.b)) .c",
+    ".b[data-k]:has([data-k=v]) *",
+    "div.a:is(.b, #x):has(.c) ~ .a > *",
 ];
 
 /// One of so many of the rules, so that one does not hide that another was not asked again.

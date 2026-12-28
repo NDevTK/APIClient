@@ -42,7 +42,7 @@ pub fn take(at: usize) -> f64 {
     std::mem::take(&mut NOTES.lock().unwrap()[at])
 }
 
-pub static TOTALS: std::sync::Mutex<[f64; 16]> = std::sync::Mutex::new([0.0; 16]);
+pub static TOTALS: std::sync::Mutex<[f64; 24]> = std::sync::Mutex::new([0.0; 24]);
 thread_local! {
     static STACK: std::cell::RefCell<(Vec<usize>, f64)> = const { std::cell::RefCell::new((Vec::new(), 0.0)) };
 }
