@@ -42,11 +42,20 @@ pub struct Record {
     pub members: Vec<RowKey>,
 }
 
-/// Whether the page sends `a`.
+impl Record {
+    /// Whether no part of the path has a name and the page did not send it: a client's own function, called with nothing known.
+    pub fn says_nothing(&self) -> bool {
+        let path = self.view.main.split('?').next().unwrap_or_default();
+        let mut parts = path.split('/').filter(|part| !part.is_empty());
+        !matches!(self.view.mark, Some(Mark::Sent(_))) && parts.all(|part| part.starts_with('<'))
+    }
+}
+
+/// How near the page's code came to sending `a`. That one was sent is the zone's word alone, of what it sent: an unforced path of the solver may
+/// rest on what no person did.
 fn mark(a: &ApiRow) -> Mark {
     match a.provenance {
-        Provenance::Observed => Mark::Sent(Vec::new()),
-        Provenance::Derived => Mark::Unsent,
+        Provenance::Observed | Provenance::Derived => Mark::Unsent,
         Provenance::Forced => Mark::Checked,
     }
 }
@@ -54,7 +63,6 @@ fn mark(a: &ApiRow) -> Mark {
 /// What a mark says, for the text filter.
 pub fn marked(mark: &Mark) -> String {
     match mark {
-        Mark::Sent(answers) if answers.is_empty() => "sent".to_owned(),
         Mark::Sent(answers) => format!("sent, {}", answers.join(", ")),
         Mark::Unsent => "not sent yet".to_owned(),
         Mark::Checked => "behind a check".to_owned(),
@@ -112,16 +120,20 @@ fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
     }
     // What came back, each kind once.
     let answer = |r: &ObservedRequest| match &r.outcome {
-        Outcome::Answered { status, .. } => status.to_string(),
-        Outcome::NetworkError(_) => "not answered".to_owned(),
-        Outcome::Declined(_) => "held back".to_owned(),
+        Outcome::Answered { status, .. } => Some(status.to_string()),
+        Outcome::NetworkError(_) => Some("not answered".to_owned()),
+        Outcome::Declined(_) => None,
     };
     let requests = || sent.iter().flat_map(|o| &o.requests);
-    let answers = requests().map(answer).collect::<BTreeSet<String>>();
+    let answers = requests().filter_map(answer).collect::<BTreeSet<String>>();
     if requests().any(|r| !r.cookies.is_empty()) {
         said.push("with cookies".to_owned());
     }
-    (said, Mark::Sent(answers.into_iter().collect()))
+    let mark = match answers.is_empty() {
+        true => Mark::Held,
+        false => Mark::Sent(answers.into_iter().collect()),
+    };
+    (said, mark)
 }
 
 /// What the person's page sent to an address no record's endpoint takes.
@@ -163,6 +175,16 @@ pub fn observed(o: &ObservedRow) -> Record {
         text,
         members: Vec::new(),
     }
+}
+
+/// Whether the page sends it with cookies, as far as some sighting's credentials mode and origin say (Fetch §2.2.5).
+pub fn has_cookies(a: &ApiRow) -> bool {
+    let is_own = || a.destinations.iter().any(|of| of == "same-origin");
+    a.credentials.iter().flatten().any(|mode| match &mode[..] {
+        "include" => true,
+        "same-origin" => is_own(),
+        _ => false,
+    })
 }
 
 pub fn api(a: &ApiRow) -> Record {
@@ -209,6 +231,7 @@ pub fn api(a: &ApiRow) -> Record {
     let sources: Vec<String> = roots.iter().chain(inputs).cloned().collect();
     let sources = plain_words::sources(&sources, &a.partition);
     engine.push(&sources);
+    engine.extend(view.fields.iter().map(|f| &f.name[..]));
     engine.extend(view.fields.iter().filter_map(|f| f.example.as_deref()));
     engine.extend(said.iter().map(String::as_str));
     let text = lower(&engine);
@@ -357,13 +380,16 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
     if read.len() > 1 {
         said.push(format!("{} requests", read.len()));
     }
-
-    let main = called(&best.view.main, g.key.operation.as_ref());
-    let fields = {
+    let (fields, others) = {
         let records: Vec<&ApiRow> = records.iter().map(|(_, a)| *a).collect();
         let sent: Vec<&ObservedRow> = sent.iter().map(|(_, o)| *o).collect();
         row_parts::endpoint(g, &records, &sent)
     };
+    if others > 0 {
+        said.push(format!("other fields in {others} more"));
+    }
+
+    let main = called(&best.view.main, g.key.operation.as_ref());
     let mut words: Vec<String> = rows.iter().map(|r| r.text.clone()).collect();
     words.extend(sent.iter().map(|(_, o)| observed(o).text));
     words.push(main.to_lowercase());

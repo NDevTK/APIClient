@@ -33,9 +33,11 @@ WebP, AVIF, BMP, ICO and SVG, the first picture of an animation alone.
 | Not sent | The requests that were worked out and not sent, by origin and reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
 | Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |
 
-A record opens to its details: the request with the values to fill in, where each value comes from, what an attacker
-can choose, and the steps that lead there. A request can be copied as an address, `curl`, `fetch()` or HTTP, or filled in and
-sent from the panel.
+A record opens to its details: what the request needs, such as a key, cookies or its origin, each field with a value to use and
+where that comes from, what an attacker can choose, and the questions of the page that lead there. A value that nobody has is
+marked as made up. A request can be copied as an address, `curl`, `fetch()` or HTTP. **Send…** opens it as a form with a field for
+each value; what you send goes out as the page would send it, after the window has shown it to you where it takes your cookies or
+may change something.
 
 **PoC page** copies the steps as one HTML file an attacker would host. Its buttons open the page and post the messages. What
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
