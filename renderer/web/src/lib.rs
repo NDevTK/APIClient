@@ -25,6 +25,7 @@ pub mod collection;
 pub mod coming;
 mod command;
 pub mod computed;
+pub mod context_menu;
 pub mod control;
 pub mod convert;
 pub mod cookie;
@@ -38,6 +39,7 @@ pub mod devices;
 mod dialog;
 mod direction;
 pub mod document;
+pub mod editing;
 pub mod element;
 pub mod encoding;
 pub mod event;
@@ -314,6 +316,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Blob, &[blob::BLOB]),
     (Home::BroadcastChannel, &[broadcast::CHANNEL]),
     (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
+    (Home::Clipboard, &[editing::clipboard::CLIPBOARD]),
     (Home::CaretPosition, &[view::CARET]),
     (Home::Cache, &[caches::CACHE]),
     (Home::CacheStorage, &[caches::STORAGE]),
@@ -573,7 +576,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NavigationHistoryEntry, &[navigation::ENTRY]),
     (Home::NavigationPrecommitController, &[navigation::CONTROLLER]),
     (Home::NavigationTransition, &[navigation::TRANSITION]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_session::NAVIGATOR]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_session::NAVIGATOR, editing::clipboard::NAVIGATOR]),
     (Home::NavigatorUAData, &[browser::HINTS]),
     (Home::NetworkInformation, &[browser::CONNECTION]),
     (Home::Node, &[node::MEMBERS]),

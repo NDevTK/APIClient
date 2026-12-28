@@ -69,14 +69,14 @@ impl Glyphs {
 }
 
 /// Those that these units of a text have, from the left end of its baseline on. `alpha`: that of the text's colour. `spread`: what their line
-/// adds to them.
+/// adds to them. `part`: only those of letters from the one unit to before the other.
 pub fn drawn(
     (faces, pictures): (&mut FaceTable, Pictures<'_>),
     style: &TextStyle,
     text: &[u16],
     units: Units,
     at: [f32; 2],
-    (alpha, spread): (u8, Option<&Spread>),
+    (alpha, spread, part): (u8, Option<&Spread>, [u32; 2]),
 ) -> Glyphs {
     let mut all = faces.glyphs(style, text, units.clone());
     if let Some(spread) = spread {
@@ -86,6 +86,7 @@ pub fn drawn(
             glyph.at[0] += moves[(glyph.unit - start) as usize];
         }
     }
+    all.retain(|glyph| (part[0]..part[1]).contains(&glyph.unit));
     placed(all, style, pictures, at, alpha)
 }
 

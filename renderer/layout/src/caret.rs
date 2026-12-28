@@ -4,14 +4,13 @@
 //! takes the one that the point is beside, and of that the piece: above the first line it is at the start of that, and below the last at
 //! the end.
 //!
-//! Residual. Not covered: the text of a control, which has no boxes here. The next diff builds: the shadow tree that Chrome has in an
-//! `input`. Absence shows as: a place before or behind an `input` for a point in its text.
+//! The text of a field has no nodes, so a place in that is asked for apart: `in_field`.
 
 use crate::fragment::{FragmentId, Line, Parts, Piece, Point, Shows};
 use crate::justify::widened;
 use crate::lines::is_nothing;
 use crate::order::Unit;
-use crate::place::{Advances, Laid, text_places};
+use crate::place::{Advances, Laid, Lined, text_places};
 use crate::store::BoxId;
 use crate::tree::{Content, Inline, Item, ShownId};
 use renderer_dom::node::Node;
@@ -148,6 +147,44 @@ pub fn at(laid: Laid<'_>, unit: Unit, point: [f64; 2], advances: Advances<'_>) -
             }
             _ => return Some((shown.of, 0)),
         }
+    }
+}
+
+/// The unit of a field's text that is next to a point on the page.
+pub fn in_field(lined: Lined<'_>, point: [f64; 2], advances: Advances<'_>) -> u32 {
+    let (inline, lines) = (lined.inline, lined.lines);
+    let point = [0, 1].map(|axis: usize| point[axis] - lined.origin[axis].pixels());
+    let is_at =
+        |line: &&Line| (line.top.pixels()..(line.top + line.height).pixels()).contains(&point[1]);
+    if let Some(line) = lines
+        .iter()
+        .find(is_at)
+        .filter(|line| line.pieces.is_empty())
+    {
+        return line.unit;
+    }
+    let Some((row, mut place, mut side)) = nearest(inline, lines, point) else {
+        return 0;
+    };
+    let piece = row.pieces[place];
+    if let (Side::Near, Shows::Text(start, end)) = (side, piece.shows) {
+        let found = unit_at(inline, (row.of, piece), point[0], advances);
+        if found != start && found != end {
+            return found;
+        }
+        (place, side) = row.at_edge(place, (found == start) != piece.is_rtl());
+    }
+    let piece = row.pieces[place];
+    match (piece.shows, &inline.items[piece.item as usize]) {
+        (Shows::Text(start, _), Item::Break(_)) => start,
+        (Shows::Text(start, end), _) => {
+            if side == Side::End {
+                end
+            } else {
+                start
+            }
+        }
+        _ => 0,
     }
 }
 
