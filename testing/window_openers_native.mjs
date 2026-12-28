@@ -160,7 +160,6 @@ let text = '';
 host.stderr.on('data', (d) => { text += d; });
 host.stdin.on('error', () => { /* it ended, which `close` reads */ });
 const ended = new Promise((r) => host.on('close', (code, signal) => r(signal ?? String(code))));
-host.stdin.write('wait 300\nkey F12 F12 123\n');
 await goes(async (x, y) => { host.stdin.write(`move ${x} ${TOP + y}\npress\nrelease\n`); });
 host.kill('SIGTERM');
 const kill = setTimeout(() => host.kill('SIGKILL'), 20000);

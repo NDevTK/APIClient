@@ -894,6 +894,7 @@ impl Making<'_> {
                 self.set(id, &one);
             }
         }
+        // css-values-4 §6.1 has its lengths by the element's own font. Chrome 159 has them by the parent's, as here.
         if let Some(zoom) = zoom {
             self.set(ids.zoom, &zoom);
             let own = self.get(ids.zoom).number();

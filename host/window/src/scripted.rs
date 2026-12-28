@@ -181,8 +181,8 @@ fn display(width: f64, height: f64) -> Display {
     }
 }
 
-/// The window the script opens on, before any `resize`.
-const OPENED: (f64, f64) = (1400.0, 900.0);
+/// The window the script opens on where nothing says another size, before any `resize`.
+const OPENED: [u32; 2] = [1400, 900];
 
 /// What the loop is handed: a wake of another thread, the acts of the script's next line, or a line that is no act.
 #[doc(hidden)]
@@ -196,6 +196,7 @@ pub enum Told {
 /// its last act led to makes the next one then.
 pub fn run_scripted<S: Shell>(
     script: impl BufRead + Send + 'static,
+    size: Option<[u32; 2]>,
     make: impl FnOnce(Waker) -> S,
 ) {
     clipboard::is_apart();
@@ -211,7 +212,7 @@ pub fn run_scripted<S: Shell>(
             });
         }
     });
-    let mut size = OPENED;
+    let mut size = <(f64, f64)>::from(size.unwrap_or(OPENED).map(f64::from));
     let mut look = Look::default();
     let mut pixels = Pixels::default();
     let mut down = Modifiers::default();
@@ -390,7 +391,7 @@ mod tests {
     fn a_scripts_acts_reach_the_shell_in_order() {
         let script = "# the panel\nkey F12 F12 123\n\nresize 800 600\nmove 5 6\npress\nrelease\npress secondary\nwheel 0 -120\ndown Shift ShiftLeft 16\nkey \\s Space 32 \\s\nup Shift ShiftLeft 16\nwait 1\nclose\n";
         // It returns, so the shell's close reached it: the script's last act was seen.
-        run_scripted(script.as_bytes(), |w| Seen(Vec::new(), Some(w)));
+        run_scripted(script.as_bytes(), None, |w| Seen(Vec::new(), Some(w)));
     }
 
     #[test]
