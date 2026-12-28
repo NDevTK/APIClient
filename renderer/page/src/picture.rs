@@ -675,6 +675,11 @@ impl Painting {
                 Poll::Ready(There::Yes) => {}
                 Poll::Ready(There::Comes | There::Never) => return Poll::Ready(None),
             }
+            if faces.table().takes_late() {
+                // Nothing of it stays for the next one.
+                parts.painted = Default::default();
+                return Poll::Ready(None);
+            }
             let shows = one.shows.as_mut();
             let holes = shows.map(|of| {
                 let holes = std::mem::take(&mut of.painted.holes);
