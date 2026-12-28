@@ -4,6 +4,7 @@
 use crate::editing::edits::Kind;
 use crate::editing::steps::Place;
 use crate::platform;
+use crate::state::States;
 use crate::window;
 use renderer_dom::node::{self, Node};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -160,17 +161,38 @@ pub fn closes(interpreter: &Interpreter<'_>, mem: &mut Mem) {
 /// Whether there is something to undo, or to do again.
 pub fn has(interpreter: &Interpreter<'_>, mem: &Mem, is_again: bool) -> bool {
     let stacks = stacks(interpreter, mem);
-    stacks.is_some_and(|both| last(mem, both[usize::from(is_again)]).is_some())
+    stacks.is_some_and(|both| {
+        let cells = *mem.get(both[usize::from(is_again)]).cells;
+        cells
+            .iter(mem)
+            .any(|entry| !is_gone(interpreter, mem, Row::at(entry)))
+    })
+}
+
+/// Whether a step is of a field that left the document: its editor is no more. One of a host stays.
+fn is_gone(interpreter: &Interpreter<'_>, mem: &Mem, entry: Entry) -> bool {
+    let states = States {
+        store: interpreter.store,
+        mem,
+    };
+    let host = host(mem, entry);
+    states.is_one(host, &["input", "textarea"]) && !node::is_connected(mem, host)
 }
 
 /// Takes the step that is undone or done again next, which the other of the two has then.
 pub fn takes(interpreter: &Interpreter<'_>, mem: &mut Mem, is_again: bool) -> Option<Entry> {
     let both = stacks(interpreter, mem)?;
     let (from, to) = (both[usize::from(is_again)], both[usize::from(!is_again)]);
-    let entry = last(mem, from)?;
-    let cells = std::mem::take(&mut mem.edit(from).cells);
-    let count = cells.len() - 1;
-    mem.edit(from).cells = cells.cut(mem, count);
+    let mut entry;
+    loop {
+        entry = last(mem, from)?;
+        let cells = std::mem::take(&mut mem.edit(from).cells);
+        let count = cells.len() - 1;
+        mem.edit(from).cells = cells.cut(mem, count);
+        if !is_gone(interpreter, mem, entry) {
+            break;
+        }
+    }
     set(mem, entry, Cell::Open as usize, Value::FALSE);
     Row::push(mem, to, Row::value(entry));
     Some(entry)

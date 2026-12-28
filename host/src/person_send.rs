@@ -187,6 +187,7 @@ mod tests {
                 sandbox: Flags::NONE,
                 embedder: crate::embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
+                permissions: Arc::default(),
             },
             top_level_site: site.to_owned(),
             place: "the page".to_owned(),

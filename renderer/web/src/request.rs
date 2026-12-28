@@ -942,7 +942,8 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
         Some(reply) if purpose.gets() == Gets::Image => {
             let drawn = reply.is_drawing().then(|| fragment_of(&address));
             let file = reads.and_then(|reads| reads.read(reply.body, drawn));
-            file.map_or(Value::NULL, |file| image(mem, &file))
+            let now = mem.get(interpreter.path).time;
+            file.map_or(Value::NULL, |file| image(mem, &file, now))
         }
         // Chrome 159 has no words of a decoder for a file of no bytes.
         Some(reply) if purpose.gets() == Gets::Media && reply.body.is_empty() => Value::NULL,
@@ -1502,8 +1503,11 @@ pub struct FrameOf {
     pub name: String,
     /// What its attribute `sandbox` forbids the document, and what stands around it in this renderer.
     pub sandbox: Flags,
-    /// The attribute `allow`.
+    /// The attribute `allow`, whether there is one `allowfullscreen`, and the "declared origin" of Permissions Policy, or nothing for one that is
+    /// no one else's.
     pub allow: String,
+    pub allows_full_screen: bool,
+    pub declared: String,
     pub replaces: bool,
     /// The number by which who runs the page has the navigation, where one of another renderer began it, and else 0: see `frames::goes`.
     pub goes: u32,
@@ -1524,6 +1528,11 @@ impl FrameOf {
             name: aim.window,
             sandbox: frame.map_or(Flags::NONE, given),
             allow: attribute("allow").unwrap_or_default(),
+            allows_full_screen: attribute("allowfullscreen").is_some(),
+            declared: match frame.map_or(Value::HOLE, |frame| mem.get(frame).declared) {
+                Value::HOLE => String::new(),
+                declared => text::whole(store, mem, declared).to_string(),
+            },
             replaces: aim.replaces,
             goes: aim.other,
         }
@@ -1699,6 +1708,7 @@ pub struct ImageFile {
     pub size: [f64; 2],
     /// By which who draws the page knows it.
     pub name: u32,
+    pub bytes: u64,
     /// Of one that is drawn in any size.
     pub sides: Option<Sides>,
 }
@@ -1715,6 +1725,7 @@ impl ImageFile {
         ImageFile {
             size: size.map(f64::from),
             name,
+            bytes: 0,
             sides: None,
         }
     }
@@ -1738,22 +1749,49 @@ impl ImageFile {
         ImageFile {
             size: [0, 1].map(|i| number(i).expect("an image has a size")),
             name: number(2).expect("an image has a name") as u32,
-            sides: (cells.len() > 3).then(|| Sides {
-                size: [said(3), said(4)],
-                ratio: said(5),
+            bytes: number(3).expect("its file has a length") as u64,
+            sides: (cells.len() > 5).then(|| Sides {
+                size: [said(5), said(6)],
+                ratio: said(7),
             }),
         }
     }
+
+    /// What an element shows that has the answer to this request: the image of its file, or for a video no picture as large as that. None
+    /// while there is no answer, or for a file that is no image.
+    pub fn of_answer(mem: &Mem, r: Ref<Request>) -> Option<ImageFile> {
+        let answer = mem.get(r.some()?).answer;
+        let cells = *mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
+        if mem.get(r).purpose() != Use::Media {
+            return Some(ImageFile::read(mem, cells));
+        }
+        let side = |i| cells.get(mem, i).and_then(Value::as_number);
+        Some(ImageFile {
+            size: [side(0)?, side(1)?],
+            name: 0,
+            bytes: 0,
+            sides: None,
+        })
+    }
+
+    /// When it was there, by the clock of the path that had it.
+    pub fn loaded(mem: &Mem, cells: Cells<Value>) -> f64 {
+        let time = cells.get(mem, 4).and_then(Value::as_number);
+        time.expect("it came at some time")
+    }
 }
 
-/// The value of an image as `answer` takes it: its size and its name, and of a drawing its natural dimensions, null for one that it has not.
-pub fn image(mem: &mut Mem, file: &ImageFile) -> Value {
+/// The value of an image as `answer` takes it: its size, its name, how many bytes its file has and when it came, and of a drawing its natural
+/// dimensions, null for one that it has not.
+pub fn image(mem: &mut Mem, file: &ImageFile, loaded: f64) -> Value {
     let ImageFile {
         size: [width, height],
         name,
+        bytes,
         sides,
     } = *file;
-    let mut all = [width, height, name.into()].map(Value::number).to_vec();
+    let all = [width, height, name.into(), bytes as f64, loaded];
+    let mut all = all.map(Value::number).to_vec();
     if let Some(Sides {
         size: [width, height],
         ratio,

@@ -83,6 +83,20 @@ pub fn behind(items: &[Item], at: usize) -> usize {
     at
 }
 
+/// What stands between the commas of a list, or of the arguments of a function; one in a function belongs to that.
+pub fn between_commas(items: &[Item]) -> Vec<&[Item]> {
+    let (mut all, mut start, mut at) = (Vec::new(), 0, 0);
+    while at < items.len() {
+        if items[at] == Item::Comma {
+            all.push(&items[start..at]);
+            start = at + 1;
+        }
+        at = behind(items, at);
+    }
+    all.push(&items[start..]);
+    all
+}
+
 impl Writer<'_> {
     fn put(&mut self, text: &str) {
         self.to.extend(text.encode_utf16());

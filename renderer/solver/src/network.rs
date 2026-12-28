@@ -11,7 +11,7 @@
 use crate::breakout::NOTHING;
 use crate::explorer::{Did, Explorer, Here, Item, Waiting};
 use crate::queue::{Rank, To};
-use crate::stand::Stand;
+use crate::stand::{Stand, drifts};
 use crate::step::Step;
 use crate::table::Table;
 use crate::trail::Trail;
@@ -252,6 +252,8 @@ pub(crate) enum Then {
     /// comes before any answer: HTML §8.1.7.3 has the event loop go on while a fetch is out, and one may never end. In milliseconds since
     /// the page began, by [`Explorer::clock`]; none where nothing else is due.
     Rests(u32, Option<f64>),
+    /// It is made again, and its page waits where it went on: see [`drifts`].
+    Drifts,
 }
 
 impl Requests {
@@ -725,6 +727,19 @@ impl Explorer<'_> {
                 return Then::Gives;
             }
             return Then::Goes;
+        }
+        if let Some(given) = here.awaits_request()
+            && passes.is_none()
+        {
+            let sent = &self.network.entries[given.open.entry as usize].sent;
+            let at = given.at - self.pages.interpreter.start;
+            drifts(&format!(
+                "{} {} has its answer at {at} ms and is not asked for: {}",
+                sent.method,
+                sent.address,
+                here.says_replay()
+            ));
+            return Then::Drifts;
         }
         let has_left = here.way.composing.has_left();
         if here.is_made_again() && !has_left && passes.is_some() {

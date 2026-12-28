@@ -485,3 +485,25 @@ fn a_click_behind_no_reply_sends_what_the_page_has() {
         assert_eq!(sent[2], r#"{"email":"{}","role":"viewer"}"#);
     }
 }
+
+/// No member of what JSON spells is a function, so what a client asks any body for, as whether it is a stream, says nothing of the one it sends.
+#[test]
+fn no_member_is_a_function() {
+    let script = "const is = f => typeof f === 'function';
+        window.send = data => { if (is(data.pipe) || !is(data.append) && 'symbol' == typeof data) fetch('stream'); else fetch('send'); };";
+    let store = renderer_page::asked_store();
+    let markup = format!("<!doctype html><body><script>{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
+    for _ in 0..200 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    let all: Vec<_> = explorer
+        .records
+        .iter()
+        .map(|of| parts(of)[1].clone())
+        .collect();
+    assert_eq!(all, [format!("{ADDRESS}send")]);
+}

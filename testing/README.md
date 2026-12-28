@@ -120,6 +120,9 @@ cargo build --release -p renderer-solver --example explore
 node testing/apps.mjs --explore <target directory>/release/examples/explore --dir <directory> [--list] [open-webui]
 ```
 
+`.github/workflows/apps.yml` does so each day for one of them in turn, for 500 million units and once more with the worlds of all paths let go
+every 27 million, and puts the table on the `ci-results` branch. It is red where the program ended early.
+
 `testing/apps_window.mjs` opens the same apps in the window as a person does, clicks, types and scrolls, and fails where a process ended or
 nothing is shown. Each build of `programs.yml` runs it, so it reads every landing on real pages:
 

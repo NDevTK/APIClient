@@ -195,6 +195,8 @@ pub struct Web {
     pub keyframes: Machine,
     pub comes_near: Machine,
     pub paints: Machine,
+    pub largest: Machine,
+    pub shifts: Machine,
     pub buffer_full: Machine,
     pub tells: Machine,
     pub fire: Machine,
@@ -338,6 +340,9 @@ pub struct Web {
     /// `editing::edits`: has the tree have the changes of a command, and does one.
     pub edits: Machine,
     pub does_edit: Machine,
+    /// `editing::field_commands`, and `editing::exec`: does a command of a script.
+    pub does_in_field: Machine,
+    pub executes: Machine,
     pub turns_back: Machine,
     /// `editing::clipboard`.
     pub copies: Machine,
@@ -904,6 +909,11 @@ fn does_judged(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Resul
 /// Web IDL §3.7.7.1.1 Default toJSON operation: a new object with the attributes of the interface and of those it inherits from, by
 /// their getters, which run no code of the page. An interface that has the operation has no attribute of a type without a JSON form.
 pub fn to_json(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    to_json_of(call, |_| true)
+}
+
+/// The same of the attributes alone that `has` says.
+pub fn to_json_of(call: &mut Call<'_, '_>, has: fn(&str) -> bool) -> Result<Value, Stop> {
     let web = web(call.interpreter.store);
     let mut chain = vec![web.home(call.data())];
     while let Some(above) = chain[chain.len() - 1].interface().parent {
@@ -917,7 +927,7 @@ pub fn to_json(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         .object_of(call.mem, Class::Ordinary, above, &[]);
     for home in chain.into_iter().rev() {
         let getters = web.bound.iter();
-        for bound in getters.filter(|of| of.home == home && of.side == Side::Get) {
+        for bound in getters.filter(|of| of.home == home && of.side == Side::Get && has(of.name)) {
             let value = does_judged(call, bound, &[])?;
             let key = Key::of(
                 call.interpreter.store,
@@ -1065,6 +1075,8 @@ pub fn tables(is_asked: bool) -> Tables {
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
     let buffer_full = machine(&mut tables, "buffer full", 2, crate::performance::full);
     let paints = machine(&mut tables, "paints", 2, crate::paint_timing::marks);
+    let largest = machine(&mut tables, "largest", 2, crate::largest_paint::looks);
+    let shifts = machine(&mut tables, "shifts", 4, crate::layout_shift::looks);
     let comes_near = machine(
         &mut tables,
         "comes_near",
@@ -1351,13 +1363,20 @@ pub fn tables(is_asked: bool) -> Tables {
     );
     let edits = machine(&mut tables, "edits", 2, crate::editing::edits::applies);
     let does_edit = machine(&mut tables, "does_edit", 3, crate::editing::edits::does);
+    let does_in_field = machine(
+        &mut tables,
+        "does_in_field",
+        2,
+        crate::editing::field_commands::does,
+    );
+    let executes = machine(&mut tables, "executes", 2, crate::editing::exec::executes);
     let turns_back = machine(
         &mut tables,
         "turns_back",
         2,
         crate::editing::edits::turns_back,
     );
-    let copies = machine(&mut tables, "copies", 1, crate::editing::clipboard::copies);
+    let copies = machine(&mut tables, "copies", 2, crate::editing::clipboard::copies);
     let pastes = machine(&mut tables, "pastes", 1, crate::editing::clipboard::pastes);
     let selection_scrolls = machine(
         &mut tables,
@@ -1480,6 +1499,8 @@ pub fn tables(is_asked: bool) -> Tables {
         placeholder,
         comes_near,
         paints,
+        largest,
+        shifts,
         buffer_full,
         tells,
         fire,
@@ -1591,6 +1612,8 @@ pub fn tables(is_asked: bool) -> Tables {
         selects,
         edits,
         does_edit,
+        does_in_field,
+        executes,
         turns_back,
         copies,
         pastes,

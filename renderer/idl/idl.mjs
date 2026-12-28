@@ -146,6 +146,7 @@ const INTERFACES = `
   Element
   ErrorEvent
   Event
+  EventCounts
   EventSource
   EventTarget
   External
@@ -182,6 +183,9 @@ const INTERFACES = `
   KeyboardEvent
   KeyboardLayoutMap
   KeyframeEffect
+  LargestContentfulPaint
+  LayoutShift
+  LayoutShiftAttribution
   Location
   Lock
   LockManager
@@ -229,6 +233,8 @@ const INTERFACES = `
   Path2D
   Performance
   PerformanceEntry
+  PerformanceEventTiming
+  PerformanceLongTaskTiming
   PerformanceMark
   PerformanceMeasure
   PerformanceNavigation
@@ -287,6 +293,7 @@ const INTERFACES = `
   SubmitEvent
   SubtleCrypto
   SVG*
+  TaskAttributionTiming
   TaskController
   TaskPriorityChangeEvent
   TaskSignal

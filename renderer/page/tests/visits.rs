@@ -8,7 +8,7 @@ use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::others::{Does, To};
 use renderer_page::{
-    Aim, Area, Around, Became, Changed, Entry, Flags, Happened, How, Leaves, Navigated,
+    Aim, Area, Around, Became, Changed, Entry, Flags, Happened, How, Inherited, Leaves, Navigated,
     NavigationType, Pages, Rest, Sizes, TextPiece, Timing, Visit,
 };
 
@@ -660,6 +660,7 @@ fn a_framed_page_finds_what_is_around_it() {
         sandbox: Flags::NONE,
         base: "",
         own: "",
+        withheld: Inherited::default(),
         is_cross_site: true,
         opens_alone: false,
         site: "https://top.test",
@@ -753,6 +754,7 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
         sandbox: Flags::NONE,
         base: "",
         own: "",
+        withheld: Inherited::default(),
         is_cross_site: true,
         opens_alone: false,
         site: "https://top.test",
@@ -819,6 +821,7 @@ fn a_port_goes_to_another_renderer() {
         sandbox: Flags::NONE,
         base: "",
         own: "",
+        withheld: Inherited::default(),
         is_cross_site: true,
         opens_alone: false,
         site: "https://top.test",
@@ -889,6 +892,7 @@ fn documents_beside_each_other_are_in_one_world() {
         sandbox: Flags::NONE,
         base: "",
         own: "",
+        withheld: Inherited::default(),
         is_cross_site: true,
         opens_alone: false,
         site: "https://b.test",
