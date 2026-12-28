@@ -25,7 +25,7 @@ use renderer_dom::custom::{self, Agent, Walk};
 use renderer_dom::focus as kept;
 pub use renderer_dom::node::is_connected;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, Tree, observe, raised, shadow};
+use renderer_dom::{Kind, Tree, observe, pointed, raised, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -656,6 +656,7 @@ fn has_walks(mem: &Mem, r: Ref<Node>) -> bool {
 pub fn leaves(store: &Store, mem: &mut Mem, r: Ref<Node>) {
     animation::css::left(store, mem, r);
     raised::leaves(mem, r);
+    pointed::leaves(store, mem, r);
     shadow::child_changes(store, mem, r);
     stylesheet::child_changes(store, mem, r);
     shadow::leaves(store, mem, r);

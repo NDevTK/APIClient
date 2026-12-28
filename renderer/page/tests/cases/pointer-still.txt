@@ -1,0 +1,63 @@
+# Google Chrome for Testing 159.0.8154.112
+pointerover d2 100 120 0 0 -1 0 null
+mouseover d2 100 120 0 0 0 0 null
+pointermove d2 100 120 0 0 -1 0 null
+mousemove d2 100 120 0 0 0 0 null
+scrolled
+pointerout d2 100 120 0 0 -1 0 d8
+pointerover d8 100 120 0 0 -1 0 d2
+mouseout d2 100 120 0 0 0 0 d8
+mouseover d8 100 120 0 0 0 0 d2
+scroll #document
+scrollend #document
+over HTML,BODY,d8
+inserted
+over HTML,BODY,d8
+moved away
+over HTML,BODY,d8
+back by a transform
+pointerout d8 100 120 0 0 -1 0 box
+pointerover box 100 120 0 0 -1 0 d8
+mouseout d8 100 120 0 0 0 0 box
+mouseover box 100 120 0 0 0 0 d8
+over HTML,BODY,box
+taken away
+pointerover d8 100 120 0 0 -1 0 BODY
+mouseover d8 100 120 0 0 0 0 BODY
+over HTML,BODY,d8
+taken away with what is around it
+over HTML,BODY,d8
+and seen
+pointerout d8 100 120 0 0 -1 0 b
+pointerover b 100 120 0 0 -1 0 d8
+mouseout d8 100 120 0 0 0 0 b
+mouseover b 100 120 0 0 0 0 d8
+over HTML,BODY,d8,b
+gone
+pointerover d8 100 120 0 0 -1 0 d8
+mouseover d8 100 120 0 0 0 0 d8
+over HTML,BODY,d8
+the frame comes
+over HTML,BODY,d8
+and is seen
+pointerout d8 100 120 0 0 -1 0 IFRAME
+pointerover IFRAME 100 120 0 0 -1 0 d8
+mouseout d8 100 120 0 0 0 0 IFRAME
+mouseover IFRAME 100 120 0 0 0 0 d8
+in the frame pointerover p2 100 120 0 0 -1 0 null
+in the frame mouseover p2 100 120 0 0 0 0 null
+over HTML,BODY,IFRAME
+another thing in it
+in the frame pointerout p2 100 120 0 0 -1 0 p3
+in the frame pointerover p3 100 120 0 0 -1 0 p2
+in the frame mouseout p2 100 120 0 0 0 0 p3
+in the frame mouseover p3 100 120 0 0 0 0 p2
+over HTML,BODY,IFRAME
+and that is seen
+over HTML,BODY,IFRAME
+a text in it
+over HTML,BODY,IFRAME
+the frame goes
+pointerover d8 100 120 0 0 -1 0 BODY
+mouseover d8 100 120 0 0 0 0 BODY
+over HTML,BODY,d8
