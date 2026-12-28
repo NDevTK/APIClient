@@ -230,6 +230,8 @@ pub struct Session {
     zooms: ZoomLevels,
     solving: Solving,
     tabs: TabStripModel<Tab>,
+    /// The address of the first page, until the window was painted.
+    first: Option<String>,
     /// Those that were closed and may come again, the last one last.
     closed: Vec<Closed>,
     /// The browser's own menu that is open, by its number, with the document that it is for and what that says is there; and how many there were.
@@ -268,6 +270,7 @@ pub struct Session {
 impl View {
     fn toggle_panel(&mut self) {
         self.is_panel_open ^= true;
+        self.panel_width.shuts(!self.is_panel_open);
         self.panel_page.own.is_asked();
     }
 
@@ -431,6 +434,7 @@ impl Session {
             is_over: false,
             ends_by: None,
             singleton: None,
+            first: None,
         }
     }
 
@@ -441,7 +445,12 @@ impl Session {
     }
 
     /// Shows the session in a window.
-    pub fn show(&mut self, link: Link, confirm: ConfirmLink, panel_width: PanelWidth) {
+    pub fn show(
+        &mut self,
+        link: Link,
+        confirm: ConfirmLink,
+        (panel_width, is_panel_open): (PanelWidth, bool),
+    ) {
         self.zone.asks_person();
         self.net.asks_person();
         // A window that has closed takes no waker.
@@ -452,7 +461,7 @@ impl Session {
             panel: PanelView::new(confirm),
             panel_page: PanelPage::default(),
             title_page: TitlePage::default(),
-            is_panel_open: true,
+            is_panel_open,
             is_full: false,
             is_in_page: false,
             panel_width,
@@ -480,6 +489,18 @@ impl Session {
                 None => {}
             }
             start.opened();
+        }
+    }
+
+    /// The first page, which loads once the window has its size: what a page reads of that as it loads stays with it.
+    ///
+    /// Residual. Not covered: a window manager that makes the window as large as the screen only after it was painted.
+    /// The next diff builds: a wait for the size that a window opened maximised is told of last.
+    /// Absence shows as: a first page that is laid out twice on X11, first for another size.
+    pub fn starts(&mut self, address: String) {
+        match self.view {
+            Some(_) => self.first = Some(address),
+            None => self.navigate(&address),
         }
     }
 
@@ -2781,6 +2802,11 @@ impl Session {
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
+            PersonAct::Painted => {
+                if let Some(address) = self.first.take() {
+                    self.navigate(&address);
+                }
+            }
             PersonAct::Sees(sees) => self.solving.sees(&sees),
             PersonAct::Picker(act) => self.solving.picked(act),
             PersonAct::Page(root, pointer) => {
