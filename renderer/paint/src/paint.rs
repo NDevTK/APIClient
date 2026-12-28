@@ -50,7 +50,9 @@ use renderer_layout::place::Laid;
 use renderer_layout::shape::{self, Cut, Edges};
 use renderer_layout::stacking::{self, is, is_visible, opacity};
 use renderer_layout::stops;
-use renderer_layout::style::{BOTTOM, LEFT, Part, RIGHT, TOP, TextStyle};
+use renderer_layout::style::{
+    BOTTOM, ClipBox, ClipEdge, LEFT, Overflow, Part, RIGHT, TOP, TextStyle,
+};
 use renderer_layout::tree::{Content, Inline, Item as OfText, Natural, Pictured, Shown, ShownId};
 use renderer_layout::unit::LayoutUnit;
 use renderer_svg::figure::shape_of;
@@ -655,10 +657,41 @@ fn inside(laid: Laid<'_>, of: Unit, edges: [LayoutUnit; 4]) -> Rounded {
 
 /// css-overflow-3 §3.2: the edge of the padding box without its scroll bars, round where the border is.
 fn port(laid: Laid<'_>, of: Unit) -> Rounded {
-    let fragment = of.fragment(laid);
-    let ([[left, top], [wide, high]], size) = (fragment.port(of.style(laid)), fragment.size);
-    let edges = [top, size[0] - left - wide, size[1] - top - high, left];
-    inside(laid, of, edges)
+    let (style, fragment) = (of.style(laid), of.fragment(laid));
+    let ([[left, top], [wide, high]], size) = (fragment.port(style), fragment.size);
+    let mut edges = [top, size[0] - left - wide, size[1] - top - high, left];
+    let is_open = style.overflow.map(|own| own == Overflow::Visible);
+    if is_open.contains(&true) {
+        // Chrome 159 rounds no corner of what is open along an axis, and has no `overflow-clip-margin` there.
+        let corner = [of.at[0] + left, of.at[1] + top];
+        let mut rect = pixels(corner, [wide, high]);
+        if is_open[0] {
+            (rect.left, rect.right) = (-FAR, FAR);
+        }
+        if is_open[1] {
+            (rect.top, rect.bottom) = (-FAR, FAR);
+        }
+        return Rounded::square(rect);
+    }
+    let edge = style.clip_edge;
+    if edge == ClipEdge::default() {
+        return inside(laid, of, edges);
+    }
+    for (side, inset) in edges.iter_mut().enumerate() {
+        *inset += match edge.of {
+            ClipBox::Border => -style.border[side],
+            ClipBox::Padding => LayoutUnit::ZERO,
+            ClipBox::Content => fragment.padding[side],
+        } - edge.more;
+    }
+    let round = inside(laid, of, edges);
+    if !round.is_square() {
+        return round;
+    }
+    let [top, right, bottom, left] = edges;
+    let corner = [of.at[0] + left, of.at[1] + top];
+    let rect = pixels(corner, [size[0] - left - right, size[1] - top - bottom]);
+    Rounded::square(rect)
 }
 
 /// What the background of a box goes by where it is attached to something else.
@@ -1614,10 +1647,13 @@ impl Drawing {
             let inset = |side: usize| own.border[side] + fragment.padding[side];
             let [left, top] = [inset(LEFT), inset(TOP)];
             let [width, height] = fragment.size;
-            let inner = pixels(
-                [unit.at[0] + left, unit.at[1] + top],
-                [width - left - inset(RIGHT), height - top - inset(BOTTOM)],
-            );
+            let corner = [unit.at[0] + left, unit.at[1] + top];
+            let end = [
+                unit.at[0] + width - inset(RIGHT),
+                unit.at[1] + height - inset(BOTTOM),
+            ];
+            let [[left, top], [right, bottom]] = [corner, end].map(|at| at.map(LayoutUnit::float));
+            let inner = Rect::new(left, top, right, bottom);
             control::shapes(look, style, [pixels(unit.at, fragment.size), inner])
         });
         let (is_whole, shapes) = drawn.unwrap_or_default();
@@ -1823,11 +1859,14 @@ impl Drawing {
                 self.holds(unit.space.group, Has::More);
                 self.seal();
                 self.part_is_not_kept();
+                // As large as its window is told, wherever it begins.
+                let [left, top] = at.map(snapped);
+                let [width, height] = size.map(snapped);
                 self.painted.holes.push(Hole {
                     of: unit.shown(laid).of,
                     before: self.painted.list.runs.len(),
                     place: (unit.space, clip),
-                    area: pixels(at, size),
+                    area: Rect::new(left, top, left + width, top + height),
                 });
                 return;
             }

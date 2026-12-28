@@ -7,10 +7,10 @@ use crate::numeric::Unit;
 use crate::value::{Item, Values};
 use crate::value_text::behind;
 
-/// The value of a longhand whose lengths are pixels already, on an element whose font has the size.
-pub fn formed(name: &str, mut values: Values, size: f64) -> Values {
+/// The value of a longhand whose lengths are pixels already, on an element whose font has the size and which has the zoom.
+pub fn formed(name: &str, mut values: Values, (size, zoom): (f64, f64)) -> Values {
     if let [Item::Keyword(own)] = values.items[..] {
-        if let Some(items) = word(name, own, &mut values, size) {
+        if let Some(items) = word(name, own, &mut values, (size, zoom)) {
             values.items = items;
         }
         return values;
@@ -58,9 +58,11 @@ pub fn formed(name: &str, mut values: Values, size: f64) -> Values {
         | "outline-width" => {
             let width = |item: Item| match item {
                 Item::Keyword(own) => {
-                    word(name, own, &mut values, size).map_or(item, |items| items[0])
+                    word(name, own, &mut values, (size, zoom)).map_or(item, |items| items[0])
                 }
-                Item::Numeric(Unit::Px, ..) | Item::Wide(Unit::Px, _) => snapped(item, &mut values),
+                Item::Numeric(Unit::Px, ..) | Item::Wide(Unit::Px, _) => {
+                    snapped(item, &mut values, zoom)
+                }
                 item => item,
             };
             items.into_iter().map(width).collect()
@@ -78,7 +80,13 @@ pub fn formed(name: &str, mut values: Values, size: f64) -> Values {
         }
         "outline-offset" => match items[..] {
             [item] => match values.number(item) {
-                Some((offset, _)) => vec![values.numeric(offset.trunc(), Unit::Px)],
+                // As wide as a line is each way.
+                Some((offset, unit)) => {
+                    let wide = values.numeric(offset.abs(), unit);
+                    let wide = snapped(wide, &mut values, zoom);
+                    let wide = values.number(wide).map_or(0.0, |(wide, _)| wide);
+                    vec![values.numeric(wide * offset.signum(), Unit::Px)]
+                }
                 None => items,
             },
             _ => items,
@@ -123,14 +131,13 @@ pub fn formed(name: &str, mut values: Values, size: f64) -> Values {
     values
 }
 
-/// css-values-4 §6.1.2 Snapping: a line is as many whole pixels as it is wide, and one at least.
-fn snapped(item: Item, values: &mut Values) -> Item {
-    match values.number(item) {
-        Some((width, _)) if width > 0.0 && width.fract() != 0.0 => {
-            values.numeric(width.floor().max(1.0), Unit::Px)
-        }
-        _ => item,
+/// css-values-4 §6.1.2 Snapping: a line is as many whole pixels of the screen as it is wide, and one at least.
+fn snapped(item: Item, values: &mut Values, zoom: f64) -> Item {
+    let width = values.number(item).map_or(0.0, |(width, _)| width * zoom);
+    if width <= 0.0 || (width - width.round()).abs() < 1e-6 {
+        return item;
     }
+    values.numeric(width.floor().max(1.0) / zoom, Unit::Px)
 }
 
 /// How many values the items are.
@@ -681,7 +688,12 @@ fn path(items: Vec<Item>, values: &mut Values) -> Vec<Item> {
 }
 
 /// What a keyword alone comes to that stands for another value, if the longhand has such.
-fn word(name: &str, own: Keyword, values: &mut Values, size: f64) -> Option<Vec<Item>> {
+fn word(
+    name: &str,
+    own: Keyword,
+    values: &mut Values,
+    (size, zoom): (f64, f64),
+) -> Option<Vec<Item>> {
     let word = name_of(own);
     let corner = |values: &mut Values, curve: Item| {
         let call = Grammar::get().keywords.find("superellipse");
@@ -720,7 +732,8 @@ fn word(name: &str, own: Keyword, values: &mut Values, size: f64) -> Option<Vec<
                 "medium" => 3.0,
                 _ => 5.0,
             };
-            Some(vec![values.numeric(width, Unit::Px)])
+            let width = values.numeric(width, Unit::Px);
+            Some(vec![snapped(width, values, zoom)])
         }
         // css-borders-4 §3.7 <corner-shape-value>.
         (_, "square") if name.starts_with("corner-") => corner(values, Item::Keyword(kw::INFINITY)),

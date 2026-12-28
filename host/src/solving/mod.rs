@@ -31,7 +31,7 @@ use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
     Act as OfPointer, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place,
-    Saved, Size, Stores, Target, Window,
+    Saved, Size, Stores, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -232,7 +232,7 @@ pub struct Heard {
     /// The pieces of files that its documents had the person keep.
     saved: Vec<(Document, Saved)>,
     /// Those that show one and have another size now.
-    sized: Vec<(Root, (Size, Owner))>,
+    sized: Vec<(Root, (Size, Zoom, Owner))>,
     /// Those that no frame shows any more.
     left: Vec<Root>,
 }
@@ -1977,11 +1977,11 @@ impl Solving {
     }
 
     /// The document that a frame shows has a window of this size from now on.
-    fn sizes(&mut self, root: Root, (size, owner): (Size, Owner)) {
+    fn sizes(&mut self, root: Root, (size, zoom, owner): (Size, Zoom, Owner)) {
         let Some(Shown { sizes, .. }) = self.shown(root) else {
             return;
         };
-        (sizes.page, sizes.owner) = (size, owner);
+        (sizes.page, sizes.zoom, sizes.owner) = (size, zoom, owner);
         let window = sizes.clone();
         self.tells(root.0, root.1, Input::Window { window });
     }
@@ -3156,21 +3156,22 @@ impl Visited {
             Event::Said(ToHost::FrameSized {
                 request,
                 size,
+                zoom,
                 owner,
                 ..
             }) => {
                 match self.far.remove(&request) {
                     Some(Far::Comes(mut framed)) => {
-                        framed.sized = (size, owner);
+                        framed.sized = (size, zoom, owner);
                         heard.framed.push(*framed);
                         self.far.insert(request, Far::Nothing);
                     }
                     Some(Far::Is(root, loads)) => {
-                        heard.sized.push((root, (size, owner)));
+                        heard.sized.push((root, (size, zoom, owner)));
                         self.far.insert(request, Far::Is(root, loads));
                     }
                     Some(Far::Moves(root)) => {
-                        heard.sized.push((root, (size, owner)));
+                        heard.sized.push((root, (size, zoom, owner)));
                         self.far.insert(request, Far::Is(root, None));
                         self.far_is_loaded(request, 0);
                     }

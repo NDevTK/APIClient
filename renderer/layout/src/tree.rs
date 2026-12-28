@@ -165,6 +165,19 @@ impl Natural {
         }
     }
 
+    /// That of an element with this zoom.
+    pub fn times(self, zoom: f64) -> Natural {
+        let times = |side: LayoutUnit| match zoom == 1.0 {
+            true => side,
+            false => LayoutUnit::of(side.float() * zoom as f32),
+        };
+        Natural {
+            size: self.size.map(|side| side.map(times)),
+            above: self.above.map(times),
+            ..self
+        }
+    }
+
     /// The sign that an image is missing.
     pub fn broken() -> Natural {
         Natural {
@@ -1298,7 +1311,7 @@ impl Builder {
             _ if has_foreign => {
                 let mut listed: Vec<_> = foreign.iter().rev().map(|(of, _)| *of).collect();
                 let drawing = Drawing {
-                    natural: source.natural(r),
+                    natural: source.natural(r).times(style.zoom),
                     styled,
                     ports: foreign,
                     kids: Vec::new(),
@@ -1369,7 +1382,7 @@ impl Builder {
                     }
                 };
                 let shown = self.show(Some(&style), r);
-                let content = Content::Replaced(natural, Vec::new());
+                let content = Content::Replaced(natural.times(style.zoom), Vec::new());
                 self.deliver(contents, content, &styled, shown, r);
                 return Poll::Ready(());
             }
@@ -1703,7 +1716,7 @@ impl Builder {
         of: Missing,
     ) {
         /// The sides of the least frame that has the sign in it.
-        const FRAMED: i32 = 18;
+        const FRAMED: f32 = 18.0;
         let mut own = BoxStyle::clone(&styled.own);
         let is_said = |size: &Size| *size != Size::Auto;
         if self.is_quirky {
@@ -1717,7 +1730,7 @@ impl Builder {
         let has_size = said == 2 || said == 1 && own.ratio.is_some();
         let is_framed = has_size && (self.is_quirky || !of.has_alt);
         let is_less = |size: &Size| match size {
-            Size::Of(Length::Of(size)) => *size < LayoutUnit::whole(FRAMED),
+            Size::Of(Length::Of(size)) => *size < LayoutUnit::of(FRAMED * styled.own.zoom.get()),
             _ => false,
         };
         let is_small = own.size.iter().any(is_less);
@@ -1743,7 +1756,7 @@ impl Builder {
             let sign = contents.put(BoxNode {
                 style: own,
                 text: styled.text.clone(),
-                content: Content::Replaced(Natural::broken(), Vec::new()),
+                content: Content::Replaced(Natural::broken().times(style.zoom), Vec::new()),
                 field: None,
                 span: None,
             });
@@ -1829,7 +1842,10 @@ impl Builder {
             }
         }
         if field.rows == Rows::Own {
-            text = contents.styles.text(fields::in_line(&text));
+            text = contents.styles.text(match field.wide {
+                Wide::Columns(_) => fields::written(&text),
+                _ => fields::in_line(&text),
+            });
         }
         // What is written in goes under its padding, in a line of its own, and the label of a button does not.
         let cuts = match field {
