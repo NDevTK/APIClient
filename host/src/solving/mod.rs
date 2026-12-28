@@ -329,6 +329,8 @@ struct Worker {
     state: State,
     /// The zone's records of the documents that its frames have here, and of its workers.
     frames: HashMap<Document, DocumentRecord>,
+    /// Of a solver: the documents that stand beside its first, themselves and those of their frames, each with the outermost that it is in.
+    beside: HashMap<Document, Document>,
     /// How much work it did until it rested last, and how many inputs of the person it had.
     done: u64,
     inputs: u32,
@@ -371,6 +373,8 @@ struct Shown {
     axes: Axes,
     /// The send that its bytes still come of, where it is not the first of its page.
     stream: Option<u64>,
+    /// Its number in the page's solver, of one that is there beside the first.
+    solved: Option<Document>,
     /// Whether its container's page was told that it may have a use for the wheel: see `Input::Holds`.
     is_held: bool,
     /// How far the wheel was turned for it.
@@ -734,6 +738,13 @@ fn is_near(a: &Url, b: &Url) -> bool {
     near(a) == near(b) && (is_free || (a.path(), a.query()) == (b.path(), b.query()))
 }
 
+/// What a document finds as it opens in a solver: its paths are no person's, and none is another for what the person allowed.
+fn of_no_person(opens: &Opens) -> Opens {
+    let mut opens = opens.clone();
+    opens.permits.clipboard_read = Permitted::Asks;
+    opens
+}
+
 impl Worker {
     /// Has a renderer begin with a page, of whose document these bytes are there, and where no others come how long all were before their codings.
     fn start(
@@ -749,17 +760,18 @@ impl Worker {
             "[host] @RENDERER {}",
             json_object!("url": &opens.address[..], "isVisit": is_visit, "pids": renderer.pids())
         );
-        let mut opens = opens.clone();
-        if !is_visit {
-            // Its paths are no person's, and none is another for what the person allowed.
-            opens.permits.clipboard_read = Permitted::Asks;
-        }
+        let opens = if is_visit {
+            opens.clone()
+        } else {
+            of_no_person(opens)
+        };
         renderer.open(DOCUMENT, (SLICE, memory), &opens);
         renderer.reads(DOCUMENT, 0, body, whole);
         Ok(Worker {
             renderer,
             state: State::Runs,
             frames: HashMap::new(),
+            beside: HashMap::new(),
             done: 0,
             holds: 0,
             at: 0,
@@ -774,6 +786,14 @@ impl Worker {
             told: HashMap::new(),
             composes: BTreeSet::new(),
         })
+    }
+
+    /// Has a document stand beside its first in the window of this number. Its own number.
+    fn joins(&mut self, window: Navigable, opens: &Opens, record: DocumentRecord) -> Document {
+        let number = self.renderer.joins(DOCUMENT, window, opens);
+        self.frames.insert(number, record);
+        self.open += 1;
+        number
     }
 
     /// Gives a document of it the next of its bytes, so many milliseconds after its page began. `last`: nothing comes behind them, and
@@ -851,6 +871,9 @@ impl Worker {
         };
         let document = self.renderer.answer(asked, answer, took);
         if let Some(document) = document {
+            if let Some(root) = self.beside.get(&asked.document).copied() {
+                self.beside.insert(document, root);
+            }
             let by = self.record(asked.document, page);
             // A frame's own document may ask, whose flags are not those of the next one.
             let sandbox = match &asked.frame {
@@ -1092,9 +1115,8 @@ impl Solving {
     ///
     /// `room`: how many bytes the machine has left for the solvers.
     ///
-    /// Residual. Not covered: the solver of a document that goes to such a renderer, or that a frame shows there, and the messages that the visit
-    /// had. The next diff builds: what the zone says of either to the visit is said to the solver, whose unforced path has it at its moment.
-    /// Absence shows as: a window that a page opened of its own site, of which the panel has nothing.
+    /// Residual. Not covered: the solver of a document that goes to such a renderer once the solver of that is gone. The next diff builds: a solver
+    /// that begins with it. Absence shows as: a window that a page opened of its own site long after, of which the panel has nothing.
     pub fn open(
         &mut self,
         pump: &Pump,
@@ -1114,6 +1136,7 @@ impl Solving {
                 stream: page.stream,
                 is_held: true,
                 turned: Turned::default(),
+                solved: None,
                 cookies: page.opens.cookies.clone(),
             };
             let document = self.joins(
@@ -1211,6 +1234,7 @@ impl Solving {
             stream: None,
             is_held: true,
             turned: Turned::default(),
+            solved: None,
             cookies: List::new(Vec::new()).expect("none"),
         };
         let record = DocumentRecord {
@@ -1414,6 +1438,7 @@ impl Solving {
             stream: None,
             is_held: true,
             turned: Turned::default(),
+            solved: None,
             cookies: page.opens.cookies.clone(),
         };
         let from = page.from.and_then(|from| self.pages.get(&from));
@@ -2457,6 +2482,7 @@ impl Solving {
                 stream: document.stream,
                 is_held: true,
                 turned: Turned::default(),
+                solved: None,
                 cookies: opens.cookies.clone(),
             };
             let whole = document.stream.is_none().then_some(document.length);
@@ -2525,10 +2551,15 @@ impl Solving {
         let page = self.pages.get_mut(&id).expect("a page that is live");
         let at = page.at(Instant::now());
         let visit = page.visit.as_mut().expect("a page that is live");
-        let number = visit.renderer.joins(DOCUMENT, shown.window, opens);
-        visit.frames.insert(number, record);
-        visit.open += 1;
+        let number = visit.joins(shown.window, opens, record.clone());
         visit.reads(number, at, body, whole);
+        let solver = page.solver.as_mut().filter(|of| of.state != State::Ends);
+        shown.solved = solver.map(|solver| {
+            let number = solver.joins(shown.window, &of_no_person(opens), record);
+            solver.beside.insert(number, number);
+            solver.reads(number, at, body, whole);
+            number
+        });
         page.roots.insert(number, shown);
         number
     }
@@ -2570,6 +2601,13 @@ impl Solving {
 
     fn tells_stores(&mut self, all: Vec<(Root, Stores)>) {
         for ((page, document), stores) in all {
+            let its = match document {
+                DOCUMENT => Some(DOCUMENT),
+                _ => self.shown((page, document)).and_then(|of| of.solved),
+            };
+            if let Some(its) = its {
+                self.tells_solver(page, |renderer, at| renderer.stores(its, at, &stores));
+            }
             self.does(page, |renderer, at| renderer.stores(document, at, &stores));
         }
     }
@@ -3371,8 +3409,13 @@ impl Visited {
             FromStream::Bytes(bytes) => (&bytes[..], None),
             FromStream::Ended(length) => (&[][..], Some(length.clone().unwrap_or_default())),
         };
-        let visit = self.visit.iter_mut();
-        visit.for_each(|of| of.reads(document, at, bytes, last));
+        let shown = self.roots.get(&document).expect("just seen");
+        let visit = (&mut self.visit, Some(document));
+        for (of, document) in [visit, (&mut self.solver, shown.solved)] {
+            if let (Some(of), Some(document)) = (of, document) {
+                of.reads(document, at, bytes, last);
+            }
+        }
         match last.is_some() {
             true => self.roots.get_mut(&document).expect("just seen").stream = None,
             false => zone.net.stream_taken(send, bytes.len()),
@@ -3401,7 +3444,11 @@ impl Visited {
         }
         let root = match is_visits {
             true => self.outer_of(asked.document),
-            false => DOCUMENT,
+            false => {
+                let solver = self.solver.as_ref();
+                let beside = solver.and_then(|of| of.beside.get(&asked.document));
+                beside.copied().unwrap_or(DOCUMENT)
+            }
         };
         let stays = matches!(&answer, Answer::Reply(reply) if reply.stays());
         let worker = self.worker(is_visits).as_mut();
