@@ -64,6 +64,7 @@ pub mod handler;
 pub mod headers;
 pub mod history;
 mod hits;
+mod hover;
 pub mod html_element;
 pub mod hyperlink;
 pub mod image;
