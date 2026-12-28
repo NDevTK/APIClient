@@ -1067,7 +1067,9 @@ impl<'s> Explorer<'s> {
         let mut work = Work::new(1 << 16);
         let comes = loop {
             self.rests_where_due(&here);
-            match self.pages.run(&mut self.world, &mut work) {
+            let rest = self.pages.run(&mut self.world, &mut work);
+            here.way.acting = here.way.acting.behind(&rest);
+            match rest {
                 Rest::Full | Rest::Script(Script::Full) => {
                     self.world.collect();
                     if !self.heap.has_room() {
@@ -1318,11 +1320,7 @@ impl<'s> Explorer<'s> {
             }
             here.way.work += work.charged() - counted;
             counted = work.charged();
-            here.way.acting = match rest {
-                Rest::Waits { .. } | Rest::Done => Acting::Over,
-                Rest::Between if here.way.acting == Acting::Task => Acting::Over,
-                _ => here.way.acting,
-            };
+            here.way.acting = here.way.acting.behind(&rest);
             if is_visit && here.brings {
                 self.brought = here.way.work;
                 self.idles = None;
