@@ -335,8 +335,9 @@ struct Worker {
     /// How many bytes of memory it had as it rested last, and how far the visit was in it, by the page's clock.
     holds: u64,
     at: u32,
-    /// An answer reached it since its slice began.
+    /// An answer reached it since its slice began, and more of a document that is to stand in it.
     is_told: bool,
+    is_read: bool,
     /// When something that the person sees of the visit moves by itself.
     moves: Option<u32>,
     /// How many requests of it have no answer, its document's among them until all of that is there, and questions about fonts. A socket is one
@@ -760,6 +761,7 @@ impl Worker {
             settled: Settled::default(),
             open: whole.is_none().into(),
             is_told: false,
+            is_read: false,
             moves: None,
             crashed: None,
             news: 0,
@@ -779,14 +781,14 @@ impl Worker {
         // It may have rested with nothing to wait for: only the zone knows of a document that another renderer's frame is to show.
         match self.state {
             State::Rests(_) => self.state = State::Rests(Waits::Paths),
-            _ => self.goes_on(),
+            _ => self.is_read = true,
         }
     }
 
     /// Gives it the next slice of work, so many milliseconds after its page began, and so many bytes of memory.
     fn runs(&mut self, at: u32, memory: u64) {
         self.state = State::Runs;
-        (self.is_told, self.moves) = (false, None);
+        (self.is_told, self.is_read, self.moves) = (false, false, None);
         self.renderer.say(&ToRenderer::Solve {
             document: DOCUMENT,
             work: SLICE,
@@ -936,12 +938,16 @@ impl Worker {
         }
     }
 
-    /// It rests and says for what. Whatever reached it while it ran may have come behind those words, so it is asked once more: one that has nothing
-    /// left may have another document by then.
+    /// It rests and says for what. Whatever reached it while it ran may have come behind those words: it is asked once more where it rests for an
+    /// answer or for a moment, and where that was a document, of which one that has nothing left does not know.
     fn rests(&mut self, waits: Waits) {
-        let is_told = std::mem::take(&mut self.is_told);
-        let is_asked = is_told || !self.composes.is_empty();
-        self.state = State::Rests(if is_asked { Waits::Paths } else { waits });
+        self.state = State::Rests(waits);
+        if std::mem::take(&mut self.is_read) || !self.composes.is_empty() {
+            self.state = State::Rests(Waits::Paths);
+        }
+        if std::mem::take(&mut self.is_told) {
+            self.goes_on();
+        }
     }
 
     /// The moment that it rests until, in milliseconds since its page began.
