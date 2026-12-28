@@ -18,6 +18,7 @@ use crate::plain_words;
 use crate::poc_page::{AttackPage, Look};
 use crate::poc_steps::{self, Actor};
 use crate::question_words;
+use crate::question_words::Check;
 use crate::record_row::{self, counted};
 use crate::request_text::{Input, Mark, Member, RequestText, unnamed_part};
 use crate::row_parts;
@@ -634,9 +635,9 @@ fn parts(a: &ApiRow) -> Vec<(String, String)> {
     let sources: HashSet<&str> = sources.collect();
     let checks = question_words::checks(&a.asked, |source| sources.contains(source));
     // Of a question about the whole query nothing says which parameter it is about.
-    let query = |(path, check): &(Vec<String>, String)| {
-        let is_querys = path.is_empty() && sources.contains("location.search");
-        is_querys.then(|| format!("the query {check}"))
+    let query = |of: &Check| {
+        let is_querys = of.path.is_empty() && of.source == "location.search";
+        is_querys.then(|| format!("the query {}", of.said))
     };
     let query: Vec<String> = checks.iter().filter_map(query).collect();
     let mut all: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
@@ -651,8 +652,19 @@ fn parts(a: &ApiRow) -> Vec<(String, String)> {
     let of_path = |path: &[String]| -> Vec<String> {
         let own = checks
             .iter()
-            .filter(|(own, _)| own == path && !path.is_empty());
-        own.map(|(_, check)| check.clone()).collect()
+            .filter(|of| of.path == path && !path.is_empty());
+        let mut own: Vec<String> = own.map(|of| of.said.clone()).collect();
+        // Any other says so too.
+        let is_least = |said: &String| ["is there", "has a value"].contains(&&said[..]);
+        if !own.iter().all(is_least) {
+            own.retain(|said| !is_least(said));
+        }
+        own
+    };
+    let label = |source: &str, path: &[String]| match path {
+        [parameter] if source == "location.search" => format!("?{parameter}="),
+        [] => plain_words::short_source(source, &a.partition),
+        path => path.join("."),
     };
     let mut fill = |spans: &[Span], fills: &str| {
         let unknown = spans.iter().filter_map(|of| of.unknown.as_ref());
@@ -661,16 +673,11 @@ fn parts(a: &ApiRow) -> Vec<(String, String)> {
             .filter(|read| read.is_attackers)
         {
             let is_query = read.source == "location.search";
-            let label = match &read.path[..] {
-                [parameter] if is_query => format!("?{parameter}="),
-                [] => plain_words::short_source(&read.source, &a.partition),
-                path => path.join("."),
-            };
-            let checks = if is_query {
-                query.clone()
-            } else {
-                of_path(&read.path)
-            };
+            let mut checks = of_path(&read.path);
+            if is_query {
+                checks.extend(query.iter().cloned());
+            }
+            let label = label(&read.source, &read.path);
             put(label, Some(fills.to_owned()), &checks);
         }
     };
@@ -716,8 +723,8 @@ fn parts(a: &ApiRow) -> Vec<(String, String)> {
             fill(&leaf.spans, &fills);
         }
     }
-    for (path, _) in checks.iter().filter(|(path, _)| !path.is_empty()) {
-        put(path.join("."), None, &of_path(path));
+    for of in checks.iter().filter(|of| !of.path.is_empty()) {
+        put(label(&of.source, &of.path), None, &of_path(&of.path));
     }
     let said = all.into_iter().map(|(label, mut fills, checks)| {
         fills.dedup();
