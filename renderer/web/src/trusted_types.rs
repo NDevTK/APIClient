@@ -7,7 +7,7 @@
 //! Residual. Not covered: `createParserOptions` with its TrustedHTMLParserOptions, and `getTypeMapping`. The next diff builds: the options of
 //! `setHTMLUnsafe` with the Sanitizer API, which the first makes. Absence shows as: a policy with `createParserOptions` alone whose
 //! `setHTMLUnsafe` of a text throws. Nor is the text of a script that another script changes while the parser reads it, which counts as the
-//! parser's. Neither is `execCommand`, whose "insertHTML" is a sink, as this crate has none.
+//! parser's.
 
 use crate::attr;
 use crate::frames;
@@ -205,6 +205,12 @@ fn next_sink(
     let (found, at) = match web.sinks[usize::from(number)] {
         Takes::None => return None,
         Takes::One(_, at) if from > at => return None,
+        Takes::One(kind, 2) if web.sink_name(number) == "Document execCommand" => {
+            // One command of them puts markup in.
+            let command = text::whole(store, s.mem, given[0]).to_string();
+            let is_sink = command.eq_ignore_ascii_case("inserthtml");
+            (is_sink.then(|| (kind, web.sink_name(number))), 2)
+        }
         Takes::One(kind, at) => (Some((kind, web.sink_name(number))), at),
         Takes::Each(kind) => (Some((kind, web.sink_name(number))), from),
         Takes::Joined => (Some((Kind::Html, web.sink_name(number))), from),

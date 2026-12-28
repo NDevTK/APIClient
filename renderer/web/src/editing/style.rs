@@ -224,6 +224,17 @@ impl Draft<'_> {
         self.says(id, "style", Some(text));
     }
 
+    /// Its `style` is written as the CSSOM writes one, as that of what goes through markup is.
+    pub fn rewrites(&mut self, id: Id) {
+        if self
+            .attribute(id, "style")
+            .is_some_and(|said| !said.is_empty())
+        {
+            let text = String::from_utf16_lossy(&self.block_of(id).css_text(self.states.store));
+            self.says(id, "style", Some(text));
+        }
+    }
+
     fn adds(&mut self, id: Id, styles: &Styles) {
         let old = self.attribute(id, "style").filter(|old| !old.is_empty());
         let new = declared(styles);
@@ -238,10 +249,7 @@ impl Draft<'_> {
     }
 
     fn computed_text(&self, id: Id, prop: Prop) -> Option<String> {
-        let Id::Own(_) = id else {
-            return None;
-        };
-        let style = self.computed(id)?;
+        let style = self.computed(Id::Own(self.origin(id)?))?;
         let value = style.named(prop.name());
         let text = value_text::write(self.states.store, value.values(), value.items());
         Some(String::from_utf16_lossy(&text))
@@ -263,10 +271,7 @@ impl Draft<'_> {
             let is_told = self.is_restyled(id) || own.is_some();
             let of_sheets = || {
                 let own = self.computed_text(id, prop)?;
-                let Id::Own(r) = id else {
-                    return None;
-                };
-                let around = self.states.parent(r).map(Id::Own);
+                let around = self.states.parent(self.origin(id)?).map(Id::Own);
                 let around = around.and_then(|around| self.computed_text(around, prop));
                 (is_edge || around.is_none_or(|around| around != own)).then_some(own)
             };
@@ -322,8 +327,12 @@ impl Draft<'_> {
         })
     }
 
-    /// AreIdenticalElements: one name and the same attributes.
     fn are_alike(&self, a: Id, b: Id) -> bool {
+        self.is_same_kind(a, b) && !self.is_block(a)
+    }
+
+    /// AreIdenticalElements: one name and the same attributes.
+    pub fn is_same_kind(&self, a: Id, b: Id) -> bool {
         let is_one = self.is_element(a) && self.is_element(b) && self.name(a) == self.name(b);
         let all = |id: Id| {
             let mut names = self.attribute_names(id);
@@ -336,7 +345,6 @@ impl Draft<'_> {
             && names
                 .iter()
                 .all(|name| self.attribute(a, name) == self.attribute(b, name))
-            && !self.is_block(a)
     }
 
     /// MergeIdenticalElements: what is in the first goes before what is in the second, and the first goes.
@@ -1180,6 +1188,34 @@ impl Command<'_> {
     }
 
     /// Editor::ComputeAndSetTypingStyle, or ApplyStyle for what is selected.
+    /// What an element that came in says and what is around it has already goes, and a `span` that says nothing then. Whether it was that.
+    pub(super) fn sheds(&mut self, id: Id, places: &mut [&mut Spot]) -> bool {
+        let parent = self.draft.parent(id).expect("it is below the host");
+        let implied = self.draft.implied(id);
+        let same = |(prop, value): &&(Prop, String)| {
+            value_of(&implied, *prop).is_none()
+                && prop.is_same(value, &self.draft.effective(parent, *prop))
+        };
+        let said = self.draft.declares(id);
+        let gone: Vec<Prop> = said.iter().filter(same).map(|of| of.0).collect();
+        if !gone.is_empty() {
+            self.draft.undeclares(id, &gone);
+        }
+        let is_bare = self
+            .draft
+            .attribute(id, "style")
+            .is_none_or(|said| said.trim().is_empty());
+        if !is_bare {
+            return false;
+        }
+        self.draft.says(id, "style", None);
+        let is_wrap = self.draft.is(id, &["span", "font"]) && self.draft.is_plain(id);
+        if is_wrap {
+            self.draft.unwrap(id, places);
+        }
+        is_wrap
+    }
+
     pub fn applies(&mut self, styles: Styles) {
         if self.is_caret() {
             let all = merged(std::mem::take(&mut self.typing), styles);
