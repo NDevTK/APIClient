@@ -838,6 +838,7 @@ fn asks_by_itself(channel: &mut Channel, mut reader: Reader<ToRenderer>) -> ! {
                 waits: Waits::Nothing,
                 at: 0,
                 inputs,
+                is_awaited: false,
                 memory: 0,
                 done: 0,
             };
@@ -1019,6 +1020,7 @@ fn goes_round(
                 waits: Waits::Nothing,
                 at: 0,
                 inputs,
+                is_awaited: false,
                 memory: 0,
                 done: 0,
             };

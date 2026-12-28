@@ -12,6 +12,7 @@ use crate::largest_paint;
 use crate::layout_shift;
 use crate::media;
 use crate::member::web;
+use crate::pace::{self, Pace};
 use crate::paint_timing;
 use crate::picture_document;
 use crate::platform;
@@ -21,7 +22,6 @@ use crate::smil;
 use crate::tasks::{self, FRAME};
 use crate::visibility;
 use crate::window;
-use crate::worker;
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Changes, Node};
@@ -44,7 +44,7 @@ record! {
     pub struct Frames = 78 {
         /// Whether the task of a frame waits, whether a `style` attribute may have something move, and whether the task of
         /// `intersection` waits.
-        is_framed: u16,
+        pub is_framed: u16,
         pub moves: u32,
         pub is_told: u32,
         /// How many changes the document had at the last frame.
@@ -71,9 +71,8 @@ record! {
         rested: Ref<Node>,
         pub sizes: List<Value>,
         pub crossings: List<Value>,
-        /// The task of the next frame, and when it is due.
-        waits: Value,
-        due: f64,
+        /// When it comes, and the ones before it.
+        pub pace: Ref<Pace>,
         /// The events of animations that the next frame tells of, each a row of `animation::tell`, and the animations whose finish
         /// notification steps wait as a microtask.
         pub events: List<Value>,
@@ -139,7 +138,7 @@ pub fn has_crossed(interpreter: &Interpreter<'_>, mem: &mut Mem) {
 
 /// Has the next frame come.
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
-    ask_at(interpreter, mem, 0.0);
+    pace::ask_at(interpreter, mem, 0.0);
 }
 
 /// Whether one was asked for, or waits until the document is no longer render-blocked.
@@ -158,36 +157,6 @@ pub fn has_come(mem: &mut Mem, r: Ref<Frames>) {
     mem.edit(r).is_framed = 0;
 }
 
-/// Has the first frame come that is no sooner than a time of the page.
-pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
-    let r = of(interpreter, mem);
-    let now = tasks::now(interpreter, mem);
-    // One that runs at its time is at a whole number of frames but for what the numbers lose, and the next is a frame later.
-    let last = (now / FRAME + 0.01).floor();
-    let due = (last + 1.0).max((time / FRAME - 0.01).ceil()) * FRAME;
-    let of = mem.get(r);
-    if of.is_framed != 0 {
-        if of.due <= due {
-            return;
-        }
-        let waits = of.waits;
-        tasks::cancel(mem, waits, 0);
-    }
-    let delay = due - now;
-    debug_assert!(
-        delay > FRAME * 0.005,
-        "a frame comes behind what asks for it"
-    );
-    // A worker draws nothing of its own.
-    let machine = match worker::of_realm(mem, interpreter.realm) {
-        Some(_) => web(interpreter.store).callbacks,
-        None => web(interpreter.store).frame,
-    };
-    let waits = tasks::queue_later(interpreter, mem, machine, [], delay);
-    let of = mem.edit(r);
-    (of.is_framed, of.waits, of.due) = (1, waits, due);
-}
-
 /// §8.1.7.3 "update the rendering": a document that is render-blocked is none of those that are updated, nor is a hidden one.
 fn waits(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     tasks::is_render_blocked(interpreter, mem) || visibility::is_hidden(interpreter, mem)
@@ -203,7 +172,7 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     );
     let of = mem.get(of(interpreter, mem));
     let next = (tasks::now(interpreter, mem) / FRAME + 1.02).floor() * FRAME;
-    if of.is_framed != 0 && of.due <= next {
+    if of.is_framed != 0 && mem.get(of.pace).from <= next {
         return;
     }
     let is_watched = !of.sizes.is_empty()
@@ -418,6 +387,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             if is_held {
                 return Next::Return(Value::UNDEFINED);
             }
+            pace::begins(s.interpreter, s.mem);
             let document = window::document(s.interpreter, s.mem);
             match kept::has_candidates(s.mem, document) {
                 true => s.run(web(s.interpreter.store).framed, [Value::TRUE], GOT, RESIZES),
@@ -638,6 +608,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
         _ => {
             let done = s.number(DONE) as u32;
             let Some(now) = nth(s, done) else {
+                pace::ends(s.interpreter, s.mem);
                 return Next::Return(Value::UNDEFINED);
             };
             s.set_number(DONE, f64::from(done + 1));

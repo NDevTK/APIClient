@@ -467,6 +467,7 @@ fn solves(
                         waits,
                         at,
                         inputs: of.inputs,
+                        is_awaited: of.is_awaited(),
                         memory: renderer_solver::taken() as u64,
                         done: of.done,
                     });
