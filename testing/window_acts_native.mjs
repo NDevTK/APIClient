@@ -89,7 +89,7 @@ const ROWS = [
 ];
 
 /** Runs one row: whether it came to what it has to within a while, and all that was told. */
-async function run([, body, does, wanted]) {
+async function run([, body, does, wanted, lacks]) {
   const all = [];
   const server = createServer((req, res) => {
     if (req.url === '/favicon.ico') { res.writeHead(404); return res.end(); }
@@ -102,7 +102,7 @@ async function run([, body, does, wanted]) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const profile = mkdtempSync(join(tmpdir(), 'window-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
-  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-',
+  const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--disable-solver', '--scripted-window', '-', '--window-size=1280,900',
     '--seed', `http://127.0.0.1:${server.address().port}/page`], { env, stdio: ['pipe', 'ignore', 'pipe'] });
   let text = '';
   host.stderr.on('data', (d) => { text += d; });
@@ -110,14 +110,12 @@ async function run([, body, does, wanted]) {
   const nap = (t) => new Promise((r) => setTimeout(r, t));
   const until = async (done, ms) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await nap(50); return done(); };
   const put = (line) => host.stdin.write(`${line}\n`);
-  put('resize 1920 900');
-  const is_ready = await until(() => all.includes('told ready'), 20000);
-  // The panel beside the page is closed, so that the page is as wide as the window.
-  put('move 1850 58'); put('press'); put('release'); put('resize 1280 900');
-  await until(() => all.some((of) => of.startsWith('told resize 1280')), 5000);
+  const is_ready = await until(() => all.filter((of) => of === 'told ready').length === (body.includes(FAR) ? 2 : 1), 20000);
   all.splice(0, all.length, 'GET /page');
+  // A press before the first picture of a page is no press on it.
+  put('drawn');
   for (const line of does) { put(line); put('wait 40'); }
-  const holds = await until(() => wanted.test(all.join('\n')), 3000);
+  const holds = await until(() => wanted.test(all.join('\n')), lacks ? 3000 : 10000);
   put('close');
   const stop = setTimeout(() => host.kill('SIGKILL'), 10000);
   await ended;

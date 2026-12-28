@@ -1,0 +1,12 @@
+<!-- header Permissions-Policy: clipboard-write=(), clipboard-read=() -->
+<!doctype html>
+<!-- person size 600x400; move 5 5; press; release -->
+<style>body { margin: 0 } button { position: absolute; left: 0; top: 0; width: 100px; height: 40px }</style>
+<button>go</button>
+<script>/*print*/
+const tells = what => [() => print(what, "did"), error => print(what, error.name, error.message)];
+document.querySelector("button").onclick = () => {
+  navigator.clipboard.writeText("a").then(...tells("write"));
+  navigator.clipboard.readText().then(...tells("read"));
+};
+</script>

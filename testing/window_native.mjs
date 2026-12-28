@@ -102,7 +102,9 @@ async function session(acts) {
   return { code, text, asked: asked.map((r) => r.what), caches: asked.map((r) => r.cache) };
 }
 
-const first = await session(ACTS), second = await session([...FIND, 'close']);
+const first = await session(ACTS);
+// The panel was shut as the first ended, and is so again.
+const second = await session(['key F12 F12 123', ...FIND, 'close']);
 server.close();
 if (args.log) writeFileSync(args.log, `== session 1\n${first.text}\n== session 2\n${second.text}`);
 const bands = ['top', 'down', 'end'].map((name) => pixel(name, 100, 300)).join(', ');

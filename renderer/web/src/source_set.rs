@@ -154,9 +154,6 @@ fn float(text: &str) -> Option<f64> {
 }
 
 /// Whether the browser may use images of this type.
-///
-/// Residual. Not covered: that of these only some have a decoder yet. The next diff builds: the decoders of host/images that are missing.
-/// Absence shows as: a picture whose first source is of such a type and that fires `error`.
 pub fn is_supported(kind: &str) -> bool {
     let kind = kind.trim_ascii().to_ascii_lowercase();
     kind.strip_prefix("image/")

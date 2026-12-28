@@ -17,7 +17,8 @@ use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::typing::Write;
 use crate::visit::{Happened, happened};
-use crate::{document, page_focus, platform, window};
+use crate::{document, page_focus, permissions_policy, platform, window};
+use csp::permissions::{Feature, To};
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
 use renderer_dom::node::Node;
@@ -216,8 +217,22 @@ pub const NAVIGATOR: &[Built] = &[does("clipboard", |call| {
     platform::same(call, "clipboard", Home::Clipboard)
 })];
 
-fn refused(call: &mut Call<'_, '_>, promise: Value, why: &str) {
-    let error = exception::object(call.interpreter, call.mem, "NotAllowedError", why);
+/// Clipboard API and events §9.1 "check clipboard read permission" and "check clipboard write permission": why this member of `Clipboard`, which is
+/// for this feature, is refused at once, if it is. As in Chrome 159 the focus comes before the policy.
+fn why_not(call: &Call<'_, '_>, feature: &str) -> Option<&'static str> {
+    if !page_focus::has(call.interpreter, call.mem) {
+        return Some("Document is not focused.");
+    }
+    let feature = Feature::named(feature).expect("Chrome has it");
+    let is_blocked = !permissions_policy::own(call.interpreter, call.mem).allows(feature, To::Own);
+    is_blocked.then_some(
+        "The Clipboard API has been blocked because of a permissions policy applied to the current document. See https://crbug.com/414348233 for more details.",
+    )
+}
+
+fn refused(call: &mut Call<'_, '_>, promise: Value, (member, why): (&str, &str)) {
+    let said = format!("Failed to execute '{member}' on 'Clipboard': {why}");
+    let error = exception::object(call.interpreter, call.mem, "NotAllowedError", &said);
     call.interpreter
         .reject(call.mem, promise, Value::object(error));
 }
@@ -226,12 +241,10 @@ pub const CLIPBOARD: &[Built] = &[
     does("writeText", |call| {
         let promise = call.interpreter.new_promise(call.mem);
         let said = call.text_of(0).expect("it was converted").to_string();
-        // §9.1 "check clipboard write permission".
-        let is_focused = page_focus::has(call.interpreter, call.mem);
-        if !is_focused {
-            refused(call, promise, "Document is not focused.");
-        } else if !window::is_active(call.interpreter, call.mem) {
-            refused(call, promise, "Write permission denied.");
+        let is_active = window::is_active(call.interpreter, call.mem);
+        let denied = (!is_active).then_some("Write permission denied.");
+        if let Some(why) = why_not(call, "clipboard-write").or(denied) {
+            refused(call, promise, ("writeText", why));
         } else {
             puts(call.interpreter, call.mem, said);
             call.interpreter.fulfil(call.mem, promise, Value::UNDEFINED);
@@ -241,12 +254,8 @@ pub const CLIPBOARD: &[Built] = &[
     // Nobody is asked, and nobody said yes.
     does("readText", |call| -> Result<Value, Stop> {
         let promise = call.interpreter.new_promise(call.mem);
-        let is_focused = page_focus::has(call.interpreter, call.mem);
-        let why = match is_focused {
-            true => "Read permission denied.",
-            false => "Document is not focused.",
-        };
-        refused(call, promise, why);
+        let why = why_not(call, "clipboard-read").unwrap_or("Read permission denied.");
+        refused(call, promise, ("readText", why));
         Ok(promise)
     }),
 ];

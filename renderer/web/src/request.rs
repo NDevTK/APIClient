@@ -94,7 +94,9 @@ record! {
         /// The promises of decode() that an image keeps with its answer.
         pub decodes: List<Value>,
         /// "Keepalive": 1 for one that goes on where the page ends.
-        pub keepalive: u32,
+        pub keepalive: u16,
+        /// 1 for that of an element's image which a style came to name while it was under way.
+        pub is_in_style: u16,
         /// `How`, packed.
         how: u32,
         /// The referrer policy that is stated for it, as a text, or a hole where what its element says is.
@@ -1323,6 +1325,9 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
         }
         Use::Image | Use::LazyImage => {
             mem.edit(r).answer = answer;
+            if mem.get(r).is_in_style != 0 {
+                image::is_in_style(interpreter, mem);
+            }
             if mem.get(r).is_left == 0 {
                 image::answered(interpreter, mem, r);
                 tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
@@ -1497,8 +1502,11 @@ pub struct FrameOf {
     pub name: String,
     /// What its attribute `sandbox` forbids the document, and what stands around it in this renderer.
     pub sandbox: Flags,
-    /// The attribute `allow`.
+    /// The attribute `allow`, whether there is one `allowfullscreen`, and the "declared origin" of Permissions Policy, or nothing for one that is
+    /// no one else's.
     pub allow: String,
+    pub allows_full_screen: bool,
+    pub declared: String,
     pub replaces: bool,
     /// The number by which who runs the page has the navigation, where one of another renderer began it, and else 0: see `frames::goes`.
     pub goes: u32,
@@ -1519,6 +1527,11 @@ impl FrameOf {
             name: aim.window,
             sandbox: frame.map_or(Flags::NONE, given),
             allow: attribute("allow").unwrap_or_default(),
+            allows_full_screen: attribute("allowfullscreen").is_some(),
+            declared: match frame.map_or(Value::HOLE, |frame| mem.get(frame).declared) {
+                Value::HOLE => String::new(),
+                declared => text::whole(store, mem, declared).to_string(),
+            },
             replaces: aim.replaces,
             goes: aim.other,
         }

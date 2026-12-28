@@ -7322,6 +7322,7 @@ Interface {
         Member { name: "marginHeight", flags: flag::REACTIONS, what: Attribute(&[(T::NullIsEmptyString as _, Required)], Yes, Some(Reflect { content: "marginheight", how: How::Text, reads: true })) },
         Member { name: "marginWidth", flags: flag::REACTIONS, what: Attribute(&[(T::NullIsEmptyString as _, Required)], Yes, Some(Reflect { content: "marginwidth", how: How::Text, reads: true })) },
         Member { name: "privateToken", flags: flag::SECURE, what: Attribute(&[(T::DOMString as _, Required)], Yes, None) },
+        Member { name: "featurePolicy", flags: flag::SAME_OBJECT, what: Attribute(&[(T::PermissionsPolicy as _, Required)], Never, None) },
     ],
 },
 Interface {

@@ -21,6 +21,10 @@ window, over two sessions that share a profile, and keeps pictures of the window
 node testing/window_native.mjs --host out/apiclient-host
 ```
 
+`--window-size=<width>,<height>` gives that window its size, the toolbar in it, before the first page loads; a `resize` comes behind that. The
+solver panel is shut where `--disable-solver` leaves it nothing to show, and else as the profile has it. `testing/window_size_native.mjs` starts
+the host many times, with the panel open and shut, and has a page say in its first script how wide it is, which has to be so ever after.
+
 `testing/window_acts_native.mjs` has a row for each act of docs/spec/host.md "What a person does in the window", on a page of its own each. A
 row that does not hold yet says with `lacks` what is missing, and fails once it holds, so who builds it takes the word away.
 
