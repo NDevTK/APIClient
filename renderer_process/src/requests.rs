@@ -1,8 +1,10 @@
 //! What the documents of this renderer ask of the zone, and its answers as they come.
 
+use crate::caches;
 use crate::images::Files;
 use crate::sockets::Socket;
 use crate::visit::timing;
+use apiclient_messages::caches::Done;
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
 use apiclient_messages::visit::{Owner, Size, Zoom};
 use apiclient_messages::windows::Navigable;
@@ -10,6 +12,7 @@ use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
     Redirect, Request, Str, ToHost, ToRenderer, Way,
 };
+use renderer_solver::caches::Does;
 use renderer_solver::{
     Answer, Ask, Came, Client as From, Comes, Destination as For, Ends, Filter as Seen, Heard,
     Load, Reply, Says, Sent, Sizes, Wants, fragment_of,
@@ -29,6 +32,8 @@ struct Open {
     image: Option<String>,
     is_frames: bool,
     is_media: bool,
+    /// Whether its answer is a `caches::Done`.
+    is_kept: bool,
     /// The answer as far as it came, and what `Violates` said of it.
     reply: Reply,
     violates: Vec<u32>,
@@ -117,7 +122,14 @@ impl Requests {
             by.expect("a sheet or a script was asked for ahead of what it names")
         });
         let document = self.document(page, ask.sent.document);
-        let Some(messages) = asking(document, (request, by), ask) else {
+        let kept = ask.sent.kept.as_ref();
+        let kept = kept.map(|kept| caches::does(kept, |of| self.number(page, of - 1)));
+        let body = match kept {
+            Some(Some(kept)) => Some(kept.bytes()),
+            Some(None) => return Asks::Unsaid,
+            None => ask.sent.body.clone(),
+        };
+        let Some(messages) = asking(document, (request, by), ask, body.as_deref()) else {
             return Asks::Unsaid;
         };
         self.last += 1;
@@ -130,6 +142,7 @@ impl Requests {
             image,
             is_frames: ask.sent.destination == For::Frame,
             is_media: matches!(ask.sent.destination, For::Audio | For::Video),
+            is_kept: matches!(&ask.sent.kept, Some(does) if !matches!(does, Does::Reads(_))),
             reply: Reply::default(),
             violates: Vec::new(),
             referrer: None,
@@ -421,6 +434,10 @@ impl Requests {
                         file.map_or(Answer::Failed, Answer::Image)
                     }
                     End::Whole if open.is_media => played(&open.reply),
+                    End::Whole if open.is_kept => {
+                        let done = Done::of(&open.reply.body);
+                        Answer::Kept(caches::done(done.expect("the zone says what came of it")))
+                    }
                     End::Whole => Answer::Reply(Reply {
                         violates: open.violates,
                         referrer: open.referrer,
@@ -461,12 +478,12 @@ fn is_loaded(took: u32) -> Came {
 }
 
 /// Infra §4.6 "isomorphic decode".
-fn units(bytes: &[u8]) -> String {
+pub fn units(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| char::from(*byte)).collect()
 }
 
 /// Infra §4.6 "isomorphic encode" of a header's value, which has no greater unit.
-fn bytes(text: &str) -> Vec<u8> {
+pub fn bytes(text: &str) -> Vec<u8> {
     let byte = |c: char| u8::try_from(c).expect("a unit of a ByteString is a byte");
     text.chars().map(byte).collect()
 }
@@ -477,12 +494,13 @@ fn asking(
     document: Document,
     (request, by): (Request, Option<Request>),
     ask: &Ask,
+    body: Option<&[u8]>,
 ) -> Option<Vec<ToHost>> {
     let Sent {
         method,
         address,
         headers,
-        body,
+        body: _,
         mode,
         credentials,
         cache,
@@ -499,6 +517,7 @@ fn asking(
         frame,
         loads: _,
         says: _,
+        kept: _,
         wants,
     } = &*ask.sent;
     let frame = match frame {
@@ -516,7 +535,7 @@ fn asking(
     };
     let headers: Vec<_> = headers.iter().map(|of| (&of.0, bytes(&of.1))).collect();
     let size: usize = headers.iter().map(|of| of.0.len() + of.1.len()).sum();
-    let count = body.as_ref().map_or(0, Vec::len);
+    let count = body.map_or(0, <[u8]>::len);
     let words = |words: &String| words.split_ascii_whitespace().count();
     let words: usize = guards.iter().map(|of| words(&of.words)).sum();
     if size > Request::HEADERS
@@ -581,6 +600,7 @@ fn asking(
             For::Events => Destination::Events,
             For::Worker => Destination::Worker,
             For::Report => Destination::Report,
+            For::Kept => Destination::Kept,
             For::Document => unreachable!("a page leaves for a document"),
         },
         by,
@@ -602,7 +622,7 @@ fn asking(
         integrity: Str::new(integrity)?,
         guards: guards.len() as u32,
         headers: u32::try_from(headers.len()).ok()?,
-        bytes: body.as_ref().map(|_| count as u32),
+        bytes: body.map(|_| count as u32),
         wants: match wants {
             Wants::Whole => How::Whole,
             Wants::Pieces => How::Pieces,
