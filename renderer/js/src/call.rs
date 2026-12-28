@@ -846,6 +846,9 @@ impl<'s> Interpreter<'s> {
             .as_int()
             .expect("its number") as u32;
         let cells = Machine::native(number).cells(self.store);
+        renderer_base::zz::n(6);
+        renderer_base::zz::n(15600 + number as usize);
+        self.zz_fresh = number + 1;
         stack.push(mem, cells, Value::HOLE, 0, 0, 1);
         stack.frame()[1..cells].copy_from_slice(&frame[1..cells]);
     }

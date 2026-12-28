@@ -157,6 +157,7 @@ pub struct Interpreter<'s> {
     /// HTML §8.1.3.3 "incumbent realm", for a machine that is in the tables' `asks_caller`, while it runs.
     pub caller: Ref<Realm>,
     /// What a machine leaves here gets the place in the page's script that its step stands behind: see `trace::place_of_step`.
+    pub zz_fresh: u32,
     pub wants_place: Cell<Ref<Row>>,
     /// What `print` was given.
     pub printed: Vec<String>,
@@ -231,6 +232,7 @@ impl<'s> Interpreter<'s> {
             realm: Ref::NONE,
             is_inner: false,
             caller: Ref::NONE,
+            zz_fresh: 0,
             wants_place: Cell::new(Ref::NONE),
             printed: Vec::new(),
             thread: (store.tables.thread)(store),
@@ -825,6 +827,8 @@ impl<'s> Interpreter<'s> {
         work: &mut Work,
         machine: Machine,
     ) -> Leave {
+        let zz_fresh = std::mem::take(&mut self.zz_fresh) as usize;
+        zz::n(7);
         if self.store.tables.asks_caller.contains(&machine.number()) {
             self.caller = self.realm_before(mem, stack);
         }
@@ -947,6 +951,7 @@ impl<'s> Interpreter<'s> {
                 Next::Gap(gap) => return Leave::Rest(Rest::Gap(gap)),
             }
         };
+        if zz_fresh != 0 { zz::n(40); zz::n(23000 + zz_fresh - 1); }
         let first = stack.at_first();
         stack.pop(mem);
         if first {
@@ -2050,6 +2055,9 @@ impl<'s> Interpreter<'s> {
                         continue;
                     }
                     zz::n(match object { None => 170, Some(o) => match o.class() { Class::Bound => 171, Class::Native => 172, Class::Proxy => 173, _ => 174 } });
+                    if let Some(o) = object && o.is(Class::Native) {
+                        zz::n(8600 + o.own_cell(function::CODE).as_int().expect("one") as usize);
+                    }
                     if object.is_none_or(|o| !o.is_callable()) {
                         callable!(callee, false);
                     }
