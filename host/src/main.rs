@@ -201,20 +201,14 @@ fn profile_once_free(window: bool) -> Option<ProcessSingleton> {
 /// The switch that opens a window with no screen.
 const SCRIPT: &str = "--scripted-window";
 
-/// The host's window, a platform's or a `script`'s, until its loop ends.
-fn open_window<S: apiclient_window::Shell>(
+/// The host's windows, a platform's or a `script`'s, until the last of them closed.
+fn run_windows(
     script: Option<Box<dyn std::io::BufRead + Send>>,
-    make: impl FnOnce(apiclient_window::Waker) -> S,
+    begin: impl FnOnce(apiclient_window::Windows<ui::Ui>),
 ) {
     match script {
-        Some(s) => apiclient_window::run_scripted(s, window_size(), make),
-        None => apiclient_window::run(
-            apiclient_window::Spec {
-                title: "APIClient".to_owned(),
-                size: window_size(),
-            },
-            make,
-        ),
+        Some(s) => apiclient_window::run_scripted(s, begin),
+        None => apiclient_window::run(begin),
     }
 }
 
@@ -238,7 +232,12 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
     let kept = panel_width::PanelWidth::at(&width);
     let (width, is_panel_open) = (kept.read(), panel_opens(&kept));
     let mut zone = None;
-    open_window(script, |waker| {
+    let spec = apiclient_window::Spec {
+        title: "APIClient".to_owned(),
+        at: None,
+        size: window_size(),
+    };
+    let session = |waker: apiclient_window::Waker| {
         let closer = waker.clone();
         let (ui, link, confirm) = ui::ends(waker, width, is_panel_open);
         let session = move || {
@@ -253,7 +252,8 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
                 .expect("the OS refused the zone's thread"),
         );
         ui
-    });
+    };
+    run_windows(script, |windows| windows.open(spec, session));
     let zone = zone.expect("the window's loop made the zone's thread");
     zone.join()
         .expect("a panic in the zone's thread is fatal before it unwinds");
