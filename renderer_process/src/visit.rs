@@ -116,6 +116,7 @@ impl<'a> Found<'a> {
             secret: Some(self.of.secret),
             is_plain,
             is_apart: self.of.apart,
+            is_isolated: self.of.isolated,
             encoding,
             others: &self.others,
             within: self.of.within.as_ref().map(|of| Around {
@@ -156,6 +157,25 @@ pub fn done(own: u32, input: &Given) -> Input {
         Given::Window { window } => Input::Window(own, sizes(window)),
         Given::AsksToLeave => Input::AsksToLeave(own),
         Given::Retires => Input::Retires(own),
+        Given::Finds { number, text } => Input::Finds {
+            window: own,
+            number: *number,
+            text: text.to_string(),
+        },
+        Given::FindsNext {
+            number,
+            is_on,
+            is_anew,
+            wraps,
+        } => Input::FindsNext {
+            window: own,
+            number: *number,
+            how: [*is_on, *is_anew, *wraps],
+        },
+        Given::EndsFind { selects } => Input::EndsFind {
+            window: own,
+            selects: *selects,
+        },
         Given::Menu { choice } => Input::Menu(match choice {
             Choice::Copies => Chosen::Copies,
             Choice::Cuts => Chosen::Cuts,
@@ -501,6 +521,15 @@ fn happened(of: Happened) -> Option<Did> {
             },
         },
         Happened::MayLeave(asks) => Did::MayLeave { asks },
+        Happened::Found {
+            number,
+            count,
+            active,
+        } => Did::Found {
+            number,
+            count,
+            active,
+        },
         Happened::Menu(of) => {
             // One whose address is longer than any may be is none here.
             let address = |of: Option<String>| of.and_then(Str::new);

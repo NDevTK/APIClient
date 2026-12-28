@@ -3,6 +3,7 @@
 
 use crate::animation;
 use crate::convert::{self, Now};
+use crate::editing::text_finder;
 use crate::remote;
 use crate::request::ImageFile;
 use crate::security_policy;
@@ -235,6 +236,11 @@ pub struct Web {
     pub choice_tells: Machine,
     pub choice_shows: Machine,
     /// See `picker`.
+    /// See `editing::text_finder`.
+    pub finds: Machine,
+    pub searches: Machine,
+    pub finds_next: Machine,
+    pub shows_found: Machine,
     /// See `context_menu`.
     pub menu_opens: Machine,
     pub menu_by_key: Machine,
@@ -327,6 +333,10 @@ pub struct Web {
     /// `editing::frame_selection::selects_all` and `editing::selection_controller::selects`.
     pub selects_all: Machine,
     pub selects: Machine,
+    /// `editing::edits`: has the tree have the changes of a command, and does one.
+    pub edits: Machine,
+    pub does_edit: Machine,
+    pub turns_back: Machine,
     /// `editing::clipboard`.
     pub copies: Machine,
     pub pastes: Machine,
@@ -1186,6 +1196,10 @@ pub fn tables(is_asked: bool) -> Tables {
         1,
         crate::select_type::shows_end,
     );
+    let finds = machine(&mut tables, "finds", 4, text_finder::finds);
+    let searches = machine(&mut tables, "searches", 2, text_finder::searches);
+    let finds_next = machine(&mut tables, "finds_next", 1, text_finder::finds_next);
+    let shows_found = machine(&mut tables, "shows_found", 2, text_finder::shows_found);
     let menu_opens = machine(&mut tables, "menu_opens", 0, context_menu::opens);
     let menu_by_key = machine(&mut tables, "menu_by_key", 4, context_menu::by_key);
     let menu_does = machine(&mut tables, "menu_does", 0, context_menu::does);
@@ -1328,6 +1342,14 @@ pub fn tables(is_asked: bool) -> Tables {
         "selects",
         1,
         crate::editing::selection_controller::selects,
+    );
+    let edits = machine(&mut tables, "edits", 2, crate::editing::edits::applies);
+    let does_edit = machine(&mut tables, "does_edit", 3, crate::editing::edits::does);
+    let turns_back = machine(
+        &mut tables,
+        "turns_back",
+        2,
+        crate::editing::edits::turns_back,
     );
     let copies = machine(&mut tables, "copies", 1, crate::editing::clipboard::copies);
     let pastes = machine(&mut tables, "pastes", 1, crate::editing::clipboard::pastes);
@@ -1486,6 +1508,10 @@ pub fn tables(is_asked: bool) -> Tables {
         refocus,
         choice_tells,
         choice_shows,
+        finds,
+        searches,
+        finds_next,
+        shows_found,
         menu_opens,
         menu_by_key,
         menu_does,
@@ -1555,6 +1581,9 @@ pub fn tables(is_asked: bool) -> Tables {
         selected,
         selects_all,
         selects,
+        edits,
+        does_edit,
+        turns_back,
         copies,
         pastes,
         selection_scrolls,

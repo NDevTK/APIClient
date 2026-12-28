@@ -1,6 +1,7 @@
 //! WebAssembly §3.4 Instructions: a function's body is validated instruction by instruction (Appendix, "Validation Algorithm") and
 //! compiled at once by an `Emitter`.
 
+use crate::atomic::{Access, Does};
 use crate::defined::{Composite, Field, Storage, Types, WITHIN};
 use crate::emit::{By, Emitter, Fix, Label, TooMany};
 use crate::module::{Caught, Function, Module};
@@ -872,6 +873,7 @@ impl Body {
             0xFB => self.aggregate(at, reader, around)?,
             0xFC => self.more(at, reader, around)?,
             0xFD => self.vector(at, reader, around)?,
+            0xFE => self.atomic(at, reader, around)?,
             _ => return wrong(at, format!("invalid opcode 0x{byte:x}")),
         }
         Ok(())
@@ -1047,6 +1049,57 @@ impl Body {
             to.branch_if(label);
             to.drop();
         });
+        Ok(())
+    }
+
+    /// The instructions behind the byte 0xFE.
+    fn atomic(&mut self, at: usize, reader: &mut Reader<'_>, around: &Around<'_>) -> Checked {
+        let code = reader.number("prefixed opcode index")?;
+        if code == 3 {
+            // atomic.fence: the agents of a page have turns, so all that one did is there for the next.
+            let at = reader.at;
+            return match reader.byte("zero")? {
+                0 => Ok(()),
+                1 => wrong(
+                    at,
+                    "invalid memory ordering: acquire-release requires --wasm-acquire-release flag",
+                ),
+                order => wrong(at, format!("invalid memory ordering {order}")),
+            };
+        }
+        let access = Access::of(code);
+        let size = match (code, access) {
+            (0 | 1, _) => 4,
+            (2, _) => 8,
+            (_, Some(access)) => access.size,
+            _ => return wrong(at, format!("invalid atomic opcode: 0xfe{code:02x}")),
+        };
+        let offset = aligned(at, reader, around, size)?;
+        let k = Op::both(offset, size);
+        let (what, params, result) = match (code, access) {
+            (0, _) => (What::AtomicNotify, vec![Type::I32], Some(Type::I32)),
+            (1, _) => (
+                What::AtomicWait,
+                vec![Type::I32, Type::I64],
+                Some(Type::I32),
+            ),
+            (2, _) => (
+                What::AtomicWait,
+                vec![Type::I64, Type::I64],
+                Some(Type::I32),
+            ),
+            (_, Some(of)) if of.does == Does::Store => (What::AtomicStore, vec![of.of], None),
+            (_, Some(of)) => (What::Atomic, vec![of.of; of.takes()], Some(of.of)),
+            _ => unreachable!("it was refused"),
+        };
+        let k = match access {
+            Some(_) => Op::both(offset, code),
+            None => k,
+        };
+        self.pop_all(at, &params)?;
+        self.pop(at, Type::I32)?;
+        self.emit(|to| to.atomics(what, 1 + params.len(), result, k));
+        result.into_iter().for_each(|of| self.push(of));
         Ok(())
     }
 
@@ -1687,6 +1740,26 @@ fn memory_index(reader: &mut Reader<'_>, module: &Module) -> Checked {
         );
     }
     Ok(())
+}
+
+/// The same of the instruction at `at` of the threads proposal, whose alignment is that of what it reads.
+fn aligned(
+    at: usize,
+    reader: &mut Reader<'_>,
+    around: &Around<'_>,
+    size: u32,
+) -> Result<u32, Invalid> {
+    let (stated, wanted) = (reader.clone().number("alignment")?, size.ilog2());
+    let offset = access(reader, around, size)?;
+    if stated != wanted {
+        return wrong(
+            at,
+            format!(
+                "invalid alignment for atomic operation; expected alignment is {wanted}, actual alignment is {stated}"
+            ),
+        );
+    }
+    Ok(offset as u32)
 }
 
 /// §5.4.5 "Memory Instructions", the alignment and the offset of an access of so many bytes: the offset.

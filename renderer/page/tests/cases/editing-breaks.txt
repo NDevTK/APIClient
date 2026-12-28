@@ -1,0 +1,433 @@
+# Google Chrome for Testing 159.0.8154.112
+a|b
+  insertParagraph  true "a<div>b</div>" 1.0:0 input insertParagraph null  false
+  insertText x true "a<div>xb</div>" 1.0:1 input insertText "x"  false
+|ab
+  insertParagraph  true "<div><br></div>ab" 1:0 input insertParagraph null  false
+  insertText x true "<div><br></div>xab" 1:1 input insertText "x"  false
+ab|
+  insertParagraph  true "ab<div><br></div>" 1:0 input insertParagraph null  false
+  insertText x true "ab<div>x</div>" 1.0:1 input insertText "x"  false
+|
+  insertParagraph  true "<div><br></div><div><br></div>" 1:0 input insertParagraph null  false
+  insertText x true "<div><br></div><div>x</div>" 1.0:1 input insertText "x"  false
+<br>|
+  insertParagraph  true "<br><div><br></div>" 1:0 input insertParagraph null  false
+  insertText x true "<br><div>x</div>" 1.0:1 input insertText "x"  false
+|<br>
+  insertParagraph  true "<br><div><br></div>" 1:0 input insertParagraph null  false
+  insertText x true "<br><div>x</div>" 1.0:1 input insertText "x"  false
+<p>a|b</p>
+  insertParagraph  true "<p>a</p><p>b</p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p>a</p><p>xb</p>" 1.0:1 input insertText "x"  false
+<p>|ab</p>
+  insertParagraph  true "<p><br></p><p>ab</p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p><br></p><p>xab</p>" 1.0:1 input insertText "x"  false
+<p>ab|</p>
+  insertParagraph  true "<p>ab</p><p><br></p>" 1:0 input insertParagraph null  false
+  insertText x true "<p>ab</p><p>x</p>" 1.0:1 input insertText "x"  false
+<p>|<br></p>
+  insertParagraph  true "<p><br></p><p><br></p>" 1:0 input insertParagraph null  false
+  insertText x true "<p><br></p><p>x</p>" 1.0:1 input insertText "x"  false
+<p class=c id=i>ab|</p>
+  insertParagraph  true "<p class=\"c\" id=\"i\">ab</p><p class=\"c\" id=\"i\"><br></p>" 1:0 input insertParagraph null  false
+  insertText x true "<p class=\"c\" id=\"i\">ab</p><p class=\"c\" id=\"i\">x</p>" 1.0:1 input insertText "x"  false
+<p class=c id=i>a|b</p>
+  insertParagraph  true "<p class=\"c\" id=\"i\">a</p><p class=\"c\" id=\"i\">b</p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p class=\"c\" id=\"i\">a</p><p class=\"c\" id=\"i\">xb</p>" 1.0:1 input insertText "x"  false
+<div>a|b</div>
+  insertParagraph  true "<div>a</div><div>b</div>" 1.0:0 input insertParagraph null  false
+  insertText x true "<div>a</div><div>xb</div>" 1.0:1 input insertText "x"  false
+<div>ab|</div>
+  insertParagraph  true "<div>ab</div><div><br></div>" 1:0 input insertParagraph null  false
+  insertText x true "<div>ab</div><div>x</div>" 1.0:1 input insertText "x"  false
+<div>|ab</div>
+  insertParagraph  true "<div><br></div><div>ab</div>" 1.0:0 input insertParagraph null  false
+  insertText x true "<div><br></div><div>xab</div>" 1.0:1 input insertText "x"  false
+<h1>a|b</h1>
+  insertParagraph  true "<h1>a</h1><h1>b</h1>" 1.0:0 input insertParagraph null  false
+  insertText x true "<h1>a</h1><h1>xb</h1>" 1.0:1 input insertText "x"  false
+<h1>ab|</h1>
+  insertParagraph  true "<h1>ab</h1><div><br></div>" 1:0 input insertParagraph null  false
+  insertText x true "<h1>ab</h1><div>x</div>" 1.0:1 input insertText "x"  false
+<h1>|ab</h1>
+  insertParagraph  true "<h1><br></h1><h1>ab</h1>" 1.0:0 input insertParagraph null  false
+  insertText x true "<h1><br></h1><h1>xab</h1>" 1.0:1 input insertText "x"  false
+<h6>ab|</h6>
+  insertParagraph  true "<h6>ab</h6><h6><br></h6>" 1:0 input insertParagraph null  false
+  insertText x true "<h6>ab</h6><h6>x</h6>" 1.0:1 input insertText "x"  false
+<pre>a|b</pre>
+  insertParagraph  true "<pre>a<br>b</pre>" 0.2:0 input insertParagraph null  false
+  insertText x true "<pre>a<br>xb</pre>" 0.2:1 input insertText "x"  false
+<pre>ab|</pre>
+  insertParagraph  true "<pre>ab<br><br></pre>" 0:2 input insertParagraph null  false
+  insertText x true "<pre>ab<br>x</pre>" 0.2:1 input insertText "x"  false
+<p>a<b>b|c</b>d</p>
+  insertParagraph  true "<p>a<b>b</b></p><p><b>c</b>d</p>" 1.0.0:0 input insertParagraph null  false
+  insertText x true "<p>a<b>b</b></p><p><b>xc</b>d</p>" 1.0.0:1 input insertText "x"  false
+<p>a<b>bc|</b></p>
+  insertParagraph  true "<p>a<b>bc</b></p><p><b><br></b></p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p>a<b>bc</b></p><p><b>x</b></p>" 1.0.0:1 input insertText "x"  false
+<p><b>|bc</b></p>
+  insertParagraph  true "<p><b><br></b></p><p><b>bc</b></p>" 1.0.0:0 input insertParagraph null  false
+  insertText x true "<p><b><br></b></p><p><b>xbc</b></p>" 1.0.0:1 input insertText "x"  false
+<p>a<b>bc</b>|</p>
+  insertParagraph  true "<p>a<b>bc</b></p><p><b><br></b></p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p>a<b>bc</b></p><p><b>x</b></p>" 1.0.0:1 input insertText "x"  false
+<p>a <b>|b</b></p>
+  insertParagraph  true "<p>a&nbsp;</p><p><b>b</b></p>" 1.0.0:0 input insertParagraph null  false
+  insertText x true "<p>a&nbsp;</p><p><b>xb</b></p>" 1.0.0:1 input insertText "x"  false
+<p>a |b</p>
+  insertParagraph  true "<p>a&nbsp;</p><p>b</p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p>a&nbsp;</p><p>xb</p>" 1.0:1 input insertText "x"  false
+<p>a| b</p>
+  insertParagraph  true "<p>a</p><p>&nbsp;b</p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p>a</p><p>x b</p>" 1.0:1 input insertText "x"  false
+<p>a[b]c</p>
+  insertParagraph  true "<p>a</p><p>c</p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p>a</p><p>xc</p>" 1.0:1 input insertText "x"  false
+<p>[ab]</p>
+  insertParagraph  true "<p><br></p><p><br></p>" 1:0 input insertParagraph null  false
+  insertText x true "<p><br></p><p>x</p>" 1.0:1 input insertText "x"  false
+<p>a[b</p><p>c]d</p>
+  insertParagraph  true "<p>a</p><p>d</p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p>a</p><p>xd</p>" 1.0:1 input insertText "x"  false
+a<br>|b
+  insertParagraph  true "a<br><br><div>b</div>" 3.0:0 input insertParagraph null  false
+  insertText x true "a<br><br><div>xb</div>" 3.0:1 input insertText "x"  false
+a<br>b|
+  insertParagraph  true "a<br>b<div><br></div>" 3:0 input insertParagraph null  false
+  insertText x true "a<br>b<div>x</div>" 3.0:1 input insertText "x"  false
+a|<br>b
+  insertParagraph  true "a<div><br>b</div>" 1:0 input insertParagraph null  false
+  insertText x true "a<div>x<br>b</div>" 1.0:1 input insertText "x"  false
+<p>a<br>|b</p>
+  insertParagraph  true "<p>a<br><br></p><p>b</p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p>a<br><br></p><p>xb</p>" 1.0:1 input insertText "x"  false
+<p>a<br>b|</p>
+  insertParagraph  true "<p>a<br>b</p><p><br></p>" 1:0 input insertParagraph null  false
+  insertText x true "<p>a<br>b</p><p>x</p>" 1.0:1 input insertText "x"  false
+<ul><li>a|b</ul>
+  insertParagraph  true "<ul><li>a</li><li>b</li></ul>" 0.1.0:0 input insertParagraph null  false
+  insertText x true "<ul><li>a</li><li>xb</li></ul>" 0.1.0:1 input insertText "x"  false
+<ul><li>ab|</ul>
+  insertParagraph  true "<ul><li>ab</li><li><br></li></ul>" 0.1:0 input insertParagraph null  false
+  insertText x true "<ul><li>ab</li><li>x</li></ul>" 0.1.0:1 input insertText "x"  false
+<ul><li>|ab</ul>
+  insertParagraph  true "<ul><li><br></li><li>ab</li></ul>" 0.1.0:0 input insertParagraph null  false
+  insertText x true "<ul><li><br></li><li>xab</li></ul>" 0.1.0:1 input insertText "x"  false
+<ul><li>a<li>|</ul>
+  insertParagraph  true "<ul><li>a</li></ul><div><br></div>" 1:0 input insertParagraph null  false
+  insertText x true "<ul><li>a</li></ul><div>x</div>" 1.0:1 input insertText "x"  false
+<ul><li>a<li>|<br><li>b</ul>
+  insertParagraph  true "<ul><li>a</li></ul><div><br></div><ul><li>b</li></ul>" 1:0 input insertParagraph null  false
+  insertText x true "<ul><li>a</li></ul><div>x</div><ul><li>b</li></ul>" 1.0:1 input insertText "x"  false
+<ul><li>|<br></ul>
+  insertParagraph  true "<div><br></div>" 0:0 input insertParagraph null  false
+  insertText x true "<div>x</div>" 0.0:1 input insertText "x"  false
+<ul><li>a<ul><li>|<br></ul></ul>
+  insertParagraph  true "<ul><li>a</li><li><br></li></ul>" 0.1:0 input insertParagraph null  false
+  insertText x true "<ul><li>a</li><li>x</li></ul>" 0.1.0:1 input insertText "x"  false
+<ol><li><p>a|b</p></ol>
+  insertParagraph  true "<ol><li><p>a</p></li><li><p>b</p></li></ol>" 0.1.0.0:0 input insertParagraph null  false
+  insertText x true "<ol><li><p>a</p></li><li><p>xb</p></li></ol>" 0.1.0.0:1 input insertText "x"  false
+<ol><li><p>ab|</p></ol>
+  insertParagraph  true "<ol><li><p>ab</p></li><li><p><br></p></li></ol>" 0.1.0:0 input insertParagraph null  false
+  insertText x true "<ol><li><p>ab</p></li><li><p>x</p></li></ol>" 0.1.0.0:1 input insertText "x"  false
+<ol><li><p>a</p><p>|<br></p></ol>
+  insertParagraph  true "<ol><li><p>a</p><p><br></p></li><li><p><br></p></li></ol>" 0.1.0:0 input insertParagraph null  false
+  insertText x true "<ol><li><p>a</p><p><br></p></li><li><p>x</p></li></ol>" 0.1.0.0:1 input insertText "x"  false
+<blockquote>a|b</blockquote>
+  insertParagraph  true "<blockquote>a</blockquote><blockquote>b</blockquote>" 1.0:0 input insertParagraph null  false
+  insertText x true "<blockquote>a</blockquote><blockquote>xb</blockquote>" 1.0:1 input insertText "x"  false
+<blockquote>ab|</blockquote>
+  insertParagraph  true "<blockquote>ab</blockquote><blockquote><br></blockquote>" 1:0 input insertParagraph null  false
+  insertText x true "<blockquote>ab</blockquote><blockquote>x</blockquote>" 1.0:1 input insertText "x"  false
+<blockquote><p>a|b</p></blockquote>
+  insertParagraph  true "<blockquote><p>a</p><p>b</p></blockquote>" 0.1.0:0 input insertParagraph null  false
+  insertText x true "<blockquote><p>a</p><p>xb</p></blockquote>" 0.1.0:1 input insertText "x"  false
+<blockquote><p>a</p><p>|<br></p></blockquote>
+  insertParagraph  true "<blockquote><p>a</p><p><br></p><p><br></p></blockquote>" 0.2:0 input insertParagraph null  false
+  insertText x true "<blockquote><p>a</p><p><br></p><p>x</p></blockquote>" 0.2.0:1 input insertText "x"  false
+<table><tr><td>a|b</table>
+  insertParagraph  true "<table><tbody><tr><td>a<br>b</td></tr></tbody></table>" 0.0.0.0.2:0 input insertParagraph null  false
+  insertText x true "<table><tbody><tr><td>a<br>xb</td></tr></tbody></table>" 0.0.0.0.2:1 input insertText "x"  false
+<a href=x>a|b</a>
+  insertParagraph  true "<a href=\"x\">a</a><div><a href=\"x\">b</a></div>" 1.0.0:0 input insertParagraph null  false
+  insertText x true "<a href=\"x\">a</a><div>x<a href=\"x\">b</a></div>" 1.0:1 input insertText "x"  false
+<a href=x>ab|</a>
+  insertParagraph  true "<a href=\"x\">ab</a><div><br></div>" 1:0 input insertParagraph null  false
+  insertText x true "<a href=\"x\">ab</a><div>x</div>" 1.0:1 input insertText "x"  false
+<p><a href=x>ab|</a></p>
+  insertParagraph  true "<p><a href=\"x\">ab</a></p><p><br></p>" 1:0 input insertParagraph null  false
+  insertText x true "<p><a href=\"x\">ab</a></p><p>x</p>" 1.0:1 input insertText "x"  false
+<p><a href=x>|ab</a></p>
+  insertParagraph  true "<p><br></p><p><a href=\"x\">ab</a></p>" 1.0.0:0 input insertParagraph null  false
+  insertText x true "<p><br></p><p>x<a href=\"x\">ab</a></p>" 1.0:1 input insertText "x"  false
+<div><div>a|b</div></div>
+  insertParagraph  true "<div><div>a</div><div>b</div></div>" 0.1.0:0 input insertParagraph null  false
+  insertText x true "<div><div>a</div><div>xb</div></div>" 0.1.0:1 input insertText "x"  false
+<div><div>ab|</div></div>
+  insertParagraph  true "<div><div>ab</div></div><div><br></div>" 1:0 input insertParagraph null  false
+  insertText x true "<div><div>ab</div></div><div>x</div>" 1.0:1 input insertText "x"  false
+<p>a</p>b|c
+  insertParagraph  true "<p>a</p>b<div>c</div>" 2.0:0 input insertParagraph null  false
+  insertText x true "<p>a</p>b<div>xc</div>" 2.0:1 input insertText "x"  false
+a|b<p>c</p>
+  insertParagraph  true "a<div>b<p>c</p></div>" 1.0:0 input insertParagraph null  false
+  insertText x true "a<div>xb<p>c</p></div>" 1.0:1 input insertText "x"  false
+<p>a<img>|b</p>
+  insertParagraph  true "<p>a<img></p><p>b</p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p>a<img></p><p>xb</p>" 1.0:1 input insertText "x"  false
+<p>|<img></p>
+  insertParagraph  true "<p><br></p><p><img></p>" 1:0 input insertParagraph null  false
+  insertText x true "<p><br></p><p>x<img></p>" 1.0:1 input insertText "x"  false
+<hr>|
+  insertParagraph  true "<hr><br>" :1 input insertParagraph null  false
+  insertText x true "<hr>x" 1:1 input insertText "x"  false
+<p>a|\n</p>
+  insertParagraph  true "<p>a\n</p><p><br></p>" 1:0 input insertParagraph null  false
+  insertText x true "<p>a\n</p><p>x</p>" 1.0:1 input insertText "x"  false
+<form>a|b</form>
+  insertParagraph  true "<form>a<br>b</form>" 0.2:0 input insertParagraph null  false
+  insertText x true "<form>a<br>xb</form>" 0.2:1 input insertText "x"  false
+<span>a|b</span>
+  insertParagraph  true "<span>a</span><div><span>b</span></div>" 1.0.0:0 input insertParagraph null  false
+  insertText x true "<span>a</span><div><span>xb</span></div>" 1.0.0:1 input insertText "x"  false
+<section>a|b</section>
+  insertParagraph  true "<section>a</section><section>b</section>" 1.0:0 input insertParagraph null  false
+  insertText x true "<section>a</section><section>xb</section>" 1.0:1 input insertText "x"  false
+<dl><dt>a|b</dl>
+  insertParagraph  true "<dl><dt>a</dt><dt>b</dt></dl>" 0.1.0:0 input insertParagraph null  false
+  insertText x true "<dl><dt>a</dt><dt>xb</dt></dl>" 0.1.0:1 input insertText "x"  false
+<p style="text-align:center">a|b</p>
+  insertParagraph  true "<p style=\"text-align:center\">a</p><p style=\"text-align:center\">b</p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p style=\"text-align:center\">a</p><p style=\"text-align:center\">xb</p>" 1.0:1 input insertText "x"  false
+<b>a|b</b>
+  insertParagraph  true "<b>a</b><div><b>b</b></div>" 1.0.0:0 input insertParagraph null  false
+  insertText x true "<b>a</b><div><b>xb</b></div>" 1.0.0:1 input insertText "x"  false
+a|b
+  insertLineBreak  true "a<br>b" 2:0 input insertLineBreak null  false
+  insertText x true "a<br>xb" 2:1 input insertText "x"  false
+|ab
+  insertLineBreak  true "<br>ab" 1:0 input insertLineBreak null  false
+  insertText x true "<br>xab" 1:1 input insertText "x"  false
+ab|
+  insertLineBreak  true "ab<br><br>" :2 input insertLineBreak null  false
+  insertText x true "ab<br>x" 2:1 input insertText "x"  false
+|
+  insertLineBreak  true "<br><br>" :1 input insertLineBreak null  false
+  insertText x true "<br>x" 1:1 input insertText "x"  false
+<br>|
+  insertLineBreak  true "<br><br>" :2 input insertLineBreak null  false
+  insertText x true "<br>x" 1:1 input insertText "x"  false
+|<br>
+  insertLineBreak  true "<br><br>" :1 input insertLineBreak null  false
+  insertText x true "<br>x" 1:1 input insertText "x"  false
+<p>a|b</p>
+  insertLineBreak  true "<p>a<br>b</p>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<p>a<br>xb</p>" 0.2:1 input insertText "x"  false
+<p>|ab</p>
+  insertLineBreak  true "<p><br>ab</p>" 0.1:0 input insertLineBreak null  false
+  insertText x true "<p><br>xab</p>" 0.1:1 input insertText "x"  false
+<p>ab|</p>
+  insertLineBreak  true "<p>ab<br><br></p>" 0:2 input insertLineBreak null  false
+  insertText x true "<p>ab<br>x</p>" 0.2:1 input insertText "x"  false
+<p>|<br></p>
+  insertLineBreak  true "<p><br><br></p>" 0:1 input insertLineBreak null  false
+  insertText x true "<p><br>x</p>" 0.1:1 input insertText "x"  false
+<p class=c id=i>ab|</p>
+  insertLineBreak  true "<p class=\"c\" id=\"i\">ab<br><br></p>" 0:2 input insertLineBreak null  false
+  insertText x true "<p class=\"c\" id=\"i\">ab<br>x</p>" 0.2:1 input insertText "x"  false
+<p class=c id=i>a|b</p>
+  insertLineBreak  true "<p class=\"c\" id=\"i\">a<br>b</p>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<p class=\"c\" id=\"i\">a<br>xb</p>" 0.2:1 input insertText "x"  false
+<div>a|b</div>
+  insertLineBreak  true "<div>a<br>b</div>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<div>a<br>xb</div>" 0.2:1 input insertText "x"  false
+<div>ab|</div>
+  insertLineBreak  true "<div>ab<br><br></div>" 0:2 input insertLineBreak null  false
+  insertText x true "<div>ab<br>x</div>" 0.2:1 input insertText "x"  false
+<div>|ab</div>
+  insertLineBreak  true "<div><br>ab</div>" 0.1:0 input insertLineBreak null  false
+  insertText x true "<div><br>xab</div>" 0.1:1 input insertText "x"  false
+<h1>a|b</h1>
+  insertLineBreak  true "<h1>a<br>b</h1>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<h1>a<br>xb</h1>" 0.2:1 input insertText "x"  false
+<h1>ab|</h1>
+  insertLineBreak  true "<h1>ab<br><br></h1>" 0:2 input insertLineBreak null  false
+  insertText x true "<h1>ab<br>x</h1>" 0.2:1 input insertText "x"  false
+<h1>|ab</h1>
+  insertLineBreak  true "<h1><br>ab</h1>" 0.1:0 input insertLineBreak null  false
+  insertText x true "<h1><br>xab</h1>" 0.1:1 input insertText "x"  false
+<h6>ab|</h6>
+  insertLineBreak  true "<h6>ab<br><br></h6>" 0:2 input insertLineBreak null  false
+  insertText x true "<h6>ab<br>x</h6>" 0.2:1 input insertText "x"  false
+<pre>a|b</pre>
+  insertLineBreak  true "<pre>a<br>b</pre>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<pre>a<br>xb</pre>" 0.2:1 input insertText "x"  false
+<pre>ab|</pre>
+  insertLineBreak  true "<pre>ab<br><br></pre>" 0:2 input insertLineBreak null  false
+  insertText x true "<pre>ab<br>x</pre>" 0.2:1 input insertText "x"  false
+<p>a<b>b|c</b>d</p>
+  insertLineBreak  true "<p>a<b>b<br>c</b>d</p>" 0.1.2:0 input insertLineBreak null  false
+  insertText x true "<p>a<b>b<br>xc</b>d</p>" 0.1.2:1 input insertText "x"  false
+<p>a<b>bc|</b></p>
+  insertLineBreak  true "<p>a<b>bc<br><br></b></p>" 0.1:2 input insertLineBreak null  false
+  insertText x true "<p>a<b>bc<br>x</b></p>" 0.1.2:1 input insertText "x"  false
+<p><b>|bc</b></p>
+  insertLineBreak  true "<p><b><br>bc</b></p>" 0.0.1:0 input insertLineBreak null  false
+  insertText x true "<p><b><br>xbc</b></p>" 0.0.1:1 input insertText "x"  false
+<p>a<b>bc</b>|</p>
+  insertLineBreak  true "<p>a<b>bc<br><br></b></p>" 0.1:2 input insertLineBreak null  false
+  insertText x true "<p>a<b>bc<br>x</b></p>" 0.1.2:1 input insertText "x"  false
+<p>a <b>|b</b></p>
+  insertLineBreak  true "<p>a <br><b>b</b></p>" 0.2.0:0 input insertLineBreak null  false
+  insertText x true "<p>a <br><b>xb</b></p>" 0.2.0:1 input insertText "x"  false
+<p>a |b</p>
+  insertLineBreak  true "<p>a <br>b</p>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<p>a <br>xb</p>" 0.2:1 input insertText "x"  false
+<p>a| b</p>
+  insertLineBreak  true "<p>a<br>&nbsp;b</p>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<p>a<br>x b</p>" 0.2:1 input insertText "x"  false
+<p>a[b]c</p>
+  insertLineBreak  true "<p>a<br>c</p>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<p>a<br>xc</p>" 0.2:1 input insertText "x"  false
+<p>[ab]</p>
+  insertLineBreak  true "<p><br><br></p>" 0:1 input insertLineBreak null  false
+  insertText x true "<p><br>x</p>" 0.1:1 input insertText "x"  false
+<p>a[b</p><p>c]d</p>
+  insertLineBreak  true "<p>a<br>d</p>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<p>a<br>xd</p>" 0.2:1 input insertText "x"  false
+a<br>|b
+  insertLineBreak  true "a<br><br>b" 3:0 input insertLineBreak null  false
+  insertText x true "a<br><br>xb" 3:1 input insertText "x"  false
+a<br>b|
+  insertLineBreak  true "a<br>b<br><br>" :4 input insertLineBreak null  false
+  insertText x true "a<br>b<br>x" 4:1 input insertText "x"  false
+a|<br>b
+  insertLineBreak  true "a<br><br>b" :2 input insertLineBreak null  false
+  insertText x true "a<br>x<br>b" 2:1 input insertText "x"  false
+<p>a<br>|b</p>
+  insertLineBreak  true "<p>a<br><br>b</p>" 0.3:0 input insertLineBreak null  false
+  insertText x true "<p>a<br><br>xb</p>" 0.3:1 input insertText "x"  false
+<p>a<br>b|</p>
+  insertLineBreak  true "<p>a<br>b<br><br></p>" 0:4 input insertLineBreak null  false
+  insertText x true "<p>a<br>b<br>x</p>" 0.4:1 input insertText "x"  false
+<ul><li>a|b</ul>
+  insertLineBreak  true "<ul><li>a<br>b</li></ul>" 0.0.2:0 input insertLineBreak null  false
+  insertText x true "<ul><li>a<br>xb</li></ul>" 0.0.2:1 input insertText "x"  false
+<ul><li>ab|</ul>
+  insertLineBreak  true "<ul><li>ab<br><br></li></ul>" 0.0:2 input insertLineBreak null  false
+  insertText x true "<ul><li>ab<br>x</li></ul>" 0.0.2:1 input insertText "x"  false
+<ul><li>|ab</ul>
+  insertLineBreak  true "<ul><li><br>ab</li></ul>" 0.0.1:0 input insertLineBreak null  false
+  insertText x true "<ul><li><br>xab</li></ul>" 0.0.1:1 input insertText "x"  false
+<ul><li>a<li>|</ul>
+  insertLineBreak  true "<ul><li>a</li><li><br><br></li></ul>" 0.1:1 input insertLineBreak null  false
+  insertText x true "<ul><li>a</li><li><br>x</li></ul>" 0.1.1:1 input insertText "x"  false
+<ul><li>a<li>|<br><li>b</ul>
+  insertLineBreak  true "<ul><li>a</li><li><br><br></li><li>b</li></ul>" 0.1:1 input insertLineBreak null  false
+  insertText x true "<ul><li>a</li><li><br>x</li><li>b</li></ul>" 0.1.1:1 input insertText "x"  false
+<ul><li>|<br></ul>
+  insertLineBreak  true "<ul><li><br><br></li></ul>" 0.0:1 input insertLineBreak null  false
+  insertText x true "<ul><li><br>x</li></ul>" 0.0.1:1 input insertText "x"  false
+<ul><li>a<ul><li>|<br></ul></ul>
+  insertLineBreak  true "<ul><li>a<ul><li><br><br></li></ul></li></ul>" 0.0.1.0:1 input insertLineBreak null  false
+  insertText x true "<ul><li>a<ul><li><br>x</li></ul></li></ul>" 0.0.1.0.1:1 input insertText "x"  false
+<ol><li><p>a|b</p></ol>
+  insertLineBreak  true "<ol><li><p>a<br>b</p></li></ol>" 0.0.0.2:0 input insertLineBreak null  false
+  insertText x true "<ol><li><p>a<br>xb</p></li></ol>" 0.0.0.2:1 input insertText "x"  false
+<ol><li><p>ab|</p></ol>
+  insertLineBreak  true "<ol><li><p>ab<br><br></p></li></ol>" 0.0.0:2 input insertLineBreak null  false
+  insertText x true "<ol><li><p>ab<br>x</p></li></ol>" 0.0.0.2:1 input insertText "x"  false
+<ol><li><p>a</p><p>|<br></p></ol>
+  insertLineBreak  true "<ol><li><p>a</p><p><br><br></p></li></ol>" 0.0.1:1 input insertLineBreak null  false
+  insertText x true "<ol><li><p>a</p><p><br>x</p></li></ol>" 0.0.1.1:1 input insertText "x"  false
+<blockquote>a|b</blockquote>
+  insertLineBreak  true "<blockquote>a<br>b</blockquote>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<blockquote>a<br>xb</blockquote>" 0.2:1 input insertText "x"  false
+<blockquote>ab|</blockquote>
+  insertLineBreak  true "<blockquote>ab<br><br></blockquote>" 0:2 input insertLineBreak null  false
+  insertText x true "<blockquote>ab<br>x</blockquote>" 0.2:1 input insertText "x"  false
+<blockquote><p>a|b</p></blockquote>
+  insertLineBreak  true "<blockquote><p>a<br>b</p></blockquote>" 0.0.2:0 input insertLineBreak null  false
+  insertText x true "<blockquote><p>a<br>xb</p></blockquote>" 0.0.2:1 input insertText "x"  false
+<blockquote><p>a</p><p>|<br></p></blockquote>
+  insertLineBreak  true "<blockquote><p>a</p><p><br><br></p></blockquote>" 0.1:1 input insertLineBreak null  false
+  insertText x true "<blockquote><p>a</p><p><br>x</p></blockquote>" 0.1.1:1 input insertText "x"  false
+<table><tr><td>a|b</table>
+  insertLineBreak  true "<table><tbody><tr><td>a<br>b</td></tr></tbody></table>" 0.0.0.0.2:0 input insertLineBreak null  false
+  insertText x true "<table><tbody><tr><td>a<br>xb</td></tr></tbody></table>" 0.0.0.0.2:1 input insertText "x"  false
+<a href=x>a|b</a>
+  insertLineBreak  true "<a href=\"x\">a<br>b</a>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<a href=\"x\">a<br>xb</a>" 0.2:1 input insertText "x"  false
+<a href=x>ab|</a>
+  insertLineBreak  true "<a href=\"x\">ab</a><br><br>" :2 input insertLineBreak null  false
+  insertText x true "<a href=\"x\">ab</a><br>x" 2:1 input insertText "x"  false
+<p><a href=x>ab|</a></p>
+  insertLineBreak  true "<p><a href=\"x\">ab</a><br><br></p>" 0:2 input insertLineBreak null  false
+  insertText x true "<p><a href=\"x\">ab</a><br>x</p>" 0.2:1 input insertText "x"  false
+<p><a href=x>|ab</a></p>
+  insertLineBreak  true "<p><br><a href=\"x\">ab</a></p>" 0.1.0:0 input insertLineBreak null  false
+  insertText x true "<p><br>x<a href=\"x\">ab</a></p>" 0.1:1 input insertText "x"  false
+<div><div>a|b</div></div>
+  insertLineBreak  true "<div><div>a<br>b</div></div>" 0.0.2:0 input insertLineBreak null  false
+  insertText x true "<div><div>a<br>xb</div></div>" 0.0.2:1 input insertText "x"  false
+<div><div>ab|</div></div>
+  insertLineBreak  true "<div><div>ab<br><br></div></div>" 0.0:2 input insertLineBreak null  false
+  insertText x true "<div><div>ab<br>x</div></div>" 0.0.2:1 input insertText "x"  false
+<p>a</p>b|c
+  insertLineBreak  true "<p>a</p>b<br>c" 3:0 input insertLineBreak null  false
+  insertText x true "<p>a</p>b<br>xc" 3:1 input insertText "x"  false
+a|b<p>c</p>
+  insertLineBreak  true "a<br>b<p>c</p>" 2:0 input insertLineBreak null  false
+  insertText x true "a<br>xb<p>c</p>" 2:1 input insertText "x"  false
+<p>a<img>|b</p>
+  insertLineBreak  true "<p>a<img><br>b</p>" 0.3:0 input insertLineBreak null  false
+  insertText x true "<p>a<img><br>xb</p>" 0.3:1 input insertText "x"  false
+<p>|<img></p>
+  insertLineBreak  true "<p><br><img></p>" 0:1 input insertLineBreak null  false
+  insertText x true "<p><br>x<img></p>" 0.1:1 input insertText "x"  false
+<hr>|
+  insertLineBreak  true "<hr><br>" :1 input insertLineBreak null  false
+  insertText x true "<hr>x" 1:1 input insertText "x"  false
+<p>a|\n</p>
+  insertLineBreak  true "<p>a\n<br><br></p>" 0:2 input insertLineBreak null  false
+  insertText x true "<p>a\n<br>x</p>" 0.2:1 input insertText "x"  false
+<form>a|b</form>
+  insertLineBreak  true "<form>a<br>b</form>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<form>a<br>xb</form>" 0.2:1 input insertText "x"  false
+<span>a|b</span>
+  insertLineBreak  true "<span>a<br>b</span>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<span>a<br>xb</span>" 0.2:1 input insertText "x"  false
+<section>a|b</section>
+  insertLineBreak  true "<section>a<br>b</section>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<section>a<br>xb</section>" 0.2:1 input insertText "x"  false
+<dl><dt>a|b</dl>
+  insertLineBreak  true "<dl><dt>a<br>b</dt></dl>" 0.0.2:0 input insertLineBreak null  false
+  insertText x true "<dl><dt>a<br>xb</dt></dl>" 0.0.2:1 input insertText "x"  false
+<p style="text-align:center">a|b</p>
+  insertLineBreak  true "<p style=\"text-align:center\">a<br>b</p>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<p style=\"text-align:center\">a<br>xb</p>" 0.2:1 input insertText "x"  false
+<b>a|b</b>
+  insertLineBreak  true "<b>a<br>b</b>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<b>a<br>xb</b>" 0.2:1 input insertText "x"  false
+a|b
+  insertParagraph  true "a<p>b</p>" 1.0:0 input insertParagraph null  false
+  insertParagraph  true "a<p><br></p><p>b</p>" 2.0:0 input insertParagraph null  false
+ab|
+  insertParagraph  true "ab<p><br></p>" 1:0 input insertParagraph null  false
+  insertParagraph  true "ab<p><br></p><p><br></p>" 2:0 input insertParagraph null  false
+|
+  insertParagraph  true "<p><br></p><p><br></p>" 1:0 input insertParagraph null  false
+  insertParagraph  true "<p><br></p><p><br></p><p><br></p>" 2:0 input insertParagraph null  false
+<h1>ab|</h1>
+  insertParagraph  true "<h1>ab</h1><p><br></p>" 1:0 input insertParagraph null  false
+  insertParagraph  true "<h1>ab</h1><p><br></p><p><br></p>" 2:0 input insertParagraph null  false
+<div>a|b</div>
+  insertParagraph  true "<div>a</div><div>b</div>" 1.0:0 input insertParagraph null  false
+  insertParagraph  true "<div>a</div><div><br></div><div>b</div>" 2.0:0 input insertParagraph null  false
+<ul><li>a<li>|</ul>
+  insertParagraph  true "<ul><li>a</li></ul><p><br></p>" 1:0 input insertParagraph null  false
+  insertParagraph  true "<ul><li>a</li></ul><p><br></p><p><br></p>" 2:0 input insertParagraph null  false

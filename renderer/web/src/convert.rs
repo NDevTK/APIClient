@@ -9,7 +9,7 @@ use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::{Dictionary, Given, Integers, Literal, TYPES, TextKind, Type, TypeId};
 use renderer_js::assumed::Assumed;
 use renderer_js::builtins::buffer::buffer_of;
-use renderer_js::bytes::Window;
+use renderer_js::bytes::{Bytes, Window};
 use renderer_js::convert::{Hint, Unary, at_once};
 use renderer_js::interpret::Interpreter;
 use renderer_js::keys;
@@ -60,7 +60,15 @@ pub fn now(interpreter: &Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Value) -
             Type::Nullable(_) if is_nothing => return Now::Is(Value::NULL),
             Type::Nullable(inner) => inner,
             Type::Union(members) => match pick(store, mem, members, v) {
-                Picked::Is(member) => member,
+                Picked::Is(member) => {
+                    let has_views =
+                        |of: &TypeId| matches!(TYPES[usize::from(*of)], Type::Buffer("DataView"));
+                    let is_buffer = matches!(TYPES[usize::from(member)], Type::Buffer(_));
+                    if is_buffer && is_over_shared(mem, v) && members.iter().any(has_views) {
+                        return is_shared("ArrayBufferView");
+                    }
+                    member
+                }
                 Picked::Null => return Now::Is(Value::NULL),
                 Picked::Iterates => return Now::Runs,
                 Picked::None => {
@@ -153,7 +161,10 @@ pub fn now(interpreter: &Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Value) -
             }
             _ => wrong("Window"),
         },
-        Type::Buffer(name) if is_buffer(mem, v, name) => Now::Is(v),
+        Type::Buffer(name) if is_buffer(mem, v, name) => match is_over_shared(mem, v) {
+            true => is_shared(name),
+            false => Now::Is(v),
+        },
         Type::Unbuilt(name) | Type::Buffer(name) => wrong(name),
         Type::CallbackInterface(_) if v.as_object().is_some() => Now::Is(v),
         Type::CallbackInterface(_) => wrong("Object"),
@@ -205,6 +216,19 @@ fn is_buffer(mem: &Mem, v: Value, name: &str) -> bool {
         _ => Window::of(mem, r).element.name(),
     };
     name == "ArrayBufferView" || name == of
+}
+
+/// Web IDL §3.2.25, step 2 for a view without [AllowShared], which no member here has.
+fn is_shared(name: &str) -> Now {
+    Now::Wrong(format!("The provided {name} value must not be shared."))
+}
+
+fn is_over_shared(mem: &Mem, v: Value) -> bool {
+    let r = v.as_object().filter(|r| !mem.get(*r).is(Class::Buffer));
+    r.is_some_and(|r| {
+        let bytes = Bytes::at(mem, Window::of(mem, r).buffer);
+        mem.get(bytes).is_shared()
+    })
 }
 
 /// An unknown as a type. As a text it is the text of the unknown, with the example's units, each of which says where it came from, so that

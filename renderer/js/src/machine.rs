@@ -175,6 +175,8 @@ machines! {
     Constructed = constructed, 1;
     /// Runs a machine in another realm.
     InRealm = crate::realm::in_realm, 2;
+    /// Ends what waits by `Atomics.waitAsync`.
+    WaitEnds = crate::builtins::atomics::wait_ends, 0;
     /// Constructs with a constructor whose prototype a getter or a proxy gives.
     ConstructWith = construct_with, 2;
     /// ECMAScript §7.1.1 ToPrimitive ( input, preferredType ), by the number of a `Hint`.

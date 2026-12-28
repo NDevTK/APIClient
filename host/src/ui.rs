@@ -779,7 +779,7 @@ impl Ui {
         self.is_other = true;
         let of = offer.as_ref().map(|offer| (offer.of.0, offer.number));
         let front = self.front;
-        let had_one = self.has_picker();
+        let had_pointer = self.has_picker() || self.over(self.pointer) == Area::Picker;
         // One that is asked for meanwhile a confirmation is shown would be over that.
         let offer = offer
             .filter(|_| self.confirming.is_none() && self.shows_page())
@@ -796,7 +796,7 @@ impl Ui {
                 None => Picked::Left(page, number),
             };
             self.act(PersonAct::Picker(act));
-        } else if had_one {
+        } else if had_pointer {
             self.page_has_pointer();
         }
     }

@@ -77,17 +77,28 @@ struct Run<'a> {
     /// The first of its units in the flow.
     start: u32,
     count: u32,
-    /// The lines that it is in, and the first of its units there.
-    lines: Option<(&'a Inline, u32)>,
+    /// The lines that it is in, and between which of their units it is. A box is of one unit here, however many it has there.
+    lines: Option<(&'a Inline, [u32; 2])>,
     /// What lies before it cannot be selected, so each side of that is a place.
     is_beyond: bool,
     /// The space at its end is not shown.
     is_cut: bool,
     /// It is a block of its own, or a place beside one.
     is_apart: bool,
+    /// `IsOne` says so of it: a text behind it has the place between them.
+    is_shut: bool,
 }
 
 impl Run<'_> {
+    /// The unit of its lines that one of the flow is, which is of it or right behind it.
+    fn in_lines(&self, at: u32) -> Option<u32> {
+        let (_, [first, last]) = self.lines?;
+        Some(match self.of {
+            Of::Box(_) if at > self.start => last,
+            _ => first + (at - self.start),
+        })
+    }
+
     fn node(&self) -> Ref<Node> {
         match self.of {
             Of::Text(r, _) | Of::Box(r) | Of::Field(r) | Of::Edge((r, _)) => r,
@@ -124,6 +135,42 @@ pub struct Flow<'a> {
     /// Where the walk goes on, unless it is at the end.
     before: Option<Cursor>,
     behind: Option<Cursor>,
+}
+
+impl Flow<'_> {
+    /// Where a walk goes on behind it, for `Walk::flow_from`, or none at the end.
+    pub fn behind(&self) -> Option<(u32, Ref<Node>)> {
+        Some(match self.behind? {
+            Cursor::Before(r) => (0, r),
+            Cursor::Behind(r) => (1, r),
+            Cursor::In(r) => (2, r),
+        })
+    }
+
+    /// The box that this unit stands for, if it is one.
+    pub fn boxed(&self, unit: u32) -> Option<Ref<Node>> {
+        let next = self.runs.partition_point(|run| run.start <= unit);
+        match self.runs[..next].iter().rev().find(|run| run.count > 0)?.of {
+            Of::Box(r) => Some(r),
+            _ => None,
+        }
+    }
+
+    /// The texts that some units are of, with which units of each those are.
+    pub fn nodes(&self, laid: Laid<'_>, [from, to]: [u32; 2]) -> Vec<(Ref<Node>, [u32; 2])> {
+        let parts = self.runs.iter().filter_map(|run| {
+            let first = from.max(run.start);
+            let last = to.min(run.start + run.count);
+            let Of::Text(r, _) = &run.of else {
+                return None;
+            };
+            let at = |unit: u32, is_behind| match run.place(laid, unit - run.start, is_behind) {
+                Place::Tree((_, at)) | Place::Field(_, at) => at,
+            };
+            (first < last).then(|| (*r, [at(first, false), at(last, true)]))
+        });
+        parts.collect()
+    }
 }
 
 /// A text or a box that lies between two places.
@@ -166,14 +213,20 @@ pub fn segments(units: &[u16], kind: segment::Kind) -> Vec<u32> {
     all
 }
 
+/// Whether an element is one thing to the caret, whatever is in it.
+pub type IsOne = fn(Laid<'_>, Ref<Node>) -> bool;
+
 /// Goes over what is seen of a document, or of what is in one element.
 pub struct Walk<'a> {
     pub laid: Laid<'a>,
     root: Ref<Node>,
+    is_one: IsOne,
     seen: HashMap<Ref<Node>, Seen, Seeded>,
     /// The first unit of each of the items of some lines.
     items: HashMap<*const Inline, Vec<u32>, Seeded>,
     lined: HashMap<Ref<Node>, Vec<Lined<'a>>, Seeded>,
+    /// What cannot be selected counts as well.
+    is_all: bool,
     /// How many nodes it came by.
     pub work: u64,
 }
@@ -183,10 +236,28 @@ impl<'a> Walk<'a> {
         Walk {
             laid,
             root,
+            is_one: |_, _| false,
             seen: HashMap::default(),
             items: HashMap::default(),
             lined: HashMap::default(),
+            is_all: false,
             work: 0,
+        }
+    }
+
+    /// The same in an element, some of whose own are one thing each.
+    pub fn within(laid: Laid<'a>, root: Ref<Node>, is_one: IsOne) -> Walk<'a> {
+        Walk {
+            is_one,
+            ..Walk::new(laid, root)
+        }
+    }
+
+    /// The same over all that is seen, whether it can be selected or not.
+    pub fn over_all(laid: Laid<'a>, root: Ref<Node>) -> Walk<'a> {
+        Walk {
+            is_all: true,
+            ..Walk::new(laid, root)
         }
     }
 
@@ -201,7 +272,7 @@ impl<'a> Walk<'a> {
     /// css-ui-4 §6.1 Controlling content selection: whether the used value of an element's `user-select` is `none`.
     fn is_off(&self, r: Ref<Node>) -> bool {
         let laid = self.laid;
-        word(&(laid.style)(r), "user-select") == "none"
+        !self.is_all && word(&(laid.style)(r), "user-select") == "none"
     }
 
     fn seen(&mut self, r: Ref<Node>) -> Seen {
@@ -262,7 +333,9 @@ impl<'a> Walk<'a> {
                 || own.style.is_out_of_flow()
         });
         let content = own.map(|own| laid.content(own.id, own.fragment));
-        let is_one = matches!(content, Some(Content::Replaced(..))) || self.is(r, &LEAVES);
+        let is_one = matches!(content, Some(Content::Replaced(..)))
+            || self.is(r, &LEAVES)
+            || (self.is_one)(laid, r);
         match content {
             _ if is_one && self.is_off(r) => Seen::Off,
             _ if is_one && !is_visible(r) => Seen::Nothing,
@@ -356,6 +429,7 @@ impl<'a> Walk<'a> {
                         is_beyond: false,
                         is_cut: false,
                         is_apart: false,
+                        is_shut: false,
                     })
                 }
                 Seen::Inside(_) | Seen::Nothing => None,
@@ -405,15 +479,17 @@ impl<'a> Walk<'a> {
                 of: Of::Text(r, places),
                 start: 0,
                 count: last - first,
-                lines: Some((inline, first)),
+                lines: Some((inline, [first, last])),
                 is_beyond: false,
                 is_cut,
                 is_apart: false,
+                is_shut: false,
             });
         }
         let lines = lined.and_then(|lined| {
-            let item = laid.boxes.items(r)?.start;
-            Some((lined.inline, self.unit_of(lined.inline, item)))
+            let items = laid.boxes.items(r)?;
+            let units = [items.start, items.end].map(|item| self.unit_of(lined.inline, item));
+            Some((lined.inline, units))
         });
         Some(Run {
             of: Of::Box(r),
@@ -423,10 +499,11 @@ impl<'a> Walk<'a> {
             is_beyond: false,
             is_cut: false,
             is_apart: false,
+            is_shut: (self.is_one)(laid, r),
         })
     }
 
-    /// The unit of its lines that an item begins at.
+    /// The unit of its lines that an item begins at, or behind the last.
     fn unit_of(&mut self, inline: &'a Inline, item: u32) -> u32 {
         let all = self.items.entry(inline).or_insert_with(|| {
             let mut at = 0;
@@ -441,7 +518,8 @@ impl<'a> Walk<'a> {
             };
             inline.items.iter().map(next).collect()
         });
-        all[item as usize]
+        let behind = inline.units.len() as u32;
+        all.get(item as usize).copied().unwrap_or(behind)
     }
 
     fn lined(&mut self, r: Ref<Node>) -> &[Lined<'a>] {
@@ -460,7 +538,7 @@ impl<'a> Walk<'a> {
         for run in &mut runs {
             run.start = units.len() as u32;
             match (&run.of, run.lines) {
-                (Of::Text(..) | Of::Field(_), Some((inline, first))) => {
+                (Of::Text(..) | Of::Field(_), Some((inline, [first, _]))) => {
                     units.extend(&inline.units[first as usize..(first + run.count) as usize]);
                 }
                 (Of::Box(r), _) if self.is(*r, &["br"]) => units.push(LINE_FEED),
@@ -581,6 +659,16 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// The first flow from where `Flow::behind` says.
+    pub fn flow_from(&mut self, (way, r): (u32, Ref<Node>)) -> Option<Flow<'a>> {
+        let at = match way {
+            0 => Cursor::Before(r),
+            1 => Cursor::Behind(r),
+            _ => Cursor::In(r),
+        };
+        self.beyond(at, true)
+    }
+
     /// The flow beside another, or none behind the last. That of a field has none.
     pub fn next(&mut self, flow: &Flow<'a>, is_on: bool) -> Option<Flow<'a>> {
         let at = if is_on { flow.behind } else { flow.before };
@@ -618,7 +706,7 @@ impl<'a> Walk<'a> {
                 let inner = self.laid.field_lines(node).filter(|_| is_box);
                 let lines = match (inner, run.lines) {
                     (Some(inner), _) => Some((inner.inline, [0, inner.inline.units.len() as u32])),
-                    (None, Some((inline, unit))) if !is_box => {
+                    (None, Some((inline, [unit, _]))) if !is_box => {
                         Some((inline, [first, last].map(|at| unit + at - run.start)))
                     }
                     _ => None,
@@ -646,14 +734,16 @@ impl<'a> Walk<'a> {
     fn field(&mut self, field: Ref<Node>) -> Option<Flow<'a>> {
         let lined = self.laid.field_lines(field)?;
         self.lined.insert(field, vec![lined]);
+        let count = lined.inline.units.len() as u32;
         let run = Run {
             of: Of::Field(field),
             start: 0,
-            count: lined.inline.units.len() as u32,
-            lines: Some((lined.inline, 0)),
+            count,
+            lines: Some((lined.inline, [0, count])),
             is_beyond: false,
             is_cut: false,
             is_apart: false,
+            is_shut: false,
         };
         Some(self.made(vec![run], None, None))
     }
@@ -763,8 +853,10 @@ impl<'a> Flow<'a> {
             let end = before.map(|run| run.place(laid, at - run.start, true));
             let start = behind.map(|run| run.place(laid, at - run.start, false));
             let is_field = matches!(end, Some(Place::Field(..)));
+            let is_text = behind.is_some_and(|run| matches!(run.of, Of::Text(..)));
+            let is_shut = is_text && before.is_some_and(|run| run.is_shut);
             let place = match (end, start) {
-                (Some(_), Some(start)) if is_broken && !is_field => start,
+                (Some(_), Some(start)) if is_broken && !is_field || is_shut => start,
                 (Some(end), _) => end,
                 (None, Some(start)) => start,
                 (None, None) => continue,
@@ -812,11 +904,11 @@ impl<'a> Walk<'a> {
     pub fn row(&mut self, flow: &Flow<'a>, stop: usize) -> Option<Row> {
         let run = self.shown(flow, stop)?;
         let at = flow.stops[stop].at;
-        let (node, start, lines) = (run.node(), run.start, run.lines);
+        let (node, own) = (run.node(), run.in_lines(at));
         let is_field = matches!(run.of, Of::Field(_));
         let outer = if is_field { node } else { self.outer(node) };
-        let unit = match (outer == node, lines) {
-            (true, Some((_, first))) => first + (at - start),
+        let unit = match (outer == node, own) {
+            (true, Some(unit)) => unit,
             (true, None) => return None,
             (false, _) => {
                 let inline = self.lined(outer).first()?.inline;
@@ -864,7 +956,7 @@ impl<'a> Walk<'a> {
         };
         let at = flow.stops[stop].at;
         let (node, start) = (run.node(), run.start);
-        let Some((_, first)) = run.lines else {
+        let Some(unit) = run.in_lines(at) else {
             let place = match &run.of {
                 Of::Edge(at) => {
                     renderer_dom::node::children(self.laid.mem, at.0).nth(at.1 as usize)
@@ -877,7 +969,6 @@ impl<'a> Walk<'a> {
                 corner[0].pixels() + if is_behind { size[0].pixels() } else { 0.0 }
             });
         };
-        let unit = first + (at - start);
         let all = self.lined(node);
         let found = all.iter().rev().find_map(|lined| {
             let line = lined.lines.partition_point(|line| line.unit <= unit);

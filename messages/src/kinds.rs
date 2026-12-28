@@ -244,6 +244,8 @@ choice! {
             policy: Policy,
             /// Fetch §2.2.5 "initiator" is "prefetch".
             is_prefetch: bool,
+            /// Fetch §2.2.5 "keepalive": it goes on when the document that asks is left.
+            keepalive: bool,
             /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer.
             frame: Option<FrameOf>,
             integrity: Str<{ 8 * 1024 }>,

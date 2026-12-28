@@ -14,6 +14,7 @@ pub mod ellipsis;
 mod features;
 pub mod fields;
 mod fieldset;
+pub mod find_buffer;
 mod flex;
 pub mod floats;
 pub mod flow;

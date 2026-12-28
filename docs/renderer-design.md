@@ -201,6 +201,9 @@ texts, the CSS tokenizer and the parser of a sheet. One that walks page-sized in
   the calls are. A call of script or of another instance is a call of the one stack of section 3, so a fork inside an imported function is a fork.
 - Two instructions are one unit of work. A branch, a call and a return look at what is left; an instruction over many bytes or elements goes on
   in pieces, and says in the activation how far it is.
+- The agents of a page have turns inside one world, so memory that they share is the same words, and an atomic instruction is an ordinary one.
+  One that waits is a record at the bytes that it waits for (`js/src/builtins/atomics.rs`), and its agent has no turn until another wakes it
+  or its own clock has passed the time.
 - Where the standard leaves the bits of a NaN open they are those that V8 gives on x86-64, on every machine.
 - An unknown that reaches a number is its example, and the path says that it assumed so (`Assumed`).
   Residual. Not covered: questions about unknowns inside a module. The next diff builds: a second form of the loop in which a register, a
@@ -331,7 +334,8 @@ is in its world (section 3).
 - The frame's document is the response's, so the zone decides where it runs once the last redirect is answered: `Answered` and `FrameIs`
   where its cluster is the asker's, and else `Joins` in the renderer of its cluster, or `Commit` in a new one where there is none, and
   `Opens` behind either. Its container hears that it is elsewhere. A frame that navigates to another origin changes its renderer in the same
-  way, and the document that it had gets `Retires`: it hears `pagehide`, and its renderer ends with the last of its documents.
+  way, and the document that it had gets `Retires`: it hears `pagehide`, and its renderer ends once the last of its documents
+  has heard it, or half a second later. Of what that one does then only its requests, its cookies and its stored items count.
 - The documents of one origin have one storage area only where each has the same place in the page: in one bit of the storage key Chrome 159
   tells one that a document of another site is around from one that none is (measured), and the areas, the databases, the caches, the locks and
   the channels of the two are apart in the same world.
@@ -597,8 +601,7 @@ this list in the commit that brings it back.
 |---|---|---|
 | The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | a renderer for the zone's own documents |
 | Drags in a page, the text of an input method, and a page's own image as the pointer | `page_cursor.rs` | input and `Took` |
-| The menu of a right click | `context_menu.rs`, `menu_surface.rs` | input, menu |
-| Copy, cut, paste and X11's selection in a page and in the panel | `clipboard_access.rs` | input, the ask for the clipboard |
+| X11's selection, that the middle button pastes, and the clipboard on Windows and macOS | `clipboard_access.rs` | the window's part for each |
 | The scroll place of an entry whose document loads again, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
 | "Leave site?" and a page's last requests as it ends | `confirmation.rs`, `quit_watch.rs` | leaving a page |
 | What became of a proof opened in the person's own page | `poc_page.rs`, `record_detail.rs` | the solver's payload known on the visit |

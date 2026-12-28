@@ -6,7 +6,9 @@
 //! from a component that comes without the text in it.
 
 use crate::control;
+use crate::editing::edits;
 use crate::editing::steps::{self, By, Place, Way};
+use crate::editing::undo;
 use crate::member::web;
 use crate::platform;
 use crate::range::{self, ends};
@@ -262,6 +264,13 @@ fn changes(
             None => schedule(interpreter, mem, state),
         }
     }
+}
+
+/// Nothing is selected in the document. A field keeps what is chosen in it.
+pub fn clear(interpreter: &Interpreter<'_>, mem: &mut Mem, state: State) {
+    let old = places(interpreter, mem, state);
+    set_cell(mem, state, Cell::Range, Value::NULL);
+    changes(interpreter, mem, state, old, None);
 }
 
 /// Has the selection go from a place to another, in the document or in one field.
@@ -635,7 +644,10 @@ fn select_all(s: &mut Step<'_, '_>, state: State, field: Option<Ref<Node>>) -> E
             let length = states.written_in(field).len() as u32;
             Some([Place::Field(field, 0), Place::Field(field, length)])
         }
-        None => steps::all(s)?,
+        None => {
+            let at = places(s.interpreter, s.mem, state).map(|places| places[0]);
+            steps::all(s, at)?
+        }
     };
     if let Some(all) = all {
         put(s.interpreter, s.mem, state, all);
@@ -738,13 +750,15 @@ pub fn key(
     };
     let state = of_page(s.interpreter, s.mem);
     // What nobody writes in has no caret to be seen, so the keys move the end of what is selected alone.
-    let has_place = is_field || keys.shift && is_range(s.interpreter, s.mem, state);
+    let is_open = is_field || edits::host(s.interpreter, s.mem).is_some();
+    let has_place = is_open || keys.shift && is_range(s.interpreter, s.mem, state);
     if !has_place {
         return Ok(Moves::No);
     }
     let old = places(s.interpreter, s.mem, state);
     modify(s, state, keys.shift, by, way)?;
     let is_new = places(s.interpreter, s.mem, state) != old;
+    undo::closes(s.interpreter, s.mem);
     Ok(
         match is_field && is_new && is_range(s.interpreter, s.mem, state) {
             true => Moves::Selects,

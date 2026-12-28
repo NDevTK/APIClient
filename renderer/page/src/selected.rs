@@ -10,6 +10,7 @@ use renderer_layout::caret_flow::{Place, Walk};
 use renderer_layout::place::Laid;
 use renderer_paint::{Chosen, Highlight, Selected, color};
 use renderer_web::editing::frame_selection;
+use renderer_web::editing::text_finder::Part;
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
 use std::cmp::Ordering;
@@ -31,6 +32,7 @@ fn highlight(
             let around = found.unwrap_or(Highlight {
                 ground: None,
                 ink: None,
+                is_low: false,
             });
             let ground = color(&style, "background-color");
             found = Some(Highlight {
@@ -40,6 +42,7 @@ fn highlight(
                     around.ink
                 },
                 ground: if has_ground { ground } else { around.ground },
+                is_low: false,
             });
         }
         known.insert(r, found);
@@ -60,6 +63,26 @@ pub fn ends(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Op
         Ordering::Equal => None,
         Ordering::Less => Some([anchor, focus]),
         Ordering::Greater => Some([focus, anchor]),
+    }
+}
+
+/// What the person looks for, in the order of the document.
+pub fn adds_found(laid: Laid<'_>, parts: &[Part], to: &mut Selected) {
+    for part in parts {
+        let is_there = shadow::includes(laid.mem, laid.document(), part.of);
+        let Some((inline, units)) = laid.units_of(part.of, part.units).filter(|_| is_there) else {
+            continue;
+        };
+        let highlight = match part.is_active {
+            true => Highlight::FOUND_NOW,
+            false => Highlight::FOUND,
+        };
+        let chosen = Chosen {
+            units,
+            goes_on: false,
+            highlight,
+        };
+        to.found(inline, chosen);
     }
 }
 

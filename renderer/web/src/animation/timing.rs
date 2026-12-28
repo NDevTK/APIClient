@@ -44,6 +44,8 @@ pub struct Timing {
     pub iterations: f64,
     pub duration: f64,
     pub direction: Direction,
+    /// web-animations-2 "at progress timeline boundary": what moves it can go no further, by which the end of it is still of it.
+    pub is_at_limit: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -94,9 +96,10 @@ impl Timing {
         };
         let begins = self.delay.min(self.end()).max(0.0);
         let ends = (self.delay + self.active()).min(self.end()).max(0.0);
+        let is_over = !self.is_at_limit;
         match () {
-            () if local < begins || is_backwards && local == begins => Phase::Before,
-            () if local > ends || !is_backwards && local == ends => Phase::After,
+            () if local < begins || is_backwards && local == begins && is_over => Phase::Before,
+            () if local > ends || !is_backwards && local == ends && is_over => Phase::After,
             () => Phase::Active,
         }
     }

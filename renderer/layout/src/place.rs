@@ -269,12 +269,13 @@ pub fn text_places(
     inline: &Inline,
     items: Range<u32>,
 ) -> Option<Vec<u32>> {
-    let items = &inline.items[items.start as usize..items.end as usize];
+    let start = items.start as usize;
+    let items = &inline.items[start..items.end as usize];
+    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
     let is_text = |item: &&Item| matches!(item, Item::Text(..));
     let Some(Item::Text(.., style)) = items.iter().find(is_text) else {
-        return None;
+        return feeds(&inline.items[..start], items, &units);
     };
-    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
     let count = letter::count(items, &units, style);
     let (letter, rest) = match count {
         0 => (&[][..], items),
@@ -298,6 +299,35 @@ pub fn text_places(
         None => own.extend(vec![own[count]; units.len() - count]),
     }
     Some(own)
+}
+
+/// The same of a text that has nothing but line feeds, by the items before its own.
+fn feeds(before: &[Item], items: &[Item], units: &[u16]) -> Option<Vec<u32>> {
+    const LINE_FEED: u16 = 0x0A;
+    let is_break = |item: &&Item| matches!(item, Item::Break(_));
+    let mut left = items.iter().filter(is_break).count() as u32;
+    if left == 0 {
+        return None;
+    }
+    let mut at = 0;
+    for item in before.iter().rev() {
+        match item {
+            Item::Text(_, end, _) => {
+                at += end;
+                break;
+            }
+            Item::Open(..) | Item::Close | Item::Aside(_) => {}
+            Item::Atomic(_) | Item::Block(_) | Item::Break(_) | Item::Mark(..) => at += 1,
+        }
+    }
+    let mut places = vec![at];
+    for unit in units {
+        if *unit == LINE_FEED && left > 0 {
+            (at, left) = (at + 1, left - 1);
+        }
+        places.push(at);
+    }
+    Some(places)
 }
 
 /// The same of a part of the text whose items are these.
@@ -507,6 +537,19 @@ impl<'a> Laid<'a> {
             Found::Inline(.., texts) => Some(texts.of),
             Found::Box(..) => None,
         }
+    }
+
+    /// Which units of its lines these are of a text or of a field's, or none where they stand in no lines any more.
+    pub fn units_of(self, r: Ref<Node>, part: [u32; 2]) -> Option<(&'a Inline, [u32; 2])> {
+        if self.mem.get(r).is_a(Kind::Element) {
+            let inline = self.field_lines(r)?.inline;
+            let most = inline.units.len() as u32;
+            return Some((inline, part.map(|at| at.min(most))));
+        }
+        let inline = self.lines_of(r)?;
+        let places = text_places(self, r, inline, self.boxes.items(r)?)?;
+        let last = places.len().checked_sub(1)?;
+        Some((inline, part.map(|at| places[(at as usize).min(last)])))
     }
 
     /// cssom-view-1 §8 of a Range: the rectangles of a text's units from the one to before the other, one for each line that they go through,

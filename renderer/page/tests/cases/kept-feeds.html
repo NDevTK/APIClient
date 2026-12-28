@@ -1,0 +1,17 @@
+<!doctype html>
+<style>body { margin: 0; font: 20px/20px Ahem } div { white-space: pre-wrap; width: 300px }</style>
+<div id=a></div><div id=b></div><div id=c></div>
+<script>
+/*print*/
+const say = (r, ...texts) => {
+  r.append(...texts.map((of) => document.createTextNode(of)));
+  const all = [...r.childNodes], range = document.createRange(), of = getSelection();
+  all.forEach((t, i) => { for (let k = 0; k <= t.length; k++) {
+    range.setStart(t, k); range.setEnd(t, Math.min(k + 1, t.length));
+    const rects = [...range.getClientRects()].map((q) => [q.left, q.top - r.offsetTop, q.width].join()).join(' ');
+    const goes = ['backward', 'forward'].map((way) => { of.collapse(t, k); of.modify('move', way, 'lineboundary'); return all.indexOf(of.anchorNode) + ':' + of.anchorOffset; });
+    print(r.id, i, k, rects, goes.join(' '));
+  } });
+};
+say(a, 'ab\ncd'); say(b, 'ab', '\n', 'cd'); say(c, 'ab', '\n', '\n', 'cd');
+</script>

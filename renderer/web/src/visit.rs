@@ -5,7 +5,7 @@ use crate::auxiliary;
 use crate::channel;
 use crate::context_menu;
 use crate::cookie;
-use crate::editing::clipboard;
+use crate::editing::{clipboard, text_finder};
 use crate::file_chooser;
 use crate::frames::{self, Frame};
 use crate::history;
@@ -67,6 +67,8 @@ pub struct Visit<'a> {
     pub is_plain: bool,
     /// Whether who opened the page has no hold on its window, for whoever says what a page of another origin can do to it.
     pub is_apart: bool,
+    /// See `window::is_isolated`.
+    pub is_isolated: bool,
     /// What its bytes were in.
     pub encoding: Encoding,
     /// What is around it, where a frame of another renderer shows it.
@@ -292,6 +294,12 @@ pub enum Happened {
     /// A text goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
     /// page just now.
     Copies(String),
+    /// To the search of this number: how many places there are, and which the person is at, from 1 on, or 0.
+    Found {
+        number: u32,
+        count: u32,
+        active: u32,
+    },
     /// The menu of the browser is asked for: see `context_menu`.
     Menu(context_menu::Asked),
     /// A script set a cookie by this set-cookie-string.
@@ -401,6 +409,23 @@ pub struct File {
 pub enum Changed<'a> {
     /// The person pastes this text.
     Pastes(&'a str),
+    /// They look for this text in the documents of this window that are here: see `text_finder`. The answer has the number.
+    Finds {
+        window: u32,
+        number: u32,
+        text: &'a str,
+    },
+    /// They go to another place of it: whether on or back, from the end of these documents, and from the last to the first.
+    FindsNext {
+        window: u32,
+        number: u32,
+        how: [bool; 3],
+    },
+    /// They are done, and what they were at is selected, or not.
+    EndsFind {
+        window: u32,
+        selects: bool,
+    },
     /// They chose this in the menu that `Happened::Menu` had last.
     Menu(context_menu::Choice),
     /// The cookies that a script of the document in this window may see are these from now on, as [`Visit::cookies`] has them. So many of the
@@ -546,6 +571,25 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Pastes(text) => clipboard::queue_paste(interpreter, mem, text),
+        Changed::Finds {
+            window,
+            number,
+            text,
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            text_finder::queue(interpreter, mem, number, text);
+        }),
+        Changed::FindsNext {
+            window,
+            number,
+            how,
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            text_finder::queue_next(interpreter, mem, number, how);
+        }),
+        Changed::EndsFind { window, selects } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                text_finder::ends_search(interpreter, mem, selects);
+            });
+        }
         Changed::Menu(choice) => context_menu::queue(interpreter, mem, choice),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
             window::resize(interpreter, mem, sizes);
@@ -656,15 +700,7 @@ fn finds(
         "" => loading::HTML,
         kind => kind,
     };
-    let document = window::open(
-        interpreter,
-        mem,
-        at,
-        visit.sources,
-        &visit.browser,
-        visit.window,
-        kind,
-    );
+    let document = window::open(interpreter, mem, at, visit, kind);
     let policies = visit.policies.iter();
     let enforced = policies.filter(|(is_enforced, _)| *is_enforced);
     let stated = Flags::stated(enforced.map(|(_, header)| *header));

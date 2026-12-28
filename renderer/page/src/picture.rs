@@ -26,6 +26,7 @@ use renderer_paint::{
 };
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
+use renderer_web::editing::text_finder;
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
 use renderer_web::{
@@ -187,6 +188,7 @@ impl One {
         let around = (self.within.is_some() || self.is_within).then(is_around);
         let mut ends = [Point::default(); 2];
         let chosen = selected::ends(interpreter, mem, self.document);
+        let found = text_finder::parts(interpreter, mem);
         let answers = Answers::new(store, mem);
         let step = boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
@@ -211,8 +213,9 @@ impl One {
             let selected = self.selected.get_or_insert_with(|| {
                 let page = (&*styled, &answers);
                 let chosen_of = |ends| selected::selected(view.laid(), self.document, page, ends);
-                let chosen = chosen.map(chosen_of).filter(|all| !all.is_empty());
-                chosen.map(Arc::new)
+                let mut all = chosen.map(chosen_of).unwrap_or_default();
+                selected::adds_found(view.laid(), &found, &mut all);
+                (!all.is_empty()).then(|| Arc::new(all))
             });
             let page = Page {
                 around,
