@@ -18,9 +18,7 @@ use mime_sniff::Comes;
 use url::Url;
 
 use super::{PageId, Root};
-use crate::fetch::{
-    DocumentRecord, Outcome, Response, computed_type, get, is_attachment, isomorphic,
-};
+use crate::fetch::{DocumentRecord, Outcome, Response, computed_type, get, isomorphic};
 use crate::fetch::{origin_of_url, serialized_origin, site_of_origin, stated_policy};
 use crate::{data_url, visit};
 
@@ -74,8 +72,13 @@ pub enum Came {
     /// Nothing is shown: a frame that is refused, or that no server answered, is loaded, and in no other way to be told from one of another
     /// origin (measured, Chrome 159).
     Nothing,
-    /// The frame keeps the document that it has: HTML §7.4.2.2 has a 204 or a 205 go nowhere, and an attachment is kept as a file.
+    /// The frame keeps the document that it has: HTML §7.4.2.2 has a 204 or a 205 go nowhere.
     Stays,
+    /// So it does here, and this is a file for the person.
+    ///
+    /// Residual. Not covered: a file that is written as it comes, for the body of a frame's document is had whole. The next diff builds: such a
+    /// body as a stream. Absence shows as: a large file by a hidden frame that is seen only once all of it came.
+    File(Response),
 }
 
 /// HTML §7.1.1 "serialization of an origin", as a page sees it.
@@ -185,11 +188,19 @@ impl Container<'_> {
             Outcome::Declined(_) => return Came::Near(outcome),
             _ => return Came::Nothing,
         };
-        if matches!(response.status, 204 | 205) || is_attachment(&response.headers) {
-            return Came::Stays;
-        }
         let frame = asked.frame.as_ref().expect("it is for a frame");
         let mut around = self.holds(asked.request, frame);
+        if visit::is_file(&response) {
+            let may = around.sandbox.may_download() && (200..300).contains(&response.status);
+            return if may {
+                Came::File(response)
+            } else {
+                Came::Stays
+            };
+        }
+        if matches!(response.status, 204 | 205) {
+            return Came::Stays;
+        }
         let url = response.url_list.last().expect("it has one").clone();
         let url = Url::parse(&url, None).expect("the zone asked for it");
         let policies = visit::policies(&response.headers);
@@ -247,6 +258,7 @@ impl Container<'_> {
             referrer: request_referrer(&by.url, policy, &asked.address)
                 .filter(|_| !matches!(by.origin, Origin::Opaque(_))),
             violates: Box::default(),
+            is_posted: false,
         };
         let base = if is_srcdoc || is_blank {
             by.url.clone()

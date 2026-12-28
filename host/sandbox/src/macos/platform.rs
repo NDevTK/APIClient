@@ -98,6 +98,12 @@ pub(crate) fn arm_stop_request() {
     }
 }
 
+/// The one at home, which every user of macOS has.
+pub(crate) fn downloads() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
+    Some(std::path::PathBuf::from(home).join("Downloads"))
+}
+
 /// SIGINT to this process, as a terminal's Ctrl+C sends it: a request to close the browser.
 pub(crate) fn raise_close_request() {
     // SAFETY: integer arguments only.

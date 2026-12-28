@@ -734,7 +734,7 @@ fn a_visit_finds_what_another_left() {
         replaces: false,
         window: text(""),
         policy: Str::new("").expect("short"),
-        is_download: false,
+        download: None,
         is_behind: false,
         other: None,
     };

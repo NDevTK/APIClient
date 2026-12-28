@@ -28,7 +28,13 @@ row that does not hold yet says with `lacks` what is missing, and fails once it 
 stands before the person, what the server was asked and what each page knows of whether it is seen.
 
 `testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
-another tab, by closing its own, by a reload and by an address, each without an answer.
+another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before
+that in each of these ways, and closes the window over it.
+
+`testing/window_downloads_native.mjs` follows links to files, of a server, of `data:` and of `blob:`, and compares what is in the directory for
+downloads, and the names of it, with what Chrome 159 has there.
+
+`testing/window_sign_in_native.mjs` gives a server that asks for credentials wrong ones, the right ones and none, and compares what it heard.
 
 `testing/page_acts_native.mjs` clicks, points and turns the wheel in a page, and compares what its listeners ask the server for and what the
 window shows with what Chrome does.
