@@ -892,6 +892,37 @@ impl Drawing {
     /// Lets go of the tiles that are others in the new picture.
     fn goes_on(&mut self, new: &Now, old: &Now) {
         let changed = new.changed(old);
+        {
+            use renderer_base::zz;
+            let mut by: BTreeMap<u32, [usize; 3]> = BTreeMap::new();
+            for at in self
+                .tiles
+                .keys()
+                .filter(|at| (at[0] as usize) < new.layers.all.len())
+            {
+                let own = by.entry(at[0]).or_default();
+                match changed(*at) {
+                    None => own[0] += 1,
+                    Some(part) if part.meet(new.area(*at)) == new.area(*at) => own[2] += 1,
+                    Some(_) => own[1] += 1,
+                }
+            }
+            if by.values().any(|of| of[2] > 4) {
+                let why: Vec<String> = new.layers.all.iter().zip(&old.layers.all).enumerate().map(|(n, (a, b))| {
+                    let [mine, theirs] = raster::list::zdiffer((&*new.list, &a.runs), (&*old.list, &b.runs));
+                    format!("[{n} runs {:?} {:?} on {:?} {:?} backdrop {:?} {:?} corner {:?} {:?} new {} old {} first {:?} | {:?}]", a.runs, b.runs, a.on, b.on, a.backdrop, b.backdrop, new.corner(a), old.corner(b), mine.0, theirs.0, mine.1, theirs.1)
+                }).collect();
+                zz::say(&format!(
+                    "T at {:.0} same,part,whole {by:?} layers {} {} flat {} {} {}",
+                    zz::now(),
+                    new.layers.all.len(),
+                    old.layers.all.len(),
+                    new.layers.is_flat,
+                    old.layers.is_flat,
+                    why.join(" ")
+                ));
+            }
+        }
         self.before.retain(|at, before| {
             if let Some(more) = changed(*at) {
                 before.part = before.part.with(more);
