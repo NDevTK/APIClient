@@ -689,6 +689,7 @@ impl Windows {
                         window: channel.number(id),
                         opener: openers,
                         name,
+                        popup: None,
                     });
                 };
                 // Those before it that the renderer does not know come later and stand where they are then.
@@ -1190,6 +1191,7 @@ mod tests {
                 window,
                 opener: Some(Navigable(3)),
                 name: name("popup"),
+                popup: None,
             },
             shows(window, B),
         ];

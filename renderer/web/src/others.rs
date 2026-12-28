@@ -5,7 +5,7 @@
 
 use crate::frames::{self, Frame};
 use crate::member::{thread, web};
-use crate::visit::{self, Happened};
+use crate::visit::{self, Bounds, Happened};
 use crate::{boxes, channel, kept, tasks, window};
 use renderer_dom::Tree;
 use renderer_dom::shadow;
@@ -46,6 +46,8 @@ pub enum Became {
         window: u32,
         opener: Option<u32>,
         name: String,
+        /// It is a popup, which is to stand so. Of a window that another renderer opened nothing is said of that.
+        popup: Option<Bounds>,
     },
     /// Its opener is this one from now on, or none.
     Opener {
@@ -182,6 +184,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Became) 
             window,
             opener,
             name,
+            popup: _,
         } => {
             let opener = opener.and_then(|of| find(interpreter, mem, of));
             let frame = frames::other(mem, Ref::NONE, *window);
