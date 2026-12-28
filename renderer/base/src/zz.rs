@@ -41,3 +41,34 @@ pub fn add(at: usize, by: f64) {
 pub fn take(at: usize) -> f64 {
     std::mem::take(&mut NOTES.lock().unwrap()[at])
 }
+
+pub fn tsc() -> u64 {
+    #[cfg(target_arch = "x86_64")]
+    return unsafe { core::arch::x86_64::_rdtsc() };
+    #[cfg(not(target_arch = "x86_64"))]
+    0
+}
+static OPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static IN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub struct Runs(pub u64);
+impl Drop for Runs {
+    fn drop(&mut self) {
+        IN.fetch_add(tsc() - self.0, Ordering::Relaxed);
+        RUNS.fetch_add(1, Ordering::Relaxed);
+    }
+}
+pub fn ops(by: u64) {
+    let all = OPS.fetch_add(by, Ordering::Relaxed) + by;
+    if all - SAID.load(Ordering::Relaxed) > 1 << 18 {
+        SAID.store(all, Ordering::Relaxed);
+        say(&format!(
+            "O at {:.0} ops {all} ticks {} runs {} cpu {:.0}",
+            now(),
+            IN.load(Ordering::Relaxed),
+            RUNS.load(Ordering::Relaxed),
+            cpu()
+        ));
+    }
+}

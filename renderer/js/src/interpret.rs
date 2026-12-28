@@ -880,6 +880,7 @@ impl<'s> Interpreter<'s> {
         let store = self.store;
         // Counted here and charged at the end, so that the count stays in a register of the machine.
         let begun = work.left();
+        let _zz = renderer_base::zz::Runs(renderer_base::zz::tsc());
         let mut left = begun;
         let mut code: &Code = store.code(running(mem, stack.frame()));
         let mut frame: &mut [Value; FRAME] = stack.frame();
@@ -1960,6 +1961,7 @@ impl<'s> Interpreter<'s> {
                     stack.pop(mem);
                     if first {
                         work.charge((begun - left) as u64);
+                        renderer_base::zz::ops((begun - left) as u64);
                         return Leave::Rest(Rest::Done(value));
                     }
                     frame = stack.frame();
@@ -1967,6 +1969,7 @@ impl<'s> Interpreter<'s> {
                         let into = at!(machine::cell::INTO).as_int();
                         frame[into.expect("a machine says where a result goes") as usize] = value;
                         work.charge((begun - left) as u64);
+                        renderer_base::zz::ops((begun - left) as u64);
                         return Leave::Frames;
                     }
                     code = store.code(running(mem, frame));
@@ -2054,6 +2057,7 @@ impl<'s> Interpreter<'s> {
         });
         frame[cell::PC as usize] = Value::int(pc as i32);
         work.charge((begun - left) as u64);
+        renderer_base::zz::ops((begun - left) as u64);
         leave
     }
 }
