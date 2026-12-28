@@ -23,6 +23,7 @@ fn joined(all: impl Iterator<Item = Field>) -> Vec<Field> {
                 // One that somebody has is a better example.
                 if held.example.is_none() || held.is_made && field.example.is_some() {
                     (held.example, held.is_made) = (field.example, field.is_made);
+                    held.is_open = field.is_open;
                 }
             }
         }
@@ -42,6 +43,7 @@ fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator
         example: field.value,
         is_attackers: field.attacker,
         is_made: field.is_made,
+        is_open: field.is_open,
     });
     filled.chain(fixed.into_iter().map(|name| Field {
         part: "body",
@@ -49,6 +51,7 @@ fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator
         example: Some("a file or bytes".to_owned()),
         is_attackers: false,
         is_made: false,
+        is_open: false,
     }))
 }
 
@@ -74,6 +77,7 @@ fn marked(mut fields: Vec<Field>, records: &[&ApiRow]) -> Vec<Field> {
             example: None,
             is_attackers: true,
             is_made: false,
+            is_open: false,
         };
         fields.insert(
             at.unwrap_or(if part == "body" { fields.len() } else { 0 }),
@@ -107,6 +111,7 @@ pub fn endpoint(g: &GroupRow, records: &[&ApiRow], observed: &[&ObservedRow]) ->
         example: p.values.first().cloned(),
         is_attackers: attackers.contains(&p.name.as_str()),
         is_made: false,
+        is_open: false,
     });
     // What the page itself sent is the best example of a part.
     let rest = observed.iter().flat_map(|o| sent(o));

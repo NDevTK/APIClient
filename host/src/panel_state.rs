@@ -111,6 +111,8 @@ pub struct Field {
     pub is_attackers: bool,
     /// Nobody has that value: see `unknown::Why::Made`.
     pub is_made: bool,
+    /// It is an object of which nothing else is known.
+    pub is_open: bool,
 }
 
 /// What an attacker can do with a request, and through what. Nothing of it was proven by a run of an attack.
