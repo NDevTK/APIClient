@@ -10,10 +10,15 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSData, NSString};
 
-use super::{Contents, Done, MOST, MOST_MARKUP, MOST_PICTURE, Markup, Picture, Selection, Stamp};
+use super::{
+    Contents, Done, MOST, MOST_CUSTOM, MOST_MARKUP, MOST_PICTURE, Markup, Picture, Selection, Stamp,
+};
 
 /// What Chrome writes before the markup, for those who read it as Latin-1.
 const CHARSET: &str = "<meta charset='utf-8'>";
+
+/// kUTTypeChromiumDataTransferCustomData
+const CUSTOM: &str = "org.chromium.web-custom-data";
 
 pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
     if on != Selection::Clipboard {
@@ -31,6 +36,10 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
                 && (contents.picture).is_none_or(|picture| {
                     let file = NSData::with_bytes(&picture.file);
                     board.setData_forType(Some(&file), NSPasteboardTypePNG)
+                })
+                && (contents.custom).is_none_or(|custom| {
+                    let custom = NSData::with_bytes(&custom);
+                    board.setData_forType(Some(&custom), &NSString::from_str(CUSTOM))
                 })
         };
         match is_there {
@@ -54,12 +63,15 @@ pub fn read(on: Selection, of: Stamp, done: Done) {
         if on == Selection::Clipboard && of.stands(Stamp(stamp(on))) {
             autoreleasepool(|_| {
                 // SAFETY: as in `write`.
-                let (forms, file) = unsafe {
+                let (forms, file, custom) = unsafe {
                     let board = NSPasteboard::generalPasteboard();
                     let forms = [NSPasteboardTypeString, NSPasteboardTypeHTML];
                     let forms = forms.map(|form| board.stringForType(form));
-                    (forms, board.dataForType(NSPasteboardTypePNG))
+                    let custom = board.dataForType(&NSString::from_str(CUSTOM));
+                    (forms, board.dataForType(NSPasteboardTypePNG), custom)
                 };
+                let custom = custom.filter(|of| of.len() <= MOST_CUSTOM);
+                contents.custom = custom.map(|of| of.bytes().to_vec());
                 let file = file.filter(|file| (1..=MOST_PICTURE).contains(&file.len()));
                 contents.picture = file.map(|file| Picture {
                     file: file.bytes().to_vec(),

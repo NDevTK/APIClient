@@ -2,10 +2,10 @@
 //! text goes to the system by who runs the page. It comes from there with the person's paste, and to a script as `clipboard_promise` says, so no
 //! path but theirs has any of it.
 //!
-//! Residual. Not covered: files, and the types of a site's own. The next diffs build: those of a DataTransfer, on the system's clipboard as Chrome
-//! has them there. Absence shows as: a file that is pasted into nothing, and a part of a site's document that is pasted as its text.
+//! Residual. Not covered: files. The next diff builds: those that the system's clipboard names, as the person chose them. Absence shows as: a file
+//! that is copied in the system's file manager and pasted into nothing.
 
-use crate::data_transfer;
+use crate::data_transfer::{self, Forms, Mode};
 use crate::editing::clipboard_item::cell;
 use crate::editing::clipboard_promise;
 use crate::editing::edits::{self, Kind};
@@ -68,9 +68,10 @@ fn target(s: &mut Step<'_, '_>, by_script: bool) -> Early<Ref<Node>> {
     Ok(of.or_else(own).unwrap_or(page))
 }
 
-/// A ClipboardEvent with a DataTransfer, which has these forms: see `data_transfer::with`. The event and the DataTransfer.
-fn event(s: &mut Step<'_, '_>, kind: &str, forms: [Value; 3]) -> [Value; 2] {
-    let data = Value::object(data_transfer::with(s.interpreter, s.mem, forms));
+/// A ClipboardEvent with a DataTransfer, which has these forms. The event and the DataTransfer.
+fn event(s: &mut Step<'_, '_>, kind: &str, mode: Mode, forms: Forms) -> [Value; 2] {
+    let data = data_transfer::with(s.interpreter, s.mem, mode, forms);
+    let data = Value::object(data);
     let flags = event::flag::BUBBLES | event::flag::CANCELABLE | event::flag::COMPOSED;
     let given = [("clipboardData", data)];
     let home = Home::ClipboardEvent;
@@ -86,6 +87,7 @@ pub fn puts(interpreter: &mut Interpreter<'_>, mem: &mut Mem, clip: Copied) {
             .html
             .filter(|html| !html.is_empty() && html.len() <= MOST_MARKUP),
         picture: (clip.picture).filter(|of| of.pixels.len() <= MOST_PIXELS),
+        custom: clip.custom,
     };
     if clip != Copied::default() {
         let leave = clipboard_promise::leave(interpreter, mem);
@@ -124,7 +126,7 @@ fn has_some(s: &Step<'_, '_>, at: Ref<Node>, is_cut: bool) -> bool {
 
 /// Fires `beforecopy` or `beforecut`, or `copy` or `cut`, at an element. The DataTransfer of it.
 fn tells(s: &mut Step<'_, '_>, name: &str, at: Ref<Node>, into: usize, then: i32) -> (Value, Next) {
-    let [event, data] = event(s, name, [Value::NULL; 3]);
+    let [event, data] = event(s, name, Mode::Writes, Forms::NONE);
     let given = [event, Value::object(at), Value::int(OUTSIDE)];
     let dispatch = web(s.interpreter.store).dispatch;
     (data, s.run(dispatch, given, into, then))
@@ -195,6 +197,7 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
                 text: has(PLAIN),
                 html: has(HTML),
                 picture: None,
+                custom: data_transfer::custom(store, s.mem, data),
             };
             data_transfer::closes(s.mem, data);
             puts(s.interpreter, s.mem, clip);
@@ -236,7 +239,7 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
             let clip = Copied {
                 text: (!text.is_empty()).then_some(text),
                 html,
-                picture: None,
+                ..Copied::default()
             };
             puts(s.interpreter, s.mem, clip);
             match is_cut {
@@ -282,7 +285,7 @@ fn writes(s: &mut Step<'_, '_>, mut write: Write, at: Ref<Node>, into: usize, th
 
 /// The person pastes this, which the document that has the focus gets.
 pub fn queue_paste(interpreter: &mut Interpreter<'_>, mem: &mut Mem, clip: &Clip) {
-    let came = clipboard_promise::came(mem, clip);
+    let came = clipboard_promise::came(interpreter.store, mem, clip);
     page_focus::in_focused(interpreter, mem, |interpreter, mem| {
         tasks::queue_of_person(interpreter, mem, web(interpreter.store).pastes, [came]);
         pace::is_awaited(interpreter, mem);
@@ -302,7 +305,8 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
     let store: &Store = s.interpreter.store;
     let dispatch = web(store).dispatch;
     let done = Next::Return(Value::UNDEFINED);
-    let [plain, html, from, to, picture] = [0, 1, 2, 3, 4].map(|at| cell(s.mem, s.at(A), at));
+    let came = [0, 1, 2, 3, 4, 5].map(|at| cell(s.mem, s.at(A), at));
+    let [plain, html, from, to, picture, custom] = came;
     let said = match plain {
         Value::NULL => String::new(),
         plain => text::whole(store, s.mem, plain).to_string(),
@@ -326,7 +330,15 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
             window::touches(s.interpreter, s.mem);
             let at = need!(target(s, false));
             s.set(AT, Value::object(at));
-            let [event, data] = event(s, "paste", [plain, html, picture]);
+            let [event, data] = {
+                let forms = Forms {
+                    text: plain,
+                    html,
+                    picture,
+                    custom,
+                };
+                event(s, "paste", Mode::Reads, forms)
+            };
             s.set(DATA, data);
             // The person's paste is their leave for scripts too, for as long as they hear of it.
             let leave = clipboard_promise::leave(s.interpreter, s.mem);
@@ -376,7 +388,7 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
         }
         // What the page hears of is as it came, and what goes into it is what is left of that.
         CLEANED => {
-            let given = [plain, html, s.at(GOT), picture];
+            let given = [plain, html, s.at(GOT), picture, custom];
             let given = List::default().extend(s.mem, given);
             let given = Row::value(Row::of(s.mem, given));
             edit(s, Kind::Paste, given, false)

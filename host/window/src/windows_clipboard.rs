@@ -16,7 +16,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow
 use windows_sys::w;
 
 use super::{
-    Contents, Done, MOST, MOST_MARKUP, MOST_PICTURE, Picture, Selection, Stamp, cf_html, dib,
+    Contents, Done, MOST, MOST_CUSTOM, MOST_MARKUP, MOST_PICTURE, Picture, Selection, Stamp,
+    cf_html, dib,
 };
 
 /// winuser.h's.
@@ -96,6 +97,13 @@ impl Drop for Owner {
 fn html_format() -> Option<u32> {
     // SAFETY: the name is a constant with a NUL.
     let format = unsafe { RegisterClipboardFormatW(w!("HTML Format")) };
+    (format != 0).then_some(format)
+}
+
+/// Of all Chromium's browsers.
+fn custom_format() -> Option<u32> {
+    // SAFETY: as above.
+    let format = unsafe { RegisterClipboardFormatW(w!("Chromium Web Custom MIME Data Format")) };
     (format != 0).then_some(format)
 }
 
@@ -181,6 +189,9 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
         bytes.push(0);
         put(&open, format, &bytes)?;
     }
+    if let Some((custom, format)) = contents.custom.zip(custom_format()) {
+        put(&open, format, &custom)?;
+    }
     // As in Chromium the file is before the bitmap, for programs that take the first that they know.
     if let Some(picture) = contents.picture {
         if let Some(format) = png_format() {
@@ -228,6 +239,9 @@ pub fn read(on: Selection, of: Stamp, done: Done) {
             let html = html.and_then(|bytes| cf_html::read(&bytes));
             contents.html = html.filter(|html| html.text.len() <= MOST_MARKUP);
             contents.picture = picture(&open);
+            let custom =
+                custom_format().and_then(|format| all::<u8>(&open, format, MOST_CUSTOM + 1));
+            contents.custom = custom.filter(|of| of.len() <= MOST_CUSTOM);
         }
         done(contents);
     };

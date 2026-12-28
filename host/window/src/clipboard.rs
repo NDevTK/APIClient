@@ -22,6 +22,8 @@ pub struct Contents {
     pub text: Option<String>,
     pub html: Option<Markup>,
     pub picture: Option<Picture>,
+    /// What Chromium's browsers have of the types of a site's own, all of them in one form, which nobody but a renderer reads.
+    pub custom: Option<Vec<u8>>,
 }
 
 /// A picture: what is read is a file as the program that put it there made it, which nobody but a renderer reads.
@@ -58,6 +60,8 @@ pub const MOST: usize = 1 << 20;
 pub const MOST_MARKUP: usize = 1 << 22;
 /// The most bytes that the file of a picture has which is read here.
 pub const MOST_PICTURE: usize = 1 << 27;
+/// The most bytes of the types of a site's own.
+pub const MOST_CUSTOM: usize = 1 << 23;
 
 /// Which contents a holder had as this was made. None where the system does not say.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

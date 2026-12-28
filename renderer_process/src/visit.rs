@@ -9,7 +9,7 @@ use apiclient_messages::visit::{
     Window as Sizes, Zoom,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
-use apiclient_messages::{Bytes, List, Str};
+use apiclient_messages::{Bytes, List, Str, custom_data};
 use encoding::Encoding;
 use raster::image::Pixels;
 use renderer_solver::{
@@ -687,6 +687,9 @@ fn happened(of: Happened) -> Option<Did> {
                 text: clip.text.and_then(Str::new),
                 html: clip.html.and_then(Str::new),
                 has_picture: clip.picture.is_some(),
+                custom: (!clip.custom.is_empty())
+                    .then(|| custom_data::write(&clip.custom))
+                    .and_then(Bytes::new),
             },
         },
         Happened::Places(to) => Did::Places {

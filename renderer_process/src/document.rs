@@ -6,7 +6,7 @@ use crate::visit::{Found, Told, all_of, done, filled, posted, stored};
 use apiclient_messages::records::Compose;
 use apiclient_messages::visit::{self, Content, Input as Given, Opens, Size, Stores};
 use apiclient_messages::windows::Posted;
-use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
+use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits, custom_data};
 use encoding::{Decoder, Encoding};
 use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
@@ -468,6 +468,10 @@ impl<'s> Document<'s> {
                 html: clip.html.map(|html| html.to_string()),
                 part: clip.part,
                 picture: clip.picture.and_then(|file| images::png_of(&file)),
+                custom: clip
+                    .custom
+                    .and_then(|of| custom_data::read(&of))
+                    .unwrap_or_default(),
             };
             let window = self.beside.get(&document).map_or(0, |of| of.window);
             self.does(
