@@ -17,7 +17,9 @@ pub mod exif;
 mod gif;
 mod ico;
 mod jpeg;
+mod jxl;
 pub mod png;
+mod prefix;
 mod webp;
 
 use std::sync::Arc;
@@ -99,6 +101,7 @@ enum Reader {
     Avif(Box<avif::Reader>),
     Bmp(Box<bmp::Reader>),
     Ico(Box<ico::Reader>),
+    Jxl(Box<jxl::Reader>),
 }
 
 impl Reader {
@@ -111,6 +114,7 @@ impl Reader {
             Reader::Avif(r) => r.open(work),
             Reader::Bmp(r) => r.open(),
             Reader::Ico(r) => r.open(work),
+            Reader::Jxl(r) => r.open(work),
         }
     }
 
@@ -126,6 +130,7 @@ impl Reader {
             Reader::Avif(_) => (&[], rows),
             Reader::Bmp(r) => (r.to_srgb(), rows),
             Reader::Ico(r) => (r.to_srgb(), rows),
+            Reader::Jxl(r) => (r.to_srgb(), rows),
         }
     }
 }
@@ -160,6 +165,8 @@ impl Decode {
             Reader::Avif(Box::new(avif::Reader::new(bytes)))
         } else if bmp::is(&bytes) {
             Reader::Bmp(Box::new(bmp::Reader::new(bytes, false)))
+        } else if jxl::is(&bytes) {
+            Reader::Jxl(Box::new(jxl::Reader::new(bytes)))
         } else if ico::is(&bytes) {
             Reader::Ico(Box::new(ico::Reader::new(bytes)))
         } else {
@@ -204,6 +211,7 @@ impl Decode {
                         Reader::Gif(r) => r.next_frame(work),
                         Reader::WebP(r) => r.next_frame(),
                         Reader::Avif(r) => r.next_frame(),
+                        Reader::Jxl(r) => r.next_frame(),
                     };
                     match frame {
                         Poll::Pending => return Step::Rest,
@@ -225,6 +233,7 @@ impl Decode {
                         Reader::Avif(r) => r.draw(work, rgba, stride),
                         Reader::Bmp(r) => r.draw(work, rgba, stride),
                         Reader::Ico(r) => r.draw(work, rgba, stride),
+                        Reader::Jxl(r) => r.draw(work, rgba, stride),
                     };
                     match drawn {
                         Poll::Pending => return Step::Rest,

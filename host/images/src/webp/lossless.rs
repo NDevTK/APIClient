@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::task::{Poll, ready};
 
 use super::bits::Bits;
-use super::prefix::Code;
+use super::prefix;
+use crate::prefix::Code;
 
 /// Alpha, red, green and blue, the first highest.
 type Pixel = u32;
@@ -138,7 +139,7 @@ impl Coded {
             ];
             let mut of = alphabets.map(|_| None);
             for (code, alphabet) in of.iter_mut().zip(alphabets) {
-                *code = Code::next(bits, alphabet);
+                *code = prefix::next(bits, alphabet);
                 *work = work.saturating_sub(alphabet);
                 if code.is_none() {
                     return Poll::Ready(Err(Broken));
@@ -183,10 +184,10 @@ impl Coded {
             let end = row * across + end;
             *work = work.saturating_sub(end - pixels.len());
             while pixels.len() < end {
-                let symbol = green.read(bits);
+                let symbol = prefix::read(green, bits);
                 if let Some(length) = symbol.checked_sub(LITERALS).filter(|of| *of < LENGTHS) {
                     let length = number(length, bits);
-                    let symbol = distances.read(bits);
+                    let symbol = prefix::read(distances, bits);
                     let back = distance(number(symbol, bits), across);
                     let from = pixels.len().checked_sub(back);
                     let from = from.filter(|_| length <= all - pixels.len() && !bits.is_over());
@@ -204,7 +205,7 @@ impl Coded {
                 let pixel = match symbol.checked_sub(LITERALS + LENGTHS) {
                     Some(at) => cache.as_ref().expect("its codes are of a cache").colors[at],
                     None => {
-                        let of = [red, blue, alpha].map(|code| code.read(bits) as u32);
+                        let of = [red, blue, alpha].map(|code| prefix::read(code, bits) as u32);
                         let [red, blue, alpha] = of;
                         alpha << 24 | red << 16 | (symbol as u32) << 8 | blue
                     }
