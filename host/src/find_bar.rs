@@ -123,9 +123,7 @@ impl Find {
             return None;
         }
         // The first that each says is how many there are.
-        if self.all[of].count.replace(count).is_none() {
-            return None;
-        }
+        self.all[of].count.replace(count)?;
         let (_, is_on, tried) = self.asked.take_if(|(asked, ..)| *asked == of)?;
         if active != 0 {
             self.at = Some((of, active));

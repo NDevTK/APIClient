@@ -83,7 +83,7 @@ pub fn parts(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Part> {
     let active = number(mem, of, Cell::Active);
     let cells = *mem.get(Row::at(cell(mem, of, Cell::Parts))).cells;
     let all: Vec<Value> = cells.iter(mem).collect();
-    let part = |part: &[Value]| {
+    let part = |part: &[Value; PART as usize]| {
         let at = |i: usize| part[i].as_int().expect("a unit") as u32;
         Part {
             of: node::of_value(part[0]),
@@ -91,7 +91,7 @@ pub fn parts(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<Part> {
             is_active: at(3) + 1 == active,
         }
     };
-    all.chunks_exact(PART as usize).map(part).collect()
+    all.as_chunks().0.iter().map(part).collect()
 }
 
 /// The first part of the place that is the `nth` from 0 on, and the last.
