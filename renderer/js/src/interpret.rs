@@ -1022,7 +1022,7 @@ impl<'s> Interpreter<'s> {
             }};
         }
 
-        renderer_base::zz::op::<u8>(None);
+        renderer_base::zz::begins();
         // Why it rests, or what it rests before.
         let why = loop {
             if left <= 0 {
