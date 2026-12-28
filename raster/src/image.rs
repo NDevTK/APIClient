@@ -134,10 +134,12 @@ impl Pixels {
         Pixels::multiplied(size, pixels)
     }
 
-    /// Of those that are, by who decoded them.
+    /// Of those that are, by who decoded them: no colour is above its alpha, or what it covers would carry over.
     pub fn multiplied(size: [i32; 2], pixels: Vec<Pixel>) -> Pixels {
         let count = size[0] as usize * size[1] as usize;
         assert_eq!(pixels.len(), count, "a picture of {size:?} has each pixel");
+        let is_within = |of: &Pixel| of[..3].iter().all(|part| *part <= of[3]);
+        debug_assert!(pixels.iter().all(is_within), "a colour above its alpha");
         Pixels { size, pixels }
     }
 
