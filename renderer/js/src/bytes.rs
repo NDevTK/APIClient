@@ -9,22 +9,26 @@ use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 record! {
     /// The bytes of a buffer, eight to a word.
     pub struct Bytes = 32 {
-        /// 1 once they were given to another buffer, 2 where the length may change, 4 for those of a memory of WebAssembly.
+        /// 1 once they were given to another buffer, 2 where the length may change, 4 for those of a memory of WebAssembly, 8 for those that
+        /// agents share, which are never given away and never fewer.
         flags: u16,
         length: u32,
         /// The most it may be made.
         pub most: u32,
-                gap: u32,
+        gap: u32,
         words: List<u64>,
         /// The text whose units these bytes are, as long as nobody wrote to them, of which something is unknown; or a hole. Who reads the
         /// bytes as a text finds by it where that came from.
         pub said: Value,
+        /// The `atomics::Waiter`s at places of them, those that began first before the others.
+        pub waiters: List<Value>,
     }
 }
 
 const DETACHED: u16 = 1;
 const RESIZABLE: u16 = 2;
 const MEMORY: u16 = 4;
+const SHARED: u16 = 8;
 
 /// Bytes a buffer may have.
 ///
@@ -83,8 +87,37 @@ impl Bytes {
     /// Whether the length may change, up to `most`.
     pub fn be_resizable(mem: &mut Mem, r: Ref<Bytes>, most: Option<u32>) {
         let of = mem.edit(r);
-        of.most = most.unwrap_or(of.length);
+        let now = if of.is_shared() { of.most } else { of.length };
+        of.most = most.unwrap_or(now);
         of.flags = of.flags & !RESIZABLE | if most.is_some() { RESIZABLE } else { 0 };
+    }
+
+    /// They are shared from here on.
+    pub fn share(mem: &mut Mem, r: Ref<Bytes>) {
+        mem.edit(r).flags |= SHARED;
+    }
+
+    pub fn is_shared(&self) -> bool {
+        self.flags & SHARED != 0
+    }
+
+    /// Whether the buffer's own length may change: of two over the bytes that agents share, one may be of a fixed length.
+    pub fn may_change(mem: &Mem, buffer: Ref<Object>) -> bool {
+        let own = mem.get(buffer);
+        match own.is(Class::SharedBuffer) {
+            true => own.own_cell(1) == Value::HOLE,
+            false => mem.get(Bytes::at(mem, buffer)).is_resizable(),
+        }
+    }
+
+    /// How many bytes the buffer has: one of a fixed length over a memory that agents share has no more once that grew.
+    pub fn length_of(mem: &Mem, buffer: Ref<Object>) -> u32 {
+        let own = mem.get(buffer);
+        let fixed = own
+            .is(Class::SharedBuffer)
+            .then(|| own.own_cell(1).as_number());
+        let whole = mem.get(Bytes::at(mem, buffer)).length();
+        fixed.flatten().map_or(whole, |fixed| fixed as u32)
     }
 
     /// Whether they are a memory of WebAssembly, whose buffer nobody but that detaches: the [[ArrayBufferDetachKey]] of WebAssembly JavaScript
@@ -135,6 +168,7 @@ impl Bytes {
     /// ECMAScript §25.1.3.5 DetachArrayBuffer ( arrayBuffer [ , key ] ).
     pub fn detach(mem: &mut Mem, r: Ref<Bytes>) {
         let bytes = mem.edit(r);
+        debug_assert!(!bytes.is_shared(), "what agents share is taken from none");
         bytes.flags |= DETACHED;
         (bytes.length, bytes.most, bytes.words) = (0, 0, List::default());
         bytes.said = Value::HOLE;
@@ -461,7 +495,8 @@ impl Window {
             return true;
         }
         let window = Window::of(mem, r);
-        window.length.is_some() && !mem.get(Bytes::at(mem, window.buffer)).is_resizable()
+        let bytes = mem.get(Bytes::at(mem, window.buffer));
+        window.length.is_some() && (!bytes.is_resizable() || bytes.is_shared())
     }
 
     pub fn cells(self) -> [Value; 4] {
@@ -478,11 +513,10 @@ impl Window {
     /// ) and §10.4.5.13 IsTypedArrayOutOfBounds ( taRecord ).
     #[inline]
     pub fn now(&self, mem: &Mem) -> Option<u32> {
-        let bytes = mem.get(Bytes::at(mem, self.buffer));
-        if bytes.is_detached() {
+        if mem.get(Bytes::at(mem, self.buffer)).is_detached() {
             return None;
         }
-        let room = bytes.length().checked_sub(self.offset)?;
+        let room = Bytes::length_of(mem, self.buffer).checked_sub(self.offset)?;
         let size = self.element.size();
         match self.length {
             None => Some(room / size),

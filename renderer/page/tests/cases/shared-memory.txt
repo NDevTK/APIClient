@@ -1,0 +1,23 @@
+# Google Chrome for Testing 159.0.8154.112
+true function true object true
+[object SharedArrayBuffer] | [object Int32Array] | [object WebAssembly.Memory] | DataCloneError: Failed to execute 'structuredClone' on 'Window': Value at index 0 does not have a transferable type. | true
+7 false true 65536 | 65536 1 131072
+undefined | undefined | DataCloneError: Failed to execute 'replaceState' on 'History': A SharedArrayBuffer can not be serialized for storage. | undefined
+TypeError: Failed to execute 'decode' on 'TextDecoder': The provided ArrayBufferView value must not be shared. | TypeError: Failed to execute 'decode' on 'TextDecoder': parameter 1 is not of type 'ArrayBuffer'. | TypeError: Failed to execute 'encodeInto' on 'TextEncoder': The provided Uint8Array value must not be shared. | TypeError: Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView value must not be shared. | TypeError: Failed to construct 'Blob': The provided ArrayBufferView value must not be shared. | TypeError: Failed to construct 'ImageData': The provided Uint8ClampedArray value must not be shared. | TypeError: Failed to execute 'send' on 'WebSocket': The provided ArrayBufferView value must not be shared. | TypeError: Failed to construct 'FontFace': The provided ArrayBufferView value must not be shared. | TypeError: Failed to execute 'send' on 'XMLHttpRequest': The provided ArrayBufferView value must not be shared.
+TypeError: Failed to execute 'digest' on 'SubtleCrypto': The provided ArrayBufferView value must not be shared.
+[object SharedArrayBuffer]
+CompileError: WebAssembly.compile(): expected magic word 00 61 73 6d, found 00 00 00 00 @+0
+true,function,timed-out,not-equal,timed-out
+2,1,2,0
+RuntimeError: Atomics.wait cannot be called in this context
+got,65536,131072,[object SharedArrayBuffer]
+true
+waits
+notify 1
+ok
+i5 9
+notify2 1
+0
+timed-out,true
+timed-out
+true timed-out 1 ok

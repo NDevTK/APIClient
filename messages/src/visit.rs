@@ -54,6 +54,8 @@ record! {
         pub charset: Str<64>,
         /// Whether who opens the page has no hold on its window: no message is posted to it, and nobody gave it a name.
         pub apart: bool,
+        /// Whether its scripts may share memory: HTML §8.1.3.5 "cross-origin isolated capability".
+        pub isolated: bool,
         /// Of a document that a frame shows what is around it, or none of the page's own.
         pub within: Option<Within>,
         /// The other windows that it can reach, each as it is there, and who opened its own.
@@ -649,6 +651,7 @@ impl Opens {
             policies: List::new(Vec::new())?,
             charset: Str::new("")?,
             apart: false,
+            isolated: false,
             within: None,
             others: List::new(Vec::new())?,
             seed: 0,

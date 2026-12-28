@@ -225,23 +225,47 @@ impl Memory {
         let most = limits.most.unwrap_or(u32::MAX);
         let room = most.min(MOST_PAGES).max(limits.least);
         let bytes = Bytes::of_memory(mem, limits.least * PAGE, room * (PAGE / 8));
+        if limits.is_shared {
+            Bytes::share(mem, bytes);
+            mem.edit(bytes).most = most.min(MOST_PAGES) * PAGE;
+        }
         let (r, new) = mem.make::<Memory>(0);
         (new.most, new.bytes) = (most, bytes);
         (new.buffer, new.object) = (Value::HOLE, Value::HOLE);
         Some(r)
     }
 
+    /// Whether agents share the one that is behind an object.
+    pub fn is_shared(mem: &Mem, v: Value) -> bool {
+        mem.get(mem.get(Memory::at(v)).bytes).is_shared()
+    }
+
+    /// Another over the same bytes, for the object of another agent.
+    pub fn shared(mem: &mut Mem, v: Value) -> Value {
+        let Memory {
+            is_wide,
+            most,
+            bytes,
+            ..
+        } = *mem.get(Memory::at(v));
+        let (r, new) = mem.make::<Memory>(0);
+        (new.is_wide, new.most, new.bytes) = (is_wide, most, bytes);
+        (new.buffer, new.object) = (Value::HOLE, Value::HOLE);
+        Memory::value(r)
+    }
+
     pub fn pages(mem: &Mem, r: Ref<Memory>) -> u32 {
         mem.get(mem.get(r).bytes).length() / PAGE
     }
 
-    /// §4.7.1 "Allocation", growmem: how many pages there were, or none where it does not grow so far. A buffer over the memory is detached: WebAssembly
-    /// JavaScript Interface §5.3 "refresh the Memory buffer".
+    /// §4.7.1 "Allocation", growmem: how many pages there were, or none where it does not grow so far. A buffer over the memory is detached, or one
+    /// that agents share has its length no more: WebAssembly JavaScript Interface §5.3 "refresh the Memory buffer".
     pub fn grow(mem: &mut Mem, r: Ref<Memory>, by: u32) -> Option<u32> {
         let (old, most) = (Memory::pages(mem, r), mem.get(r).most.min(MOST_PAGES));
         let new = old.checked_add(by).filter(|new| *new <= most)?;
         let old_bytes = mem.get(r).bytes;
-        if mem.get(old_bytes).is_resizable() {
+        let of = mem.get(old_bytes);
+        if of.is_shared() || of.is_resizable() {
             Bytes::lengthen(mem, old_bytes, new * PAGE);
         } else {
             let bytes = Bytes::lengthened(mem, old_bytes, new * PAGE);
@@ -260,10 +284,18 @@ impl Memory {
     /// change, or not. The one that is of the other kind is detached.
     pub fn become_resizable(mem: &mut Mem, r: Ref<Memory>, is: bool) {
         let Memory { bytes, most, .. } = *mem.get(r);
-        if mem.get(bytes).is_resizable() != is {
+        if mem.get(bytes).is_resizable() == is {
+            return;
+        }
+        let most = most.min(MOST_PAGES) * PAGE;
+        if mem.get(bytes).is_shared() {
+            // The buffer that it had stays as it is.
+            Bytes::be_resizable(mem, bytes, is.then_some(most));
+            mem.edit(r).buffer = Value::HOLE;
+        } else {
             let length = mem.get(bytes).length();
             let new = Bytes::lengthened(mem, bytes, length);
-            Bytes::be_resizable(mem, new, is.then_some(most.min(MOST_PAGES) * PAGE));
+            Bytes::be_resizable(mem, new, is.then_some(most));
             Memory::take(mem, r, new);
         }
     }

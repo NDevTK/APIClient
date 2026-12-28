@@ -39,6 +39,9 @@ hears and reads with what Chrome 159 gives it for the same files.
 
 `testing/window_sign_in_native.mjs` gives a server that asks for credentials wrong ones, the right ones and none, and compares what it heard.
 
+`testing/window_leaves_native.mjs` goes from page to page and closes the window, and compares what the pages send, keep and store as they are left
+with what Chrome has of them.
+
 `testing/page_acts_native.mjs` clicks, points and turns the wheel in a page, and compares what its listeners ask the server for and what the
 window shows with what Chrome does.
 
