@@ -605,6 +605,13 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
             rendering::ask(s.interpreter, s.mem);
         }
         s.work.charge(targets.len() as u64);
+        renderer_base::zz::say(&format!(
+            "X at {:.0} cpu {:.2} targets {} of {count} known {}",
+            renderer_base::zz::now(),
+            renderer_base::zz::cpu(),
+            targets.len(),
+            known.values().map(|of| of.len()).sum::<usize>()
+        ));
         let mut faces = thread(s.interpreter).faces.take();
         let found: Vec<Seen> = boxes::view(s.interpreter, s.mem, &styled, |view| {
             let of = |of: &Value| {
@@ -631,6 +638,11 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
             is_told = true;
         }
     }
+    renderer_base::zz::say(&format!(
+        "Y at {:.0} cpu {:.2}",
+        renderer_base::zz::now(),
+        renderer_base::zz::cpu()
+    ));
     if is_told && s.mem.get(all_of).is_told == 0 {
         s.mem.edit(all_of).is_told = 1;
         tasks::queue(s.interpreter, s.mem, web(s.interpreter.store).tells, []);
