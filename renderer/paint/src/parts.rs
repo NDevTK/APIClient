@@ -418,10 +418,7 @@ impl Drawing {
     /// `ends_part`. Whether it is there.
     pub(crate) fn has_part(&mut self, page: Page<'_>, place: In, key: Key) -> bool {
         let is_drawn = self.drawn(place.0.group).is_some();
-        let key = Key {
-            is_drawn: is_drawn && false,
-            ..key
-        };
+        let key = Key { is_drawn, ..key };
         // The pieces of a text say one by one how far a filter around them reaches, and so do blocks.
         if matches!(key.by, By::Text { .. } | By::Span { .. }) && self.is_reached() {
             self.recordings.push(None);
