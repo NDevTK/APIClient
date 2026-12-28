@@ -9,6 +9,7 @@ use crate::table::Table;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
 use renderer_js::store::{Name, Store};
+use renderer_page::Rest;
 use renderer_page::source::{Class, replied};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -58,6 +59,18 @@ pub(crate) enum Acting {
     Task,
     /// Until the page waits: it stood, so all that it does comes of the act.
     Stood,
+}
+
+impl Acting {
+    /// The same once the page rested so.
+    #[must_use]
+    pub fn behind(self, rest: &Rest) -> Acting {
+        match rest {
+            Rest::Waits { .. } | Rest::Done => Acting::Over,
+            Rest::Between if self == Acting::Task => Acting::Over,
+            _ => self,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
