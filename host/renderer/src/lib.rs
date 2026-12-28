@@ -14,7 +14,7 @@ pub use requests::{Answer, Asked, Comes, Reply};
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::{Compose, Long};
-use apiclient_messages::visit::{Clip, Content, Input, Opens, Size, Stores, Window};
+use apiclient_messages::visit::{Clip, Content, Goes, Input, Opens, Size, Stores, Window};
 use apiclient_messages::windows::{Navigable, Posted};
 use apiclient_messages::{Bytes, Document, Paths, Request, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
@@ -269,6 +269,16 @@ impl Renderer {
     /// Brings a document a message of another renderer's.
     pub fn brings(&mut self, document: Document, at: u32, posted: &Posted) {
         self.pieces(&posted.bytes(), |bytes, last| ToRenderer::Posted {
+            document,
+            at,
+            bytes,
+            last,
+        });
+    }
+
+    /// Has the page go on in its history, as the zone has it.
+    pub fn goes(&mut self, document: Document, at: u32, goes: &Goes) {
+        self.pieces(&goes.bytes(), |bytes, last| ToRenderer::Goes {
             document,
             at,
             bytes,

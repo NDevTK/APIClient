@@ -292,6 +292,16 @@ fn guarded(message: ToHost, count: u32, says: &[&str]) -> Vec<Act> {
     std::iter::once(asks(message)).chain(guards).collect()
 }
 
+/// It has made this document for a frame.
+fn stands(window: Navigable, address: &str) -> Act {
+    asks(did_of(Did::FrameStands {
+        window,
+        address: Str::new(address).expect("it is short"),
+        text: Bytes::new(Vec::new()).expect("it is short"),
+        replaces: false,
+    }))
+}
+
 fn cancel(request: u32) -> Act {
     let request = Request(request);
     asks(ToHost::Cancel { request })
@@ -381,6 +391,21 @@ fn lies(own: &str) -> Vec<Lie> {
             "gives up twice",
             true,
             vec![asks(ask(1, &own("a"))), cancel(1), cancel(1)],
+        ),
+        (
+            "makes a document for a window that is not there",
+            true,
+            vec![stands(Navigable(5), "about:blank")],
+        ),
+        (
+            "makes one for its own window as if a frame had it",
+            true,
+            vec![stands(Navigable::OWN, "about:blank")],
+        ),
+        (
+            "makes one that a server has",
+            false,
+            vec![enters(), stands(Navigable(1), far)],
         ),
         ("gives up what it never asked", false, vec![cancel(7)]),
         (
