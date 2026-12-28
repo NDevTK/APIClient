@@ -104,7 +104,8 @@ node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/
 
 `testing/apps.mjs` measures how much of an app's API the solver learns logged out: it fetches published apps whose archive holds the built front
 end and the server's endpoints, serves the files and refuses everything else with 401, and says after 20, 60 and 200 million units of work how
-many of the endpoints it named, how many of them with usable values, and which requests no endpoint takes. The archives, by their addresses and
+many of the endpoints it named, how many of them with usable values, how many requests are whole without a value that the tool made up, and
+which requests no endpoint takes. The archives, by their addresses and
 hashes, stand in the file, and stay in the directory that `--dir` names.
 
 ```

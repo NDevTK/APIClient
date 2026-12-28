@@ -5,10 +5,11 @@ use crate::act::{Act, Does, Next, Stands};
 use crate::explorer::{Explorer, Here, Waiting};
 use crate::in_place::{Ground, InPlace, name_of};
 use crate::queue::{Arm, Queue, To};
+use crate::sources::Source;
 use crate::stand::Stand;
 use crate::tally::{AGAIN, ELSEWHERE, HOLDS, IN_PLACE, Stage, Tally, names_at};
 use crate::way::Way;
-use renderer_base::Text;
+use renderer_base::{Text, json};
 use renderer_content::code::{Compare, Op};
 use renderer_content::tree::FunctionKind;
 use renderer_heap::{Ref, Value};
@@ -683,7 +684,7 @@ impl Explorer<'_> {
 
     /// The answer for an argument of such a call, or a member of one, of which nothing is known: that it is there. Whoever calls the function gives it
     /// what it takes, and a request has all its parts then.
-    pub(crate) fn is_given(&self, question: Question) -> Option<bool> {
+    pub(crate) fn is_given(&self, way: &Way, question: Question) -> Option<bool> {
         let (store, mem) = (self.store, &self.world.mem);
         let is_open = |v: Value| {
             let spot = spot::of(mem, v);
@@ -703,11 +704,17 @@ impl Explorer<'_> {
                     || is_inside.into_iter().any(|is| is)
             };
             let spot = spot.filter(|spot| !is_more(spot));
-            let whole = spot.map(|spot| Spot::place(store, mem, spot).0);
-            let source = whole
-                .and_then(as_unknown)
-                .and_then(|of| mem.get(of).source());
-            source.is_some_and(|source| is_arguments(&store.text(source).to_string()))
+            let Some((whole, pointer)) = spot.map(|spot| Spot::place(store, mem, spot)) else {
+                return false;
+            };
+            let source = as_unknown(whole).and_then(|of| mem.get(of).source());
+            let source = source.filter(|of| is_arguments(&store.text(*of).to_string()));
+            // One that was put there, as the path of the other answer has it, is asked for itself.
+            let is_there = |of: &Source| {
+                let held: Vec<u16> = of.held.units().collect();
+                json::at(&held, &pointer).is_some()
+            };
+            source.is_some_and(|source| !way.source(source).is_some_and(is_there))
         };
         let is_none = |v| matches!(v, Value::UNDEFINED | Value::NULL);
         let (question, negated) = unknown::behind(store, mem, question);

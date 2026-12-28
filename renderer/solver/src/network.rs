@@ -356,6 +356,17 @@ impl Explorer<'_> {
             *took = took.max(after);
         }
         let is_answered = matches!(came, Came::Answer { .. });
+        if let Came::Answer {
+            answer: Answer::Reply(reply),
+            ..
+        } = &came
+            && (200..300).contains(&reply.status)
+            && reply.kind_of_content().contains("json")
+        {
+            let text = String::from_utf8_lossy(&reply.body);
+            let better = (self.examples).hears(&of.sent.method, &of.sent.address, &text);
+            self.better.extend(better);
+        }
         of.came = Some(came);
         self.wakes_of(number);
         if is_answered {
