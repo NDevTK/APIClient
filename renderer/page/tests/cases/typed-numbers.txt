@@ -1,0 +1,81 @@
+# Google Chrome for Testing 159.0.8154.112
+at first f "" NaN false true  false false
+input a "" NaN true false Please enter a number. false true
+input a "-5" -5 false true  false false
+input a "-5" -5 false true  false false
+input a "-5.2" -5.2 false false Please enter a valid value. The two nearest valid values are -6 and -5. false true
+input a "-5.25" -5.25 false false Please enter a valid value. The two nearest valid values are -6 and -5. false true
+input a "" NaN true false Please enter a number. false true
+input a "-5.25e3" -5250 false true  false false
+input a "" NaN true false Please enter a number. false true
+input a "-5.25" -5.25 false false Please enter a valid value. The two nearest valid values are -6 and -5. false true
+input a "-5.2" -5.2 false false Please enter a valid value. The two nearest valid values are -6 and -5. false true
+change a "-5.2" -5.2 false false Please enter a valid value. The two nearest valid values are -6 and -5. false true
+blur a "-5.2" -5.2 false false Please enter a valid value. The two nearest valid values are -6 and -5. false true
+the same a "-5.2" -5.2 false false Please enter a valid value. The two nearest valid values are -6 and -5. false true
+new a "7" 7 false true  false false
+input b "1" 1 false true  false false
+input b "" NaN true false Please enter a number. false true
+blur b "" NaN true false Please enter a number. false true
+true
+nothing b "" NaN false true  false false
+input c "a" NaN false false Please include an '@' in the email address. 'a' is missing an '@'. false true
+input c "a" NaN false false Please include an '@' in the email address. 'a' is missing an '@'. false true
+change c "a" NaN false false Please include an '@' in the email address. 'a' is missing an '@'. false true
+blur c "a" NaN false false Please include an '@' in the email address. 'a' is missing an '@'. false true
+input d "" NaN false true  false false
+input d "b" NaN false false Please include an '@' in the email address. 'b' is missing an '@'. false true
+input d "b@" NaN false false Please enter a part following '@'. 'b@' is incomplete. false true
+input d "b@c" NaN false true  false false
+change d "b@c" NaN false true  false false
+blur d "b@c" NaN false true  false false
+input e " " NaN false false Please enter a URL. false true
+input e " x" NaN false false Please enter a URL. false true
+change e " x" NaN false false Please enter a URL. false true
+blur e " x" NaN false false Please enter a URL. false true
+1, "1", ., "1" shows "1."
+-, "" bad shows "-"
+1, "1", e, "" bad shows "1e"
+1, "1", ,, 5, "15" shows "15"
++, "" bad, 5, "5" shows "+5"
+-, "" bad, -, "" bad, 5, "" bad shows "--5"
+1, "1", ., "1", 2, "1.2", ., 3, "1.23" shows "1.23"
+1, "1", e, "" bad, 5, "1e5", e shows "1e5"
+1, "1", e, "" bad, -, "" bad, 5, "1e-5" shows "1e-5"
+5, "5", -, "" bad, 2, "" bad shows "5-2"
+-, "" bad, ., "" bad, 5, "-.5" shows "-.5"
+., "" bad shows "."
+e, "" bad, 5, "" bad shows "e5"
+1, "1",  , 5, "15" shows "15"
+1, "1", e, "" bad, +, "" bad, 5, "1e+5" shows "1e+5"
+1, "1", e, "" bad, ., 5, "1e5" shows "1e5"
+-, "" bad, 1, "-1", -, "" bad shows "-1-"
+abc12, "12" shows "12"
+1,234.5, "1234.5" shows "1234.5"
+12abc, "12" shows "12"
+１２ー３, "" bad shows "12-3"
+ 12 , "12" shows "12"
+-5, "-5" shows "-5"
+1e3, "1e3" shows "1e3"
+., "" bad shows "."
+x, "" shows ""
+1.2.3, "1.23" shows "1.23"
+1e5e6, "1e56" shows "1e56"
++-3, "" bad shows "+-3"
+e, "" bad shows "e"
+12.5 at 0, -, "-12.5" shows "-12.5"
+12.5 at 2, -, "" bad shows "12-.5"
+12.5 at 4, -, "" bad shows "12.5-"
+-5 at 0, - shows "-5"
+-5 at 1, -, "" bad shows "--5"
+-5 at 2, -, "" bad shows "-5-"
+1e3 at 0, -, "-1e3" shows "-1e3"
+1e3 at 1, - shows "1e3"
+1e3 at 2, -, "1e-3" shows "1e-3"
+1e3 at 3, - shows "1e3"
+1e-3 at 2, - shows "1e-3"
+12 at -1, -, "" bad shows "-"
+12.5 at 1, e, "12.5" shows "12.5"
+-5 at 0, e, "" bad shows "e-5"
+1e3 at 2, e, "1e3" shows "1e3"
+12 at -1, e, "" bad shows "e"

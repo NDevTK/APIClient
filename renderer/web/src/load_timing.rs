@@ -354,19 +354,27 @@ pub fn heads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, load: &L
     }
 }
 
-/// The end of one whose head came, with how long it was, or of one that ended without.
+/// The end of one whose head came, with how long it was, or of one that ended without. What came before is for tasks that wait, and so is this.
 pub fn ends_answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, load: &Load) {
+    if let Some(row) = ended(interpreter, mem, id, load) {
+        is_over_later(interpreter, mem, (id, row), load.sizes);
+    }
+}
+
+fn ended(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    id: u32,
+    load: &Load,
+) -> Option<Ref<Row>> {
     let r = request::by_number(interpreter, mem, id);
     if mem.get(r).answer != Value::HOLE {
-        return;
+        return None;
     }
     let was = std::mem::replace(&mut mem.edit(r).module, Value::HOLE);
-    let row = match was {
+    match was {
         Value::HOLE => answers(interpreter, mem, id, load),
         row => Some(Row::at(row)),
-    };
-    if let Some(row) = row {
-        is_over(interpreter, mem, (id, row), load.sizes);
     }
 }
 
@@ -382,7 +390,10 @@ pub fn gives_up(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
             cells.set(mem, Part::of("responseStatus").0, Value::int(0));
         }
     }
-    ends_answer(interpreter, mem, id, &Load::default());
+    let load = Load::default();
+    if let Some(row) = ended(interpreter, mem, id, &load) {
+        is_over(interpreter, mem, (id, row), load.sizes);
+    }
 }
 
 /// The last of what `answers` made the row for came, of so many bytes: Fetch §4.12 "report timing".
@@ -392,21 +403,21 @@ pub fn is_over(
     of: (u32, Ref<Row>),
     sizes: Sizes,
 ) {
-    let (realm, entry) = entry(interpreter, mem, of, sizes);
+    let (realm, entry) = entry_of(interpreter, mem, of, sizes);
     frames::within(interpreter, mem, realm, |interpreter, mem| {
         performance::loads(interpreter, mem, entry);
     });
 }
 
-/// The same of a reply that was whole as it came, once `fetch()` has it: a page goes on by the head, and hears of the end in the next task, as in
-/// Chrome 159. What it reads of the body is there behind that.
+/// The same in a task of its own, behind those that bring the page what came before, as in Chrome 159: who has the head of a reply goes on by
+/// that. What a script reads of the body is there behind this.
 pub fn is_over_later(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     of: (u32, Ref<Row>),
     sizes: Sizes,
 ) {
-    let (realm, entry) = entry(interpreter, mem, of, sizes);
+    let (realm, entry) = entry_of(interpreter, mem, of, sizes);
     frames::within(interpreter, mem, realm, |interpreter, mem| {
         let machine = web(interpreter.store).load_ends;
         tasks::queue(interpreter, mem, machine, [entry]);
@@ -420,7 +431,7 @@ pub fn load_ends(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// The entry of a load that is over now, and the realm that hears of it.
-fn entry(
+fn entry_of(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     (id, row): (u32, Ref<Row>),

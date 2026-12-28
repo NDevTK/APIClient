@@ -384,7 +384,13 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     } else if s.stage() == 0 && act.act != Act::Over {
         event_timing::acts(s.interpreter, s.mem);
         if frames::is_top(s.interpreter, s.mem) {
+            let is_first = pointed::of(s.mem, document).is_none();
             pointed::edit(s.mem, document).last = s.at(A);
+            // As the person moves it there it is where it is seen, whatever was laid out before.
+            if is_first {
+                pointed::is_laid(s.mem, document);
+                pointed::is_looked(s.mem, document);
+            }
         }
     }
     match s.stage() {

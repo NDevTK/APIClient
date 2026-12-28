@@ -738,9 +738,10 @@ fn forget(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     if let Some(realm) = mem.get(frame).realm.some() {
         drop_requests(interpreter, mem, realm);
     }
+    // First that the window is gone: who hears that nothing is shown any more takes it for one that waits for its next document.
+    others::leaves(interpreter, mem, frame);
     leaves_far(interpreter, mem, frame);
     is_there(interpreter, mem, frame);
-    others::leaves(interpreter, mem, frame);
 }
 
 /// What the frame showed from another renderer is for nobody any more.
@@ -1429,6 +1430,11 @@ pub fn is_shown_elsewhere(interpreter: &mut Interpreter<'_>, mem: &mut Mem, fram
     } else if mem.get(frame).is_far & RETIRES != 0 {
         mem.edit(frame).is_far |= AWAY;
     }
+}
+
+/// Whether the document that the frame shows has yet to hear that it goes.
+pub fn is_retiring(mem: &Mem, frame: Ref<Frame>) -> bool {
+    mem.get(frame).is_far & RETIRES != 0
 }
 
 /// The document whose realm runs is to go: see `retires`.
