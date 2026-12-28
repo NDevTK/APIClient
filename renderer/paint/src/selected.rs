@@ -20,6 +20,8 @@ pub struct Highlight {
     pub ink: Option<Color>,
     /// The ground is as high as the letters, and not as their line.
     pub is_low: bool,
+    /// So many CSS pixels of a line below the letters, in their ink.
+    pub line: u8,
 }
 
 impl Highlight {
@@ -28,6 +30,7 @@ impl Highlight {
         ground: Some([0, 65, 198, 204]),
         ink: Some([255; 4]),
         is_low: false,
+        line: 0,
     };
 
     /// Of the words that a person looks for: each of their places, and the one that they are at. Chrome 159's, whatever is below.
@@ -35,11 +38,25 @@ impl Highlight {
         ground: Some([255, 255, 0, 255]),
         ink: Some([0, 0, 0, 255]),
         is_low: true,
+        line: 0,
     };
     pub const FOUND_NOW: Highlight = Highlight {
         ground: Some([255, 150, 50, 255]),
         ink: Some([0, 0, 0, 255]),
         is_low: true,
+        line: 0,
+    };
+
+    /// Of a text that an input method has under way, and the part of that which it is at.
+    pub const COMPOSED: Highlight = Highlight {
+        ground: None,
+        ink: None,
+        is_low: true,
+        line: 1,
+    };
+    pub const COMPOSED_NOW: Highlight = Highlight {
+        line: 2,
+        ..Highlight::COMPOSED
     };
 }
 
@@ -96,6 +113,8 @@ pub struct Selected {
     /// The elements that show something of their own.
     boxes: HashMap<Ref<Node>, Highlight, Seeded>,
     pub caret: Option<Caret>,
+    /// Where the next text goes that the person writes, for the window of an input method: nothing is drawn there.
+    pub writes: Option<Caret>,
 }
 
 /// Some lines or elements, each a bit of these that others may have too.
@@ -157,6 +176,7 @@ impl Selected {
             && self.boxes.is_empty()
             && self.found.is_empty()
             && self.caret.is_none()
+            && self.writes.is_none()
     }
 
     /// What is found in some lines, and then what is selected there.
@@ -171,8 +191,8 @@ impl Selected {
     /// Which lines and elements are not selected as they are in the other.
     fn differs(&self, other: &Selected) -> Marks {
         let mut marks = Marks::default();
-        if self.caret != other.caret {
-            let carets = self.caret.iter().chain(&other.caret);
+        for [own, other] in [[self.caret, other.caret], [self.writes, other.writes]] {
+            let carets = own.iter().chain(&other).filter(|_| own != other);
             carets.for_each(|caret| marks.add(caret.place.marks()));
         }
         for (one, two) in [(self, other), (other, self)] {

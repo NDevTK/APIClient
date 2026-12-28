@@ -25,6 +25,7 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;
+pub use renderer_web::editing::composition::Composes;
 use renderer_web::filling;
 pub use renderer_web::filling::Sort as Entered;
 use renderer_web::frames::Frame;

@@ -3,7 +3,7 @@
 
 use raster::Tile;
 use raster::list::{Item, List, Paint, Picture};
-use raster::path::Area;
+use raster::path::{Area, Rect};
 use renderer_base::Work;
 use renderer_faces::{Ask, Font, Question, Shared};
 use renderer_heap::{Value, World};
@@ -11,7 +11,7 @@ use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::picture::{Painting, Parts};
-use renderer_page::{Answer, Changed, Happened, ImageFile, Pages, Rest, Visit, Window};
+use renderer_page::{Answer, Changed, Composes, Happened, ImageFile, Pages, Rest, Visit, Window};
 use std::task::Poll;
 
 /// As large as `pictures.mjs` has them, in a window of its size.
@@ -123,6 +123,11 @@ impl<'s> Opened<'s> {
 
     /// Its picture, painted in steps of so much work.
     fn painted(&mut self, quantum: u32) -> List {
+        self.shown(quantum).0
+    }
+
+    /// The same with the place where the next text goes that the person writes.
+    fn shown(&mut self, quantum: u32) -> (List, Option<(Rect, Option<u32>)>) {
         let Opened {
             pages,
             world,
@@ -150,7 +155,7 @@ impl<'s> Opened<'s> {
         *parts = std::mem::take(&mut painting.parts);
         world.switch(old);
         assert!(shown.painted.gaps.is_empty(), "{:?}", shown.painted.gaps);
-        shown.painted.list.clone()
+        (shown.painted.list.clone(), shown.painted.writes)
     }
 }
 
@@ -576,6 +581,66 @@ fn the_words_of_a_person_are_found_and_drawn_over() {
     };
     assert_eq!([at(5, 4), at(5, 12), at(35, 8)], [ORANGE, [0; 3], [255; 3]]);
     assert_eq!([at(135, 4), at(135, 1)], [YELLOW, [255; 3]]);
+}
+
+/// The rows of the picture of a text that is composed behind the first letter, of letters without a part below the line, from where the lines are
+/// in Chrome 159: `#` for its ink. And where the next text goes.
+#[test]
+fn what_is_composed_has_a_line_below_it() {
+    let of = |markup: &str, now: [u32; 2], rows: std::ops::Range<i32>| {
+        let head = "<!doctype html><style>* { margin: 0 } body { font: 10px/16px Ahem; color: #060; width: 200px; caret-color: transparent }</style>";
+        let markup = format!(
+            "{head}{markup}<script>t.focus(); 'value' in t ? t.setSelectionRange(1, 1) : getSelection().collapse(t.firstChild, 1)</script>"
+        );
+        let store = renderer_page::asked_store();
+        let mut opened = Opened::new(&store, &markup);
+        opened.run(&store);
+        let what = Changed::Composes(Composes::Text("\u{c9}\u{c9}\u{c9}", [3, 3], now));
+        opened.pages.changed(&mut opened.world, &what);
+        opened.run(&store);
+        let (list, writes) = opened.shown(1 << 20);
+        let area = Area {
+            left: 0,
+            top: 0,
+            right: 60,
+            bottom: SIZE[1],
+        };
+        let mut tile = Tile::new(area);
+        tile.pixels.fill([255; 4]);
+        Picture::new(&list, area).draw(&mut tile);
+        let of_row = |y: i32| {
+            let row = &tile.pixels[(y * 60) as usize..][..60];
+            let ink = row
+                .iter()
+                .map(|pixel| if pixel[0] < 128 { '#' } else { '.' });
+            ink.collect::<String>().trim_end_matches('.').to_owned()
+        };
+        let (at, _) = writes.expect("a text goes there");
+        (
+            rows.map(of_row).collect::<Vec<_>>(),
+            [at.left, at.top, at.bottom],
+        )
+    };
+    const NONE: [u32; 2] = [0; 2];
+    let last = "........................................##########";
+    let thin = "...........############################.##########";
+    let div = "<div id=t contenteditable style='outline: none'>\u{c9}x</div>";
+    let found = of(div, NONE, 10..14);
+    let whole = "#".repeat(50);
+    assert_eq!(found.0, [&whole, last, thin, ""]);
+    assert_eq!(found.1, [40.0, 3.0, 13.0]);
+    let field = "<input id=t value='\u{c9}x' style='font: inherit; color: inherit; border: 0; padding: 0; outline: none'>";
+    assert_eq!(of(field, NONE, 11..13).0, [last, thin]);
+    // The part that the input method is at has a line of two pixels, and each part ends before the next.
+    let now = "...........########..########..########.##########";
+    let above = ".....................########...........##########";
+    assert_eq!(of(div, [1, 2], 11..13).0, [above, now]);
+    let wraps = "<div id=t contenteditable style='outline: none; width: 30px; word-break: break-all'>\u{c9}x</div>";
+    let found = of(wraps, NONE, 12..29).0;
+    assert_eq!(
+        [&found[0][..], &found[16]],
+        ["...........##################", ".########.##########"]
+    );
 }
 
 #[test]

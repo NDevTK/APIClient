@@ -2,6 +2,7 @@
 //! or one of another renderer. `focus` has what does so in one document. What Chrome 159 fires, and in which order, was measured with a click,
 //! Tab and each way that a script has.
 
+use crate::editing::composition;
 use crate::event;
 use crate::focus;
 use crate::frames::{self, Frame};
@@ -209,6 +210,11 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
     match (s.stage(), kept::focused(s.mem, page)) {
         (0, Some(has)) => focus::tell(s, has, kinds[0], Ref::NONE, GOT, 1),
         (1, Some(has)) => focus::tell(s, has, kinds[1], Ref::NONE, GOT, 2),
+        // What is under way is written where the window has the keys no more.
+        (2, Some(has)) if !is_got && let Some(over) = composition::over(s) => {
+            let given = [over, Value::object(has), Value::int(0)];
+            s.run(web(s.interpreter.store).dispatch, given, GOT, 3)
+        }
         _ if s.at(B) == Value::TRUE => tells(s, kinds[0]),
         _ => Next::Return(Value::UNDEFINED),
     }
