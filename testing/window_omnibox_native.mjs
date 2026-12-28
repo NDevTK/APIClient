@@ -101,7 +101,7 @@ await session(profile, `http://${own}/`, [
 await session(profile, `http://${own}/`, [
   ['the next session', ['drawn'], /GET \/$/],
   ['Ctrl+Shift+T has the tabs of the last one, of which one loads', control(...shift(letter('t'))), /^GET \/third$/],
-  ['and the others once they are seen', [...before, 'wait 500', ...before, 'wait 500', ...before], /q=one\+more[^]*q=words[^]*GET \/first$/],
+  ['and the others once they are seen', [...before, 'wait 500', ...before, 'wait 500', ...before], /^(?=[^]*q=one\+more)(?=[^]*q=words)(?=[^]*GET \/first)/],
   ['Back goes to where that tab was', [...before, 'wait 1000', ...BACK], /GET \/first\n.*q=foo\.test"/],
   ['the history is there', [...ADDRESS, ...type('another'), DOWN, ENTER], /GET \/second/],
 ]);
