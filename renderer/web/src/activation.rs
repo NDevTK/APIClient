@@ -4,6 +4,7 @@ use crate::address::{self, Resolved};
 use crate::command;
 use crate::control;
 use crate::details;
+use crate::editing::key_bindings;
 use crate::event;
 use crate::file_chooser;
 use crate::focus;
@@ -398,7 +399,7 @@ fn go(s: &mut Step<'_, '_>, this: Ref<Node>, event: Ref<Object>) -> Next {
     let [control, meta, shift] = keys;
     let is_middle = button(store, s.mem, event) == Some(1);
     // Blink's NavigationPolicyFromEventModifiers.
-    let is_behind = (control || meta || is_middle) && !shift;
+    let is_behind = (key_bindings::opens_beside(control, meta) || is_middle) && !shift;
     let is_elsewhere = is_behind || shift;
     let Some(href) = link(store, s.mem, this) else {
         return Next::Return(Value::UNDEFINED);

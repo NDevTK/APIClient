@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromeWindow } from './chrome_window.mjs';
 import { hostArguments, report } from './host_session.mjs';
-import { TOP } from './window_places.mjs';
+import { TOP, command } from './window_places.mjs';
 
 const args = hostArguments('window_zoom_native.mjs', ['chrome'], ' [--host <apiclient-host>] [--log <file>]');
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -115,7 +115,9 @@ const does = (...lines) => host.stdin.write(`${lines.join('\n')}\n`);
 const found = await goes(({ at, does: how, by, key, ctrl }) => {
   const [, code, number] = KEYS[key] ?? [], held = ctrl || code;
   const act = code ? [`key ${key} ${code} ${number}`] : how === 'click' ? ['press', 'release'] : [`wheel 0 ${120 * by}`];
-  does(...at ? [`move ${at[0]} ${TOP + at[1]}`, 'wait 100'] : [], ...held ? ['down Control ControlLeft 17'] : [], ...act, 'wait 100', ...held ? ['up Control ControlLeft 17'] : []);
+  const all = [...act, 'wait 100'];
+  // The wheel makes nothing larger on a Mac, by whichever key.
+  does(...at ? [`move ${at[0]} ${TOP + at[1]}`, 'wait 100'] : [], ...held ? command(...all) : all);
 });
 host.kill('SIGTERM');
 const kill = setTimeout(() => host.kill('SIGKILL'), 20000);

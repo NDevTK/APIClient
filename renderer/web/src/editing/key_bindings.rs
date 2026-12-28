@@ -22,6 +22,36 @@ pub fn bound(key: &str, keys: Keys) -> (&str, Keys) {
     }
 }
 
+/// Whether a key, as `bound` has it, is one of the commands Copy or Cut, and then whether of the second. That of Paste comes back with what is
+/// pasted.
+pub fn copies(key: &str, keys: Keys) -> Option<bool> {
+    let held = [keys.control, keys.shift, keys.alt, keys.meta];
+    match (&key.to_ascii_lowercase()[..], held) {
+        ("c" | "insert", [true, false, false, false]) => Some(false),
+        ("x", [true, false, false, false]) => Some(true),
+        ("delete", [false, true, false, false]) if !cfg!(target_os = "macos") => Some(true),
+        _ => None,
+    }
+}
+
+/// Ctrl with the button of the pointer is the other button on macOS: Blink's WebFrameWidgetImpl::HandleMouseDown, and no click comes of it.
+pub fn asks_menu(button: u32, keys: Keys) -> bool {
+    button == 2 || button == 0 && keys.control && cfg!(target_os = "macos")
+}
+
+/// Whether a turn of the wheel is for the size of the page, which on macOS is none: WebContentsImpl::HandleWheelEvent.
+pub fn resizes(keys: Keys) -> bool {
+    keys.control && !cfg!(target_os = "macos")
+}
+
+/// Whether a link opens beside its page by what is held: NavigationPolicyFromEventModifiers.
+pub fn opens_beside(control: bool, meta: bool) -> bool {
+    match cfg!(target_os = "macos") {
+        true => meta,
+        false => control,
+    }
+}
+
 /// Whether what is held with a key still leaves it a text: Option writes the signs of a layout there.
 pub fn writes(keys: Keys) -> bool {
     !keys.control && !keys.meta && (!keys.alt || cfg!(target_os = "macos"))

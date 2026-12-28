@@ -185,22 +185,6 @@ impl Given {
         self.is_down && is_one && !(alt || control || meta)
     }
 
-    /// Whether it is a key of the commands Copy or Cut, and then whether of the second. That of Paste comes back with the text.
-    fn copies(&self) -> Option<bool> {
-        let Keys {
-            alt,
-            control,
-            meta,
-            shift,
-        } = self.keys;
-        let key = self.key.to_ascii_lowercase();
-        match (&key[..], [control || meta, shift, alt]) {
-            ("c" | "insert", [true, false, false]) => Some(false),
-            ("x", [true, false, false]) | ("delete", [false, true, false]) => Some(true),
-            _ => None,
-        }
-    }
-
     /// How far the key scrolls, in pixels of a window of this height.
     fn scrolls(&self, height: f64) -> Option<[f64; 2]> {
         const LINE: f64 = 40.0;
@@ -384,10 +368,10 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                     WRITES,
                 );
             }
-            if let Some(is_cut) = of.copies() {
+            if let Some(is_cut) = key_bindings::copies(key, keys) {
                 return s.run_last(web(store).copies, [Value::boolean(is_cut), Value::FALSE]);
             }
-            if (keys.control || keys.meta) && !keys.alt && key.eq_ignore_ascii_case("a") {
+            if keys.control && !keys.alt && !keys.meta && key.eq_ignore_ascii_case("a") {
                 return s.run_last(web(store).selects_all, [Value::object(at)]);
             }
             let moves = need!(frame_selection::key(s, at, key, keys));
