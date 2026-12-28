@@ -19,14 +19,14 @@ use renderer_layout::lines::There;
 use renderer_layout::place::Laid;
 use renderer_layout::style::word;
 use renderer_layout::unit::LayoutUnit;
-pub use renderer_paint::{Area as ScrollArea, Parts};
+pub use renderer_paint::Area as ScrollArea;
+use renderer_paint::Caret;
 use renderer_paint::{
-    Caret, Changing, Filled, Hole, Moving, Page, Painted, Painter, Scrolls, Seen, Selected,
-    bar_colors,
+    Changing, Filled, Hole, Moving, Page, Painted, Painter, Scrolls, Seen, Selected, bar_colors,
 };
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
-use renderer_web::editing::text_finder;
+use renderer_web::editing::{frame_selection, text_finder};
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
 use renderer_web::{
@@ -80,6 +80,44 @@ impl Further {
     }
 }
 
+/// What of the pictures before the next one takes over.
+#[derive(Default)]
+pub struct Parts {
+    painted: renderer_paint::Parts,
+    blink: Blink,
+}
+
+/// The caret is seen and not seen by turns, from when it came to its place: FrameCaret.
+///
+/// Residual. Not covered: one that is set again to where it is, which Chrome shows from then on. The next diff builds: when the selection was
+/// set last, in its own record. Absence shows as: a caret that is out of sight for a moment behind a press beside it.
+#[derive(Clone, Copy, Default)]
+struct Blink {
+    caret: Option<Caret>,
+    since: f64,
+}
+
+impl Blink {
+    /// LayoutTheme::CaretBlinkInterval, in milliseconds.
+    const INTERVAL: f64 = 500.0;
+
+    fn comes(&mut self, caret: Option<Caret>, now: f64) {
+        if self.caret != caret {
+            *self = Blink { caret, since: now };
+        }
+    }
+
+    /// Whether it is seen at a time, and in how many milliseconds that is otherwise.
+    fn at(&self, now: f64) -> (bool, Option<f64>) {
+        if !self.caret.is_some_and(|caret| caret.blinks) {
+            return (true, None);
+        }
+        let turns = (now - self.since) / Blink::INTERVAL;
+        let (turn, rest) = (turns.floor(), turns.fract());
+        (turn % 2.0 == 0.0, Some((1.0 - rest) * Blink::INTERVAL))
+    }
+}
+
 /// What the next pictures of a page are made of while nothing but animations and scrolls change it.
 pub struct Motion {
     styled: Arc<Styled>,
@@ -87,6 +125,8 @@ pub struct Motion {
     seen: Vec<moving::Moves>,
     moving: Vec<Moving>,
     scrolls: Scrolls,
+    /// The group of the caret, and whether it is seen.
+    caret: Option<(u32, Blink, bool)>,
     /// From where to where the window goes, and as `Further` has them.
     ends: [Point; 2],
     last: ([u32; 2], u32),
@@ -189,6 +229,9 @@ impl One {
         let mut ends = [Point::default(); 2];
         let chosen = selected::ends(interpreter, mem, self.document);
         let found = text_finder::parts(interpreter, mem);
+        let caret = frame_selection::caret(interpreter, mem);
+        let now = tasks::now(interpreter, mem);
+        let mut waits = None;
         let answers = Answers::new(store, mem);
         let step = boxes::view(interpreter, mem, &styled, |view| {
             let Some(view) = view else {
@@ -209,17 +252,32 @@ impl One {
                 colors: root.map_or(Colors::LIGHT, |root| bar_colors(&view.style(root))),
             };
             let corner = window.start.map(|side| whole(side) as f32);
-            let caret = boxes::caret(store, mem, self.document);
-            let selected = self.selected.get_or_insert_with(|| {
+            if self.selected.is_none() {
                 let page = (&*styled, &answers);
                 let chosen_of = |ends| selected::selected(view.laid(), self.document, page, ends);
                 let mut all = chosen.map(chosen_of).unwrap_or_default();
                 selected::adds_found(view.laid(), &found, &mut all);
-                (!all.is_empty()).then(|| Arc::new(all))
-            });
+                match caret.map_or(Ok(None), |place| {
+                    selected::caret(&view, place, &mut faces.clone())
+                }) {
+                    Ok(caret) => all.caret = caret,
+                    Err(there) => return Poll::Ready(there),
+                }
+                if all.caret.is_some() {
+                    parts.blink.comes(all.caret, now);
+                }
+                self.selected = Some((!all.is_empty()).then(|| Arc::new(all)));
+            }
+            let selected = self.selected.as_ref().expect("it was made");
+            let has_caret = selected.as_ref().is_some_and(|all| all.caret.is_some());
+            let (is_lit, wait) = match has_caret {
+                true => parts.blink.at(now),
+                false => (true, None),
+            };
+            waits = wait;
             let page = Page {
                 around,
-                caret: caret.map(|(of, at)| Caret { of, at }),
+                is_lit,
                 selected: selected.as_ref(),
                 image: &|address: &str, by_cors| {
                     boxes::image(store, mem, images, (address, by_cors))
@@ -249,7 +307,7 @@ impl One {
             };
             let painter = self.painter.get_or_insert_with(|| Painter::new(page));
             painter
-                .step(page, parts, &mut faces.table(), work)
+                .step(page, &mut parts.painted, &mut faces.table(), work)
                 .map(|painted| {
                     let holds = match frames.heeds_wheels {
                         0 => Vec::new(),
@@ -282,7 +340,10 @@ impl One {
         if let Some(shows) = self.shows.as_mut().filter(|_| step.is_ready()) {
             let next = moving::next(interpreter, mem, &styled, &mut faces.clone());
             let (next, seen) = next.unzip();
-            self.next = next;
+            let all = next.into_iter().chain(waits);
+            self.next = all.min_by(f64::total_cmp);
+            let caret = shows.painted.caret;
+            let blink = parts.blink;
             let all = seen.as_deref().unwrap_or_default();
             let own = shows.painted.moving.iter();
             let own = own.filter(|of| moving::has(mem, all, of.of));
@@ -292,6 +353,7 @@ impl One {
                 seen: seen.unwrap_or_default(),
                 moving: std::mem::take(&mut shows.painted.moving),
                 scrolls: std::mem::take(&mut shows.painted.scrolls),
+                caret: caret.map(|group| (group, blink, blink.at(now).0)),
                 ends,
                 last: (shows.scrolled, shows.wheels),
                 beside: Shows::default(),
@@ -474,6 +536,16 @@ impl Motion {
                 next
             }
         };
+        let mut waits = None;
+        if let Some((group, blink, was)) = &mut motion.caret {
+            let (is_lit, wait) = blink.at(tasks::now(interpreter, mem));
+            if std::mem::replace(was, is_lit) != is_lit {
+                let opacity = if is_lit { 1.0 } else { 0.0 };
+                moves.opacities.push((*group, opacity));
+            }
+            waits = wait;
+        }
+        let next = next.into_iter().chain(waits).min_by(f64::total_cmp);
         let is_same = moves == Moves::default() && last == motion.last;
         motion.last = last;
         let further = (!is_same).then_some(Further {
@@ -558,7 +630,7 @@ impl Painting {
             }
             painting.done += 1;
         }
-        painting.parts.turn();
+        painting.parts.painted.turn();
         Poll::Ready(painting.whole())
     }
 

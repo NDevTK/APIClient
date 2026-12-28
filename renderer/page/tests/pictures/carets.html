@@ -1,0 +1,116 @@
+<!doctype html><style>* { margin: 0 } body { font: 10px/16px Ahem; color: #060 } [contenteditable], input, textarea { outline: none; width: 100px; background: #eee; caret-color: #f0f } input, textarea { font: inherit; border: 0; padding: 0 } .hides { caret-color: transparent !important }</style><body><div id=page></div>
+<script>
+{
+const which = 0, hides = false;
+// `|` is where the caret is, in a text or between nodes; a field has it at its end.
+const all = String.raw`
+<div contenteditable>|</div>
+<div contenteditable>ab|cd</div>
+<div contenteditable>|abcd</div>
+<div contenteditable>abcd|</div>
+<div contenteditable style="font: 9.5px/1 Ahem">abc|d</div>
+<div contenteditable style="width: 40px">abcd|</div>
+<div contenteditable style="width: 40px">abcd ef|</div>
+<div contenteditable style="width: 40px">abcd |ef</div>
+<div contenteditable style="line-height: 30px">|</div>
+<div contenteditable style="line-height: 30px">ab|</div>
+<div contenteditable style="padding: 7px 9px; border: 3px solid blue">|</div>
+<div contenteditable style="text-align: center">|</div>
+<div contenteditable style="text-align: right">|</div>
+<div contenteditable style="text-align: right">ab|</div>
+<div contenteditable dir=rtl>|</div>
+<div contenteditable dir=rtl>ab|</div>
+<div contenteditable dir=rtl>|ab</div>
+<div contenteditable style="text-indent: 20px">|</div>
+<div contenteditable style="text-indent: 20px">|ab</div>
+<div contenteditable><p>|<br></p></div>
+<div contenteditable>ab<br>|<br></div>
+<div contenteditable><br>|<br></div>
+<div contenteditable><p>ab</p><p>|<br></p><p>c</p></div>
+<div contenteditable>a<b style="font-size: 20px">|b</b></div>
+<div contenteditable>a<b style="font-size: 20px">b|</b>c</div>
+<div contenteditable>a|<b style="font-size: 20px">b</b></div>
+<div contenteditable><img src="data:," width=20 height=30>|</div>
+<div contenteditable>|<img src="data:," width=20 height=30></div>
+<div contenteditable>a<img src="data:," width=20 height=30>|b</div>
+<div contenteditable>a|<img src="data:," width=20 height=30>b</div>
+<div contenteditable>|<span contenteditable=false>ab</span></div>
+<div contenteditable><span contenteditable=false>ab</span>|</div>
+<div contenteditable>ab<span contenteditable=false style="display: inline-block; height: 40px">cd</span>|</div>
+<div contenteditable style="caret-color: red">ab|</div>
+<div contenteditable style="caret-color: red; color: blue">a<i style="caret-color: auto">b|</i></div>
+<div contenteditable style="caret-color: red"><i>|<br></i></div>
+<div contenteditable style="caret-color: auto">ab|</div>
+<div contenteditable style="caret-color: currentcolor"><i style="color: red">ab|</i></div>
+<div contenteditable style="caret-color: auto; color: transparent">ab|</div>
+<div contenteditable style="caret-color: rgb(255 0 0 / .5)">ab|</div>
+<div contenteditable style="opacity: .5">ab|</div>
+<div contenteditable style="transform: translate(20px, 9px)">ab|</div>
+<div contenteditable style="transform: scale(2); transform-origin: 0 0">ab|</div>
+<div contenteditable style="transform: scale(3); transform-origin: 0 0">|</div>
+<div contenteditable style="visibility: hidden"><i style="visibility: visible">ab|</i></div>
+<div contenteditable style="position: relative; left: 10px">a<i style="position: relative; top: 5px">b|c</i></div>
+<div contenteditable style="overflow: hidden; width: 25px; white-space: nowrap">abcd|</div>
+<div contenteditable style="white-space: pre-wrap">ab
+|</div>
+<div contenteditable style="white-space: pre-wrap">ab
+|
+c</div>
+<div contenteditable style="white-space: pre-wrap; width: 40px">abcd  |</div>
+<div contenteditable style="columns: 2; column-gap: 10px; width: 70px; height: 16px">ab cd ef gh |ij</div>
+<div contenteditable><ul style="padding-left: 20px"><li>|<br></ul></div>
+<div contenteditable><ul style="padding-left: 20px"><li>|</li></ul></div>
+<div contenteditable><p></p>|</div>
+<div contenteditable><table><tr><td>|</table></div>
+<div contenteditable><table><tr><td>a|</table></div>
+<div contenteditable>a<table><tr><td>b</table>|</div>
+<div contenteditable style="display: inline-block; width: auto">|</div>
+<div contenteditable style="display: flex">|</div>
+<div contenteditable style="height: 50px">|</div>
+<div contenteditable style="min-height: 50px">ab|</div>
+<span contenteditable>|</span>
+<span contenteditable>ab|</span>
+<div contenteditable data-placeholder=abc class=held>|</div>
+<div contenteditable><hr>|</div>
+<div contenteditable><div style="float: left; width: 20px; height: 20px"></div>|<br></div>
+<div contenteditable style="display: list-item; list-style: inside">|</div>
+<div contenteditable>a[b]c</div>
+<input value=ab>
+<input>
+<input placeholder=xyz>
+<input value=ab style="caret-color: red">
+<input value=ab style="line-height: 30px; font-size: 9.5px">
+<input value=ab style="text-align: right">
+<input value=ab dir=rtl>
+<input value=ab style="caret-color: auto">
+<input value=ab readonly>
+<textarea style="height: 40px">ab</textarea>
+<textarea style="height: 40px"></textarea>
+<textarea style="height: 50px">ab
+
+</textarea>
+<textarea style="height: 50px; width: 40px">abcd </textarea>
+`.trim().split(/\n(?=<(?:div|span|input|textarea)\b)/);
+document.styleSheets[0]?.insertRule?.('.held:empty::before { content: attr(data-placeholder); color: #999 }');
+document.adoptedStyleSheets[0]?.insertRule('.held:empty::before { content: attr(data-placeholder); color: #999 }');
+page.innerHTML = (all[which] ?? '').replace(/[|[\]]/g, (of) => `<!--${of}-->`);
+if (hides) for (const of of page.querySelectorAll('*')) of.className += ' hides';
+const field = page.querySelector('input, textarea');
+if (field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); }
+else if (which < all.length) {
+  page.firstChild.focus();
+  const walk = document.createTreeWalker(page, NodeFilter.SHOW_COMMENT), marks = [], ends = [];
+  while (walk.nextNode()) marks.push(walk.currentNode);
+  for (const mark of marks) {
+    const before = mark.previousSibling, behind = mark.nextSibling;
+    if (before?.nodeType === 3) {
+      ends.push([before, before.length]);
+      if (behind?.nodeType === 3) { before.data += behind.data; behind.remove(); }
+    } else ends.push(behind?.nodeType === 3 ? [behind, 0] : [mark.parentNode, [...mark.parentNode.childNodes].indexOf(mark)]);
+    mark.remove();
+  }
+  getSelection().setBaseAndExtent(...ends[0], ...ends.at(-1));
+}
+document.title = all.length;
+}
+</script>

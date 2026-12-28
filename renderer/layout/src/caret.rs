@@ -202,20 +202,7 @@ fn nearest<'a>(
     lines: &'a [Line],
     [x, y]: [f64; 2],
 ) -> Option<(Row<'a>, usize, Side)> {
-    let is_one = |piece: &&Piece| match (piece.shows, &inline.items[piece.item as usize]) {
-        (Shows::Text(start, end), _) => start != end,
-        // What stands beside the lines is none of their text.
-        (shows, item) => matches!(shows, Shows::Box(_)) && !matches!(item, Item::Aside(_)),
-    };
-    let row = |line: &'a Line| {
-        let pieces: Vec<&Piece> = line.pieces.iter().filter(is_one).collect();
-        let is_rtl = line.is_rtl;
-        (!pieces.is_empty()).then_some(Row {
-            of: line,
-            pieces,
-            is_rtl,
-        })
-    };
+    let row = |line: &'a Line| Row::of(inline, line);
     let place = |at: &usize, row: &Row<'_>| row.pieces[*at].item_and_unit();
     let first = lines.iter().find_map(|line| Some((line, row(line)?)))?;
     if y < first.0.top.pixels() {
@@ -242,7 +229,23 @@ struct Row<'a> {
     is_rtl: bool,
 }
 
-impl Row<'_> {
+impl<'a> Row<'a> {
+    /// None for a line in which a caret is beside nothing.
+    fn of(inline: &Inline, line: &'a Line) -> Option<Row<'a>> {
+        let is_one = |piece: &&Piece| match (piece.shows, &inline.items[piece.item as usize]) {
+            (Shows::Text(start, end), _) => start != end,
+            // What stands beside the lines is none of their text.
+            (shows, item) => matches!(shows, Shows::Box(_)) && !matches!(item, Item::Aside(_)),
+        };
+        let pieces: Vec<&Piece> = line.pieces.iter().filter(is_one).collect();
+        let is_rtl = line.is_rtl;
+        (!pieces.is_empty()).then_some(Row {
+            of: line,
+            pieces,
+            is_rtl,
+        })
+    }
+
     /// The piece that a point is in, or else the next one in the direction of the paragraph, or the last. Of those that end or begin at one
     /// place Chrome 159 takes the leftmost.
     fn beside(&self, x: f64) -> Option<usize> {
@@ -306,6 +309,62 @@ impl Row<'_> {
     }
 }
 
+/// Beside which piece of a line a caret is drawn that is at the left or the right edge of one, and at which edge of it: Blink's
+/// BidiAdjustment::AdjustForInlineCaretPositionResolution.
+pub(crate) fn edge<'a>(
+    inline: &Inline,
+    line: &'a Line,
+    piece: &'a Piece,
+    is_left: bool,
+) -> (&'a Piece, bool) {
+    let Some(row) = Row::of(inline, line) else {
+        return (piece, is_left);
+    };
+    let Some(at) = row.pieces.iter().position(|of| std::ptr::eq(*of, piece)) else {
+        return (piece, is_left);
+    };
+    let level = |at: usize| row.pieces[at].level;
+    let is_rtl = |at: usize| level(at) & 1 == 1;
+    // `Forward` leads away from the edge, over the piece.
+    let next = |at: usize, is_forward: bool| match is_forward == is_left {
+        true => Some(at + 1).filter(|at| *at < row.pieces.len()),
+        false => at.checked_sub(1),
+    };
+    let last = |is_forward: bool, holds: &dyn Fn(u8) -> bool| {
+        let all = std::iter::successors(Some(at), |at| next(*at, is_forward));
+        let mut all = all
+            .enumerate()
+            .take_while(|(i, at)| *i == 0 || holds(level(*at)));
+        all.by_ref().last().expect("it is one itself").1
+    };
+    let own = level(at);
+    let back = next(at, false);
+    let (to, is_left) = if is_rtl(at) == row.is_rtl {
+        let begins = back.is_none_or(|back| match is_left {
+            true => is_rtl(back) == is_rtl(at) || level(back) > own,
+            false => level(back) >= own,
+        });
+        match back.filter(|_| !begins).map(level) {
+            None => (at, is_left),
+            Some(outer) => {
+                let mut on = std::iter::successors(next(at, true), |at| next(*at, true));
+                let found = on.find(|at| level(*at) <= outer);
+                match found.is_some_and(|at| level(at) == outer) {
+                    true => (at, is_left),
+                    false => (last(false, &|level| level >= outer), is_left),
+                }
+            }
+        }
+    } else {
+        match back.map(level) {
+            Some(beside) if beside == own => (at, is_left),
+            Some(beside) if beside > own => (last(false, &|level| level > own), is_left),
+            _ => (last(true, &|level| level >= own), !is_left),
+        }
+    };
+    (row.pieces[to], is_left)
+}
+
 /// The unit of a text before which a point is that is so far across the line.
 fn unit_at(inline: &Inline, (row, piece): (&Line, &Piece), x: f64, advances: Advances<'_>) -> u32 {
     let Shows::Text(start, _) = piece.shows else {
@@ -354,7 +413,10 @@ fn in_text(
     let mut texts = shadow::flat_children(laid.store, mem, of);
     let found = texts.find(|r| mem.get(*r).is_a(Kind::Text) && items(r).is_some());
     let Some(r) = found else {
-        // A `br`.
+        // A line that stands in a box with nothing in it, or a `br`.
+        if laid.own(of).is_some() {
+            return Some((of, 0));
+        }
         return Some((mem.get(of).parent(), index(mem, of)));
     };
     let places = text_places(laid, r, inline, items(&r)?)?;

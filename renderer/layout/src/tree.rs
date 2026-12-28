@@ -278,6 +278,10 @@ pub trait Source {
     }
     /// The size of what an element that is replaced shows.
     fn natural(&mut self, element: Ref<Node>) -> Natural;
+    /// Whether a line stands in an element though it has none: LayoutBlock::HasLineIfEmpty of a host of edits.
+    fn has_line(&self, _: Ref<Node>) -> bool {
+        false
+    }
     /// None for an element that shows an image or waits for one, or is no `img`.
     fn missing(&mut self, _: Ref<Node>) -> Option<Missing> {
         None
@@ -2042,8 +2046,14 @@ impl Builder {
         (mut filled, placed): (Filled, Ref<Node>),
         mut field: Option<Field>,
     ) {
-        let is_empty = filled.kids.is_empty() && !filled.run.is_lines();
-        if filled.marker.is_some() && is_empty && filled.run.lines.items.is_empty() {
+        let is_item = filled.marker.is_some() && filled.run.lines.items.is_empty();
+        let has_line = || {
+            let is_table = filled.styled.own.inner == Inner::Table;
+            !is_table && !placed.is_none() && source.has_line(element)
+        };
+        // An inline box alone has a line, but none with a height.
+        let is_empty = filled.kids.is_empty() && !filled.run.is_filled;
+        if is_empty && (is_item || has_line()) {
             // As in Chrome 159 an item without anything in it has a line that its marker stands on.
             filled.run.put_break(shown, Ref::NONE, [false; 2]);
         }

@@ -6,6 +6,8 @@
 //! reads on over it. The next diff builds: the letter's lines as a run of its own, and floats beside the flow. Absence shows as: a caret
 //! that goes by the first letter of an article in one step.
 
+mod shape;
+
 use crate::caret::Caret;
 use crate::fragment::{Line, Piece, Shows};
 use crate::justify::widened;
@@ -20,6 +22,8 @@ use renderer_heap::Ref;
 use std::collections::HashMap;
 use std::ops::Range;
 use unicode::segment::{self, Segment};
+
+pub use shape::{Shape, Within};
 
 const LINE_FEED: u16 = 0x0A;
 const SPACE: u16 = 0x20;

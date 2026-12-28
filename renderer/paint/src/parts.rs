@@ -79,7 +79,6 @@ enum By {
         from: [usize; 2],
         /// The boxes around it whose decorations go on in it.
         decorated: Vec<Same<Style>>,
-        caret: Option<u32>,
         selected: [Option<InLines>; 2],
     },
     Drawing {
@@ -161,7 +160,6 @@ impl Key {
             part: unit.part.map(|part| part.number()),
             from,
             decorated: decorated(laid, found, unit.decoration),
-            caret: caret_in(page, element),
             selected: page.selected.map_or([None, None], |selected| {
                 selected.of_lines(unit.inline(laid))
             }),
@@ -195,19 +193,11 @@ impl Key {
     }
 }
 
-/// Where the caret stands in a field, if it is in that.
-pub(crate) fn caret_in(page: Page<'_>, field: Ref<Node>) -> Option<u32> {
-    let own = page.caret.filter(|caret| caret.of == field);
-    own.map(|caret| caret.at)
-}
-
 /// What a part has beside its key that it was painted from.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Beside {
     /// What the elements, or parts of them, are drawn as where that was asked.
     pub looks: Vec<(Ref<Node>, Option<Drawn>, Option<Look>)>,
-    /// Where the caret is in this field, if it was painted.
-    pub caret: Option<(Ref<Node>, u32)>,
     /// Where styles name images: see `Page::pictured`.
     pub pictured: Option<u32>,
     /// What drawings use that may be outside of them.
@@ -231,13 +221,11 @@ impl PartialEq for Under {
 impl Beside {
     /// Whether all of it is so still.
     fn stands(&self, page: Page<'_>, compared: &mut Compared) -> bool {
-        let is_caret = |(of, at)| caret_in(page, of) == Some(at);
         self.pictured.is_none_or(|was| was == page.pictured)
             && self
                 .looks
                 .iter()
                 .all(|(of, part, was)| (page.look)(*of, *part) == *was)
-            && self.caret.is_none_or(is_caret)
             && self.uses.stand(page.laid)
             && !compared.since(&self.under.0).meets(self.marks)
     }
@@ -245,7 +233,6 @@ impl Beside {
     /// That of a part in it.
     fn has(&mut self, more: &Beside) {
         self.looks.extend(more.looks.iter().copied());
-        self.caret = self.caret.or(more.caret);
         self.pictured = self.pictured.or(more.pictured);
         self.uses.add(&more.uses);
         self.marks.add(more.marks);
