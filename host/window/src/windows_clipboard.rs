@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HWND};
 use windows_sys::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
+    SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
@@ -14,7 +15,7 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE};
 use windows_sys::w;
 
-use super::{Contents, Done, MOST, Selection};
+use super::{Contents, Done, MOST, Selection, Stamp};
 
 /// winuser.h's.
 const CF_UNICODETEXT: u32 = 13;
@@ -153,12 +154,21 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
     put(&open, CF_UNICODETEXT, &text)
 }
 
-/// Who holds it may make a form only as it is asked for, in its own time.
-pub fn read(on: Selection, done: Done) {
+/// The system's own count of changes, or none where this process may not have it.
+pub fn stamp(on: Selection) -> Option<u64> {
+    // SAFETY: it takes nothing.
+    let count = unsafe { GetClipboardSequenceNumber() };
+    (on == Selection::Clipboard && count != 0).then(|| count.into())
+}
+
+/// Who holds it may make a form only as it is asked for, in its own time, which counts as a change too.
+pub fn read(on: Selection, of: Stamp, done: Done) {
     let found = move || {
         let mut contents = Contents::default();
         if on == Selection::Clipboard
             && let Ok(open) = Open::by(null_mut())
+            // Nobody changes it while it is open here.
+            && of.stands(Stamp(stamp(on)))
         {
             let text = units(&open, CF_UNICODETEXT);
             let text = text.map(|units| String::from_utf16_lossy(&units));
