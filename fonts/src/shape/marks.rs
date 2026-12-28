@@ -76,7 +76,7 @@ fn ink(font: &Font<'_>, glyph: u16) -> Option<Ink> {
                     sides[3].max(y),
                 ];
             };
-            for piece in &pieces {
+            for piece in pieces.iter() {
                 match piece {
                     Piece::Move(to) | Piece::Line(to) => take(*to),
                     Piece::Quad(points) => points.iter().for_each(|point| take(*point)),

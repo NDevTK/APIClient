@@ -537,7 +537,12 @@ impl RecordList {
 
     /// The panel's state, with a selected row's detail read from `feed`.
     pub fn view(&self, feed: &Feed, speakers: &[Speaker], list_of: ListOf<'_>) -> PanelState {
-        let rows = self.rows();
+        let detail = self.detail(feed, speakers, list_of);
+        // The list stands behind it as it was.
+        let rows = match detail {
+            Some(_) => Vec::new(),
+            None => self.rows(),
+        };
         let selected = self.selected.as_ref().and_then(|key| {
             rows.iter()
                 .position(|v| matches!(&v.key, RowRef::Row(k) if k == key))
@@ -546,7 +551,7 @@ impl RecordList {
             sort: (self.tab == Tab::Api).then_some(self.sort),
             attacker: (self.tab == Tab::Api).then_some(self.attacker),
             selected,
-            detail: self.detail(feed, speakers, list_of),
+            detail,
             ..PanelState::of(self.tab, rows)
         }
     }

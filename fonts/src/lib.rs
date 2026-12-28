@@ -17,6 +17,7 @@ mod tests;
 mod unpack;
 mod variations;
 
+use drawing::Drawings;
 pub use drawing::{Drawing, Piece};
 use std::sync::Arc;
 pub use strikes::Picture;
@@ -31,6 +32,7 @@ pub struct Face {
     characters: Option<usize>,
     /// How many glyphs have a width of their own.
     widths: u16,
+    drawings: Drawings,
     shapes: shape::Shapes,
     has_pictures: bool,
     /// Where on its axes it is taken, empty at the default place.
@@ -99,6 +101,7 @@ impl Face {
             characters,
             widths,
             shapes: shape::Shapes::default(),
+            drawings: Drawings::default(),
             place: Vec::new(),
             look: Look::of(&tables),
             made: Made::default(),
@@ -125,6 +128,7 @@ impl Face {
         Face {
             place: variations::place(&self.tables, axes),
             shapes: self.shapes.elsewhere(),
+            drawings: Drawings::default(),
             look: Look {
                 weight: at(*b"wght").unwrap_or(own.weight),
                 is_slanted: own.is_slanted || is_slanted,
@@ -221,6 +225,11 @@ impl Face {
     /// Residual. Not covered: a picture of a slanted text, which stands upright. The next diff builds: its map. Absence shows as: an emoji
     /// in an `em` that leans in Chrome.
     pub fn drawing(&self, glyph: u16, size: f32) -> Drawing {
+        let of = (glyph, size.to_bits(), self.made.is_slanted);
+        self.drawings.of(of, || self.made_drawing(glyph, size))
+    }
+
+    fn made_drawing(&self, glyph: u16, size: f32) -> Drawing {
         match self.own_drawing(glyph, size) {
             Drawing::Outline(pieces) if self.made.is_slanted => {
                 // FontPlatformData::CreateSkFont: by a quarter.
@@ -232,7 +241,7 @@ impl Face {
                     Piece::Cubic(of) => Piece::Cubic(of.map(lean)),
                     Piece::Close => Piece::Close,
                 };
-                Drawing::Outline(pieces.into_iter().map(lean).collect())
+                Drawing::Outline(pieces.iter().copied().map(lean).collect())
             }
             own => own,
         }
