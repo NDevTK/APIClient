@@ -780,6 +780,10 @@ impl Breaker<'_> {
         let mut emptied = usize::MAX;
         // The last place in the text that was gone by.
         let mut place = self.place(from);
+        // Whether what is in the line last is a text that may be cut anywhere, and the last end of one, where a line ends that can end nowhere
+        // else.
+        let mut is_cut = false;
+        let mut loose: Option<Stop> = None;
         while let Some(next) = items.get(item) {
             let may_end = is_filled && self.measured.may_end[place as usize];
             // Of the places between two boxes at one place of the text the first counts, behind all that ends there.
@@ -798,6 +802,9 @@ impl Breaker<'_> {
                 x,
                 text: None,
             };
+            if matches!(next, Item::Open(..) | Item::Text(..)) && std::mem::take(&mut is_cut) {
+                loose = Some(here);
+            }
             match next {
                 Item::Open(style, text) => {
                     if may_end {
@@ -972,17 +979,25 @@ impl Breaker<'_> {
                         let width = self.width(begins..shown, &beside.tabs);
                         let is_over =
                             x + width > beside.most() && !(hangs(style) && shown == begins);
-                        let breaks = style.overflow_wrap != "normal"
-                            || matches!(style.word_break, "break-all" | "break-word");
+                        let breaks = is_cut_apart(style);
                         if is_over && style.wraps {
                             if let Some(stop) = stop {
                                 beside.undo(stop.item);
                                 let cut = self.cut_before(&stop, beside).filter(|_| breaks);
                                 return self.back(cut.unwrap_or(stop), raw, open, beside);
                             }
+                            let cut = match breaks {
+                                true => self.cut(at..ends, x, beside.most(), &beside.tabs),
+                                false => ends,
+                            };
+                            let has_room =
+                                |cut| x + self.width(begins..cut, &beside.tabs) <= beside.most();
+                            if let Some(loose) = loose.filter(|_| at == begins && !has_room(cut)) {
+                                beside.undo(loose.item);
+                                return self.back(loose, raw, open, beside);
+                            }
                             beside.is_over = true;
                             if breaks {
-                                let cut = self.cut(at..ends, x, beside.most(), &beside.tabs);
                                 raw.push(self.text(item, begins..cut, x, &beside.tabs));
                                 if cut < ends {
                                     return self.ended(
@@ -1026,6 +1041,7 @@ impl Breaker<'_> {
                         let text = self.text(item, begins..*end, x, &beside.tabs);
                         x += text.width;
                         raw.push(text);
+                        is_cut = style.wraps && is_cut_apart(style);
                     }
                     place = *end;
                 }
@@ -1257,6 +1273,16 @@ impl Breaker<'_> {
     }
 }
 
+/// css-text-3 §5.5: whether a word that no line has room for is cut.
+fn is_cut_apart(style: &TextStyle) -> bool {
+    style.overflow_wrap != "normal" || matches!(style.word_break, "break-all" | "break-word")
+}
+
+/// The same where a line may end between any two characters, and what is as narrow as it can be counts these places.
+fn anywhere(style: &TextStyle) -> bool {
+    style.wraps && (style.overflow_wrap == "anywhere" || style.word_break == "break-word")
+}
+
 /// css-sizing-3 §4: how wide the lines are if each is cut wherever it may be, and if none is but where the author ends it. `boxes`: the
 /// widths of the boxes among the items. `clear`: the sides at which one that floats is below others.
 pub fn intrinsic(
@@ -1278,8 +1304,11 @@ pub fn intrinsic(
     let (mut beside, mut row) = (zero, zero);
     let mut place = 0;
     let mut open: Vec<(&BoxStyle, usize)> = Vec::new();
+    // Whether what stands last is a text that may be cut anywhere.
+    let mut is_cut = false;
     for (at, item) in inline.items.iter().enumerate() {
-        if measured.may_end[place] {
+        let goes_on = matches!(item, Item::Text(..) | Item::Open(..));
+        if measured.may_end[place] || goes_on && std::mem::take(&mut is_cut) {
             piece = zero;
         }
         let mut put = |width: LayoutUnit| {
@@ -1341,8 +1370,22 @@ pub fn intrinsic(
                     {
                         shown -= 1;
                     }
-                    piece += width(begins..shown);
-                    let hyphen = match measured.may_end[ends as usize] {
+                    is_cut = anywhere(own) && begins < shown;
+                    if is_cut {
+                        let mut from = begins;
+                        for to in begins + 1..=shown {
+                            if to < shown && !measured.has_width(to) {
+                                continue;
+                            }
+                            let before = if from == begins { piece } else { zero };
+                            piece = before + width(from..to);
+                            least = least.max(piece);
+                            from = to;
+                        }
+                    } else {
+                        piece += width(begins..shown);
+                    }
+                    let hyphen = match measured.may_end[ends as usize] && !is_cut {
                         true => measured.stops.hyphen(inline, at, ends),
                         false => zero,
                     };
