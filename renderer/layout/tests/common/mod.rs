@@ -21,7 +21,7 @@ use renderer_dom::{Node, QName, Tree, attributes};
 use renderer_heap::{Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
-use renderer_layout::fields::Part;
+use renderer_layout::fields::{self, Held, Part};
 use renderer_layout::flow::{Layouter, Run, Window};
 use renderer_layout::lines::Faces;
 use renderer_layout::place::Laid;
@@ -304,6 +304,10 @@ impl Source for Styled<'_> {
             (element, around),
             (name, 0, None),
         )
+    }
+
+    fn holds(&mut self, _: Ref<Node>) -> Vec<Held> {
+        fields::swatch("#000000")
     }
 
     fn faces(&self) -> &Arc<PageFaces> {

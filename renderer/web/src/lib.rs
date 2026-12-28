@@ -8,6 +8,7 @@ pub mod ambient;
 pub mod animation;
 pub mod attr;
 pub mod audio;
+pub mod auxiliary;
 pub mod base64;
 pub mod blob;
 pub mod body;
@@ -44,6 +45,7 @@ pub mod event_source;
 pub mod exception;
 pub mod exchange;
 pub mod fetch;
+pub mod file_chooser;
 pub mod file_reader;
 pub mod focus;
 pub mod fonts;
@@ -112,10 +114,12 @@ pub mod reopen;
 pub mod request;
 pub mod resize;
 pub mod root;
+pub mod saving;
 pub mod scan;
 pub mod scheduler;
 pub mod scheme;
 pub mod script;
+pub mod scroll_bar;
 pub mod search_params;
 pub mod security_policy;
 pub mod select;
@@ -130,6 +134,7 @@ pub mod smil;
 pub mod source_set;
 pub mod speech;
 pub mod state;
+pub mod stopping;
 pub mod storage;
 pub mod streams;
 pub mod style;
@@ -703,6 +708,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         media::WINDOW,
         computed::WINDOW,
         history::WINDOW,
+        stopping::WINDOW,
         navigation::WINDOW,
                 ambient::VIEWS,
         focus::WINDOW,

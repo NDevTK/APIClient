@@ -21,7 +21,7 @@ use crate::picker::{Offer, Open, Picked};
 use crate::pointer::{Area, Pointer, PointerInput};
 use crate::quit_watch::QuitWatch;
 use crate::screen::{Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
-use crate::solving::{PageId, Root};
+use crate::solving::Root;
 use crate::tab_strip_model::TabId;
 
 /// What the person did in the window.
@@ -31,7 +31,7 @@ pub enum PersonAct {
     /// A key pressed or let go.
     Key(Key),
     /// The pointer or the wheel over this page, which the panel's is too.
-    Page(PageId, visit::Pointer),
+    Page(Root, visit::Pointer),
     /// The person took a tab to another place among the others.
     MovesTab(TabId, usize),
     /// The person gave the panel this width, in logical pixels.
@@ -63,6 +63,8 @@ pub struct Link {
     pub point: Box<dyn Fn(Area, Cursor) + Send>,
     /// Brings the window to the person's front.
     pub raise: Box<dyn Fn() + Send>,
+    /// Gives it the whole screen, or as much as it had before.
+    pub full_screen: Box<dyn Fn(bool) + Send>,
     /// Closes it, or lets it go where the zone's thread is held.
     pub quit: Arc<QuitWatch>,
     pub acts: Receiver<PersonAct>,
@@ -92,9 +94,9 @@ pub struct Ui {
     zone: Option<Waker>,
     quit: Arc<QuitWatch>,
     shown: Option<(Arc<Shown>, Screen)>,
-    /// The pages of all tabs, by the first of each, and which of them stands before the person.
-    pages: BTreeMap<PageId, TabView>,
-    front: Option<PageId>,
+    /// The pages of all tabs, by the document of each, and which of them stands before the person.
+    pages: BTreeMap<Root, TabView>,
+    front: Option<Root>,
     panel: PageView,
     /// The titles that the toolbar does not draw: their picture, and what of it stands on each tab.
     title: PageView,
@@ -182,7 +184,8 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
     };
     let (shows, says, confirms) = (teller(), teller(), teller());
     let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
-    let (goes, raises, picks) = (teller(), window.clone(), teller());
+    let (goes, picks) = (teller(), teller());
+    let (raises, fills) = (window.clone(), window.clone());
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
@@ -194,6 +197,9 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
         raise: Box::new(move || {
             raises.raise();
+        }),
+        full_screen: Box::new(move |is_full| {
+            fills.fills_screen(is_full);
         }),
         quit: quit.clone(),
         acts,
@@ -269,7 +275,8 @@ impl Ui {
     }
 
     fn lay_out(&mut self, width: u32, height: u32) {
-        let parts = Parts::of([width, height], self.scale, self.panel_width);
+        let is_full = self.shown.as_ref().is_some_and(|(shown, _)| shown.is_full);
+        let parts = Parts::of([width, height], self.scale, self.panel_width, is_full);
         (self.width, self.height) = (width, height);
         if parts != self.parts {
             self.parts = parts;
@@ -341,6 +348,11 @@ impl Ui {
         shown.is_some_and(|(_, screen)| screen.has_dialog())
     }
 
+    fn is_over_page(&self, at: (f64, f64)) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|(_, screen)| screen.is_over_page(at))
+    }
+
     fn is_panel_open(&self) -> bool {
         let shown = self.shown.as_ref();
         shown.is_none_or(|(shown, _)| shown.is_panel_open)
@@ -365,7 +377,8 @@ impl Ui {
             return Area::Picker;
         }
         // One that asks something hears nothing before it is answered.
-        if self.shows_page() && !self.has_dialog() && page.is_some_and(|of| of.page.holds(at)) {
+        let is_covered = self.has_dialog() || self.is_over_page(at);
+        if self.shows_page() && !is_covered && page.is_some_and(|of| of.page.holds(at)) {
             return Area::Page;
         }
         let is_shown = self.is_panel_open() && !self.panel.is_empty();
@@ -539,18 +552,20 @@ impl Ui {
     /// Tells the page of an area what the pointer did in it.
     fn tell(&mut self, area: Area, act: &PointerInput) {
         let (scale, origin) = (self.scale, self.origin);
-        let Some(view) = self.view(area) else {
-            return;
-        };
-        let (corner, page) = (view.corner(), view.page());
-        let Some(page) = page else {
+        let view = self.view(area);
+        let found = view.and_then(|view| Some((view.corner(), view.root()?)));
+        // A page that no picture came of yet stands there all the same.
+        let place = &self.places[0];
+        let corner = (f64::from(place.left), f64::from(place.top));
+        let front = self.front.filter(|_| area == Area::Page);
+        let Some((corner, root)) = found.or_else(|| Some((corner, front?))) else {
             return;
         };
         let act = act.person(corner, scale, origin);
         let number = self.picker().map(|picker| picker.offer.number);
         self.act(match number.filter(|_| area == Area::Picker) {
-            Some(number) => PersonAct::Picker(Picked::Pointer(page, number, act)),
-            None => PersonAct::Page(page, act),
+            Some(number) => PersonAct::Picker(Picked::Pointer(root.0, number, act)),
+            None => PersonAct::Page(root, act),
         });
     }
 }
@@ -725,7 +740,7 @@ impl Shell for Ui {
                         self.cursors[0] = PLAIN;
                     }
                     self.shown = Some((shown, screen));
-                    self.place_pages();
+                    self.lay_out(self.width, self.height);
                 }
                 Told::Page(picture) => {
                     let is_front = self.front == Some(picture.top);
@@ -754,8 +769,8 @@ impl Shell for Ui {
                 }
                 Told::Picks(offer) => self.is_picked(offer),
                 Told::Gone(root) => {
-                    self.is_other |= self.front.is_some_and(|front| front == root.0);
-                    let is_its = |_: &PageId, of: &mut TabView| of.page.root() == Some(root);
+                    self.is_other |= self.front.is_some_and(|front| front == root);
+                    let is_its = |_: &Root, of: &mut TabView| of.page.root() == Some(root);
                     self.pages.extract_if(.., is_its).for_each(drop);
                     self.pages.values_mut().for_each(|of| of.gone(root));
                 }
@@ -784,9 +799,10 @@ impl Shell for Ui {
     }
 
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part> {
-        let has_dialog = self.has_dialog();
+        let shown = self.shown.as_ref();
+        let is_covered = shown.is_some_and(|(_, screen)| screen.covers());
         let has_last = has_last && !std::mem::take(&mut self.is_other);
-        let has_last = has_last && self.confirming.is_none() && !has_dialog;
+        let has_last = has_last && self.confirming.is_none() && !is_covered;
         self.lay_out(width, height);
         let mut others = Vec::new();
         match &self.shown {
@@ -824,8 +840,8 @@ impl Shell for Ui {
                 sheet.draw(target, width, whole);
             }
         }
-        if let Some((_, screen)) = self.shown.as_ref().filter(|_| has_dialog) {
-            screen.paint_dialog(target, self.places[0]);
+        if let Some((_, screen)) = self.shown.as_ref().filter(|_| is_covered) {
+            screen.paint_over(target, self.places[0]);
             self.is_other = true;
         }
         if let Some(asked) = &mut self.confirming {

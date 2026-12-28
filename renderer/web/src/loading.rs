@@ -1,9 +1,9 @@
 //! HTML §7.5 Document loading: which document comes of a type, with which parser, and what of it the browser writes itself. The page, its
 //! frames and who parses a text ask here and nowhere else.
 //!
-//! Residual. Not covered: Chrome's tree view of an XML document that nothing styles, its rows of JSON, and a document that is saved and not
-//! shown, or shown by a plug-in. The next diffs build: the two views in a shadow tree of the browser's, and downloads. Absence shows as:
-//! the bare texts of a sitemap one behind the other.
+//! Residual. Not covered: Chrome's tree view of an XML document that nothing styles, its rows of JSON, and a document that a plug-in shows, which
+//! is kept as a file. The next diffs build: the two views in a shadow tree of the browser's, and a view of PDF. Absence shows as: the bare
+//! texts of a sitemap one behind the other.
 
 use crate::picture_document;
 use crate::platform;
@@ -203,6 +203,15 @@ impl Reads {
             Reads::Nothing => unreachable!("no document reads the text"),
             Reads::Html(parser) => Parser::close(mem, parser),
             Reads::Xml(parser) => Xml::close(mem, parser),
+        }
+    }
+
+    /// Reads nothing more: HTML §13.2.7 "abort a parser".
+    pub fn stops(self, mem: &mut Mem) {
+        match self {
+            Reads::Nothing => {}
+            Reads::Html(parser) => Parser::stops(mem, parser),
+            Reads::Xml(parser) => Xml::stops(mem, parser),
         }
     }
 

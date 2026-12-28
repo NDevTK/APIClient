@@ -376,6 +376,14 @@ another process:
 
 None of these is a synchronous read of the other side, so none is a suspend point. A `javascript:` address never crosses.
 
+**Windows that a page opens.** Such a window is that of a tab, and the tabs that one opened the other of are one group (HTML 7.3.2.3): their trees
+are in reach of each other by the same copies, names and messages, and all documents of one origin in the group are in one renderer. The one that
+opens a window has it at once, with an `about:blank` that is its own, by a number that it gives it. The zone makes a tab of it where the person
+just did something in that document, and else says that it is gone; the renderer goes by the same rule. The first document that a tab shows, and
+each that comes into it, leaves the group where its `Cross-Origin-Opener-Policy` says so, and is closed for the others. `opener`, its loss, and
+who may close a window and have it go are the zone's to judge as Chromium does (`LocalFrame::CanNavigate`, `DOMWindow::Close`). A tab has its own
+session storage, which begins as that of the opener's.
+
 A change of the tree goes to every renderer of the page, so the zone keeps for each of them what it has not sent by navigable and not by
 change: a later one takes the place of the one that waits. What waits is never more than the tree, however often a page changes it.
 

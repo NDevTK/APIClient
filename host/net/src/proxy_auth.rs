@@ -77,7 +77,7 @@ impl Clock for MonotonicClock {
 }
 
 /// HttpNetworkTransaction's kMaxRestarts: a transaction restarted this many times fails ERR_TOO_MANY_RETRIES.
-const K_MAX_RESTARTS: usize = 32;
+pub(crate) const K_MAX_RESTARTS: usize = 32;
 
 /// The controller of a tunnel's connect job, with what it was made of, the endpoint its CONNECT names, and whether the person's
 /// credentials may ride on it.
@@ -101,7 +101,7 @@ pub struct ProxyAuth {
 }
 
 /// An empty HttpAuthCache ordered by the zone's tick clock.
-fn new_cache() -> Rc<RefCell<HttpAuthCache>> {
+pub(crate) fn new_cache() -> Rc<RefCell<HttpAuthCache>> {
     Rc::new(RefCell::new(HttpAuthCache::new(
         false,
         Box::new(MonotonicClock(Instant::now())),

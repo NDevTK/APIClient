@@ -9,9 +9,11 @@
 
 use crate::list::{SQUARE, Shape, draw_shape};
 use crate::matrix::Matrix;
+use crate::middle;
 use crate::mode::Mode;
-use crate::path::{Area, Rect, Rule};
+use crate::path::{Area, Path, Rect, Rule};
 use crate::projective::Projective;
+use crate::rows::Sink;
 use crate::tile::{Ink, Painter, Pixel, Tile};
 
 /// A rectangle of a picture, and where its plane is in the space of the filter.
@@ -19,13 +21,17 @@ use crate::tile::{Ink, Painter, Pixel, Tile};
 pub struct Plane {
     pub matrix: Projective,
     pub within: Rect,
+    /// The part of that space that it is seen in: see `space::Piece`.
+    pub cut: Option<Path>,
 }
 
 pub(super) struct Seen {
     back: Projective,
     /// Where it is on the screen.
     shape: Shape,
-    /// The pixels around that in the picture. An edge is rounded by the area that it is drawn in, so that is no tile's.
+    /// See `Plane`.
+    cut: Option<Path>,
+    /// The pixels around that in the picture, and around those of the cut. An edge is rounded by the area that it is drawn in, so that is no tile's.
     around: Area,
     /// Where the coordinates of the shape begin: see `list::SQUARE`.
     origin: [i32; 2],
@@ -60,7 +66,15 @@ impl Seen {
             right: x + 2 * SQUARE - 1,
             bottom: y + 2 * SQUARE - 1,
         };
-        let path = path.mapped(&Matrix::shift(-x as f32, -y as f32));
+        let shift = Matrix::shift(-x as f32, -y as f32);
+        let path = path.mapped(&shift);
+        let cut = of.cut.as_ref().map(|cut| cut.mapped(&shift.after(matrix)));
+        let mut around = around.meet(most);
+        if let Some(cut) = &cut {
+            let mut pixels = Pixels::default();
+            middle::fill_path(cut, Rule::NonZero, around.shifted(-x, -y), &mut pixels);
+            around = around.meet(pixels.around.shifted(x, y));
+        }
         (!around.is_empty()).then(|| Seen {
             back,
             // Chrome covers the sides of a layer only where all of it is shown at once.
@@ -68,7 +82,8 @@ impl Seen {
                 true => Shape::Path(path, Rule::NonZero),
                 false => Shape::Sharp(path, Rule::NonZero),
             },
-            around: around.meet(most),
+            cut,
+            around,
             origin,
             within: of.within.outside(),
         })
@@ -114,23 +129,60 @@ impl Seen {
                 }
             }
         }
+        if let Some(cut) = &self.cut {
+            let mut within = Tile::new(seen);
+            self.draw(
+                &Shape::Sharp(cut.clone(), Rule::NonZero),
+                &turned,
+                &mut within,
+            );
+            turned = within;
+        }
+        self.draw(&self.shape, &turned, &mut to);
+        to
+    }
+
+    fn draw(&self, shape: &Shape, from: &Tile, to: &mut Tile) {
         let [x, y] = self.origin;
         let mut painter = Painter {
-            tile: &mut to,
-            ink: Ink::Layer(&turned, 255),
+            tile: to,
+            ink: Ink::Layer(from, 255),
             origin: self.origin,
             mode: Mode::SrcOver,
             exact: [0.0; 4],
             has_stages: false,
         };
-        draw_shape(
-            &self.shape,
-            &Matrix::IDENTITY,
-            self.around.shifted(-x, -y),
-            false,
-            &mut painter,
-        );
-        to
+        let area = self.around.shifted(-x, -y);
+        draw_shape(shape, &Matrix::IDENTITY, area, false, &mut painter);
+    }
+}
+
+/// The pixels around all that a shape covers.
+#[derive(Default)]
+struct Pixels {
+    around: Area,
+}
+
+impl Sink for Pixels {
+    fn row(&mut self, x: i32, y: i32, cover: &[u8]) {
+        let area = Area {
+            left: x,
+            top: y,
+            right: x + cover.len() as i32,
+            bottom: y + 1,
+        };
+        self.block(area, 255);
+    }
+
+    fn block(&mut self, area: Area, _: u8) {
+        self.around = match self.around.is_empty() {
+            true => area,
+            false => self.around.with(area),
+        };
+    }
+
+    fn one(&mut self, x: i32, y: i32, cover: u8) {
+        self.row(x, y, &[cover]);
     }
 }
 

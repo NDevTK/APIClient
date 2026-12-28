@@ -1,4 +1,4 @@
-// The pointer of an X server, and what its screen shows, for a check that needs what a person's hand does in real Chrome: an act by the DevTools protocol goes to one
+// The pointer and the keys of an X server, and what its screen shows, for a check that needs what a person's hand does in real Chrome: an act by the DevTools protocol goes to one
 // frame past the browser process, which tells the others that the pointer left them. X11's XTEST extension (xtestproto 2.2, FakeInput), as
 // the protocol is spoken: the connection's setup, QueryExtension, GetImage and FakeInput, on the display of a running process.
 "use strict";
@@ -16,7 +16,8 @@ function cookie(file, display) {
   return Buffer.alloc(0);
 }
 
-/** The pointer on the display that this process draws on: `move(x, y)`, `button(number, isDown)`, `key(code, isDown)`, by the keycode of an evdev keyboard, and `close()`, with what is seen there as
+/** The pointer on the display that this process draws on: `move(x, y)`, `button(number, isDown)`, `key(code, isDown)` of a
+ * keycode, and `close()`, with what is seen there as
  * `picture(x, y, width, height)`. */
 export async function pointerOf(pid) {
   const env = Object.fromEntries(readFileSync(`/proc/${pid}/environ`, 'latin1').split('\0').map((of) => [of.split('=', 1)[0], of.slice(of.indexOf('=') + 1)]));
@@ -49,11 +50,14 @@ export async function pointerOf(pid) {
     of[0] = 73; of[1] = 2; of.writeUInt16LE(5, 2); of.writeUInt32LE(root, 4); of.writeInt16LE(x, 8); of.writeInt16LE(y, 10);
     of.writeUInt16LE(width, 12); of.writeUInt16LE(height, 14); of.writeUInt32LE(0xffffffff, 16);
     socket.write(of);
-    const head = await read(32), all = await read(head.readUInt32LE(4) * 4);
+    // The server tells every client of another keyboard, by an event before the answer.
+    let head = await read(32);
+    while (head[0] > 1) head = await read(32);
+    const all = await read(head.readUInt32LE(4) * 4);
     if (head[0] !== 1 || all.length !== width * height * 4) throw new Error(`no picture of the screen: ${head.toString('hex')}`);
     const out = Buffer.alloc(width * height * 3);
     for (let i = 0; i < width * height; i++) for (let k = 0; k < 3; k++) out[i * 3 + k] = all[i * 4 + 2 - k];
     return out;
   };
-  return { picture, move: (x, y) => fake(6, 0, x, y), key: (code, isDown) => fake(isDown ? 2 : 3, code), button: (number, isDown) => fake(isDown ? 4 : 5, number), close: () => socket.destroy() };
+  return { picture, move: (x, y) => fake(6, 0, x, y), button: (number, isDown) => fake(isDown ? 4 : 5, number), key: (code, isDown) => fake(isDown ? 2 : 3, code), close: () => socket.destroy() };
 }

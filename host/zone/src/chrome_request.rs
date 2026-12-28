@@ -81,6 +81,8 @@ pub struct Composition<'a> {
     pub destination: Destination,
     /// Its initiator is "prefetch" (Fetch §2.2.5 Requests).
     pub is_prefetch: bool,
+    /// Its mode is "navigate" and its destination empty: HTML §4.6.6 "download the hyperlink", within an origin.
+    pub is_file: bool,
     /// Of a worker other than the script that it begins with: Chrome 159.0.8154.112 has no client hints on it.
     pub is_workers: bool,
     /// A navigation request (Fetch §2.2.5 Requests: its destination is document, embed, frame, iframe or
@@ -197,6 +199,9 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         if !page_has("accept") {
             put("Accept", accept.as_bytes());
         }
+    } else if c.is_file {
+        // Measured, Chrome 159.0.8154.112: no hints, no `Accept`, and the user agent behind the Referer.
+        page(&mut put);
     } else if c.destination == Destination::Worker && c.origin.is_none() {
         // The script that a dedicated worker begins with, whose mode is "same-origin": its user agent follows its Referer.
         page(&mut put);
@@ -260,7 +265,7 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     if let Some(r) = c.referer {
         put("Referer", r.as_bytes());
     }
-    if c.destination == Destination::Worker {
+    if c.destination == Destination::Worker || c.is_file {
         put("User-Agent", id.user_agent.as_bytes());
     }
     // net::URLRequestHttpJob::Start adds `Referer`, then AddExtraHeaders adds `Accept-Encoding` and the
@@ -406,6 +411,7 @@ mod tests {
             url: "https://wire.test:48491/",
             destination: Destination::Document,
             is_prefetch: false,
+            is_file: false,
             is_workers: false,
             navigation: true,
             page_headers: &[],
@@ -437,6 +443,7 @@ mod tests {
             url: "https://wire.test:48491/a.js",
             destination: Destination::Script,
             is_prefetch: false,
+            is_file: false,
             is_workers: false,
             navigation: false,
             page_headers: &[],
@@ -464,6 +471,7 @@ mod tests {
             url: "https://wire.test:48491/v.webm",
             destination: Destination::Video,
             is_prefetch: false,
+            is_file: false,
             is_workers: false,
             navigation: false,
             page_headers: &[],
@@ -508,6 +516,7 @@ mod tests {
             url: "http://127.0.0.1:8796/probe.html",
             destination: Destination::Document,
             is_prefetch: false,
+            is_file: false,
             is_workers: false,
             navigation: true,
             page_headers: &[],
@@ -533,6 +542,7 @@ mod tests {
             url: "http://127.0.0.1:8796/probe.html",
             destination: Destination::Document,
             is_prefetch: false,
+            is_file: false,
             is_workers: false,
             navigation: true,
             page_headers: &[],
@@ -568,6 +578,7 @@ mod tests {
                 url: "https://wire.test:48491/a.js",
                 destination: Destination::None,
                 is_prefetch: true,
+                is_file: false,
                 is_workers: false,
                 navigation: false,
                 page_headers: &[],
@@ -630,6 +641,7 @@ mod tests {
                 url: "https://other.test:48460/x",
                 destination,
                 is_prefetch: false,
+                is_file: false,
                 is_workers: false,
                 navigation: false,
                 page_headers: page,
@@ -790,6 +802,7 @@ mod tests {
                 url: "http://localhost:8000/a",
                 destination: Destination::None,
                 is_prefetch: false,
+                is_file: false,
                 is_workers: false,
                 navigation: false,
                 page_headers: &page.collect::<Vec<_>>(),

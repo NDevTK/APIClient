@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 900x700; move 20 20; press; release; choose a.txt; down Tab; up Tab; down Enter; up Enter; choose b.png c d.txt; down Tab; up Tab; down Space; up Space; choose e.txt; down a; up a; choose f.txt -->
+<style>input { display: block; } body { margin: 8px; }</style>
+<form id=form><input id=one type=file name=n><input id=all type=file multiple accept="image/*, .txt" name=m><input id=last type=file><input id=off type=file disabled></form>
+<script>
+/*print*/
+  const show = input => { try { input.showPicker(); return input.id + ' shown'; } catch (error) { return input.id + ' ' + error.name + ' ' + error.message; } };
+  print(show(one), show(off));
+  one.click();
+  const list = input => [...input.files].map(file => [file.constructor.name, file.name, file.type, file.size, file.lastModified].join()).join(' ');
+  for (const type of ['input', 'change', 'cancel', 'focus', 'blur', 'click'])
+    addEventListener(type, event => print(type, event.target.id, event.constructor.name, event.bubbles, event.composed, event.cancelable, event.isTrusted, event.target.value, event.target.files.length), true);
+  addEventListener('change', async event => {
+    const input = event.target, files = input.files;
+    print(list(input), files === input.files, files.item(0) === files[0], input.checkValidity());
+    print((await Promise.all([...files].map(file => file.text()))).join());
+    print(JSON.stringify([...new FormData(form)].map(([name, value]) => [name, value.name, value.type])));
+    if (input === last) { input.value = ''; print(input.files.length, files.length, input.value === ''); }
+  });
+  addEventListener('keyup', event => { if (event.key === 'a') print(show(one)); });
+</script>

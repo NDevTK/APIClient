@@ -77,7 +77,8 @@ fn main() {
             | Rest::Goes { .. }
             | Rest::Leaves(_)
             | Rest::Fired(_)
-            | Rest::Acts(_) => None,
+            | Rest::Acts(_)
+            | Rest::Gave => None,
             Rest::Ask(asked) => {
                 let address = pages.sent(&world, asked).address;
                 let answer = match files.iter().find(|file| file.0 == address) {
@@ -109,7 +110,7 @@ fn main() {
                 println!("Missed {what}");
                 None
             }
-            Rest::MayLeave(_) | Rest::Left => {
+            Rest::Left => {
                 panic!("the document was given whole, and nobody asked the page to go")
             }
             Rest::Done => break,

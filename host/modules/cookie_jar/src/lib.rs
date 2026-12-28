@@ -59,6 +59,11 @@ impl Jar {
         Jar::default()
     }
 
+    /// How many cookies were taken: while that is the same, what a document sees of them is, but for those that expire.
+    pub fn taken(&self) -> u64 {
+        self.inserted
+    }
+
     /// §5.7: "the user agent MUST evict all expired cookies from the cookie store if, at any time, an expired
     /// cookie exists"; a cookie is expired once its expiry date is in the past.
     fn evict_expired(&mut self, now: i64) {

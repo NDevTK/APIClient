@@ -4,11 +4,15 @@
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
 use crate::windows::{Change, Navigable, Post};
-use crate::{Bytes, Field, List, Piece, Str, ToRenderer, Wrong};
+use crate::{Bytes, Document, Field, List, Piece, Str, ToRenderer, Wrong};
 
 /// The most bytes of one thing that a page did, and so of a text in it: an item that fills Chrome's quota of 5 Mi units
 /// (renderer/web/src/storage.rs), three bytes each.
 pub const LONGEST: usize = 16 * 1024 * 1024;
+
+/// The longest name that a page gives a file, and how much of the file it says at once.
+pub const NAME: usize = 4096;
+pub const PIECE: usize = 1 << 20;
 
 type Text = Str<LONGEST>;
 
@@ -47,6 +51,8 @@ record! {
         pub apart: bool,
         /// Of a document that a frame shows what is around it, or none of the page's own.
         pub within: Option<Within>,
+        /// The other windows that it can reach, each as it is there, and who opened its own.
+        pub others: List<Change, WINDOWS>,
         /// What its random numbers are drawn from, another one at each visit: `Math.random`'s, and `crypto`'s, whose key no number
         /// of the former tells.
         pub seed: u64,
@@ -57,6 +63,9 @@ record! {
 /// How many documents a frame may be in, one in the other.
 pub const DEEPEST: usize = 1000;
 
+/// How many changes tell a document of all windows that it can reach.
+pub const WINDOWS: usize = 1 << 16;
+
 record! {
     /// What a document in a frame knows of the documents around it, which are none of its renderer's.
     pub struct Within {
@@ -64,8 +73,6 @@ record! {
         pub around: List<Str<1024>, DEEPEST>,
         /// Their windows, in the same order.
         pub windows: List<Navigable, DEEPEST>,
-        /// The other windows of the page, each as it is there.
-        pub others: List<Change, DEEPEST>,
         /// HTML §7.1.5 Sandboxing: what the sandboxes around it forbid, as the number of `csp::sandbox::Flags`.
         pub sandbox: u32,
         /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
@@ -251,6 +258,13 @@ choice! {
         PickerRefused { picker: u32, } = 16,
         /// They answer the dialog of this number, by OK or not, with this in the field of a prompt.
         Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
+        /// The window that one of the documents opened is a tab, of these sizes, and the `about:blank` that it shows has this number.
+        Stands { document: Document, window: Navigable, sizes: Window, } = 40,
+        /// Another document is to take the place of this one: HTML §7.5.9 Unloading documents, "steps to fire beforeunload". `Did::MayLeave` says what
+        /// came of it.
+        AsksToLeave = 18,
+        /// They stop the document, HTML §7.2.2.1 `window.stop()`.
+        Stops = 41,
     }
 }
 
@@ -281,12 +295,16 @@ choice! {
         Release { button: u32, clicks: u32, } = 4,
         /// How far the wheel turns, to the right and down.
         Wheel { by: Place, } = 5,
+        /// It is there though it did not move, since another document had it until now: what it comes into or goes out of by that hears of it.
+        Over = 6,
     }
 }
 
 record! {
     /// UI Events §3.5.1 Interface KeyboardEvent.
     pub struct Key {
+        /// Greater than that of the act before it. By this a page says what it left of it: `Did::LeavesKey`.
+        pub act: u32,
         pub is_down: bool,
         pub key: Str<32>,
         pub code: Str<32>,
@@ -394,6 +412,35 @@ choice! {
         /// HTML §8.9.1 Simple dialogs: a script of the document stands still until the dialog of this number is answered. `said` is its text, and `first`
         /// what is in the field of a prompt at first.
         Asks { number: u32, kind: Dialog, said: Str<{ DIALOG }>, first: Str<{ DIALOG }>, } = 21,
+        /// The document that the last press of the pointer went to has all that it does until its last button is let go, wherever that is, or no more
+        /// than what is over it: Pointer Events §4 "pointer capture", and what Chrome does by itself for a press in a frame.
+        Captures { is_held: bool, } = 40,
+        /// A script closes the window of a tab, its own or another: HTML §7.2.2.1 `close()`.
+        Closes { window: Navigable, } = 41,
+        /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
+        MayLeave { asks: bool, } = 22,
+        /// The document has the person keep a file whose bytes it has itself.
+        Saves { file: Saved, } = 23,
+        /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
+        LeavesKey { act: u32, } = 42,
+        /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.
+        Stops = 43,
+    }
+}
+
+record! {
+    /// A piece of a file: those bytes of `whole` that begin at `from`, after all before them.
+    pub struct Saved {
+        /// Which of the document's files it is of.
+        pub number: u32,
+        pub from: u32,
+        pub whole: u32,
+        /// What it is called by the element, or empty.
+        pub name: Str<{ NAME }>,
+        /// It begins with `blob:`.
+        pub address: Text,
+        pub kind: Str<1024>,
+        pub bytes: Bytes<PIECE>,
     }
 }
 
@@ -455,6 +502,29 @@ choice! {
     }
 }
 
+choice! {
+    /// What the stores of a document's origin have that it did not do itself.
+    pub enum Stores {
+        /// The cookies that a script of it may see, from now on: `Opens::cookies`. So many of the `Did::Cookie` that its page said are in it.
+        Cookies { all: List<Text, 4096>, written: u32, } = 1,
+        /// `Did::Stored` of the document at the address `by`, which another renderer has.
+        Stored { area: Area, key: Option<Text>, value: Option<Text>, by: Text, } = 2,
+    }
+}
+
+impl Stores {
+    /// The bytes that its parts carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Stores, Wrong> {
+        Piece::whole(bytes)
+    }
+}
+
 record! {
     /// HTML §7.4.2.2 "navigate", as far as the page decides it.
     pub struct Target {
@@ -470,8 +540,8 @@ record! {
         pub is_behind: bool,
         /// The referrer policy that the element states, or empty.
         pub policy: Str<64>,
-        /// HTML §4.6.6 Downloading resources: the document is to be kept as a file.
-        pub is_download: bool,
+        /// HTML §4.6.6 Downloading resources: the document is to be kept as a file, with the name that the element has for it, or empty.
+        pub download: Option<Str<{ NAME }>>,
         /// The window that gets the document, where that is not the page's own and its container is in another renderer.
         pub other: Option<Navigable>,
     }
@@ -527,6 +597,7 @@ impl Opens {
             charset: Str::new("")?,
             apart: false,
             within: None,
+            others: List::new(Vec::new())?,
             seed: 0,
             secret: [0; 4],
         })
