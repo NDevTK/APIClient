@@ -961,6 +961,7 @@ fn stand_in(mode: &str) -> ! {
             waits: Waits::Nothing,
             at: 0,
             inputs: 0,
+            is_awaited: false,
             memory: 0,
             done: 0,
         })

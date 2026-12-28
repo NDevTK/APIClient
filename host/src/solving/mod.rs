@@ -2,8 +2,7 @@
 //! person sees, and whose words alone act for the person; the other runs all paths, that of the visit too, and says what it found. So
 //! solving delays no frame, and neither ends with the other.
 //!
-//! The clock of a visit goes with the real one. It stands while the page computes for longer than it had until its next timer, so a page
-//! that was slow does not make up for the frames it missed.
+//! The clock of a visit is the real one, from the moment on that the page began: one that computes for long has passed the frames it missed.
 
 mod again;
 mod composing;
@@ -264,7 +263,7 @@ pub struct Gone {
     pub why: String,
 }
 
-/// How many inputs a page is through with: what they lead to at once is done, as the tasks and the next frame of a click.
+/// How many inputs a page is through with: what they lead to at once is done, as the tasks of a click and the frame that shows it.
 #[derive(Default)]
 struct Settled {
     inputs: u32,
@@ -273,10 +272,14 @@ struct Settled {
 }
 
 impl Settled {
-    /// It rests at this time of its own with so many inputs. A page that has a frame due without end is through with them all the same once so
-    /// much of its time has gone by.
-    fn rests(&mut self, waits: &Waits, inputs: u32, at: u32) {
+    /// It rests at this time of its own with so many inputs. `is_awaited`: the frame that shows them is still to come. A page that has something
+    /// due without end is through with them all the same once so much of its time has gone by since.
+    fn rests(&mut self, waits: &Waits, (inputs, is_awaited): (u32, bool), at: u32) {
         const SOON: u32 = 50;
+        if is_awaited {
+            self.open = None;
+            return;
+        }
         let is_open = match waits {
             Waits::Paths => return,
             Waits::Time { at: next } => *next <= at.saturating_add(SOON),
@@ -388,8 +391,7 @@ struct Visited {
     document: DocumentRecord,
     /// That of its first document: see `Shown::site`.
     top_level_site: String,
-    /// The moment that the page's own clock counts from. It lies behind the one that the page began at by as much as a request of the
-    /// visit came later than that clock had it, since what follows on that request is as much later too.
+    /// The moment that the page's own clock counts from.
     began: Instant,
     /// None once the person left the page, or where the renderer ended by itself.
     visit: Option<Worker>,
@@ -2070,7 +2072,7 @@ impl Solving {
         let page = self.pages.get_mut(&container).expect("it asks");
         let visit = page.visit.as_mut().expect("it asks");
         visit.open += 1;
-        page.comes(asked.at);
+        page.replay.passes(asked.at);
         let place = page.replay.makes(asked.clone());
         let is_its = |of: &mut Far| matches!(of, Far::Is(root, _) if *root == far);
         page.far.retain(|_, of| !is_its(of));
@@ -3216,14 +3218,11 @@ impl Visited {
                 waits,
                 at,
                 inputs,
+                is_awaited,
                 memory,
                 done,
                 ..
             }) => {
-                if is_visits && let Waits::Time { at } = waits {
-                    // It took longer than that already.
-                    self.began += Instant::now().saturating_duration_since(self.moment(at));
-                }
                 if waits == Waits::Memory {
                     self.is_full |= !is_visits;
                     let worker = self.worker(is_visits).as_mut().expect("just seen");
@@ -3232,7 +3231,7 @@ impl Visited {
                 }
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 worker.taken = inputs;
-                worker.settled.rests(&waits, inputs, at);
+                worker.settled.rests(&waits, (inputs, is_awaited), at);
                 let has_all = inputs == worker.inputs;
                 (worker.holds, worker.at, worker.done) = (memory, at, done);
                 worker.rests(if has_all { waits } else { Waits::Paths });
@@ -3423,12 +3422,6 @@ impl Visited {
         u32::try_from(since).unwrap_or(u32::MAX)
     }
 
-    /// The visit did something at that moment, which is now at the soonest.
-    fn comes(&mut self, at: u32) {
-        self.began += Instant::now().saturating_duration_since(self.moment(at));
-        self.replay.passes(at);
-    }
-
     /// Keeps what the visit did until its moment. The zone's record of a document follows its address, which stays in its origin:
     /// HTML §7.2.5 "can have its URL rewritten". Why not, where no page of ours comes to that.
     fn did(&mut self, document: Document, at: u32, did: Did) -> Result<(), String> {
@@ -3469,7 +3462,7 @@ impl Visited {
             return Err(format!("the cursor {:?}", &name[..]));
         }
         self.is_anew &= document != DOCUMENT || did != Did::Loaded;
-        self.comes(at);
+        self.replay.passes(at);
         self.acts_size += size(&did);
         if self.acts_size > AHEAD_BYTES {
             return Err("more than the zone keeps of what is to come".to_owned());
@@ -3512,7 +3505,7 @@ impl Visited {
         self.fates
             .insert((who.is_visits, asked.request.0), (of, "is open"));
         if who.is_visits {
-            self.comes(asked.at);
+            self.replay.passes(asked.at);
             let place = self.replay.makes((*asked).clone());
             return self.fetches((who, by), asked, Some(place), zone);
         }
@@ -3634,15 +3627,18 @@ mod tests {
     fn a_page_with_a_frame_due_without_end_is_through_with_a_press_too() {
         let mut of = Settled::default();
         let time = |at| Waits::Time { at };
-        of.rests(&Waits::Paths, 1, 1000);
-        of.rests(&time(1016), 2, 1000);
-        of.rests(&time(1032), 3, 1016);
+        of.rests(&Waits::Paths, (1, false), 1000);
+        of.rests(&time(1016), (2, true), 1000);
+        of.rests(&time(1300), (2, true), 1200);
+        assert!(!of.has(2), "the frame that shows it is late");
+        of.rests(&time(1316), (2, false), 1300);
+        of.rests(&time(1332), (3, false), 1316);
         assert!(!of.has(2), "its next frame is due soon");
-        of.rests(&time(1066), 3, 1050);
+        of.rests(&time(1366), (3, false), 1350);
         assert!(of.has(2) && !of.has(3), "the third came later");
-        of.rests(&time(1200), 3, 1066);
+        of.rests(&time(1500), (3, false), 1366);
         assert!(of.has(3), "nothing is due soon");
-        of.rests(&Waits::Nothing, 5, 1070);
+        of.rests(&Waits::Nothing, (5, false), 1370);
         assert!(of.has(5) && !of.has(6));
     }
 
