@@ -331,7 +331,18 @@ impl Conversation {
                 let state = self.documents.get(&page);
                 let stands = matches!(state, Some(State::Solving | State::Resting));
                 let is_visit = self.paths.get(&page) == Some(&Paths::Visit);
-                assert!(stands && is_visit, "{document:?} has no person before it");
+                // What the visit heard of other renderers, the solver's path that nobody forced hears too.
+                let is_others = match message {
+                    ToRenderer::Posted { .. } => true,
+                    ToRenderer::Input { input, .. } => {
+                        matches!(input, Input::Windows { .. } | Input::PortCloses { .. })
+                    }
+                    _ => false,
+                };
+                assert!(
+                    stands && (is_visit || is_others),
+                    "{document:?} has no person before it"
+                );
                 *self.inputs.entry(page).or_default() += 1;
                 if let ToRenderer::Input {
                     input: Input::Stands { document, .. },
