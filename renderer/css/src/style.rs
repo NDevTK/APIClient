@@ -248,6 +248,8 @@ pub struct Style {
     pub is_clamped: bool,
     /// The page set its background, its borders or their corners, by which Chrome 159 draws no control for it.
     pub is_styled: bool,
+    /// A property that is not inherited was told to be, so it has what is around it say it: Blink's ChildHasExplicitInheritance.
+    pub takes: bool,
     /// css-color-adjust-1 §2.3: its used colour scheme is the dark one.
     pub is_dark: bool,
     /// css-viewport-1 §6 "used zoom": that of the document times its own and those of all around it, or 1 in a drawing, whose root has it.
@@ -337,6 +339,7 @@ impl Style {
             && self.zoom.to_bits() == other.zoom.to_bits()
             && self.scale.to_bits() == other.scale.to_bits()
             && self.is_styled == other.is_styled
+            && self.takes == other.takes
             && self.blockifies == other.blockifies
             && self.was_inline == other.was_inline
             && self.is_clamped == other.is_clamped
