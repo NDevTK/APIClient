@@ -147,6 +147,7 @@ fn has_ink(style: &Style) -> bool {
 /// The machine of a frame that looks for them, of the elements that the frame changed. Paint Timing §4.1 "mark paint timing" has the texts of a
 /// box as one.
 pub fn looks(s: &mut Step<'_, '_>) -> Next {
+    let _zs = renderer_base::zz::scope(5);
     /// Those elements, and how many had their turn.
     const FRESH: usize = CELL;
     const AT: usize = CELL + 1;
