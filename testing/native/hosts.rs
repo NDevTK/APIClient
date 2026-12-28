@@ -241,8 +241,10 @@ pub struct Host {
     sees: Receiver<Seen>,
     until: Instant,
     hand: Option<ChildStdin>,
-    /// The lines that it said.
+    /// The lines that it said, and the paths that its pages asked for. Two that a page asks for one behind the other come in any order, as each
+    /// may have a connection of its own.
     pub said: Vec<String>,
+    pub asked: Vec<String>,
 }
 
 impl Host {
@@ -293,6 +295,7 @@ impl Host {
             sees,
             until: Instant::now() + PATIENCE,
             said: Vec::new(),
+            asked: Vec::new(),
         }
     }
 
@@ -313,7 +316,12 @@ impl Host {
                     self.said.push(line.clone());
                     return Some(Seen::Said(line));
                 }
-                Ok(seen) => return Some(seen),
+                Ok(seen) => {
+                    if let Seen::Asked(path) = &seen {
+                        self.asked.push(path.clone());
+                    }
+                    return Some(seen);
+                }
                 Err(RecvTimeoutError::Disconnected) => unreachable!("its server has an end"),
                 Err(RecvTimeoutError::Timeout) => {}
             }
