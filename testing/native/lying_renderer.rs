@@ -184,6 +184,7 @@ fn leaves(own: &str, method: &str, headers: &[(&str, &str)]) -> Vec<Act> {
             policy: Str::new("").expect("it is short"),
             download: None,
             is_behind: false,
+            popup: None,
             other: None,
         },
     };
@@ -903,6 +904,7 @@ fn goes_round(
                 policy: Str::new("").expect("it is short"),
                 download: None,
                 is_behind: false,
+                popup: None,
                 other: None,
             },
         };
