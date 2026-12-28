@@ -60,6 +60,16 @@ impl Tally {
     }
 }
 
+/// What the person had put on the clipboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copied {
+    pub form: CopyForm,
+    /// How many characters it has.
+    pub units: usize,
+    /// The row that it is of, as the list has it.
+    pub of: String,
+}
+
 #[derive(Debug)]
 pub struct RecordList {
     /// Which tab's rows it holds: Findings or Api.
@@ -704,21 +714,32 @@ impl RecordList {
         self.adds(store, zone, speakers)
     }
 
-    /// The copy the person asked for put on the clipboard, as the row stands in `feed`; whether there was one.
-    pub fn copied(&mut self, feed: &Feed, adds: Option<Adds>) -> bool {
-        let (Some(form), Some(key)) = (self.copy.take(), self.shown()) else {
-            return false;
-        };
+    /// The copy the person asked for put on the clipboard, as the row stands in `feed`: none where they asked for none, and nothing in it where none
+    /// came of it.
+    pub fn copied(&mut self, feed: &Feed, adds: Option<Adds>) -> Option<Option<Copied>> {
+        let (form, key) = (self.copy.take()?, self.shown()?);
+        let of = self.selected.as_ref();
+        let of = of.and_then(|of| self.records.get(of)).map(|of| {
+            let RowView { lead, main, .. } = &of.view;
+            format!("{lead} {main}").trim().to_owned()
+        });
         let text = feed
             .get(key)
             .and_then(|row| record_detail::copy(row, form, adds));
-        self.said = match text.map(|t| clipboard::write(Selection::Clipboard, Contents::of_text(t)))
-        {
+        let units = text.as_ref().map(|text| text.chars().count());
+        let done = text.map(|t| clipboard::write(Selection::Clipboard, Contents::of_text(t)));
+        let is_done = matches!(done, Some(Ok(())));
+        self.said = match done {
             Some(Ok(())) => "copied".to_owned(),
             Some(Err(why)) => format!("not copied: {why}"),
             None => "not copied: the record is gone".to_owned(),
         };
-        true
+        Some(
+            units
+                .zip(of)
+                .filter(|_| is_done)
+                .map(|(units, of)| Copied { form, units, of }),
+        )
     }
 
     /// Shows the detail of a row that the panel showed.

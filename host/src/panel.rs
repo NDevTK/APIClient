@@ -17,7 +17,7 @@ use crate::fetch::{
 use crate::gap_list::GapList;
 use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
 use crate::person_send::Speaker;
-use crate::record_list::RecordList;
+use crate::record_list::{Copied, RecordList};
 use crate::send_form::{Reply, Sent};
 use crate::text_edit::TextEdit;
 use crate::text_filter::TextFilter;
@@ -105,6 +105,8 @@ pub struct PanelView {
     sent: u64,
     /// The redirect the form's send stopped at, which the person can follow.
     stopped: Option<Box<Paused>>,
+    /// What of a record the person had put on the clipboard last, for the window's own surface to say.
+    noted: Option<Copied>,
 }
 
 /// The one request a send is.
@@ -153,6 +155,7 @@ impl PanelView {
             sends: Vec::new(),
             sent: 0,
             stopped: None,
+            noted: None,
         }
     }
 
@@ -194,10 +197,21 @@ impl PanelView {
         }
         let adds = self.api.adds_to_copy(store, zone, speakers);
         let feed = store.feed();
-        turned |= self.findings.copied(feed, None) | self.api.copied(feed, adds);
+        for copied in [
+            self.findings.copied(feed, None),
+            self.api.copied(feed, adds),
+        ] {
+            turned |= copied.is_some();
+            self.noted = copied.flatten().or(self.noted.take());
+        }
         turned |= page.is_some_and(|url| self.api.on_page(url));
         turned |= self.findings.fold(feed) | self.api.fold(feed);
         turned | self.egress.fold(feed) | self.gaps.fold(feed)
+    }
+
+    /// What was copied since this was asked last.
+    pub fn take_copied(&mut self) -> Option<Copied> {
+        self.noted.take()
     }
 
     /// The address that the person asked to open, of a finding's proof.
@@ -243,8 +257,8 @@ impl PanelView {
         );
     }
 
-    /// `request` sent, or shown to the person on the window's own surface first: where it spends their session or may change
-    /// something, and where a server chose its target.
+    /// Shows `request` to the person on the window's own surface, by whose answer there it leaves: the panel, whose page may be anybody's by the
+    /// words in it, has none leave.
     fn send(&mut self, zone: &mut ZoneFetch, request: Result<Leaving, String>) {
         let Some(form) = self.api.form_mut() else {
             return;
@@ -268,11 +282,6 @@ impl PanelView {
                 return;
             }
         };
-        if matches!(send.request, Leaving::First(..)) && !send.shown.confirmed_first() {
-            form.sent = Sent::Out(n);
-            self.sends.push(send);
-            return;
-        }
         form.sent = Sent::Asked;
         self.asks += 1;
         let c = Confirmation {
