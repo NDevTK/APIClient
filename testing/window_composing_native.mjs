@@ -104,7 +104,7 @@ await c.send('Page.navigate', { url: 'about:blank' });
 await says();
 const SIZE = [820, 560], { XMODIFIERS, ...bare } = env;
 const own = await withHost(['--window', `--window-size=${SIZE}`], { ...bare, ...c.pointer.env }, async () => {
-  if (!await c.pointer.focus(...SIZE)) throw new Error('the host has no window there');
+  if (!await c.pointer.focus(...SIZE)) throw new Error(`the host has no window there: ${text.trim().split('\n').slice(-5).join('\n')}`);
   await nap(500);
   return takes(c.pointer, [0, TOP]);
 });
