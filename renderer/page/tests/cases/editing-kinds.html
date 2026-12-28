@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<div id=host contenteditable></div>
+<script>
+  let host = document.getElementById('host');
+  // `[` and `]` are the anchor and the focus, in texts or between nodes; `|` is both.
+  const put = (html) => {
+    host.innerHTML = html.replaceAll('|', '[]').replace('[', '<!--[-->').replace(']', '<!--]-->');
+    const ends = {}, walk = document.createTreeWalker(host, NodeFilter.SHOW_COMMENT), all = [];
+    while (walk.nextNode()) if (/^[\[\]]$/.test(walk.currentNode.data)) all.push(walk.currentNode);
+    for (const of of all) {
+      const before = of.previousSibling, behind = of.nextSibling;
+      let at;
+      if (before?.nodeType === 3 && behind?.nodeType === 3) { at = [before, before.length]; for (const k in ends) if (ends[k][0] === behind) ends[k] = [before, ends[k][1] + before.length]; before.data += behind.data; behind.remove(); }
+      else if (before?.nodeType === 3) at = [before, before.length];
+      else if (behind?.nodeType === 3) at = [behind, 0];
+      else at = [of.parentNode, [...of.parentNode.childNodes].indexOf(of)];
+      ends[of.data] = at;
+      of.remove();
+    }
+    getSelection().setBaseAndExtent(...ends['['], ...ends[']']);
+  };
+  const run = (html, ...all) => {
+    put(html);
+    for (const of of all) {
+      const [command, text] = of.split(' ');
+      document.execCommand(command, false, text);
+    }
+    const of = getSelection();
+    print(html.replaceAll('\n', '\\n'), all.join(), '=>', host.innerHTML.replaceAll('\n', '\\n'), of.rangeCount ? `${of.anchorNode.nodeName} ${of.anchorOffset}` : 'none');
+    document.execCommand('styleWithCSS', false, 'false');
+  };
+  const X = 'insertText x', XY = 'insertText xy', BACK = 'delete', ON = 'forwardDelete', LINE = 'insertParagraph', CSS = 'styleWithCSS true';
+  // What is typed over a link, or has the look of what it stands for.
+  const link = '<a href="/a">';
+  for (const html of [`a${link}[bc]</a>d`, `${link}[bc]</a>d`, `a${link}b[c]</a>d`, `a[${link}bc]</a>d`, `a${link}[bc</a>d]e`, `a${link}<b>[bc]</b></a>d`, `a${link}<font color="red">[bc</font></a>d]`, `a<font color="red">${link}[bc</a></font>d]`]) for (const of of [X, XY]) run(html, of);
+  for (const name of ['b', 'strong', 'i', 'em', 'u', 's', 'strike', 'sub', 'sup', 'code', 'mark']) run(`a<${name}>[bc</${name}>d]e`, X);
+  run('a<sub>[bc</sub>d]e', CSS, X); run('a<b>[bc</b>d]e', CSS, X); run('a<sub><font size="5">[bc</font></sub>d]e', X); run('a<sup><b>[bc</b></sup>d]e', BACK, X, X);
+  run('a[<b><img>bc]</b>d', X, X); run('a[<b><i>bc]</i>d</b>', X); run('a<b>[bc</b><s>d]e</s>', X);
+  run('<table><tr><td>a<td>[b<td>c<td>d]<td>e</table>', X); run('<table><tr><td>[a<td>b<td>c]</table>', X); run('<table><tr><td>a<tr><td>[b<td>c<td>d]</table>', X);
+  run('<div style="white-space: pre-line">ab|\n</div>', X); run('<div style="white-space: pre-line">ab |\ncd</div>', X); run('<b> </b>|ab', 'insertText \u00a0'); run('ab|', 'insertText \t');
+  // Empty lines, items and blocks that a paragraph leaves.
+  for (const [before, behind] of [['<p>ab<br><br></p>', '<p>cd</p>'], ['<p>ab<br><br></p>', 'cd'], ['<ul><li>ab<br><br></ul>', '<p>cd</p>'], ['<ul><li><br></ul>', '<br>'], ['<ul><li>ab<li><br></ul>', '<p><br></p>'], ['ab', '<blockquote><div>cd</div></blockquote>'],
+    ['ab', '<div><div><div>cd</div></div></div>'], ['ab', '<section><div>cd</div></section><p>ef</p>'], ['<p>ab</p>', '<section>cd</section>']]) {
+    const [first, other] = [before.match(/^(.*?(?:<br>)?)((?:<br>)?(?:<\/[^>]*>)*)$/s), behind.match(/^((?:<(?!br)[^>]*>)*)(.*)$/s)];
+    run(`${before}${other[1]}|${other[2]}`, BACK);
+    run(`${first[1]}|${first[2]}${behind}`, ON);
+    run(`${first[1]}[${first[2]}${other[1]}]${other[2]}`, BACK);
+  }
+  // The looks that a paragraph takes along.
+  for (const [one, other] of [['color: blue', 'color: rgb(0, 0, 255)'], ['color: blue', 'color: red'], ['', 'background-color: tan'], ['text-decoration: underline', 'text-decoration: line-through'], ['', 'letter-spacing: 3px; word-spacing: 2px; line-height: 2; text-transform: uppercase'], ['letter-spacing: 1px; font-variant: small-caps', 'text-indent: 3px; font-variant: small-caps; letter-spacing: 2px'], ['', 'font: italic 20px monospace'], ['', 'text-align: right']]) {
+    run(`<p style="${one}">ab</p><p style="${other}">|cd</p>`, BACK);
+    run(`<p style="${one}">ab|</p><div style="${other}"><p>cd</p><p>ef</p></div>`, ON);
+    run(`<p style="${one}">ab</p><span style="${other}">|cd</span>`, BACK);
+  }
+  for (const html of ['<font color="red">|cd</font>', '<font size="5">|c<b>d</b></font>', '<font face="serif"><b>|cd</b></font>', '<b><font color="red">|cd</font></b>', '<code>|cd</code>', '<span>|cd</span>', '<span class="a">|cd</span>', `${link}|cd</a>`, '<sub>|cd</sub>', '<span style="color: red"><i>|cd</i></span>', '<b>|c</b><i>d</i>']) run(`<p>ab</p><p>${html}</p>`, BACK);
+  run('<pre>ab</pre>|cd', BACK); run('<pre>ab|</pre><p>cd</p>', ON);
+  // Lists beside what goes.
+  for (const html of ['<ul><li>ab[</ul>cd]<ul><li>ef</ul>', '<ul><li>ab[</ul><p>cd]</p><ul><li>ef</ul>', '<ul><li>ab</ul><p>[cd</p><ul><li>]ef</ul>', '<ul><li>ab[<li>cd]</ul><ul><li>ef</ul>', '<ul><li>ab[</ul><p>c]d</p><ul><li>ef</ul>', '<ul><li>a[b</ul><ul><li>c]d</ul>', '<p>[ab</p><ul><li>c]d</ul>', '<p>[ab</p><p>]cd</p>', '<h1>[ab</h1><p>c]d</p>', '<p>{ab</p>}<p>cd</p>'.replace('{', '[').replace('}', ']'), '<p>ab</p>[<h1>cd</h1>]<p>ef</p>']) { run(html, BACK); run(html, LINE); }
+  run('<p>ab</p><p>|<br></p><ul><li>cd</ul>', ON); run('<p>|<br></p><blockquote>cd</blockquote>', ON); run('<p>ab|</p><hr><p>cd</p>', ON); run('<p>ab</p><hr><p>|cd</p>', BACK);
+  // Blocks that are not edited, and a host in a line.
+  for (const block of ['<div contenteditable="false">xx</div>', '<ul><li contenteditable="false">xx</li></ul>', '<div contenteditable="false">xx</div><div contenteditable="false">yy</div>']) {
+    run(`<p>ab</p>${block}<p>|cd</p>`, BACK); run(`<p>ab|</p>${block}<p>cd</p>`, ON); run(`ab${block}|cd`, BACK); run(`ab|${block}cd`, ON);
+    run(`${block}<p>|cd</p>`, BACK); run(`<p>ab|</p>${block}`, ON); run(`${block}|cd`, BACK); run(`ab|${block}`, ON);
+  }
+  for (const inside of ['[ab]', '|<br>', 'a[b]', '<b>[ab]</b>', '<br>|', 'ab<br>|<br>']) for (const of of [BACK, ON, X]) {
+    const [open, close] = ['<p contenteditable="false"><span contenteditable>', '</span></p>'];
+    run(`${open}${inside}${close}`, of);
+  }
+  // Lines of a list of terms, and beside a link in bold.
+  for (const name of ['dt', 'dd']) for (const html of ['<p>ab|</p>', '<p>|ab</p>', '<p>a|b</p>', 'a|b', 'ab|', '<p>a|b</p>cd']) run(`<dl><${name}>${html}</${name}></dl>`, LINE);
+  for (const html of [`<b>${link}ab|</a></b>`, `<b>${link}|ab</a></b>`, `<b>${link}a|b</a></b>`, `<b>ab${link}cd|</a></b>`, `<i><b>${link}ab|</a></b></i>`, `${link}ab|</a>`]) { run(`<p>${html}</p>`, LINE); run(`<p>${html}</p>`, LINE, X); }
+</script>

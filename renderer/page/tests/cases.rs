@@ -2365,6 +2365,11 @@ fn a_person_edits_around_controls_as_in_chrome() {
 }
 
 #[test]
+fn each_kind_of_edit_is_as_in_chrome() {
+    check("editing-kinds");
+}
+
+#[test]
 fn blocks_of_other_white_space_are_joined_as_in_chrome() {
     check_large("editing-joins");
     // A document of a frame, which each park has beside the page's.
