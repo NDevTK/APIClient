@@ -1029,7 +1029,7 @@ fn accepts(s: &mut Step<'_, '_>, suggested: Ref<Suggested>) {
         let document = s.mem.get(field).owner();
         frames::within_that_of(s.interpreter, s.mem, document, |interpreter, mem| {
             let given = [Value::object(field), value];
-            tasks::queue(
+            tasks::queue_of_person(
                 interpreter,
                 mem,
                 web(interpreter.store).picker_suggests,
@@ -1208,7 +1208,7 @@ fn happens(s: &mut Step<'_, '_>, does: Then, machine: Machine) -> Next {
                 Value::HOLE
             };
             let given = [Value::object(field), value, ends];
-            tasks::queue(interpreter, mem, web(interpreter.store).picker_sets, given);
+            tasks::queue_of_person(interpreter, mem, web(interpreter.store).picker_sets, given);
         });
         if is_over {
             return Next::Return(Value::UNDEFINED);
@@ -1441,7 +1441,8 @@ fn goes_to(s: &mut Step<'_, '_>, list: Ref<Node>) {
     }
 }
 
-/// The picker is gone, by the choice of this item of the select's list or without one.
+/// The picker is gone, by the choice of this item of the select's list or without one. What the page hears of that is a part of what the person
+/// did, so it goes before what they do next, as the end of the key that chose it.
 fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: End) {
     let Some(picker) = open(interpreter, mem) else {
         return;
@@ -1482,9 +1483,9 @@ fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Option<u32>, end: 
         pointed::set_active(interpreter.store, mem, document, None);
         let web = web(interpreter.store);
         if dates.is_none() && colours.is_none() {
-            tasks::queue(interpreter, mem, web.picker_chose, given);
+            tasks::queue_of_person(interpreter, mem, web.picker_chose, given);
         } else {
-            tasks::queue(interpreter, mem, web.picker_closed, [given[0], before]);
+            tasks::queue_of_person(interpreter, mem, web.picker_closed, [given[0], before]);
         }
     });
 }

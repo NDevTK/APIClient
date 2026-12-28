@@ -35,7 +35,7 @@ use apiclient_zone::groups;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
-use fetch_metadata::Origin;
+use fetch_metadata::{Origin, potentially_trustworthy};
 use mime_sniff::Comes;
 use url::Url;
 
@@ -193,6 +193,18 @@ impl Tab {
             None => return None,
         };
         seen_as(address)
+    }
+
+    /// Whether the document that stands there came by a way that others read and write. The way to this machine itself is none, and what the
+    /// browser says in place of a document came by none.
+    fn is_insecure(&self) -> bool {
+        let is_brought = !self.history.shows_ongoing(self.solved.is_none())
+            && !matches!(self.page, Page::Failed(_));
+        let address = self.history.current_url().filter(|_| is_brought);
+        let url = address.and_then(|address| Url::parse(address, None));
+        url.is_some_and(|url| {
+            url.scheme() == "http" && !potentially_trustworthy(&origin_of_url(&url))
+        })
     }
 
     /// The same as a text, which is empty for none.
@@ -2429,13 +2441,11 @@ impl Session {
             let site = tab.and_then(|tab| self.site_of(tab));
             site.is_some_and(|site| self.permits(Some(&site)).clipboard_read == Permitted::Allowed)
         });
-        let clip = contents.map(|contents| Clip {
-            text: contents.text.and_then(Str::new),
-            html: None,
-            part: None,
+        let clip = contents.map(clip_of);
+        let bytes = clip.as_ref().map_or(0, |clip| {
+            clip.text.as_ref().map_or(0, |text| text.len())
+                + clip.html.as_ref().map_or(0, |html| html.len())
         });
-        let bytes = clip.as_ref().and_then(|clip| clip.text.as_ref());
-        let bytes = bytes.map_or(0, |text| text.len());
         if let Some(number) = self.clipboard_reads.is_there(root, bytes, Instant::now()) {
             self.solving.has_clipboard(root, number, clip.as_ref());
         }
@@ -4064,15 +4074,7 @@ impl Session {
                 self.pasting = None;
                 match (to, &contents.text) {
                     (Some(to), _) if self.hearer == Some(to) => {
-                        // The markup is any program's, and only the renderer that gets it reads it.
-                        let html = contents.html.unwrap_or_default();
-                        let clip = Clip {
-                            text: contents.text.and_then(Str::new),
-                            html: Some(html.text)
-                                .filter(|of| !of.is_empty())
-                                .and_then(Str::new),
-                            part: html.part,
-                        };
+                        let clip = clip_of(contents);
                         if clip.text.is_some() || clip.html.is_some() {
                             self.solving.pastes(to, &clip);
                         }
@@ -4997,6 +4999,18 @@ fn seen_as(address: &str) -> Option<Url> {
     Some(url)
 }
 
+/// The system's clipboard for a renderer. The markup is any program's, and only the renderer that gets it reads it.
+fn clip_of(contents: Contents) -> Clip {
+    let html = contents.html.unwrap_or_default();
+    Clip {
+        text: contents.text.and_then(Str::new),
+        html: Some(html.text)
+            .filter(|of| !of.is_empty())
+            .and_then(Str::new),
+        part: html.part,
+    }
+}
+
 /// What the system calls a window with this page, of whose title a line is enough.
 fn named(title: &str) -> String {
     const MOST: usize = 200;
@@ -5014,6 +5028,7 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
     TabShown {
         id,
         address: tab.address(),
+        is_insecure: tab.is_insecure(),
         title: tab.title.trim().to_owned(),
         line: None,
         is_loading: tab.history.is_loading() || is_open,
