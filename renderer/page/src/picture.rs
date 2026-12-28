@@ -1,7 +1,7 @@
 //! The picture of a page that rests, as a list for who draws it (docs/renderer-design.md §15 "The display list"). A frame's document is
 //! painted behind that of its container and laid into its box.
 
-use crate::{Pages, selected, tasks};
+use crate::{Pages, own_lines, selected, tasks};
 use raster::list::{Moves, Node as Space};
 use raster::path::Rect;
 use raster::scroll_bar::Colors;
@@ -52,6 +52,8 @@ pub struct Picture {
     pub holds: Vec<(Rect, Space)>,
     /// For who gives the place of `Painted::writes` to an input method: see `composition::leaves`, and whether it is a password.
     pub composed: (u32, bool),
+    /// See `own_lines`.
+    pub lines: Vec<own_lines::Line>,
     /// Those of the painted boxes that a wheel scrolls.
     pub areas: Vec<ScrollArea>,
     /// What changes without another painting: of each animation its transform and its group, and the transforms of what sticks.
@@ -87,6 +89,7 @@ impl Picture {
             wheels,
             holds: Vec::new(),
             composed: (0, false),
+            lines: Vec::new(),
             areas: Vec::new(),
             moving: Vec::new(),
             stuck: Vec::new(),
@@ -207,6 +210,8 @@ struct One {
     canvases: canvas::Shown,
     /// What of it is selected, once that was asked.
     selected: Option<Option<Arc<Selected>>>,
+    /// See `own_lines`, asked for with that.
+    lines: Vec<own_lines::Line>,
     /// What it shows.
     shows: Option<Picture>,
     /// How many milliseconds later something in it that is seen is another by an animation alone.
@@ -222,6 +227,7 @@ impl One {
             within,
             painter: None,
             selected: None,
+            lines: Vec::new(),
             canvases: canvas::Shown::default(),
             shows: None,
             next: None,
@@ -267,6 +273,7 @@ impl One {
             writes.is_some_and(|(_, is_secret)| is_secret),
         );
         let writes = writes.map(|(place, _)| place);
+        let is_own = mem.get(window::site(interpreter, mem)).fills > 0;
         let now = tasks::now(interpreter, mem);
         let mut waits = None;
         let answers = Answers::new(store, mem);
@@ -293,6 +300,7 @@ impl One {
                 colors: root.map_or(Colors::LIGHT, |root| bar_colors(&view.style(root))),
             };
             let corner = window.start.map(|side| whole(side) as f32);
+            let body = document::body(mem, self.document).some();
             if self.selected.is_none() {
                 let page = (&*styled, &answers);
                 let chosen_of = |ends| selected::selected(view.laid(), self.document, page, ends);
@@ -306,6 +314,12 @@ impl One {
                         selected::caret(&view, place, &mut faces.clone())
                     }) {
                         Ok(caret) => *to = caret,
+                        Err(there) => return Poll::Ready(there),
+                    }
+                }
+                if let Some(body) = body.filter(|_| is_own) {
+                    match own_lines::all(&view, body, &mut faces.clone()) {
+                        Ok(lines) => self.lines = lines,
                         Err(there) => return Poll::Ready(there),
                     }
                 }
@@ -335,7 +349,7 @@ impl One {
                     base,
                     ..view.laid()
                 },
-                body: document::body(mem, self.document).some(),
+                body,
                 canvas: Rect::new(
                     corner[0],
                     corner[1],
@@ -380,6 +394,7 @@ impl One {
                         wheels: frames.wheels,
                         holds,
                         composed: composed_before,
+                        lines: std::mem::take(&mut self.lines),
                         painted,
                         size,
                         window: window.size.map(whole),

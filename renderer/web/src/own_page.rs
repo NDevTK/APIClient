@@ -44,6 +44,8 @@ pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, edits: &[Edit], seen:
     let cells = List::default().extend(mem, cells);
     let edits = Row::value(Row::of(mem, cells));
     let seen = text::of_str(mem, seen);
+    let site = window::site(interpreter, mem);
+    mem.edit(site).fills += 1;
     tasks::queue(interpreter, mem, web(interpreter.store).fill, [edits, seen]);
 }
 
