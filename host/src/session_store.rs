@@ -1,14 +1,17 @@
-//! The tabs of the window with the addresses that each has been at, as Chromium's SessionService keeps them: so that the ones of the last
+//! The tabs of the windows with the addresses that each has been at, as Chromium's SessionService keeps them: so that the ones of the last
 //! session are there again, by the person's key or by `--restore-last-session`. The profile has two files, that of this session and that of the
 //! one before, each written over by rename.
 //!
 //! Residual. Not covered: the forms and the session storage of the entries. The next diff builds: both beside the state of an entry, the form with
 //! the question that a reload of it asks. Absence shows as: a restored page that came of a form, and asks its server for the address alone.
+//!
+//! Residual. Not covered: where each window stood and how large it was. The next diff builds: `messages::Display` of a window beside its tabs.
+//! Absence shows as: windows of the last session that stand where the system puts them.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const MAGIC: &str = "apiclient-session/1";
+const MAGIC: &str = "apiclient-session/2";
 
 /// How long after a change it is written: SessionService's kSaveDelay.
 const LATER: Duration = Duration::from_millis(2500);
@@ -34,10 +37,29 @@ pub struct Window {
     pub active: usize,
 }
 
+/// The text of the file with these windows.
+fn written(windows: &[Window]) -> String {
+    let texts: Vec<String> = windows.iter().map(Window::text).collect();
+    format!("{MAGIC}\n{}", texts.concat())
+}
+
+/// The windows of such a file, or none where it is another.
+fn read(text: &str) -> Vec<Window> {
+    let Some(mut all) = parts(text) else {
+        return Vec::new();
+    };
+    for window in &mut all {
+        window.tabs.retain(|tab| tab.current < tab.entries.len());
+        window.active = window.active.min(window.tabs.len().saturating_sub(1));
+    }
+    all.retain(|window| !window.tabs.is_empty());
+    all
+}
+
 impl Window {
     fn text(&self) -> String {
         let plain = |of: &str| of.replace(|c: char| c.is_control(), " ");
-        let mut text = format!("{MAGIC}\nactive\t{}\n", self.active);
+        let mut text = format!("window\t{}\n", self.active);
         for tab in &self.tabs {
             text.push_str(&format!("tab\t{}\n", tab.current));
             for entry in &tab.entries {
@@ -48,45 +70,46 @@ impl Window {
         }
         text
     }
+}
 
-    fn read(text: &str) -> Option<Window> {
-        let mut lines = text.lines();
-        let mut window = Window::default();
-        lines.next().filter(|line| *line == MAGIC)?;
-        for line in lines {
-            let (kind, rest) = line.split_once('\t')?;
-            match kind {
-                "active" => window.active = rest.parse().ok()?,
-                "tab" => window.tabs.push(Tab {
-                    entries: Vec::new(),
-                    current: rest.parse().ok()?,
-                }),
-                "entry" => {
-                    let [address, title, state] =
-                        rest.split('\t').collect::<Vec<_>>().try_into().ok()?;
-                    let bytes = state.as_bytes().chunks(2);
-                    let byte =
-                        |of: &[u8]| u8::from_str_radix(std::str::from_utf8(of).ok()?, 16).ok();
-                    window.tabs.last_mut()?.entries.push(Entry {
-                        address: address.to_owned(),
-                        title: title.to_owned(),
-                        state: bytes.map(byte).collect::<Option<_>>()?,
-                    });
-                }
-                _ => return None,
+fn parts(text: &str) -> Option<Vec<Window>> {
+    let mut lines = text.lines();
+    let mut all: Vec<Window> = Vec::new();
+    lines.next().filter(|line| *line == MAGIC)?;
+    for line in lines {
+        let (kind, rest) = line.split_once('\t')?;
+        match kind {
+            "window" => all.push(Window {
+                tabs: Vec::new(),
+                active: rest.parse().ok()?,
+            }),
+            "tab" => all.last_mut()?.tabs.push(Tab {
+                entries: Vec::new(),
+                current: rest.parse().ok()?,
+            }),
+            "entry" => {
+                let [address, title, state] =
+                    rest.split('\t').collect::<Vec<_>>().try_into().ok()?;
+                let bytes = state.as_bytes().chunks(2);
+                let byte = |of: &[u8]| u8::from_str_radix(std::str::from_utf8(of).ok()?, 16).ok();
+                let tab = all.last_mut()?.tabs.last_mut()?;
+                tab.entries.push(Entry {
+                    address: address.to_owned(),
+                    title: title.to_owned(),
+                    state: bytes.map(byte).collect::<Option<_>>()?,
+                });
             }
+            _ => return None,
         }
-        window.tabs.retain(|tab| tab.current < tab.entries.len());
-        window.active = window.active.min(window.tabs.len().saturating_sub(1));
-        (!window.tabs.is_empty()).then_some(window)
     }
+    Some(all)
 }
 
 pub struct SessionStore {
     path: PathBuf,
-    last: Option<Window>,
+    last: Vec<Window>,
     /// What the file has, and when it is to be written.
-    written: Window,
+    written: Vec<Window>,
     due: Option<Instant>,
 }
 
@@ -104,20 +127,20 @@ impl SessionStore {
         let text = std::fs::read_to_string(&last);
         SessionStore {
             path: path.to_owned(),
-            last: text.ok().and_then(|text| Window::read(&text)),
-            written: Window::default(),
+            last: text.map_or(Vec::new(), |text| read(&text)),
+            written: Vec::new(),
             due: None,
         }
     }
 
-    /// The window of the session before, once.
-    pub fn take_last(&mut self) -> Option<Window> {
-        self.last.take()
+    /// The windows of the session before, once.
+    pub fn take_last(&mut self) -> Vec<Window> {
+        std::mem::take(&mut self.last)
     }
 
     /// Nothing is left of the session before.
     pub fn forgets_last(&mut self) {
-        self.last = None;
+        self.last = Vec::new();
         match std::fs::remove_file(self.path.with_extension("last")) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 panic!("{} cannot be removed: {e}", self.path.display())
@@ -126,7 +149,7 @@ impl SessionStore {
         }
     }
 
-    /// Something of the window is another.
+    /// Something of a window is another.
     pub fn changes(&mut self, now: Instant) {
         self.due.get_or_insert(now + LATER);
     }
@@ -136,16 +159,16 @@ impl SessionStore {
     }
 
     /// With no window that could be there again the file stays as it was.
-    pub fn writes(&mut self, window: Option<Window>) {
+    pub fn writes(&mut self, windows: Option<Vec<Window>>) {
         self.due = None;
-        let Some(window) = window.filter(|of| *of != self.written) else {
+        let Some(windows) = windows.filter(|of| *of != self.written) else {
             return;
         };
         let new = self.path.with_extension("new");
-        std::fs::write(&new, window.text())
+        std::fs::write(&new, written(&windows))
             .and_then(|()| std::fs::rename(&new, &self.path))
             .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
-        self.written = window;
+        self.written = windows;
     }
 }
 
@@ -154,7 +177,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_window_is_there_in_the_next_session() {
+    fn the_windows_are_there_in_the_next_session() {
         let path = std::env::temp_dir().join(format!("session-{}", std::process::id()));
         let entry = |address: &str, title: &str, state: &[u8]| Entry {
             address: address.to_owned(),
@@ -168,19 +191,20 @@ mod tests {
             ],
             current: 1,
         };
-        let window = Window {
-            tabs: vec![first.clone(), first],
-            active: 1,
-        };
-        assert_eq!(SessionStore::at(&path).take_last(), None);
-        SessionStore::at(&path).writes(Some(window.clone()));
+        let window = |tabs: Vec<Tab>, active| Window { tabs, active };
+        let all = vec![
+            window(vec![first.clone(), first.clone()], 1),
+            window(vec![first], 0),
+        ];
+        assert_eq!(SessionStore::at(&path).take_last(), []);
+        SessionStore::at(&path).writes(Some(all.clone()));
         let mut next = SessionStore::at(&path);
-        assert_eq!(next.take_last(), Some(window.clone()));
-        assert_eq!(next.take_last(), None);
+        assert_eq!(next.take_last(), all);
+        assert_eq!(next.take_last(), []);
         // One that never wrote leaves the one before it.
-        assert_eq!(SessionStore::at(&path).take_last(), Some(window));
+        assert_eq!(SessionStore::at(&path).take_last(), all);
         std::fs::write(&path, "another").expect("a file");
-        assert_eq!(SessionStore::at(&path).take_last(), None);
+        assert_eq!(SessionStore::at(&path).take_last(), []);
         std::fs::remove_file(path.with_extension("last")).expect("it was written");
     }
 }
