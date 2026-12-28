@@ -173,6 +173,8 @@ pub struct Detail {
     pub copies: Vec<CopyForm>,
     /// The Send button's word; None hides it.
     pub send: Option<&'static str>,
+    /// The word of the button that has the page's own code make the request again, or stops that, and whether it is the first.
+    pub compose: Option<(&'static str, bool)>,
     /// Whether the detail shows the Send form, which goes back to the request.
     pub form: bool,
     /// Whether its proof is an address the person's page can be taken to.
@@ -180,7 +182,7 @@ pub struct Detail {
     /// What the last copy did, or empty.
     pub said: String,
     /// What is wrong with a request that the person may send all the same.
-    pub warning: Option<&'static str>,
+    pub warning: Option<String>,
 }
 
 /// How many rows a tab holds, and how many of them the filter passes.
@@ -285,6 +287,8 @@ pub enum PanelIntent {
     Copy(CopyForm),
     /// The Send form opened, or its request sent.
     Send,
+    /// The page's own code makes the form's request again, or stops with it.
+    Compose,
     /// The act of a detail's line, by its place.
     Line(usize),
 }

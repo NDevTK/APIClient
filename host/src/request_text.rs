@@ -452,15 +452,19 @@ impl RequestText {
         all
     }
 
-    /// The JSON text of `b`, a value a line and two spaces a level.
-    fn json(&mut self, b: &Composed) -> Vec<Line> {
+    /// `b` as JSON for a reader, a value a line and two spaces a level, and as the page's code wrote it, which a server may have a signature
+    /// of.
+    ///
+    /// Residual. Not covered: a text that `JSON.stringify()` would write otherwise, as one with spaces. The next diff builds: the page's own
+    /// text between the values in the record. Absence shows as: a signed request with such a body that the server refuses.
+    fn json(&mut self, b: &Composed) -> (Vec<Line>, String) {
         struct Open {
             left: usize,
             close: char,
             name: String,
         }
         let mut open: Vec<Open> = Vec::new();
-        let mut lines = Vec::new();
+        let (mut lines, mut whole) = (Vec::new(), String::new());
         for n in &b.nodes {
             let comma = open.last_mut().is_some_and(|o| {
                 o.left -= 1;
@@ -471,6 +475,7 @@ impl RequestText {
             let mut text = "  ".repeat(n.depth);
             if let Some(name) = &name {
                 let _ = write!(text, "{}: ", quoted(name));
+                let _ = write!(whole, "{}:", quoted(name));
             }
             let mut mark = None;
             let container = match &n.value {
@@ -481,14 +486,17 @@ impl RequestText {
                 NodeValue::Leaf(leaf) => {
                     let (s, m) = self.json_leaf(leaf, &wanted);
                     text.push_str(&s);
+                    whole.push_str(&s);
                     mark = Some(m);
                     None
                 }
             };
             if let Some((k, start, end)) = container {
                 text.push(start);
+                whole.push(start);
                 if k == 0 {
                     text.push(end);
+                    whole.push(end);
                 } else {
                     open.push(Open {
                         left: k,
@@ -501,19 +509,22 @@ impl RequestText {
             }
             if comma {
                 text.push(',');
+                whole.push(',');
             }
             lines.push(Line { mark, text });
             while open.last().is_some_and(|o| o.left == 0) {
                 let o = open.pop().expect("one is open");
                 let mut text = "  ".repeat(open.len());
                 text.push(o.close);
+                whole.push(o.close);
                 if open.last().is_some_and(|p| p.left > 0) {
                     text.push(',');
+                    whole.push(',');
                 }
                 lines.push(Line { mark: None, text });
             }
         }
-        lines
+        (lines, whole)
     }
 
     /// The entries of a form, each with its name and value through `write`, and its node.
@@ -712,12 +723,9 @@ impl RequestText {
                 return;
             }
             (Encoding::Json, _) => {
-                self.body_lines = self.json(b);
-                self.body_lines
-                    .iter()
-                    .map(|l| l.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                let (lines, whole) = self.json(b);
+                self.body_lines = lines;
+                whole
             }
             (Encoding::Text, NodeValue::Fields(_)) => {
                 let entries = self.pairs(b, as_it_is);
@@ -1266,8 +1274,7 @@ mod tests {
         assert_eq!(
             r.body,
             Some(Payload::Text(
-                "{\n  \"role\": \"<role>\",\n  \"page\": 1,\n  \"tags\": [\n    \"a\\\"\\n\",\n    \"u-x'y\"\n  ],\n  \"none\": {}\n}"
-                    .to_owned()
+                r#"{"role":"<role>","page":1,"tags":["a\"\n","u-x'y"],"none":{}}"#.to_owned()
             ))
         );
         let marks: Vec<_> = r.body_lines.iter().filter_map(|l| l.mark).collect();

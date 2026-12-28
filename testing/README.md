@@ -35,6 +35,9 @@ row that does not hold yet says with `lacks` what is missing, and fails once it 
 `testing/window_sends_native.mjs` finds a request of the solver panel by the filter, opens it, writes a value into its Send form, takes the send
 back once and confirms it once, and compares what the server was asked with that.
 
+`testing/window_composes_native.mjs` changes a value of a request that the page signs. Its server refuses what was changed by hand, and takes what
+the page's own code made again by "Compose".
+
 `testing/window_tabs_native.mjs` does the same with several pages in one window: it opens, switches, moves and closes them, and looks which one
 stands before the person, what the server was asked and what each page knows of whether it is seen.
 
