@@ -98,6 +98,8 @@ pub(crate) struct Round {
     climbed: HashSet<Ref<Node>, Seeded>,
     asked: Vec<Ref<Node>>,
     changed: Asks,
+    /// Those that came into the tree by a change that was looked at.
+    come: HashSet<Ref<Node>, Seeded>,
     /// Those whose children were all asked what they are by a change beside them.
     beside: HashSet<Ref<Node>, Seeded>,
     /// Elements whose boxes may be others, or none where all may be.
@@ -514,6 +516,7 @@ impl Resolver {
         self.round.climbed.clear();
         self.round.beside.clear();
         self.round.changed = Asks::default();
+        self.round.come.clear();
         Poll::Ready(())
     }
 
@@ -587,6 +590,12 @@ impl Resolver {
         self.look_within(rules, of, r);
         let parent = of.parent(r);
         let Some(entry) = self.entries.get(r).cloned() else {
+            if let Some(is_told) = self.came(of, r) {
+                if is_told {
+                    self.has_now(rules, of, r);
+                }
+                return;
+            }
             // One that stood there already without being asked for: what it said of itself is not known, nor what it had in it.
             self.round.changed.any = true;
             let siblings = parent.and_then(|parent| self.entries.get(parent));
@@ -619,7 +628,10 @@ impl Resolver {
             for other in &others {
                 match entry.children.contains(other) {
                     true => self.had(rules, of, *other),
-                    false => self.has_now(rules, of, *other),
+                    false => {
+                        self.has_now(rules, of, *other);
+                        self.round.come.insert(*other);
+                    }
                 }
             }
             self.round.gone.extend(others);
@@ -673,6 +685,22 @@ impl Resolver {
             }
         }
         self.look_by_states(rules, of, r);
+    }
+
+    /// Whether an element without a style came into the tree by one of the changes, and if so whether that one was looked at: else it will be,
+    /// and finds all that came with it.
+    fn came(&self, of: Matching<'_>, r: Ref<Node>) -> Option<bool> {
+        let mut at = r;
+        loop {
+            if self.round.come.contains(&at) {
+                return Some(true);
+            }
+            let parent = of.parent(at)?;
+            if let Some(entry) = self.entries.get(parent) {
+                return (!entry.children.contains(&at)).then_some(false);
+            }
+            at = parent;
+        }
     }
 
     /// The element is or was the first of the children of another, or the last one, and these are others.

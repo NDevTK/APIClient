@@ -500,7 +500,9 @@ impl Explorer<'_> {
     /// first, which shows what moves as well: two clocks that count from other moments round it by less than a millisecond.
     pub fn moves_at(&self) -> Option<f64> {
         let due = self.person.as_ref()?.due;
+        // One that is owed is so from when the visit came to rest.
         let at = self.pictures.as_ref()?.moves_at()?;
+        let at = at.max(self.visit_at.min(self.gone));
         due.is_none_or(|due| at + 1.0 < due).then_some(at)
     }
 
