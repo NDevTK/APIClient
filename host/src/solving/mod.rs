@@ -3073,6 +3073,7 @@ fn is_heard_of_hidden(event: &Event) -> bool {
                 | ToHost::Gap { .. }
                 | ToHost::Threw { .. }
                 | ToHost::Crashed { .. }
+                | ToHost::Socket { .. }
         ),
         Event::Asked(asked) => asked.frame.is_none(),
         Event::Long(_, long) => {
