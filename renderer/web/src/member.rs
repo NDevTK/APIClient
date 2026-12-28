@@ -1807,9 +1807,7 @@ pub fn hide_secure(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     }
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     for home in Home::all() {
-        let members = home.interface().members;
-        let is_secure = |member: &Member| member.flags & flag::SECURE != 0;
-        if !members.is_empty() && members.iter().all(is_secure) {
+        if home.interface().is_secure {
             hides(global, store.name(home.interface().name));
         }
     }

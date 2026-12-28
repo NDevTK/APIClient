@@ -773,7 +773,7 @@ for (const home of homes) {
   const text = [...members].map(([name, member]) => typeof member === "string" ? member
     : `Member { name: ${quote(name.trim())}, flags: ${member.bits}, what: Operation(${list("Signature", member.signatures)}) }`);
   rows.push(`Interface {
-    name: ${quote(home.name)}, parent: ${parentOf(home) ? `Some(Home::${parentOf(home)})` : "None"}, is_callback: ${home.type === "callback interface"}, is_nameless: ${!!attribute(home, "LegacyNoInterfaceObject")}, exposed: ${everywhere}, is_global: ${!!attribute(home, "Global")},
+    name: ${quote(home.name)}, parent: ${parentOf(home) ? `Some(Home::${parentOf(home)})` : "None"}, is_callback: ${home.type === "callback interface"}, is_nameless: ${!!attribute(home, "LegacyNoInterfaceObject")}, exposed: ${everywhere}, is_secure: ${!!attribute(home, "SecureContext")}, is_global: ${!!attribute(home, "Global")},
     constructors: ${list("", constructors)}, factory: ${made},
     constants: ${list("", constants)},
     special: Special { ${[...new Set(indexed), "..Special::NONE"].join(", ")} },
