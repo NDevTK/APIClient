@@ -19,6 +19,7 @@ use renderer_js::reads;
 use renderer_js::spot::Sort;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use renderer_page::source::replied_to;
 use renderer_page::{Asked, RequestParts as Parts};
 use renderer_string_domain::{Place as Stands, Test};
 use std::collections::{HashMap, HashSet};
@@ -450,6 +451,7 @@ impl<'w> Named<'w> {
                 is_visits: of.held == of.visit,
                 texts,
                 bound: *self.bounds.get(name).unwrap_or(&Bound::Nothing),
+                reply_to: None,
             }
         });
         sources.collect()
@@ -733,6 +735,9 @@ impl Explorer<'_> {
             held: HashSet::new(),
         });
         let is_new = said.held.insert(held.clone());
+        if let Some(number) = number {
+            self.recorder.asked.insert(number, said.number);
+        }
         if said.paths.iter().any(|of| of.covers(&rests)) {
             let mut facts = named.names.iter().filter_map(|name| way.source(*name));
             let is_found = way.found.len() > 0;
@@ -925,6 +930,12 @@ impl Explorer<'_> {
                 .map(|of| of.words())
                 .collect(),
         };
+        for of in &mut record.sources {
+            let to = replied_to(&of.name).map(|(id, _)| id);
+            let mut given = way.requests.given.iter();
+            let given = given.find(|given| Some(given.id()) == to);
+            of.reply_to = given.and_then(|given| self.recorder.record_of(given.entry()));
+        }
         let knows = |run: &Run| knows(&named, run);
         let better = (self.examples).says(store, &mut record, knows, learns);
         self.better.extend(better);

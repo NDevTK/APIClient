@@ -50,6 +50,8 @@ pub(crate) struct Key {
     by: By,
     /// Which of the transform, the clip and the group that it is in are none.
     is_none: [bool; 3],
+    /// Some group around it is drawn as one picture, and hears what the part has: see `Made::has`.
+    is_drawn: bool,
 }
 
 /// A box by its fragment, by which the number of its content is one of the same store.
@@ -129,7 +131,11 @@ fn decorated(laid: Laid<'_>, found: &Found, from: Option<u32>) -> Vec<Same<Style
 impl Key {
     fn new(by: By, place: In) -> Key {
         let is_none = nodes(place).map(|of| of.is_none());
-        Key { by, is_none }
+        Key {
+            by,
+            is_none,
+            is_drawn: false,
+        }
     }
 
     fn boxed(laid: Laid<'_>, unit: Unit) -> Boxed {
@@ -411,6 +417,11 @@ impl Drawing {
     /// Puts a part there as it was painted before, if it was, and else begins to note what is painted from now on in this place, up to
     /// `ends_part`. Whether it is there.
     pub(crate) fn has_part(&mut self, page: Page<'_>, place: In, key: Key) -> bool {
+        let is_drawn = self.drawn(place.0.group).is_some();
+        let key = Key {
+            is_drawn: is_drawn && false,
+            ..key
+        };
         // The pieces of a text say one by one how far a filter around them reaches, and so do blocks.
         if matches!(key.by, By::Text { .. } | By::Span { .. }) && self.is_reached() {
             self.recordings.push(None);
@@ -523,34 +534,10 @@ impl Drawing {
                 "it goes by the same as before: {is_whole}, {:?}",
                 was.beside.is_same(&beside)
             );
-            if made.as_ref() != Some(&was.made) {
-                let (n, w) = (made.as_ref().unwrap(), &was.made);
-                let first = |a: String, b: String| {
-                    let at = a
-                        .bytes()
-                        .zip(b.bytes())
-                        .position(|(x, y)| x != y)
-                        .unwrap_or(a.len().min(b.len()));
-                    let cut = |t: &str| {
-                        t.chars()
-                            .skip(at.saturating_sub(300))
-                            .take(700)
-                            .collect::<String>()
-                    };
-                    format!("NEW {} WAS {}", cut(&a), cut(&b))
-                };
-                renderer_base::zz::say(&format!(
-                    "P differs runs {} transforms {} clips {} groups {} has {} text {} gaps {} | {}",
-                    n.runs != w.runs,
-                    n.transforms != w.transforms,
-                    n.clips != w.clips,
-                    n.groups != w.groups,
-                    n.has != w.has,
-                    n.has_text != w.has_text,
-                    n.gaps != w.gaps,
-                    first(format!("{:?}", n), format!("{:?}", w))
-                ));
-            }
+            debug_assert!(
+                made.as_ref() == Some(&was.made),
+                "a kept part differs from one painted now: `Key` or `Beside` lacks something that it is painted from"
+            );
             // Such a build has it from there, too.
             self.transforms.truncate(transforms);
             self.clips.truncate(clips);

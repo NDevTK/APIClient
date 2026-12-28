@@ -56,10 +56,12 @@ pub(crate) struct Asks {
 }
 
 impl Asks {
-    const ALL: fn() -> Asks = || Asks {
-        any: true,
-        ..Asks::default()
-    };
+    fn anything() -> Asks {
+        Asks {
+            any: true,
+            ..Asks::default()
+        }
+    }
 
     /// Whether what changed may be of these.
     pub fn meets(&self, changed: &Asks) -> bool {
@@ -275,7 +277,7 @@ impl Invalidation {
                     Subjects::add(&mut self.forms, ask.subject);
                 }
                 // It goes up from the element that has the focus, which the change is noted of.
-                State::FocusWithin => above(&mut self.above, ask, to, (keys, Asks::ALL())),
+                State::FocusWithin => above(&mut self.above, ask, to, (keys, Asks::anything())),
                 State::ReadOnly | State::ReadWrite => {
                     inherited(self, Name::CONTENTEDITABLE);
                     self.state(ask, to, keys);

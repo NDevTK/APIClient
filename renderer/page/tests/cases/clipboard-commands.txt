@@ -1,0 +1,106 @@
+# Google Chrome for Testing 159.0.8154.112
+before anything
+  copy true false false false ""
+  cut true false false false ""
+  paste false false false false ""
+  selectAll true true false false ""
+  copy true false false false ""
+  does false
+  cut true false false false ""
+  does false
+  paste false false false false ""
+  does false
+nothing selected
+  beforecopy BODY ClipboardEvent true true true 0 true
+  copy true false false false ""
+  beforecut BODY ClipboardEvent true true true 0 true
+  cut true false false false ""
+  beforecopy BODY ClipboardEvent true true true 0 true
+  copy BODY ClipboardEvent true true true 0 true
+  copies true 
+  pasted ""
+a text
+  beforecopy text ClipboardEvent true true true 0 true
+  copy true true false false ""
+  beforecut text ClipboardEvent true true true 0 true
+  cut true false false false ""
+  beforecopy text ClipboardEvent true true true 0 true
+  copy text ClipboardEvent true true true 0 true
+  copies true some bold text
+  pastes false
+  selects true "gosome bold textone two"
+  selects true 0 10
+  pasted "some bold text"
+a field
+  beforecopy field ClipboardEvent true true true 0 true
+  copy true true false false ""
+  beforecut field ClipboardEvent true true true 0 true
+  cut true true false false ""
+  beforecopy field ClipboardEvent true true true 0 true
+  copy field ClipboardEvent true true true 0 true
+  copies true in a field
+  beforecut field ClipboardEvent true true true 0 true
+  cut field ClipboardEvent true true true 0 true
+  input deleteByCut null false 
+  cuts true
+  left  one two read
+  pasted "in a field"
+a secret
+  copy true false false false ""
+  cut true false false false ""
+  copies true ••••••
+  pasted "in a field"
+an edited one
+  beforecopy edited ClipboardEvent true true true 0 true
+  copy true true false false ""
+  beforecut edited ClipboardEvent true true true 0 true
+  cut true true false false ""
+  beforecopy edited ClipboardEvent true true true 0 true
+  copy edited ClipboardEvent true true true 0 true
+  copies true one two
+  beforecut edited ClipboardEvent true true true 0 true
+  cut edited ClipboardEvent true true true 0 true
+  input deleteByCut null false <br>
+  cuts true
+  left  <br> read
+  pasted "one two"
+one to read
+  beforecopy read ClipboardEvent true true true 0 true
+  copy true true false false ""
+  beforecut read ClipboardEvent true true true 0 true
+  cut true false false false ""
+  beforecopy read ClipboardEvent true true true 0 true
+  copy read ClipboardEvent true true true 0 true
+  copies true read
+  beforecut read ClipboardEvent true true true 0 true
+  cut read ClipboardEvent true true true 0 true
+  cuts true
+  left  <br> read
+  pasted "read"
+a field of its own
+  beforecopy TEXTAREA ClipboardEvent true true true 0 true
+  copy true true false false ""
+  beforecut TEXTAREA ClipboardEvent true true true 0 true
+  cut true true false false ""
+  beforecopy TEXTAREA ClipboardEvent true true true 0 true
+  copy TEXTAREA ClipboardEvent true true true 0 true
+  copies true of its own
+  pasted "of its own"
+a page that says it
+  beforecopy text ClipboardEvent true true true 0 true
+  copy true true false false ""
+  beforecut text ClipboardEvent true true true 0 true
+  cut true false false false ""
+  beforecopy text ClipboardEvent true true true 0 true
+  copy text ClipboardEvent true true true 0 true
+  copies true some bold text
+  pasted "said"
+nothing and a page that says it
+  beforecopy BODY ClipboardEvent true true true 0 true
+  copy true true false false ""
+  beforecut BODY ClipboardEvent true true true 0 true
+  cut true false false false ""
+  beforecopy BODY ClipboardEvent true true true 0 true
+  copy BODY ClipboardEvent true true true 0 true
+  copies true 
+  pasted "said too"

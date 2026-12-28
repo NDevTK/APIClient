@@ -6,7 +6,10 @@
 
 use crate::animation;
 use crate::event;
+use crate::event_timing;
 use crate::frames;
+use crate::largest_paint;
+use crate::layout_shift;
 use crate::media;
 use crate::member::web;
 use crate::paint_timing;
@@ -139,6 +142,17 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     ask_at(interpreter, mem, 0.0);
 }
 
+/// Whether one was asked for, or waits until the document is no longer render-blocked.
+pub fn is_due(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let of = mem.get(of(interpreter, mem));
+    of.is_framed != 0 || of.is_held != 0
+}
+
+/// Whether the last frame had a document with so many changes.
+pub fn has_seen(interpreter: &Interpreter<'_>, mem: &Mem, changes: u32) -> bool {
+    mem.get(of(interpreter, mem)).seen == changes
+}
+
 /// The frame that was asked for is there.
 pub fn has_come(mem: &mut Mem, r: Ref<Frames>) {
     mem.edit(r).is_framed = 0;
@@ -205,8 +219,11 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
             || is_open
                 && (of.anchored != 0
                     || paint_timing::waits(interpreter, mem)
+                    || layout_shift::waits(interpreter, mem)
                     || animation::may_begin(interpreter, mem)
-                    || shown::may_ask(interpreter, mem)));
+                    || shown::may_ask(interpreter, mem)))
+        // A picture that came is no change of the document.
+        || is_open && largest_paint::waits(interpreter, mem);
     let is_asked = mem.get(all).blocking == 0 && kept::has_candidates(mem, document);
     if is_changed || is_asked || smil::waits(interpreter, mem) || kept::is_unseen(mem, document) {
         ask(interpreter, mem);
@@ -221,6 +238,13 @@ pub fn has_moved(interpreter: &Interpreter<'_>, mem: &mut Mem, before: u32) {
         of.still = before;
     }
     of.moved = count;
+}
+
+/// How many changes the document had before the last ones, if animations made those.
+pub fn changes_of_page(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
+    let count = Changes::count(mem, window::document(interpreter, mem));
+    let of = mem.get(of(interpreter, mem));
+    if of.moved == count { of.still } else { count }
 }
 
 /// The elements that are others since a document had so many changes, if animations alone made all of these.
@@ -380,6 +404,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const ANCHORED: i32 = 18;
     const CLOSES: i32 = 19;
     const PAINTS: i32 = 20;
+    const TIMES: i32 = 21;
+    const LARGEST: i32 = 22;
+    const SHIFTS: i32 = 23;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
@@ -593,9 +620,21 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             false => s.run(web(s.interpreter.store).comes_near, [], GOT, PAINTS),
         },
         PAINTS => match paint_timing::waits(s.interpreter, s.mem) {
-            true => s.run(web(s.interpreter.store).paints, [], GOT, SETTLES),
-            false => s.to(SETTLES),
+            true => s.run(web(s.interpreter.store).paints, [], GOT, LARGEST),
+            false => s.to(LARGEST),
         },
+        LARGEST => match largest_paint::waits(s.interpreter, s.mem) {
+            true => s.run(web(s.interpreter.store).largest, [], GOT, SHIFTS),
+            false => s.to(SHIFTS),
+        },
+        SHIFTS => match layout_shift::waits(s.interpreter, s.mem) {
+            true => s.run(web(s.interpreter.store).shifts, [], GOT, TIMES),
+            false => s.to(TIMES),
+        },
+        TIMES => {
+            event_timing::painted(s.interpreter, s.mem);
+            s.to(SETTLES)
+        }
         _ => {
             let done = s.number(DONE) as u32;
             let Some(now) = nth(s, done) else {

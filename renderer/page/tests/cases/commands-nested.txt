@@ -1,0 +1,34 @@
+# Google Chrome for Testing 159.0.8154.112
+beforecopy true true false
+beforecut true true false
+beforepaste true true false
+copy true true false
+cut true true false
+paste true true false
+nested copy true area BODY0 BODY0 ["one two",0,7,"eight"] beforecopy area; copy area; beforecopy area; in copy copy: true false
+nested before copy true area BODY0 BODY0 ["one two",0,7,"eight"] beforecopy area; beforecopy area; in beforecopy copy: true false; copy area
+nested text insertText true area BODY0 BODY0 ["x",1,1,"eight"] input area; in input insertText: true false
+nested in the host insertText true host #text3 #text3 ["x",1,1,"eixght"] input host; in input insertText: true false
+nested look insertText true host #text3 #text3 ["x",1,1,"eixxght"] input host; in input selectAll: true false
+again insertText true host #text4 #text4 ["x",1,1,"eixzxght"] input host
+all of the host selectAll true host #text0 #text8 ["x",1,1,"eixzxght"] selectstart host
+none of it unselect true host none ["x",1,1,"eixzxght"] 
+all selectAll true host BODY0 #text2 ["x",1,1,"eixzxght"] selectstart 
+none unselect true host none ["x",1,1,"eixzxght"] 
+all of nothing selectAll true host #text0 #text8 ["x",1,1,"eixzxght"] selectstart host
+all of a field selectAll true area BODY0 BODY0 ["x",0,1,"eixzxght"] selectstart area; select area
+all of a field that has no focus selectAll true body BODY0 BODY0 ["x",0,1,"eixzxght"] selectstart area; select area
+none of a field unselect true body none ["x",0,1,"eixzxght"] 
+copy true, cut true, paste false, selectAll true, unselect true, insertText true, delete true, forwardDelete true, print true, findString true, indent true, justifyLeft true, transpose true, nothing false
+true false false
+a area BODY0 BODY0 ["x",0,1,"eixzxght"] select area; focus area; selectstart area; select area
+c area BODY0 BODY0 ["x",0,1,"eixzxght"] beforecopy area; copy area
+x area BODY0 BODY0 ["",0,0,"eixzxght"] beforecut area; cut area; beforeinput area; input area
+Control area BODY0 BODY0 ["",0,0,"eixzxght"] 
+a host #text0 #text8 ["",0,0,"eixzxght"] blur area; focus host; selectstart #text; selectstart host
+c host #text0 #text8 ["",0,0,"eixzxght"] beforecopy host; copy host
+x host DIV0 DIV0 ["",0,0,"<br>"] beforecut host; cut host; beforeinput host; input host
+Control host DIV0 DIV0 ["",0,0,"<br>"] 
+c body #text2 #text2 ["",0,0,"<br>"] blur host; selectstart #text; beforecopy said; copy said
+x body #text2 #text2 ["",0,0,"<br>"] beforecut said; cut said
+Control body #text2 #text2 ["",0,0,"<br>"] 

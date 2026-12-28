@@ -452,7 +452,7 @@ fn attribute_of(
 }
 
 /// Runs this in another realm.
-pub(crate) fn within<R>(
+pub fn within<R>(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     realm: Ref<Realm>,

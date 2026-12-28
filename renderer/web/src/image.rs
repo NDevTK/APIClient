@@ -12,6 +12,9 @@ use crate::security_policy;
 use crate::source_set::{self, Selected};
 use crate::{element, exception, platform, tasks, view, window};
 use renderer_css::hints;
+use renderer_css::style::Style;
+use renderer_css::value::Item;
+use renderer_css::value_text::between_commas;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Space, Tree, attributes};
 use renderer_heap::{Mem, Ref, Value, record};
@@ -205,10 +208,11 @@ pub fn part(
         return answer;
     };
     let whole = ImageFile::read(mem, *mem.get(row).cells);
+    let loaded = ImageFile::loaded(mem, *mem.get(row).cells);
     match reads(interpreter).filter(|_| whole.sides.is_some()) {
         Some(reads) => {
             let part = reads.part(whole.name, &own);
-            part.map_or(Value::NULL, |part| request::image(mem, &part))
+            part.map_or(Value::NULL, |part| request::image(mem, &part, loaded))
         }
         None => answer,
     }
@@ -517,9 +521,7 @@ fn answered_size(mem: &Mem, of: Ref<Request>) -> Option<[f64; 2]> {
 
 /// Whether an answer is an SVG file.
 fn is_drawing(mem: &Mem, of: Ref<Request>) -> bool {
-    let answer = of.some().map(|of| mem.get(of).answer);
-    let row = answer.and_then(|answer| answer.as_handle::<{ tag::STATE }, Row>());
-    row.is_some_and(|row| ImageFile::read(mem, *mem.get(row).cells).sides.is_some())
+    ImageFile::of_answer(mem, of).is_some_and(|file| file.sides.is_some())
 }
 
 /// HTML §4.8.4.1 "density-corrected natural width and height".
@@ -637,10 +639,69 @@ pub fn is_missing(store: &Store, mem: &Mem, r: Ref<Node>, key: Name, has_text: b
 pub fn shown(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(ImageFile, f64)> {
     let kept = property::kept(store, mem, r, key)?;
     let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
-    let shown = mem.get(mem.get(kept).shown.some()?).answer;
-    let image = *mem.get(shown.as_handle::<{ tag::STATE }, Row>()?).cells;
+    let file = ImageFile::of_answer(mem, mem.get(kept).shown)?;
     let density = mem.get(kept).density.as_number().expect("a number");
-    Some((ImageFile::read(mem, image), density))
+    Some((file, density))
+}
+
+/// A picture as `largest_paint` weighs it.
+pub struct Painted {
+    pub address: Value,
+    /// When it was there, by the clock of its path.
+    pub loaded: f64,
+    pub size: [f64; 2],
+    /// How many bytes its file has.
+    pub bytes: f64,
+    /// Whether it is as good in any size.
+    pub is_drawing: bool,
+    /// Which layer of the ground it is, or none of the element's own.
+    pub layer: Option<usize>,
+}
+
+/// The pictures that an element with this style has painted: its own, and those of its ground.
+pub fn painted(
+    store: &Store,
+    mem: &Mem,
+    (r, key): (Ref<Node>, Name),
+    images: Ref<Map>,
+    style: &Style,
+) -> Vec<Painted> {
+    let of = |address: Value, answer: Value, layer: Option<usize>| {
+        let cells = *mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
+        let file = ImageFile::read(mem, cells);
+        Some(Painted {
+            address,
+            loaded: ImageFile::loaded(mem, cells),
+            size: file.size,
+            bytes: file.bytes as f64,
+            is_drawing: file.sides.is_some(),
+            layer,
+        })
+    };
+    let own = || {
+        let kept = property::kept(store, mem, r, key)?;
+        let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
+        let shown = mem.get(mem.get(kept).shown.some()?);
+        match shown.purpose() {
+            // A video has no picture yet.
+            Use::Media => None,
+            _ => of(shown.address, shown.answer, None),
+        }
+    };
+    let value = style.named("background-image");
+    let layers = between_commas(value.items());
+    let named = layers
+        .iter()
+        .enumerate()
+        .filter_map(|(layer, items)| match items {
+            [Item::Url(at)] => {
+                let address = value.values().texts[*at as usize].to_string();
+                let (found, _) = entry(store, mem, images, (&address, false))?;
+                of(Value::name(store.name(&address).0), found, Some(layer))
+            }
+            _ => None,
+        });
+    own().into_iter().chain(named).collect()
 }
 
 /// What an `image` in a drawing shows, or none while it comes. `key`: `Thread::image`.

@@ -185,6 +185,7 @@ impl Drawings {
         Some(ImageFile {
             size,
             name: 0,
+            bytes: file.len() as u64,
             sides: Some(sides(&self.store, &world, root)),
         })
     }
