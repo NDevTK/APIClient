@@ -3,6 +3,7 @@
 
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
+use crate::timing::Timing;
 use crate::windows::{Change, Navigable, Post};
 use crate::{Bytes, Document, Field, List, Piece, Str, ToRenderer, Wrong};
 
@@ -45,6 +46,10 @@ record! {
         pub window: Window,
         /// When the page begins, in milliseconds since 1970, which its clock counts from.
         pub time: u64,
+        /// How much earlier the navigation began that led to it, in tenths of a millisecond, how that did, and what is said of its request.
+        pub lead: u32,
+        pub how: NavigationType,
+        pub timing: Timing,
         /// The value of the response's header `Refresh`, or empty.
         pub refresh: Text,
         /// The status of its response, and 0 where none brought it.
@@ -62,6 +67,16 @@ record! {
         /// of the former tells.
         pub seed: u64,
         pub secret: [u64; 4],
+    }
+}
+
+choice! {
+    /// Navigation Timing §4.4 "navigation type".
+    pub enum NavigationType {
+        Navigates = 1,
+        Reloads = 2,
+        /// To an entry of the session history.
+        Traverses = 3,
     }
 }
 
@@ -625,6 +640,9 @@ impl Opens {
             before: 0,
             behind: 0,
             time: 0,
+            lead: 0,
+            how: NavigationType::Navigates,
+            timing: Timing::none(),
             browser: Browser {
                 user_agent: Str::new("")?,
                 platform: Str::new("")?,

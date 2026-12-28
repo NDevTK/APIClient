@@ -601,7 +601,7 @@ pub fn begin_again(
     (of.creator, of.fonts, of.container) = (creator, Ref::NONE, container);
     of.policy = policy;
     let tasks = of.tasks;
-    tasks::begins_again(mem, tasks);
+    tasks::begins_again(interpreter.store, mem, tasks);
     if text::has_parts(interpreter.store, mem, address) {
         set_address(interpreter, mem, address);
     }

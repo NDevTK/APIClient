@@ -791,7 +791,8 @@ impl Session {
         let stream = response.as_ref().ok().and_then(|of| of.stream);
         let is_posted = response.as_ref().is_ok_and(|of| of.is_posted);
         let opaque = self.zone.opaque();
-        match response.map(|response| visit::document(&entry.address, response, opaque)) {
+        let how = self.tabs[tab].history.how();
+        match response.map(|response| visit::document(&entry.address, response, how, opaque)) {
             Ok(None) => {
                 self.tabs[tab].history.stop();
                 self.lets_go(stream);
@@ -1063,6 +1064,7 @@ impl Session {
                 from,
                 body: document.body,
                 stream: document.stream,
+                length: document.length,
                 is_anew: self.tabs[tab].is_anew,
             };
             let area = self.view.as_ref().map_or([0; 2], |view| view.areas[0]);
@@ -1171,6 +1173,9 @@ impl Session {
             browser: browser()?,
             window,
             time: solving::now(),
+            lead: u32::try_from(document.began.elapsed().as_micros() / 100).unwrap_or(u32::MAX),
+            how: document.how.clone(),
+            timing: document.timing.clone(),
             refresh: Str::new(&document.refresh[..])?,
             status: document.status.into(),
             policies: List::new(policies.collect::<Option<_>>()?)?,

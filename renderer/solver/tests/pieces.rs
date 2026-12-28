@@ -1,7 +1,7 @@
 //! A document whose text comes in pieces: each path reads each piece at the moment it came, and goes on with its timers, its requests and
 //! its scripts in between.
 
-use renderer_solver::{Answer, Ask, Came, Explorer, Reply, Visit, Waits};
+use renderer_solver::{Answer, Ask, Came, Explorer, Reply, Sizes, TextPiece, Visit, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -36,9 +36,9 @@ fn run(pieces: &[(&str, f64)], late: bool, ceiling: usize) -> Vec<Vec<String>> {
             continue;
         }
         match pieces.next() {
-            Some((piece, at)) => explorer.reads(Some(piece), *at),
+            Some((piece, at)) => explorer.reads(TextPiece::Text(piece), *at),
             None if !has_ended => {
-                explorer.reads(None, 100.0);
+                explorer.reads(TextPiece::End(Sizes::default()), 100.0);
                 has_ended = true;
             }
             None if matches!(waits, Waits::Nothing | Waits::Again(4..)) => break,

@@ -8,9 +8,10 @@
 //! Absence shows as: of a page whose script writes others, those behind the first are asked for one by one.
 
 use crate::address::{self, Resolved};
+use crate::document;
 use crate::links;
 use crate::referrer;
-use crate::request::{self, How, Use};
+use crate::request::{self, Ahead, How, Use};
 use crate::script::{self, Sort};
 use crate::security_policy;
 use crate::sheets;
@@ -95,8 +96,31 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
             let policy =
                 referrer::ahead(interpreter, mem, r, u16::from(mem.get(all).scouted_policy));
             let given = ([integrity, nonce, policy], true);
-            request::ask_ahead(interpreter, mem, purpose, to, how, given);
+            let out = request::ask_ahead(interpreter, mem, purpose, to, how, given);
+            if let Some(out) = out {
+                let what = is_for(interpreter, mem, r, purpose);
+                request::is_ahead_for(mem, out, what);
+            }
         }
+    }
+}
+
+fn is_for(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>, purpose: Use) -> Ahead {
+    let has = |name| {
+        let name = QName::plain(interpreter.store.name(name));
+        attributes::get(mem, r, name).is_some()
+    };
+    let of = mem.get(r);
+    if links::may_load(mem, r) {
+        let is_first = document::body(mem, of.owner()).is_none();
+        return match purpose.is_style() && is_first {
+            true => Ahead::BlockingLink,
+            false => Ahead::Link,
+        };
+    }
+    match purpose == Use::Async && !has("async") && !has("defer") {
+        true => Ahead::BlockingScript,
+        false => Ahead::Other,
     }
 }
 

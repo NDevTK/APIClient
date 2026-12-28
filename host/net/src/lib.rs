@@ -15,6 +15,7 @@ pub mod dns_client_sockets;
 pub mod dns_config_service_linux;
 pub mod dns_socket_protocol;
 pub mod host_resolver_system_task;
+pub mod load_timing;
 pub mod protocol;
 pub mod proxy;
 pub mod proxy_auth;
@@ -41,6 +42,7 @@ use apiclient_net_stack::base::net_errors_posix::map_io_error;
 #[cfg(windows)]
 use apiclient_net_stack::base::net_errors_win::map_io_error;
 use apiclient_net_stack::http::http_response_headers::HttpResponseHeaders;
+use load_timing::LoadTiming;
 use protocol::{FromProcess, ToProcess};
 pub use proxy_auth::CredentialState;
 use stream::FromStream;
@@ -102,6 +104,9 @@ pub struct Reply {
     pub protocol: Protocol,
     pub headers: Vec<Header>,
     pub body: Vec<u8>,
+    pub timing: LoadTiming,
+    /// How long the body was before its codings, or 0 of one that streams, whose `FromStream::Ended` says it.
+    pub encoded_length: u64,
 }
 
 /// url::kMaxURLChars (url/url_constants.h at 159.0.8154.112), the longest URL Chromium passes between processes:

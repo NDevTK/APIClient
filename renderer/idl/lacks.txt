@@ -183,6 +183,10 @@ Touch.altitudeAngle
 Touch.azimuthAngle
 Touch.touchType
 TouchEvent.getModifierState
+VisibilityStateEntry.duration
+VisibilityStateEntry.entryType
+VisibilityStateEntry.name
+VisibilityStateEntry.startTime
 Window.fence
 Window.getDigitalGoodsService
 Window.maximize

@@ -14,6 +14,7 @@ use crate::headers::{Guard, Headers};
 use crate::image;
 use crate::imports;
 use crate::links;
+use crate::load_timing;
 use crate::member::{Played, Thread, web};
 use crate::module;
 use crate::picture_document;
@@ -24,6 +25,7 @@ use crate::security_policy;
 use crate::sheets;
 use crate::svg_files;
 use crate::tasks;
+use crate::visit::TextPiece;
 use crate::web_socket::{self, Heard};
 use crate::window;
 use crate::worker;
@@ -67,7 +69,8 @@ record! {
         says: u32,
         /// The promise of `fetch()`, the XMLHttpRequest that sent it, or a hole.
         pub promise: Value,
-        /// The module script that waits for it, or the classic one that came of it: `module::Script`, or a hole.
+        /// The module script that waits for it, or the classic one that came of it: `module::Script`, or a hole. Of one whose answer comes in
+        /// pieces the row that `load_timing` made as that began.
         pub module: Value,
         pub method: Value,
         /// The serialized URL.
@@ -82,7 +85,7 @@ record! {
         /// 1 for one that nobody is told of: the browser answers it itself (`here`), or it has the answer of another (`joins`), and
         /// `JOINED` while it waits for that.
         is_here: u32,
-        /// 1 while it was asked for ahead of its element: `ask_ahead`.
+        /// Of one that was asked for ahead of its element (`ask_ahead`) what asked, an `Ahead`, and else 0.
         is_ahead: u32,
         /// Those that get this one's answer too.
         followers: List<Value>,
@@ -104,10 +107,9 @@ record! {
         /// 1 for one of a module worker before that runs, which its owner asks for: HTML §8.1.4.2 "fetch a module worker script graph".
         is_owners: u16,
         /// 1 for an image that nobody waits for any more: its answer is for others that ask for the same.
-        is_left: u32,
+        is_left: u16,
         /// 1 for a script that a parser put in the document: "parser metadata" is "parser-inserted".
-        pub is_parsers: u32,
-        gap: u32,
+        pub is_parsers: u16,
         /// "Cryptographic nonce metadata", or a hole.
         pub nonce: Value,
         pub integrity: Value,
@@ -119,6 +121,8 @@ record! {
         pub answer: Value,
         /// The body of its answer, where the head came before the rest.
         pub coming: Ref<Coming>,
+        /// When it was sent, by the clock of the path.
+        pub asked: f64,
     }
 }
 
@@ -567,8 +571,8 @@ pub enum Comes {
     Head(Reply),
     Bytes(Vec<u8>),
     Ends(Ends),
-    /// The next piece of the text of the page's own document, or none for its end. No request of the page waits for it.
-    Markup(Option<Name>),
+    /// Of the text of the page's own document. No request of the page waits for it.
+    Markup(TextPiece<Name>),
     /// It is a network error since an address behind a redirect did not match these of [`Sent::guards`].
     Forbidden(Vec<u32>),
 }
@@ -578,7 +582,7 @@ impl Comes {
     pub fn is_last(&self) -> bool {
         match self {
             Comes::Socket(heard) => heard.is_last(),
-            Comes::Ends(_) | Comes::Forbidden(_) | Comes::Markup(None) => true,
+            Comes::Ends(_) | Comes::Forbidden(_) | Comes::Markup(TextPiece::End(_)) => true,
             Comes::Head(_) | Comes::Bytes(_) | Comes::Markup(_) => false,
         }
     }
@@ -677,7 +681,7 @@ pub fn ask_ahead(
     if let Some(place) = place_ahead(interpreter, mem, r) {
         return mem.get(all).ahead.get(mem, place).map(request);
     }
-    mem.edit(r).is_ahead = 1;
+    mem.edit(r).is_ahead = Ahead::Other as u32;
     match is_scanned {
         true if security_policy::blocks_ahead(interpreter, mem, r) => return None,
         true => send(interpreter, mem, r, false),
@@ -686,6 +690,35 @@ pub fn ask_ahead(
     let ahead = std::mem::take(&mut mem.edit(all).ahead).push(mem, value(r));
     mem.edit(all).ahead = ahead;
     Some(r)
+}
+
+/// What a request was made for that was sent ahead, as Resource Timing §4.3 asks: another thing, a link, or one of these for which the page is
+/// not painted, a link or a script.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum Ahead {
+    Other = 1,
+    Link,
+    BlockingLink,
+    BlockingScript,
+}
+
+/// This is what the request that `ask_ahead` gave is for, where it was not made before for something else.
+pub fn is_ahead_for(mem: &mut Mem, r: Ref<Request>, what: Ahead) {
+    if mem.get(r).is_ahead == Ahead::Other as u32 {
+        mem.edit(r).is_ahead = what as u32;
+    }
+}
+
+pub fn ahead_for(mem: &Mem, r: Ref<Request>) -> Option<Ahead> {
+    let all = [
+        Ahead::Other,
+        Ahead::Link,
+        Ahead::BlockingLink,
+        Ahead::BlockingScript,
+    ];
+    all.into_iter()
+        .find(|what| *what as u32 == mem.get(r).is_ahead)
 }
 
 /// Where among those that were asked for ahead the one stands that asks for the same as this.
@@ -764,6 +797,7 @@ pub fn client(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Ref<
 pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_blocked: bool) {
     let site = window::site(interpreter, mem);
     let id = mem.get(site).requests.len() + 1;
+    mem.edit(r).asked = interpreter.now(mem);
     mem.edit(r).id = id;
     let me = value(r);
     let is_image = is_image(mem.get(r).purpose());
@@ -984,6 +1018,10 @@ pub fn is_said(mem: &mut Mem, r: Ref<Request>) {
 /// Nobody waits for the answer of the request any more, and who sends it is told so. The answer of an image is for others that ask for
 /// the same.
 pub fn cancel(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let is_out = is_open(mem, r) && mem.get(r).id != 0 && is_told(mem, r);
+    if is_out && mem.get(r).purpose() != Use::Image {
+        load_timing::gives_up(interpreter, mem, r);
+    }
     if is_left(interpreter, mem, r) {
         does(interpreter, mem, r, Says::Drops, Value::NULL);
     }

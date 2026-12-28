@@ -5,11 +5,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use apiclient_net::load_timing::{ConnectTiming, LoadTiming};
 use apiclient_net::protocol::FromProcess;
 use apiclient_net::stream::{CAPACITY, FromStream};
 use apiclient_net::{Header, PrivacyMode, Protocol, Reply, Request, SendError};
 use apiclient_net_stack::base::elements_upload_data_stream::ElementsUploadDataStream;
+use apiclient_net_stack::base::load_timing_info::LoadTimingInfo;
 use apiclient_net_stack::base::net_errors::{NetError, OK, error_to_string};
+use apiclient_net_stack::base::time::TimeTicks;
 use apiclient_net_stack::base::upload_bytes_element_reader::UploadBytesElementReader;
 use apiclient_net_stack::base::upload_data_stream::UploadDataStream;
 use apiclient_net_stack::http::http_connection_info::HttpConnectionInfo;
@@ -58,6 +61,7 @@ pub struct Send {
 /// One Send, from its start to its answer, and to the last byte of a body that streams.
 pub struct UrlLoader {
     job: UrlRequestHttpJob,
+    began: TimeTicks,
     /// Whether its Written was stated.
     is_written: bool,
     streams: bool,
@@ -68,6 +72,7 @@ pub struct UrlLoader {
 impl UrlLoader {
     /// Starts send `id` on `pool`.
     pub fn start(pool: &Rc<Pool>, id: u64, send: &Send) -> UrlLoader {
+        let began = pool.now_ticks();
         let job = UrlRequestHttpJob::start(
             pool,
             id,
@@ -82,6 +87,7 @@ impl UrlLoader {
         }
         UrlLoader {
             job,
+            began,
             is_written: false,
             streams: send.streams,
             is_answered: false,
@@ -104,7 +110,7 @@ impl UrlLoader {
                 && let Some(head) = self.job.head()
             {
                 self.is_answered = true;
-                let reply = reply(head, Vec::new());
+                let reply = reply(self.began, head, (Vec::new(), 0));
                 tell(FromProcess::Reply { id, reply });
             }
             let bytes = self.job.take_body();
@@ -118,7 +124,7 @@ impl UrlLoader {
         };
         let refusal = pool.take_refusal(id);
         let end = match done {
-            OK => Ok(()),
+            OK => Ok(self.job.encoded_length()),
             error => Err(network_error(error, refusal)),
         };
         tell(match end {
@@ -126,10 +132,10 @@ impl UrlLoader {
                 let message = FromStream::Ended(end);
                 FromProcess::Stream { id, message }
             }
-            Ok(()) => {
+            Ok(length) => {
                 let head = self.job.head();
                 let head = head.expect("a job that ended OK read its final head");
-                let reply = reply(head, self.job.take_body());
+                let reply = reply(self.began, head, (self.job.take_body(), length));
                 FromProcess::Reply { id, reply }
             }
             Err(error) => FromProcess::Error { id, error },
@@ -150,8 +156,10 @@ impl UrlLoader {
 }
 
 /// The protocol's Reply of a response with this head and body.
-fn reply(head: Head, body: Vec<u8>) -> Reply {
+fn reply(began: TimeTicks, head: Head, (body, encoded_length): (Vec<u8>, u64)) -> Reply {
     Reply {
+        timing: timing(began, &head.timing),
+        encoded_length,
         status: head.status,
         protocol: match head.connection_info {
             HttpConnectionInfo::Http0_9 => Protocol::Http09,
@@ -169,6 +177,29 @@ fn reply(head: Head, body: Vec<u8>) -> Reply {
             .collect(),
         status_text: head.status_text,
         body,
+    }
+}
+
+/// The times of a load that began then.
+fn timing(began: TimeTicks, of: &LoadTimingInfo) -> LoadTiming {
+    // A time that was not taken is that of the beginning, and so is one before it, as of a connection that was asked for by another.
+    let since = |time: TimeTicks| u64::try_from((time - began).in_microseconds()).unwrap_or(0);
+    let connect = &of.connect_timing;
+    let has = |time: TimeTicks| !time.is_null();
+    LoadTiming {
+        connection: has(connect.connect_start).then(|| ConnectTiming {
+            lookup: has(connect.domain_lookup_start).then(|| {
+                [
+                    since(connect.domain_lookup_start),
+                    since(connect.domain_lookup_end),
+                ]
+            }),
+            connect: [since(connect.connect_start), since(connect.connect_end)],
+            secure: has(connect.ssl_start).then(|| since(connect.ssl_start)),
+        }),
+        request_start: since(of.send_start),
+        response_start: since(of.receive_headers_start),
+        head_start: since(of.receive_non_informational_headers_start),
     }
 }
 
@@ -244,8 +275,13 @@ mod tests {
                 (b"b".to_vec(), b"1".to_vec()),
                 (b"a".to_vec(), b"2".to_vec()),
             ],
+            timing: LoadTimingInfo {
+                send_start: TimeTicks::from_microseconds(70),
+                ..LoadTimingInfo::default()
+            },
         };
-        let r = reply(head, b"ok".to_vec());
+        let r = reply(TimeTicks::from_microseconds(50), head, (b"ok".to_vec(), 2));
+        assert_eq!((r.timing.request_start, r.timing.connection), (20, None));
         assert_eq!(r.protocol, Protocol::H2);
         assert_eq!(r.headers[0].name, b"b");
         assert_eq!(r.headers[1].name, b"a");

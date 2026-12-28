@@ -19,6 +19,7 @@ mod downloads;
 mod egress_list;
 mod embeds;
 mod fetch;
+mod fetch_timing;
 mod file_chooser;
 mod find_bar;
 mod font_service;
