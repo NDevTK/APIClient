@@ -218,7 +218,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
     match choice {
         Choice::Copies | Choice::Cuts => {
             let is_cut = Value::boolean(choice == Choice::Cuts);
-            s.run_last(web(store).copies, [is_cut])
+            s.run_last(web(store).copies, [is_cut, Value::FALSE])
         }
         Choice::SelectsAll => {
             let at = keys::target(s);
