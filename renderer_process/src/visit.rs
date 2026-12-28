@@ -5,11 +5,11 @@ use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
 use apiclient_messages::visit::{
-    self as told, Area, Bounds, Choice, Copied, DIALOG, Delta, Dialog, Did, Disposition, Header,
-    How, Input as Given, Item, Menu, Opens, Owner, PIECE, Place, Rows, Size, Stores, Target,
-    Window as Sizes, Zoom,
+    self as told, Area, Bounds, Choice, Copied, DIALOG, Delta, Dialog, Did, Disposition, Goes,
+    Header, How, Input as Given, Item, Menu, Opens, Owner, PIECE, Place, Rows, Size, Stores,
+    Target, Window as Sizes, Zoom,
 };
-use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
+use apiclient_messages::windows::{Change, Entered as Stated, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str, custom_data};
 use encoding::Encoding;
 use raster::image::Pixels;
@@ -17,7 +17,8 @@ use renderer_solver::{
     Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Copied as Copies,
     Did as Done, Disposition as Stands, Edit, Entry, Flags, Framing, Happened, Hints,
     How as Entered, Inherited, Input, Keys, Left, Navigated, NavigationType, Noted, Permits,
-    Permitted, Pointer, Says, Sender, Sent, Sizes as Lengths, Timing, Typed, Visit, Window, others,
+    Permitted, Pointer, Says, Sender, Sent, Sizes as Lengths, Steps, Timing, Typed, Visit, Window,
+    others,
 };
 
 /// What the person allows, in the page's terms.
@@ -278,11 +279,30 @@ pub fn done(own: u32, input: &Given) -> Input {
         Given::EndsComposing => Input::EndsComposing,
         Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
-        Given::Goes { delta } => Input::Goes(delta.0),
+        Given::History {
+            window,
+            at,
+            count,
+            is_joint,
+            heard,
+        } => Input::History {
+            window: window.0,
+            steps: Steps {
+                at: *at,
+                count: *count,
+            },
+            is_joint: *is_joint,
+            heard: *heard,
+        },
         Given::Windows { change } => Input::Windows(became(change)),
-        Given::FrameGoes { window, number } => Input::FrameGoes {
+        Given::FrameGoes {
+            window,
+            number,
+            is_first,
+        } => Input::FrameGoes {
             window: window.0,
             number: *number,
+            is_first: *is_first,
         },
         Given::Moves { address, replaces } => Input::Moves {
             window: own,
@@ -343,11 +363,13 @@ fn became(of: &Change) -> Became {
             around,
             place,
             name,
+            entered: _,
         } => Became::Enters {
             window: window.0,
             around: around.0,
             place: *place,
             name: name.to_string(),
+            entered: others::Entered::Script,
         },
         Change::Named { window, name } => Became::Named {
             window: window.0,
@@ -395,11 +417,17 @@ fn change(of: Became) -> Change {
             around,
             place,
             name,
+            entered,
         } => Change::Enters {
             window: Navigable(window),
             around: Navigable(around),
             place,
             name: Str::cut(&name),
+            entered: match entered {
+                others::Entered::Script => Stated::Script,
+                others::Entered::Asks => Stated::Asks,
+                others::Entered::Rests => Stated::Rests,
+            },
         },
         Became::Named { window, name } => Change::Named {
             window: Navigable(window),
@@ -436,6 +464,40 @@ fn goes(of: &others::PortGoes) -> ports::Goes {
         is_new: of.is_new,
         heard: of.heard,
     }
+}
+
+/// What the page does for a traversal of its history.
+pub fn goes_on(of: Goes) -> Input {
+    Input::Goes(match of {
+        Goes::Within {
+            window,
+            delta,
+            address,
+            state,
+            at,
+        } => renderer_solver::Goes::Within {
+            window: window.0,
+            delta: delta.0,
+            address: address.to_string(),
+            state: state.to_vec(),
+            at: at,
+        },
+        Goes::Frame { window, state } => renderer_solver::Goes::Frame {
+            window: window.0,
+            state: state.to_vec(),
+        },
+        Goes::Blank {
+            window,
+            address,
+            text,
+            is_first,
+        } => renderer_solver::Goes::Blank {
+            window: window.0,
+            address: address.to_string(),
+            markup: text.to_vec(),
+            is_first: is_first,
+        },
+    })
 }
 
 /// A message from a document of another renderer.
@@ -738,6 +800,17 @@ fn happened(of: Happened) -> Option<Did> {
                     delta: Delta(delta),
                 },
             },
+        },
+        Happened::FrameStands {
+            window,
+            address,
+            markup,
+            replaces,
+        } => Did::FrameStands {
+            window: Navigable(window),
+            address: Str::new(address)?,
+            text: Bytes::new(markup)?,
+            replaces,
         },
         Happened::Windows(of) => Did::Windows { change: change(of) },
         Happened::Posts(of) => Did::Posts {

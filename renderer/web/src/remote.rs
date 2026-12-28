@@ -361,7 +361,7 @@ fn method(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     match name_of(call, key) {
         Some("replace") => {
             let to = call.given(0);
-            goes(call, to, "execute 'replace' on 'Location'")?;
+            goes(call, to, true, "execute 'replace' on 'Location'")?;
         }
         Some("close") => {
             let frame = frames::at(part(call, FRAME));
@@ -393,7 +393,7 @@ fn set(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     match (name_of(call, call.given(1)), is_location) {
         (Some("location"), false) | (Some("href"), true) => {
             let to = call.given(2);
-            goes(call, to, "set a named property 'href' on 'Location'")?;
+            goes(call, to, false, "set a named property 'href' on 'Location'")?;
             Ok(Value::TRUE)
         }
         _ => Err(refused(call, "set", "on")),
@@ -401,7 +401,7 @@ fn set(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 }
 
 /// The frame navigates to the address, against the base of the document that asks. `did`: what a script did for that, for the message.
-fn goes(call: &mut Call<'_, '_>, to: Value, did: &str) -> Result<(), Stop> {
+fn goes(call: &mut Call<'_, '_>, to: Value, replaces: bool, did: &str) -> Result<(), Stop> {
     let frame = frames::at(part(call, FRAME));
     let to = match text::is_text(to) {
         true => to,
@@ -426,7 +426,12 @@ fn goes(call: &mut Call<'_, '_>, to: Value, did: &str) -> Result<(), Stop> {
             let error = exception::object(call.interpreter, call.mem, "SecurityError", &why);
             return Err(Stop::Throw(Value::object(error)));
         }
-        let r = history::request(call.interpreter, call.mem, to, &Aim::default());
+        // §7.2.4 "location-object navigate": the entry of a document that is still loading is not kept.
+        let aim = Aim {
+            replaces: replaces || frames::is_new(call.mem, frame),
+            ..Aim::default()
+        };
+        let r = history::request(call.interpreter, call.mem, to, &aim);
         frames::navigate(call.interpreter, call.mem, frame, r);
     }
     Ok(())
