@@ -364,6 +364,15 @@ impl World {
         self.fork_holding(&|_| Vec::new())
     }
 
+    /// `fork` for who only looks at this world for a while and lets go of what they saw: nothing is packed for them, as this world goes on
+    /// with the same blocks.
+    pub fn fork_to_show(&mut self) -> Root {
+        self.collect();
+        let stood = self.stack.settle(&mut self.mem);
+        self.mem.forget();
+        self.root(stood)
+    }
+
     /// `fork` for a replay: see `collect_holding`.
     #[doc(hidden)]
     pub fn fork_holding(&mut self, held: &dyn Fn(bool) -> Vec<Value>) -> Root {
@@ -394,7 +403,10 @@ impl World {
 
     fn part(&mut self) -> Root {
         let stood = self.pack();
-        self.mem.forget();
+        self.root(stood)
+    }
+
+    fn root(&mut self, stood: Stood) -> Root {
         let parted = Arc::new(Parted {
             at: self.mem.next,
             kept: std::mem::take(&mut self.kept),
