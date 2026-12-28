@@ -697,12 +697,13 @@ impl Examples {
     }
 
     /// Says of each part of the request that no path had what may stand there, and learns the values that it has: what is better now for parts of
-    /// records that were said before. `knows`: what the path knows of a run.
+    /// records that were said before. `knows`: what the path knows of a run. `learns`: whether it does the second.
     pub fn says(
         &mut self,
         store: &Store,
         record: &mut Record,
         knows: impl Fn(&Run) -> Knows,
+        learns: bool,
     ) -> Vec<Better> {
         let places = places(record);
         let runs = record.runs();
@@ -812,6 +813,9 @@ impl Examples {
         let method = whole(&record.method).unwrap_or_default();
         let said: Rc<str> = format!("{method} {path}").into();
         let mut better = Vec::new();
+        if !learns {
+            return better;
+        }
         self.learns_of(record, &path, &query, &places, &said, &mut better);
         self.has_things(&path, &mut better);
         if method == "GET" {

@@ -24,6 +24,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 pub use renderer_web::context_menu::Choice;
+use renderer_web::cookie;
 use renderer_web::filling;
 pub use renderer_web::filling::Sort as Entered;
 use renderer_web::frames::Frame;
@@ -40,8 +41,8 @@ pub use renderer_web::picker;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
-    Aim, Client, Destination, Filter, ImageFile, Parts, Reply, Says, Sent, Sides, SourceGuard, Use,
-    Wants, fragment_of,
+    Aim, Client, Destination, Filter, ImageFile, Parts, Parts as RequestParts, Reply, Says, Sent,
+    Sides, SourceGuard, Use, Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
 pub use renderer_web::root::{Around, Flags};
@@ -500,8 +501,18 @@ impl<'s> Pages<'s> {
         result
     }
 
+    /// Whether this world can be parked as it rests. While a layout is at work it goes on until that ends: a park has no boxes in it, and one
+    /// at each rest would have them begun for ever.
+    pub fn may_park(world: &World) -> bool {
+        !sheets::is_between(&world.mem)
+    }
+
     /// What a park of this world is to have beside it: the styles that it was in, which its records do not say.
     pub fn beside(&mut self, world: &mut World) -> Beside {
+        debug_assert!(
+            Self::may_park(world),
+            "a park waits for the end of the layout that has begun"
+        );
         self.interpreter.stand(&world.mem, Self::path(world));
         sheets::beside(&mut self.interpreter, &mut world.mem)
     }
@@ -663,6 +674,17 @@ impl<'s> Pages<'s> {
         self.at_top(world, |interpreter, mem| {
             let global = interpreter.intrinsic(mem, Intrinsic::Global);
             target::has(interpreter, mem, global, kind)
+        })
+    }
+
+    /// The page, of which no script ran yet, is one that opens now: with other draws, and with these cookies. What `document.cookie` reads
+    /// there. `Interpreter::skew` says when that is.
+    pub fn begins_anew(&mut self, world: &mut World, seed: u64, cookies: &[&str]) -> String {
+        let path = Pages::path(world);
+        let of = world.mem.edit(path);
+        (of.draws, of.secret) = (seed, [seed; 4]);
+        self.at_top(world, |interpreter, mem| {
+            cookie::anew(interpreter, mem, cookies)
         })
     }
 

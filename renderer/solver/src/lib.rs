@@ -6,6 +6,7 @@
 mod act;
 mod attack;
 mod breakout;
+mod compose;
 mod explorer;
 mod fact;
 mod in_place;
@@ -33,6 +34,7 @@ mod way;
 
 pub use attack::{Finding, Sink};
 pub use breakout::breakouts;
+pub use compose::{Composed, Input as ComposeInput, Present};
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
 pub use network::{Ask, Came, Left, Marks};
 pub use person::{Finds, Input, Sender, Typed};

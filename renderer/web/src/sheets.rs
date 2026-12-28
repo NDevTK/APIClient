@@ -788,12 +788,18 @@ pub fn forget(mem: &mut Mem) {
 }
 
 /// What a park of the world has beside it: for each document that has styles how they stand to those of the last style change event.
-///
-/// Residual. Not covered: boxes that are not all made yet, which are let go, so that their making begins anew. The next diff parks between two
-/// pieces with what is finished. Absence shows as: a page whose layout is more than one piece that never gets on where it is parked at
-/// each rest.
 #[derive(Clone, Default, Debug)]
 pub struct Beside(pub Vec<(Ref<Node>, Stands)>);
+
+/// Whether the path is between two pieces of the layout of a document: a park lets go of the boxes that are made, so it waits for the last.
+pub fn is_between(mem: &Mem) -> bool {
+    let all = mem.derived::<All>();
+    let mut all = all.iter().flat_map(|all| &all.0);
+    all.any(|(document, of)| match of {
+        Of::Now(styled) => mem.stands(*document) && styled.boxes.is_between(),
+        Of::Before(_) => false,
+    })
+}
 
 /// Asked before the world is parked, which it changes nothing of.
 pub fn beside(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Beside {
