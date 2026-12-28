@@ -451,6 +451,7 @@ impl Interpreter<'_> {
     /// Whether `from` stands in a JSON text whose value there has no such property, so that another may be what the page expects.
     /// Of a text it does not say that, as pages look for members of theirs in any value that they are given, unless the text is all of the
     /// JSON: that is as well one that holds what the page looks for.
+    /// One that the path knows to be a text, a number or a boolean is no other.
     fn may_be_another(
         &mut self,
         mem: &mut Mem,
@@ -461,6 +462,9 @@ impl Interpreter<'_> {
         let Some(spot) = spot::of(mem, from) else {
             return false;
         };
+        if unknown::sort(mem, from).is_some_and(|sort| sort != Sort::Nothing) {
+            return false;
+        }
         let is_whole = mem.get(spot).above.is_none();
         let example = example.filter(|v| *v != Value::UNDEFINED && *v != Value::NULL);
         example.is_none_or(|v| {
