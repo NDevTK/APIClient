@@ -31,7 +31,8 @@ use renderer_web::editing::{frame_selection, text_finder};
 use renderer_web::select::Answers;
 pub use renderer_web::sheets::Styled;
 use renderer_web::{
-    canvas, document, frames, member, node, picker, rendering, scheme, sheets, window,
+    canvas, document, frames, member, node, pace, picker, rendering, scheme, sheets, visibility,
+    window,
 };
 use std::sync::Arc;
 use std::task::Poll;
@@ -240,10 +241,15 @@ impl One {
         mem: &mut Mem,
         (faces, parts, work): (&Shared, &mut Parts, &mut Work),
     ) -> Poll<There> {
+        let _zs = renderer_base::zz::scope(4);
         if !std::mem::replace(&mut self.is_begun, true) {
             boxes::part_for_picture(interpreter, mem);
         }
-        match boxes::for_picture(interpreter, mem, work) {
+        let zc = renderer_base::zz::cpu();
+        let zstep = boxes::for_picture(interpreter, mem, work);
+        renderer_base::zz::add(10, renderer_base::zz::cpu() - zc);
+        let zc = renderer_base::zz::cpu();
+        match zstep {
             Poll::Ready(There::Yes) => {}
             step => return step,
         }
@@ -381,6 +387,8 @@ impl One {
                 })
         });
         member::thread(interpreter).images = reads;
+        renderer_base::zz::add(11, renderer_base::zz::cpu() - zc);
+        let zc = renderer_base::zz::cpu();
         if let Some(shows) = self.shows.as_mut().filter(|_| step.is_ready()) {
             let next = moving::next(interpreter, mem, &styled, &mut faces.clone());
             let (next, seen) = next.unzip();
@@ -405,6 +413,43 @@ impl One {
                 count: 0,
                 scrolled: 0,
             });
+        }
+        renderer_base::zz::add(12, renderer_base::zz::cpu() - zc);
+        if step.is_ready() {
+            use renderer_base::zz;
+            zz::totals();
+            zz::ops();
+            let all = zz::dearest(false);
+            let sum = |is: &dyn Fn(usize) -> bool| -> f64 {
+                all.iter().filter(|of| is(of.0)).map(|of| of.2).sum()
+            };
+            let name = |at: usize| match at >= 1 << 15 {
+                true => format!("machine{}", at - (1 << 15)),
+                false => {
+                    let native = store.tables.native(at as u32);
+                    format!("{:?}.{}", native.home, native.name)
+                }
+            };
+            zz::say(&format!(
+                "M at {:.0} script {:.1} natives {:.1} machines {:.1} | {}",
+                zz::now(),
+                zz::script() as f64 / 1e6,
+                sum(&|at| at < 1 << 15),
+                sum(&|at| at >= 1 << 15),
+                all.iter()
+                    .take(45)
+                    .map(|(at, count, ms)| format!("{}:{count}:{ms:.1}", name(*at)))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ));
+            zz::say(&format!(
+                "P at {:.0} doc {:?} boxes {:.2} paint {:.2} moving {:.2}",
+                zz::now(),
+                self.document,
+                zz::take(10),
+                zz::take(11),
+                zz::take(12)
+            ));
         }
         step
     }
@@ -493,7 +538,7 @@ impl Pages<'_> {
         self.at_root(world, number, follows)?
     }
 
-    /// What a picture of a document would be of, or none while it is render-blocked or where it is gone.
+    /// What a picture of a document would be of, or none while it is render-blocked or hidden, or where it is gone.
     pub fn shows(&mut self, world: &mut World, number: u32) -> Option<Shows> {
         let shows = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
             let document = window::document(interpreter, mem);
@@ -502,11 +547,22 @@ impl Pages<'_> {
             shows[0] = mix(shows[0], Changes::count(mem, document));
             shows[1] = mix(shows[1], frames.scrolled);
             shows[4] = frames.wheels;
-            let waits =
-                tasks::is_render_blocked(interpreter, mem) || picker::waits(interpreter, mem);
+            let waits = tasks::is_render_blocked(interpreter, mem)
+                || visibility::is_hidden(interpreter, mem)
+                || picker::waits(interpreter, mem);
             (!waits).then_some(shows)
         };
         self.at_root(world, number, shows)?
+    }
+
+    /// Has a document have a frame at the next beat. Whether it had none to come.
+    pub fn asks_frame(&mut self, world: &mut World, number: u32) -> bool {
+        let asks = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
+            let is_new = !pace::is_framed(interpreter, mem);
+            rendering::ask(interpreter, mem);
+            is_new && pace::is_framed(interpreter, mem)
+        };
+        self.at_root(world, number, asks).unwrap_or_default()
     }
 
     /// The page goes on from the styles and the boxes that a picture of it made, unless it has made its own: the next picture then makes no more

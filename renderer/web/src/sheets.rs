@@ -844,6 +844,7 @@ pub fn back(interpreter: &mut Interpreter<'_>, mem: &mut Mem, beside: &Beside) {
 
 /// The styles of the page's document as it is now.
 pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
+    let _zs = renderer_base::zz::scope(1);
     let document = window::document(interpreter, mem);
     let seen = Changes::count(mem, document);
     let sizes = window::sizes(interpreter, mem);
@@ -939,6 +940,16 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let by = by.map(|(_, old)| rules.since(&old.rules));
     let is_kept = near.is_some() && by.as_ref().is_none_or(Option::is_some);
     let by = by.flatten();
+    if let Some(old) = &old {
+        renderer_base::zz::say(&format!(
+            "{} at {:.0} kept {is_kept} by {} near {}",
+            if is_kept { "u" } else { "U" },
+            renderer_base::zz::now(),
+            by.is_some(),
+            near.is_some(),
+        ));
+        _ = old;
+    }
     let old = match old {
         Some(old) if is_kept => Some(old),
         Some(old) => {
@@ -1344,6 +1355,7 @@ impl Styled {
 
     /// `Resolver::take_told`, once all changes are followed up.
     pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Vec<Ref<Node>>>> {
+        let _zs = renderer_base::zz::scope(2);
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
         let step = resolver.follow(&mut maker, &self.scopes, of, work);
@@ -1363,6 +1375,7 @@ impl Styled {
 
     /// Has what the changes reach made again.
     pub fn follow(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<()> {
+        let _zs = renderer_base::zz::scope(2);
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
         resolver.follow(&mut maker, &self.scopes, of, work)
@@ -1533,6 +1546,7 @@ impl Styled {
         pseudo: Option<Pseudo>,
         work: &mut Work,
     ) -> Poll<Arc<Style>> {
+        let _zs = renderer_base::zz::scope(2);
         let of = self.matching(answers);
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let style = resolver.style(&mut maker, &self.scopes, of, element, work);

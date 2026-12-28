@@ -458,8 +458,8 @@ pub struct Thread {
     pub notes: bool,
     /// Whether a person has the page before them, who answers its dialogs.
     pub has_person: bool,
-    /// The frame that shows what the person did last was made, and nobody has a picture of it yet.
-    pub is_answered: bool,
+    /// A frame of a document is over, and nobody has its picture yet.
+    pub has_frame: bool,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -1707,7 +1707,7 @@ pub fn tables(is_asked: bool) -> Tables {
             curves: HashMap::default(),
             notes: false,
             has_person: false,
-            is_answered: false,
+            has_frame: false,
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),
