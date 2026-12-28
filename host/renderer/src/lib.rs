@@ -24,7 +24,7 @@ use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use unread::Unread;
+use unread::{Reads, Unread};
 
 /// What came of a renderer's event.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -43,8 +43,10 @@ pub struct Renderer {
     peer: Peer,
     conversation: Conversation,
     unread: Unread,
-    /// It does not read what it is sent, which its next event says.
+    /// It does not read what it is sent.
     is_deaf: bool,
+    /// Nobody waits for it any more, which its next event says.
+    is_given_up: bool,
     is_broken: bool,
     /// The greatest number that a document has here.
     last: u32,
@@ -85,6 +87,7 @@ impl Renderer {
             conversation: Conversation::default(),
             unread: Unread::default(),
             is_deaf: false,
+            is_given_up: false,
             is_broken: false,
             last: 0,
             paths,
@@ -120,14 +123,39 @@ impl Renderer {
         self.unread();
     }
 
-    /// How many messages to it the channel has not taken whole. One that does not read is ended.
+    /// How many messages to it the channel has not taken whole. One that lets too much stand is ended.
     pub fn unread(&mut self) -> usize {
         let left = self.peer.unsent();
-        if !self.is_broken && !self.unread.is_read(left, Instant::now()) {
-            (self.is_deaf, self.is_broken) = (true, true);
-            self.peer.end(Duration::ZERO);
+        if !self.is_broken {
+            let reads = self.unread.reads(left, Instant::now());
+            self.is_deaf = reads != Reads::Well;
+            if reads == Reads::TooLittle {
+                self.gives_up();
+            }
         }
         left
+    }
+
+    /// Whether it reads nothing for long, though there is much. Who has it waits for it or gives it up.
+    pub fn is_deaf(&mut self) -> bool {
+        if self.is_deaf {
+            self.unread();
+        }
+        self.is_deaf
+    }
+
+    /// It is waited for as long once more.
+    pub fn waits(&mut self) {
+        self.unread.waits();
+        self.is_deaf = false;
+    }
+
+    /// It is ended, since it does not answer.
+    pub fn gives_up(&mut self) {
+        if !self.is_broken {
+            (self.is_given_up, self.is_broken) = (true, true);
+            self.peer.end(Duration::ZERO);
+        }
     }
 
     /// Gives it a document whole, with what that finds, to run for as much work within so many bytes of memory.
@@ -329,7 +357,7 @@ impl Renderer {
     pub fn hear(&mut self, event: PeerEvent) -> Vec<Event> {
         let heard = match event {
             PeerEvent::Ended(exit) => {
-                let broken = std::mem::take(&mut self.is_deaf).then_some(Broken::Unread);
+                let broken = std::mem::take(&mut self.is_given_up).then_some(Broken::Silent);
                 let broken = broken.map(Event::Broke).into_iter();
                 return broken.chain([Event::Ended(exit)]).collect();
             }

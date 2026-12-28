@@ -37,8 +37,8 @@ pub enum Broken {
     Frame(u32),
     /// It said more than the zone keeps of one renderer.
     Much,
-    /// It does not read what the zone says.
-    Unread,
+    /// It does not read what the zone says, or the person did not wait for it.
+    Silent,
     /// It ended its stream inside of a message.
     Cut,
 }

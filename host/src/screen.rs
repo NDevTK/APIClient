@@ -572,7 +572,7 @@ mod tests {
                     title: "a.test says".to_owned(),
                     said: "one\ntwo".to_owned(),
                     ok: "OK",
-                    may_cancel: true,
+                    cancel: page_dialog::CANCEL,
                     fields: vec![page_dialog::Field::plain(TextEdit::of_all("three"))],
                     rows: None,
                     at: 0,

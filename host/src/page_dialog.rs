@@ -22,7 +22,7 @@ use crate::file_chooser::PAGE;
 use crate::lettering::{Sheet, Type, plain};
 use crate::page_view::Place;
 use crate::screen::{BLUE, CHOSEN, FAINT, INK, MUTED, PAPER};
-use crate::solving::Root;
+use crate::solving::{PageId, Root};
 use crate::text_edit::TextEdit;
 
 /// What the window shows of one.
@@ -32,7 +32,7 @@ pub struct Shown {
     pub said: String,
     /// What stands on the button that the page or the person waits for, and whether there is another that cancels.
     pub ok: &'static str,
-    pub may_cancel: bool,
+    pub cancel: Option<&'static str>,
     /// What the person writes into, and which of them has the keys.
     pub fields: Vec<Field>,
     pub at: usize,
@@ -98,6 +98,8 @@ pub enum By {
     SignIn(SignIn),
     /// A control of a page, for files: see `file_chooser`.
     Files(Asker),
+    /// The zone, whether the person waits for a page that does not answer: see `solving::silent`.
+    Silent(PageId),
 }
 
 /// What waits for credentials.
@@ -113,8 +115,29 @@ impl By {
     pub fn asker(self) -> Option<Asker> {
         match self {
             By::Page(asker) => Some(asker),
-            By::Leave | By::Resend | By::SignIn(_) | By::Files(_) => None,
+            By::Leave | By::Resend | By::SignIn(_) | By::Files(_) | By::Silent(_) => None,
         }
+    }
+}
+
+/// What most have on the button that cancels.
+pub const CANCEL: Option<&str> = Some("Cancel");
+
+/// The box over a page that does not answer, in the words of Chrome's (chrome/browser/ui/views/hung_renderer_view.cc). `frame`: the host of the
+/// document in it that does not, where that is not its own, and the title of the page.
+pub fn waits(frame: Option<(&str, &str)>) -> Shown {
+    let mut said = "You can wait for it to become responsive or exit the page.".to_owned();
+    if let Some((host, title)) = frame {
+        said += &format!("\n{host}, in {title}.");
+    }
+    Shown {
+        title: "Page Unresponsive".to_owned(),
+        said,
+        ok: "Wait",
+        cancel: Some("Exit page"),
+        fields: Vec::new(),
+        at: 0,
+        rows: None,
     }
 }
 
@@ -124,7 +147,7 @@ pub fn sends_again() -> Shown {
         title: "Confirm Form Resubmission".to_owned(),
         said: "The page that you're looking for used information that you entered. Returning to that page might cause any action you took to be repeated. Do you want to continue?".to_owned(),
         ok: "Continue",
-        may_cancel: true,
+        cancel: CANCEL,
         fields: Vec::new(),
         at: 0,
         rows: None,
@@ -150,7 +173,7 @@ pub fn sign_in(info: &AuthChallengeInfo) -> Shown {
         title: "Sign in".to_owned(),
         said,
         ok: "Sign in",
-        may_cancel: true,
+        cancel: CANCEL,
         fields: vec![field("Username", false), field("Password", true)],
         at: 0,
         rows: None,
@@ -184,7 +207,7 @@ impl PageDialog {
             title,
             said,
             ok: "OK",
-            may_cancel: *kind != Dialog::Alert,
+            cancel: CANCEL.filter(|_| *kind != Dialog::Alert),
             fields: match kind {
                 Dialog::Prompt => vec![Field::plain(TextEdit::of_all(first))],
                 Dialog::Alert | Dialog::Confirm => Vec::new(),
@@ -467,7 +490,7 @@ impl Layout {
             }
         }
         let mut right = frame.right - PAD * by;
-        let cancel = shown.may_cancel.then_some(("Cancel", false));
+        let cancel = shown.cancel.map(|label| (label, false));
         for (label, is_ok) in [(shown.ok, true)].into_iter().chain(cancel) {
             let wide = (own.width(label) + 48.0 * by).round();
             let area = Rect {
@@ -532,7 +555,7 @@ mod tests {
             title: "a.test says".to_owned(),
             said: said.to_owned(),
             ok: "OK",
-            may_cancel: field.is_some(),
+            cancel: CANCEL.filter(|_| field.is_some()),
             fields: field.map(Field::plain).into_iter().collect(),
             at: 0,
             rows: None,
