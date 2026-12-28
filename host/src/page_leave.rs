@@ -12,7 +12,7 @@ use crate::page_dialog::Shown;
 use crate::solving::Root;
 use crate::visit::Form;
 
-const HELD: Duration = Duration::from_millis(500);
+pub const HELD: Duration = Duration::from_millis(500);
 
 /// The request of a navigation, made once the page that stands there may be left.
 #[derive(Clone)]

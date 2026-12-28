@@ -28,6 +28,7 @@ pub struct Asked {
     pub by: Option<Request>,
     pub policy: Policy,
     pub is_prefetch: bool,
+    pub keepalive: bool,
     /// Of a request for a frame's document alone, which has the mode "navigate".
     pub frame: Option<FrameOf>,
     pub integrity: String,
@@ -73,6 +74,7 @@ impl Asking {
             by,
             policy,
             is_prefetch,
+            keepalive,
             frame,
             integrity,
             guards,
@@ -114,6 +116,7 @@ impl Asking {
                 by,
                 policy,
                 is_prefetch,
+                keepalive,
                 frame,
                 integrity: integrity.to_string(),
                 guards: Vec::new(),

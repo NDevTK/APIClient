@@ -302,6 +302,7 @@ fn ask(
         by: None,
         policy: chance.one(&[Policy::Unstated, Policy::NoReferrer, Policy::UnsafeUrl]),
         is_prefetch: chance.below(8) == 0,
+        keepalive: chance.below(8) == 0,
         frame: asked.frame,
         integrity: short(integrity),
         guards: guards.len() as u32,

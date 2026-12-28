@@ -60,6 +60,7 @@ fn ask(request: u32, address: &str) -> ToHost {
         by: None,
         policy: Policy::Unstated,
         is_prefetch: false,
+        keepalive: false,
         frame: None,
         integrity: Str::new("").expect("short"),
         guards: 0,
