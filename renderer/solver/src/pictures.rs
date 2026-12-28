@@ -282,7 +282,7 @@ impl Explorer<'_> {
         if self.follows(number) {
             return;
         }
-        let root = self.world.fork();
+        let root = self.world.fork_to_show();
         let pictures = self.pictured(number).expect("just seen");
         pictures.seen = Some(shows);
         (pictures.motion, pictures.moved) = (None, None);
