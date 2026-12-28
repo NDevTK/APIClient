@@ -1,5 +1,5 @@
 # The browser's release programs of one revision, built on Linux for a run on a live site or beside Chrome (tools/ghtest.mjs starts
-# it, tools/getbuild.mjs fetches what it built), and then opened on real apps. The packages of the three systems are host-matrix.yml's.
+# it, tools/getbuild.mjs fetches what it built), and then opened on real apps. What a person downloads is packages.yml's.
 name: programs
 run-name: "programs ${{ inputs.lane }} ${{ inputs.ref }}"
 

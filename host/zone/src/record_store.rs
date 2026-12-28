@@ -187,7 +187,7 @@ impl RecordStore {
     fn api_row(&mut self, mut a: ApiRow) {
         let key = RowKey::Record(a.partition.clone(), a.identity);
         if let Some(Row::Api(was)) = self.feed.get(&key)
-            && rests_on(was) < rests_on(&a)
+            && was.rests_on() < a.rests_on()
         {
             return;
         }
@@ -285,11 +285,6 @@ impl RecordStore {
     }
 }
 
-/// What a record rests on that nobody did: a call of a function, and replies.
-fn rests_on(a: &ApiRow) -> (bool, usize) {
-    (a.uncalled.is_some(), a.made_up.len())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,6 +364,7 @@ mod tests {
             provenance: Provenance::Derived,
             made_up: vec![],
             uncalled: None,
+            strays: 0,
             asked: Default::default(),
             door: "fetch".to_owned(),
             attacker: None,

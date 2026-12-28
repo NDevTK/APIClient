@@ -7,6 +7,8 @@
 
 use apiclient_window::{Key, Modifiers};
 
+use crate::zoom_levels::Zooms;
+
 /// What the browser does by a key, or by a place in one of its menus.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Command {
@@ -33,6 +35,7 @@ pub enum Command {
     Find,
     FindNext(bool),
     FullScreen,
+    Zoom(Zooms),
     /// The solver panel, which stands where Chrome's developer tools do.
     Panel,
 }
@@ -73,6 +76,9 @@ impl Command {
                 (_, "F5" | "BrowserRefresh") => Command::ReloadAnew,
                 (_, "Tab" | "PageDown") => Command::Beside(1),
                 (_, "PageUp") => Command::Beside(-1),
+                ("=" | "+", _) | (_, "Equal" | "NumpadAdd") => Command::Zoom(Zooms::In),
+                ("-", _) | (_, "Minus" | "NumpadSubtract") => Command::Zoom(Zooms::Out),
+                (_, "Digit0" | "Numpad0") => Command::Zoom(Zooms::Reset),
                 _ => at(digit?)?,
             },
             (true, false, true) => match (letter, code) {
@@ -84,6 +90,8 @@ impl Command {
                 (_, "Tab") => Command::Beside(-1),
                 (_, "PageDown") => Command::MovesTab(1),
                 (_, "PageUp") => Command::MovesTab(-1),
+                ("=" | "+", _) | (_, "Equal") => Command::Zoom(Zooms::In),
+                ("-" | "_", _) | (_, "Minus") => Command::Zoom(Zooms::Out),
                 _ => return None,
             },
             (false, true, false) => match (letter, code) {
@@ -173,7 +181,10 @@ mod tests {
             ("Ctrl+Digit1", Some(Command::At(Some(0)))),
             ("Ctrl+Numpad8", Some(Command::At(Some(7)))),
             ("Ctrl+Digit9", Some(Command::At(None))),
-            ("Ctrl+Digit0", None),
+            ("Ctrl+Digit0", Some(Command::Zoom(Zooms::Reset))),
+            ("Ctrl+Equal", Some(Command::Zoom(Zooms::In))),
+            ("Ctrl+Shift+Equal", Some(Command::Zoom(Zooms::In))),
+            ("Ctrl+NumpadSubtract", Some(Command::Zoom(Zooms::Out))),
             ("Ctrl+KeyV", Some(Command::Paste)),
             ("Shift+Insert", Some(Command::Paste)),
             ("Ctrl+KeyF", Some(Command::Find)),
@@ -214,6 +225,7 @@ mod tests {
             "Alt+ArrowLeft",
             "Ctrl+KeyL",
             "Ctrl+Digit1",
+            "Ctrl+Minus",
             "Escape",
         ] {
             assert_eq!(is(chord, false), Some(false), "{chord}");

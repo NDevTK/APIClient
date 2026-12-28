@@ -13,10 +13,14 @@ import { hostArguments } from './host_session.mjs';
 import { type } from './window_places.mjs';
 
 const args = hostArguments('window_sends_native.mjs', ['host'], ' [--picture <file.ppm>]');
+// Beside the one that is looked for the panel has a thousand others, more of which come while the person acts.
+const MANY = 1000;
 const PAGE = `<!doctype html><title>Shop</title><h1>Shop</h1><script>
 async function invite(email, role) { const reply = await fetch('/api/invite?notify=1', { method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ email, role: role || 'viewer', team: 7 }) }); return reply.json(); }
 fetch('/api/me').then((reply) => reply.json()).then((me) => { if (me.admin) { const button = document.createElement('button'); button.onclick = () => invite(mail.value); document.body.append(button); } });
+const at = location.hash;
+${Array.from({ length: MANY }, (_, i) => `if (at === '#a${i}') fetch('/api/stock/shelf${i}/list?page=${i}', { method: 'POST', body: JSON.stringify({ id: ${i}, name: at }) });`).join('\n')}
 </script>`;
 const heard = [];
 const server = createServer((req, res) => {
@@ -67,16 +71,26 @@ async function places(color, least, [left, top, right, bottom] = [762, 124, 1384
 const BLUE = 0x1a73e8, FIELD = 0xedf1f7;
 const first = (...of) => until(async () => (await places(...of))[0]);
 
-const rows = [];
+/** Whether nothing dark stands in the lower half of the panel. */
+async function isBare() {
+  const pixels = await picture();
+  for (let y = 420; y < 890; y++) for (let x = 780; x < 1380; x++) if (pixels[3 * (1400 * y + x)] < 200) return false;
+  return true;
+}
+
+const rows = [], shelves = () => new Set(text.match(/\/api\/stock\/shelf\d+/g)).size;
 const holds = (name, is, said = '') => { rows.push(!!is); console.log(`  ${is ? 'PASS' : 'FAIL'} ${name}${is ? '' : ` (${said || 'it does not'})`}`); };
 put('resize 1400 900');
 holds('the solver has the request that the page did not make', await until(() => /@RECORD [^\n]*\/api\/invite/.test(text), 60000));
+console.log(`  ${await until(() => shelves() >= MANY && MANY, 90000) || shelves()} other requests are there`);
 click([890, 100]);
-await nap(500);
+holds('the list has a row as far down as it is seen', await until(async () => !await isBare()));
 // The letters come at once behind the press, as from a person who does not wait for the caret.
 click([950, 146]);
 put(...type('invite'));
-await nap(1500);
+// One row is left once all letters are in, and nothing below it.
+const typed = performance.now(), isAlone = await until(isBare, 20000);
+holds(`the filter has all letters, ${Math.round(performance.now() - typed)} ms behind them`, isAlone);
 click([950, 231]);
 const opens = await first(BLUE, 20, [762, 180, 1384, 225]);
 holds('a word of the filter leaves the record, and a click opens it', opens);

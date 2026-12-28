@@ -9,9 +9,7 @@ use std::fmt::Write as _;
 
 use apiclient_view::body::{ByteSpan, Composed, Encoding, Leaf, LeafKind, Node, NodeValue, Wire};
 use apiclient_view::endpoint::ObservedRequest;
-use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, Domain, Header, Location, Param, Provenance,
-};
+use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Header, Location, Param};
 use apiclient_view::unknown::{Span, Stands, Unknown, Why};
 
 use crate::person_send::Adds;
@@ -741,14 +739,15 @@ impl RequestText {
             None => (example, Mark::Example),
             Some(of) => (&of.text, mark_of(of)),
         };
-        self.input(&p.name, unknown, |name, from| Input {
+        let read = plain_words::decoded;
+        self.input(&read(&p.name), unknown, |name, from| Input {
             name,
             kind: None,
             from,
             attacker: unknown.is_attackers(),
-            example: Some(example.clone()),
+            example: Some(read(example)),
             domain: p.domain.clone(),
-            others: p.examples.iter().skip(1).map(|e| e.text.clone()).collect(),
+            others: p.examples.iter().skip(1).map(|e| read(&e.text)).collect(),
         });
         (example.clone(), mark)
     }
@@ -836,17 +835,19 @@ impl RequestText {
         }
         let mut sep = if out.contains('?') { '&' } else { '?' };
         for p in &a.params {
+            let name = plain_words::decoded(&p.name);
             if p.is_optional && p.stands.is_some() {
-                self.leaves_out(p.name.clone());
+                self.leaves_out(name);
                 continue;
             }
             let (text, mark) = self.param(p);
             let _ = write!(out, "{sep}{}={text}", p.name);
             let _ = match p.unknown.is_some() {
-                true => write!(template, "{sep}{0}=<{0}>", p.name),
-                false => write!(template, "{sep}{}={text}", p.name),
+                true => write!(template, "{sep}{name}=<{name}>"),
+                false => write!(template, "{sep}{name}={}", plain_words::decoded(&text)),
             };
-            self.address_values.push((p.name.clone(), text, mark));
+            let text = plain_words::decoded(&text);
+            self.address_values.push((name, text, mark));
             sep = '&';
         }
         // A record states a path the page wrote without an origin as it was written.
@@ -888,12 +889,7 @@ impl RequestText {
     }
 
     pub fn new(a: &ApiRow) -> RequestText {
-        let known = if a.provenance == Provenance::Observed {
-            Mark::Seen
-        } else {
-            Mark::Computed
-        };
-        let mut r = RequestText::begun("", known, &a.partition);
+        let mut r = RequestText::begun("", Mark::Computed, &a.partition);
         r.compose_method(a);
         r.compose_address(a);
         for h in &a.headers {
@@ -914,8 +910,8 @@ impl RequestText {
         let mut sep = '?';
         for p in &o.params {
             let value = &p.examples.first().expect("a sent param has its value").text;
-            r.address_values
-                .push((p.name.clone(), value.clone(), Mark::Seen));
+            let [name, said] = [&p.name, value].map(|of| plain_words::decoded(of));
+            r.address_values.push((name, said, Mark::Seen));
             // The address holds its path's own.
             if p.location == Location::Query {
                 let _ = write!(r.address, "{sep}{}={value}", p.name);
@@ -1148,7 +1144,7 @@ mod tests {
     use super::*;
     use crate::record_detail::tests_unknown;
     use apiclient_view::body::Name;
-    use apiclient_view::surface::Example;
+    use apiclient_view::surface::{Example, Provenance};
 
     /// What was read from `source`, or from the member `role` of one reply.
     fn unknown(source: &str, text: Option<&str>) -> Span {
@@ -1244,7 +1240,7 @@ mod tests {
         let marks: Vec<_> = r.body_lines.iter().filter_map(|l| l.mark).collect();
         assert_eq!(
             marks,
-            [Mark::Unknown, Mark::Seen, Mark::Seen, Mark::Example]
+            [Mark::Unknown, Mark::Computed, Mark::Computed, Mark::Example]
         );
         let inputs: Vec<_> = r
             .inputs

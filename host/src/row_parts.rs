@@ -94,8 +94,13 @@ pub fn sent(o: &ObservedRow) -> Vec<Field> {
     joined(o.requests.iter().flat_map(|r| shown(parts_sent(r))))
 }
 
-/// Those of an endpoint, whose path is that of its template: its records' unknowns stand there in their order.
-pub fn endpoint(g: &GroupRow, records: &[&ApiRow], observed: &[&ObservedRow]) -> Vec<Field> {
+/// Those of an endpoint, whose path is that of its template: its records' unknowns stand there in their order. The rest are the fields of one
+/// request of it, the first that the page itself sent or else the best of the records, and how many of the others have more.
+pub fn endpoint(
+    g: &GroupRow,
+    records: &[&ApiRow],
+    observed: &[&ObservedRow],
+) -> (Vec<Field>, usize) {
     let own: Vec<Vec<Field>> = records.iter().map(|a| of(a)).collect();
     let computed: Vec<&str> = {
         let all = g.params.iter().filter(|p| p.basis == Basis::Computed);
@@ -130,13 +135,27 @@ pub fn endpoint(g: &GroupRow, records: &[&ApiRow], observed: &[&ObservedRow]) ->
         }
     });
     let path: Vec<Field> = path.collect();
-    // What the page itself sent is the best example of a part.
-    let rest = observed.iter().flat_map(|o| sent(o));
-    let rest = rest.chain(own.into_iter().flatten());
     let is_part = |field: &Field| !is_path(field) && !field.name.is_empty();
-    marked(
-        joined(path.into_iter().chain(rest.filter(is_part))),
-        records,
+    let all = observed.iter().map(|o| sent(o)).chain(own);
+    let mut all: Vec<Vec<Field>> = all.collect();
+    all.iter_mut().for_each(|fields| fields.retain(is_part));
+    let best = match all.is_empty() {
+        true => Vec::new(),
+        false => all.remove(0),
+    };
+    let is_its = |field: &Field| {
+        let mut own = best.iter();
+        own.any(|own| (own.part, &own.name) == (field.part, &field.name))
+    };
+    let others = all
+        .iter()
+        .filter(|fields| !fields.iter().all(is_its))
+        .count();
+    let same = all.iter().flatten().filter(|field| is_its(field)).cloned();
+    let rest = best.iter().cloned().chain(same);
+    (
+        marked(joined(path.into_iter().chain(rest)), records),
+        others,
     )
 }
 

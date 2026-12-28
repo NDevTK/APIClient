@@ -17,7 +17,7 @@ use crate::record::{self, Better, Record, Sighting};
 use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand};
-use crate::stands::Examples;
+use crate::stands::{self, Examples};
 use crate::trail::{self, Trail};
 use crate::uncalled::{Uncalled, is_arguments};
 use crate::way::{Later, Mark, Way};
@@ -25,10 +25,11 @@ use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
 use renderer_js::assumed::words;
 use renderer_js::interpret::Rest as Script;
+use renderer_js::object::Row;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{interpret, machine, pattern, text};
-use renderer_page::source::{Class, STATUS, replied_to, source as source_of};
+use renderer_page::source::{Class, STATUS, TYPED, replied_to, source as source_of};
 use renderer_page::{Faces, Noted, Pages, ReadsImage, Rest, Says, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
@@ -418,6 +419,8 @@ pub struct Explorer<'s> {
     pub(crate) has_clicked: bool,
     /// The elements that do something where they are clicked and that nobody can click.
     pub(crate) unreached: BTreeSet<String>,
+    /// The patterns of what the person gives a field, by its source, as the first read of it has them.
+    entries: HashMap<Name, Vec<Arc<Program>>>,
     /// Those that somebody can, on some path.
     pub(crate) reached: BTreeSet<String>,
     /// The paths that rest until what all of them share has more in it: see [`Explorer::hears`].
@@ -557,6 +560,7 @@ impl<'s> Explorer<'s> {
             has_posted: false,
             has_clicked: false,
             unreached: BTreeSet::new(),
+            entries: HashMap::new(),
             reached: BTreeSet::new(),
             outside: Vec::new(),
             heard: 0,
@@ -1057,8 +1061,12 @@ impl<'s> Explorer<'s> {
                         break false;
                     }
                 }
-                Rest::Script(Script::Source { source, example }) => {
-                    self.read(&mut here, source, example);
+                Rest::Script(Script::Source {
+                    source,
+                    example,
+                    patterns,
+                }) => {
+                    self.read(&mut here, source, example, patterns);
                 }
                 Rest::Script(Script::Fork { likely, .. })
                     if here.way.questions() == seek.aim.question =>
@@ -1193,6 +1201,7 @@ impl<'s> Explorer<'s> {
             ..
         } = here;
         rank.brought = brings;
+        rank.act = way.is_acting.then(|| rank.act.unwrap_or(0));
         // One that is led to an arm is there for that until it came.
         if aim.is_none() {
             rank.asked = way.questions();
@@ -1272,6 +1281,9 @@ impl<'s> Explorer<'s> {
             }
             here.way.work += work.charged() - counted;
             counted = work.charged();
+            if matches!(rest, Rest::Waits { .. } | Rest::Between | Rest::Done) {
+                here.way.is_acting = false;
+            }
             if is_visit && here.brings {
                 self.brought = here.way.work;
                 self.idles = None;
@@ -1354,8 +1366,12 @@ impl<'s> Explorer<'s> {
                         Forked::Parted => {}
                     }
                 }
-                Rest::Script(Script::Source { source, example }) => {
-                    self.read(&mut here, source, example);
+                Rest::Script(Script::Source {
+                    source,
+                    example,
+                    patterns,
+                }) => {
+                    self.read(&mut here, source, example, patterns);
                 }
                 Rest::Write { by, parser, text } => self.write(&here, by, parser, text),
                 Rest::Goes { member, text } => self.goes(&here, member, text),
@@ -1570,7 +1586,7 @@ impl<'s> Explorer<'s> {
     /// Residual: a source that holds a text is taken never to hold anything else. A source that may hold nothing, such as an
     /// item of the storage, forks here into that world and one with a text, with the diff that names the page's sources;
     /// until then a proof that no text leads to an arm would leave out `null`.
-    fn read(&mut self, here: &mut Here, source: Name, example: Value) {
+    fn read(&mut self, here: &mut Here, source: Name, example: Value, patterns: Value) {
         if let Some(known) = here.way.source(source) {
             self.find(known.held.clone());
             return;
@@ -1579,16 +1595,19 @@ impl<'s> Explorer<'s> {
             return;
         }
         let is_made = self.is_made(&mut here.way, source);
+        let entered = self.entered(source, example, patterns);
         let mut way = here.way.clone();
         way.printed = self.pages.interpreter.printed.clone();
         let root = RefCell::new(Some(self.world.fork()));
         let read = Rc::new(Read { root, way });
         let visit = match is_made {
             true => Text::from(MADE),
-            false => text::whole(self.store, &self.world.mem, example),
+            false => entered
+                .clone()
+                .unwrap_or_else(|| text::whole(self.store, &self.world.mem, example)),
         };
         let held = here.way.later.get(source).cloned();
-        let held = held.or_else(|| is_made.then(|| visit.clone()));
+        let held = held.or_else(|| (is_made || entered.is_some()).then(|| visit.clone()));
         if let Some(text) = &held {
             self.find(text.clone());
         }
@@ -1651,14 +1670,53 @@ impl<'s> Explorer<'s> {
         }
     }
 
-    /// The program of the pattern that all texts of a source match, if not every text is one.
-    fn language(&self, source: Name) -> Option<Arc<Program>> {
-        let pattern = source_of(&self.store.text(source).to_string()).texts?;
-        Some(self.program(pattern))
+    /// What the person gives a field: the example of the page, or where it has none one by the field's name, or one that its patterns lead to.
+    /// They are what is known of the source from here on. `None` for any other source.
+    fn entered(&mut self, source: Name, example: Value, patterns: Value) -> Option<Text> {
+        if patterns == Value::HOLE {
+            return None;
+        }
+        let mem = &self.world.mem;
+        let cells = *mem.get(Row::at(patterns)).cells;
+        let text = |i| Some(text::whole(self.store, mem, cells.get(mem, i)?).to_string());
+        let all = (0..)
+            .step_by(2)
+            .map_while(|i| Some((text(i)?, text(i + 1)?)));
+        let all: Vec<Arc<Program>> = all.map(|(of, flags)| self.program(&of, &flags)).collect();
+        self.entries.entry(source).or_insert_with(|| all.clone());
+        let given = text::whole(self.store, mem, example);
+        if !given.is_empty() {
+            return Some(given);
+        }
+        let name = self.store.text(source).to_string();
+        let name = name.strip_prefix(TYPED).unwrap_or_default();
+        let filler = Text::from(&stands::filler_text(name)[..]);
+        if self.holds(source, &filler) {
+            return Some(filler);
+        }
+        // Residual: patterns that ask for more work than this have the field stay empty. The next diff has the search wait as one for an arm
+        // does; it shows as a form whose field with a long pattern of its own is sent empty.
+        const MOST: u32 = 1 << 20;
+        let tests = all.iter().map(|of| (Test::Pattern(of.clone()), true));
+        let not_empty = (Test::Pattern(self.program("^[^]", "")), true);
+        let mut search = Search::new(Alphabet::any(), tests.chain([not_empty]));
+        match search.step(&mut Work::new(MOST)) {
+            Answer::Text(found) if self.holds(source, &found) => Some(found),
+            _ => Some(given),
+        }
     }
 
-    fn program(&self, pattern: &'static str) -> Arc<Program> {
-        let id = pattern::ready(self.store, pattern, "");
+    /// The programs of the patterns that all texts of a source match, if not every text is one.
+    fn language(&self, source: Name) -> Vec<Arc<Program>> {
+        if let Some(all) = self.entries.get(&source) {
+            return all.clone();
+        }
+        let pattern = source_of(&self.store.text(source).to_string()).texts;
+        pattern.map(|of| self.program(of, "")).into_iter().collect()
+    }
+
+    fn program(&self, pattern: &str, flags: &str) -> Arc<Program> {
+        let id = pattern::ready(self.store, pattern, flags);
         let made = self.store.pattern(id).made().map(|made| &made.program);
         let Some(Ok(program)) = made else {
             panic!("the pattern of a source is one: {pattern}");
@@ -1668,18 +1726,18 @@ impl<'s> Explorer<'s> {
 
     /// Whether a source can hold the text.
     fn holds(&self, source: Name, text: &Text) -> bool {
-        self.language(source).is_none_or(|program| {
+        self.language(source).iter().all(|program| {
             let mut search = Match::new(0);
-            search.step(&program, text, &mut Work::new(1 << 20)) == Outcome::Found
+            search.step(program, text, &mut Work::new(1 << 20)) == Outcome::Found
         })
     }
 
     /// What is known of a source before any question: which texts it can hold.
     fn texts(&self, source: Name) -> Trail<Rc<Fact>> {
-        let Some(program) = self.language(source) else {
-            return Trail::default();
-        };
-        Trail::default().with(Self::is_of(source, program))
+        let all = self.language(source).into_iter();
+        all.fold(Trail::default(), |all, program| {
+            all.with(Self::is_of(source, program))
+        })
     }
 
     /// The source holds one of the texts that a pattern matches.
@@ -1699,7 +1757,8 @@ impl<'s> Explorer<'s> {
     /// The plan, behind the same for each wish that somebody has for its source.
     fn wished(&self, plan: Plan) -> Vec<Plan> {
         let wishes = source_of(&self.store.text(plan.source).to_string()).wishes;
-        let with = |wish: &&'static str| plan.wishing(Self::is_of(plan.source, self.program(wish)));
+        let with =
+            |wish: &&'static str| plan.wishing(Self::is_of(plan.source, self.program(wish, "")));
         let mut all: Vec<Plan> = wishes.iter().map(with).collect();
         all.push(plan);
         all

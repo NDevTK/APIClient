@@ -85,7 +85,8 @@ fn it_holds_what_it_is_given() {
     for act in click([10.0, 60.0]) {
         page.does(at, act);
     }
-    // The first two go one after the other, and come again with those behind them.
+    // The first two go one after the other, and come again with those behind them. The second has the focus then, which is no reason for a frame
+    // without end.
     let edits = vec![
         edit(0, 1, ""),
         edit(0, 1, &links(0..2)),
@@ -98,6 +99,7 @@ fn it_holds_what_it_is_given() {
         [0, 300],
         "the tenth row is at the window's lower edge"
     );
+    assert!(!matches!(page.turn(100_000), Waits::Time(_)));
     let entries: Vec<String> = page
         .did
         .drain(..)

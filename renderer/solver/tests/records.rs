@@ -435,3 +435,16 @@ fn another_reply_leads_to_another_request() {
         assert_eq!(needs.last().map(|need| &need[..]), Some(admin), "{script}");
     }
 }
+
+/// The path that comes to it first has other texts than the visit, and the one behind it those of the visit.
+#[test]
+fn a_record_has_what_the_visit_held() {
+    let script = "const go = () => fetch('/r', { headers: { h: location.hash } });
+        if (location.hash === '#z' && location.search === '?z') go();
+        else if (name[0] === 'a' && name[1] === 'b' && name[2] === 'c' && name[3] === 'd') go()";
+    let (records, _) = records(script, "{}");
+    let of = |said: &Said| spelled(&said.sources, &said.headers[0].1);
+    let all: Vec<String> = records.iter().map(of).collect();
+    let [first, last] = ["{#z: location.hash 0..2}", "{#a%20b: location.hash 0..6}"];
+    assert_eq!(all, [first, last]);
+}

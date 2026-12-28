@@ -31,7 +31,7 @@ use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
     Act as OfPointer, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place,
-    Saved, Size, Stores, Target, Window,
+    Saved, Size, Stores, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -232,7 +232,7 @@ pub struct Heard {
     /// The pieces of files that its documents had the person keep.
     saved: Vec<(Document, Saved)>,
     /// Those that show one and have another size now.
-    sized: Vec<(Root, (Size, Owner))>,
+    sized: Vec<(Root, (Size, Zoom, Owner))>,
     /// Those that no frame shows any more.
     left: Vec<Root>,
 }
@@ -257,6 +257,39 @@ pub struct Gone {
     pub why: String,
 }
 
+/// How many inputs a page is through with: what they lead to at once is done, as the tasks and the next frame of a click.
+#[derive(Default)]
+struct Settled {
+    inputs: u32,
+    /// How many it had at a rest with more due soon, and when by its own clock that was.
+    open: Option<(u32, u32)>,
+}
+
+impl Settled {
+    /// It rests at this time of its own with so many inputs. A page that has a frame due without end is through with them all the same once so
+    /// much of its time has gone by.
+    fn rests(&mut self, waits: &Waits, inputs: u32, at: u32) {
+        const SOON: u32 = 50;
+        let is_open = match waits {
+            Waits::Paths => return,
+            Waits::Time { at: next } => *next <= at.saturating_add(SOON),
+            _ => false,
+        };
+        if !is_open {
+            (self.inputs, self.open) = (inputs, None);
+            return;
+        }
+        let (had, from) = *self.open.get_or_insert((inputs, at));
+        if at >= from.saturating_add(SOON) {
+            (self.inputs, self.open) = (had, (had != inputs).then_some((inputs, at)));
+        }
+    }
+
+    fn has(&self, inputs: u32) -> bool {
+        self.inputs.wrapping_sub(inputs) < u32::MAX / 2
+    }
+}
+
 /// One of the two renderers of a page.
 struct Worker {
     renderer: Renderer,
@@ -268,6 +301,8 @@ struct Worker {
     inputs: u32,
     /// How many of these it had when it rested last.
     taken: u32,
+    /// The same that it is through with.
+    settled: Settled,
     /// How many bytes of memory it had as it rested last, and how far the visit was in it, by the page's clock.
     holds: u64,
     at: u32,
@@ -623,6 +658,7 @@ impl Worker {
             at: 0,
             inputs: 0,
             taken: 0,
+            settled: Settled::default(),
             open: whole.is_none().into(),
             is_told: false,
             moves: None,
@@ -1754,19 +1790,26 @@ impl Solving {
         is_taken
     }
 
-    /// Whether something that was done to a page may still lead to what the zone has not heard of.
-    pub fn is_behind(&self, id: PageId) -> bool {
-        /// What is due so soon, in milliseconds, belongs to what was done: a click goes on in tasks and in the next frame.
-        const SOON: u32 = 50;
-        let is_open = |page: &Visited| {
-            let works = page.visit.as_ref().is_some_and(|visit| match visit.state {
-                State::Runs | State::Rests(Waits::Paths) => true,
-                State::Rests(Waits::Time { at }) => at <= page.at(Instant::now()) + SOON,
-                _ => false,
-            });
-            works || page.visit.is_some() && !page.acts.is_empty()
+    /// How much was done to the page's visit so far.
+    pub fn inputs(&self, id: PageId) -> u32 {
+        let visit = self.pages.get(&id).and_then(|page| page.visit.as_ref());
+        visit.map_or(0, |visit| visit.inputs)
+    }
+
+    /// Whether the zone has heard all that the first so many of what was done to the page led to, whatever was done to it since. So it is where it
+    /// has no visit any more.
+    pub fn is_through(&self, id: PageId, inputs: u32) -> bool {
+        let Some(page) = self.pages.get(&id) else {
+            return true;
         };
-        !self.has_taken(id) || self.pages.get(&id).is_some_and(is_open)
+        let went = |acts: &VecDeque<_>| {
+            let mut all = acts.iter();
+            all.any(|(_, _, did, _): &(u32, Document, Did, DocumentRecord)| {
+                matches!(did, Did::Entry { .. })
+            })
+        };
+        let is_so = |visit: &Worker| visit.settled.has(inputs);
+        page.visit.as_ref().is_none_or(is_so) && !went(&page.acts)
     }
 
     /// Whether the page has rested behind all that was done to it.
@@ -1993,11 +2036,11 @@ impl Solving {
     }
 
     /// The document that a frame shows has a window of this size from now on.
-    fn sizes(&mut self, root: Root, (size, owner): (Size, Owner)) {
+    fn sizes(&mut self, root: Root, (size, zoom, owner): (Size, Zoom, Owner)) {
         let Some(Shown { sizes, .. }) = self.shown(root) else {
             return;
         };
-        (sizes.page, sizes.owner) = (size, owner);
+        (sizes.page, sizes.zoom, sizes.owner) = (size, zoom, owner);
         let window = sizes.clone();
         self.tells(root.0, root.1, Input::Window { window });
     }
@@ -2909,7 +2952,7 @@ impl Visited {
         // One that was cut off ends where it does, as in Chrome.
         let (bytes, last) = match event {
             FromStream::Bytes(bytes) => (&bytes[..], None),
-            FromStream::Ended(length) => (&[][..], Some(*length.as_ref().unwrap_or(&0))),
+            FromStream::Ended(length) => (&[][..], Some(length.clone().unwrap_or_default())),
         };
         let visit = self.visit.iter_mut();
         visit.for_each(|of| of.reads(document, at, bytes, last));
@@ -2985,7 +3028,7 @@ impl Visited {
         // One that was cut off ends where it does, as in Chrome.
         let (bytes, last) = match event {
             FromStream::Bytes(bytes) => (&bytes[..], None),
-            FromStream::Ended(length) => (&[][..], Some(*length.as_ref().unwrap_or(&0))),
+            FromStream::Ended(length) => (&[][..], Some(length.clone().unwrap_or_default())),
         };
         let workers = self.visit.iter_mut().chain(&mut self.solver);
         workers.for_each(|of| of.reads(DOCUMENT, at, bytes, last));
@@ -3110,6 +3153,7 @@ impl Visited {
                 }
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 worker.taken = inputs;
+                worker.settled.rests(&waits, inputs, at);
                 let has_all = inputs == worker.inputs;
                 (worker.holds, worker.at, worker.done) = (memory, at, done);
                 worker.rests(if has_all { waits } else { Waits::Paths });
@@ -3172,21 +3216,22 @@ impl Visited {
             Event::Said(ToHost::FrameSized {
                 request,
                 size,
+                zoom,
                 owner,
                 ..
             }) => {
                 match self.far.remove(&request) {
                     Some(Far::Comes(mut framed)) => {
-                        framed.sized = (size, owner);
+                        framed.sized = (size, zoom, owner);
                         heard.framed.push(*framed);
                         self.far.insert(request, Far::Nothing);
                     }
                     Some(Far::Is(root, loads)) => {
-                        heard.sized.push((root, (size, owner)));
+                        heard.sized.push((root, (size, zoom, owner)));
                         self.far.insert(request, Far::Is(root, loads));
                     }
                     Some(Far::Moves(root)) => {
-                        heard.sized.push((root, (size, owner)));
+                        heard.sized.push((root, (size, zoom, owner)));
                         self.far.insert(request, Far::Is(root, None));
                         self.far_is_loaded(request, 0);
                     }
@@ -3491,7 +3536,23 @@ impl Visited {
 
 #[cfg(test)]
 mod tests {
-    use super::{most, share};
+    use super::{Settled, Waits, most, share};
+
+    #[test]
+    fn a_page_with_a_frame_due_without_end_is_through_with_a_press_too() {
+        let mut of = Settled::default();
+        let time = |at| Waits::Time { at };
+        of.rests(&Waits::Paths, 1, 1000);
+        of.rests(&time(1016), 2, 1000);
+        of.rests(&time(1032), 3, 1016);
+        assert!(!of.has(2), "its next frame is due soon");
+        of.rests(&time(1066), 3, 1050);
+        assert!(of.has(2) && !of.has(3), "the third came later");
+        of.rests(&time(1200), 3, 1066);
+        assert!(of.has(3), "nothing is due soon");
+        of.rests(&Waits::Nothing, 5, 1070);
+        assert!(of.has(5) && !of.has(6));
+    }
 
     #[test]
     fn the_solvers_share_a_part_of_the_machine_and_no_more_than_it_has_left() {

@@ -51,11 +51,11 @@ impl Record {
     }
 }
 
-/// Whether the page sends `a`.
+/// How near the page's code came to sending `a`. That one was sent is the zone's word alone, of what it sent: an unforced path of the solver may
+/// rest on what no person did.
 fn mark(a: &ApiRow) -> Mark {
     match a.provenance {
-        Provenance::Observed => Mark::Sent(Vec::new()),
-        Provenance::Derived => Mark::Unsent,
+        Provenance::Observed | Provenance::Derived => Mark::Unsent,
         Provenance::Forced => Mark::Checked,
     }
 }
@@ -63,7 +63,6 @@ fn mark(a: &ApiRow) -> Mark {
 /// What a mark says, for the text filter.
 pub fn marked(mark: &Mark) -> String {
     match mark {
-        Mark::Sent(answers) if answers.is_empty() => "sent".to_owned(),
         Mark::Sent(answers) => format!("sent, {}", answers.join(", ")),
         Mark::Unsent => "not sent yet".to_owned(),
         Mark::Checked => "behind a check".to_owned(),
@@ -121,16 +120,20 @@ fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
     }
     // What came back, each kind once.
     let answer = |r: &ObservedRequest| match &r.outcome {
-        Outcome::Answered { status, .. } => status.to_string(),
-        Outcome::NetworkError(_) => "not answered".to_owned(),
-        Outcome::Declined(_) => "held back".to_owned(),
+        Outcome::Answered { status, .. } => Some(status.to_string()),
+        Outcome::NetworkError(_) => Some("not answered".to_owned()),
+        Outcome::Declined(_) => None,
     };
     let requests = || sent.iter().flat_map(|o| &o.requests);
-    let answers = requests().map(answer).collect::<BTreeSet<String>>();
+    let answers = requests().filter_map(answer).collect::<BTreeSet<String>>();
     if requests().any(|r| !r.cookies.is_empty()) {
         said.push("with cookies".to_owned());
     }
-    (said, Mark::Sent(answers.into_iter().collect()))
+    let mark = match answers.is_empty() {
+        true => Mark::Held,
+        false => Mark::Sent(answers.into_iter().collect()),
+    };
+    (said, mark)
 }
 
 /// What the person's page sent to an address no record's endpoint takes.
@@ -228,6 +231,7 @@ pub fn api(a: &ApiRow) -> Record {
     let sources: Vec<String> = roots.iter().chain(inputs).cloned().collect();
     let sources = plain_words::sources(&sources, &a.partition);
     engine.push(&sources);
+    engine.extend(view.fields.iter().map(|f| &f.name[..]));
     engine.extend(view.fields.iter().filter_map(|f| f.example.as_deref()));
     engine.extend(said.iter().map(String::as_str));
     let text = lower(&engine);
@@ -326,7 +330,7 @@ pub fn operation(o: &Operation) -> String {
 
 /// The endpoint `g` as one row over its records and what the page itself sent there, as `feed` holds them. Records whose
 /// requests read the same are one of its requests, the one that says most: what an attacker chooses of it first, then the
-/// one the page's code came nearest to sending.
+/// one the page's code came nearest to sending, with the visit's own texts where those lead to one.
 pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
     let mut sent: Vec<(RowKey, &ObservedRow)> = Vec::new();
     for k in &g.observed {
@@ -349,7 +353,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         Provenance::Derived => 1,
         Provenance::Forced => 2,
     };
-    records.sort_by_key(|(_, a)| (a.class != RecordClass::SecurityApi, near(a)));
+    records.sort_by_key(|(_, a)| (a.class != RecordClass::SecurityApi, near(a), a.rests_on()));
     let mut read = BTreeSet::new();
     records.retain(|(_, a)| read.insert(as_read(&RequestText::new(a))));
     let rows: Vec<Record> = records.iter().map(|(_, a)| api(a)).collect();
@@ -376,13 +380,16 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
     if read.len() > 1 {
         said.push(format!("{} requests", read.len()));
     }
-
-    let main = called(&best.view.main, g.key.operation.as_ref());
-    let fields = {
+    let (fields, others) = {
         let records: Vec<&ApiRow> = records.iter().map(|(_, a)| *a).collect();
         let sent: Vec<&ObservedRow> = sent.iter().map(|(_, o)| *o).collect();
         row_parts::endpoint(g, &records, &sent)
     };
+    if others > 0 {
+        said.push(format!("other fields in {others} more"));
+    }
+
+    let main = called(&best.view.main, g.key.operation.as_ref());
     let mut words: Vec<String> = rows.iter().map(|r| r.text.clone()).collect();
     words.extend(sent.iter().map(|(_, o)| observed(o).text));
     words.push(main.to_lowercase());

@@ -1,8 +1,8 @@
 //! Explores a saved document as the solver does and says how its paths ended:
-//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [visit] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
+//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [%<cookie>]... [visit] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
 //! millions of units, in turns as long as the product's. What the list does not name fails, and what is only a forced path's does not leave.
 //! With a directory, the document's origin serves the files of that to every path, or with `visit` to the visit alone, and refuses whatever else the visit asks for with a 401.
-//! The memory is in megabytes. `json` has each record as a line of JSON: the work until it, of each run of its method, address, headers and body what it says
+//! The memory is in megabytes, and a cookie is as `Set-Cookie` has it. `json` has each record as a line of JSON: the work until it, of each run of its method, address, headers and body what it says
 //! and the sources that it is from, and what may stand in those that say nothing; and what may stand there better, once that is known.
 
 #[path = "../../layout/tests/common/ahem.rs"]
@@ -190,7 +190,7 @@ fn main() {
     let file = given.next().expect("a file");
     let (mut sources, mut files, mut most) = (Vec::new(), HashMap::new(), u64::MAX);
     let (mut directory, mut memory, mut says_json) = (None, None, false);
-    let mut is_visits_alone = false;
+    let (mut is_visits_alone, mut cookies) = (false, Vec::new());
     for given in given {
         if let Some(list) = given.strip_prefix('@') {
             let list = std::fs::read_to_string(list).expect("a list that is read");
@@ -200,6 +200,8 @@ fn main() {
             directory = Some(PathBuf::from(of));
         } else if let Some(megabytes) = given.strip_prefix('+') {
             memory = Some(megabytes.parse::<usize>().expect("a number") << 20);
+        } else if let Some(cookie) = given.strip_prefix('%') {
+            cookies.push(cookie.to_owned());
         } else if given == "json" {
             says_json = true;
         } else if given == "visit" {
@@ -222,7 +224,10 @@ fn main() {
     let mut explorer = Explorer::new(
         &store,
         &String::from_utf8_lossy(&markup),
-        &Visit::of(&sources),
+        &Visit {
+            cookies: &cookies.iter().map(String::as_str).collect::<Vec<_>>(),
+            ..Visit::of(&sources)
+        },
     );
     explorer.measures_with(Box::new(ahem::Ahem::read()));
     if let Some(memory) = memory {
@@ -276,12 +281,13 @@ fn main() {
                 _ if is_shown => Answer::Failed,
                 Some(file) => {
                     let body = std::fs::read(&file).expect("a file that is read");
+                    let kind = file.to_string_lossy().into_owned();
                     let path = address.split('?').next().unwrap_or_default();
                     asked.insert(path.to_owned());
                     if is_sent {
                         came.insert(path.to_owned(), file);
                     }
-                    reply(200, kind_of(path), body)
+                    reply(200, kind_of(&kind), body)
                 }
                 None if directory.is_some() && address.starts_with(&origin) => {
                     let says = b"{\"detail\":\"Not authenticated\"}".to_vec();

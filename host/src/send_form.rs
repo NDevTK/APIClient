@@ -16,6 +16,7 @@ use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Example, Locati
 use apiclient_view::unknown::{Span, Stands, Unknown, Why};
 
 use apiclient_window::Key;
+use url::percent;
 
 use crate::fetch::{FetchRequest, site_of_origin};
 use crate::person_send::{self, Speaker, stripped};
@@ -382,13 +383,17 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
             let from = plain_words::unknown(u, origin);
             plain_words::with_why(from, p.stands.as_ref())
         });
-        let mut examples = p.examples.iter().map(|e| e.text.clone());
+        let mut examples = p.examples.iter().map(|e| plain_words::decoded(&e.text));
         let first = examples.next();
         fields.push(Field {
             place: Place::Param(k),
             part: "query",
-            name: p.name.clone(),
-            value: p.stands.as_ref().map(|of| of.text.clone()).or(first),
+            name: plain_words::decoded(&p.name),
+            value: p
+                .stands
+                .as_ref()
+                .map(|of| plain_words::decoded(&of.text))
+                .or(first),
             from: from.unwrap_or_else(|| FIXED.to_owned()),
             is_made: p.stands.as_ref().is_some_and(stands_for_none),
             is_optional: p.is_optional,
@@ -404,14 +409,14 @@ fn address_fields(row: &ApiRow) -> Vec<Field> {
 /// The params of what the page sent, by the last value of each.
 fn sent_params(o: &ObservedRequest) -> Vec<Field> {
     let of = |(k, p): (usize, &Param)| {
-        let mut sent = p.examples.iter().map(|e| e.text.clone());
+        let mut sent = p.examples.iter().map(|e| plain_words::decoded(&e.text));
         Field {
             place: Place::Param(k),
             part: match p.location {
                 Location::Path => "path",
                 Location::Query => "query",
             },
-            name: p.name.clone(),
+            name: plain_words::decoded(&p.name),
             value: Some(sent.next().expect("a sent param has its value")),
             from: SENT.to_owned(),
             others: sent.collect(),
@@ -634,15 +639,30 @@ fn leave_out(request: &mut Request, of: Place) {
     }
 }
 
+/// The value as it is written in a query: as the page wrote it where it is one of the page's own, and else each byte that has a meaning there
+/// escaped.
+fn written(p: &Param, value: String) -> String {
+    let stands = p.stands.iter().map(|of| &of.text);
+    let mut own = p.examples.iter().map(|e| &e.text).chain(stands);
+    let own = own.find(|own| plain_words::decoded(own) == value);
+    own.cloned().unwrap_or_else(|| {
+        let mut out = String::new();
+        percent::encode_all(&value, percent::FORM, &mut out);
+        out
+    })
+}
+
 fn fill_param(request: &mut Request, k: usize, value: String) {
     let row = match request {
         Request::Recorded(a) => a,
         Request::Sent { request, .. } => {
-            request.params[k].examples[0].text = value;
+            let p = &mut request.params[k];
+            p.examples[0].text = written(p, value);
             return;
         }
     };
     let p: &mut Param = &mut row.params[k];
+    let value = written(p, value);
     (p.unknown, p.stands) = (None, None);
     p.examples = vec![Example {
         text: value,
@@ -1389,6 +1409,10 @@ mod tests {
         let r = v.form.filled().expect("every field holds a value");
         assert_eq!(r.address, "https://a.test/s?q=a");
         assert_eq!(r.body.as_deref(), Some(&b"{\n  \"page\": 2\n}"[..]));
+        assert_eq!(v.form.fields[0].others, ["b c"], "it is read decoded");
+        typed(&mut v, 0, "a&b=50%");
+        let r = v.form.filled().expect("every field holds a value");
+        assert_eq!(r.address, "https://a.test/s?q=a%26b%3D50%25");
     }
 
     /// An object that the page's caller makes is a field, of which the request is JSON as it stands and as it is typed.

@@ -26,6 +26,7 @@ use crate::tokenizer::Tokens;
 use crate::unit::Unit as CodeUnit;
 use crate::value::{Item, Value, Values};
 use crate::variables::{Cut, Known, Own, Put, Putting, Sources, Variables, whole};
+use crate::zoom::Copy;
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_content::store::{Name, Store};
@@ -47,6 +48,7 @@ struct Ids {
     math_depth: u16,
     math_style: u16,
     face: [u16; 5],
+    zoom: u16,
     /// Of each whether it is of the background or of the borders.
     look: Vec<bool>,
     boxes: Boxes,
@@ -88,6 +90,7 @@ fn ids() -> &'static Ids {
         math_depth: longhand("math-depth"),
         math_style: longhand("math-style"),
         face: FACE.map(longhand),
+        zoom: longhand("zoom"),
         look: {
             let is_look = |name: &str| {
                 let is_border = name.starts_with("border-");
@@ -185,6 +188,8 @@ pub enum Kind {
     Generated,
     /// `::backdrop`, which is in the top layer.
     Backdrop,
+    /// An element in a drawing, which is laid out in the drawing's own pixels.
+    Drawn,
     /// `::first-letter`, which not all properties apply to: see `letter`.
     Letter,
 }
@@ -400,7 +405,7 @@ impl Styles {
             }
             given.retain(|(own, _)| !invalid.contains(own));
             let mut making = Making::new(&self.environment, all, parent, (&initial, root), on);
-            making.fonts(&mut given);
+            making.fonts(&mut given, on.kind);
             (fonts.size, fonts.line) = (making.context.size, making.context.line);
             fonts.face = making.face();
             fonts.is_dark = making.context.dark;
@@ -416,7 +421,7 @@ impl Styles {
         let applies = |own: u16| on.kind != Kind::Letter || letter::applies(own);
         given.retain(|(own, _)| !invalid.contains(own) && applies(*own));
         let mut making = Making::new(&self.environment, all, parent, (&initial, root), on);
-        making.fonts(&mut given);
+        making.fonts(&mut given, on.kind);
         making.has_font = true;
         if root.is_none() {
             (making.context.root_size, making.context.root_line) =
@@ -433,6 +438,10 @@ impl Styles {
             is_clamped: false,
             is_styled: false,
             is_dark: making.context.dark,
+            zoom: making.context.zoom,
+            scale: self.environment.scale,
+            own: None,
+            copy: Copy::default(),
             facts: Facts::default(),
         };
         // Of a flow-relative longhand and its physical one the stronger stays.
@@ -778,7 +787,7 @@ struct Making<'a> {
     parent: &'a Style,
     initial: &'a Style,
     environment: &'a Environment,
-    rows: [Result<Row, &'a Arc<Row>>; COUNT],
+    rows: [Result<Vec<Computed>, &'a Arc<Row>>; COUNT],
     size_keyword: u8,
     is_sized: bool,
     blockifies: bool,
@@ -855,6 +864,10 @@ impl<'a> Making<'a> {
                 font: &Shares::default,
                 root_font: &Shares::default,
                 dark: false,
+                zoom: match on.kind {
+                    Kind::Drawn => 1.0,
+                    _ => parent.zoom,
+                },
                 place: on.place,
                 containers: on.containers,
                 vertical: false,
@@ -866,7 +879,7 @@ impl<'a> Making<'a> {
 
 impl Making<'_> {
     /// Takes what is given for the font and the height of its lines, and sets it.
-    fn fonts(&mut self, given: &mut Vec<(u16, Given)>) {
+    fn fonts(&mut self, given: &mut Vec<(u16, Given)>, kind: Kind) {
         let ids = ids();
         let first = FIRST.map(|of| of(ids));
         let mut take = |longhand: u16| {
@@ -875,10 +888,19 @@ impl Making<'_> {
         };
         let sized = first.map(|id| (id, take(id)));
         let (size, height) = (take(ids.font_size), take(ids.line_height));
+        let zoom = take(ids.zoom);
         for (id, one) in sized {
             if let Some(one) = one {
                 self.set(id, &one);
             }
+        }
+        if let Some(zoom) = zoom {
+            self.set(ids.zoom, &zoom);
+            let own = self.get(ids.zoom).number();
+            let own = own.filter(|_| kind != Kind::Drawn);
+            // In single floats as Chrome 159 has it, by which some lengths are a part of a pixel less.
+            let own = own.map_or(1.0, |(own, _)| own as f32);
+            self.context.zoom = f64::from(self.context.zoom as f32 * own);
         }
         self.context.dark = self.environment.schemes.is_dark(self.get(ids.color_scheme));
         if std::ptr::eq(self.parent, self.initial) {
@@ -1056,7 +1078,7 @@ impl Making<'_> {
         Computed::of(formed(
             LONGHANDS[usize::from(longhand)].name,
             values,
-            self.context.size,
+            (self.context.size, self.context.zoom),
         ))
     }
 
@@ -1368,7 +1390,7 @@ impl Making<'_> {
 fn initial(store: &Store, environment: &Environment, rows: &mut Rows) -> Style {
     let initials = Initials::get(store);
     let context = Context::outside(environment);
-    let mut all: [Row; COUNT] = std::array::from_fn(|_| Vec::new());
+    let mut all: [Vec<Computed>; COUNT] = std::array::from_fn(|_| Vec::new());
     for (at, one) in LONGHANDS.iter().enumerate() {
         let mut computing = Computing {
             context: &context,
@@ -1389,7 +1411,7 @@ fn initial(store: &Store, environment: &Environment, rows: &mut Rows) -> Style {
         // The initial value of this one has a name that no other has.
         let values = match one.name {
             "app-region" => values,
-            name => formed(name, values, context.size),
+            name => formed(name, values, (context.size, context.zoom)),
         };
         all[usize::from(places()[at].0)].push(Computed::of(values));
     }
@@ -1408,6 +1430,10 @@ fn initial(store: &Store, environment: &Environment, rows: &mut Rows) -> Style {
         is_clamped: false,
         is_styled: false,
         is_dark: false,
+        zoom: environment.zoom,
+        scale: environment.scale,
+        own: None,
+        copy: Copy::default(),
         facts: Facts::default(),
     }
 }

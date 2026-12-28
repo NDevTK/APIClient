@@ -1,5 +1,5 @@
 //! What somebody outside of a page does to it once it stands, where nothing of its own is due: the attacker's page posts a message to it,
-//! and the person clicks. A path that stands goes on in one other for each such act, in the order that all paths have. None is ever cut off.
+//! and the person clicks, or fills fields and sends them. A path that stands goes on in one other for each such act, in the order that all paths have. None is ever cut off.
 
 use crate::explorer::{Explorer, Here, Item, Waiting};
 use crate::queue::{Arm, Rank, To};
@@ -8,7 +8,7 @@ use crate::step::{ATTACKER, Key, Step};
 use crate::uncalled::Called;
 use crate::way::Way;
 use renderer_js::store::{Name, Store};
-use renderer_page::By;
+use renderer_page::{By, Entered};
 use std::rc::Rc;
 
 /// What is done to the page, and when: between two tasks, as it waits or has nothing left to do, at this `Explorer::moment`.
@@ -24,6 +24,8 @@ pub(crate) enum Does {
     Post(u32),
     /// The person clicks an element, with the pointer until it is known where that stands. `None`: nobody can.
     Click(Rc<Target>, Option<By>),
+    /// They fill the fields first. The way is of the click, and none else is where nobody can do it.
+    Fill(Rc<Filled>, Option<By>),
     /// Nobody does it: a function of the page is called that nothing in it was seen to call.
     Call(Rc<Called>),
     /// The page goes on with what it was about to do before that call.
@@ -63,6 +65,15 @@ pub(crate) struct Target {
     selector: String,
 }
 
+/// Fields that the person fills, and what they do then.
+#[derive(Debug)]
+pub(crate) struct Filled {
+    /// Each with how it is filled and the source of what it is given.
+    fields: Vec<(Target, Entered, Name)>,
+    /// The button that they click, or none where they press Enter in the last field of a text.
+    button: Option<Target>,
+}
+
 /// The name of a message or of a reply, or of a value in one, without its number; any other name as it is.
 pub(crate) fn of_any(store: &Store, name: Name) -> Name {
     let text = store.text(name).to_string();
@@ -73,18 +84,39 @@ pub(crate) fn of_any(store: &Store, name: Name) -> Name {
     numbered.map_or(name, |(kind, rest)| store.name(&format!("{kind}{rest}")))
 }
 
+impl Target {
+    fn click(&self, by: Option<By>) -> Step {
+        let on = self.selector.clone();
+        match by.expect("a finding is made of what somebody can do") {
+            By::Pointer => Step::Click { on },
+            By::Enter => Step::Press {
+                on,
+                key: Key::Enter,
+            },
+            By::Space => Step::Press {
+                on,
+                key: Key::Space,
+            },
+        }
+    }
+}
+
 impl Act {
     /// Whether it is one that somebody can do.
     pub fn is_done(&self) -> bool {
         !matches!(
             self.does,
-            Does::Click(_, None) | Does::Call(_) | Does::TakesUp | Does::Drops
+            Does::Click(_, None)
+                | Does::Fill(_, None)
+                | Does::Call(_)
+                | Does::TakesUp
+                | Does::Drops
         )
     }
 
-    /// The act as a step of a path on which it was done.
-    pub fn step(&self, store: &Store, way: &Way) -> Step {
-        match &self.does {
+    /// The act as steps of a path on which it was done.
+    pub fn steps(&self, store: &Store, way: &Way) -> Vec<Step> {
+        vec![match &self.does {
             Does::Post(number) => {
                 let [data, from] = renderer_page::message(*number).map(|name| {
                     let of = way.source(store.name(&name));
@@ -92,25 +124,35 @@ impl Act {
                 });
                 Step::Post { data, from }
             }
-            Does::Click(target, by) => {
-                let on = target.selector.clone();
-                match by.expect("a finding is made of what somebody can do") {
-                    By::Pointer => Step::Click { on },
-                    By::Enter => Step::Press {
-                        on,
-                        key: Key::Enter,
-                    },
-                    By::Space => Step::Press {
-                        on,
-                        key: Key::Space,
-                    },
+            Does::Click(target, by) => target.click(*by),
+            Does::Fill(filled, by) => {
+                let mut all = Vec::new();
+                let mut last = None;
+                for (target, how, source) in &filled.fields {
+                    let on = target.selector.clone();
+                    let text = way.source(*source).map(|of| of.held.to_string());
+                    match (how, text) {
+                        (Entered::Tick, _) => all.push(Step::Click { on }),
+                        (_, None) => {}
+                        (Entered::Choice, Some(text)) => all.push(Step::Choose { on, text }),
+                        (Entered::Text | Entered::Moment, Some(text)) => {
+                            last = (*how == Entered::Text).then(|| on.clone()).or(last);
+                            all.push(Step::Type { on, text });
+                        }
+                    }
                 }
+                let key = Key::Enter;
+                all.extend(match &filled.button {
+                    Some(target) => Some(target.click(*by)),
+                    None => last.map(|on| Step::Press { on, key }),
+                });
+                return all;
             }
             Does::Call(_) | Does::TakesUp | Does::Drops => {
                 unreachable!("a finding is made of what somebody can do")
             }
             Does::Any(_) => unreachable!("a path has the act that was done"),
-        }
+        }]
     }
 }
 
@@ -187,6 +229,13 @@ impl Explorer<'_> {
                 self.has_clicked = true;
                 self.pages.click(&mut self.world, &target.place)
             }
+            Does::Fill(filled, _) => {
+                self.has_clicked = true;
+                let fields = filled.fields.iter();
+                let fields = fields.map(|(target, _, source)| (&target.place[..], *source));
+                let button = filled.button.as_ref().map(|target| &target.place[..]);
+                self.pages.fill(&mut self.world, fields, button)
+            }
             Does::Call(called) => {
                 let called = called.clone();
                 self.call(here, &called)
@@ -204,6 +253,7 @@ impl Explorer<'_> {
             return Next::Lost;
         }
         let at = self.moment(here);
+        here.way.is_acting = matches!(does, Does::Post(_) | Does::Click(..) | Does::Fill(..));
         here.way.acts.push(Act { at, does });
         here.way.stood += 1;
         here.way.invites = None;
@@ -214,9 +264,13 @@ impl Explorer<'_> {
     /// How the last act is done, now that it is known where its element stands. What the page does at an element that nobody can click is
     /// of a forced path. Whether the path goes on: an attack does not that way.
     pub(crate) fn acts_by(&mut self, here: &mut Here, by: Option<By>) -> bool {
-        let Some(Does::Click(target, way)) = here.way.acts.last_mut().map(|act| &mut act.does)
-        else {
-            unreachable!("a click was asked for");
+        let act = here.way.acts.last_mut().map(|act| &mut act.does);
+        let (target, way) = match act {
+            Some(Does::Click(target, way)) => (&**target, way),
+            Some(Does::Fill(filled, way)) => {
+                (filled.button.as_ref().expect("Enter is no click"), way)
+            }
+            _ => unreachable!("a click was asked for"),
         };
         *way = by;
         let on = target.selector.clone();
@@ -243,6 +297,29 @@ impl Explorer<'_> {
             let target = Rc::new(Target { place, selector });
             let arm = self.queue.arm(To::Click(kind, round));
             all.push((Does::Click(target, Some(By::Pointer)), arm));
+        }
+        for entries in self.pages.takes_entries(&mut self.world) {
+            let target = |(place, selector): (&Vec<u32>, &String)| Target {
+                place: place.clone(),
+                selector: selector.clone(),
+            };
+            let fields = || {
+                let fields = entries.fields.iter();
+                fields.map(|(place, selector, how, source)| {
+                    (target((place, selector)), *how, *source)
+                })
+            };
+            let buttons = entries.buttons.iter();
+            let buttons =
+                buttons.map(|(place, selector, kind)| (Some(target((place, selector))), *kind));
+            let has_text = fields().any(|(_, how, _)| how == Entered::Text);
+            let enter = has_text.then_some((None, entries.kind));
+            for (button, kind) in buttons.chain(enter) {
+                let arm = self.queue.arm(To::Fill(kind, button.is_some(), round));
+                let fields = fields().collect();
+                let filled = Rc::new(Filled { fields, button });
+                all.push((Does::Fill(filled, Some(By::Pointer)), arm));
+            }
         }
         all
     }

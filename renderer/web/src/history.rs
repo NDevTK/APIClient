@@ -198,7 +198,9 @@ pub fn index(interpreter: &Interpreter<'_>, mem: &Mem) -> usize {
 
 /// "Save persisted state" to the active entry, which another takes the place of.
 fn save(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let at = boxes::window_at(interpreter, mem).map(|side| Value::number(side.pixels()));
+    let zoom = window::sizes(interpreter, mem).zoom;
+    let at = boxes::window_at(interpreter, mem);
+    let at = at.map(|side| Value::number(side.pixels() / zoom));
     let at = List::default().extend(mem, at);
     let place = Row::value(Row::of(mem, at));
     let r = current(interpreter, mem);

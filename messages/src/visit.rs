@@ -163,11 +163,14 @@ record! {
 }
 
 record! {
-    /// What the person has the page in, in CSS pixels.
+    /// What the person has the page in.
     pub struct Window {
-        /// `innerWidth` and `innerHeight`.
+        /// What shows the page, in pixels of the screen, and how many of these a CSS pixel is wide there.
         pub page: Size,
-        /// `outerWidth` and `outerHeight`.
+        pub zoom: Zoom,
+        /// What of that is the screen's own.
+        pub scale: Zoom,
+        /// `outerWidth` and `outerHeight`, which with the screen's are in CSS pixels at no zoom.
         pub whole: Size,
         pub screen: Size,
         pub owner: Owner,
@@ -190,6 +193,51 @@ record! {
         pub has_bars: bool,
         pub margin_width: Option<u32>,
         pub margin_height: Option<u32>,
+    }
+}
+
+/// `devicePixelRatio`, and of a frame that of the page times what `zoom` says of its container: css-viewport-1 §6.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Zoom(f32);
+
+// None that there is is a NaN.
+impl Eq for Zoom {}
+
+impl Zoom {
+    pub const ONE: Zoom = Zoom(1.0);
+    /// What `zoom` may say has no end, and lengths have one.
+    const ENDS: [f32; 2] = [0.01, 1000.0];
+
+    /// The nearest one that there is.
+    pub fn near(zoom: f64) -> Zoom {
+        let [least, most] = Zoom::ENDS;
+        let zoom = zoom as f32;
+        Zoom(if zoom.is_nan() {
+            1.0
+        } else {
+            zoom.clamp(least, most)
+        })
+    }
+
+    pub fn get(self) -> f64 {
+        self.0.into()
+    }
+}
+
+impl Field for Zoom {
+    const MOST: usize = u32::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.0.to_bits().write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<Zoom, Wrong> {
+        let zoom = f32::from_bits(u32::read(from)?);
+        let [least, most] = Zoom::ENDS;
+        (least..=most)
+            .contains(&zoom)
+            .then_some(Zoom(zoom))
+            .ok_or(Wrong::Infinite)
     }
 }
 
@@ -218,6 +266,8 @@ impl Window {
             width: 1280,
             height: 720,
         },
+        zoom: Zoom::ONE,
+        scale: Zoom::ONE,
         whole: Size {
             width: 1280,
             height: 807,
@@ -319,7 +369,7 @@ choice! {
 }
 
 record! {
-    /// Pointer Events 4 §11.1 MouseEvent interface, in CSS pixels.
+    /// Pointer Events 4 §11.1 MouseEvent interface. `at` and a wheel's way are in pixels of the screen, the other two in CSS pixels at no zoom.
     pub struct Pointer {
         /// By this the page names it: see `Did::Passes`.
         pub number: u32,
@@ -482,6 +532,8 @@ choice! {
         Saves { file: Saved, } = 23,
         /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
         LeavesKey { act: u32, } = 42,
+        /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: the browser zooms by it.
+        LeavesWheel { act: u32, } = 48,
         /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.
         Stops = 43,
     }

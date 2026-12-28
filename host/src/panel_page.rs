@@ -55,8 +55,9 @@ impl PanelPage {
         self.rows.clear();
     }
 
-    /// Has it stand in an area of so many pixels. Whether it takes a state, which it does not before it has drawn the one before.
-    pub fn is_ready(&mut self, own: (&Pump, &mut Solving), size: [u32; 2]) -> bool {
+    /// Has it stand in an area of so many pixels of the screen, and so many of these to one of its own. Whether it takes a state, which it does
+    /// not before it has drawn the one before.
+    pub fn is_ready(&mut self, own: (&Pump, &mut Solving), size: ([u32; 2], f64)) -> bool {
         let (pump, solving) = own;
         self.own.stands((pump, solving), size) && self.own.is_ready(solving)
     }

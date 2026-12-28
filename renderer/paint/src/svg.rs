@@ -35,11 +35,11 @@ use renderer_layout::unit::LayoutUnit;
 use renderer_svg::clip;
 use renderer_svg::figure::{Figure, moves, shape_of, vertices};
 use renderer_svg::marker;
-use renderer_svg::place::{self, Around, Used, inside, is_container, scale};
+use renderer_svg::place::{self, Around, Used, inside, is_container, outermost, scale};
 use renderer_svg::stroke::{dashes, pen, rule};
 use renderer_svg::text::Laid;
 use renderer_svg::tree::Tree;
-use renderer_svg::view::{fitted, onto, view_box};
+use renderer_svg::view::{flat, onto};
 use std::sync::Arc;
 
 /// What takes the pieces of a drawing.
@@ -199,26 +199,23 @@ impl Walk {
         }
         let mut map = Flat::shift([snapped.left, snapped.top].map(f64::from));
         map = map.after(&Flat::shift(corner.map(|side| f64::from(side.float()))));
-        let inner = inner.map(LayoutUnit::float);
-        let mut port = inner;
-        if let Some(view) = view_box(tree, element) {
-            if view[2] == 0.0 || view[3] == 0.0 {
-                return None;
-            }
-            map = map.after(&fitted(tree, element, view, inner.map(f64::from)));
-            port = [view[2] as f32, view[3] as f32];
-        }
+        let first = outermost(
+            tree,
+            element,
+            &tree.style(element),
+            inner.map(LayoutUnit::float),
+        )?;
+        map = map.after(&flat(&first.zoom.after(&first.map)));
         let within = canvas.moved(of.space, map);
-        let first = tree.children(element).next();
         let place = Place {
-            around: Around { used: None, port },
+            around: first.around,
             masks: None,
             context: None,
             within,
             clip,
         };
         let open = vec![Level {
-            next: first,
+            next: tree.children(element).next(),
             has_others: true,
             place,
             behind: None,

@@ -855,6 +855,7 @@ impl RecordList {
 mod tests {
     use super::*;
     use crate::panel_state::Field;
+    use crate::panel_state::Mark;
     use apiclient_view::endpoint::{
         Basis, GroupParam, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part,
     };
@@ -888,6 +889,7 @@ mod tests {
             provenance: Provenance::Observed,
             made_up: vec![],
             uncalled: None,
+            strays: 0,
             asked: Default::default(),
             door: "fetch".to_owned(),
             attacker: None,
@@ -1228,7 +1230,7 @@ mod tests {
             ]
         );
         assert_eq!(shown.rows[1].sub, "3 times");
-        assert_eq!(parts(&shown.rows[1]), ["query q = b%20c"]);
+        assert_eq!(parts(&shown.rows[1]), ["query q = b c"]);
         assert_eq!(l.count(Section::Requests), (2, 2));
         let Row::Observed(mut users) = sent(RequestKind::Call, "users/7") else {
             unreachable!()
@@ -1264,7 +1266,7 @@ mod tests {
         has("GET", "https://a.test/orders?q=b%20c");
         let q = d.lines.iter().filter(|line| line.label == "q");
         let q: Vec<&str> = q.map(|line| &line.value[..]).collect();
-        assert_eq!(q, ["b%20c", "a"], "the last value and an earlier one");
+        assert_eq!(q, ["b c", "a"], "the last value and an earlier one");
         has("status", "200");
         has("cookies", "session");
         let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl, None);
@@ -1350,7 +1352,7 @@ mod tests {
         l.fold(&feed);
         let shown = view(&l, &feed);
         assert_eq!(mains(&shown)[1..], ["/orders"], "a row over them all");
-        assert_eq!(parts(&shown.rows[1]), ["query q = b%20c"]);
+        assert_eq!(parts(&shown.rows[1]), ["query q = b c"]);
         assert_eq!(l.count(Section::Requests), (1, 1));
         assert_eq!(
             shown.rows[1].sub, "3 times \u{B7} with cookies \u{B7} 3 requests",
@@ -1383,7 +1385,80 @@ mod tests {
         let shown = view(&l, &feed);
         assert_eq!(mains(&shown)[1..], ["/orders", "/orders", "/orders/"]);
         assert_eq!(shown.selected, Some(3), "the row that holds the request");
+        let is_sent = |row: &RowView| matches!(row.mark, Some(Mark::Sent(_)));
+        let sent: Vec<bool> = shown.rows[1..].iter().map(is_sent).collect();
+        assert_eq!(
+            sent.iter().filter(|of| **of).count(),
+            1,
+            "unforced records are no word of a send: {sent:?}"
+        );
         assert_eq!(l.count(Section::Requests), (3, 3));
+    }
+
+    /// A row has the fields of the best of its requests, and says how many others have more; what the zone held back was not sent.
+    #[test]
+    fn an_endpoint_has_the_fields_of_one_request() {
+        let (mut feed, mut l) = (Feed::default(), api_list());
+        let named = |number: u128, names: &[&str]| {
+            let Row::Api(mut a) = api(number, "/login") else {
+                unreachable!()
+            };
+            a.strays = number as u32;
+            a.params = names
+                .iter()
+                .map(|name| Param {
+                    name: (*name).to_owned(),
+                    location: Location::Query,
+                    unknown: None,
+                    examples: vec![Example {
+                        text: number.to_string(),
+                        provenance: Provenance::Derived,
+                    }],
+                    stands: None,
+                    is_optional: false,
+                    domain: Domain::default(),
+                })
+                .collect();
+            a.params.sort_by(|a, b| a.name.cmp(&b.name));
+            a
+        };
+        let all = [
+            named(1, &["filter%5Bemail%5D", "mode"]),
+            named(2, &["mode"]),
+            named(3, &["a", "b"]),
+        ];
+        let group = GroupRow {
+            key: endpoint_of(&all[0]),
+            kind: RequestKind::Call,
+            records: all
+                .iter()
+                .map(|a| (a.partition.clone(), a.identity))
+                .collect(),
+            grades: [3, 0, 0],
+            security: 0,
+            params: vec![],
+            observed: vec![],
+            split: vec![],
+        };
+        all.into_iter().for_each(|a| feed.upsert(Row::Api(a)));
+        feed.upsert(Row::Group(Box::new(group)));
+        let Row::Observed(mut held) = sent(RequestKind::Call, "held") else {
+            unreachable!()
+        };
+        held.requests[0].outcome = Outcome::Declined("policy".to_owned());
+        feed.upsert(Row::Observed(held));
+        l.fold(&feed);
+        let shown = view(&l, &feed);
+        assert_eq!(
+            parts(&shown.rows[2]),
+            ["query filter[email] = 1", "query mode = 1"]
+        );
+        assert!(
+            shown.rows[2].sub.ends_with("other fields in 1 more"),
+            "{}",
+            shown.rows[2].sub
+        );
+        assert!(shown.rows[1].mark == Some(Mark::Held) && shown.rows[2].mark != Some(Mark::Held));
     }
 
     /// The page's own site's requests stand first and each other site's under a heading of its own, by the registrable
@@ -1482,6 +1557,36 @@ mod tests {
         let shown = view(&l, &feed);
         assert_eq!(mains(&shown)[1..], ["/gql query 01234567\u{2026}"]);
         assert_eq!(shown.rows[1].mark, Some(panel_state::Mark::Checked));
+    }
+
+    /// Of the requests of an endpoint the first is the one whose path went on with what the visit held.
+    #[test]
+    fn the_visits_own_texts_come_first() {
+        let mut feed = Feed::default();
+        let rows = [(1, 2), (2, 1)].map(|(number, strays)| {
+            let Row::Api(mut a) = api(number, &format!("/r?{number}")) else {
+                unreachable!()
+            };
+            a.strays = strays;
+            feed.upsert(Row::Api(a.clone()));
+            a
+        });
+        let g = GroupRow {
+            key: endpoint_of(&rows[0]),
+            kind: RequestKind::Call,
+            records: rows
+                .iter()
+                .map(|a| (a.partition.clone(), a.identity))
+                .collect(),
+            grades: [2, 0, 0],
+            security: 0,
+            params: vec![],
+            observed: vec![],
+            split: vec![],
+        };
+        let first = record_row::endpoint(&g, &feed).members.swap_remove(0);
+        let nearer = RowKey::Record(rows[1].partition.clone(), rows[1].identity);
+        assert_eq!(first, nearer);
     }
 
     /// A part of an address taken for a value by its looks says so and is split with a click, which asks the zone and goes

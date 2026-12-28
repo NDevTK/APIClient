@@ -430,8 +430,9 @@ fn answer(l: &mut Lines, o: &Outcome) {
 /// The values a request carried before the ones it last did, under the names they stood at.
 fn earlier_values(l: &mut Lines, o: &ObservedRequest) {
     let params = o.params.iter().map(|p| {
-        let earlier = p.examples.iter().skip(1).map(|e| e.text.as_str());
-        (p.name.as_str(), earlier.collect::<Vec<_>>())
+        let earlier = p.examples.iter().skip(1);
+        let earlier = earlier.map(|e| plain_words::decoded(&e.text));
+        (plain_words::decoded(&p.name), earlier.collect::<Vec<_>>())
     });
     let nodes = match o.body.as_ref().map(|b| &b.content) {
         Some(BodyContent::Composed(c)) => &c.nodes[..],
@@ -439,12 +440,15 @@ fn earlier_values(l: &mut Lines, o: &ObservedRequest) {
     };
     let leaves = nodes.iter().filter_map(|n| match &n.value {
         NodeValue::Leaf(leaf) => Some((
-            n.name.as_ref().map_or("an item", |m| m.text.as_str()),
-            leaf.others.iter().map(String::as_str).collect(),
+            n.name
+                .as_ref()
+                .map_or("an item", |m| m.text.as_str())
+                .to_owned(),
+            leaf.others.clone(),
         )),
         _ => None,
     });
-    let held: Vec<(&str, Vec<&str>)> = params
+    let held: Vec<(String, Vec<String>)> = params
         .chain(leaves)
         .filter(|(_, earlier)| !earlier.is_empty())
         .collect();
@@ -454,7 +458,7 @@ fn earlier_values(l: &mut Lines, o: &ObservedRequest) {
     l.heading("Earlier values");
     for (name, earlier) in held {
         for (k, value) in earlier.into_iter().enumerate() {
-            l.field(if k == 0 { name } else { "" }, value);
+            l.field(if k == 0 { &name } else { "" }, &value);
         }
     }
 }
@@ -620,9 +624,10 @@ fn needs(l: &mut Lines, r: &RequestText, params: &[Param]) {
             .any(|read| kept.iter().any(|of| read.source.starts_with(of)))
     };
     for of in params.iter().filter(is_kept) {
-        let known = r.address_values.iter().find(|(name, ..)| *name == of.name);
+        let own = plain_words::decoded(&of.name);
+        let known = r.address_values.iter().find(|(name, ..)| *name == own);
         let (_, value, mark) = known.expect("the text has each parameter");
-        put(&of.name, value, *mark, from(&of.name));
+        put(&own, value, *mark, from(&own));
     }
     if let Some(adds) = r.adds.as_ref() {
         let host = || "the browser's own, for this address".to_owned();
@@ -1090,6 +1095,7 @@ pub fn tests_row() -> ApiRow {
         provenance: Provenance::Observed,
         made_up: vec![],
         uncalled: None,
+        strays: 0,
         asked: Default::default(),
         door: "fetch".to_owned(),
         attacker: None,

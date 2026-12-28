@@ -24,6 +24,8 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 pub use renderer_web::context_menu::Choice;
+use renderer_web::filling;
+pub use renderer_web::filling::Sort as Entered;
 use renderer_web::frames::Frame;
 use renderer_web::load_timing;
 use renderer_web::loading;
@@ -192,6 +194,16 @@ const _: () = Kind::are_apart(&ALL_KINDS);
 /// A heap for pages, of so many bytes at most.
 pub fn heap(ceiling: usize) -> Arc<Heap> {
     Heap::new(&ALL_KINDS.concat(), ceiling)
+}
+
+/// Fields of a page that a person fills together: see [`Pages::takes_entries`]. Each element has its place and its selector.
+pub struct Entries {
+    /// What the first field is, as [`person::kind`] has it.
+    pub kind: Name,
+    /// Each with how it is filled and the name of the source.
+    pub fields: Vec<(Vec<u32>, String, Entered, Name)>,
+    /// Each with its kind.
+    pub buttons: Vec<(Vec<u32>, String, Name)>,
 }
 
 /// Why a page rests.
@@ -692,6 +704,62 @@ impl<'s> Pages<'s> {
         let machine = web(self.store).clicked;
         self.at_top(world, |interpreter, mem| {
             tasks::queue(interpreter, mem, machine, [Value::object(r)])
+        });
+        self.waits_again(world);
+        true
+    }
+
+    /// The fields that stand together and lack something a person gives, each with the name of the source that is, and the buttons that send
+    /// them.
+    pub fn takes_entries(&mut self, world: &mut World) -> Vec<Entries> {
+        let groups = self.at_top(world, |interpreter, mem| filling::groups(interpreter, mem));
+        let placed = |r| {
+            let selector = person::selector(self.store, &world.mem, r);
+            (person::place(&world.mem, r), selector)
+        };
+        let of = |group: filling::Group| Entries {
+            kind: person::kind(self.store, &world.mem, group.fields[0].at),
+            fields: { group.fields }
+                .into_iter()
+                .map(|field| {
+                    let (place, selector) = placed(field.at);
+                    (place, selector, field.sort, field.source)
+                })
+                .collect(),
+            buttons: { group.buttons }
+                .into_iter()
+                .map(|r| {
+                    let (place, selector) = placed(r);
+                    (place, selector, person::kind(self.store, &world.mem, r))
+                })
+                .collect(),
+        };
+        groups.into_iter().map(of).collect()
+    }
+
+    /// The person fills the fields there, each with what the source of this name says, and clicks the button there, as `click` does, or presses
+    /// Enter. Whether they all stand there.
+    pub fn fill<'a>(
+        &mut self,
+        world: &mut World,
+        fields: impl Iterator<Item = (&'a [u32], Name)>,
+        button: Option<&[u32]>,
+    ) -> bool {
+        let document = Self::document(world);
+        let at = |place: &[u32]| person::at_place(&world.mem, document, place);
+        let fields = fields.map(|(place, source)| Some((at(place)?, source)));
+        let Some(fields) = fields.collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        let button = match button.map(at) {
+            Some(None) => return false,
+            Some(Some(r)) => Value::object(r),
+            None => Value::HOLE,
+        };
+        let machine = web(self.store).fills;
+        self.at_top(world, |interpreter, mem| {
+            let fields = filling::given(mem, &fields);
+            tasks::queue(interpreter, mem, machine, [fields, button])
         });
         self.waits_again(world);
         true
