@@ -1926,6 +1926,11 @@ fn a_document_that_one_in_it_opens_keeps_its_origin() {
 }
 
 #[test]
+fn a_pointer_that_stands_still_is_on_what_comes_there() {
+    check("pointer-still");
+}
+
+#[test]
 fn an_element_has_the_pointer_as_a_script_says() {
     check("pointer-capture");
 }

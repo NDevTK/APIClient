@@ -46,11 +46,10 @@ fn under(s: &mut Step<'_, '_>, at: Option<Ref<Node>>) -> (String, String) {
 }
 
 /// The pointer went from one element to another, or from none or to none. Who runs the page hears of it where that says something else, and
-/// always where it left what the page took away.
-pub fn goes(s: &mut Step<'_, '_>, from: Option<Ref<Node>>, to: Option<Ref<Node>>) {
-    let is_gone = from.is_some_and(|from| !node::is_connected(s.mem, from));
+/// always where the page took away what it was on, `is_lost`, by when `from` is what was around that.
+pub fn goes(s: &mut Step<'_, '_>, [from, to]: [Option<Ref<Node>>; 2], is_lost: bool) {
     let (was, is) = (under(s, from), under(s, to));
-    if is_gone || was != is {
+    if is_lost || was != is {
         let (link, title) = is;
         happened(s.interpreter, s.mem, || Happened::Under { link, title });
     }

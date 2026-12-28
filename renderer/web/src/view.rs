@@ -18,6 +18,7 @@ use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_dom::Node;
 use renderer_dom::node as dom;
+use renderer_dom::pointed;
 use renderer_dom::raised;
 use renderer_dom::ranges::{Point, index};
 use renderer_dom::shadow;
@@ -772,7 +773,12 @@ pub fn turn(s: &mut Step<'_, '_>, over: Ref<Node>, by: [f64; 2]) -> Early<bool> 
     };
     let goal =
         |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis] * port.zoom));
-    scroll(s, r, goal, "instant").map(|_| true)
+    scroll(s, r, goal, "instant")?;
+    let top = frames::top(s.interpreter, s.mem);
+    if !s.mem.get(top).outer.is_none() {
+        pointed::is_turned(s.mem, document);
+    }
+    Ok(true)
 }
 
 /// §5 elementsFromPoint ( x, y ) of a document or a shadow root: what the point lies in, as it is seen from there, the one on top first.
