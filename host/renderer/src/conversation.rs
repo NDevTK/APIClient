@@ -303,7 +303,9 @@ impl Conversation {
             ToRenderer::Content { .. }
             | ToRenderer::Posted { .. }
             | ToRenderer::Stores { .. }
-            | ToRenderer::Pasted { .. } => {
+            | ToRenderer::Pasted { .. }
+            | ToRenderer::File { .. }
+            | ToRenderer::FileBytes { .. } => {
                 return;
             }
             ToRenderer::Commit {

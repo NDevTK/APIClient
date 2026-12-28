@@ -512,6 +512,10 @@ impl Ui {
                     Area::Picker => self.picker().is_some_and(|of| of.view().turn(at, pixels)),
                     Area::Browser => false,
                 };
+                if self.has_dialog() && delta.1 != 0.0 {
+                    let rows = (delta.1 / 40.0).abs().ceil().copysign(delta.1);
+                    self.act(PersonAct::On(Act::DialogTurn(rows as i32)));
+                }
                 let act = self.hand.wheel(at, delta, modifiers, scale);
                 self.tell(over, &act);
                 self.sees();
