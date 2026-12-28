@@ -32,7 +32,7 @@ use windows_sys::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
     CreateProcessAsUserW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, NORMAL_PRIORITY_CLASS,
     PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, PROC_THREAD_ATTRIBUTE_COMPONENT_FILTER,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread,
@@ -446,7 +446,8 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
         | CREATE_UNICODE_ENVIRONMENT
         | DETACHED_PROCESS
         | match spec.priority {
-            Priority::UserBlocking => 0,
+            // Without a word for it a process has the class of who starts it, where that is below normal.
+            Priority::UserBlocking => NORMAL_PRIORITY_CLASS,
             // Windows runs a lower class only on a core no higher one wants, so this is enough for the person's work to
             // come first. Chromium's IDLE_PRIORITY_CLASS would put solving behind every other program's too.
             Priority::BestEffort => BELOW_NORMAL_PRIORITY_CLASS,
