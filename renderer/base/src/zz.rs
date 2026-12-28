@@ -185,3 +185,8 @@ pub fn ops() {
         .collect();
     say(&format!("O at {:.0} {}", now(), text.join(" ")));
 }
+
+/// None of what lies before is an instruction's.
+pub fn begins() {
+    LAST.with(|of| of.set((255, tsc())));
+}
