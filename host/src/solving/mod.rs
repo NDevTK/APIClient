@@ -173,6 +173,8 @@ pub struct Page {
     pub length: u64,
     /// The person loaded it past the cache, as all that it asks for before it is loaded.
     pub is_anew: bool,
+    /// See `fetch::Response::is_for_own_site`.
+    pub is_for_own_site: bool,
 }
 
 /// What the visit of a page did, whose moment has come.
@@ -445,6 +447,8 @@ struct Visited {
     is_told: bool,
     /// The person loads it past the cache, until it is loaded.
     is_anew: bool,
+    /// See `Page::is_for_own_site`.
+    is_for_own_site: bool,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
     /// Whether the solver ended for want of memory.
@@ -1370,6 +1374,7 @@ impl Solving {
             fates: BTreeMap::new(),
             is_told: false,
             is_anew: page.is_anew,
+            is_for_own_site: page.is_for_own_site,
             written: 0,
             is_full: false,
             is_own: false,
@@ -2298,6 +2303,7 @@ impl Solving {
             stream: document.stream,
             length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
+            is_for_own_site: document.is_for_own_site,
         };
         let nothing = page_view::first([0; 2]);
         let place = (place, Some(around));
@@ -3656,6 +3662,7 @@ impl Visited {
         row(&Solved {
             address: &self.document.url,
             partition: &serialized_origin(&self.document.origin),
+            is_for_own_site: self.is_for_own_site,
         })
     }
 

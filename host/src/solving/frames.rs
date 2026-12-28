@@ -300,6 +300,7 @@ impl Container<'_> {
                 .filter(|_| !matches!(by.origin, Origin::Opaque(_))),
             violates: Box::default(),
             is_posted: false,
+            is_for_own_site: false,
             timing: crate::fetch_timing::FetchTiming::now(),
             length,
         };
@@ -380,6 +381,7 @@ impl Container<'_> {
                 _ => NavigationType::Navigates,
             },
             length: response.length,
+            is_for_own_site: response.is_for_own_site,
             status: if is_brought { response.status } else { 0 },
             referrer: response.referrer.unwrap_or_default(),
             refresh: isomorphic(&get(&response.headers, "Refresh").unwrap_or_default()),

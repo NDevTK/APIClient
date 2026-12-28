@@ -182,6 +182,9 @@ pub struct Response {
     pub violates: Box<[u32]>,
     /// The request that it answers had a body, which a redirect may have taken from it.
     pub is_posted: bool,
+    /// Whether the request had what one of another site's page has not and the server may have answered by: a cookie of SameSite=Strict, or
+    /// where the response varies by `Sec-Fetch-Site`, another value of that.
+    pub is_for_own_site: bool,
     pub timing: Box<FetchTiming>,
     /// How long the body was before its codings, or 0 of one that streams.
     ///
@@ -765,6 +768,16 @@ struct Hop {
 }
 
 impl Hop {
+    /// Whether these headers of its response say that it is another for the same request of another site's page.
+    fn varies_by_site(&self, headers: &[Header]) -> bool {
+        const NAME: &str = "Sec-Fetch-Site";
+        let varies = isomorphic(&get(headers, "Vary").unwrap_or_default());
+        let mut varies = varies.split(',');
+        let mut metadata = self.fetch_metadata.iter();
+        varies.any(|name| name.trim().eq_ignore_ascii_case(NAME))
+            && !metadata.any(|(name, value)| *name == NAME && value == "cross-site")
+    }
+
     /// How the cookie store is asked for this hop's cookies (RFC 6265bis-22 §5.8.3 Retrieval Algorithm).
     fn retrieval(&self) -> Retrieval {
         Retrieval::Http {
@@ -802,6 +815,8 @@ struct Fetch {
     stream: Option<u64>,
     /// See `Response::violates`.
     violates: Vec<u32>,
+    /// A request of it had a cookie that one of another site's page has not.
+    has_strict_cookies: bool,
     timing: Box<FetchTiming>,
 }
 
@@ -868,6 +883,7 @@ impl Fetch {
             hop: None,
             stream: None,
             violates: Vec::new(),
+            has_strict_cookies: false,
             timing: FetchTiming::now(),
             r,
         }
@@ -949,6 +965,18 @@ impl Fetch {
             return Vec::new();
         }
         jar.cookie_names(jar_uri(&h.current), h.retrieval(), now())
+    }
+
+    /// Whether the store has fewer of them for the same request of another site's page.
+    fn has_strict_cookies(&self, jar: &mut Jar) -> bool {
+        let h = self.hop();
+        let other = Retrieval::Http {
+            same_site: false,
+            safe_method: h.safe_method,
+            top_level_navigation: h.top_level_navigation,
+        };
+        let has = self.cookie_names(jar).len();
+        has > 0 && jar.cookie_names(jar_uri(&h.current), other, now()).len() < has
     }
 
     fn composed(&self, cookie: Option<&[u8]>, validators: &[Field]) -> Composed {
@@ -1922,7 +1950,9 @@ impl ZoneFetch {
             return;
         }
         if (x.answerer, leg) == (Answerer::Person, Leg::Actual) {
-            let names = self.fetches[&id].cookie_names(&mut self.jar);
+            let of = self.fetches.get_mut(&id).expect("just seen");
+            of.has_strict_cookies |= of.has_strict_cookies(&mut self.jar);
+            let names = of.cookie_names(&mut self.jar);
             x.cookies = names.iter().map(|n| isomorphic(n)).collect();
         }
         if self.fetches[&id].is_websocket() {
@@ -2691,6 +2721,7 @@ impl ZoneFetch {
                         .cloned()
                         .collect(),
                     is_posted: false,
+                    is_for_own_site: false,
                     url_list: f.url_list.iter().map(Url::to_string).collect(),
                     body: Vec::new(),
                     stream: None,
@@ -2851,8 +2882,9 @@ impl ZoneFetch {
         Some(Outcome::Response(Response {
             status: reply.status,
             status_text: reply.status_text,
-            headers,
             is_posted: f.body.is_some(),
+            is_for_own_site: f.has_strict_cookies || h.varies_by_site(&headers),
+            headers,
             url_list: f.url_list.iter().map(Url::to_string).collect(),
             body: reply.body,
             stream: None,
@@ -3005,6 +3037,7 @@ pub(crate) mod tests {
             referrer: r.referrer.clone(),
             tainting: Tainting::Basic,
             hop: None,
+            has_strict_cookies: false,
             stream: None,
             violates: Vec::new(),
             timing: FetchTiming::now(),
@@ -3019,6 +3052,7 @@ pub(crate) mod tests {
                 status_text: Vec::new(),
                 headers: Vec::new(),
                 is_posted: false,
+                is_for_own_site: false,
                 url_list: vec!["https://a.test/".to_owned()],
                 body: Vec::new(),
                 stream: None,
@@ -3075,6 +3109,53 @@ pub(crate) mod tests {
         assert_eq!(shown.cookies, ["b"]);
         p.resumable = false;
         assert!(z.preview_next(&p).is_err());
+    }
+
+    /// Who opens a finding sends what the person of the attack sends, who follows a link of another site's page: that is no typed address.
+    #[test]
+    fn a_finding_is_opened_from_another_site() {
+        let mut z = zone_fetch();
+        let at = Url::parse("https://a.test/x", None).expect("a URL");
+        let from = Source::Http {
+            same_site: true,
+            top_level_navigation: true,
+        };
+        for cookie in [&b"strict=1; SameSite=Strict"[..], b"lax=1; SameSite=Lax"] {
+            let _ = z.jar.receive(jar_uri(&at), cookie, from, now());
+        }
+        let vary = [Header {
+            name: b"Vary".to_vec(),
+            value: b"Accept, sec-fetch-site".to_vec(),
+        }];
+        let mut asked = |by: Option<&DocumentRecord>| {
+            let r = crate::visit::request(crate::visit::To {
+                address: at.as_str(),
+                cache_mode: CacheMode::Default,
+                by,
+                whose: crate::page_leave::Whose::Person,
+                form: None,
+            });
+            let mut f = Fetch::new(r, None, at.clone());
+            let (hop, _) = z.hop_facts(&mut f).expect("it leaves");
+            let site = hop
+                .fetch_metadata
+                .iter()
+                .find(|of| of.0 == "Sec-Fetch-Site");
+            let of = (
+                site.map(|of| of.1.clone()).unwrap_or_default(),
+                hop.referer.clone(),
+                hop.varies_by_site(&vary),
+                hop.varies_by_site(&[]),
+            );
+            f.hop = Some(hop);
+            let names = f.cookie_names(&mut z.jar);
+            (of, names.len(), f.has_strict_cookies(&mut z.jar))
+        };
+        let typed = ("none".to_owned(), None, true, false);
+        assert_eq!(asked(None), (typed, 2, true));
+        let link = ("cross-site".to_owned(), None, false, false);
+        let page = crate::visit::attackers_page();
+        assert_eq!(asked(Some(&page)), (link, 1, false));
     }
 
     /// The document of a frame is asked for in the mode "same-origin", so a redirect to another origin ends before that one is asked:

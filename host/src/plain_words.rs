@@ -30,17 +30,28 @@ pub fn input(c: InputClass) -> &'static str {
 /// What no run asked the server, for a finding whose attack opens another address than the page's: the parts of the address that
 /// differ. None where none does.
 pub fn not_asked(differ: &[RequestPart]) -> Option<String> {
-    let names = differ.iter().map(|part| match part {
-        RequestPart::Path => "path",
-        RequestPart::Query => "query",
+    let names = differ.iter().filter_map(|part| match part {
+        RequestPart::Path => Some("path"),
+        RequestPart::Query => Some("query"),
+        RequestPart::Site => None,
     });
     let names: Vec<&str> = names.collect();
-    (!names.is_empty()).then(|| {
+    let address = (!names.is_empty()).then(|| {
         format!(
             "whether the server sends this page at the address the proof opens, which has another {}",
             names.join(" and ")
         )
-    })
+    });
+    // Residual. Not covered: "Open it" asks the server just this, and where the same bytes come the page keeps its solver, whose row says it still. The next
+    // diff builds: such a visit takes the statement from the rows of that page. Absence shows as: a finding that was opened and whose dialog came up,
+    // and that says all the same that the server was not asked.
+    let site = differ.contains(&RequestPart::Site).then(|| {
+        "whether the server sends this page to who comes from another site, whose request has no SameSite=Strict cookies, as that of this visit had, \
+         or says so in Sec-Fetch-Site, by which the answer varies"
+            .to_owned()
+    });
+    let all: Vec<String> = address.into_iter().chain(site).collect();
+    (!all.is_empty()).then(|| all.join("; and "))
 }
 
 /// Why the egress decision sent no request that `signal` read `value` (zone/src/egress_policy.rs's registry).

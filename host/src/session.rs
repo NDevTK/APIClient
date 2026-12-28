@@ -811,6 +811,7 @@ impl Session {
             address: address.to_owned(),
             is_typed: by == Named::Typed,
             is_attack: by == Named::Attack,
+            by: (by == Named::Attack).then(visit::attackers_page),
             ..Entry::default()
         };
         self.load(
@@ -1557,6 +1558,7 @@ impl Session {
                 stream: document.stream,
                 length: document.length,
                 is_anew: self.tabs[tab].is_anew,
+                is_for_own_site: document.is_for_own_site,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
