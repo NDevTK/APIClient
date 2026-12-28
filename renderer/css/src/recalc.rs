@@ -116,7 +116,8 @@ struct Walk {
     root: Ref<Node>,
     behind: Option<Ref<Node>>,
     at: Option<(Ref<Node>, i32)>,
-    near: Vec<Arc<Subjects>>,
+    /// Each with the depth at which they stand, and those at any.
+    near: Vec<(i32, Arc<Subjects>)>,
     deep: Vec<Arc<Subjects>>,
     /// Their chains are others.
     forgets: bool,
@@ -155,7 +156,9 @@ impl Walk {
 
     fn add(&mut self, reach: &Reach) {
         let some = |of: &Arc<Subjects>| (!of.is_empty()).then(|| of.clone());
-        self.near.extend(some(&reach.near));
+        let near = (1..).zip(&reach.near);
+        self.near
+            .extend(near.filter_map(|(depth, of)| Some((depth, some(of)?))));
         self.deep.extend(some(&reach.deep));
     }
 
@@ -859,15 +862,17 @@ impl Resolver {
 
     /// One node of a walk, which is put back unless it was the last.
     fn walk(&mut self, rules: &Scopes, of: Matching<'_>, mut walk: Walk) {
-        let enters = walk.at.is_some_and(|(at, _)| {
-            (!walk.deep.is_empty() || walk.forgets) && self.entries.get(at).is_some()
+        let enters = walk.at.is_some_and(|(at, depth)| {
+            let has_more = walk.near.iter().any(|(near, _)| *near > depth);
+            (has_more || !walk.deep.is_empty() || walk.forgets) && self.entries.get(at).is_some()
         });
         walk.at = walk.next(of.mem, enters);
         let Some((r, depth)) = walk.at else {
             return;
         };
         if self.entries.get(r).is_some() {
-            let near = walk.near.iter().filter(|_| depth == 1);
+            let near = walk.near.iter().filter(|(near, _)| *near == depth);
+            let near = near.map(|(_, all)| all);
             let set = rules.get(walk.set);
             let mut all = near.chain(&walk.deep);
             if all.any(|all| self.has_one(set, walk.set, all, of, r)) {
