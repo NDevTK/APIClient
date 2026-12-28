@@ -1010,7 +1010,7 @@ fn turns_over(
     let turns = web(interpreter.store).turns;
     let delta = delta.map(Value::number);
     frames::within(interpreter, mem, realm, |interpreter, mem| {
-        tasks::queue(
+        tasks::queue_of_person(
             interpreter,
             mem,
             turns,
