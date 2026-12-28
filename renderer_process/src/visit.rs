@@ -684,6 +684,7 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::HadKey(act) => Did::HadKey { act },
         Happened::HadPing(number) => Did::HadPing { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
+        Happened::Captures(is_held) => Did::Captures { is_held },
         Happened::Stops => Did::Stops,
         Happened::Focuses { window, is_left } => Did::Focuses {
             window: Navigable(window),
