@@ -19,14 +19,14 @@ use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use renderer_css::style::Style;
 use renderer_dom::node::{Change, Changes};
-use renderer_dom::{Node, QName, attributes};
+use renderer_dom::{Node, QName, Tree, attributes, node};
 use renderer_heap::Ref;
 use renderer_js::text;
 use std::sync::Arc;
 use std::task::Poll;
 
 /// What a rule asks, each with a declaration that nothing else has.
-const SELECTORS: [&str; 70] = [
+const SELECTORS: [&str; 75] = [
     ".a:has(.b) .c",
     ".b:has(> .c) + *",
     "p:is(:where(.a):has(.c) *)",
@@ -97,6 +97,11 @@ const SELECTORS: [&str; 70] = [
     ".b:has(.c) ~ * > * > *",
     ".a > .b > * > * > * > *",
     ".a:has(+ * .c) > * > :last-child",
+    "input:disabled ~ *",
+    ":disabled > :enabled + *",
+    ":empty ~ .a > *",
+    ":not(:empty) + .b",
+    ".b:enabled ~ .a",
 ];
 
 /// A third of the rules, so that one does not hide that another was not asked again.
@@ -273,5 +278,66 @@ fn a_change_costs_what_it_reaches() {
         assert_eq!(told, others);
         // Whoever has it above has another chain, which is all that is looked through.
         assert!(r == body || work.charged() < 200, "{}", work.charged());
+    }
+}
+
+/// Whom rules reach from a state of the body has nothing to do with a child that it gets, nor with a class of its own that they do not ask.
+#[test]
+fn a_change_is_none_of_a_state() {
+    const CSS: &[u8] = b"body:hover * { top: 1px } :focus + * { left: 1px } :hover ~ * u { left: 2px } .open .menu { left: 1px }\n\
+                         :disabled > * { top: 2px } body:not(:hover) > :first-child b { color: red } p:empty + * { top: 3px }";
+    let items = "<li><b>x</b><i>y</i>".repeat(3300);
+    let html = format!("<!doctype html><body><p class=menu><u>x</u></p><ul>{items}</ul><p></p><p>");
+    let mut page = Page::parse(&html);
+    let read = Reader::new(false).step(CSS, &page.store, &mut Work::new(u32::MAX));
+    let Poll::Ready(sheet) = read else {
+        unreachable!("it rests with work left");
+    };
+    let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
+    let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
+    let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
+    let mut resolver = Resolver::new(&page.heap, &page.store);
+    let elements = page.elements();
+    styles(
+        &page,
+        &rules,
+        (&mut maker, &mut resolver),
+        &elements,
+        u32::MAX,
+    );
+    let (body, menu, list) = (elements[2], elements[3], elements[5]);
+    let [before, last] = [2, 1].map(|at| elements[elements.len() - at]);
+    let mut counts = |page: &Page, r: Ref<Node>| {
+        resolver.changed([r]);
+        let (plain, none) = (page.plain(), Selectors::default());
+        let of = page.matching(&none, &plain);
+        let done = resolver.follow(&mut maker, &rules, of, &mut Work::new(u32::MAX));
+        assert!(done.is_ready());
+        resolver.take_counts()
+    };
+    let new = |page: &mut Page, into: Ref<Node>| {
+        let (store, mem) = (&page.store, &mut page.world.mem);
+        let (document, name) = (mem.get(into).owner(), QName::html(store.name("div")));
+        let new = node::element(store, mem, document, name, Ref::NONE, 0);
+        node::insert(mem, into, new, Ref::NONE);
+    };
+    new(&mut page, body);
+    // The body, and the one that is new is looked at.
+    assert_eq!(counts(&page, body), [1, 1]);
+    new(&mut page, list);
+    assert_eq!(counts(&page, list), [1, 1]);
+    // What is behind one that is empty no more.
+    new(&mut page, before);
+    let [matched, walked] = counts(&page, before);
+    assert_eq!(matched, 2, "the paragraph and the element behind it");
+    assert!(walked < 8, "{walked}");
+    let class = QName::plain(page.store.name("class"));
+    for (r, value) in [(body, "none"), (last, "none"), (menu, "menu none")] {
+        let value = text::of_str(&mut page.world.mem, value);
+        attributes::set(&page.store, &mut page.world.mem, r, class, value);
+        let [matched, walked] = counts(&page, r);
+        // The chain of each that is in the body is another, which all of them are looked through for.
+        assert_eq!(matched, 1);
+        assert!(r == body || walked < 8, "{walked}");
     }
 }

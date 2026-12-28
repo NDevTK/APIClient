@@ -131,10 +131,16 @@ impl Asks {
 pub(crate) struct Invalidation {
     /// By a class, an id or an attribute that the element got or lost, or whose value is another.
     pub facts: HashMap<Key, Ways, Seeded>,
-    /// By what an element is or has when something else of it changed, a state for one.
-    pub states: HashMap<Key, Ways, Seeded>,
-    /// The children of the element are others or stand in another order: its children, and all that is in it.
+    /// By what an element is or has that is asked for this state, once that is another: as Blink's RuleFeatureSet has a set for each
+    /// pseudo-class.
+    pub states: HashMap<Key, Vec<(Simple, Ways)>, Seeded>,
+    /// The children of the element are others or stand in another order: its children, and all that is in it, by `:nth-child()` and the like,
+    /// which count them.
     pub children: Reach,
+    /// The same for those from the first child on that is another, by `+` and `~`.
+    pub behind: Reach,
+    /// A subject asks whether it is the first of the children or the last one.
+    pub ends: bool,
     /// By what an element that has the key is through any change of what is in it: `:has()` and `:focus-within`.
     pub above: HashMap<Key, Vec<Above>, Seeded>,
     /// The same of the siblings before it and before what it is in: a `:has()` that looks beside its element.
@@ -155,6 +161,15 @@ enum To {
     Below(Option<usize>),
     /// The same below its parent, behind it.
     Beside(Option<usize>),
+}
+
+/// By how many levels the subject is below what the element is among.
+fn among(to: To) -> Option<usize> {
+    match to {
+        To::Itself => Some(1),
+        To::Below(levels) => deeper(levels),
+        To::Beside(levels) => levels,
+    }
 }
 
 fn deeper(levels: Option<usize>) -> Option<usize> {
@@ -225,7 +240,7 @@ impl Invalidation {
                         To::Beside(levels) => levels,
                     }),
                     Simple::Combinator(Combinator::NextSibling | Combinator::SubsequentSibling) => {
-                        self.places(ask, to);
+                        Subjects::add(self.behind.at(among(to)), ask.subject);
                         To::Beside(match to {
                             To::Itself => Some(1),
                             To::Below(levels) => deeper(levels),
@@ -246,12 +261,7 @@ impl Invalidation {
 
     /// The place of an element among its siblings is asked, where the subject is from there on.
     fn places(&mut self, ask: &Ask<'_>, to: To) {
-        let levels = match to {
-            To::Itself => Some(1),
-            To::Below(levels) => deeper(levels),
-            To::Beside(levels) => levels,
-        };
-        Subjects::add(self.children.at(levels), ask.subject);
+        Subjects::add(self.children.at(among(to)), ask.subject);
     }
 
     /// What one part asks, or the list in it that is asked of the same element.
@@ -285,7 +295,10 @@ impl Invalidation {
             Simple::Lang(_) => inherited(self, Name::LANG),
             Simple::Dir(_) => inherited(self, Name::DIR),
             Simple::State(state) => match state {
-                State::FirstChild | State::LastChild | State::OnlyChild => self.places(ask, to),
+                State::FirstChild | State::LastChild | State::OnlyChild => {
+                    self.ends |= to == To::Itself;
+                    self.state(ask, part, to, keys);
+                }
                 State::FirstOfType | State::LastOfType | State::OnlyOfType => {
                     self.places(ask, to);
                 }
@@ -299,11 +312,11 @@ impl Invalidation {
                 State::FocusWithin => above(&mut self.above, ask, to, (keys, Asks::anything())),
                 State::ReadOnly | State::ReadWrite => {
                     inherited(self, Name::CONTENTEDITABLE);
-                    self.state(ask, to, keys);
+                    self.state(ask, part, to, keys);
                 }
-                _ => self.state(ask, to, keys),
+                _ => self.state(ask, part, to, keys),
             },
-            Simple::Custom(_) => self.state(ask, to, keys),
+            Simple::Custom(_) => self.state(ask, part, to, keys),
             _ => {}
         }
         None
@@ -316,9 +329,15 @@ impl Invalidation {
         }
     }
 
-    fn state(&mut self, ask: &Ask<'_>, to: To, keys: &[Key]) {
+    fn state(&mut self, ask: &Ask<'_>, state: Simple, to: To, keys: &[Key]) {
         for key in keys.iter().filter(|_| to != To::Itself) {
-            self.states.entry(*key).or_default().add(to, ask.subject);
+            let all = self.states.entry(*key).or_default();
+            let at = all.iter().position(|(of, _)| *of == state);
+            let at = at.unwrap_or_else(|| {
+                all.push((state, Ways::default()));
+                all.len() - 1
+            });
+            all[at].1.add(to, ask.subject);
         }
     }
 }

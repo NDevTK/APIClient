@@ -844,6 +844,7 @@ pub fn back(interpreter: &mut Interpreter<'_>, mem: &mut Mem, beside: &Beside) {
 
 /// The styles of the page's document as it is now.
 pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
+    let _zs = renderer_base::zz::scope(1);
     let document = window::document(interpreter, mem);
     let seen = Changes::count(mem, document);
     let sizes = window::sizes(interpreter, mem);
@@ -932,6 +933,31 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     };
     let is_alike =
         |old: &Arc<Styled>| Arc::ptr_eq(&old.rules, &rules) && !held(&old.resolver).is_full();
+    if let Some(old) = &old {
+        if !(changed.is_some() && is_alike(old)) {
+            let is_full = held(&old.resolver).is_full();
+            renderer_base::zz::say(&format!(
+                "U at {:.0} sizes {} examples {} full {} rules {} base {} quirks {} schemes {} fonts {} adopted {} others {} sheets {}",
+                renderer_base::zz::now(),
+                old.sizes == sizes,
+                old.boxes.took_examples(),
+                is_full,
+                Arc::ptr_eq(&old.rules, &rules),
+                old.base.as_deref() == base.as_deref(),
+                old.is_quirky == is_quirky,
+                old.schemes == schemes,
+                old.fonts == fonts,
+                old.adopted == adopted,
+                changed.as_ref().map_or(9, |changed| old.has_other_sheets(
+                    mem,
+                    None,
+                    (&old.owners, &old.adopted.sheets),
+                    changed
+                ) as u32),
+                old.rules.sheets().len() == rules.sheets().len(),
+            ));
+        }
+    }
     let old = match old {
         Some(old) if changed.is_some() && is_alike(&old) => Some(old),
         Some(old) => {
@@ -1325,6 +1351,7 @@ impl Styled {
 
     /// `Resolver::take_told`, once all changes are followed up.
     pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Vec<Ref<Node>>>> {
+        let _zs = renderer_base::zz::scope(2);
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
         let step = resolver.follow(&mut maker, &self.scopes, of, work);
@@ -1344,6 +1371,7 @@ impl Styled {
 
     /// Has what the changes reach made again.
     pub fn follow(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<()> {
+        let _zs = renderer_base::zz::scope(2);
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
         resolver.follow(&mut maker, &self.scopes, of, work)
@@ -1514,6 +1542,7 @@ impl Styled {
         pseudo: Option<Pseudo>,
         work: &mut Work,
     ) -> Poll<Arc<Style>> {
+        let _zs = renderer_base::zz::scope(2);
         let of = self.matching(answers);
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let style = resolver.style(&mut maker, &self.scopes, of, element, work);
