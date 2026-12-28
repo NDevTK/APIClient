@@ -68,6 +68,7 @@ mod send_form;
 mod session;
 mod session_store;
 mod site;
+mod site_store;
 mod solving;
 mod suggestions;
 mod tab_icon;
@@ -430,7 +431,8 @@ fn host_main(
     let engine = SearchEngine::at(&profile.search_engine());
     let permissions = permission_store::PermissionStore::at(&profile.permissions());
     let kept = (zooms, visited, windows, engine, permissions);
-    let mut session = Session::new(pump, net, zone, store, fonts, downloads, kept);
+    let sites = site_store::SiteStore::start(profile.site_storage(), pump.waker());
+    let mut session = Session::new(pump, net, zone, store, (fonts, sites), downloads, kept);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {
         session.disable_solver();

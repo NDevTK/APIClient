@@ -1,5 +1,6 @@
 //! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
 
+use crate::caches;
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
@@ -475,6 +476,10 @@ pub fn stored(window: u32, stores: Stores) -> Input {
             key: key.map(|key| key.to_string()),
             value: value.map(|value| value.to_string()),
             by: by.to_string(),
+        },
+        Stores::Caches { change } => Input::Caches {
+            window,
+            change: caches::change(&change),
         },
     }
 }
