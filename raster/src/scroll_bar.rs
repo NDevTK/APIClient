@@ -5,7 +5,8 @@
 //!
 //! The round ends of a thumb that goes across are off by up to 5 of 255.
 
-use crate::list::Shape;
+use crate::list::{Item, Paint, Shape};
+use crate::mode::Mode;
 use crate::path::{Path, Point, Rect, Rule};
 
 /// That of the thumb and the arrows, and that of what is below them and of the corner between two bars.
@@ -101,6 +102,39 @@ pub fn shapes(area: Rect, is_down: bool, range: Range, colors: Colors) -> Vec<(S
     let mut all = below(area, is_down, colors);
     all.extend(thumb_shape(area, is_down, range).map(|shape| (shape, colors.thumb)));
     all
+}
+
+/// The bars of a window and the corner between them, by how large it is, how much of that shows its page, how large the page is and how far it is
+/// scrolled.
+pub fn of_window([size, seen, whole, scrolled]: [[u32; 2]; 4], colors: Colors) -> Vec<Item> {
+    let range = |axis: usize| Range {
+        seen: seen[axis] as f32,
+        whole: whole[axis] as f32,
+        at: scrolled[axis] as f32,
+    };
+    let rect = |[left, top]: [u32; 2], [right, bottom]: [u32; 2]| {
+        Rect::new(left as f32, top as f32, right as f32, bottom as f32)
+    };
+    let ([width, height], [wide, high]) = (size, seen);
+    let mut all = Vec::new();
+    if wide < width {
+        let area = rect([wide, 0], [width, high]);
+        all.extend(shapes(area, true, range(1), colors));
+    }
+    if high < height {
+        let area = rect([0, high], [wide, height]);
+        all.extend(shapes(area, false, range(0), colors));
+    }
+    if wide < width && high < height {
+        let corner = Shape::Rect(rect(seen, size));
+        all.push((corner, colors.track));
+    }
+    let item = |(shape, color)| Item {
+        shape,
+        paint: Paint::Color(color),
+        mode: Mode::SrcOver,
+    };
+    all.into_iter().map(item).collect()
 }
 
 /// The same without its thumb, which is above it.

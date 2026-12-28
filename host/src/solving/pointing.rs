@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use apiclient_messages::picture::Number;
 use apiclient_messages::visit::{Act, Input, Place, Pointer};
 use apiclient_messages::windows::Navigable;
 
@@ -65,7 +66,68 @@ struct Step {
     container: Root,
     window: Navigable,
     shown: Root,
-    at: [f64; 2],
+    space: Space,
+}
+
+/// The two axes of a document in the window of its tab.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Axes([f64; 4]);
+
+impl Default for Axes {
+    fn default() -> Axes {
+        Axes([1.0, 0.0, 0.0, 1.0])
+    }
+}
+
+impl Axes {
+    /// By the map that the window wants its picture by.
+    pub fn of(map: Option<&[Number; 6]>) -> Axes {
+        map.map_or_else(Axes::default, |[a, b, c, d, ..]| {
+            Axes([a, b, c, d].map(|of| of.0.into()))
+        })
+    }
+
+    /// How much larger it is: by so much less a wheel scrolls it. The bounds are those of Chrome 159, which measured has a turn of 120 move a frame
+    /// by 480 at `scale(.1)` and by 24 at `scale(8)`, and by the longer axis of the two.
+    pub fn scale(&self) -> f64 {
+        let Axes([a, b, c, d]) = self;
+        a.hypot(*b).max(c.hypot(*d)).clamp(0.25, 5.0)
+    }
+
+    fn out(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let Axes([a, b, c, d]) = self;
+        [a * x + c * y, b * x + d * y]
+    }
+
+    /// A way in the window as one in the document. One that it shows from its side has none.
+    fn into(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let Axes([a, b, c, d]) = self;
+        let size = a * d - b * c;
+        let own = [(d * x - c * y) / size, (a * y - b * x) / size];
+        match own.iter().all(|side| side.is_finite()) {
+            true => own,
+            false => [0.0; 2],
+        }
+    }
+}
+
+/// Where a document is in the window of its tab.
+#[derive(Clone, Copy, Default, Debug)]
+struct Space {
+    corner: [f64; 2],
+    axes: Axes,
+}
+
+impl Space {
+    fn out(&self, at: [f64; 2]) -> [f64; 2] {
+        let by = self.axes.out(at);
+        [0, 1].map(|axis: usize| self.corner[axis] + by[axis])
+    }
+
+    fn into(self, at: [f64; 2]) -> [f64; 2] {
+        self.axes
+            .into([0, 1].map(|axis: usize| at[axis] - self.corner[axis]))
+    }
 }
 
 impl Held {
@@ -99,7 +161,7 @@ impl Solving {
                 }
             }
             if !is_over || is_let_go {
-                return Some(self.points_at(step.shown, step.at, pointer.clone()));
+                return Some(self.points_at(step.shown, step.space, pointer.clone()));
             }
         }
         if is_over {
@@ -122,7 +184,7 @@ impl Solving {
             let size = self.shown_with(step.shown.0, step.shown.1);
             let size = size.map(|of| [of.sizes.page.width, of.sizes.page.height]);
             size.is_none_or(|size| {
-                let at = [pointer.at.0 - step.at[0], pointer.at.1 - step.at[1]];
+                let at = step.space.into([pointer.at.0, pointer.at.1]);
                 (0..2).all(|axis| (0.0..f64::from(size[axis])).contains(&at[axis]))
             })
         };
@@ -136,14 +198,14 @@ impl Solving {
                 moved: Place(0.0, 0.0),
                 ..pointer.clone()
             };
-            self.points_at(step.shown, step.at, leaves);
+            self.points_at(step.shown, step.space, leaves);
             // What is in it heard that before.
             if let Some(next) = way.get(at + 1) {
                 self.is_passed(step.shown, next.window);
             }
         }
         if let Some(step) = way.get(left) {
-            let around = left.checked_sub(1).map(|at| way[at].at);
+            let around = left.checked_sub(1).map(|at| way[at].space);
             let over = Pointer {
                 act: Act::Over,
                 moved: Place(0.0, 0.0),
@@ -164,7 +226,7 @@ impl Solving {
             own.root == root && own.pointer.number == act && own.pointer.keys.control
         };
         let at = self.hand.iter().position(is_it)?;
-        let Act::Wheel { by } = self.hand[at].pointer.act else {
+        let Act::Wheel { by, .. } = self.hand[at].pointer.act else {
             return None;
         };
         self.hand.remove(at);
@@ -180,11 +242,14 @@ impl Solving {
     }
 
     /// Gives an act at a place of the tab to a document that stands there.
-    fn points_at(&mut self, root: Root, at: [f64; 2], mut pointer: Pointer) -> bool {
-        let Some(window) = self.shown_with(root.0, root.1).map(|of| of.window) else {
+    fn points_at(&mut self, root: Root, space: Space, mut pointer: Pointer) -> bool {
+        let shown = self.shown_with(root.0, root.1);
+        let Some((window, axes)) = shown.map(|of| (of.window, of.axes)) else {
             return false;
         };
-        pointer.at = Place(pointer.at.0 - at[0], pointer.at.1 - at[1]);
+        let [x, y] = space.into([pointer.at.0, pointer.at.1]);
+        pointer.at = Place(x, y);
+        scrolls_by(&mut pointer, axes);
         self.person_at(root.0, (window, root.1), Input::Pointer { pointer })
     }
 
@@ -227,24 +292,36 @@ impl Solving {
             pointer.moved = Place(0.0, 0.0);
         }
         if let Some(document) = self.root_at(shown, window) {
+            let axes = self.shown_with(shown, document);
+            let axes = axes.map_or_else(Axes::default, |of| of.axes);
+            scrolls_by(&mut pointer, axes);
             let is_press = matches!(pointer.act, Act::Press { .. });
             if let Some(held) = self.held.as_mut()
                 && held.to() == (page, root)
                 && is_press
             {
-                let around = held.way.last().map_or([0.0; 2], |step| step.at);
+                let around = held.way.last().map(|step| step.space);
+                let from = around.unwrap_or_default().out([from.0, from.1]);
+                let by = axes.out([passed.at.0, passed.at.1]);
                 held.way.push(Step {
                     container: (page, root),
                     window: passed.window,
                     shown: (shown, document),
-                    at: [
-                        around[0] + from.0 - passed.at.0,
-                        around[1] + from.1 - passed.at.1,
-                    ],
+                    space: Space {
+                        corner: [from[0] - by[0], from[1] - by[1]],
+                        axes,
+                    },
                 });
             }
             self.person_at(shown, (window, document), Input::Pointer { pointer });
         }
+    }
+}
+
+fn scrolls_by(pointer: &mut Pointer, axes: Axes) {
+    if let Act::Wheel { by, scrolls } = &mut pointer.act {
+        let scale = axes.scale();
+        *scrolls = Place(by.0 / scale, by.1 / scale);
     }
 }
 
@@ -262,5 +339,22 @@ mod tests {
         assert_eq!(of.takes(Place(30.0, -5.0)), None);
         assert_eq!(of.takes(Place(-40.0, 100.0)), Some(Place(-30.0, 20.0)));
         assert_eq!(of.takes(Place(-1.0, 1.0)), None);
+    }
+
+    #[test]
+    fn a_place_of_the_tab_is_one_of_a_document_that_is_turned() {
+        // A quarter turn, twice as large.
+        let map = [0.0, 2.0, -2.0, 0.0, 9.0, 9.0].map(Number);
+        let space = Space {
+            corner: [100.0, 50.0],
+            axes: Axes::of(Some(&map)),
+        };
+        assert_eq!(space.out([10.0, 5.0]), [90.0, 70.0]);
+        assert_eq!(space.into([90.0, 70.0]), [10.0, 5.0]);
+        assert_eq!(space.axes.scale(), 2.0);
+        assert_eq!(Axes([0.1, 0.0, 0.0, 0.1]).scale(), 0.25);
+        assert_eq!(Axes([1.0, 0.0, 0.0, 9.0]).scale(), 5.0);
+        // One that is seen from its side.
+        assert_eq!(Axes([1.0, 1.0, 1.0, 1.0]).into([3.0, 4.0]), [0.0; 2]);
     }
 }
