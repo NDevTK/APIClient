@@ -467,6 +467,11 @@ impl<'s> Document<'s> {
         }
     }
 
+    pub fn stops_composing(&mut self, number: u32) {
+        self.solver().stops_composing(number);
+        self.runs = self.work > 0;
+    }
+
     /// What came of these since this was asked last.
     pub fn composed(&mut self) -> Vec<(u32, Composed)> {
         std::mem::take(&mut self.solver().composed)
