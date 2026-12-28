@@ -22,7 +22,7 @@ use crate::picker::{Offer, Open, Picked};
 use crate::pointer::{Area, Pointer, PointerInput};
 use crate::quit_watch::QuitWatch;
 use crate::screen::{Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
-use crate::solving::Root;
+use crate::solving::{Hearer, Root};
 use crate::tab_strip_model::TabId;
 
 /// What the person did in the window.
@@ -46,8 +46,8 @@ pub enum PersonAct {
     /// The window shows this of the page.
     Sees(Sees),
     Picker(Picked),
-    /// The text of the clipboard came, for a paste of theirs into this page, or into the field of the window's own that has the keys.
-    Pastes(Option<Root>, String),
+    /// The text of the clipboard came, for a paste of theirs into this of a page, or into the field of the window's own that has the keys.
+    Pastes(Option<Hearer>, String),
     /// The menu of this number is closed, by this choice or none.
     Menu(u32, Option<context_menu::Does>),
 }

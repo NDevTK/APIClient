@@ -3,7 +3,7 @@
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
@@ -189,6 +189,8 @@ pub struct Has {
     pub grants: bool,
     /// It has a window without a screen, whose person moves over it and clicks.
     pub window: bool,
+    /// The same, whose person does what the test says: `Host::person`.
+    pub by_hand: bool,
 }
 
 /// What they do (host/window/src/scripted.rs): in the page, on the rows of the panel beside it, and on what those open.
@@ -229,6 +231,7 @@ pub struct Host {
     child: Child,
     sees: Receiver<Seen>,
     until: Instant,
+    hand: Option<ChildStdin>,
     /// The lines that it said.
     pub said: Vec<String>,
 }
@@ -259,6 +262,10 @@ impl Host {
             command.arg("--scripted-window").arg(script);
         }
         command.stdin(Stdio::null()).stdout(Stdio::null());
+        if has.by_hand {
+            command.args(["--scripted-window", "-"]);
+            command.stdin(Stdio::piped());
+        }
         let mut child = command
             .stderr(Stdio::piped())
             .spawn()
@@ -272,11 +279,19 @@ impl Host {
             }
         });
         Host {
+            hand: child.stdin.take(),
             child,
             sees,
             until: Instant::now() + PATIENCE,
             said: Vec::new(),
         }
+    }
+
+    /// The person does this, in the lines of a script.
+    pub fn person(&mut self, acts: &str) {
+        let hand = self.hand.as_mut().expect("it was started for this");
+        // A host that has ended is seen by who waits for what it does.
+        let _ = hand.write_all(acts.as_bytes()).and_then(|()| hand.flush());
     }
 
     /// The next thing that it does, or none where nothing comes for as long as a test may take, or for `rest`.

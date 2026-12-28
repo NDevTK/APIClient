@@ -5,7 +5,7 @@ use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
 use objc2_foundation::NSString;
 
-use super::{Contents, Done, MOST, Selection};
+use super::{Contents, Done, MOST, Selection, Stamp};
 
 pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
     let (Selection::Clipboard, Some(text)) = (on, contents.text) else {
@@ -25,11 +25,18 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
     })
 }
 
+/// How often somebody took the pasteboard.
+pub fn stamp(on: Selection) -> Option<u64> {
+    // SAFETY: as in `write`.
+    let count = || unsafe { NSPasteboard::generalPasteboard().changeCount() };
+    (on == Selection::Clipboard).then(|| autoreleasepool(|_| count()) as u64)
+}
+
 /// The owner may be asked for a promised form as it is read, which takes that program's own time.
-pub fn read(on: Selection, done: Done) {
+pub fn read(on: Selection, of: Stamp, done: Done) {
     let found = move || {
         let mut contents = Contents::default();
-        if on == Selection::Clipboard {
+        if on == Selection::Clipboard && of.stands(Stamp(stamp(on))) {
             contents.text = autoreleasepool(|_| {
                 // SAFETY: as in `write`.
                 let text = unsafe {

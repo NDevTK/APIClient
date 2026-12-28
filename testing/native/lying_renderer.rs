@@ -1,6 +1,7 @@
 //! The host against a renderer that says what it may not, or what crosses an answer. This program stands in the renderer's place beside the host's own
 //! and its network process: the page's address says which lie the visit's renderer tells. A lie ends that renderer and nothing else, and what
-//! crossed changes nothing. The renderer's next request shows the one, and the host's record of its end the other.
+//! crossed changes nothing. The renderer's next request shows the one, and the host's record of its end the other. What the browser
+//! does by a key that a page left it is asked of one that holds the key back.
 
 // The others that use it need more of it.
 #[allow(dead_code)]
@@ -357,6 +358,9 @@ fn renderer() -> ! {
         let (_, number) = address.split_once("/on")?;
         Some(format!("/on{}", number.parse::<u32>().ok()? + 1))
     });
+    if let Some(own) = address.strip_suffix("/keeps") {
+        keeps_a_key(&mut channel, reader, own);
+    }
     if let Some(to) = to {
         goes_round(&mut channel, reader, &address, &to, is_visits);
     }
@@ -491,6 +495,130 @@ fn run(programs: &Programs, place: usize, lie: &Lie) -> Result<(), String> {
     }
 }
 
+/// What comes between a press of Ctrl and V in a page and the page's word that it has no use for the key, and whether the person's text comes to
+/// it for that.
+const KEYS: [(&str, bool); 4] = [
+    ("nothing", true),
+    ("another text on the clipboard", false),
+    ("another tab", false),
+    ("more time than an act has", false),
+];
+
+/// It holds the key back until the person presses another, or is back from another tab.
+fn keeps_a_key(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    let (mut request, mut kept, mut was_hidden) = (0, None, false);
+    let mut asks = |channel: &mut Channel, path: &str| {
+        request += 1;
+        let asked = ask(request, &format!("{own}/{path}"));
+        channel.write_all(&frame(&asked)).expect("the zone hears");
+    };
+    loop {
+        let mut says = None;
+        let mut leaves = None;
+        next(channel, &mut reader, |message| {
+            match message {
+                ToRenderer::Input { input, .. } => match input {
+                    Input::Key { key } if key.is_down && &*key.key == "x" => says = Some("hears"),
+                    Input::Key { key } if key.is_down && &*key.key == "v" => {
+                        kept = Some(key.act);
+                        says = Some("given");
+                    }
+                    Input::Key { key } if key.is_down && &*key.key == "a" => leaves = kept.take(),
+                    Input::Window { window } => {
+                        if was_hidden && !window.is_hidden {
+                            leaves = kept.take();
+                        }
+                        was_hidden = window.is_hidden;
+                    }
+                    _ => {}
+                },
+                ToRenderer::Pasted { .. } => says = Some("pasted"),
+                _ => {}
+            }
+            true
+        });
+        if let Some(act) = leaves {
+            let did = Did::LeavesKey { act };
+            did_so(channel, did);
+            says = Some("left");
+        }
+        if let Some(path) = says {
+            asks(channel, path);
+        }
+    }
+}
+
+/// Waits until the page asks for this. What it asks for before that has no meaning.
+fn waits_for(host: &mut Host, path: &str, rest: Duration) -> Result<bool, String> {
+    let until = Instant::now() + rest;
+    while let Some(seen) = host.next(until.saturating_duration_since(Instant::now())) {
+        match seen {
+            Seen::Asked(of) if of == path => return Ok(true),
+            Seen::Ended(status) => return Err(host.states(format!("the host ended with {status}"))),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+/// What the browser does by a key that a page left is for what had the keys all the time since the press, soon behind it, and a paste is of what the
+/// clipboard had then.
+fn pastes_as_pressed(programs: &Programs, place: usize, is_pasted: bool) -> Result<(), String> {
+    const CONTROL: &str = "Control ControlLeft 17";
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let name = format!("keys-{place}");
+    let mut host = Host::start(programs, &name, Arc::new(answer), "/keeps", has);
+    let comes = |host: &mut Host, path: &str| {
+        waits_for(host, path, Duration::from_secs(20))?
+            .then_some(())
+            .ok_or_else(|| host.states(format!("the page asks for no {path}")))
+    };
+    // The panel is closed, so the page has the keys.
+    host.person("resize 1200 800\ncopied one\n");
+    let mut tries = 0;
+    loop {
+        host.person("key x KeyX 88 x\n");
+        if waits_for(&mut host, "/hears", Duration::from_millis(500))? {
+            break;
+        }
+        tries += 1;
+        if tries == 60 {
+            return Err(host.states("the page hears of no key".to_owned()));
+        }
+    }
+    host.person(&format!("down {CONTROL}\nkey v KeyV 86\nup {CONTROL}\n"));
+    comes(&mut host, "/given")?;
+    match place {
+        1 => host.person("copied two\nkey a KeyA 65 a\n"),
+        2 => host.person(&format!(
+            "down {CONTROL}\nkey t KeyT 84\nup {CONTROL}\nwait 300\ndown {CONTROL}\nkey w KeyW 87\nup {CONTROL}\n"
+        )),
+        3 => host.person("wait 5100\nkey a KeyA 65 a\n"),
+        _ => host.person("key a KeyA 65 a\n"),
+    }
+    comes(&mut host, "/left")?;
+    let found = waits_for(&mut host, "/pasted", Duration::from_millis(700))?;
+    host.stop()?;
+    match found == is_pasted {
+        true => Ok(()),
+        false => Err(format!("a text is pasted: {found}")),
+    }
+}
+
+/// Says what a page did.
+fn did_so(channel: &mut Channel, did: Did) {
+    let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
+    let part = ToHost::Part {
+        document: PAGE,
+        bytes: Bytes::new(bytes).expect("it is short"),
+        last: true,
+    };
+    channel.write_all(&frame(&part)).expect("the zone hears");
+}
+
 /// Pages that lead to one another without an end: that loads itself again, and that has another document each time.
 const CIRCLES: [(&str, &str); 4] = [
     ("/again", "/again"),
@@ -524,16 +652,7 @@ fn goes_round(
                 other: None,
             },
         };
-        let says = |channel: &mut Channel, did| {
-            let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
-            let part = ToHost::Part {
-                document: PAGE,
-                bytes: Bytes::new(bytes).expect("it is short"),
-                last: true,
-            };
-            channel.write_all(&frame(&part)).expect("the zone hears");
-        };
-        says(channel, did);
+        did_so(channel, did);
         // The next document waits until this one has heard that it is left, as one with a listener for that has to.
         let mut inputs = 0;
         loop {
@@ -550,7 +669,7 @@ fn goes_round(
                 continue;
             }
             if asks {
-                says(channel, Did::MayLeave { asks: false });
+                did_so(channel, Did::MayLeave { asks: false });
             }
             let rests = ToHost::Resting {
                 document: PAGE,
@@ -620,8 +739,18 @@ fn main() {
     failed.extend(all(1, &pages, |(path, most)| {
         has_few_renderers(&programs, path, *most)
     }));
+    let keys: Vec<_> = KEYS.iter().enumerate().collect();
+    failed.extend(all(4, &keys, |(place, (what, is_pasted))| {
+        let result = pastes_as_pressed(&programs, *place, *is_pasted);
+        result.map_err(|why| format!("{what} between a key and its answer: {why}"))
+    }));
     failed.iter().for_each(|why| println!("FAIL {why}"));
-    println!("{} lies, {} failed", lies.len(), failed.len());
+    println!(
+        "{} lies and {} kept keys, {} failed",
+        lies.len(),
+        KEYS.len(),
+        failed.len()
+    );
     drop(programs);
     assert!(failed.is_empty());
 }
