@@ -209,8 +209,9 @@ impl Carriers {
         }
     }
 
-    /// Those of them that something scrolled since they were kept, as they go now. A frame comes to no box for that.
-    fn gone_on(self, view: &View<'_>) -> Vec<(u32, Carrier)> {
+    /// Those of them that something scrolled since they were kept, as they go now. A frame comes to no box for that. `is_scrolled`: something may
+    /// have been; else only one that sticks goes elsewhere.
+    fn gone_on(self, view: &View<'_>, is_scrolled: bool) -> Vec<(u32, Carrier)> {
         let (mem, laid) = (view.mem(), view.laid());
         let all = (0..mem.get(self.0).end()).filter_map(|at| {
             let entry = Map::entry(mem, self.0, at)?;
@@ -218,9 +219,11 @@ impl Carriers {
                 node::of_value(entry.key),
                 &mem.get(Row::at(entry.value)).cells,
             );
-            let scrolled = (laid.scrolled)(of).map(|side| Some(Value::number(side.pixels())));
-            let gone = [6, 7].map(|at| cells.get(mem, at));
-            if cells.get(mem, 1) != Some(Value::TRUE) && scrolled == gone {
+            let is_same = || {
+                let to = (laid.scrolled)(of).map(|side| Some(Value::number(side.pixels())));
+                to == [6, 7].map(|at| cells.get(mem, at))
+            };
+            if cells.get(mem, 1) != Some(Value::TRUE) && (!is_scrolled || is_same()) {
                 return None;
             }
             let mut of = Carriers::read(mem, of, entry.value);
@@ -466,9 +469,14 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
             let left: Vec<Value> = s.mem.get(s.row(LEFT)).cells.iter(s.mem).collect();
             let places = s.mem.get(r).places;
             let carriers = Carriers(s.mem.get(r).carriers);
+            let all = rendering::of(s.interpreter, s.mem);
+            let scrolls = f64::from(s.mem.get(all).scrolled) + 1.0;
+            let is_scrolled = s.mem.get(r).scrolls != scrolls;
             let gone = need!(view::asked(s, document, |view| {
-                (gone(store, view, places, left), carriers.gone_on(view))
+                let went = carriers.gone_on(view, is_scrolled);
+                (gone(store, view, places, left), went)
             }));
+            s.mem.edit(r).scrolls = scrolls;
             let (gone, went) = gone.unwrap_or_default();
             s.work.charge((gone.len() + went.len()) as u64);
             for (at, of) in went {
