@@ -1148,7 +1148,9 @@ impl ZoneFetch {
                 response.stream = None;
                 self.drop_stream(net, send);
             }
-            FromStream::Ended(_) => response.stream = None,
+            FromStream::Ended(length) => {
+                (response.stream, response.length) = (None, length.clone().unwrap_or_default());
+            }
         }
         true
     }
