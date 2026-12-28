@@ -685,7 +685,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             Rest::Missed(_) if ["focus", "keys", "pointer", "submits"].contains(&name) => {}
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
         }
-        let beside = parks.then(|| pages.beside(&mut world));
+        let beside = (parks && Pages::may_park(&world)).then(|| pages.beside(&mut world));
         let other = world.fork();
         let stands = world.switch(other);
         if let Some(beside) = beside {
@@ -2185,9 +2185,21 @@ fn empty_lines_are_edited_as_in_chrome() {
         ("4 1 insertLineBreak true 5 h 5", WHY),
     ];
     check_apart("editing-lines", &MODES, FEW);
-    // Their layout is more than one piece, and one that is parked in the midst of it begins it anew: it would come to no end.
-    const MANY: Apart = &[("3000 1 insertLineBreak true 3001 h 3001", WHY)];
-    check_apart("editing-many-lines", &MODES[..1], MANY);
+}
+
+#[test]
+fn many_lines_are_edited_as_in_chrome() {
+    const APART: Apart = &[(
+        "3000 1 insertLineBreak true 3001 h 3001",
+        "a caret behind the last of nothing but `br`s, which stands where ours before it does",
+    )];
+    check_apart("editing-many-lines", &MODES[..1], APART);
+}
+
+/// A layout of many pieces, which a page that is parked at each rest gets to the end of.
+#[test]
+fn many_boxes_are_laid_out_as_in_chrome() {
+    check("many-boxes");
 }
 
 #[test]
