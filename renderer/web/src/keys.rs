@@ -251,6 +251,13 @@ pub fn hears_key(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
+/// The task of a `Changed::Pings`: `A` has its number.
+pub fn had_ping(s: &mut Step<'_, '_>) -> Next {
+    let number = s.at(A).as_number().expect("`changed` gave it") as u32;
+    happened(s.interpreter, s.mem, || Happened::HadPing(number));
+    Next::Return(Value::UNDEFINED)
+}
+
 /// What a key does: `A` has it.
 pub fn types(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
@@ -269,6 +276,8 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     let dispatch = web(store).dispatch;
     if s.stage() == 0 {
         event_timing::acts(s.interpreter, s.mem);
+        let keys = given(s).keys;
+        pointer::hears_keys(s, keys);
     }
     let of = given(s);
     let at = target(s);

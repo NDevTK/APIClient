@@ -270,7 +270,10 @@ fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
                 pointer.buttons &= !bit;
                 Act::Release(button, clicks)
             }
-            "wheel" => Act::Wheel([1, 2].map(|at| number(words[at]) * window.zoom)),
+            "wheel" => {
+                let by = [1, 2].map(|at| number(words[at]) * window.zoom);
+                Act::Wheel(by, by)
+            }
             // Files that have their names in them.
             "choose" => {
                 let files = words[1..].iter().map(|name| File {
@@ -1923,6 +1926,16 @@ fn a_document_that_one_in_it_opens_keeps_its_origin() {
 }
 
 #[test]
+fn a_pointer_that_stands_still_is_on_what_comes_there() {
+    check("pointer-still");
+}
+
+#[test]
+fn an_element_has_the_pointer_as_a_script_says() {
+    check("pointer-capture");
+}
+
+#[test]
 fn a_text_in_a_copy_has_its_faces() {
     check("svg-use-text");
 }
@@ -1965,6 +1978,16 @@ fn live_collections_follow_the_changes_as_in_chrome() {
 #[test]
 fn an_element_is_what_it_is_whatever_its_prefix_as_in_chrome() {
     check("prefixed");
+}
+
+#[test]
+fn a_window_has_bars_as_wide_as_its_root_says() {
+    check("window-bar-width");
+}
+
+#[test]
+fn a_frame_that_is_turned_hears_of_the_pointer_in_its_own_space() {
+    check("frame-in-a-turn");
 }
 
 #[test]

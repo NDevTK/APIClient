@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- person move 100 120 -->
+<style>
+  html { overflow-anchor: none; }
+  body { margin: 0; height: 3000px; }
+  div { height: 50px; width: 300px; }
+  div:hover { outline: 1px solid red; }
+  iframe { position: fixed; left: 400px; top: 0; width: 200px; height: 200px; border: 0; }
+</style>
+<body><script>for (let i = 0; i < 30; i++) document.write(`<div id=d${i}></div>`);</script>
+<iframe srcdoc="<!doctype html><style>body { margin: 0 } p { margin: 0; height: 60px }</style><p id=p0></p><p id=p1></p><p id=p2></p><p id=p3></p>"></iframe>
+</body>
+<script>/*print*/
+  // Pointer Events 4 §4.2: what comes under a pointer that stands still, as the page changes.
+  const kinds = ["pointerover", "pointerout", "pointermove", "mouseover", "mouseout", "mousemove", "scroll", "scrollend"];
+  const name = (e) => e === null ? "null" : e === undefined ? "" : e.id || e.nodeName || "window";
+  const says = (who, scope) => {
+    for (const kind of kinds) scope.addEventListener(kind, (e) => print(who + kind, name(e.target), ...(e.type.startsWith("scroll") ? [] : [e.clientX, e.clientY, e.movementX, e.movementY, e.button, e.buttons, name(e.relatedTarget)])), true);
+  };
+  says("", window);
+  const frame = document.querySelector("iframe"), box = document.createElement("div");
+  box.id = "box";
+  box.style.cssText = "position: fixed; left: 50px; top: 80px";
+  const rest = (ms) => new Promise((done) => setTimeout(done, ms));
+  const steps = [
+    ["scrolled", () => scrollTo(0, 300)],
+    ["inserted", () => document.body.append(box)],
+    ["moved away", () => { box.style.left = "400px"; }],
+    ["back by a transform", () => { box.style.transform = "translateX(-350px)"; }],
+    ["taken away", () => box.remove()],
+    ["taken away with what is around it", () => { d8.innerHTML = "<b id=b style='display: block; height: 50px'></b>"; }],
+    ["and seen", () => { d0.style.height = "50.5px"; }],
+    ["gone", () => { d8.innerHTML = ""; }],
+    ["the frame comes", () => { frame.style.left = "0"; }],
+    ["and is seen", () => { frame.style.outline = "1px solid"; }],
+    ["another thing in it", () => { frame.contentDocument.getElementById("p0").style.height = "0"; }],
+    ["and that is seen", () => { frame.contentDocument.body.style.height = "400px"; }],
+    ["a text in it", () => { frame.contentDocument.getElementById("p3").textContent = "x"; }],
+    ["the frame goes", () => frame.remove()],
+  ];
+  onpointermove = async () => {
+    onpointermove = null;
+    await rest(150);
+    for (const [what, does] of steps) {
+      print(what);
+      does();
+      await rest(150);
+      print("over", [...document.querySelectorAll(":hover")].map(name).join());
+    }
+  };
+  onload = () => says("in the frame ", frame.contentWindow);
+</script>

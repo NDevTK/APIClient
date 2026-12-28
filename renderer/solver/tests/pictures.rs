@@ -1,7 +1,7 @@
 //! The visit has its pictures behind its frames, while its scripts run too.
 
 use renderer_faces::{Ask, FaceTable, Font, Shared};
-use renderer_solver::{Explorer, Input, Shown, Visit, Waits};
+use renderer_solver::{Explorer, Shown, Visit, Waits};
 
 /// It makes one box higher in each of so many tasks, none of which waits for another.
 const PAGE: &str = "<!doctype html><div id=box style='background: red'></div><script>
@@ -170,39 +170,4 @@ fn what_changes_while_the_window_takes_no_picture_is_not_lost() {
         }
     }
     assert_eq!(heights, [false, true]);
-}
-
-/// Who runs the page wants to know when it is drawn as it is now, and nobody has taken the picture of that yet.
-#[test]
-fn what_is_asked_before_a_picture_is_taken_is_drawn_by_it() {
-    let store = renderer_page::asked_store();
-    let visit = Visit {
-        is_plain: true,
-        ..Visit::of(&[])
-    };
-    let mut page = Explorer::new(&store, "<!doctype html><p>text", &visit);
-    let faces = Shared::default();
-    page.measures_with(Box::new(faces.clone()));
-    page.paints_with(faces.clone());
-    let rests = |page: &mut Explorer<'_>, at: f64| {
-        page.clock(at);
-        while matches!(page.turn(10_000), Waits::New) {}
-        answers(&faces);
-        page.hears();
-    };
-    for at in 0..100 {
-        rests(&mut page, at.into());
-    }
-    assert!(page.is_painted(), "it has a picture that nobody took");
-    page.does(
-        100.0,
-        Input::Draws {
-            document: 0,
-            number: 7,
-        },
-    );
-    rests(&mut page, 100.0);
-    assert_eq!(page.is_drawn(), [], "nobody has it");
-    assert!(page.picture().is_some());
-    assert_eq!(page.is_drawn(), [(0, 7, 100.0)]);
 }

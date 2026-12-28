@@ -390,6 +390,8 @@ pub struct Boxes {
     pub words: Vec<(One<TextStyle>, Vec<u16>)>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
     pub window: [Overflow; 2],
+    /// css-scrollbars-1 §3 Scrollbar Thickness: how wide the root has the bars of the window. None without a root.
+    pub bar: Option<LayoutUnit>,
     /// css-writing-modes-4 §8 "principal writing mode", which the body says, or the root without one: whether its text goes from the right.
     pub is_rtl: bool,
     /// What was laid out as something else, since it is not built.
@@ -478,6 +480,7 @@ impl Boxes {
             faces: Arc::default(),
             words: Vec::new(),
             window: [Overflow::Visible; 2],
+            bar: None,
             is_rtl: false,
             gaps: BTreeSet::new(),
             wants: Wants::default(),
@@ -1039,7 +1042,7 @@ impl Builder {
     /// Makes those of a document, all but those that stand among `boxes`, whom each change was told of.
     pub fn new(mem: &Mem, root: Ref<Node>, boxes: Option<Boxes>) -> Builder {
         let mut boxes = boxes.unwrap_or_else(|| Boxes::new(mem));
-        (boxes.root, boxes.window) = (None, [Overflow::Visible; 2]);
+        (boxes.root, boxes.window, boxes.bar) = (None, [Overflow::Visible; 2], None);
         Builder::of(mem, root, boxes)
     }
 
@@ -1605,6 +1608,9 @@ impl Builder {
         let is_body = is_page && self.stack.len() == 1 && self.is_body(source, r);
         if is_root || is_body {
             self.boxes.is_rtl = styled.text.is_rtl;
+        }
+        if is_root {
+            self.boxes.bar = Some(styled.own.bar);
         }
         if (is_root || is_body) && self.boxes.window[0] == Overflow::Visible {
             self.boxes.window = styled.own.overflow;

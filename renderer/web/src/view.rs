@@ -1187,6 +1187,21 @@ pub fn content_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 
     Ok(found.flatten())
 }
 
+/// Where a point of the window is in an element's content box, through what turns it.
+pub fn in_content(s: &mut Step<'_, '_>, r: Ref<Node>, at: [f64; 2]) -> Early<Option<[f64; 2]>> {
+    let mut looked = Work::new(u32::MAX);
+    let found = asked(s, r, |view| {
+        let own = view.own(r)?;
+        let border = corner(own.style);
+        let [top, _, _, left] = own.fragment.padding;
+        let inner = [border[0] + left, border[1] + top];
+        view.in_box(r, at, &mut looked)
+            .map(|at| [0, 1].map(|axis: usize| at[axis] - view.pixels(inner[axis])))
+    })?;
+    s.work.charge(looked.charged());
+    Ok(found.flatten())
+}
+
 /// The corner of an element's padding box in the window, or of the box around the line that an element without one is in.
 ///
 /// Residual: not covered are a line beside blocks, which Chrome 159 counts from the anonymous box around it, and the border of an element in a

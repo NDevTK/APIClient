@@ -858,6 +858,28 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
     assert_eq!(posts, expected.map(window));
 }
 
+/// A frame whose document no answer brought says so where another was there before, which is gone by that.
+#[test]
+fn a_frame_says_that_its_document_is_one_of_no_answer() {
+    let sources = [("location.href", ADDRESS)];
+    let script = "<body><script>const frame = document.createElement('iframe'); frame.srcdoc = 'one'; let count = 0;
+        frame.onload = () => { if (++count === 1) frame.srcdoc = 'two'; if (count === 2) { frame.removeAttribute('srcdoc'); } };
+        document.body.append(frame);</script>";
+    let happened = run(&plain(&sources), script, &[]).happened.into_iter();
+    let windows = happened.filter_map(|what| match what {
+        Happened::Windows(of) => Some(of),
+        _ => None,
+    });
+    let entered = Became::Enters {
+        window: 1,
+        around: 0,
+        place: 0,
+        name: String::new(),
+    };
+    let local = || Became::Local { window: 1 };
+    assert_eq!(Vec::from_iter(windows), [entered, local(), local()]);
+}
+
 /// HTML §9.4.4 "transfer steps": a port that leaves the page takes along what waits for it, and its other end speaks to where it is.
 #[test]
 fn a_port_goes_to_another_renderer() {

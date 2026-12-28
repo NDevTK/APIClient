@@ -41,8 +41,6 @@ struct Pictured {
     /// What its next pictures are made of as long as nothing else changes it, and the last of these, which nobody has yet.
     motion: Option<Motion>,
     moved: Option<(f64, Further)>,
-    /// Until when the page showed what these show, where that was asked before anybody had them.
-    until: f64,
     /// Who wants to know when it is painted as it was at a moment, by a number, and whether it is.
     asked: Vec<(u32, f64, bool)>,
 }
@@ -74,7 +72,6 @@ impl Default for Pictured {
             parts: Parts::default(),
             motion: None,
             moved: None,
-            until: 0.0,
             asked: Vec::new(),
         }
     }
@@ -109,9 +106,7 @@ impl Pictured {
 
     /// What it shows at this moment is what the last picture shows, which may be on its way.
     fn stands(&mut self, at: f64) {
-        if self.is_told() {
-            self.until = at;
-        } else if !self.waits {
+        if !self.waits && !self.is_told() {
             self.is_painted(at);
         }
     }
@@ -358,8 +353,7 @@ impl Explorer<'_> {
                     (at, Shown::Moves(moves))
                 }
             };
-            let is_last = !of.is_told();
-            of.is_painted(if is_last { at.max(of.until) } else { at });
+            of.is_painted(at);
             Some((*number, at, shown))
         })
     }

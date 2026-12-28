@@ -36,6 +36,10 @@ pub enum Became {
     Leaves {
         window: u32,
     },
+    /// It shows a document that no answer brought, whose number is that of another. Who runs the page alone is told so.
+    Local {
+        window: u32,
+    },
     /// It shows a document of this origin.
     Shows {
         window: u32,
@@ -210,16 +214,25 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Became) 
                 frames::is_shown_elsewhere(interpreter, mem, frame);
             }
         }
+        Became::Local { .. } => {}
         Became::Leaves { window } => {
             if let Some(frame) = find(interpreter, mem, *window) {
-                frames::leaves(mem, frame);
-                let mut all = all(interpreter, mem);
-                all.retain(|of| frames::is_known(mem, *of));
-                let all = List::default().extend(mem, all.into_iter().map(frames::value));
-                mem.edit(site).others = all;
+                is_left(interpreter, mem, frame);
             }
         }
     }
+}
+
+/// The navigable is gone, and with it those that were in it.
+pub fn is_left(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    if !frames::leaves(mem, frame) {
+        return;
+    }
+    let mut all = all(interpreter, mem);
+    all.retain(|of| frames::is_known(mem, *of));
+    let all = List::default().extend(mem, all.into_iter().map(frames::value));
+    let site = window::site(interpreter, mem);
+    mem.edit(site).others = all;
 }
 
 /// The next number for a window that this renderer has the container of, or opens.
@@ -284,6 +297,14 @@ pub fn leaves(interpreter: &mut Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) {
     });
 }
 
+/// The document that this frame shows now was brought by no answer: the one before it is gone, which the zone hears of no answer.
+pub fn is_local(interpreter: &mut Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) {
+    let window = mem.get(frame).number;
+    visit::happened(interpreter, mem, || {
+        Happened::Windows(Became::Local { window })
+    });
+}
+
 /// The window of the realm that runs has another name.
 pub fn is_named(interpreter: &mut Interpreter<'_>, mem: &Mem, name: Value) {
     let store = interpreter.store;
@@ -296,6 +317,9 @@ pub fn is_named(interpreter: &mut Interpreter<'_>, mem: &Mem, name: Value) {
 }
 
 /// How much of messages may be with who runs the page, beside a first one of any length. Who runs it counts too, and ends a page that says more.
+///
+/// Residual. Not covered: a room for each receiver. The next diff builds: what waits by who is to have it. Absence shows as: a page that posts
+/// more than 16 MB to a port that is not started, and whose messages to every other window wait until it is.
 const ROOM: u32 = 1 << 20;
 
 /// What a message counts for, by its bytes and its ports: apiclient_messages has the same.

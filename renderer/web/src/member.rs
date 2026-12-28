@@ -383,10 +383,14 @@ pub struct Web {
     /// `uncalled::in_place`.
     pub calls_in_place: Machine,
     pub points: Machine,
+    /// `pointer::looks`.
+    pub looks: Machine,
     pub turns: Machine,
     pub slides: Machine,
     pub types: Machine,
     pub hears_key: Machine,
+    /// `keys::had_ping`.
+    pub had_ping: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
@@ -1128,10 +1132,12 @@ pub fn tables(is_asked: bool) -> Tables {
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
     let fills = machine(&mut tables, "fills", 4, crate::filling::fills);
     let points = machine(&mut tables, "points", 7, crate::pointer::points);
+    let looks = machine(&mut tables, "looks", 0, crate::pointer::looks);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let hears_key = machine(&mut tables, "hears_key", 2, crate::keys::hears_key);
+    let had_ping = machine(&mut tables, "had_ping", 1, crate::keys::had_ping);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
@@ -1270,7 +1276,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
-    let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
+    let retires = machine(&mut tables, "retires", 2, crate::frames::retires);
     let is_closing = machine(&mut tables, "is_closing", 1, crate::auxiliary::is_closing);
     let stop = machine(&mut tables, "stop", 0, crate::stopping::stop);
     let ends_load = machine(&mut tables, "ends_load", 0, crate::stopping::ends_load);
@@ -1686,10 +1692,12 @@ pub fn tables(is_asked: bool) -> Tables {
         calls,
         calls_in_place,
         points,
+        looks,
         turns,
         slides,
         types,
         hears_key,
+        had_ping,
         notify,
         observe,
         arrived,

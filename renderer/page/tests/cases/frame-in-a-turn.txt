@@ -1,0 +1,21 @@
+# Google Chrome for Testing 159.0.8154.112
+large pointerover 12 12 
+large pointermove 12 12 
+large pointermove 22 14 
+large pointerdown 22 14 
+large pointerup 22 14 
+large click 22 14 
+large pointerout 162 22 
+side pointerover 52 52 
+side pointermove 52 52 
+side pointerdown 52 52 
+side pointerout 172 -28 
+side pointerover 172 -28 
+side pointermove 172 -28 
+side pointerup 172 -28 
+side click 172 -28 
+side pointerout 52 -128 
+half pointerover 32 112 
+half pointermove 32 112 
+half wheel 32 112 80
+half scrolled to 80

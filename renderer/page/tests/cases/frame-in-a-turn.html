@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- person move 40 40; move 60 44; press; release; move 340 60; press; drag 420 180; release; move 520 60; wheel 0 80 -->
+<style>
+  body { margin: 0; height: 900px; }
+  iframe { position: absolute; border: 5px solid; padding: 3px; width: 80px; height: 80px; transform-origin: 0 0; }
+</style>
+<body></body>
+<script>/*print*/
+  // css-transforms-1 §4 The Transform Rendering Model: a frame hears where the pointer is in its own space.
+  window.says = (id, words) => print(id, words);
+  const inner = (id) => `<!doctype html><style>body { margin: 0; height: 600px }</style><script>
+    for (const kind of ["pointerover", "pointermove", "pointerout", "pointerdown", "pointerup", "click", "wheel"]) {
+      addEventListener(kind, (e) => parent.says("${id}", [kind, e.clientX, e.clientY, e.deltaY].join(" ")), true);
+    }
+    onscroll = () => parent.says("${id}", "scrolled to " + scrollY);<` + "/script>";
+  const styles = {
+    large: "left: 0; top: 0; transform: scale(2)",
+    side: "left: 400px; top: 0; transform: rotate(90deg)",
+    half: "left: 500px; top: 0; transform: scale(.5); width: 300px; height: 300px",
+  };
+  for (const [id, style] of Object.entries(styles)) {
+    const frame = document.createElement("iframe");
+    frame.style.cssText = style;
+    frame.srcdoc = inner(id);
+    document.body.append(frame);
+  }
+</script>
