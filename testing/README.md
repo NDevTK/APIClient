@@ -25,6 +25,10 @@ node testing/window_native.mjs --host out/apiclient-host
 solver panel is shut where `--disable-solver` leaves it nothing to show, and else as the profile has it. `testing/window_size_native.mjs` starts
 the host many times, with the panel open and shut, and has a page say in its first script how wide it is, which has to be so ever after.
 
+`testing/window_omnibox_native.mjs` does what the address bar is for: addresses, words that are looked for, what it proposes from the history, and
+the text in it by keys and the pointer. It goes on to the list of the history (Ctrl+H) and, in a second session on the profile, to the tabs of the
+first (Ctrl+Shift+T, which `--restore-last-session` does as the window opens).
+
 `testing/window_acts_native.mjs` has a row for each act of docs/spec/host.md "What a person does in the window", on a page of its own each. A
 row that does not hold yet says with `lacks` what is missing, and fails once it holds, so who builds it takes the word away.
 
