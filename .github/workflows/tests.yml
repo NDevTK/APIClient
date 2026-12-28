@@ -35,7 +35,7 @@ jobs:
         shell: bash
     # A checkout's files all have the time of the checkout, so cargo judges them by their content: a crate that is as it was in the
     # kept build, over crates that are, is not compiled again. It is unstable in cargo, so no program that a
-    # person gets is built with it (programs.yml, host-matrix.yml).
+    # person gets is built with it (programs.yml, packages.yml).
     env:
       RUSTC_BOOTSTRAP: 1
       CARGO_UNSTABLE_CHECKSUM_FRESHNESS: true
