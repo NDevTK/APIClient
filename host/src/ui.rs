@@ -382,7 +382,7 @@ impl Ui {
 
     /// Lays out what the window draws itself, and says which texts of that a renderer is to draw.
     fn lays(&mut self, shown: Arc<Shown>) {
-        self.texts.begins();
+        self.texts.is_laid();
         let screen = Screen::of(&shown, self.parts, self.pointer, &mut self.texts);
         self.shown = Some((shown, screen));
         for asked in self.texts.asks() {

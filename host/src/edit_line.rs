@@ -175,6 +175,16 @@ impl EditLine {
             fits: Fits::Written,
             is_address: self.field == Field::Address,
         };
+        // Letters that the browser's own faces have, under way in an input method, mostly become others: a dead key's sign is no letter.
+        let under = edit
+            .under_way()
+            .map(|[from, to]| edit.text.chars().skip(from).take(to - from));
+        if whose == Writer::Person
+            && under.is_some_and(|mut all| all.all(char::is_alphanumeric))
+            && draws(&edit.text)
+        {
+            texts.begins();
+        }
         // What the person changed is seen once it is drawn, and what was there until then.
         let (edit, shape) = match texts.shape(own, whose, text) {
             Some(shape) => {
