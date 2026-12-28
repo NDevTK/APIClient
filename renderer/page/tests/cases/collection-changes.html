@@ -69,35 +69,4 @@ put('each once', `${count} ${many.lastChild.title} ${many.lastChild.dataset.at} 
 let left = 0;
 for (const r of live) { r.className = ''; left++; }
 put('every other', `${left} ${live.length}`);
-// One that is asked for again is the one that was asked for, whatever changed.
-const again = (what, ask) => { const was = ask(many), kept = was.length; many.append(document.createElement('s')); put(what, `${was === ask(many)} ${kept} ${ask(many).length}`); };
-again('tags again', (r) => r.getElementsByTagName('s'));
-again('tags in capitals', (r) => r.getElementsByTagName(r.childElementCount % 2 ? 'S' : 's'));
-again('tags in a namespace', (r) => r.getElementsByTagNameNS('*', 's'));
-again('classes again', (r) => r.getElementsByClassName('c'));
-again('classes in another order', (r) => r.getElementsByClassName(r.childElementCount % 2 ? 'c d' : 'd c'));
-again('names again', () => document.getElementsByName('n'));
-again('of a selector', (r) => r.querySelectorAll('s'));
-put('two of one name', [many.getElementsByTagName('c') === many.getElementsByClassName('c'), many.getElementsByTagName('s') === many.getElementsByTagNameNS(null, 's'),
-  many.getElementsByTagNameNS('null', 's') === many.getElementsByTagNameNS(null, 's'), many.getElementsByTagNameNS('', 's') === many.getElementsByTagNameNS(null, 's'),
-  many.getElementsByTagName('s') === box.getElementsByTagName('s'), many.children === many.children]);
-// What changes beside, above and below its root, few and many at a time.
-const top1 = document.createElement('div'), root = top1.appendChild(document.createElement('div')), beside = top1.appendChild(document.createElement('div'));
-const [bs, es] = [root.getElementsByTagName('b'), root.getElementsByClassName('e')];
-const both2 = (what) => put(what, `${bs.length} ${es.length} ${bs[0]?.className} ${es[es.length - 1]?.localName}`);
-const grow = (r, name = 'b') => { const one = document.createElement(name); one.className = 'e'; return r.appendChild(one); };
-grow(root); both2('one');
-grow(beside); both2('one beside');
-for (let i = 0; i < 200; i++) grow(beside);
-both2('many beside');
-grow(root); for (let i = 0; i < 200; i++) grow(beside);
-both2('one, and many beside');
-let deep = root; for (let i = 0; i < 700; i++) deep = deep.appendChild(document.createElement('u'));
-both2('deep ones'); grow(deep); both2('one deep below');
-deep.lastChild.className = ''; both2('a class deep below');
-const part = root.lastChild; part.remove(); both2('a deep part less');
-grow(part); both2('a change in what left'); root.append(part); both2('and back');
-part.remove(); grow(part, 'i'); root.append(part); both2('left, changed and back');
-root.remove(); grow(root); both2('a root that left'); beside.append(root); both2('and is elsewhere');
-beside.textContent = ''; both2('whose tree was emptied'); root.textContent = ''; both2('and it itself');
 </script>

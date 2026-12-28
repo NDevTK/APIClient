@@ -246,8 +246,6 @@ intrinsics! {
     IteratorSelf = Native FunctionPrototype,
     ThrowTypeError = Native FunctionPrototype,
     Eval = Native FunctionPrototype,
-    HasInstance = Native FunctionPrototype,
-    ArraySpecies = Native FunctionPrototype,
     PromiseThen = Native FunctionPrototype,
     PromiseResolve = Native FunctionPrototype,
     RegexpExec = Native FunctionPrototype,

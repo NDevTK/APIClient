@@ -40,7 +40,7 @@ pub(crate) struct Visitor {
     done: u64,
     /// How many answers it has since then that are other than those of the path which it parted from.
     parted: u32,
-    /// Whether it is the one that has most of the turns.
+    /// Whether it was the one that has most of the turns when it had its last.
     leads: bool,
 }
 
@@ -90,11 +90,11 @@ pub(crate) struct Kept {
 }
 
 impl Kept {
+    /// The path goes on. The one that led waits elsewhere for a reply, and another leads meanwhile: of these the first that comes back does.
     pub fn put(&mut self, path: Box<Waiting>) {
         let of = path.rank.visitors.expect("it is one of the visitor's");
-        if of.leads && !path.rank.only_ticks() {
-            let other = self.leader.replace(path);
-            debug_assert!(other.is_none(), "two paths lead those of the visitor");
+        if of.leads && self.leader.is_none() && !path.rank.only_ticks() {
+            self.leader = Some(path);
         } else {
             self.count += 1;
             self.others.insert((of.place(), self.count), path);
