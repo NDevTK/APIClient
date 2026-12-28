@@ -70,6 +70,8 @@ pub struct TabShown {
     pub id: TabId,
     /// The address of its page, or of the one that loads, without a name and a password. None of a tab that is at none.
     pub address: Option<Url>,
+    /// Anybody on the way may have read and changed what its page is: `security_state::GetSecurityLevel` of Chrome 159 has a warning for it.
+    pub is_insecure: bool,
     /// The page's own title, which is text that it wrote.
     pub title: String,
     /// Which of the lines that another process draws has that, since the toolbar's faces cannot.
@@ -476,6 +478,7 @@ mod tests {
         let of = |id| TabShown {
             id,
             address: Url::parse("https://a.test/", None),
+            is_insecure: false,
             title: "caf\u{e9}".to_owned(),
             line: None,
             is_loading: false,

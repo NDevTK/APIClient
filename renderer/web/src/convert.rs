@@ -185,6 +185,14 @@ pub fn now(interpreter: &Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Value) -
         },
         Type::Fields(_) if v.as_object().is_some() => Now::Runs,
         Type::Fields(of) => Now::Wrong(format!("The provided value is not of type '{}'.", of.name)),
+        Type::Record(..) if v.as_object().is_none() => {
+            Now::Wrong("Only objects can be converted to record<K,V> types".to_owned())
+        }
+        // §3.2.24: any value is one, or what there is a promise for.
+        Type::Promise(_) => match v.as_object() {
+            Some(r) if mem.get(r).is(Class::Promise) => Now::Is(v),
+            _ => Now::Runs,
+        },
         Type::Sequence(_) | Type::Frozen(_) | Type::Observable(_) | Type::Record(..) => {
             match v.as_object() {
                 Some(_) => Now::Runs,
@@ -194,8 +202,8 @@ pub fn now(interpreter: &Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Value) -
             }
         }
         Type::Nullable(_) | Type::Union(_) => unreachable!("it is one of those inside"),
-        Type::BigInt | Type::AsyncSequence(_) | Type::Promise(_) => {
-            Now::Gap("Web IDL: a bigint, an async sequence or a promise as an argument")
+        Type::BigInt | Type::AsyncSequence(_) => {
+            Now::Gap("Web IDL: a bigint or an async sequence as an argument")
         }
         Type::Symbol | Type::Object => wrong("object"),
     }
@@ -730,6 +738,15 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                 s.work.charge(1);
                 s.to(3)
             }
+        },
+        Type::Promise(_) => match stage {
+            1 => {
+                let promise = s.interpreter.new_promise(s.mem);
+                s.set(OUT, promise);
+                let given = [promise, s.at(A), Value::FALSE];
+                s.run(Machine::Settle, given, NOW, 2)
+            }
+            _ => Next::Return(s.at(OUT)),
         },
         // §3.2.23 Records: a `Row` of the keys and the values by turns.
         Type::Record(names, inner) => match stage {

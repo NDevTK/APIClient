@@ -98,7 +98,9 @@ impl Asking {
                 Destination::Events => wants == Wants::Pieces,
                 _ => wants == Wants::Whole,
             };
-        let is_one = is_one && Url::parse(&address, None).is_some();
+        // By number the zone has the address: see `FrameGoes`.
+        let is_by_number = frame.as_ref().is_some_and(|frame| frame.goes != 0);
+        let is_one = is_one && (is_by_number || Url::parse(&address, None).is_some());
         if count > Request::BODY || guards > Request::GUARDS || !is_one {
             return Err(Broken::Request(request));
         }

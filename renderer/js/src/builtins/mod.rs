@@ -395,9 +395,6 @@ impl Tables {
     }
 
     #[inline]
-    pub fn zz_len(&self) -> usize {
-        self.natives.len()
-    }
     pub fn native(&self, number: u32) -> &Native {
         &self.natives[number as usize]
     }

@@ -18,7 +18,7 @@ const args = hostArguments('window_openers_native.mjs', ['chrome'], ' [--host <a
 /* What each document has. PORT stands for the server's. */
 const COMMON = `const own = new URLSearchParams(location.search).get("n") ?? "top", A = "http://a.localhost:PORT", B = "http://b.localhost:PORT";
 const said = [];
-const says = (what, f) => { let v; try { v = f(); } catch (e) { v = e.name; } said.push([what, String(v).replaceAll("PORT", "P")]); };
+const says = (what, f) => { let v; try { v = f(); } catch (e) { v = e.name + (e instanceof DOMException || e instanceof Error ? "" : " of another window"); } said.push([what, String(v).replaceAll("PORT", "P")]); };
 const done = (of = own) => fetch(origin + "/said?" + encodeURIComponent(JSON.stringify([of, said.splice(0)])));
 const later = (ms) => new Promise((r) => setTimeout(r, ms));
 /* Waits until the server heard of all of these. */
@@ -63,6 +63,13 @@ const STEPS = {
   twice: `const all = [open("", "five"), open("", "six")]; says("one act", () => all.map((w) => w && w.name)); all[0].close(); await until(() => document.visibilityState === "visible");`,
   disowned: `const w = open("/d?n=disowned"); await after("disowned"); says("here", () => about(w)); w.close(); await until(() => document.visibilityState === "visible"); says("closed", () => w.closed);`,
   apart: `const w = open("/d?n=apart&coop=same-origin", "seven"); says("at once", () => w.closed); await after("apart"); await later(300); says("there", () => [w.closed, w.opener, seen(w)]); await until(() => document.visibilityState === "visible");`,
+  keeps: `const w = open("/d?n=kept", "nine"), got = []; w.mine = 1; w.onload = () => got.push("onload"); for (const name of ["DOMContentLoaded", "load"]) w.addEventListener(name, () => got.push(name));
+    await after("kept"); await later(300); says("its window", () => [w.mine, w.mark, got]); w.location = "/d?n=kept again"; await after("kept again"); await later(300); says("the next one's", () => [w.mine, w.mark, got]);
+    w.close(); await until(() => document.visibilityState === "visible");`,
+  changes: `const f = document.createElement("iframe"), all = []; document.body.append(f); const left = f.contentWindow; left.addEventListener("pagehide", () => { for (const w of [left, self]) all.push(w.open("", "")); });
+    await new Promise((r) => { f.onload = r; f.srcdoc = "x"; }); says("while a frame hears that it goes", () => all.map(String)); f.remove();
+    const w = open("", "ten"), got = []; w.mine = 1; w.onload = () => got.push("onload"); w.location = "/d?n=changed"; await after("changed"); await later(300); says("its window", () => [w.mine, w.mark, got]);
+    w.close(); await until(() => document.visibilityState === "visible");`,
   leads: `const w = open(B + "/d?n=leads"); await after("leads"); await until(() => location.hash === "#led"); says("led", () => location.hash); await until(() => w.closed); says("closed", () => w.closed);`,
   stores: `const heard = []; const hears = (e) => heard.push([e.key, e.oldValue, e.newValue, new URL(e.url).search, e.storageArea === localStorage].join()); addEventListener("storage", hears); document.cookie = "mine=1";
     open("/d?n=stores", "", "noopener"); await after("stores"); await until(() => document.visibilityState === "visible"); await later(200);
@@ -80,6 +87,9 @@ const DOCUMENTS = {
   far: `addEventListener("message", (e) => { opener.postMessage("heard " + [e.data, e.source === opener, e.origin], "*"); });
     says("finds", () => [opener.closed, opener.length, opener.opener, opener.top === opener, name, document.referrer, history.length]); says("its document", () => opener.document); says("its location", () => opener.location.href);
     addEventListener("load", async () => { await done(); opener.postMessage("hello", "*"); await later(2500); opener.postMessage("goes", "*"); await later(300); close(); opener.postMessage("closing " + closed, "*"); });`,
+  kept: `addEventListener("load", () => done());`,
+  'kept again': `addEventListener("load", () => done());`,
+  changed: `addEventListener("load", () => done());`,
   later: `says("finds", () => [opener.closed, name, document.referrer]); addEventListener("load", () => done());`,
   back: `says("finds", () => [seen(opener), name]); addEventListener("load", () => done());`,
   first: `says("finds", () => [seen(opener), name]); addEventListener("load", () => done());`,
@@ -124,7 +134,7 @@ const goes = async (click) => {
   for (const [i, name] of names.entries()) {
     await nap(300);
     await click(50, HIGH * i + 15);
-    if (name === 'frame' && await heard('frame there')) { await nap(700); await click(60, HIGH * names.length + 200); }
+    if (name === 'frame' && await heard('frame there')) { await nap(700); await click(60, 200); }
     if (!await heard(`${name} over`)) said.set(`${name} over`, [['it ended', 'no']]);
   }
 };

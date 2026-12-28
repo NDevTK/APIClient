@@ -1977,9 +1977,12 @@ fn a_left_document_is_not_heard(programs: &Programs) -> Result<(), String> {
     is_right.then_some(()).ok_or_else(|| format!("{seen:?}"))
 }
 
-/// Waits until the page asks for this. What it asks for before that has no meaning.
+/// Waits until the page asks for this, unless it did already.
 fn waits_for(host: &mut Host, path: &str, rest: Duration) -> Result<bool, String> {
     let until = Instant::now() + rest;
+    if host.asked.iter().any(|of| of == path) {
+        return Ok(true);
+    }
     while let Some(seen) = host.next(until.saturating_duration_since(Instant::now())) {
         match seen {
             Seen::Asked(of) if of == path => return Ok(true),
@@ -2034,7 +2037,7 @@ fn pastes_as_pressed(programs: &Programs, place: usize, is_pasted: bool) -> Resu
     host.stop()?;
     match found == is_pasted {
         true => Ok(()),
-        false => Err(format!("a text is pasted: {found}")),
+        false => Err(host.states(format!("a text is pasted: {found}"))),
     }
 }
 

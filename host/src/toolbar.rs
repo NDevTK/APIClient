@@ -384,6 +384,32 @@ impl Bar<'_> {
         ends[0]
     }
 
+    /// Says in Chrome's words, before the address, that the page came by HTTP. What of the area is left for the address, which takes none of
+    /// those.
+    fn warns(&mut self, shown: &Shown, own: Type, area: Rect) -> Rect {
+        const SAID: &str = "Not secure";
+        if !shown.front_tab().is_insecure {
+            return area;
+        }
+        let baseline = own.baseline(area.top, area.bottom);
+        self.sheet.keep_in(Some(area));
+        let end = self.sheet.text(own, [area.left, baseline], SAID, INK);
+        self.sheet.keep_in(None);
+        let [beside, high] = [8.0 * self.scale, (area.bottom - area.top) / 4.0];
+        let left = (end + beside).round();
+        let line = Rect {
+            left,
+            top: (area.top + high).round(),
+            right: left + self.scale.round().max(1.0),
+            bottom: (area.bottom - high).round(),
+        };
+        self.sheet.fill(line, FAINT);
+        Rect {
+            left: (line.right + beside).min(area.right),
+            ..area
+        }
+    }
+
     /// The address of a popup, which nobody edits. The end of its host is always there, since that says whose the page is.
     fn origin(&mut self, shown: &Shown, right: f32) {
         let bottom = POPUP as f32;
@@ -394,6 +420,7 @@ impl Bar<'_> {
             return;
         }
         let own = self.of(13.0);
+        let area = self.warns(shown, own, area);
         let parts = parts(shown.front_tab().address.as_ref());
         let host: f32 = parts[..2].iter().map(|(part, _)| own.width(part)).sum();
         let mut x = area.left.min(area.right - host);
@@ -424,7 +451,6 @@ impl Bar<'_> {
         if has_site {
             let middle = f32::midpoint(sides[1], sides[3]);
             self.sign([left + 20.0, middle], 5.5, SITE, 1.5, MUTED);
-            self.act([left, sides[1], left + 32.0, sides[3]], Act::Site);
         }
         let within = Rect {
             left: area.left + if has_site { 34.0 } else { 14.0 } * self.scale,
@@ -436,6 +462,16 @@ impl Bar<'_> {
         }
         if within.is_empty() {
             return;
+        }
+        let begins = within.left;
+        let within = match is_edited {
+            true => within,
+            false => self.warns(shown, own, within),
+        };
+        if has_site {
+            // The words are part of the button, as in Chrome.
+            let words = (within.left - begins) / self.scale;
+            self.act([left, sides[1], left + 32.0 + words, sides[3]], Act::Site);
         }
         let parts = parts(shown.front_tab().address.as_ref());
         let edit = shown.editing.as_ref().ok_or(&parts[..]);

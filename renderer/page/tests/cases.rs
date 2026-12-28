@@ -454,6 +454,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     pages.notes = is_served
         || [
             "clipboard",
+            "clipboard-items",
             "clipboard-reads",
             "clipboard-commands",
             "commands-clipboard",
@@ -465,7 +466,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             "editing-paste",
         ]
         .contains(&name);
-    pages.has_person = name == "clipboard-reads";
+    pages.has_person = ["clipboard-items", "clipboard-reads"].contains(&name);
     let mut clipboard = Clip::default();
     let mut allows = Permitted::Asks;
     let mut world = World::new(&renderer_page::heap(1 << 32));
@@ -1619,6 +1620,15 @@ fn a_script_reads_what_the_person_allows_it_as_in_chrome() {
 }
 
 #[test]
+fn a_script_writes_and_reads_items_as_in_chrome() {
+    const APART: Apart = &[(
+        "supports text/plain true,text/html true,image/png true,image/svg+xml true,image/jpeg false,text/uri-list false,TEXT/PLAIN false, false,web text/plain true,web a/b true,web a false,Web a/b false",
+        "pictures, and the formats of a site's own, are not there",
+    )];
+    check_apart("clipboard-items", &MODES, APART);
+}
+
+#[test]
 fn a_policy_keeps_a_page_from_the_clipboard_as_in_chrome() {
     check("clipboard-policy");
 }
@@ -1940,6 +1950,11 @@ fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
 #[test]
 fn documents_without_a_window_are_as_in_chrome() {
     check("unshown-documents");
+}
+
+#[test]
+fn a_form_has_its_controls_by_name_as_in_chrome() {
+    check("form-names");
 }
 
 #[test]

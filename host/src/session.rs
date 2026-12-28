@@ -35,7 +35,7 @@ use apiclient_zone::groups;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
-use fetch_metadata::Origin;
+use fetch_metadata::{Origin, potentially_trustworthy};
 use mime_sniff::Comes;
 use url::Url;
 
@@ -195,6 +195,18 @@ impl Tab {
         seen_as(address)
     }
 
+    /// Whether the document that stands there came by a way that others read and write. The way to this machine itself is none, and what the
+    /// browser says in place of a document came by none.
+    fn is_insecure(&self) -> bool {
+        let is_brought = !self.history.shows_ongoing(self.solved.is_none())
+            && !matches!(self.page, Page::Failed(_));
+        let address = self.history.current_url().filter(|_| is_brought);
+        let url = address.and_then(|address| Url::parse(address, None));
+        url.is_some_and(|url| {
+            url.scheme() == "http" && !potentially_trustworthy(&origin_of_url(&url))
+        })
+    }
+
     /// The same as a text, which is empty for none.
     fn address_text(&self) -> String {
         self.address().map_or(String::new(), |url| url.to_string())
@@ -324,6 +336,8 @@ struct View {
     /// How much was done to the panel's page as the person pressed in it last, while that is not through with it; and what they did in the panel
     /// since, which is for what the press leads to.
     pressed: Option<u32>,
+    /// A button is down in the panel's page. It is shown no other state until that is up, since what it was pressed on would be another element.
+    is_held: bool,
     later: VecDeque<InPanel>,
 }
 
@@ -450,6 +464,7 @@ impl View {
             took: Duration::ZERO,
             given: None,
             pressed: None,
+            is_held: false,
             later: VecDeque::new(),
         }
     }
@@ -484,7 +499,7 @@ impl View {
     ) {
         self.is_through(solving);
         let areas = (self.areas[1], self.scale());
-        let is_due = self.is_panel_due && self.is_panel_open;
+        let is_due = self.is_panel_due && self.is_panel_open && !self.is_held;
         if is_due && self.panel_page.is_ready((pump, &mut *solving), areas) {
             let state = self.panel.state(store, zone, speakers);
             self.panel_page.show(solving, state);
@@ -495,6 +510,7 @@ impl View {
 
     fn toggle_panel(&mut self) {
         self.is_panel_open ^= true;
+        self.is_held = false;
         self.panel_width.shuts(!self.is_panel_open);
         self.panel_page.own.is_asked();
     }
@@ -1893,7 +1909,7 @@ impl Session {
                 match self.solving.leaves_key(page, act) {
                     Some((Command::Paste, of)) => self.asks_clipboard(at, of),
                     Some((command, _)) => self.does(at, command),
-                    None => {}
+                    None => says_no_paste("the key that the page left is none that waits"),
                 }
                 return;
             }
@@ -2425,13 +2441,11 @@ impl Session {
             let site = tab.and_then(|tab| self.site_of(tab));
             site.is_some_and(|site| self.permits(Some(&site)).clipboard_read == Permitted::Allowed)
         });
-        let clip = contents.map(|contents| Clip {
-            text: contents.text.and_then(Str::new),
-            html: None,
-            part: None,
+        let clip = contents.map(clip_of);
+        let bytes = clip.as_ref().map_or(0, |clip| {
+            clip.text.as_ref().map_or(0, |text| text.len())
+                + clip.html.as_ref().map_or(0, |html| html.len())
         });
-        let bytes = clip.as_ref().and_then(|clip| clip.text.as_ref());
-        let bytes = bytes.map_or(0, |text| text.len());
         if let Some(number) = self.clipboard_reads.is_there(root, bytes, Instant::now()) {
             self.solving.has_clipboard(root, number, clip.as_ref());
         }
@@ -3546,6 +3560,7 @@ impl Session {
             view.changed = true;
             if view.panel_page.own.page() == Some(who.page()) {
                 view.panel_page.ended();
+                view.is_held = false;
                 (view.link.show_panel)(None);
             }
             if view.history_page.own.page() == Some(who.page()) {
@@ -4041,9 +4056,8 @@ impl Session {
                     }
                     view.changed = true;
                 }
-                let is_first = view.later.is_empty()
-                    && (view.pressed.is_none() || !matches!(pointer.act, OfPointer::Press { .. }));
-                if is_panel && !is_first {
+                let is_press = matches!(pointer.act, OfPointer::Press { .. });
+                if is_panel && (is_press || !view.later.is_empty()) {
                     view.later.push_back(InPanel::Pointer(root, pointer));
                     self.panel_acts(at);
                 } else {
@@ -4060,23 +4074,19 @@ impl Session {
                 self.pasting = None;
                 match (to, &contents.text) {
                     (Some(to), _) if self.hearer == Some(to) => {
-                        // The markup is any program's, and only the renderer that gets it reads it.
-                        let html = contents.html.unwrap_or_default();
-                        let clip = Clip {
-                            text: contents.text.and_then(Str::new),
-                            html: Some(html.text)
-                                .filter(|of| !of.is_empty())
-                                .and_then(Str::new),
-                            part: html.part,
-                        };
+                        let clip = clip_of(contents);
                         if clip.text.is_some() || clip.html.is_some() {
                             self.solving.pastes(to, &clip);
+                        } else {
+                            says_no_paste(
+                                "the clipboard has another text than at the key, or none",
+                            );
                         }
                     }
                     (None, Some(text)) if !self.page_has_keys(at) => {
                         self.pastes_in_field(at, text);
                     }
-                    _ => {}
+                    _ => says_no_paste("something else has the keys by now"),
                 }
             }
             PersonAct::Clipboard(root, contents) => self.has_clipboard(root, Some(contents)),
@@ -4474,18 +4484,20 @@ impl Session {
 
     /// The page has this of the pointer.
     fn has_pointer(&mut self, at: BrowserId, root: Root, pointer: Pointer) {
-        let is_button = matches!(
-            pointer.act,
-            OfPointer::Press { .. } | OfPointer::Release { .. }
-        );
+        let is_pressed = matches!(pointer.act, OfPointer::Press { .. });
+        let is_button = is_pressed || matches!(pointer.act, OfPointer::Release { .. });
         let is_released = matches!(pointer.act, OfPointer::Release { button: 0, .. });
         self.solving.person(root, Input::Pointer { pointer });
         let view = self
             .views
             .get_mut(&at)
             .expect("the person acts in a window");
-        if is_button && view.panel_page.own.page() == Some(root.0) {
-            view.pressed = Some(self.solving.inputs(root.0));
+        if is_button {
+            let is_panel = view.panel_page.own.page() == Some(root.0);
+            view.is_held = is_panel && is_pressed;
+            if is_panel {
+                view.pressed = Some(self.solving.inputs(root.0));
+            }
         }
         if is_released {
             view.is_acted(root.0);
@@ -4493,7 +4505,7 @@ impl Session {
     }
 
     /// The panel has what waits, in its order: each once its page has said what the last press before it is for, and one of the pointer once what
-    /// that led to is before the person.
+    /// that led to is before the person, but for what the pointer does until the button is up.
     fn panel_acts(&mut self, at: BrowserId) {
         if let Some(view) = self.views.get_mut(&at) {
             view.is_through(&self.solving);
@@ -4502,10 +4514,24 @@ impl Session {
             && let Some(first) = view.later.front()
         {
             let page = view.panel_page.own.page();
+            let is_press = matches!(
+                first,
+                InPanel::Pointer(
+                    _,
+                    Pointer {
+                        act: OfPointer::Press { .. },
+                        ..
+                    }
+                )
+            );
+            // It is pressed on what the person sees: what the page was given would take the place of that until the button is up.
+            if is_press && page.is_some() && view.is_panel_open && view.given.is_some() {
+                return;
+            }
             if let (Some(inputs), Some(page), true) = (view.pressed, page, view.is_panel_open) {
                 let is_drawn = !view.changed && !view.is_panel_due && view.given.is_none();
                 if !self.solving.is_through(page, inputs)
-                    || matches!(first, InPanel::Pointer(..)) && !is_drawn
+                    || matches!(first, InPanel::Pointer(..)) && !is_drawn && !view.is_held
                 {
                     return;
                 }
@@ -4977,6 +5003,18 @@ fn seen_as(address: &str) -> Option<Url> {
     Some(url)
 }
 
+/// The system's clipboard for a renderer. The markup is any program's, and only the renderer that gets it reads it.
+fn clip_of(contents: Contents) -> Clip {
+    let html = contents.html.unwrap_or_default();
+    Clip {
+        text: contents.text.and_then(Str::new),
+        html: Some(html.text)
+            .filter(|of| !of.is_empty())
+            .and_then(Str::new),
+        part: html.part,
+    }
+}
+
 /// What the system calls a window with this page, of whose title a line is enough.
 fn named(title: &str) -> String {
     const MOST: usize = 200;
@@ -4994,10 +5032,16 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
     TabShown {
         id,
         address: tab.address(),
+        is_insecure: tab.is_insecure(),
         title: tab.title.trim().to_owned(),
         line: None,
         is_loading: tab.history.is_loading() || is_open,
     }
+}
+
+/// Says that a paste, or another key that a page left to the browser, comes to nothing.
+fn says_no_paste(why: &str) {
+    eprintln!("[host] @NOPASTE {}", json_object!("why": why));
 }
 
 /// Whether it is a press by which a link is followed.
