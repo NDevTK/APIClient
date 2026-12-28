@@ -50,6 +50,8 @@ pub struct Shown {
     pub is_popup: bool,
     /// Whether its process ended and is not started again by itself.
     pub is_panel_gone: bool,
+    /// The person writes in a field of it.
+    pub is_panel_written: bool,
     /// What the page asks the person.
     pub dialog: Option<page_dialog::Shown>,
     /// Where the link under the pointer leads, and the words that the page has for that place.
@@ -401,12 +403,20 @@ impl Screen {
         }
     }
 
-    /// Which char of its text is there.
-    pub fn char_at(&self, field: Field, x: f64) -> Option<usize> {
+    fn lines(&self) -> impl Iterator<Item = &EditLine> {
         let dialog = self.dialog.iter().flat_map(|of| &of.lines);
         let find = self.find.iter().filter_map(|of| of.line.as_ref());
-        let mut all = self.address.iter().chain(find).chain(dialog);
-        Some(all.find(|of| of.field == field)?.at(x))
+        self.address.iter().chain(find).chain(dialog)
+    }
+
+    /// Which char of its text is there.
+    pub fn char_at(&self, field: Field, x: f64) -> Option<usize> {
+        Some(self.lines().find(|of| of.field == field)?.at(x))
+    }
+
+    /// Where the caret is in the line that has the keys, of those that an input method may write in.
+    pub fn caret(&self) -> Option<(Field, Rect)> {
+        self.lines().find_map(|of| Some((of.field, of.caret?)))
     }
 
     pub fn has_dialog(&self) -> bool {
@@ -509,6 +519,7 @@ mod tests {
             is_full: false,
             is_popup: false,
             is_panel_gone: false,
+            is_panel_written: false,
             has_site: false,
             zoom: 100,
             dialog: None,

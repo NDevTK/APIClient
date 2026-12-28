@@ -326,8 +326,6 @@ impl<'s> Interpreter<'s> {
         new_target: Value,
         given: &[Value],
     ) {
-        renderer_base::zz::n(9);
-        self.zz_called(mem, callee);
         stack.push(mem, code.frame as usize, Value::UNDEFINED, 0, 0, 1);
         let frame = stack.frame();
         frame[cell::PC as usize] = Value::int(0);

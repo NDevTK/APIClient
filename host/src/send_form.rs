@@ -1261,6 +1261,7 @@ mod tests {
                 modifiers: Default::default(),
                 key_code: 0,
                 text: text.to_owned(),
+                composes: None,
             });
         }
         assert_eq!(body(&v), "{\n  \"role\": \"7\",\n  \"page\": [1]\n}");

@@ -1,0 +1,328 @@
+# Google Chrome for Testing 159.0.8154.112
+== 0 textarea textarea 
+keydown Process 229 not cancelable | "one two" 4-7
+compositionstart "two" cancelable | "one two" 4-7
+compositionupdate "n" cancelable | "one two" 4-7
+beforeinput composing insertCompositionText "n" | "one two" 4-7
+input composing insertCompositionText "n" | "one n" 5-5
+keyup n 78 composing cancelable | "one n" 5-5
+compositionupdate "ni" cancelable | "one n" 4-5
+beforeinput composing insertCompositionText "ni" | "one n" 4-5
+input composing insertCompositionText "ni" | "one ni" 4-5
+keydown Process 229 composing cancelable | "one ni" 4-5
+compositionupdate "你" cancelable | "one ni" 4-6
+beforeinput composing insertCompositionText "你" | "one ni" 4-6
+textInput "你" cancelable | "one ni" 4-6
+input composing insertCompositionText "你" | "one 你" 5-5
+compositionend "你" cancelable | "one 你" 5-5
+keyup i 73 not cancelable | "one 你" 5-5
+compositionstart "" cancelable | "one 你" 5-5
+compositionupdate "a" cancelable | "one 你" 5-5
+beforeinput composing insertCompositionText "a" | "one 你" 5-5
+input composing insertCompositionText "a" | "one 你a" 6-6
+compositionupdate "ab" cancelable | "one 你a" 5-6
+beforeinput composing insertCompositionText "ab" | "one 你a" 5-6
+input composing insertCompositionText "ab" | "one 你ab" 7-7
+compositionupdate "" cancelable | "one 你ab" 5-7
+beforeinput composing insertCompositionText "" | "one 你ab" 5-7
+textInput "" cancelable | "one 你" 5-5
+input composing insertCompositionText null | "one 你" 5-5
+compositionend "" cancelable | "one 你" 5-5
+compositionstart "" cancelable | "one 你" 5-5
+compositionupdate "x" cancelable | "one 你" 5-5
+beforeinput composing insertCompositionText "x" | "one 你" 5-5
+input composing insertCompositionText "x" | "one 你x" 6-6
+compositionupdate "" cancelable | "one 你x" 5-6
+beforeinput composing insertCompositionText "" | "one 你x" 5-6
+textInput "" cancelable | "one 你" 5-5
+input composing insertCompositionText null | "one 你" 5-5
+compositionend "" cancelable | "one 你" 5-5
+beforeinput not insertText "plain" cancelable | "one 你" 5-5
+textInput "plain" cancelable | "one 你" 5-5
+input not insertText "plain" | "one 你plain" 10-10
+== 1 input text 
+change | "ab" 0-0
+focusout | "ab" 0-0
+keydown Process 229 not cancelable | "ab" 1-1
+compositionstart "" cancelable | "ab" 1-1
+compositionupdate "n" cancelable | "ab" 1-1
+beforeinput composing insertCompositionText "n" | "ab" 1-1
+input composing insertCompositionText "n" | "anb" 2-2
+keyup n 78 composing cancelable | "anb" 2-2
+compositionupdate "ni" cancelable | "anb" 1-2
+beforeinput composing insertCompositionText "ni" | "anb" 1-2
+input composing insertCompositionText "ni" | "anib" 1-2
+keydown Process 229 composing cancelable | "anib" 1-2
+compositionupdate "你" cancelable | "anib" 1-3
+beforeinput composing insertCompositionText "你" | "anib" 1-3
+textInput "你" cancelable | "anib" 1-3
+input composing insertCompositionText "你" | "a你b" 2-2
+compositionend "你" cancelable | "a你b" 2-2
+keyup i 73 not cancelable | "a你b" 2-2
+compositionstart "" cancelable | "a你b" 2-2
+compositionupdate "abc" cancelable | "a你b" 2-2
+beforeinput composing insertCompositionText "abc" | "a你b" 2-2
+input composing insertCompositionText "abc" | "a你abcb" 3-4
+keydown Enter 13 composing cancelable | "a你abcb" 3-4
+keypress Enter 13 composing cancelable | "a你abcb" 3-4
+beforeinput not insertLineBreak null cancelable | "a你abcb" 3-4
+change | "a你abcb" 3-4
+keyup Enter 13 composing cancelable | "a你abcb" 3-4
+compositionupdate "abc" cancelable | "a你abcb" 2-5
+beforeinput composing insertCompositionText "abc" | "a你abcb" 2-5
+input composing insertCompositionText "abc" | "a你abcb" 3-3
+keydown Backspace 8 composing cancelable | "a你abcb" 3-3
+beforeinput not deleteContentBackward null cancelable | "a你abcb" 3-3
+input not deleteContentBackward null | "a你bcb" 2-2
+keyup Backspace 8 composing cancelable | "a你bcb" 2-2
+compositionupdate "z" cancelable | "a你bcb" 2-4
+beforeinput composing insertCompositionText "z" | "a你bcb" 2-4
+textInput "z" cancelable | "a你bcb" 2-4
+input composing insertCompositionText "z" | "a你zb" 3-3
+compositionend "z" cancelable | "a你zb" 3-3
+== 2 input text 
+change | "1" 0-0
+focusout | "1" 0-0
+compositionstart "" cancelable | "1" 1-1
+compositionupdate "abcdef" cancelable | "1" 1-1
+beforeinput composing insertCompositionText "abcdef" | "1" 1-1
+input composing insertCompositionText "abcdef" | "1abcdef" 7-7
+compositionupdate "abcdef" cancelable | "1abcdef" 1-7
+beforeinput composing insertCompositionText "abcdef" | "1abcdef" 1-7
+textInput "abc" cancelable | "1abcdef" 1-7
+input composing insertCompositionText "abc" | "1abc" 4-4
+compositionend "abcdef" cancelable | "1abc" 4-4
+compositionstart "" cancelable | "1abc" 4-4
+compositionupdate "ab" cancelable | "1abc" 4-4
+beforeinput composing insertCompositionText "ab" | "1abc" 4-4
+input composing insertCompositionText "ab" | "1abcab" 6-6
+compositionupdate "ab" cancelable | "1abcab" 4-6
+beforeinput composing insertCompositionText "ab" | "1abcab" 4-6
+textInput "" cancelable | "1abcab" 4-6
+input composing insertCompositionText "" | "1abc" 4-4
+compositionend "ab" cancelable | "1abc" 4-4
+== 3 input number 
+change | "" null-null
+focusout | "" null-null
+compositionstart "" cancelable | "" null-null
+compositionupdate "1" cancelable | "" null-null
+beforeinput composing insertCompositionText "1" | "" null-null
+input composing insertCompositionText "1" | "1" null-null
+compositionupdate "12" cancelable | "1" null-null
+beforeinput composing insertCompositionText "12" | "1" null-null
+input composing insertCompositionText "12" | "12" null-null
+compositionupdate "12" cancelable | "12" null-null
+beforeinput composing insertCompositionText "12" | "12" null-null
+textInput "12" cancelable | "12" null-null
+input composing insertCompositionText "12" | "12" null-null
+compositionend "12" cancelable | "12" null-null
+compositionstart "" cancelable | "12" null-null
+compositionupdate "a" cancelable | "12" null-null
+beforeinput composing insertCompositionText "a" | "12" null-null
+input composing insertCompositionText "a" | "" null-null
+compositionupdate "a" cancelable | "" null-null
+beforeinput composing insertCompositionText "a" | "" null-null
+textInput "" cancelable | "" null-null
+input composing insertCompositionText "" | "12" null-null
+compositionend "a" cancelable | "12" null-null
+== 4 input password 
+change | "" 0-0
+focusout | "" 0-0
+compositionstart "" cancelable | "" 0-0
+compositionupdate "p" cancelable | "" 0-0
+beforeinput composing insertCompositionText "p" | "" 0-0
+input composing insertCompositionText "p" | "p" 1-1
+compositionupdate "p" cancelable | "p" 0-1
+beforeinput composing insertCompositionText "p" | "p" 0-1
+textInput "p" cancelable | "p" 0-1
+input composing insertCompositionText "p" | "p" 1-1
+compositionend "p" cancelable | "p" 1-1
+== 5 input text 
+change | "r" 0-0
+focusout | "r" 0-0
+== 6 div  
+focusout | one two body 11 
+keydown Process 229 not cancelable | one two one two 3  two
+compositionstart " two" cancelable | one two one two 3  two
+compositionupdate "n" cancelable | one two one two 3  two
+beforeinput composing insertCompositionText "n" 3-7 | one two one two 3  two
+input composing insertCompositionText "n" | onen onen 4 
+keyup n 78 composing cancelable | onen onen 4 
+compositionupdate "ni" cancelable | onen onen 3 n
+beforeinput composing insertCompositionText "ni" 3-4 | onen onen 3 n
+input composing insertCompositionText "ni" | oneni oneni 3 n
+keydown Process 229 composing cancelable | oneni oneni 3 n
+compositionupdate "你" cancelable | oneni oneni 3 ni
+beforeinput composing insertCompositionText "你" 3-5 | oneni oneni 3 ni
+textInput "你" cancelable | oneni oneni 3 ni
+input composing insertCompositionText "你" | one你 one你 4 
+compositionend "你" cancelable | one你 one你 4 
+keyup i 73 not cancelable | one你 one你 4 
+compositionstart "" cancelable | one你 one你 4 
+compositionupdate "a" cancelable | one你 one你 4 
+beforeinput composing insertCompositionText "a" 4-4 | one你 one你 4 
+input composing insertCompositionText "a" | one你a one你a 5 
+compositionupdate "" cancelable | one你a one你a 4 a
+beforeinput composing insertCompositionText "" 4-5 | one你a one你a 4 a
+textInput "" cancelable | one你 one你 4 
+input composing insertCompositionText null | one你 one你 4 
+compositionend "" cancelable | one你 one你 4 
+compositionstart "" cancelable | one你 one你 4 
+compositionupdate "x" cancelable | one你 one你 4 
+beforeinput composing insertCompositionText "x" 4-4 | one你 one你 4 
+input composing insertCompositionText "x" | one你x one你x 5 
+compositionupdate "" cancelable | one你x one你x 4 x
+beforeinput composing insertCompositionText "" 4-5 | one你x one你x 4 x
+textInput "" cancelable | one你 one你 4 
+input composing insertCompositionText null | one你 one你 4 
+compositionend "" cancelable | one你 one你 4 
+beforeinput not insertText "plain" cancelable 4-4 | one你 one你 4 
+textInput "plain" cancelable | one你 one你 4 
+input not insertText "plain" | one你plain one你plain 9 
+keydown z 90 not cancelable | one你plain one你plain 9 
+beforeinput not historyUndo null cancelable 9-9 | one你plain one你plain 9 
+input not historyUndo null | one你 one你 4 
+keyup z 90 not cancelable | one你 one你 4 
+keydown z 90 not cancelable | one你 one你 4 
+beforeinput not historyUndo null cancelable 4-4 | one你 one你 4 
+input not historyUndo null | one你 one你 4 
+keyup z 90 not cancelable | one你 one你 4 
+keydown z 90 not cancelable | one你 one你 4 
+beforeinput not historyRedo null cancelable 4-4 | one你 one你 4 
+input not historyRedo null | one你 one你 4 
+keyup z 90 not cancelable | one你 one你 4 
+== 7 div  
+focusout | one <b>two</b> three one你 4 
+keydown Process 229 not cancelable | one <b>two</b> three two 1 
+compositionstart "" cancelable | one <b>two</b> three two 1 
+compositionupdate "n" cancelable | one <b>two</b> three two 1 
+beforeinput composing insertCompositionText "n" 1-1 | one <b>two</b> three two 1 
+input composing insertCompositionText "n" | one <b>tnwo</b> three tnwo 2 
+keyup n 78 composing cancelable | one <b>tnwo</b> three tnwo 2 
+compositionupdate "ni" cancelable | one <b>tnwo</b> three tnwo 1 n
+beforeinput composing insertCompositionText "ni" 1-2 | one <b>tnwo</b> three tnwo 1 n
+input composing insertCompositionText "ni" | one <b>tniwo</b> three tniwo 1 n
+keydown Process 229 composing cancelable | one <b>tniwo</b> three tniwo 1 n
+compositionupdate "你" cancelable | one <b>tniwo</b> three tniwo 1 ni
+beforeinput composing insertCompositionText "你" 1-3 | one <b>tniwo</b> three tniwo 1 ni
+textInput "你" cancelable | one <b>tniwo</b> three tniwo 1 ni
+input composing insertCompositionText "你" | one <b>t你wo</b> three t你wo 2 
+compositionend "你" cancelable | one <b>t你wo</b> three t你wo 2 
+keyup i 73 not cancelable | one <b>t你wo</b> three t你wo 2 
+== 8 div  
+focusout |  t你wo 2 
+keydown Process 229 not cancelable |  div 0 
+compositionstart "" cancelable |  div 0 
+compositionupdate "n" cancelable |  div 0 
+beforeinput composing insertCompositionText "n" 0-0 |  div 0 
+input composing insertCompositionText "n" | n n 1 
+keyup n 78 composing cancelable | n n 1 
+compositionupdate "ni" cancelable | n n 0 n
+beforeinput composing insertCompositionText "ni" 0-1 | n n 0 n
+input composing insertCompositionText "ni" | ni ni 0 n
+keydown Process 229 composing cancelable | ni ni 0 n
+compositionupdate "你" cancelable | ni ni 0 ni
+beforeinput composing insertCompositionText "你" 0-2 | ni ni 0 ni
+textInput "你" cancelable | ni ni 0 ni
+input composing insertCompositionText "你" | 你 你 1 
+compositionend "你" cancelable | 你 你 1 
+keyup i 73 not cancelable | 你 你 1 
+keydown Enter 13 not cancelable | 你 你 1 
+keypress Enter 13 not cancelable | 你 你 1 
+beforeinput not insertParagraph null cancelable 1-1 | 你 你 1 
+textInput "\n" cancelable | 你 你 1 
+input not insertParagraph null | 你<div><br></div> div 0 
+keyup Enter 13 not cancelable | 你<div><br></div> div 0 
+compositionstart "" cancelable | 你<div><br></div> div 0 
+compositionupdate "q" cancelable | 你<div><br></div> div 0 
+beforeinput composing insertCompositionText "q" 0-0 | 你<div><br></div> div 0 
+input composing insertCompositionText "q" | 你<div>q</div> q 1 
+compositionupdate "q" cancelable | 你<div>q</div> q 0 q
+beforeinput composing insertCompositionText "q" 0-1 | 你<div>q</div> q 0 q
+textInput "q" cancelable | 你<div>q</div> q 0 q
+input composing insertCompositionText "q" | 你<div>q</div> q 1 
+compositionend "q" cancelable | 你<div>q</div> q 1 
+== 9 input text resets
+focusout | "v" 0-0
+compositionstart "" cancelable | "v" 1-1
+compositionupdate "a" cancelable | "v" 1-1
+beforeinput composing insertCompositionText "a" | "v" 1-1
+input composing insertCompositionText "a" | "va" 2-2
+compositionstart "" cancelable | "VA" 2-2
+compositionupdate "b" cancelable | "VA" 2-2
+beforeinput composing insertCompositionText "b" | "VA" 2-2
+input composing insertCompositionText "b" | "VAb" 3-3
+beforeinput not insertText "c" cancelable | "VAB" 3-3
+textInput "c" cancelable | "VAB" 3-3
+input not insertText "c" | "VABc" 4-4
+== 10 input text prevents
+change | "v" 0-0
+focusout | "v" 0-0
+compositionstart "" cancelable | "v" 1-1
+compositionupdate "a" cancelable | "v" 1-1
+beforeinput composing insertCompositionText "a" | "v" 1-1
+input composing insertCompositionText "a" | "va" 2-2
+compositionupdate "b" cancelable | "va" 1-2
+beforeinput composing insertCompositionText "b" | "va" 1-2
+input composing insertCompositionText "b" | "vb" 2-2
+compositionupdate "c" cancelable | "vb" 1-2
+beforeinput composing insertCompositionText "c" | "vb" 1-2
+textInput "c" cancelable | "vb" 1-2
+compositionend "c" cancelable | "vb" 2-2
+== 11 input text blurs
+change | "v" 0-0
+focusout | "v" 0-0
+compositionstart "" cancelable | "v" 1-1
+compositionupdate "a" cancelable | "v" 1-1
+beforeinput composing insertCompositionText "a" | "v" 1-1
+input composing insertCompositionText "a" | "va" 2-2
+compositionupdate "b" cancelable | "va" 1-2
+beforeinput composing insertCompositionText "b" | "va" 1-2
+input composing insertCompositionText "b" | "vb" 2-2
+blurs
+compositionend "b" cancelable | "vb" 2-2
+change | "vb" 2-2
+focusout | "vb" 2-2
+== 12 input text leaves
+compositionstart "" cancelable | "v" 1-1
+compositionupdate "a" cancelable | "v" 1-1
+beforeinput composing insertCompositionText "a" | "v" 1-1
+input composing insertCompositionText "a" | "va" 2-2
+== 13 div  keys
+compositionend "a" cancelable | v body 25 
+change | v body 25 
+focusout | v body 25 
+compositionstart "" cancelable | v v 1 
+compositionupdate "a" cancelable | v v 1 
+beforeinput composing insertCompositionText "a" 1-1 | v v 1 
+input composing insertCompositionText "a" | va va 2 
+keydown b 66 composing cancelable | va va 2 
+keypress b 98 composing cancelable | va va 2 
+beforeinput not insertText "b" cancelable 2-2 | va va 2 
+textInput "b" cancelable | va va 2 
+input not insertText "b" | vab vab 3 
+keyup b 66 composing cancelable | vab vab 3 
+compositionupdate "c" cancelable | vab vab 1 a
+beforeinput composing insertCompositionText "c" 1-2 | vab vab 1 a
+input composing insertCompositionText "c" | vcb vcb 2 
+compositionupdate "d" cancelable | vcb vcb 1 c
+beforeinput composing insertCompositionText "d" 1-2 | vcb vcb 1 c
+textInput "d" cancelable | vcb vcb 1 c
+input composing insertCompositionText "d" | vdb vdb 2 
+compositionend "d" cancelable | vdb vdb 2 
+== 14 div  removes
+focusout | <p>v</p> vdb 2 
+compositionstart "" cancelable | <p>v</p> v 1 
+compositionupdate "a" cancelable | <p>v</p> v 1 
+removes
+beforeinput composing insertCompositionText "a" 0-0 |  div 0 
+input composing insertCompositionText "a" | a a 1 
+compositionupdate "b" cancelable | a a 0 a
+beforeinput composing insertCompositionText "b" 0-1 | a a 0 a
+input composing insertCompositionText "b" | b b 1 
+compositionupdate "c" cancelable | b b 0 b
+beforeinput composing insertCompositionText "c" 0-1 | b b 0 b
+textInput "c" cancelable | b b 0 b
+input composing insertCompositionText "c" | c c 1 
+compositionend "c" cancelable | c c 1 
+through

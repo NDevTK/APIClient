@@ -158,6 +158,13 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 19,
+        /// The next bytes of a `visit::Goes` for the document's page, and whether they are the last, as `Content` has them.
+        Goes {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 46,
         /// The next bytes of a `visit::Stores` for the document, and whether they are the last, as `Content` has them.
         Stores {
             document: Document,

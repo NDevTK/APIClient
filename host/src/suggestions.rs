@@ -5,7 +5,7 @@
 //! Residual. Not covered: bookmarks. The next diff builds: them, with their titles beside those of the history. Absence shows as: a page that the
 //! person kept long ago and cannot find by its name.
 
-use apiclient_window::Key;
+use apiclient_window::{Composes, Key};
 use apiclient_zone::omnibox::{self, Engine, Typed};
 use raster::path::{Area, Rect};
 use url::Url;
@@ -151,7 +151,8 @@ impl Omnibox {
             name => {
                 let was = self.edit.text.clone();
                 let is_proposal = self.is_proposed && self.edit.has_selected();
-                let enters = !key.text.is_empty() && !key.modifiers.control && !key.modifiers.meta;
+                let is_text = !key.text.is_empty() || key.composes.is_some();
+                let enters = is_text && !key.modifiers.control && !key.modifiers.meta;
                 self.is_proposed = false;
                 if is_proposal && (enters || matches!(name, "Backspace" | "Delete")) {
                     self.edit.withdraws();
@@ -162,7 +163,9 @@ impl Omnibox {
                 }
                 if self.edit.text != was {
                     let is_at_end = self.edit.halves().1.is_empty();
-                    let is_one = key.text.chars().count() == 1;
+                    // Nothing is proposed into what an input method has under way.
+                    let is_one = key.text.chars().count() == 1
+                        || matches!(key.composes, Some(Composes::Writes(_)));
                     self.is_typed(enters && is_one && is_at_end, known);
                 }
             }
@@ -542,6 +545,7 @@ mod tests {
             modifiers: Modifiers::default(),
             key_code: 0,
             text: text.to_owned(),
+            composes: None,
         }
     }
 

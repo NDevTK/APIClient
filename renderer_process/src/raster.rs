@@ -8,7 +8,7 @@ use crate::layers::{Layer, Layers, Moving, area, layers};
 use crate::vectors::Vectors;
 use apiclient_messages::picture::{
     Area, Backdrop, Cut, Embed, Frame, Ground, Group, HOLDS, Layer as LayerOf, Number, Scroller,
-    Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted,
+    Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted, Writes,
 };
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Document, List, ToHost};
@@ -96,6 +96,9 @@ struct Now {
     /// Where a turn of the wheel may be for something else than what the window moves, each in the space of a transform, the one that stands
     /// still, and the transforms as the page has them: the list's are those of the layers.
     holds: Vec<(Rect, Option<u32>)>,
+    /// Where the next text goes, in the same terms, and how often the page left one that was under way, with whether it is a password.
+    writes: Option<(Rect, Option<u32>)>,
+    composed: (u32, bool),
     still: Option<u32>,
     transforms: Vec<Transform>,
     areas: Vec<ScrollArea>,
@@ -228,6 +231,7 @@ impl Now {
             bar_colors,
             wheels,
             mut holds,
+            composed,
             areas,
             moving,
             stuck,
@@ -297,6 +301,8 @@ impl Now {
             ground,
             wheels,
             holds,
+            writes: painted.writes,
+            composed,
             still: painted.still,
             transforms,
             areas,
@@ -480,39 +486,48 @@ impl Now {
 
     /// Where a turn of the wheel may be for something else than the page. All of the page, where there are more than a frame says.
     fn holds(&self) -> Vec<Area> {
-        let area = |[left, top, right, bottom]: [f32; 4]| {
-            let [width, height] = self.size;
-            let side = |of: f32, most: u32| (of.max(0.0) as u32).min(most);
-            Area {
-                left: side(left, width),
-                top: side(top, height),
-                right: side(right, width),
-                bottom: side(bottom, height),
-            }
-        };
         if self.holds.len() > HOLDS {
-            return vec![area([0.0, 0.0, f32::MAX, f32::MAX])];
+            return vec![self.on_page([0.0, 0.0, f32::MAX, f32::MAX])];
         }
-        let own = |(rect, space): &(Rect, Option<u32>)| {
-            let parent = |at: &u32| self.transforms[*at as usize].parent;
-            let chain = || std::iter::successors(*space, parent);
-            let own = |at: u32| self.transforms[at as usize].matrix;
-            let matrix = chain().fold(Matrix::IDENTITY, |all, at| own(at).after(&all));
-            let rect = Path::rect(*rect).mapped(&matrix).bounds()?;
-            let is_still = chain().any(|at| Some(at) == self.still);
-            // Where it stands on the page as the window is.
-            let [x, y] = match is_still && !self.layers.is_flat {
-                true => self.scrolled.map(|by| by as f32),
-                false => [0.0; 2],
-            };
-            Some(area([
-                rect.left + x,
-                rect.top + y,
-                rect.right + x,
-                rect.bottom + y,
-            ]))
+        let all = self.holds.iter();
+        all.filter_map(|of| self.area_of(*of)).collect()
+    }
+
+    fn writes(&self) -> Option<Writes> {
+        let at = self.area_of(self.writes?)?;
+        let (left, is_secret) = self.composed;
+        Some(Writes {
+            at,
+            left,
+            is_secret,
+        })
+    }
+
+    /// What of these sides is on the page.
+    fn on_page(&self, [left, top, right, bottom]: [f32; 4]) -> Area {
+        let [width, height] = self.size;
+        let side = |of: f32, most: u32| (of.max(0.0) as u32).min(most);
+        Area {
+            left: side(left, width),
+            top: side(top, height),
+            right: side(right, width),
+            bottom: side(bottom, height),
+        }
+    }
+
+    /// Where something in the space of a transform stands on the page as the window is.
+    fn area_of(&self, (rect, space): (Rect, Option<u32>)) -> Option<Area> {
+        let parent = |at: &u32| self.transforms[*at as usize].parent;
+        let chain = || std::iter::successors(space, parent);
+        let own = |at: u32| self.transforms[at as usize].matrix;
+        let matrix = chain().fold(Matrix::IDENTITY, |all, at| own(at).after(&all));
+        let rect = Path::rect(rect).mapped(&matrix).bounds()?;
+        let is_still = chain().any(|at| Some(at) == self.still);
+        let [x, y] = match is_still && !self.layers.is_flat {
+            true => self.scrolled.map(|by| by as f32),
+            false => [0.0; 2],
         };
-        self.holds.iter().filter_map(own).collect()
+        Some(self.on_page([rect.left + x, rect.top + y, rect.right + x, rect.bottom + y]))
     }
 
     /// Takes over what the picture before had drawn below its dialog, where that is the same.
@@ -1086,6 +1101,7 @@ impl Drawing {
             thumb: packed(now.bar_colors.thumb),
             track: packed(now.bar_colors.track),
             holds: List::new(page.holds()).expect("no more than that"),
+            writes: page.writes(),
             ground: now.ground,
             scrollers: List::new(scrollers).expect("no more than that"),
             layers: List::new(layers.collect()).expect("no more than that"),

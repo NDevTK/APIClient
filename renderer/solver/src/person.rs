@@ -8,8 +8,8 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Permits, Pointer,
-    TextPiece, Visit, Window,
+    Act, Area, Became, Changed, Choice, Clip, Composes, Edit, File, Goes, Key, Keys, Pages,
+    Permits, Pointer, Steps, TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -46,8 +46,13 @@ pub enum Input {
     },
     Pointer(u32, Pointer),
     Key(Typed),
-    /// So many entries on in the session history.
-    Goes(i32),
+    Goes(Goes),
+    History {
+        window: u32,
+        steps: Steps,
+        is_joint: bool,
+        heard: u32,
+    },
     /// What `Changed` has of the same names, with their texts and bytes.
     Windows(Became),
     PostsTaken(u32),
@@ -70,6 +75,10 @@ pub enum Input {
     PickerRefused(u32),
     /// See `Changed::Pastes`.
     Pastes(Clip),
+    /// See `Composes`, which has the text, what is selected of it and what the input method is at.
+    Composes(String, [[u32; 2]; 2]),
+    Writes(String),
+    EndsComposing,
     /// See `Changed::Reads`.
     HasClipboard {
         window: u32,
@@ -212,6 +221,11 @@ impl Input {
                 size: *size,
             },
             Input::Pastes(clip) => Changed::Pastes(clip),
+            Input::Composes(text, [selected, now]) => {
+                Changed::Composes(Composes::Text(text, *selected, *now))
+            }
+            Input::Writes(text) => Changed::Composes(Composes::Writes(text)),
+            Input::EndsComposing => Changed::Composes(Composes::Ends),
             Input::HasClipboard {
                 window,
                 number,
@@ -268,6 +282,18 @@ impl Input {
             }),
             Input::Content { edits, seen } => Changed::Content { edits, seen },
             Input::Windows(what) => Changed::Windows(what),
+            Input::Goes(goes) => Changed::Goes(goes),
+            Input::History {
+                window,
+                steps,
+                is_joint,
+                heard,
+            } => Changed::History {
+                window: *window,
+                steps: *steps,
+                is_joint: *is_joint,
+                heard: *heard,
+            },
             Input::FrameGoes { window, number } => Changed::FrameGoes {
                 window: *window,
                 number: *number,
@@ -339,8 +365,7 @@ impl Input {
                 number: *number,
                 sizes: *sizes,
             },
-            Input::Goes(_)
-            | Input::Joins { .. }
+            Input::Joins { .. }
             | Input::Reads { .. }
             | Input::Draws { .. }
             | Input::Answers { .. } => {
@@ -471,7 +496,6 @@ impl Explorer<'_> {
                 self.pages.pass(&mut self.world, at - now);
                 let world = &mut self.world;
                 match input {
-                    Input::Goes(delta) => self.pages.go(world, delta),
                     Input::Answers {
                         number,
                         is_ok,

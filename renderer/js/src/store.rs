@@ -113,8 +113,6 @@ impl Store {
     }
 
     pub fn with(tables: Tables) -> Store {
-        let zz: Vec<String> = (0..tables.zz_len()).map(|at| tables.native(at as u32).name.to_string()).collect();
-        renderer_base::zz::names(&zz.join("\n"));
         let store = Store {
             content: content::Store::new(),
             shapes: Shelf::default(),

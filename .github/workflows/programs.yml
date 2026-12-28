@@ -92,9 +92,9 @@ jobs:
           chmod +x out/apiclient-*
           [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
             || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
-      # Chrome runs headed (testing/chrome_launch.mjs).
+      # Chrome runs headed (testing/chrome_launch.mjs), and for some checks the host beside it.
       - name: Xvfb
-        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0
       - name: Letters without hinting, which this browser has none of
         run: sudo cp testing/ci/unhinted.conf /etc/fonts/conf.d/12-unhinted.conf
       - name: Run

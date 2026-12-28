@@ -193,17 +193,6 @@ impl Interpreter<'_> {
         }
     }
 
-    #[inline(always)]
-    pub fn zz_called(&self, mem: &Mem, r: Ref<Object>) {
-        let id = mem.get(r).own_cell(function::CODE).as_int().expect("its code") as u32;
-        renderer_base::zz::code(id, || {
-            let (source, number) = self.store.source_of(id);
-            if number as usize >= source.tree.functions.len() { return (source.first_code, 0, 0); }
-            let of = &source.tree.functions[number as usize];
-            (source.first_code, of.from, of.to)
-        });
-    }
-
     /// ECMAScript §20.2.3.5 Function.prototype.toString ( ) of a function made of source text: that text.
     pub fn function_text(&self, mem: &Mem, r: Ref<Object>) -> String {
         let object = mem.get(r);

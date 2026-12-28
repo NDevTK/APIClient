@@ -60,7 +60,7 @@ async function act(browser, acts) {
   let modifiers = 0;
   const BUTTONS = { left: 1, right: 2, middle: 4 }, MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
   const KEYS = { Tab: [9, "\t"], Enter: [13, "\r"], Space: [32, " "], Escape: [27], Backspace: [8], Delete: [46], ArrowLeft: [37], ArrowUp: [38],
-    ArrowRight: [39], ContextMenu: [93], F10: [121], ArrowDown: [40], Home: [36], End: [35], F2: [113], F4: [115], F8: [119], F9: [120], "-": [189, "-"], ".": [190, "."], "@": [50, "@"], ",": [188, ","], "+": [187, "+"], PageUp: [33], PageDown: [34], Alt: [18], Control: [17], Meta: [91], Shift: [16] };
+    ArrowRight: [39], ContextMenu: [93], F10: [121], ArrowDown: [40], Home: [36], End: [35], F2: [113], F4: [115], F8: [119], F9: [120], "-": [189, "-"], ".": [190, "."], "@": [50, "@"], ",": [188, ","], "+": [187, "+"], Process: [229], PageUp: [33], PageDown: [34], Alt: [18], Control: [17], Meta: [91], Shift: [16] };
   const SIGNS = { "-": "Minus", ".": "Period", "@": "Digit2", ",": "Comma", "+": "Equal" };
   const mouse = (type, more) => send("Input.dispatchMouseEvent", { type, ...pointer, modifiers, pointerType: "mouse", ...more }, sessionId);
   const key = (type, name) => {
@@ -100,7 +100,10 @@ async function act(browser, acts) {
     click: async () => { await Promise.all([DO.press(), DO.release()]); await wait(600); },
     wheel: (deltaX, deltaY) => mouse("mouseWheel", { deltaX: +deltaX, deltaY: +deltaY }),
     // The keys of the menu do it by the event of the system alone.
-    down: name => { modifiers |= MODIFIERS[name] ?? 0; return key(["ContextMenu", "F10"].includes(name) ? "rawKeyDown" : "keyDown", name); },
+    down: name => { modifiers |= MODIFIERS[name] ?? 0; return key(["ContextMenu", "F10", "Process"].includes(name) ? "rawKeyDown" : "keyDown", name); },
+    // What an input method has them compose, with what of it is selected, and what it has them write then.
+    compose: (text = "", from = text.length, to = from) => send("Input.imeSetComposition", { text, selectionStart: +from, selectionEnd: +to }, sessionId),
+    commit: (text = "") => send("Input.insertText", { text }, sessionId),
     up: name => { modifiers &= ~(MODIFIERS[name] ?? 0); return key("keyUp", name); },
   };
   for (const [name, ...given] of acts) {

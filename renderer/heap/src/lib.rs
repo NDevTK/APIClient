@@ -19,11 +19,6 @@ mod stack;
 mod table;
 mod value;
 mod world;
-#[allow(missing_docs)]
-pub mod zz {
-    #[used]
-    pub static ZZALLOC: [std::sync::atomic::AtomicU64; 260] = [const { std::sync::atomic::AtomicU64::new(0) }; 260];
-}
 
 pub use census::Census;
 pub use counting::{Counting, taken};
