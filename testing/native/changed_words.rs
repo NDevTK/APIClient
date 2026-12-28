@@ -387,7 +387,7 @@ fn made(last: u32, how: u64) -> ToHost {
             let around = Navigable(chance.one(&[0, 1, 2, Navigable::OTHERS]));
             let name = Str::new("a").expect("short");
             let place = chance.one(&[0, 1, u32::MAX]);
-            let change = match chance.below(5) {
+            let change = match chance.below(6) {
                 3 => windows::Change::Opens {
                     window,
                     opener: Some(around),
@@ -405,6 +405,7 @@ fn made(last: u32, how: u64) -> ToHost {
                     name,
                 },
                 1 => windows::Change::Named { window, name },
+                5 => windows::Change::Local { window },
                 _ => windows::Change::Leaves { window },
             };
             long(document, Did::Windows { change })
