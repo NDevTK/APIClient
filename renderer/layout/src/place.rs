@@ -767,6 +767,12 @@ impl<'a> Laid<'a> {
         }
     }
 
+    /// The style of the box of `inside_of`, where that is known without a look for its place, which takes as long as the element is deep.
+    pub fn style_inside(self, element: Ref<Node>) -> Option<&'a BoxStyle> {
+        let own = self.contents.get(self.boxes.own(element)?);
+        (!matches!(own.content, Content::Fieldset(_))).then_some(&own.style)
+    }
+
     /// The box that scrolls or cuts off what is in an element, if one does, and its corner from that of the element's own, which it is but
     /// for a fieldset: see `Content::Fieldset`.
     pub fn inside_of(self, element: Ref<Node>) -> Option<(Own<'a>, Point)> {

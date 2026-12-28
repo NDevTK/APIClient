@@ -589,6 +589,11 @@ impl Boxes {
         self.containers.get(r).map(|own| (own.id, own.made))
     }
 
+    /// The own box of an element that has one, unless it is not known without a look for its place.
+    pub fn own(&self, r: Ref<Node>) -> Option<BoxId> {
+        self.kept.get(r).map(|own| own.id)
+    }
+
     /// The element is no container any more.
     pub fn forget(&mut self, r: Ref<Node>) {
         Arc::make_mut(&mut self.named).remove(&r);

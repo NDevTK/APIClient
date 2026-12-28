@@ -3745,8 +3745,7 @@ impl Session {
             self.room = None;
             return;
         }
-        let most = std::thread::available_parallelism().map_or(1, |n| n.get().max(2) - 1);
-        while self.solving.running() < most {
+        while self.solving.has_slot() {
             let next = self.solving.ready(Instant::now());
             let Some((page, _)) = next.min_by_key(|(page, had)| (Some(*page) != shown, *had))
             else {

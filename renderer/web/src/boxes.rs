@@ -396,6 +396,11 @@ impl Making {
         self.by_examples.store(true, Ordering::Relaxed);
     }
 
+    /// What stands for these boxes and for no others, however long it is kept.
+    pub fn this(&self) -> Weak<()> {
+        Arc::downgrade(&self.this)
+    }
+
     /// Whether they are made, and by nothing that the path has not settled.
     pub fn is_whole(&self) -> bool {
         self.is_done() && !self.took_examples()
@@ -1302,6 +1307,10 @@ impl<'a> View<'a> {
     /// The corner and the size of what an element leaves of what is in it, from the corner of what the window shows: the padding box without
     /// its scroll bars. None where it cuts nothing off.
     pub fn port_of(&self, r: Ref<Node>) -> Option<(Own<'a>, Rect)> {
+        let known = self.laid.style_inside(r);
+        if known.is_some_and(|style| style.overflow == [Overflow::Visible; 2]) {
+            return None;
+        }
         let (own, by) = self.laid.inside_of(r)?;
         (own.style.overflow != [Overflow::Visible; 2]).then(|| {
             let (at, border, size) = (self.rect(r), client_corner(&own), client_size(&own));

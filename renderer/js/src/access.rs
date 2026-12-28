@@ -178,6 +178,7 @@ impl Interpreter<'_> {
     /// ECMAScript §6.2.5.5 GetValue ( V ) of the property `name`, whose site is `slot`.
     #[inline(never)]
     pub fn property(&mut self, mem: &mut Mem, from: Value, name: Name, slot: usize) -> Slow<Value> {
+        let zz_before = self.zz_seen(slot);
         let got = if let Some(r) = from.as_object() {
             if name == Name::LENGTH && spot::is_open(mem, r) {
                 return Err(Leave::Call(
@@ -185,8 +186,11 @@ impl Interpreter<'_> {
                     operands([from, Value::name(name.0)]),
                 ));
             }
-            self.get_at(mem, r, name, slot)
+            let got = self.get_at(mem, r, name, slot);
+            self.zz_property(mem, r, &got, zz_before, slot);
+            got
         } else if text::is_text(from) {
+            renderer_base::zz::n(if name == Name::LENGTH { 30 } else { 31 });
             if name == Name::LENGTH {
                 return Ok(Value::number(f64::from(text::len(self.store, mem, from))));
             }
@@ -198,6 +202,7 @@ impl Interpreter<'_> {
         } else if as_unknown(from).is_some() {
             return self.property_of_unknown(mem, from, Key::Name(name));
         } else if let Some(above) = self.prototype_of_primitive(mem, from) {
+            renderer_base::zz::n(32);
             self.get_at(mem, above, name, slot)
         } else {
             let error = self.nothing_read(mem, from, Key::Name(name));
@@ -536,6 +541,7 @@ impl Interpreter<'_> {
         asks: bool,
     ) -> Slow<Value> {
         if let Some(r) = self.lexical(mem, name) {
+            renderer_base::zz::n(53);
             let of = mem.get(r);
             let value = Environment::get(mem, of.home, of.index);
             if value == Value::HOLE {
@@ -545,6 +551,7 @@ impl Interpreter<'_> {
         }
         let global = mem.get(self.realm).global;
         let got = self.get_at(mem, global, name, slot);
+        renderer_base::zz::n(match got { Got::Getter(_) => 54, Got::Absent => 55, _ => 56 });
         // The site holds as long as no script declares the name.
         let lexicals = mem.get(mem.get(self.realm).lexicals).shape();
         self.seen_beside(slot, lexicals);

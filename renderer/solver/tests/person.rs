@@ -396,6 +396,37 @@ addEventListener('pointerdown', () => fetch('pressed' + ++presses))</script>";
     }
 }
 
+/// A frame in which nothing has another size asks no observer again, and one that begins then hears of what is there.
+#[test]
+fn an_observer_hears_of_each_size_once() {
+    let store = renderer_page::asked_store();
+    let mut page = seen(
+        &store,
+        "<!doctype html><style>div { width: 100px; height: 10px }</style><div id=a></div><div id=b style='width: 50%'></div><script>
+const heard = [], of = () => new ResizeObserver((all) => heard.push(...all.map((one) => one.target.id + one.contentRect.width)));
+requestAnimationFrame(function frame() { requestAnimationFrame(frame); });
+of().observe(a); of().observe(b);
+setTimeout(() => { a.style.color = 'red'; }, 100);
+setTimeout(() => { a.style.width = '7px'; }, 200);
+setTimeout(() => of().observe(a), 300);
+setTimeout(() => { document.body.style.margin = '0 30px'; }, 400);
+setTimeout(() => fetch('heard?' + heard), 500);
+</script>",
+    );
+    let mut asked = Vec::new();
+    for at in (0..600).map(f64::from) {
+        page.clock(at);
+        runs(&mut page);
+        asked.extend(asks(&mut page));
+    }
+    let [(heard, _)] = &asked[..] else {
+        panic!("{asked:?}");
+    };
+    let half = f64::from(Window::default().view[0]) / 2.0;
+    let wanted = format!("heard?a100,b{},a7,a7,b{}", half - 8.0, half - 30.0);
+    assert_eq!(heard.replace("%2C", ","), wanted);
+}
+
 /// A page that always has a frame due, each of which takes longer than a beat, has its timers and its answers too.
 #[test]
 fn frames_without_end_leave_time_to_timers_and_answers() {
