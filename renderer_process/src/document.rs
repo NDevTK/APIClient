@@ -379,6 +379,14 @@ impl<'s> Document<'s> {
         Some((number, at as u32, shown))
     }
 
+    /// The documents that are painted as `Input::Draws` wants them, by the number of each, with that of the asking and the moment of it.
+    pub fn is_drawn(&mut self) -> Vec<(u32, u32, u32)> {
+        let all = self.explorer.as_mut().map(|of| of.is_drawn());
+        let all = all.unwrap_or_default().into_iter();
+        all.map(|(of, number, at)| (of, number, at.ceil() as u32))
+            .collect()
+    }
+
     /// The document at rest goes on for as much work, so many milliseconds after the page began.
     ///
     /// Its paths may take `memory` bytes from now on. A person's visit has one path, which is not to be made again.
@@ -458,6 +466,10 @@ impl<'s> Document<'s> {
                 let files = std::mem::take(&mut self.files);
                 renderer_solver::Input::Chosen(*number, (!is_left).then_some(files))
             }
+            Given::Draws { number } => Input::Draws {
+                document: self.beside.get(&document).map_or(0, |of| of.number),
+                number: *number,
+            },
             input => done(window, input),
         };
         self.does(at, input);

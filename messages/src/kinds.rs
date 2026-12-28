@@ -319,6 +319,8 @@ choice! {
         /// Something that the person sees of the visit is another at this moment, in milliseconds since the page began, by itself. One that
         /// rests until later goes on then. Where that is late its clock does not stand for it.
         Moves { document: Document, at: u32, } = 18,
+        /// To an `Input::Draws` of this number: the frame of this number, or one behind it, shows the document as it was when that came to it.
+        IsDrawn { document: Document, number: u32, frame: u32, } = 19,
     }
 }
 

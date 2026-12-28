@@ -261,6 +261,15 @@ impl TabView {
         !self.page.is_empty() && all.all(|of| self.embeds.has_all(of))
     }
 
+    /// The page and the documents in its frames that are seen or nearly, each with the number of the frame that is shown of it.
+    pub fn frames(&self) -> BTreeMap<Root, u32> {
+        let inner = self.embeds.all.values().filter(|of| of.is_placed);
+        let inner = inner.map(|of| &of.view).filter(|of| of.is_near());
+        let all = inner.chain([&self.page]);
+        let own = all.filter_map(PageView::picture);
+        own.map(|of| (of.of, of.frame.number)).collect()
+    }
+
     pub fn gone(&mut self, root: Root) {
         self.embeds.gone(root);
         self.picker = self.picker.take().filter(|of| of.offer.of != root);
