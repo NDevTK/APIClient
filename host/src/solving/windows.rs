@@ -14,7 +14,8 @@ use apiclient_messages::{Bytes, Str};
 use csp::sandbox::Flags;
 
 use super::PageId;
-use super::ports::{Comes, End, Ports, Waits};
+use super::exchange::{Exchange, Stamp};
+use super::ports::{Comes, End, Numbers, Ports, Waits};
 
 /// A window, by a number that no other has, and that is greater than those of the window around it and of its opener.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -71,7 +72,7 @@ struct Delivery {
     weight: u32,
     from: (PageId, Id),
     to: Id,
-    origin: Str<1024>,
+    stamp: Stamp,
     value: Bytes<LONGEST>,
     ports: Vec<End>,
 }
@@ -113,6 +114,7 @@ pub struct Windows {
     pub ports: Ports,
     /// How much of what each page posted to windows waits for their renderers.
     waits: Waits,
+    exchange: Exchange,
 }
 
 impl Windows {
@@ -426,6 +428,7 @@ impl Windows {
         }
         self.ports.closes(page);
         self.waits.leaves(page);
+        self.exchange.forgets(page);
         if self.waits.are_too_much() {
             self.drops_gone();
         }
@@ -637,12 +640,25 @@ impl Windows {
     }
 
     /// Takes a message of a document of this page. One that is for no window, or for no such origin, nobody is to have.
-    pub fn posts(&mut self, page: PageId, post: Post) {
-        let Post { to, ports, value } = post;
+    pub fn posts(&mut self, page: PageId, post: Post, is_acted: bool) {
+        let Post {
+            to,
+            ports,
+            value,
+            came,
+        } = post;
         let weight = Post::weight(value.len(), ports.len());
         let ports = self.ports.go(page, &ports);
+        let own = self.channels.get(&page).map(|of| of.origin.clone());
+        let own = (own.unwrap_or(Str::cut("null")), is_acted);
         let (from, to, target) = match to {
-            To::Port { port } => return self.ports.posts((page, port), weight, value, ports),
+            To::Port { port } => {
+                let hears = self.ports.across((page, port));
+                let stamp = self.exchange.posts((page, hears), came, own);
+                return self
+                    .ports
+                    .posts((page, port), (weight, stamp), value, ports);
+            }
             To::Window { from, to, target } => (from, to, target),
         };
         let is_its = |id: &Id| self.all.get(id).is_some_and(|of| of.shown == Some(page));
@@ -651,15 +667,13 @@ impl Windows {
         let hears = to
             .and_then(|to| self.all[&to].shown)
             .filter(|hears| *hears != page);
+        let stamp = self.exchange.posts((page, hears), came, own);
         let is_for = |of: &&mut Channel| {
             let is_one = &of.origin[..] != "null" && of.origin == target;
             &target[..] == "*" || is_one
         };
-        let origin = self.channels.get(&page).map(|of| of.origin.clone());
         let channel = hears.and_then(|hears| self.channels.get_mut(&hears));
-        let (Some(from), Some(to), Some(origin), Some(channel)) =
-            (from, to, origin, channel.filter(is_for))
-        else {
+        let (Some(from), Some(to), Some(channel)) = (from, to, channel.filter(is_for)) else {
             self.ports.owed.push((page, weight));
             return self.ports.drops(ports);
         };
@@ -669,7 +683,7 @@ impl Windows {
             weight,
             from: (page, from),
             to,
-            origin,
+            stamp,
             value,
             ports,
         });
@@ -713,21 +727,41 @@ impl Windows {
         let from = From::Window {
             from: number(delivery.from.1).unwrap_or(none),
             to: number(delivery.to).unwrap_or(none),
-            origin: delivery.origin,
         };
-        let value = delivery.value;
+        let (value, stamp) = (delivery.value, delivery.stamp);
         self.ports.owed.push((delivery.from.0, delivery.weight));
         let ports = self.ports.gives(page, delivery.ports);
-        Some(Goes::Message(Posted { from, ports, value }))
+        Some(self.brings(page, from, (value, ports), stamp))
+    }
+
+    fn brings(
+        &mut self,
+        page: PageId,
+        from: From,
+        (value, ports): (Bytes<LONGEST>, Numbers),
+        stamp: Stamp,
+    ) -> Goes {
+        let (number, read) = self.exchange.brings(page, &stamp);
+        Goes::Message(Posted {
+            from,
+            ports,
+            value,
+            origin: stamp.origin,
+            number,
+            read,
+            is_acted: stamp.is_acted,
+        })
     }
 
     fn next_of_port(&mut self, page: PageId) -> Option<Goes> {
         Some(match self.ports.next(page)? {
             Comes::Closes(port) => Goes::PortCloses(port),
-            Comes::Letter { to, value, ports } => {
-                let from = From::Port { port: to };
-                Goes::Message(Posted { from, ports, value })
-            }
+            Comes::Letter {
+                to,
+                stamp,
+                value,
+                ports,
+            } => self.brings(page, From::Port { port: to }, (value, ports), stamp),
         })
     }
 
@@ -999,6 +1033,7 @@ mod tests {
             to: To::Window { from, to, target },
             ports: List::new(Vec::new()).expect("none"),
             value: Bytes::new(*b"abc").expect("it is short"),
+            came: 0,
         }
     }
 
@@ -1169,7 +1204,7 @@ mod tests {
     fn a_message_goes_to_the_origin_that_it_is_for() {
         let (mut windows, pages) = tab();
         let mut posts = |post| {
-            windows.posts(pages[1], post);
+            windows.posts(pages[1], post, false);
             std::mem::take(&mut windows.ports.owed)
         };
         let own = Navigable::OWN;
@@ -1191,13 +1226,8 @@ mod tests {
                 let Some(Goes::Message(posted)) = windows.next(page) else {
                     panic!("a message comes");
                 };
-                let origin = origin(B);
-                let window = From::Window {
-                    from,
-                    to: own,
-                    origin,
-                };
-                assert_eq!(posted.from, window);
+                let window = From::Window { from, to: own };
+                assert_eq!((posted.from, posted.origin), (window, origin(B)));
                 assert_eq!(
                     std::mem::take(&mut windows.ports.owed),
                     [(pages[1], Post::weight(3, 0))]
@@ -1336,7 +1366,7 @@ mod tests {
         assert!(!windows.is_opened(popup));
         let window = Navigable(5);
         assert_eq!(windows.news(pages[1]), [Change::Opener { window, opener }]);
-        windows.posts(new, post(own, other(3), "*"));
+        windows.posts(new, post(own, other(3), "*"), false);
         windows.closes(popup);
         assert_eq!(windows.next_gone(), Some((new, own)));
         // What it posted comes before its end.
