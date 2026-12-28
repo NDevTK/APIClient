@@ -1,7 +1,7 @@
 # host matrix
 runner: Windows X64 (win25-vs2026 20261213.340.1)
 revision: 20f9b5c0b249e7fcfddb28177fdaa6374a78b5a5
-run: https://github.com/NDevTK/APIClient/actions/runs/52252109635 attempt 1
+run: https://github.com/NDevTK/APIClient/actions/runs/52252109635 attempt 2
 
 ## toolchain
 command: rustc -vV
@@ -20,7 +20,7 @@ LLVM version: 23.1.8
 ## clippy (probe)
 command: cargo clippy --locked -p apiclient-sandbox --features probe --all-targets -- -D warnings
 exit: 0
-seconds: 11
+seconds: 8
 ```
     Updating crates.io index
  Downloading crates ...
@@ -31,26 +31,26 @@ seconds: 11
     Checking apiclient-check v0.0.0 (D:\a\APIClient\APIClient\host\check)
     Checking windows-sys v0.61.2
     Checking apiclient-sandbox v0.0.0 (D:\a\APIClient\APIClient\host\sandbox)
-    Finished `dev` profile [optimized] target(s) in 10.32s
+    Finished `dev` profile [optimized] target(s) in 6.98s
 ```
 
 ## windows
 command: env cargo test --locked -p apiclient-window --test system
 exit: 0
-seconds: 23
+seconds: 13
 ```
  Downloading crates ...
-  Downloaded pin-project-lite v0.2.18
-  Downloaded dpi v0.1.2
-  Downloaded cursor-icon v1.2.0
-  Downloaded cfg_aliases v0.2.2
-  Downloaded windows-targets v0.52.6
-  Downloaded softbuffer v0.4.8
-  Downloaded smol_str v0.2.2
-  Downloaded raw-window-handle v0.6.2
-  Downloaded serde_core v1.0.229
   Downloaded bitflags v2.13.2
+  Downloaded cursor-icon v1.2.0
+  Downloaded windows-targets v0.52.6
+  Downloaded cfg_aliases v0.2.2
+  Downloaded smol_str v0.2.2
+  Downloaded dpi v0.1.2
+  Downloaded pin-project-lite v0.2.18
+  Downloaded raw-window-handle v0.6.2
   Downloaded tracing-core v0.1.36
+  Downloaded serde_core v1.0.229
+  Downloaded softbuffer v0.4.8
   Downloaded serde v1.0.229
   Downloaded unicode-segmentation v1.13.3
   Downloaded tracing v0.1.44
@@ -58,24 +58,24 @@ seconds: 23
   Downloaded windows_x86_64_msvc v0.52.6
   Downloaded windows-sys v0.52.0
    Compiling windows_x86_64_msvc v0.52.6
-   Compiling pin-project-lite v0.2.18
    Compiling cfg_aliases v0.2.2
    Compiling tracing-core v0.1.36
+   Compiling pin-project-lite v0.2.18
    Compiling winit v0.30.12
-   Compiling raw-window-handle v0.6.2
    Compiling windows-link v0.2.1
-   Compiling windows-sys v0.61.2
+   Compiling raw-window-handle v0.6.2
    Compiling tracing v0.1.44
-   Compiling unicode-segmentation v1.13.3
-   Compiling bitflags v2.13.2
-   Compiling cursor-icon v1.2.0
+   Compiling windows-sys v0.61.2
    Compiling dpi v0.1.2
+   Compiling cursor-icon v1.2.0
+   Compiling bitflags v2.13.2
    Compiling smol_str v0.2.2
+   Compiling unicode-segmentation v1.13.3
    Compiling softbuffer v0.4.8
    Compiling windows-targets v0.52.6
    Compiling windows-sys v0.52.0
    Compiling apiclient-window v0.0.0 (D:\a\APIClient\APIClient\host\window)
-    Finished `test` profile [optimized] target(s) in 14.30s
+    Finished `test` profile [optimized] target(s) in 9.45s
      Running tests\system.rs (target\debug\build\apiclient-window/a2a16c47ceef7b29\out\system-a2a16c47ceef7b29.exe)
 A is drawn
 B is open
@@ -95,13 +95,13 @@ ran:
 ## sandbox probe
 command: cargo run --locked -p apiclient-sandbox --features probe --example sandbox_probe
 exit: 0
-seconds: 24
+seconds: 18
 ```
    Compiling windows-sys v0.61.2
    Compiling crypto v0.0.0 (D:\a\APIClient\APIClient\crypto)
    Compiling apiclient-check v0.0.0 (D:\a\APIClient\APIClient\host\check)
    Compiling apiclient-sandbox v0.0.0 (D:\a\APIClient\APIClient\host\sandbox)
-    Finished `dev` profile [optimized] target(s) in 15.01s
+    Finished `dev` profile [optimized] target(s) in 8.74s
      Running `target\debug\examples\sandbox_probe.exe`
 pump: a peer that closed its channel and sleeps is killed after its grace	[Closed, Ended(Killed)]	[Closed, Ended(Code(0))]	holds
 pump: a silent peer holds no other peer	([Bytes([104, 101, 108, 108, 111]), Closed, Ended(Code(0))], Killed)	[Bytes([104, 101, 108, 108, 111]), Closed, Ended(Code(0))]	holds
@@ -113,7 +113,7 @@ network role sealed: exec	Terminated(-1073741790)	Code(0)	holds
 restricted token: a file only the user may read	("0|5", Code(0))	0	holds
 lockdown token: a file Users may read	("5", Code(0))	"0"	holds
 win32k lockdown: user32.dll does not load	("1114", Code(0))	("0", Code(0))	holds
-alternate desktop	("sbox_alternate_desktop_0x704|sbox_alternate_desktop_0x704", Code(0))	"Default"	holds
+alternate desktop	("sbox_alternate_desktop_0x614|sbox_alternate_desktop_0x614", Code(0))	"Default"	holds
 untrusted integrity: a write to an object labelled low	("5", "0")	"0"	holds
 lockdown default DACL: a new object grants the logon session nothing	"0"	1	holds
 handle closer: handles the program started with	"[0, 0, 0]"	("[1, 1, 1]", "DeviceApi=0 KsecDD=0 counters=0x0")	holds
@@ -141,63 +141,63 @@ ran:
 ## font process
 command: cargo test --locked -p apiclient-fonts --no-fail-fast
 exit: 0
-seconds: 41
+seconds: 35
 ```
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[4080]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[4080],"exit":"code","status":0}
-ok    garbage: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-garbage-7648\fonts\b.ttf: the font process said what is no message: Long { is: 4294967295, most: 61450 } (Code(0))
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[7640],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[8840]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[8840],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[6116]}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[2920]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[2920],"exit":"code","status":0}
-ok    too-long: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-too-long-7648\fonts\b.ttf: the font process said what is no message: Long { is: 68157440, most: 61450 } (Code(0))
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[6116],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[7632]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[7632],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[8764]}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[8240]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[8240],"exit":"code","status":0}
-ok    another-form: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-another-form-7648\fonts\b.ttf: the font process answered with what is no record (Code(0))
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[8764],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[6120]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[6120],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[6528]}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[5408]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[5408],"exit":"code","status":0}
-ok    a-part: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-a-part-7648\fonts\b.ttf: the font process ended (Code(0))
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[6528],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[10068]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[10068],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[7340]}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[9668]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[9668],"exit":"code","status":0}
-ok    another-file: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-another-file-7648\fonts\b.ttf: the font process spoke of what it was not given (Code(0))
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[7340],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[2380]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[2380],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[2024]}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[6300]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[6300],"exit":"code","status":0}
-ok    without-end: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-without-end-7648\fonts\b.ttf: the font process left the zone waiting (Code(0))
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[2024],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[9940]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[9940],"exit":"code","status":3}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[2320]}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[1204]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[1204],"exit":"code","status":0}
-ok    ends: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-ends-7648\fonts\b.ttf: the font process ended (Code(3))
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[2320],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[8104]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[8104],"exit":"killed"}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[7236]}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[10112]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[10112],"exit":"code","status":0}
-ok    silent: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-silent-7648\fonts\b.ttf: the font process left the zone waiting (Killed)
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[7236],"exit":"code","status":0}
-@PROCESS {"role":"fonts","zone_pid":7648,"pids":[9620]}
-@ENDED {"role":"fonts","zone_pid":7648,"pids":[9620],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[5888]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[5888],"exit":"code","status":0}
+ok    garbage: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-garbage-3756\fonts\b.ttf: the font process said what is no message: Long { is: 4294967295, most: 61450 } (Code(0))
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[2756],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[8712]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[8712],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[9412]}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[8252]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[8252],"exit":"code","status":0}
+ok    too-long: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-too-long-3756\fonts\b.ttf: the font process said what is no message: Long { is: 68157440, most: 61450 } (Code(0))
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[9412],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[8848]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[8848],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[2892]}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[7288]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[7288],"exit":"code","status":0}
+ok    another-form: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-another-form-3756\fonts\b.ttf: the font process answered with what is no record (Code(0))
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[2892],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[1200]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[1200],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[3096]}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[9096]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[9096],"exit":"code","status":0}
+ok    a-part: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-a-part-3756\fonts\b.ttf: the font process ended (Code(0))
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[3096],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[7316]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[7316],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[3104]}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[8528]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[8528],"exit":"code","status":0}
+ok    another-file: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-another-file-3756\fonts\b.ttf: the font process spoke of what it was not given (Code(0))
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[3104],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[7152]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[7152],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[3656]}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[7724]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[7724],"exit":"code","status":0}
+ok    without-end: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-without-end-3756\fonts\b.ttf: the font process left the zone waiting (Code(0))
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[3656],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[3976]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[3976],"exit":"code","status":3}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[8248]}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[7632]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[7632],"exit":"code","status":0}
+ok    ends: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-ends-3756\fonts\b.ttf: the font process ended (Code(3))
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[8248],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[6324]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[6324],"exit":"killed"}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[3552]}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[9204]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[9204],"exit":"code","status":0}
+ok    silent: C:\Users\RUNNER~1\AppData\Local\Temp\fonts-silent-3756\fonts\b.ttf: the font process left the zone waiting (Killed)
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[3552],"exit":"code","status":0}
+@PROCESS {"role":"fonts","zone_pid":3756,"pids":[6864]}
+@ENDED {"role":"fonts","zone_pid":3756,"pids":[6864],"exit":"code","status":0}
 ok    the machine: Made { files: 346, read: 346, skipped: 199, fonts: 248, unread: [], refused: [] }
       Generic { kind: Standard, look: Look { weight: 400, width: 5, slant: Upright } }: Some(Font { file: File(0), instance: 0, look: Look { weight: 400, width: 5, slant: Upright } }), Some(1177252) bytes
       Generic { kind: Serif, look: Look { weight: 400, width: 5, slant: Upright } }: Some(Font { file: File(0), instance: 0, look: Look { weight: 400, width: 5, slant: Upright } }), Some(1177252) bytes
@@ -227,7 +227,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ran:
 ```
      Running unittests src\lib.rs (target\debug\build\apiclient-fonts/22ad6090757cf1de\out\apiclient_fonts-22ad6090757cf1de.exe)
-test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
      Running ..\..\testing\native\font_process.rs (target\debug\build\apiclient-fonts/60e8089a04564f63\out\font_process-60e8089a04564f63.exe)
 font_process: every row holds
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
@@ -236,17 +236,17 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ## crypto
 command: cargo test --locked -p crypto --no-fail-fast
 exit: 0
-seconds: 13
+seconds: 8
 ```
 test curve25519::curve25519::tests::public_from_private_is_the_ladder_on_the_base_point ... ok
+test curve25519::ed25519::tests::a_changed_signature_key_or_message_is_refused ... ok
 test curve25519::ed25519::tests::a_key_off_the_curve_is_refused ... ok
 test curve25519::ed25519::tests::a_scalar_past_the_order_is_refused ... ok
-test curve25519::ed25519::tests::rfc_8032 ... ok
 test curve25519::ed25519::tests::scalars ... ok
-test digest::tests::a_hash_goes_on_from_its_state ... ok
+test curve25519::ed25519::tests::rfc_8032 ... ok
 test digest::tests::sizes_and_abc ... ok
 test digest::tests::the_portable_compressions_give_the_standard_s_digests ... ok
-test curve25519::ed25519::tests::a_changed_signature_key_or_message_is_refused ... ok
+test digest::tests::a_hash_goes_on_from_its_state ... ok
 test ec::ec_test::malformed_points_are_refused ... ok
 test curve25519::curve25519::tests::iterated ... ok
 test bn::bn_test::mod_exp_test_vectors ... ok
@@ -310,7 +310,7 @@ test sha::tests::split_updates_agree ... ok
 test ecdsa::ecdsa_test::sign_vectors ... ok
 test ec::ec_test::scalar_base_mult ... ok
 
-test result: ok. 80 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 1.11s
+test result: ok. 80 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 0.79s
 
    Doc-tests crypto
 
@@ -322,17 +322,17 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ran:
 ```
      Running unittests src\lib.rs (target\debug\build\crypto/ab2bf5b34e833109\out\crypto-ab2bf5b34e833109.exe)
-test result: ok. 80 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 1.11s
+test result: ok. 80 passed; 0 failed; 20 ignored; 0 measured; 0 filtered out; finished in 0.79s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 ```
 
 ## hostile engine
 command: cargo run --locked -p apiclient-sandbox --example hostile_engine
 exit: 0
-seconds: 4
+seconds: 2
 ```
    Compiling apiclient-sandbox v0.0.0 (D:\a\APIClient\APIClient\host\sandbox)
-    Finished `dev` profile [optimized] target(s) in 2.81s
+    Finished `dev` profile [optimized] target(s) in 1.80s
      Running `target\debug\examples\hostile_engine.exe`
 a file read	refused 5	done	holds
 a file written	refused 5	done	holds
@@ -371,24 +371,24 @@ ran:
 command: bash -c cargo build --locked -p apiclient-host -p apiclient-net-process \
   && cargo test --locked -p apiclient-renderer-process
 exit: 0
-seconds: 394
+seconds: 259
 ```
    Compiling apiclient-renderer-process v0.0.0 (D:\a\APIClient\APIClient\renderer_process)
-    Finished `test` profile [optimized] target(s) in 4m 11s
+    Finished `test` profile [optimized] target(s) in 2m 37s
      Running unittests src\lib.rs (target\debug\build\apiclient-renderer-process/28c15613400daa2b\out\apiclient_renderer_process-28c15613400daa2b.exe)
 
 running 9 tests
 test hands::tests::each_piece_is_done_once ... ok
-test layers::tests::a_frame_of_another_renderer_is_a_layer_of_its_own ... ok
 test layers::tests::what_is_too_much_for_the_window_is_drawn_into_one_picture ... ok
+test layers::tests::a_frame_of_another_renderer_is_a_layer_of_its_own ... ok
 test images::tests::a_picture_is_turned_as_its_file_says ... ok
-test layers::tests::what_scrolls_and_what_turns_have_layers_of_their_own ... ok
 test layers::tests::what_stands_still_is_a_layer_of_its_own ... ok
+test layers::tests::what_scrolls_and_what_turns_have_layers_of_their_own ... ok
 test sockets::tests::a_long_message_waits_for_room ... ok
 test vectors::tests::a_drawing_stands_in_the_place_of_its_image ... ok
 test vectors::tests::a_fragment_names_what_is_seen ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
 
      Running unittests src\main.rs (target\debug\build\apiclient-renderer-process/1675ce2b5129a293\out\apiclient_renderer_process-1675ce2b5129a293.exe)
 
@@ -457,7 +457,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ran:
 ```
      Running unittests src\lib.rs (target\debug\build\apiclient-renderer-process/28c15613400daa2b\out\apiclient_renderer_process-28c15613400daa2b.exe)
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
      Running unittests src\main.rs (target\debug\build\apiclient-renderer-process/1675ce2b5129a293\out\apiclient_renderer_process-1675ce2b5129a293.exe)
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
      Running ..\testing\native\changed_words.rs (target\debug\build\apiclient-renderer-process/80b44df86df57d3c\out\changed_words-80b44df86df57d3c.exe)
@@ -468,20 +468,20 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ## page alone
 command: bash -c node tools/host_build.mjs dev && node testing/page_alone_native.mjs --host out/apiclient-host
 exit: 1
-seconds: 73
+seconds: 61
 ```
 [host-build] cargo build -p apiclient-host -p apiclient-net-process -p apiclient-renderer-process
    Compiling apiclient-renderer-process v0.0.0 (D:\a\APIClient\APIClient\renderer_process)
    Compiling apiclient-net-process v0.0.0 (D:\a\APIClient\APIClient\host\net_process)
    Compiling apiclient-host v0.0.0 (D:\a\APIClient\APIClient\host)
-    Finished `dev` profile [optimized] target(s) in 41.71s
+    Finished `dev` profile [optimized] target(s) in 30.37s
 D:\a\APIClient\APIClient\out\apiclient-host.exe
 D:\a\APIClient\APIClient\out\apiclient-net-process.exe
 D:\a\APIClient\APIClient\out\apiclient-renderer-process.exe
   PASS the page is shown and scrolled while the solver works (0 killed, gone: none, colour 00c800, status 0)
   PASS the solver finds what a reply of the visit leads to, and the server is asked once (1 asked)
   FAIL with the solver killed, the page is still there (1 killed, gone: PAGEGONE, colour ffffff, status 0)
-  FAIL with the page killed, the window says so and the solver goes on (1 killed, gone: SOLVERGONE, colour 00c800, status 0)
+  FAIL with the page killed, the window says so and the solver goes on (1 killed, gone: none, colour 00c800, status 0)
 ```
 reasons:
 ```
