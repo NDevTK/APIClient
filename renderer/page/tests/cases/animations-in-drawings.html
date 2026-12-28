@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<style>@keyframes a{from{opacity:.1;rotate:0deg}to{opacity:.5;rotate:90deg}} .a{animation:a 1ms linear forwards} .t{transition:opacity 9s} .none{display:none}</style>
+<svg id="seen"><rect class="a" id="r"/><g class="none"><rect class="a" id="n"/></g><g><circle class="a" id="c"/></g><defs><rect class="a" id="d"/><linearGradient><stop class="a" id="s"/></linearGradient></defs><symbol id="y"><rect class="a" id="i"/></symbol><text><tspan class="a" id="w">x</tspan></text><foreignObject class="a" id="f" width="9" height="9"><p class="a" id="p">x</p></foreignObject><rect class="t" id="m"/></svg>
+<svg class="none"><rect class="a" id="h"/></svg>
+<script>/*print*/
+const names = () => document.getAnimations().map((a) => a.effect.target.id).join();
+print("begun", names());
+Promise.all(document.getAnimations().map((a) => a.finished)).then(() => {
+  print("ended", names());
+  print("as they end", ...["r", "c", "w", "p"].map((id) => getComputedStyle(document.getElementById(id)).opacity), getComputedStyle(r).rotate);
+  m.style.opacity = 0;
+  print("a transition", m.getAnimations().length);
+  document.querySelector("g").classList.remove("none");
+  print("shown now", names());
+  document.querySelector(".none").classList.remove("none");
+  print("and the other", names());
+});
+</script>
