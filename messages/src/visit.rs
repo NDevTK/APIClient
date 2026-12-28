@@ -442,7 +442,7 @@ choice! {
         MayLeave { asks: bool, } = 22,
         /// A control asks for files of the person's, or for one, under this number: HTML §4.10.5.1.17 File Upload state. `accept`: its attribute of
         /// that name. The answer is `Input::Chosen`.
-        Chooses { number: u32, accept: Str<{ DIALOG }>, is_several: bool, } = 46,
+        Chooses { number: u32, accept: Str<{ DIALOG }>, is_several: bool, } = 47,
         /// The document has the person keep a file whose bytes it has itself.
         Saves { file: Saved, } = 23,
         /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.

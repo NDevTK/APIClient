@@ -55,8 +55,8 @@ use crate::accelerators::Command;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin, stated_policy,
 };
-use crate::find_bar::ToNext;
 use crate::file_chooser;
+use crate::find_bar::ToNext;
 use crate::font_service;
 use crate::page_view::{self, Picture, Sees};
 use crate::visit;

@@ -46,8 +46,8 @@ use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type, get,
     origin_of_url, serialized_origin, site_of_origin, type_is_inside,
 };
-use crate::find_bar::{self, Find, ToNext};
 use crate::file_chooser::{self, Accept, FileChooser, Giving};
+use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
 use crate::lettering;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
