@@ -103,6 +103,17 @@ fn list(mem: &Mem, window: Ref<Window>) -> Cells<Value> {
         .map_or(Cells::default(), |of| *mem.get(of).policies)
 }
 
+/// All of them as headers state them, for who has them from this document.
+pub fn stated(interpreter: &Interpreter<'_>, mem: &Mem) -> Vec<(bool, String)> {
+    let said = |v: Value| {
+        let of = mem.get(at(v));
+        let text = text::whole(interpreter.store, mem, of.text).to_string();
+        (of.is_enforced != 0, text)
+    };
+    let list = list(mem, window::window(interpreter, mem));
+    list.iter(mem).map(said).collect()
+}
+
 /// The names of the headers, each with whether what it states is enforced, in the order of §2.2.2 "Parse a response's CSPs".
 pub const HEADERS: [(&str, bool); 2] = [
     ("content-security-policy", true),

@@ -578,7 +578,7 @@ pub fn begin_worker(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     above: Ref<Window>,
-    worker: Ref<Worker>,
+    (worker, home): (Ref<Worker>, Home),
     [name, address]: [Value; 2],
 ) {
     let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
@@ -611,7 +611,7 @@ pub fn begin_worker(
     (new.browser, new.hints, new.site, new.extent) = (browser, hints, site, extent);
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     let value = Value::handle::<{ tag::STATE }, _>(state);
-    platform::set(mem, global, Home::DedicatedWorkerGlobalScope, value);
+    platform::set(mem, global, home, value);
     let location = platform::make(interpreter, mem, Home::WorkerLocation, Value::HOLE);
     mem.edit(state).location = Value::object(location);
     node::set_address(mem, document, address);

@@ -5,6 +5,7 @@ use crate::caches;
 use crate::custom_data::CUSTOM;
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
+use crate::standing::{self, Connects, Stands, Thrown};
 use crate::timing::Timing;
 use crate::windows::{Change, Navigable, Post};
 use crate::{Bytes, Document, Field, List, Piece, Str, ToRenderer, Wrong};
@@ -73,6 +74,8 @@ record! {
         pub isolated: bool,
         /// Whether they open windows without an act of the person: the host's `--disable-popup-blocking`.
         pub popups: bool,
+        /// The worker that it is there for: no script is to see the document, which the zone made for that.
+        pub stands: Option<Stands>,
         /// Of a document that a frame shows what is around it, or none of the page's own.
         pub within: Option<Within>,
         /// The other windows that it can reach, each as it is there, and who opened its own.
@@ -437,6 +440,10 @@ choice! {
         Writes { text: Str<COMPOSED>, } = 53,
         /// What is under way is written as it stands.
         EndsComposing = 54,
+        /// A document connects to the worker that this renderer is there for, which has this port from now on.
+        Connects { port: Port, } = 55,
+        /// The worker did not run to which the document connects by this port, or its script threw.
+        ConnectFails { port: Port, thrown: Option<Thrown>, } = 56,
     }
 }
 
@@ -591,6 +598,10 @@ choice! {
         Captures { is_held: bool, } = 40,
         /// A script closes the window of a tab, its own or another: HTML §7.2.2.1 `close()`.
         Closes { window: Navigable, } = 41,
+        /// The document made a SharedWorker. The answer is what comes by the port, or `Input::ConnectFails`.
+        Connects { to: Connects, } = 55,
+        /// What became of the worker that this renderer is there for.
+        Worker { does: standing::Does, } = 56,
         /// To an `Input::Finds`, and then to each `Input::FindsNext`: how many places there are, and at which the person is, from 1 on, or 0.
         Found { number: u32, count: u32, active: u32, } = 46,
         /// A script moves or resizes the window that its page is in, which it may where that is a popup.
@@ -885,6 +896,7 @@ impl Opens {
             apart: false,
             isolated: false,
             popups: false,
+            stands: None,
             within: None,
             others: List::new(Vec::new())?,
             seed: 0,

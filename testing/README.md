@@ -98,7 +98,8 @@ the pointer, `pickers_native` the lists that selects drop down, `window_keys_nat
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
 way, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
-`wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again.
+`wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
+workers that several documents have together, with a solver beside them that asks the server nothing.
 `testing/ci/wire_beside_chrome.sh` runs all of these, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 

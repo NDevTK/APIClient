@@ -51,6 +51,7 @@ pub use renderer_web::request::{Comes, Ends};
 pub use renderer_web::root::{Around, Flags, Inherited};
 use renderer_web::script::{self, Prepared, Prepares};
 pub use renderer_web::search_params::name_in;
+pub use renderer_web::shared_worker;
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::simple_dialog::Kind as Asks;
 use renderer_web::simple_dialog::{self, Dialog};
@@ -390,6 +391,9 @@ impl<'s> Pages<'s> {
         let top = frames::top(&self.interpreter, &world.mem);
         loading::begin(&mut self.interpreter, &mut world.mem, top);
         self.stands(world, path, top);
+        if let Some(stands) = &visit.stands {
+            shared_worker::stands(&mut self.interpreter, &mut world.mem, stands);
+        }
     }
 
     /// Whether the document in this window has yet to hear that it goes, before the next one comes with [`Pages::joins`].
