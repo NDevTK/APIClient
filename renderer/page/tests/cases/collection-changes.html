@@ -1,0 +1,72 @@
+<!doctype html>
+<meta charset=utf-8>
+<div id=box><p class=a>1<b name=n>2</b></p><p>3</p><a href=#>4</a><a>5</a></div>
+<iframe></iframe>
+<form id=f><input id=i name=i><label for=i>6</label><select id=s><option>7<option>8</select></form>
+<script>/*print*/</script>
+<script>
+const put = (name, value) => print(name + ': ' + value);
+const of = (all) => [...all].map((r) => r.localName + (r.id && '#' + r.id)).join(' ');
+// What a live collection has, read before and behind each change, the last of its elements first found.
+const all = {
+  tags: box.getElementsByTagName('*'), ps: box.getElementsByTagName('p'), ns: box.getElementsByTagNameNS('*', 'b'),
+  classes: box.getElementsByClassName('a'), names: document.getElementsByName('n'), links: document.links, anchors: document.anchors,
+  children: box.children, nodes: box.childNodes, forms: document.forms, images: document.images,
+  elements: f.elements, options: s.options, selected: s.selectedOptions, labels: i.labels,
+};
+const read = (what) => {
+  for (const [name, list] of Object.entries(all)) {
+    const one = list[list.length - 1], text = `${list.length} ${name === 'nodes' ? [...list].map((r) => r.nodeName) : of(list)} ${one?.nodeName}`;
+    if (read[name] !== text) put(`${what}, ${name}`, text);
+    read[name] = text;
+  }
+};
+read('at first');
+const change = (what, run) => { run(); read(what); };
+const [first, second] = box.querySelectorAll('p'), [link, plain] = box.querySelectorAll('a');
+change('an attribute that none goes by', () => second.setAttribute('title', 'x'));
+change('a text', () => { first.firstChild.data = 'xx'; });
+change('a class', () => { second.className = 'b a'; });
+change('a class less', () => { first.removeAttribute('class'); });
+change('a class by its list', () => first.classList.add('a'));
+change('a name', () => { plain.name = 'n'; });
+change('a name in a namespace', () => second.setAttributeNS('urn:x', 'x:class', 'c'));
+change('a link', () => { plain.href = '#x'; });
+change('a link less', () => link.removeAttribute('href'));
+change('one more', () => box.append(document.createElement('p')));
+change('one in one', () => second.append(document.createElement('b')));
+change('one less', () => first.remove());
+change('markup', () => { second.innerHTML = '<p class=a><a name=n href=#>9</a></p>'; });
+change('text', () => { link.textContent = '10'; });
+change('an option', () => { s.selectedIndex = 1; });
+change('an option more', () => s.add(new Option('x', 'y', false, true)));
+change('a control of the form', () => { const r = document.createElement('input'); r.setAttribute('form', 'f'); box.append(r); });
+change('a control that is an image', () => { i.type = 'image'; });
+change('a label', () => { const r = document.createElement('label'); r.htmlFor = 'i'; box.append(r); });
+change('an id', () => { i.id = 'j'; });
+// A tree that goes to another document and comes back, and that was changed there.
+const other = document.querySelector('iframe').contentDocument, tree = document.createElement('div');
+tree.innerHTML = '<p class=a>x</p>';
+const [ps, classes] = [tree.getElementsByTagName('p'), tree.getElementsByClassName('a')];
+const both = (what) => put(what, `${ps.length} ${of(ps)} ${classes.length} ${of(classes)}`);
+both('a tree');
+other.adoptNode(tree); both('in another document');
+tree.innerHTML = '<p class=a id=1></p><p id=2></p>'; both('changed there');
+document.adoptNode(tree); both('back');
+for (let i = 0; i < 9; i++) {
+  other.adoptNode(tree); tree.append(document.createElement('p'));
+  tree.lastChild.className = 'a'; document.adoptNode(tree);
+}
+both('changed nine times there');
+// Each is found once, whatever is written to them on the way.
+let count = 0;
+const many = document.createElement('div');
+many.innerHTML = '<i class=c><u></u></i>'.repeat(300);
+for (const r of many.getElementsByTagName('*')) { r.setAttribute('title', ++count); r.style.color = 'red'; }
+const live = many.getElementsByClassName('c');
+for (let at = 0; at < live.length; at++) live[at].dataset.at = at;
+put('each once', `${count} ${many.lastChild.title} ${many.lastChild.dataset.at} ${live.length}`);
+let left = 0;
+for (const r of live) { r.className = ''; left++; }
+put('every other', `${left} ${live.length}`);
+</script>
