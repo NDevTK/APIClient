@@ -94,7 +94,9 @@ record! {
         /// The promises of decode() that an image keeps with its answer.
         pub decodes: List<Value>,
         /// "Keepalive": 1 for one that goes on where the page ends.
-        pub keepalive: u32,
+        pub keepalive: u16,
+        /// 1 for that of an element's image which a style came to name while it was under way.
+        pub is_in_style: u16,
         /// `How`, packed.
         how: u32,
         /// The referrer policy that is stated for it, as a text, or a hole where what its element says is.
@@ -1323,6 +1325,9 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
         }
         Use::Image | Use::LazyImage => {
             mem.edit(r).answer = answer;
+            if mem.get(r).is_in_style != 0 {
+                image::is_in_style(interpreter, mem);
+            }
             if mem.get(r).is_left == 0 {
                 image::answered(interpreter, mem, r);
                 tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
