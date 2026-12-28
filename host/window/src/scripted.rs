@@ -11,14 +11,15 @@
 //!   look <x> <y> <width> <height>        from now on, state each change of the picture there
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   close                                as the window's close button asks
-//! The window stands after the last line until the host closes it. On stderr stands each cursor that the pointer takes (`[window] @CURSOR`),
-//! and each painting that changed the pixels looked at (`[window] @CHANGED <how many> of <how many>`).
+//! The clipboard is one of its own. The window stands after the last line until the host closes it. On stderr stands each cursor that the
+//! pointer takes (`[window] @CURSOR`), and each painting that changed the pixels looked at (`[window] @CHANGED <how many> of <how many>`).
 
 use std::collections::VecDeque;
 use std::io::BufRead;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
+use crate::clipboard;
 use crate::{Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Rect, Shell, Wake, Waker};
 
 #[doc(hidden)]
@@ -152,8 +153,10 @@ fn modified(mut input: Input, down: &mut Modifiers) -> Input {
     match &mut input {
         Input::PointerMoved { modifiers, .. }
         | Input::PointerLeft { modifiers }
-        | Input::PointerButton { modifiers, .. }
-        | Input::Wheel { modifiers, .. } => *modifiers = *down,
+        | Input::PointerButton { modifiers, .. } => *modifiers = *down,
+        Input::Wheel { delta, modifiers } => {
+            (*delta, *modifiers) = (crate::way_of(*delta, *down), *down);
+        }
         Input::Left => {}
         Input::Key(key) => key.modifiers = *down,
     }
@@ -195,6 +198,7 @@ pub fn run_scripted<S: Shell>(
     script: impl BufRead + Send + 'static,
     make: impl FnOnce(Waker) -> S,
 ) {
+    clipboard::is_apart();
     let (tx, told) = channel();
     let mut shell = make(Waker::Scripted(tx.clone()));
     std::thread::spawn(move || {
@@ -269,7 +273,9 @@ pub fn run_scripted<S: Shell>(
                     paint((&mut shell, &mut pixels), size, &mut look);
                 }
             }
-            Ok(Told::Wake(Wake::Raise)) | Err(RecvTimeoutError::Timeout) => {}
+            // Its screen is as large as it is.
+            Ok(Told::Wake(Wake::Raise | Wake::FillsScreen(_))) | Err(RecvTimeoutError::Timeout) => {
+            }
             Ok(Told::Wake(Wake::Close)) | Err(RecvTimeoutError::Disconnected) => return,
         }
     }

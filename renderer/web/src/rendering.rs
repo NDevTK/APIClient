@@ -21,6 +21,7 @@ use crate::worker;
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::pointed;
 use renderer_dom::{Kind, Tree};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -60,6 +61,8 @@ record! {
         pub callbacks: List<Value>,
         /// The scrolls that the next frame tells of, and the ResizeObservers and IntersectionObservers that watch elements.
         scrolls: List<Value>,
+        /// What a press scrolled that is over, which the next frame tells of the end.
+        rested: Ref<Node>,
         pub sizes: List<Value>,
         pub crossings: List<Value>,
         /// The task of the next frame, and when it is due.
@@ -259,7 +262,8 @@ pub fn waits_near(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>)
     ask(interpreter, mem);
 }
 
-/// cssom-view-1 §13.2: the box of an element, or the window for the document, is scrolled to a place. The frame that comes tells of it.
+/// cssom-view-1 §13.2: the box of an element, or the window for the document, is scrolled to a place. The frame that comes tells of it, and
+/// of its end where there is a promise of that.
 pub fn scrolled(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
@@ -273,6 +277,13 @@ pub fn scrolled(
     let r = of(interpreter, mem);
     let scrolls = std::mem::take(&mut mem.edit(r).scrolls).push(mem, new);
     mem.edit(r).scrolls = scrolls;
+    ask(interpreter, mem);
+}
+
+/// A press that scrolled a box is over, or the window for the document.
+pub fn scroll_rests(interpreter: &Interpreter<'_>, mem: &mut Mem, target: Ref<Node>) {
+    let r = of(interpreter, mem);
+    mem.edit(r).rested = target;
     ask(interpreter, mem);
 }
 
@@ -443,17 +454,28 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
         // "Run the scroll steps": each target is told once.
         stage @ (SCROLLED | ENDS) => {
             let done = s.number(DONE) as u32;
-            let Some(now) = nth(s, done) else {
-                s.set_number(DONE, 0.0);
-                return s.to(if stage == SCROLLED { ENDS } else { QUERIES });
+            let target = match nth(s, done) {
+                Some(now) => cell(s.mem, now, TARGET),
+                None => {
+                    let rested = std::mem::take(&mut s.mem.edit(all).rested);
+                    let Some(rested) = rested.some().filter(|_| stage == ENDS) else {
+                        s.mem.edit(all).rested = rested;
+                        s.set_number(DONE, 0.0);
+                        return s.to(if stage == SCROLLED { ENDS } else { QUERIES });
+                    };
+                    Value::object(rested)
+                }
             };
             s.set_number(DONE, f64::from(done + 1));
-            let target = cell(s.mem, now, TARGET);
-            let is_told = (0..done).any(|i| {
-                let other = nth(s, i).expect("inside the list");
-                cell(s.mem, other, TARGET) == target
-            });
-            if is_told {
+            let is_told = (0..done)
+                .any(|i| nth(s, i).is_some_and(|other| cell(s.mem, other, TARGET) == target));
+            // It ends as its scroll bar is let go of.
+            let document = window::document(s.interpreter, s.mem);
+            let is_held = stage == ENDS
+                && pointed::held(s.mem, document).is_some_and(|of| Value::object(of.of) == target);
+            let is_endless = stage == ENDS
+                && nth(s, done).is_some_and(|now| cell(s.mem, now, PROMISE) == Value::UNDEFINED);
+            if is_told || is_held || is_endless {
                 return Next::More;
             }
             let kind = if stage == SCROLLED {
@@ -480,10 +502,13 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             s.run(web(s.interpreter.store).dispatch, given, GOT, QUERIES)
         }
         // Web Animations §4.4 "update animations and send events".
-        MOVES => match animation::update_all(s.interpreter, s.mem, s.work) {
-            true => s.run(web(s.interpreter.store).checkpoint, [], GOT, TELLS),
-            false => s.to(CALLS),
-        },
+        MOVES => {
+            need!(animation::timeline::take_times(s));
+            match animation::update_all(s.interpreter, s.mem, s.work) {
+                true => s.run(web(s.interpreter.store).checkpoint, [], GOT, TELLS),
+                false => s.to(CALLS),
+            }
+        }
         TELLS => {
             let events = animation::take_events(s.interpreter, s.mem);
             // The scrolls are kept for `SETTLES`.
@@ -514,6 +539,8 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                     return next;
                 }
                 animation::playback::all_ready(s.interpreter, s.mem);
+                // What the styles and the boxes made another is taken once more.
+                need!(animation::timeline::take_times(s));
             }
             if let Err(next) = shown::frame(s) {
                 return next;
@@ -561,6 +588,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             };
             s.set_number(DONE, f64::from(done + 1));
             let promise = cell(s.mem, now, PROMISE);
+            if promise == Value::UNDEFINED {
+                return Next::More;
+            }
             let result = scroll_result(s.interpreter, s.mem);
             let given = [promise, result, Value::FALSE, Value::TRUE];
             s.run(Machine::Settle, given, GOT, SETTLES)

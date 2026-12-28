@@ -8,7 +8,7 @@ use crate::frames::{self, Frame};
 use crate::member::web;
 use crate::target::OUTSIDE;
 use crate::visit::{self, Happened};
-use crate::{others, tasks, window};
+use crate::{others, picker, tasks, temporal, window};
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
 use renderer_dom::node::{self, Node};
@@ -21,14 +21,19 @@ use renderer_js::need;
 use renderer_js::object::ObjectValue;
 use renderer_js::realm::{Intrinsic, realm_value};
 
-/// The one that has it, or none where nothing of the page has. Where that is gone, the outermost has it.
+/// The one that has it, or none where nothing of the page has. Where that is gone, none has it before the person or a script gives it to one,
+/// though the keys go to the outermost: Chrome 159's FocusController::FrameDetached.
 pub fn focused(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Frame>> {
     let site = mem.get(window::site(interpreter, mem));
-    let found = site.focus.some()?;
-    Some(match frames::is_alive(mem, found) {
-        true => found,
-        false => frames::outermost(interpreter, mem),
-    })
+    let is_alive = |found: &Ref<Frame>| frames::is_alive(mem, *found);
+    site.focus.some().filter(is_alive)
+}
+
+/// The one whose document hears the keys, or none where another renderer has it.
+pub fn hears_keys(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Frame>> {
+    let is_any = mem.get(window::site(interpreter, mem)).focus.some();
+    let outermost = is_any.map(|_| frames::outermost(interpreter, mem));
+    focused(interpreter, mem).or(outermost)
 }
 
 /// The windows from the one that has it on outwards.
@@ -39,6 +44,18 @@ fn way<'a>(
     std::iter::successors(focused(interpreter, mem), |at| {
         Some(frames::parent(mem, *at)).filter(|above| above != at)
     })
+}
+
+/// In the realm of the document that has the focus, for what goes to that. Who runs the page knows which of its renderers has it.
+pub fn in_focused(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    does: impl FnOnce(&mut Interpreter<'_>, &mut Mem),
+) {
+    let focused = focused(interpreter, mem);
+    let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
+    let realm = realm.unwrap_or(interpreter.realm);
+    frames::within(interpreter, mem, realm, does);
 }
 
 /// §6.6.6 "has focus steps" of the document whose realm runs.
@@ -68,7 +85,9 @@ pub fn attends(s: &mut Step<'_, '_>) -> Next {
         return gets(s, new);
     }
     let old = focused(s.interpreter, s.mem);
-    if old == Some(new) || !frames::is_alive(s.mem, new) {
+    // The document of a picker has the focus in it while the page keeps its own.
+    let is_there = old == Some(new) || picker::is_own(s.interpreter, s.mem);
+    if is_there || !frames::is_alive(s.mem, new) {
         return Next::Return(Value::UNDEFINED);
     }
     let is_left = s.at(B) == Value::TRUE;
@@ -205,7 +224,11 @@ pub fn views(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             let old = focused(s.interpreter, s.mem);
-            if old == Some(new) {
+            let is_tabs = |of| frames::outermost_of(s.mem, of);
+            let is_beside = is_tabs(new) != is_tabs(frames::at(s.at(B)));
+            let may = s.mem.get(new).opener == frames::at(s.at(B))
+                || window::is_active(s.interpreter, s.mem);
+            if old == Some(new) || is_beside && !may {
                 return Next::Return(Value::UNDEFINED);
             }
             let Some(realm) = old.and_then(|old| frames::realm_here(s.mem, old)) else {
@@ -244,9 +267,13 @@ pub fn tabs(s: &mut Step<'_, '_>) -> Next {
     if let Some(next) = next {
         let frame = frames::of_element(s.interpreter, s.mem, next);
         let Some(frame) = frame else {
+            temporal::enters(s.interpreter.store, s.mem, next, is_on);
             return s.run_last(
                 web.refocus,
-                [Value::object(next), Value::int(focus::SCROLLS)],
+                [
+                    Value::object(next),
+                    Value::int(focus::SCROLLS | focus::TABBED),
+                ],
             );
         };
         s.set(INSIDE, Value::object(next));

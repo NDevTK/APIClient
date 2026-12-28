@@ -2,16 +2,18 @@
 
 use crate::images::{Asked, Files};
 use crate::records::Texts;
-use crate::visit::{Found, Told, did, done, filled, posted};
-use apiclient_messages::visit::{Content, Input as Given, Opens, Size};
+use crate::visit::{Found, Told, did, done, filled, posted, stored};
+use apiclient_messages::visit::{Content, Input as Given, Opens, Size, Stores};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use encoding::{Decoder, Encoding};
 use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
-use renderer_solver::record::{Question, Record, Sighting};
-use renderer_solver::{Ask, Came, Comes, Explorer, Finding, Finds, Input, Shown, Visit, picker};
+use renderer_solver::record::{Better, Question, Record, Sighting};
+use renderer_solver::{
+    Ask, Came, Comes, Explorer, Finding, Finds, Input, Shown, Visit, Window, picker,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -134,6 +136,10 @@ pub struct Document<'s> {
     threw: Known,
     /// So many bytes of the next `Content` or `Posted` came: none of one stands between those of another.
     content: Vec<u8>,
+    /// And of a text that the person pastes.
+    pasted: Vec<u8>,
+    /// The files that the person chose, until they are the page's: `Input::Chosen` of the messages.
+    files: Vec<renderer_solver::File>,
     /// How many inputs it was given.
     pub inputs: u32,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
@@ -201,6 +207,8 @@ impl<'s> Document<'s> {
             texts: Texts::default(),
             threw: Known::default(),
             content: Vec::new(),
+            pasted: Vec::new(),
+            files: Vec::new(),
             inputs: 0,
             runs: false,
             moves: None,
@@ -381,6 +389,21 @@ impl<'s> Document<'s> {
         }
     }
 
+    /// A file that the person chose, and the next bytes of the last one.
+    pub fn file(&mut self, name: &str, kind: &str, modified: u64) {
+        self.files.push(renderer_solver::File {
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            modified: modified as f64,
+            bytes: Vec::new(),
+        });
+    }
+
+    pub fn file_bytes(&mut self, bytes: &[u8]) {
+        let file = self.files.last_mut().expect("the zone names it before");
+        file.bytes.extend_from_slice(bytes);
+    }
+
     /// The next bytes of a message from a document of another renderer.
     pub fn posted(&mut self, at: u32, bytes: &[u8], last: bool) {
         self.content.extend_from_slice(bytes);
@@ -391,13 +414,64 @@ impl<'s> Document<'s> {
         }
     }
 
+    /// The next bytes of what the stores of a document have by another, this one or one beside it.
+    pub fn stores(&mut self, (document, at): (Number, u32), bytes: &[u8], last: bool) {
+        self.content.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.content);
+            let stores = Stores::of(&bytes).expect("the zone says what they have");
+            let window = self.beside.get(&document).map_or(0, |of| of.window);
+            self.does(at, stored(window, stores));
+        }
+    }
+
+    /// The next bytes of a text that the person pastes.
+    pub fn pasted(&mut self, at: u32, bytes: &[u8], last: bool) {
+        self.pasted.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.pasted);
+            let text = String::from_utf8(bytes).expect("the zone brings a text");
+            self.does(at, Input::Pastes(text));
+        }
+    }
+
     /// The person does this now to the document, this one or one beside it. It goes on with it once it has work.
     pub fn person(&mut self, document: Number, at: u32, input: &Given) {
         let window = self.beside.get(&document).map_or(0, |of| of.window);
         if *input == Given::Retires {
             self.beside.remove(&document);
         }
-        self.does(at, done(window, input));
+        let input = match input {
+            Given::Chosen { number, is_left } => {
+                let files = std::mem::take(&mut self.files);
+                renderer_solver::Input::Chosen(*number, (!is_left).then_some(files))
+            }
+            input => done(window, input),
+        };
+        self.does(at, input);
+    }
+
+    /// The `about:blank` in the window that one of the documents opened is one beside them from now on: see `Input::Stands` of the messages.
+    pub fn stands(
+        &mut self,
+        (document, number): (Number, u32),
+        at: u32,
+        (window, sizes): (u32, Window),
+    ) {
+        let coming = Coming::Whole;
+        let beside = Beside {
+            window,
+            number,
+            coming,
+        };
+        let was = self.beside.insert(document, beside);
+        assert!(was.is_none(), "{document:?} stands here already");
+        let input = Input::Stands {
+            window,
+            number,
+            sizes,
+        };
+        self.does(at, input);
     }
 
     fn does(&mut self, at: u32, input: Input) {
@@ -423,16 +497,25 @@ impl<'s> Document<'s> {
         self.solver().asks()
     }
 
-    /// What the solver says of the requests that the paths made, since this was asked last: the questions that led there, records, and records
-    /// again with other texts.
-    pub fn records(&mut self) -> (Vec<Question>, Vec<Record>, Vec<Sighting>) {
+    /// What the solver says of the requests that the paths made, since this was asked last: the questions that led there, records, and what may
+    /// stand better in the holes of records.
+    pub fn records(&mut self) -> (Vec<Question>, Vec<Record>, Vec<Better>) {
         let solver = self.solver();
         let questions = std::mem::take(&mut solver.questions);
         let records = std::mem::take(&mut solver.records);
-        let sightings = std::mem::take(&mut solver.sightings);
+        let better = std::mem::take(&mut solver.better);
         match self.paths {
             Paths::Visit => (Vec::new(), Vec::new(), Vec::new()),
-            Paths::All => (questions, records, sightings),
+            Paths::All => (questions, records, better),
+        }
+    }
+
+    /// Records again with other texts, since this was asked last.
+    pub fn sightings(&mut self) -> Vec<Sighting> {
+        let sightings = std::mem::take(&mut self.solver().sightings);
+        match self.paths {
+            Paths::Visit => Vec::new(),
+            Paths::All => sightings,
         }
     }
 

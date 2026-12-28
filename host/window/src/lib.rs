@@ -22,7 +22,7 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::monitor::MonitorHandle;
 pub use winit::window::CursorIcon;
-use winit::window::{CustomCursor, Window, WindowId};
+use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 
 /// The window the host opens, maximised on the primary monitor.
 pub struct Spec {
@@ -144,7 +144,7 @@ pub enum Input {
 }
 
 /// A key the person pressed or released, in the terms UI Events §3.5.1 Interface KeyboardEvent states it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct Key {
     pub pressed: bool,
     /// The key value (UI Events KeyboardEvent key Values), with the modifiers applied.
@@ -216,6 +216,8 @@ pub enum Wake {
     Shell,
     /// The window comes to the person's front.
     Raise,
+    /// The window has the whole screen, or as much as it had before.
+    FillsScreen(bool),
     /// The zone began to end: the window closes and the loop ends, as a browser closes its windows when it quits.
     Close,
 }
@@ -249,6 +251,11 @@ impl Waker {
     /// with that process's start and activates the surface with it. Absence shows as the window staying behind.
     pub fn raise(&self) -> bool {
         self.send(Wake::Raise)
+    }
+
+    /// Gives the window the whole screen that it is on, or as much as it had before that.
+    pub fn fills_screen(&self, is_full: bool) -> bool {
+        self.send(Wake::FillsScreen(is_full))
     }
 
     /// Closes the window and ends its loop, whose `run` then returns; the shell's `closed` is not called, since
@@ -337,6 +344,12 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
                 if let Some(o) = &self.open {
                     o.window.set_minimized(false);
                     o.window.focus_window();
+                }
+            }
+            Wake::FillsScreen(is_full) => {
+                if let Some(o) = &self.open {
+                    let full = is_full.then_some(Fullscreen::Borderless(None));
+                    o.window.set_fullscreen(full);
                 }
             }
             Wake::Close => {
@@ -430,14 +443,18 @@ impl<S: Shell> ApplicationHandler<Wake> for App<S> {
             // press and again for its release as two events that do not differ. Next diff builds: this crate's own X11
             // input, which reads the press alone. Absence shows as: such a pointer scrolls twice as far as in Chrome.
             WindowEvent::MouseWheel { delta, .. } => {
+                let modifiers = self.keys.modifiers();
+                let is_wheel = matches!(delta, MouseScrollDelta::LineDelta(..));
                 let delta = wheel_delta(delta, o.window.scale_factor());
                 if delta == (0.0, 0.0) {
                     return;
                 }
-                Input::Wheel {
-                    delta,
-                    modifiers: self.keys.modifiers(),
-                }
+                let delta = if is_wheel {
+                    way_of(delta, modifiers)
+                } else {
+                    delta
+                };
+                Input::Wheel { delta, modifiers }
             }
             WindowEvent::KeyboardInput { event, .. } => Input::Key(self.keys.key(&event)),
             _ => return,
@@ -468,6 +485,12 @@ fn wheel_delta(delta: MouseScrollDelta, scale: f64) -> (f64, f64) {
     };
     // 0.0 - x, so a still axis is 0 and never -0.
     (0.0 - x, 0.0 - y)
+}
+
+/// Which way a turn of a wheel goes: with Shift across, as Chromium's `MakeWebMouseWheelEventFromUiEvent` has it. AppKit does this itself.
+fn way_of((x, y): (f64, f64), modifiers: Modifiers) -> (f64, f64) {
+    let is_across = modifiers.shift && x == 0.0 && !cfg!(target_os = "macos");
+    if is_across { (y, x) } else { (x, y) }
 }
 
 /// Opens the window `spec` names and runs its event loop on this thread until the person closes it. `make`

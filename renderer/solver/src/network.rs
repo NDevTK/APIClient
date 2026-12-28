@@ -89,7 +89,8 @@ struct Entry {
     sent: Rc<Sent>,
     before: u32,
     came: Option<Came>,
-    /// How much time had gone by outside of the page when it was asked.
+    /// When it was asked by the page's clock, and how much time had gone by outside of the page then.
+    at: f64,
     asked: f64,
     /// The paths that rest until it is answered, or for good where it was not sent, each with the moment until which it does: see
     /// [`Then::Rests`].
@@ -311,6 +312,7 @@ impl Network {
             sent: sent.clone(),
             before,
             came: None,
+            at,
             asked: gone,
             waiting: Vec::new(),
         });
@@ -333,14 +335,41 @@ impl Explorer<'_> {
 
     /// Says what came of a request, once of each, and lets the paths go on that wait for it.
     pub fn came(&mut self, number: u32, came: Came) {
+        let after = self.after_inputs(number);
         let of = &mut self.network.entries[number as usize];
         assert!(of.came.is_none(), "request {number} was answered twice");
+        let mut came = came;
+        if let Came::Answer { took, .. } = &mut came {
+            *took = took.max(after);
+        }
         let is_answered = matches!(came, Came::Answer { .. });
+        if let Came::Answer {
+            answer: Answer::Reply(reply),
+            ..
+        } = &came
+            && (200..300).contains(&reply.status)
+            && reply.kind_of_content().contains("json")
+        {
+            let text = String::from_utf8_lossy(&reply.body);
+            let better = (self.examples).hears(&of.sent.method, &of.sent.address, &text);
+            self.better.extend(better);
+        }
         of.came = Some(came);
         self.wakes_of(number);
         if is_answered {
             self.gives_equal(number);
         }
+    }
+
+    /// How long the request has to have taken for what comes of it now to come to the visit behind all that was told of before: how long
+    /// it took is said in whole milliseconds, and is less than it was.
+    fn after_inputs(&self, number: u32) -> f64 {
+        // Two moments so far apart are not one by the clock of the page, which counts from 1970.
+        const APART: f64 = 1.0 / 1024.0;
+        let last = self.person.as_ref().map(|of| of.told);
+        last.map_or(0.0, |last| {
+            last - self.network.entries[number as usize].at + APART
+        })
     }
 
     /// Lets the paths go on that wait for the request at this place.
@@ -380,6 +409,7 @@ impl Explorer<'_> {
     /// Says what came next of a request that has more than one answer, so many milliseconds behind its asking, and lets the paths go on that
     /// wait for it.
     pub fn heard(&mut self, number: u32, comes: Comes, took: f64) {
+        let took = took.max(self.after_inputs(number));
         let of = &mut self.network.entries[number as usize];
         assert!(of.came.is_none(), "request {number} did not leave");
         of.heard.push((comes, took));

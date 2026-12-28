@@ -49,7 +49,7 @@ use renderer_js::object::{Object, Row, tag};
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_layout::fields::PartName;
+use renderer_layout::fields::Part;
 use renderer_layout::lines::There;
 use renderer_layout::style::{PageFaces, TextStyle};
 use std::collections::HashMap;
@@ -1292,18 +1292,24 @@ impl Styled {
         maker.alone(store, Some(&outer), None, own)
     }
 
-    /// That of a part of a control, by the name of its pseudo-element, in a box that has the other style.
+    /// That of a part of a control in these states, in a box that has the other style.
     pub fn part(
         &self,
         answers: &Answers<'_>,
         element: Ref<Node>,
-        (pseudo, name): PartName,
+        (part, states): (&Part, u8),
         around: &Arc<Style>,
     ) -> Arc<Style> {
         let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
-        let name = pseudo.with(answers.states.store.name(name).0);
+        let name = part.name.0.with(answers.states.store.name(part.name.1).0);
         let of = self.matching(answers);
-        resolver.pseudo_in(&mut maker, &self.scopes, of, (element, around), name)
+        resolver.pseudo_in(
+            &mut maker,
+            &self.scopes,
+            of,
+            (element, around),
+            (name, states, part.own.as_ref()),
+        )
     }
 
     /// See `Resolver::within`.
@@ -1417,6 +1423,24 @@ impl Styled {
         }
     }
 
+    /// css-pseudo-4 §3.5 Cascading and Per-Element Highlight Styles: the style of the `::selection` of an element that has its own, with whether a
+    /// rule about it says the colour of the text and that of the ground. None where none is about it.
+    pub fn selection(
+        &self,
+        answers: &Answers<'_>,
+        element: Ref<Node>,
+    ) -> Option<(Arc<Style>, [bool; 2])> {
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        let name = Pseudo::Selection;
+        if !resolver.has_pseudo(element, name) {
+            return None;
+        }
+        let said = resolver.declares(&self.scopes, element, name, ["color", "background-color"]);
+        let of = self.matching(answers);
+        let style = resolver.pseudo(&mut maker, &self.scopes, of, element, (name, 0));
+        Some((style, said))
+    }
+
     /// Whether a rule is about the `::first-letter` of an element that has its style.
     pub fn has_letter(&self, element: Ref<Node>) -> bool {
         held(&self.resolver).has_pseudo(element, Pseudo::FirstLetter)
@@ -1430,7 +1454,7 @@ impl Styled {
         around: &Arc<Style>,
     ) -> Arc<Style> {
         let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
-        let (of, name) = (self.matching(answers), (Pseudo::FirstLetter, 0));
+        let (of, name) = (self.matching(answers), ((Pseudo::FirstLetter, 0), 0, None));
         resolver.pseudo_in(&mut maker, &self.scopes, of, (element, around), name)
     }
 

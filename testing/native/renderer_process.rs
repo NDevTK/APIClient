@@ -252,7 +252,7 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Record { record } => said.records.push(record),
                 Long::Did { at, did } => said.did.push((at, did)),
                 Long::Finding { finding } => said.findings.push(finding),
-                Long::Sighting { .. } => {}
+                Long::Sighting { .. } | Long::Better { .. } => {}
                 Long::Question { question } => said.questions.push(question),
                 Long::Text { text } => said.texts.push(text.text),
             },
@@ -734,7 +734,7 @@ fn a_visit_finds_what_another_left() {
         replaces: false,
         window: text(""),
         policy: Str::new("").expect("short"),
-        is_download: false,
+        download: None,
         is_behind: false,
         other: None,
     };
@@ -926,6 +926,7 @@ fn stand_in(mode: &str) -> ! {
             redirect: Redirect::Follow,
             destination: Destination::None,
             is_prefetch: false,
+            keepalive: false,
             frame: None,
             integrity: Str::new("").expect("short"),
             guards: 0,

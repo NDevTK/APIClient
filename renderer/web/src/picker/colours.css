@@ -1,0 +1,45 @@
+/* Blink's picker_common.css, color_picker.css and color_suggestion_picker.css. A picker of a colour is light whatever its field is, as in Chrome 159. */
+body { user-select: none; margin: 0; overflow: hidden; font: 12px Arial; background-color: white; cursor: default; }
+.gone { display: none !important; }
+#picker { background: #ffffff; border: 1px solid #bfbfbf; display: flex; flex-direction: column; height: 250px; width: 232px; }
+.visual { height: 71.5%; min-height: 0; }
+#well { border-radius: 2px 2px 0px 0px; display: block; height: 77%; position: relative; overflow: hidden; }
+#shades { height: 100%; width: 100%; }
+#strip { display: flex; height: 18%; margin-top: 3%; position: relative; }
+#pipette { visibility: hidden; box-sizing: border-box; height: 32px; margin-left: 2%; padding: 6px; position: relative; width: 32px; }
+#seen { border: 1px solid rgba(0, 0, 0, 0.19); border-radius: 50%; box-sizing: border-box; height: 32px; margin-left: 2%; width: 32px; }
+#hue { height: 100%; margin-left: 6%; position: relative; width: 130px; }
+#hues {
+  border-radius: 2px; height: 12px; margin-top: 7%; width: 100%;
+  background: linear-gradient(to right, #f00 1%, #f0f 17%, #00f 33%, #0ff 50%, #0f0 67%, #ff0 83%, #f00 99%);
+}
+.ring { border: 2px solid #ffffff; border-radius: 50%; box-shadow: 0px 0px 4px rgba(0, 0, 0, 0.4); box-sizing: border-box; position: absolute; }
+.ring:focus { box-shadow: 0px 0px 0px 2px; color: -webkit-focus-ring-color; outline: none; }
+#well > .ring { height: 12px; width: 12px; }
+#hue > .ring { height: 16px; margin-top: 7%; width: 16px; }
+.manual { height: 28%; min-height: 0; }
+.values { display: flex; flex-direction: row; height: 32px; margin-left: 10%; margin-top: 2%; width: 171px; }
+input {
+  background: #ffffff; border: 1px solid #cecece; border-radius: 2px; box-sizing: border-box; font-family: inherit; font-size: 14px; min-width: 0;
+  text-align: center; text-transform: uppercase;
+}
+.values > input:not(:first-child) { margin-left: 4%; }
+#picker .format { border-radius: 2px; display: flex; flex-direction: row; height: 24px; margin-left: 10%; margin-top: 2%; width: 200px; }
+#picker .format:hover { background-color: #f7f7f7; }
+.icon { display: flex; align-items: center; }
+.label { border-radius: 2px; display: flex; flex-direction: row; font-size: 12px; height: 24px; width: 172px; }
+.label > div { align-items: center; display: flex; flex-direction: row; height: 24px; justify-content: center; width: 172px; }
+#list { background-color: white; float: left; border: 1px solid #bfbfbf; padding: 8px 8px 4px 8px; }
+#swatches { width: 130px; max-height: 78px; overflow: auto; display: flex; flex-flow: row wrap; align-items: center; margin: 4px; }
+#swatches.long { width: 134px; }
+#swatches::-webkit-scrollbar { width: 4px; }
+#swatches::-webkit-scrollbar-thumb { background-color: #cecece; border-radius: 2px; }
+.swatch {
+  float: left; width: 18px; height: 18px; margin: 3px; padding: 0; box-sizing: content-box; border: 1px solid rgba(0, 0, 0, 0.19); border-radius: 2px;
+}
+.swatch:focus { border: 1px solid #000000; outline: solid 2px -webkit-focus-ring-color; outline-offset: -2px; }
+#list .other {
+  width: 100%; background-color: #ffffff; border-color: transparent; border-radius: 2px; color: #000000; font-size: 12px; line-height: 16px; margin: 0;
+  text-align: left;
+}
+#list .other:hover { background-color: #f3f3f3; }

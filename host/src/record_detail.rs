@@ -250,6 +250,7 @@ fn input_value(l: &mut Lines, i: &Input) {
         Some(LeafKind::Number) => "a number from ",
         Some(LeafKind::Boolean) => "true or false from ",
         Some(LeafKind::File) => "a file from ",
+        Some(LeafKind::Json) => "a list or an object from ",
         Some(LeafKind::Null | LeafKind::Unknown) | None => "from ",
     };
     let tone = match (i.attacker, &i.example) {
@@ -899,6 +900,7 @@ pub fn tests_row() -> ApiRow {
     let span = |text: Option<&str>, unknown| Span {
         text: text.map(str::to_owned),
         unknown: Some(unknown),
+        ..Span::default()
     };
     ApiRow {
         partition: "https://a.test".to_owned(),

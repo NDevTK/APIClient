@@ -1,6 +1,6 @@
 //! HTML §4.10 Forms: what a control has beside its attributes, once something other than those said it.
 
-use crate::node::Node;
+use crate::node::{self, Node};
 use renderer_heap::{Mem, Ref, Value, record};
 
 record! {
@@ -20,6 +20,41 @@ record! {
         /// that a key went to in its open picker, or 0.
         pub start: u32,
         pub end: u32,
+        /// Of a control for dates or times, once the person wrote in it or was in one of its fields.
+        pub edit: Ref<Edit>,
+    }
+}
+
+/// What stands for a field without a number in `Edit::fields`, and for one that the control does not have.
+pub const NO_NUMBER: i32 = -1;
+pub const NO_FIELD: i32 = -2;
+
+record! {
+    /// What the person does with the fields of a control for dates or times.
+    pub struct Edit = 165 {
+        /// 1 where `fields` are what stands in it. The value says that otherwise.
+        pub is_own: u16,
+        /// The part that has the focus, 0 for the first field.
+        pub part: u32,
+        pub fields: [i32; 9],
+        /// See `Typed`.
+        pub repeats: u32,
+        /// The keys that write in the field that has the focus, or a hole.
+        pub typed: Value,
+        pub typed_at: f64,
+    }
+}
+
+impl Edit {
+    /// That of the element, made where there is none.
+    pub fn of(mem: &mut Mem, r: Ref<Node>) -> Ref<Edit> {
+        let known = node::control(mem, r).and_then(|held| held.edit.some());
+        known.unwrap_or_else(|| {
+            let (edit, new) = mem.make::<Edit>(0);
+            (new.fields, new.typed) = ([NO_NUMBER; 9], Value::HOLE);
+            node::control_mut(mem, r).edit = edit;
+            edit
+        })
     }
 }
 
@@ -46,6 +81,8 @@ pub mod flag {
     pub const GIVES: u16 = 1 << 11;
     /// Of a select: its picker is open.
     pub const OPEN: u16 = 1 << 12;
+    /// Of a field: its `selectionchange` waits.
+    pub const TELLS: u16 = 1 << 13;
 }
 
 impl Control {

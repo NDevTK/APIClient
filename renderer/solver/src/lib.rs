@@ -9,6 +9,7 @@ mod breakout;
 mod explorer;
 mod fact;
 mod in_place;
+mod literals;
 mod network;
 mod person;
 mod pictures;
@@ -19,7 +20,9 @@ pub mod record;
 mod recorder;
 mod sources;
 mod stand;
+mod stands;
 mod step;
+mod structure;
 mod table;
 mod tally;
 mod trail;
@@ -36,8 +39,8 @@ pub use pictures::Shown;
 pub use renderer_heap::{Counting, taken};
 pub use renderer_page::picture::{Further, Picture, ScrollArea};
 pub use renderer_page::{
-    Act, Aim, Answer, Area, Around, Asks, Became, Browser, Client, Comes, Destination, Ends, Entry,
-    Filter, Flags, Framing, Happened, Heard, Hints, How, Images, Keys, Noted, Pointer, Post, Reply,
-    Says, Sent, Visit, Wants, Window, fragment_of, others, picker,
+    Act, Aim, Answer, Area, Around, Asks, Became, Browser, Choice, Client, Comes, Destination,
+    Ends, Entry, File, Filter, Flags, Framing, Happened, Heard, Hints, How, Images, Keys, Noted,
+    Pointer, Post, Reply, Says, Sent, Visit, Wants, Window, fragment_of, others, picker,
 };
 pub use step::{Key, Step};

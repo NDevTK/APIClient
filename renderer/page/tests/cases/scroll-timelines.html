@@ -1,0 +1,85 @@
+<!doctype html>
+<style>
+body { margin: 0; height: 1300px; position: relative; font: 10px/1 Ahem }
+@keyframes goes { from { margin-left: 0px } to { margin-left: 1000px } }
+@keyframes ends { to { margin-left: 1000px } }
+.of > * { animation: goes linear both; height: 1px; width: 1px }
+.of { position: fixed; top: 0; left: 0 }
+#root { animation-timeline: scroll(root) }
+#plain { animation-timeline: scroll() }
+#lengths { animation-timeline: scroll(); animation-range: 100px 600px }
+#parts { animation-timeline: scroll(root block); animation-range: 25% 75% }
+#from { animation-timeline: scroll(root); animation-range: 0 200px; animation-fill-mode: none }
+#seconds { animation-timeline: scroll(root); animation-duration: 2s; animation-delay: 1s }
+#twice { animation-timeline: scroll(root); animation-iteration-count: 2; animation-direction: alternate }
+#nothing { animation-timeline: scroll(root); animation-duration: 0s }
+#none { animation-timeline: none }
+#across { animation-timeline: scroll(root inline) }
+#still { animation-timeline: scroll(self) }
+#back { animation-timeline: scroll(root); animation-direction: reverse }
+#rests { animation-timeline: scroll(root); animation-play-state: paused }
+#missing { animation-timeline: --nobody }
+#box { position: absolute; top: 500px; width: 100px; height: 100px; overflow: auto; scroll-timeline: --box; }
+#tall { height: 500px; width: 300px }
+#inner { animation: goes linear both; animation-timeline: scroll(); width: 1px; height: 1px }
+#named { animation: goes linear both; animation-timeline: --box; width: 1px; height: 1px }
+#inline { animation: goes linear both; animation-timeline: scroll(x); width: 1px; height: 1px }
+body { timeline-scope: --seen, --side }
+#seen { position: absolute; top: 700px; height: 100px; width: 50px; view-timeline-name: --seen }
+#self { position: absolute; top: 700px; left: 60px; height: 100px; width: 50px; animation: goes linear both; animation-timeline: view() }
+#inset { position: absolute; top: 700px; left: 120px; height: 100px; width: 50px; animation: goes linear both; animation-timeline: view(50px 20%) }
+#high { position: absolute; top: 700px; left: 180px; height: 500px; width: 50px; animation: goes linear both; animation-timeline: view(); animation-range: contain }
+#cover { animation-timeline: --seen }
+#contain { animation-timeline: --seen; animation-range: contain }
+#entry { animation-timeline: --seen; animation-range: entry }
+#exit { animation-timeline: --seen; animation-range: exit 20% exit 80% }
+#crosses { animation-timeline: --seen; animation-range: entry-crossing 10px exit-crossing 50% }
+#scrolls { animation-timeline: --seen; animation-range: scroll }
+#only { animation-timeline: --seen; animation-range: entry 100% cover 300px }
+</style>
+<div class="of"><p id="root"><p id="plain"><p id="lengths"><p id="parts"><p id="from"><p id="seconds"><p id="twice"><p id="nothing"><p id="none"><p id="across"><p id="still"><p id="back"><p id="rests"><p id="missing">
+<p id="cover"><p id="contain"><p id="entry"><p id="exit"><p id="crosses"><p id="scrolls"><p id="only"></div>
+<div id="box"><div id="tall"><div id="inner"></div><div id="named"></div><div id="inline"></div></div></div>
+<div id="seen"></div><div id="self"></div><div id="inset"></div><div id="high"></div>
+<script>/*print*/
+const all = ["root", "plain", "lengths", "parts", "from", "seconds", "twice", "nothing", "none", "across", "still", "back", "rests", "missing", "inner", "named", "inline",
+  "cover", "contain", "entry", "exit", "crosses", "scrolls", "only", "self", "inset", "high"];
+const say = when => print(when, all.map(id => id + " " + Math.round(parseFloat(getComputedStyle(document.getElementById(id)).marginLeft) * 10) / 10).join(", "));
+const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+for (const kind of ["animationstart", "animationend", "animationcancel"]) addEventListener(kind, event => { if (["root", "from", "entry"].includes(event.target.id)) print("  " + kind, event.target.id); });
+onload = async () => {
+  await frame();
+  for (const at of [0, 50, 250, 500, 640, 720, 780, 1000]) {
+    scrollTo(0, at);
+    box.scrollTo(at / 10, at / 2);
+    await frame();
+    say("at " + at);
+  }
+  scrollTo(0, 0);
+  await frame();
+  say("back");
+  // Chrome 159 keeps the end of the range `scroll` as it was where the page grows.
+  all.splice(all.indexOf("scrolls"), 1);
+  document.body.style.height = "2300px";
+  scrollTo(0, 500);
+  await frame();
+  say("longer");
+  root.style.animationTimeline = "auto";
+  plain.style.animationRange = "50% 100%";
+  box.style.scrollTimelineName = "none";
+  await frame();
+  say("other");
+  const late = document.createElement("div");
+  late.style.cssText = "animation: goes linear both; animation-timeline: scroll(root)";
+  document.body.append(late);
+  const [other] = late.getAnimations();
+  print(getComputedStyle(late).marginLeft, other.playState, other.pending);
+  await frame();
+  print(getComputedStyle(late).marginLeft, other.playState, other.pending);
+  other.cancel();
+  await frame();
+  print(getComputedStyle(late).marginLeft, other.playState, other.pending);
+  const [animation] = lengths.getAnimations();
+  print(animation.playState, animation.effect.getTiming().duration, animation.effect.getTiming().fill, animation.timeline === document.timeline, missing.getAnimations().length, document.getAnimations().length);
+};
+</script>

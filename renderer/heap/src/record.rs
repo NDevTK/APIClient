@@ -239,6 +239,26 @@ impl Kind {
             trace: |words, tracer| words_as::<T>(words).trace(tracer),
         }
     }
+
+    /// Does not compile where two record types of these lists have one kind. Each crate chooses the numbers of its own, so whoever puts the
+    /// lists of several into one heap asks this in a constant.
+    pub const fn are_apart(lists: &[&[Kind]]) {
+        let mut is_taken = [false; 256];
+        let mut list = 0;
+        while list < lists.len() {
+            let mut at = 0;
+            while at < lists[list].len() {
+                let kind = lists[list][at].kind as usize;
+                assert!(
+                    !is_taken[kind],
+                    "two record types have one kind: look for its number, `struct Name = number`"
+                );
+                is_taken[kind] = true;
+                at += 1;
+            }
+            list += 1;
+        }
+    }
 }
 
 /// The record of type `T` that `words`, all of them, are: called while a world's tables are borrowed, so that nobody

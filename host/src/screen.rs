@@ -6,10 +6,13 @@ use std::cell::RefCell;
 
 use raster::path::{Area, Rect};
 
+use crate::download_box;
+use crate::downloads;
+use crate::find_bar;
 use crate::lettering::{Sheet, plain};
-use crate::page_dialog;
+use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
-use crate::solving::PageId;
+use crate::solving::Root;
 use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
@@ -20,7 +23,7 @@ pub struct Shown {
     pub tabs: Vec<TabShown>,
     /// The one before the person, and its page.
     pub active: TabId,
-    pub front: Option<PageId>,
+    pub front: Option<Root>,
     /// The address as the person edits it; None while they do not.
     pub editing: Option<TextEdit>,
     pub can_back: bool,
@@ -31,10 +34,14 @@ pub struct Shown {
     pub refused: Option<String>,
     /// Whether the solver panel stands beside the page, which it covers no part of.
     pub is_panel_open: bool,
+    /// The window has the whole screen, and the page all of it.
+    pub is_full: bool,
     /// Whether its process ended and is not started again by itself.
     pub is_panel_gone: bool,
     /// What the page asks the person.
     pub dialog: Option<page_dialog::Shown>,
+    pub downloads: Vec<downloads::Line>,
+    pub find: Option<find_bar::Shown>,
     /// How many attacks and how many requests the solver has.
     pub findings: usize,
     pub requests: usize,
@@ -74,8 +81,6 @@ pub enum Page {
     Runs,
     /// Its renderer ended before its work was done.
     Crashed,
-    /// A document of another type than HTML, by its MIME type.
-    Other(String),
     /// Why the address shows none.
     Failed(String),
 }
@@ -93,8 +98,18 @@ pub enum Act {
     NewTab,
     /// Opens or closes the solver panel, as F12 does.
     TogglePanel,
-    /// Answers the page's dialog, by OK or not.
+    /// Ends the download of this number, or takes the line of one that is over away.
+    EndsDownload(u32),
+    /// Acts in the bar that finds words.
+    Find(find_bar::Part),
+    /// Answers the dialog over the page, by OK or not.
     Answers(bool),
+    /// The person writes into this one of its fields.
+    DialogField(usize),
+    /// Something of its list: a press on this row, or on the button beside the others, or so many rows on by the wheel.
+    DialogRow(usize),
+    DialogOther,
+    DialogTurn(i32),
 }
 
 pub const PAPER: u32 = 0x00ff_ffff;
@@ -132,8 +147,11 @@ pub struct Parts {
 }
 
 impl Parts {
-    /// Of a window whose panel the person gave this width.
-    pub fn of([width, height]: [u32; 2], scale: f64, wanted: Option<f64>) -> Parts {
+    /// Of a window whose panel the person gave this width. `is_full`: it has the whole screen, and neither the tabs nor the toolbar are seen.
+    ///
+    /// Residual. Not covered: Chrome's words on how to leave it, which stand over the page for a while. The next diff builds: them, over the page as a
+    /// dialog is. Absence shows as: a person who does not know of F11.
+    pub fn of([width, height]: [u32; 2], scale: f64, wanted: Option<f64>, is_full: bool) -> Parts {
         let panel = panel_width(f64::from(width) / scale, wanted) * scale;
         let line = (scale.round() as u32).max(1);
         let edge = (f64::from(width) - panel).round().max(0.0) as u32;
@@ -141,7 +159,10 @@ impl Parts {
             width,
             height,
             scale,
-            top: toolbar::height(scale).min(height),
+            top: match is_full {
+                true => 0,
+                false => toolbar::height(scale).min(height),
+            },
             edge: edge.saturating_sub(line),
             line,
         }
@@ -195,6 +216,8 @@ pub struct Screen {
     bar: toolbar::Places,
     sheet: Sheet,
     dialog: Option<page_dialog::Layout>,
+    downloads: Option<download_box::Layout>,
+    find: Option<find_bar::Layout>,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
 }
@@ -208,20 +231,30 @@ impl Screen {
             bar,
             sheet,
             dialog: None,
+            downloads: None,
+            find: None,
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
         let dialog = shown.dialog.as_ref();
         screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale));
+        let find = shown.find.as_ref();
+        screen.downloads = download_box::Layout::of(&shown.downloads, page, parts.scale);
+        // Beside what is said of the downloads.
+        let beside = screen
+            .downloads
+            .as_ref()
+            .map_or(0, download_box::Layout::width);
+        let room = Place {
+            width: page.width.saturating_sub(beside),
+            ..page
+        };
+        screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale));
         let (title, said) = match &shown.page {
             Page::None | Page::Runs => ("", String::new()),
             Page::Crashed => (
                 "This page stopped",
                 "The process that ran it ended. Reload to try again.".to_owned(),
-            ),
-            Page::Other(kind) => (
-                "",
-                format!("A document of the type {kind} is not shown yet."),
             ),
             // Chrome's words for a refused connection.
             Page::Failed(why) => ("This site can\u{2019}t be reached", why.clone()),
@@ -267,8 +300,21 @@ impl Screen {
 
     /// What the person's act at this window pixel asks.
     pub fn at(&self, (x, y): (f64, f64)) -> Option<Act> {
-        if let Some(is_ok) = self.dialog.as_ref().and_then(|of| of.at((x, y))) {
-            return Some(Act::Answers(is_ok));
+        if let Some(find) = self.find.as_ref().filter(|of| of.holds((x, y))) {
+            return find.at((x, y)).map(Act::Find);
+        }
+        if self.is_over_page((x, y)) {
+            let downloads = self.downloads.as_ref();
+            return downloads
+                .and_then(|of| of.at((x, y)))
+                .map(Act::EndsDownload);
+        }
+        match self.dialog.as_ref().and_then(|of| of.at((x, y))) {
+            Some(Part::Button(is_ok)) => return Some(Act::Answers(is_ok)),
+            Some(Part::Field(place)) => return Some(Act::DialogField(place)),
+            Some(Part::Row(place)) => return Some(Act::DialogRow(place)),
+            Some(Part::Other) => return Some(Act::DialogOther),
+            None => {}
         }
         let holds = |area: &Rect| {
             (f64::from(area.left)..f64::from(area.right)).contains(&x)
@@ -282,10 +328,27 @@ impl Screen {
         self.dialog.is_some()
     }
 
-    /// Draws the page's dialog over what is there.
-    pub fn paint_dialog(&self, target: &mut [u32], page: Place) {
+    /// Whether something of the browser's own stands over the page.
+    pub fn covers(&self) -> bool {
+        self.dialog.is_some() || self.downloads.is_some() || self.find.is_some()
+    }
+
+    /// Whether what is at this place over the page hears nothing of the page's.
+    pub fn is_over_page(&self, at: (f64, f64)) -> bool {
+        self.downloads.as_ref().is_some_and(|of| of.holds(at))
+            || self.find.as_ref().is_some_and(|of| of.holds(at))
+    }
+
+    /// Draws what stands over the page over what is there.
+    pub fn paint_over(&self, target: &mut [u32], page: Place) {
         if let Some(dialog) = &self.dialog {
             dialog.paint(target, self.parts.width, page);
+        }
+        if let Some(downloads) = &self.downloads {
+            downloads.paint(target, self.parts.width);
+        }
+        if let Some(find) = &self.find {
+            find.paint(target, self.parts.width);
         }
     }
 
@@ -345,8 +408,11 @@ mod tests {
             page: Page::Runs,
             refused: None,
             is_panel_open: true,
+            is_full: false,
             is_panel_gone: false,
             dialog: None,
+            downloads: Vec::new(),
+            find: None,
             findings: 0,
             requests: 2,
             is_early: false,
@@ -355,7 +421,7 @@ mod tests {
 
     #[test]
     fn an_act_finds_what_it_is_on() {
-        let screen = Screen::of(&shown(), Parts::of([1200, 800], 1.0, None));
+        let screen = Screen::of(&shown(), Parts::of([1200, 800], 1.0, None, false));
         let bar = |x: f64| screen.at((x, 58.0));
         assert_eq!(bar(20.0), Some(Act::Back));
         assert_eq!(bar(300.0), Some(Act::Address));
@@ -375,7 +441,7 @@ mod tests {
     /// The panel's edge is where the panel begins, and is taken hold of below the toolbar alone.
     #[test]
     fn the_panel_has_an_edge() {
-        let parts = Parts::of([1200, 800], 1.0, Some(480.0));
+        let parts = Parts::of([1200, 800], 1.0, Some(480.0), false);
         let (page, panel) = (parts.page(true), parts.panel());
         assert_eq!((page.width, panel.left, panel.width), (719, 720, 480));
         assert_eq!((page.top, page.height), (panel.top, panel.height));
@@ -398,20 +464,29 @@ mod tests {
         ] {
             let shown = Shown {
                 editing: Some(TextEdit::of("https://b.test/")),
+                downloads: vec![downloads::Line {
+                    number: 1,
+                    name: "a.txt".to_owned(),
+                    said: "1.0 KB".to_owned(),
+                    is_running: false,
+                }],
                 page: Page::Crashed,
                 is_panel_gone: true,
                 dialog: Some(page_dialog::Shown {
                     title: "a.test says".to_owned(),
                     said: "one\ntwo".to_owned(),
-                    is_alert: false,
-                    field: Some(TextEdit::of_all("three")),
+                    ok: "OK",
+                    may_cancel: true,
+                    fields: vec![page_dialog::Field::plain(TextEdit::of_all("three"))],
+                    rows: None,
+                    at: 0,
                 }),
                 ..shown()
             };
-            let screen = Screen::of(&shown, Parts::of(size, scale, None));
+            let screen = Screen::of(&shown, Parts::of(size, scale, None, false));
             let mut target = vec![0; (size[0] * size[1]) as usize];
             screen.paint(&mut target);
-            screen.paint_dialog(&mut target, screen.parts.page(true));
+            screen.paint_over(&mut target, screen.parts.page(true));
             assert!(!target.contains(&0), "{size:?}");
         }
     }

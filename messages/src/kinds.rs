@@ -155,9 +155,28 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 19,
+        /// The next bytes of a `visit::Stores` for the document, and whether they are the last, as `Content` has them.
+        Stores {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 40,
+        /// The next bytes of a text that the person pastes into the document, and whether they are the last. Nothing else brings a page what is on
+        /// the system's clipboard.
+        Pasted {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 23,
         /// An address that a redirect led the request to did not match the `AskGuard` of this place among its own, from 0 on. The answer comes
         /// behind these: that it failed where the guard is one to enforce. The address itself is not told.
         Violates { request: Request, guard: u32, } = 18,
+        /// A file that the person chose for a control of this document, of this name and type, changed last so many milliseconds after 1970 began. Its
+        /// bytes follow, and behind the last file `Input::Chosen`.
+        File { document: Document, name: Str<1024>, kind: Str<256>, modified: u64, } = 41,
+        FileBytes { document: Document, bytes: Bytes<{ ToRenderer::BODY }>, } = 42,
     }
 }
 
@@ -225,6 +244,8 @@ choice! {
             policy: Policy,
             /// Fetch §2.2.5 "initiator" is "prefetch".
             is_prefetch: bool,
+            /// Fetch §2.2.5 "keepalive": it goes on when the document that asks is left.
+            keepalive: bool,
             /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer.
             frame: Option<FrameOf>,
             integrity: Str<{ 8 * 1024 }>,

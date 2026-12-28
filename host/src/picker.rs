@@ -17,8 +17,8 @@ use crate::solving::{PageId, Root};
 /// A picker that a page asks for.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Offer {
-    /// The page of the tab, and its document that is in the tab's window or in that of a frame, with the field.
-    pub top: PageId,
+    /// The document of the tab, and that of the field's renderer that is it or a frame of it shows.
+    pub top: Root,
     pub of: Root,
     /// By this that page knows it.
     pub number: u32,
@@ -28,6 +28,8 @@ pub struct Offer {
     /// How much wider it is where it is lower than that.
     pub bar: u32,
     pub is_rtl: bool,
+    /// The page has the keys all the while, and the pointer where that is elsewhere.
+    pub is_loose: bool,
 }
 
 /// What the person does with it.
@@ -151,13 +153,14 @@ mod tests {
 
     fn offer(size: [u32; 2], is_rtl: bool) -> Offer {
         Offer {
-            top: PageId::for_test(1),
+            top: (PageId::for_test(1), Document(1)),
             of: (PageId::for_test(1), Document(1)),
             number: 1,
             field: area([0; 4]),
             size,
             bar: 15,
             is_rtl,
+            is_loose: false,
         }
     }
 

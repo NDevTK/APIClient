@@ -1,10 +1,10 @@
 //! The one picker that the window may have open, as the zone knows it: which document asked for it, and by which number the window's pictures and
 //! the person's acts go to it. `crate::picker` has where it stands.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use apiclient_messages::Document;
-use apiclient_messages::visit::{Input, Picks, Size};
+use apiclient_messages::visit::{Act, Input, Picks, Size};
 use raster::path::Area;
 
 use super::{DOCUMENT, PageId, Root, Solving, State};
@@ -21,11 +21,17 @@ pub(super) struct Picker {
     number: u32,
     /// What it is to the renderer, once the window has a place for it.
     document: Option<Document>,
+    /// Its page has the keys all the while.
+    is_loose: bool,
 }
 
 impl Picker {
     pub fn is_of(&self, page: PageId) -> bool {
         self.root.0 == page
+    }
+
+    pub fn root(&self) -> Root {
+        self.root
     }
 
     pub fn document(&self) -> Option<Document> {
@@ -41,10 +47,12 @@ impl Solving {
         let root = (page, own.outer_of(of));
         let is_active = own.pressed.is_some_and(|at| at.elapsed() < ACTIVE);
         self.leaves_picker();
+        let tabs = self.top_of(root)?;
         self.picker = Some(Picker {
             root,
             number: asked.number,
             document: None,
+            is_loose: asked.is_loose,
         });
         if !is_active {
             self.leaves_picker();
@@ -58,7 +66,7 @@ impl Solving {
         ]
         .map(|at| side(at.into()));
         Some(Offer {
-            top: self.top_of(page),
+            top: tabs,
             of: root,
             number: asked.number,
             field: Area {
@@ -70,6 +78,7 @@ impl Solving {
             size: [asked.size.width, asked.size.height],
             bar: asked.bar,
             is_rtl: asked.is_rtl,
+            is_loose: asked.is_loose,
         })
     }
 
@@ -90,6 +99,11 @@ impl Solving {
             Picked::Left(..) => self.leaves_picker(),
             Picked::Pointer(_, _, pointer) => {
                 if let Some(document) = document {
+                    // HTML §6.4.2: an act in the picker is one in the page, which may ask for another by it.
+                    let is_press = matches!(pointer.act, Act::Press { .. });
+                    if let Some(own) = self.pages.get_mut(&page).filter(|_| is_press) {
+                        own.pressed = Some(Instant::now());
+                    }
                     self.tells(page, document, Input::Pointer { pointer });
                 }
             }
@@ -132,10 +146,10 @@ impl Solving {
     }
 
     /// Where the keys go that this page would have: to the picker, which has them as long as it is open.
-    pub(super) fn picker_with_keys(&self, page: PageId) -> Option<Root> {
-        let own = self.picker.as_ref()?;
+    pub(super) fn picker_with_keys(&self, by: Root) -> Option<Root> {
+        let own = self.picker.as_ref().filter(|own| !own.is_loose)?;
         let document = own.document?;
-        (self.top_of(own.root.0) == self.top_of(page)).then_some((own.root.0, document))
+        (self.tab_of(own.root) == self.tab_of(by)).then_some((own.root.0, document))
     }
 
     /// It is gone with the document that its field is in.
@@ -147,8 +161,7 @@ impl Solving {
                     .visit
                     .as_ref()
                     .is_some_and(|of| of.state != State::Ends);
-                let is_first = root == (page.top, DOCUMENT);
-                is_live && (is_first || page.roots.contains_key(&root.1))
+                is_live && page.roots.contains_key(&root.1)
             })
         };
         if self.picker.as_ref().is_some_and(|own| !is_there(own.root)) {

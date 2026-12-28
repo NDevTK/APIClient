@@ -6,6 +6,7 @@ use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, Ground, TILES, Tile, UNSHOWN};
 use apiclient_messages::records::{Finding, Long, Step, Words};
 use apiclient_messages::streams::Comes;
+use apiclient_messages::visit::Input;
 use apiclient_messages::{
     Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
 };
@@ -251,6 +252,16 @@ impl Conversation {
                 document,
                 last: true,
                 ..
+            }
+            | ToRenderer::Stores {
+                document,
+                last: true,
+                ..
+            }
+            | ToRenderer::Pasted {
+                document,
+                last: true,
+                ..
             } => {
                 let page = self.page(*document);
                 let state = self.documents.get(&page);
@@ -258,6 +269,14 @@ impl Conversation {
                 let is_visit = self.paths.get(&page) == Some(&Paths::Visit);
                 assert!(stands && is_visit, "{document:?} has no person before it");
                 *self.inputs.entry(page).or_default() += 1;
+                if let ToRenderer::Input {
+                    input: Input::Stands { document, .. },
+                    ..
+                } = message
+                {
+                    let was = self.pages.insert(*document, page);
+                    assert!(was.is_none(), "{document:?} is known");
+                }
                 return;
             }
             ToRenderer::Joins { document, page, .. }
@@ -281,7 +300,14 @@ impl Conversation {
                 }
                 return;
             }
-            ToRenderer::Content { .. } | ToRenderer::Posted { .. } => return,
+            ToRenderer::Content { .. }
+            | ToRenderer::Posted { .. }
+            | ToRenderer::Stores { .. }
+            | ToRenderer::Pasted { .. }
+            | ToRenderer::File { .. }
+            | ToRenderer::FileBytes { .. } => {
+                return;
+            }
             ToRenderer::Commit {
                 document, paths, ..
             } => {
@@ -559,7 +585,12 @@ impl Conversation {
         };
         let questions = self.questions.entry(document).or_default();
         let last = match long {
-            Long::Record { record } => record.needs,
+            Long::Record { record } => {
+                if record.body.as_ref().is_some_and(|body| !body.is_whole()) {
+                    return Err(Broken::Order(document));
+                }
+                record.needs
+            }
             Long::Question { question } => {
                 let names = question.of.iter().flat_map(|part| part.from.iter());
                 let mut names = names.map(|place| place.source as usize);
@@ -660,7 +691,7 @@ mod tests {
     use apiclient_messages::picture::{Area, Layer, Number, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
-    use apiclient_messages::visit::{Input, Owner, Size};
+    use apiclient_messages::visit::{Owner, Size};
     use apiclient_messages::windows::Navigable;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
@@ -757,6 +788,7 @@ mod tests {
             by: None,
             policy: Policy::Unstated,
             is_prefetch: false,
+            keepalive: false,
             frame: None,
             integrity: Str::new("").unwrap(),
             guards: 0,
@@ -779,6 +811,7 @@ mod tests {
             cache,
             redirect,
             is_prefetch,
+            keepalive,
             integrity,
             guards,
             headers,
@@ -805,6 +838,7 @@ mod tests {
             by: None,
             policy: Policy::Unstated,
             is_prefetch,
+            keepalive,
             frame: Some(FrameOf {
                 window: apiclient_messages::windows::Navigable(1),
                 name: Str::new("").unwrap(),
@@ -1063,6 +1097,7 @@ mod tests {
                 by,
                 policy,
                 is_prefetch,
+                keepalive,
                 frame,
                 integrity,
                 guards,
@@ -1086,6 +1121,7 @@ mod tests {
                 by,
                 policy,
                 is_prefetch,
+                keepalive,
                 frame,
                 integrity,
                 guards,

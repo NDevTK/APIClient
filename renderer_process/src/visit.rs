@@ -3,16 +3,16 @@
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
-    self as told, Area, DIALOG, Delta, Dialog, Did, Header, How, Input as Given, Item, Opens,
-    Owner, Place, Size, Target, Window as Sizes,
+    self as told, Area, Choice, DIALOG, Delta, Dialog, Did, Header, How, Input as Given, Item,
+    Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Did as Done, Entry, Flags, Framing,
-    Happened, Hints, How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed,
-    Visit, Window, others,
+    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done, Entry,
+    Flags, Framing, Happened, Hints, How as Entered, Input, Keys, Left, Noted, Pointer, Says,
+    Sender, Sent, Typed, Visit, Window, others,
 };
 
 /// Units of UTF-16 of a text that a dialog shows, as in Chrome 159.
@@ -63,10 +63,7 @@ impl<'a> Found<'a> {
                 Some(within) => within.windows.iter().map(|of| of.0).collect(),
                 None => Vec::new(),
             },
-            others: match &of.within {
-                Some(within) => within.others.iter().map(became).collect(),
-                None => Vec::new(),
-            },
+            others: of.others.iter().map(became).collect(),
             languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
             brands: of
                 .browser
@@ -119,11 +116,12 @@ impl<'a> Found<'a> {
             secret: Some(self.of.secret),
             is_plain,
             is_apart: self.of.apart,
+            is_isolated: self.of.isolated,
             encoding,
+            others: &self.others,
             within: self.of.within.as_ref().map(|of| Around {
                 origins: &self.origins,
                 windows: &self.windows,
-                others: &self.others,
                 sandbox: Flags::held(of.sandbox),
                 base: &of.base,
                 own: &of.own,
@@ -138,7 +136,7 @@ fn size(of: &Size) -> [u32; 2] {
     [of.width, of.height]
 }
 
-fn sizes(of: &Sizes) -> Window {
+pub fn sizes(of: &Sizes) -> Window {
     Window {
         view: size(&of.page),
         outer: size(&of.whole),
@@ -157,7 +155,34 @@ fn sizes(of: &Sizes) -> Window {
 pub fn done(own: u32, input: &Given) -> Input {
     match input {
         Given::Window { window } => Input::Window(own, sizes(window)),
+        Given::AsksToLeave => Input::AsksToLeave(own),
         Given::Retires => Input::Retires(own),
+        Given::Finds { number, text } => Input::Finds {
+            window: own,
+            number: *number,
+            text: text.to_string(),
+        },
+        Given::FindsNext {
+            number,
+            is_on,
+            is_anew,
+            wraps,
+        } => Input::FindsNext {
+            window: own,
+            number: *number,
+            how: [*is_on, *is_anew, *wraps],
+        },
+        Given::EndsFind { selects } => Input::EndsFind {
+            window: own,
+            selects: *selects,
+        },
+        Given::Menu { choice } => Input::Menu(match choice {
+            Choice::Copies => Chosen::Copies,
+            Choice::Cuts => Chosen::Cuts,
+            Choice::SelectsAll => Chosen::SelectsAll,
+            Choice::OpensLink => Chosen::OpensLink,
+            Choice::OpensImage => Chosen::OpensImage,
+        }),
         Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
@@ -190,6 +215,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             delta: [by.0, by.1],
         },
         Given::Touches => Input::Touched,
+        Given::Stops => Input::Stops(own),
         Given::Answers {
             number,
             is_ok,
@@ -199,7 +225,10 @@ pub fn done(own: u32, input: &Given) -> Input {
             is_ok: *is_ok,
             text: text.to_string(),
         },
+        Given::Stands { .. } => unreachable!("the document takes it: `Document::stands`"),
+        Given::Chosen { .. } => unreachable!("the document takes it: `Document::person`"),
         Given::Key { key } => Input::Key(Typed {
+            act: key.act,
             is_down: key.is_down,
             key: key.key.to_string(),
             code: key.code.to_string(),
@@ -234,6 +263,19 @@ fn became(of: &Change) -> Became {
             window: window.0,
             origin: origin.to_string(),
         },
+        Change::Opens {
+            window,
+            opener,
+            name,
+        } => Became::Opens {
+            window: window.0,
+            opener: opener.map(|of| of.0),
+            name: name.to_string(),
+        },
+        Change::Opener { window, opener } => Became::Opener {
+            window: window.0,
+            opener: opener.map(|of| of.0),
+        },
     }
 }
 
@@ -258,6 +300,19 @@ fn change(of: Became) -> Change {
         Became::Leaves { window } => Change::Leaves {
             window: Navigable(window),
         },
+        Became::Opens {
+            window,
+            opener,
+            name,
+        } => Change::Opens {
+            window: Navigable(window),
+            opener: opener.map(Navigable),
+            name: Str::cut(&name),
+        },
+        Became::Opener { window, opener } => Change::Opener {
+            window: Navigable(window),
+            opener: opener.map(Navigable),
+        },
         Became::Shows { .. } => unreachable!("a renderer says no origin"),
     }
 }
@@ -279,6 +334,32 @@ pub fn posted(of: Posted) -> Input {
         },
         value: of.value.to_vec(),
         ports: of.ports.iter().map(|port| port.0).collect(),
+    }
+}
+
+/// What the stores of the document in this window have by another.
+pub fn stored(window: u32, stores: Stores) -> Input {
+    match stores {
+        Stores::Cookies { all, written } => Input::Cookies {
+            window,
+            all: all.iter().map(|cookie| cookie.to_string()).collect(),
+            written,
+        },
+        Stores::Stored {
+            area,
+            key,
+            value,
+            by,
+        } => Input::Stored {
+            window,
+            kind: match area {
+                Area::Local => Kind::Local,
+                Area::Session => Kind::Session,
+            },
+            key: key.map(|key| key.to_string()),
+            value: value.map(|value| value.to_string()),
+            by: by.to_string(),
+        },
     }
 }
 
@@ -312,6 +393,9 @@ fn points(of: &told::Pointer) -> Pointer {
         act: match of.act {
             told::Act::Move => Act::Move,
             told::Act::Leave => Act::Leave,
+            // Residual. Not covered: a document that hears where the pointer is and of no move. The next diff builds: that act in the page's own.
+            // Absence shows as: a move behind a drag out of a frame that Chrome has none of.
+            told::Act::Over => Act::Move,
             told::Act::Press { button, clicks } => Act::Press(button, clicks),
             told::Act::Release { button, clicks } => Act::Release(button, clicks),
             told::Act::Wheel { by } => Act::Wheel(pair(by)),
@@ -425,6 +509,44 @@ fn happened(of: Happened) -> Option<Did> {
             said: shown(said),
             first: shown(first),
         },
+        Happened::Saves(of) => Did::Saves {
+            file: told::Saved {
+                number: of.number,
+                from: of.from,
+                whole: of.whole,
+                name: Str::new(of.name)?,
+                address: Str::new(of.address)?,
+                kind: Str::new(of.kind)?,
+                bytes: Bytes::new(of.bytes)?,
+            },
+        },
+        Happened::MayLeave(asks) => Did::MayLeave { asks },
+        Happened::Found {
+            number,
+            count,
+            active,
+        } => Did::Found {
+            number,
+            count,
+            active,
+        },
+        Happened::Menu(of) => {
+            // One whose address is longer than any may be is none here.
+            let address = |of: Option<String>| of.and_then(Str::new);
+            Did::Menu {
+                asked: Menu {
+                    at: Place(of.at[0], of.at[1]),
+                    is_by_key: of.is_by_key,
+                    link: address(of.link),
+                    image: address(of.image),
+                    has_text: of.has_text,
+                    field: of.field,
+                },
+            }
+        }
+        Happened::Copies(text) => Did::Copies {
+            text: Str::new(text)?,
+        },
         Happened::Icon(address) => Did::Icon {
             address: Str::new(address)?,
         },
@@ -458,6 +580,11 @@ fn happened(of: Happened) -> Option<Did> {
                 value: Bytes::new(of.value)?,
             },
         },
+        Happened::Closes(window) => Did::Closes {
+            window: Navigable(window),
+        },
+        Happened::LeavesKey(act) => Did::LeavesKey { act },
+        Happened::Stops => Did::Stops,
         Happened::Focuses { window, is_left } => Did::Focuses {
             window: Navigable(window),
             is_left,
@@ -498,6 +625,7 @@ fn happened(of: Happened) -> Option<Did> {
             size: [width, height],
             bar,
             is_rtl,
+            is_loose,
         } => Did::Picks {
             picker: told::Picks {
                 number,
@@ -510,7 +638,17 @@ fn happened(of: Happened) -> Option<Did> {
                 size: Size { width, height },
                 bar,
                 is_rtl,
+                is_loose,
             },
+        },
+        Happened::Chooses {
+            number,
+            accept,
+            is_several,
+        } => Did::Chooses {
+            number,
+            accept: Str::cut(&accept),
+            is_several,
         },
         Happened::PickerGone(picker) => Did::PickerGone { picker },
         Happened::ContentLoaded => Did::ContentLoaded,
@@ -564,7 +702,10 @@ fn target(sent: Sent, aim: Aim) -> Option<Target> {
         window: Str::new(aim.window)?,
         is_behind: aim.is_behind,
         policy: Str::new(aim.policy)?,
-        is_download: aim.download.is_some(),
+        download: match aim.download {
+            Some(name) => Some(Str::new(name)?),
+            None => None,
+        },
         other: (aim.other != 0).then_some(Navigable(aim.other)),
     })
 }

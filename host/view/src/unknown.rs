@@ -70,18 +70,42 @@ impl Unknown {
     }
 }
 
-/// Part of a text: the page's own, or an unknown's, whose text is its example and None where it has none.
+/// Why a text stands for a value that no path had, the best first.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Why {
+    /// The same key had it in another request of the same thing, or in a reply about that: which.
+    Elsewhere(String),
+    /// The page compares the value with it, or takes it for one.
+    Asked,
+    /// The page's code has it there by default, or in an object that has all members of this one: where.
+    Page(String),
+    /// Nobody's: a filler by what the page does with the value, by its key or by its type, which is to be shown as made up.
+    Made,
+}
+
+/// What a person may put where a value is not known.
 #[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Stands {
+    pub text: String,
+    pub why: Why,
+}
+
+/// Part of a text: the page's own, or an unknown's, whose text is its example and None where it has none.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Span {
     pub text: Option<String>,
     pub unknown: Option<Unknown>,
+    /// The name that the page's code has for the unknown.
+    pub called: Option<String>,
+    /// Only where there is no text.
+    pub stands: Option<Stands>,
 }
 
 impl Span {
     pub fn own(text: impl Into<String>) -> Span {
         Span {
             text: Some(text.into()),
-            unknown: None,
+            ..Span::default()
         }
     }
 
@@ -125,6 +149,7 @@ mod tests {
             Span {
                 text: None,
                 unknown: Some(id),
+                ..Span::default()
             },
         ];
         assert_eq!(spelled(&spans), "/u/{reply 1.user.id}");

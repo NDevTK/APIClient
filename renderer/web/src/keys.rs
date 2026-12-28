@@ -2,17 +2,19 @@
 //! browser does with a key that no listener took: writes in a field (`typing`), goes on to the next stop, clicks, or scrolls. The orders
 //! are Chrome 159's.
 //!
-//! Residual. Not covered: typing into what is `contenteditable`, the fields of dates, the arrows on a radio button, composition,
-//! undoing, and the clipboard. The next diffs build: editing commands on ranges of the document; the parts of a date;
-//! and the paste as an act of the person's of its own. Absence shows as: an editor whose keys are heard and write nothing.
+//! Residual. Not covered: typing into what is `contenteditable`, the arrows on a radio button, composition, and undoing. The next diff
+//! builds: editing commands on ranges of the document. Absence shows as: an editor whose keys are heard and write nothing.
 
+use crate::editing::frame_selection::{self, Moves};
 use crate::member::web;
 use crate::person;
+use crate::picker::suggestions;
 use crate::select_type::{self, Does, Fires};
 use crate::state::States;
 use crate::target::OUTSIDE;
+use crate::temporal::{self, Goes};
 use crate::typing;
-use crate::visit::{Key, Keys};
+use crate::visit::{Happened, Key, Keys, happened};
 use crate::{control, document, event, frames, page_focus, picker, pointer, tasks, view, window};
 use renderer_dom::Node;
 use renderer_dom::focus as kept;
@@ -37,13 +39,19 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
     let texts = [what.key, what.code, what.text];
     let texts = texts.map(|of| Value::name(interpreter.store.name(of).0));
     let numbers = [what.number, what.location].map(|of| Value::int(of as i32));
+    let act = Value::number(what.act.into());
     let is = [what.is_down, what.repeats, alt, control, meta, shift].map(Value::boolean);
-    let cells: Vec<Value> = texts.into_iter().chain(numbers).chain(is).collect();
+    let cells: Vec<Value> = texts
+        .into_iter()
+        .chain(numbers)
+        .chain(is)
+        .chain([act])
+        .collect();
     let cells = List::default().extend(mem, cells);
     let given = Row::value(Row::of(mem, cells));
     // They go to the picker that is open, or to the document that has the focus. Who runs the page knows which of its renderers has that.
     let focused = picker::has_keys(interpreter, mem);
-    let focused = focused.or_else(|| page_focus::focused(interpreter, mem));
+    let focused = focused.or_else(|| page_focus::hears_keys(interpreter, mem));
     let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
     let realm = realm.unwrap_or(interpreter.realm);
     frames::within(interpreter, mem, realm, |interpreter, mem| {
@@ -61,6 +69,7 @@ struct Given {
     is_down: bool,
     repeats: bool,
     keys: Keys,
+    act: u32,
 }
 
 fn given(s: &Step<'_, '_>) -> Given {
@@ -83,6 +92,7 @@ fn given(s: &Step<'_, '_>) -> Given {
             meta: is(9),
             shift: is(10),
         },
+        act: cell(11).as_number().expect("a number") as u32,
     }
 }
 
@@ -126,6 +136,46 @@ impl Given {
         ))
     }
 
+    /// Neither the page nor what it is shown by has a use for the key.
+    fn is_left(&self, s: &mut Step<'_, '_>) -> Next {
+        if self.is_down {
+            happened(s.interpreter, s.mem, || Happened::LeavesKey(self.act));
+        }
+        Next::Return(Value::UNDEFINED)
+    }
+
+    /// WebFrameWidgetImpl::HandleKeyEvent: whether it asks for the menu of the browser.
+    fn is_of_menu(&self) -> bool {
+        let Keys {
+            alt,
+            control,
+            meta,
+            shift,
+        } = self.keys;
+        let is_one = match &self.key[..] {
+            "ContextMenu" => !shift,
+            "F10" => shift,
+            _ => false,
+        };
+        self.is_down && is_one && !(alt || control || meta)
+    }
+
+    /// Whether it is a key of the commands Copy or Cut, and then whether of the second. That of Paste comes back with the text.
+    fn copies(&self) -> Option<bool> {
+        let Keys {
+            alt,
+            control,
+            meta,
+            shift,
+        } = self.keys;
+        let key = self.key.to_ascii_lowercase();
+        match (&key[..], [control || meta, shift, alt]) {
+            ("c" | "insert", [true, false, false]) => Some(false),
+            ("x", [true, false, false]) | ("delete", [false, true, false]) => Some(true),
+            _ => None,
+        }
+    }
+
     /// How far the key scrolls, in pixels of a window of this height.
     fn scrolls(&self, height: f64) -> Option<[f64; 2]> {
         const LINE: f64 = 40.0;
@@ -149,7 +199,7 @@ impl Given {
 }
 
 /// The element that the keys go to: what has the focus, or else the body or the root.
-fn target(s: &Step<'_, '_>) -> Ref<Node> {
+pub fn target(s: &Step<'_, '_>) -> Ref<Node> {
     let of = window::document(s.interpreter, s.mem);
     let body = || document::body(s.mem, of).some();
     let root = || crate::node::document_element(s.mem, of).some();
@@ -184,19 +234,26 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     const DONE: i32 = 8;
     const CHOOSES: i32 = 9;
     const LOOKS: i32 = 10;
+    const ESCAPED: i32 = 11;
     let store: &Store = s.interpreter.store;
     let dispatch = web(store).dispatch;
     let of = given(s);
     let at = target(s);
     let states = States { store, mem: s.mem };
     let by = person::key_of(states, at);
-    let is_choice = select_type::is_select(states, at) && !states.is_disabled(at);
+    let is_date = states.temporal(at).is_some();
+    let is_choice = is_date || select_type::is_select(states, at) && !states.is_disabled(at);
     match s.stage() {
-        0 if picker::is_own(s.interpreter, s.mem) => match of.is_down {
+        0 if picker::is_own(s.interpreter, s.mem) && !picker::passes(s) => match of.is_down {
             true => picker::types(s, (&of.key, &of.text), of.keys),
             false => Next::Return(Value::UNDEFINED),
         },
         0 => {
+            match picker::hears(s, &of.key, of.keys, of.is_down) {
+                (_, Some(given)) => return s.run(web(store).picker_suggests, given, GOT, 0),
+                (true, _) => return Next::Return(Value::UNDEFINED),
+                (false, None) => {}
+            }
             // §6.4.2 "activation triggering input event".
             if of.is_down && of.key != "Escape" {
                 window::touches(s.interpreter, s.mem);
@@ -226,15 +283,19 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             )
         }
         DOWN | PRESSED if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
+        DOWN if of.is_of_menu() => s.run_last(web(store).menu_by_key, []),
         // §6.10.1 "close request".
         DOWN if of.key == "Escape" => {
             let machine = web(store).raised.escapes;
-            s.run(machine, [], GOT, DONE)
+            s.run(machine, [], GOT, ESCAPED)
         }
+        ESCAPED if s.at(GOT) == Value::FALSE => of.is_left(s),
         DOWN if by == Some(person::Presses::Link) && of.key == "Enter" => clicks(s, at, GOT, DONE),
         DOWN if is_choice => s.to(CHOOSES),
         CHOOSES | LOOKS => {
             let found = match s.stage() {
+                CHOOSES if is_date => temporal::keydown(s, at, &of.key, of.keys),
+                _ if is_date => temporal::keypress(s, at, &of.text),
                 CHOOSES => need!(select_type::keydown(s, at, &of.key, of.keys)),
                 _ => need!(select_type::keypress(s, at, &of.text, of.keys)),
             };
@@ -277,12 +338,38 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                     WRITES,
                 );
             }
-            if typing::moves(store, s.mem, at, &of.key, of.keys) {
-                return Next::Return(Value::UNDEFINED);
+            let is_far = of.keys.control || of.keys.meta;
+            if let Some(is_cut) = of.copies() {
+                return s.run_last(web(store).copies, [Value::boolean(is_cut)]);
+            }
+            if is_far && !of.keys.alt && of.key.eq_ignore_ascii_case("a") {
+                return s.run_last(web(store).selects_all, [Value::object(at)]);
+            }
+            let moves = need!(frame_selection::key(s, at, &of.key, of.keys));
+            let is_arrow = matches!(&of.key[..], "ArrowDown" | "ArrowUp");
+            let states = States { store, mem: s.mem };
+            if is_arrow && of.keys == Keys::default() && suggestions::has(states, at) {
+                let given = [Value::object(at), Value::TRUE];
+                tasks::queue(s.interpreter, s.mem, web(store).picker_offers, given);
+            }
+            match moves {
+                Moves::No => {}
+                Moves::Moved => return Next::Return(Value::UNDEFINED),
+                Moves::Selects => return s.run_last(web(store).selected, [Value::object(at)]),
             }
             let is_free = !(of.keys.control || of.keys.meta || of.keys.alt);
             match (&of.key[..], by) {
                 ("Tab", _) if is_free => {
+                    if let Some(fires) = temporal::goes(store, s.mem, at, Goes::Tab(!of.keys.shift))
+                    {
+                        return match fires {
+                            Fires::Nothing => Next::Return(Value::UNDEFINED),
+                            _ => s.run_last(
+                                web(store).choice_tells,
+                                [Value::object(at), Value::TRUE],
+                            ),
+                        };
+                    }
                     let is_on = Value::boolean(!of.keys.shift);
                     s.run_last(web(store).tabs, [is_on, Value::HOLE])
                 }
@@ -293,14 +380,15 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                 }
                 _ if is_free || of.key == "Home" || of.key == "End" => {
                     let height = window::sizes(s.interpreter, s.mem).view[1];
-                    if let Some(by) = of.scrolls(height.into())
-                        && !need!(view::turn(s, at, by))
-                    {
+                    let Some(by) = of.scrolls(height.into()) else {
+                        return of.is_left(s);
+                    };
+                    if !need!(view::turn(s, at, by)) {
                         pointer::turns_around(s, by);
                     }
                     Next::Return(Value::UNDEFINED)
                 }
-                _ => Next::Return(Value::UNDEFINED),
+                _ => of.is_left(s),
             }
         }
         WRITES if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
@@ -313,8 +401,12 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                 // Input Events 2 §4.1.2: in a field of one line it submits, behind the event for what was written.
                 return s.to(SUBMITS);
             }
-            if !write.goes_into(store, s.mem, at) {
+            if !write.goes_into(s.interpreter, s.mem, at) {
                 return Next::Return(Value::UNDEFINED);
+            }
+            if suggestions::has(States { store, mem: s.mem }, at) {
+                let given = [Value::object(at), Value::FALSE];
+                tasks::queue(s.interpreter, s.mem, web(store).picker_offers, given);
             }
             let event = write.event(s, "input", 0);
             s.run(

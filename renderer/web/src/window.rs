@@ -18,13 +18,13 @@ use crate::picker::Picker;
 use crate::platform;
 use crate::rendering;
 use crate::request::Client;
-use crate::root::{self, Partition, Root};
+use crate::root::{self, Root};
 use crate::scheme;
 use crate::security_policy::Container;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
 use crate::visibility;
-use crate::visit::{Browser, Framing, Window as Sizes};
+use crate::visit::{Framing, Visit, Window as Sizes};
 use crate::worker::{self, Worker};
 use renderer_dom::custom::Agent;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
@@ -107,13 +107,14 @@ record! {
 record! {
     /// What the windows of one origin in one agent have together. What lies in it is made when it is first asked for.
     pub struct Site = 125 {
-        gap: u16,
+        /// 1 behind a key that a picker took from the page: what goes up until the next one does is not the page's either.
+        pub mutes: u16,
         /// HTML §6.4.1 "sticky activation": how often the person did something with it.
         pub touched: u32,
         /// When that was last.
         pub touched_at: f64,
-        /// By `Root::is_cross_site`, once there is such a tree.
-        pub partitions: [Ref<Partition>; 2],
+        /// A `Partition` for each key that a tree of documents had: see `root::begin`.
+        pub partitions: List<Value>,
         /// See `custom_elements`.
         pub agent: Ref<Agent>,
         /// File API §8 "blob URL store": see `blob`.
@@ -148,9 +149,21 @@ record! {
         pub picked: u32,
         /// How many dialogs were asked for: see `simple_dialog`.
         pub dialogs: u32,
-        gap2: u32,
+        /// How many documents hear at this moment that they are left: see `unload`.
+        pub leaving: u32,
+        /// How many files the page had the person keep: see `saving`.
+        pub saved: u32,
+        /// How often the person was asked for files, and the field that they are asked for now: see `file_chooser`.
+        pub chosen: u32,
+        pub chooses: Ref<Node>,
         /// The picker that is open.
         pub picker: Ref<Picker>,
+        /// What the menu of the browser was asked for last: see `context_menu`.
+        pub menu: Ref<Node>,
+        /// How many cookies its scripts set: see `cookie::sets`.
+        pub baked: u32,
+        /// See `is_isolated`.
+        is_isolated: u32,
     }
 }
 
@@ -222,6 +235,12 @@ pub fn is_active(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     site.touched != 0 && tasks::now(interpreter, mem) - site.touched_at < 5000.0
 }
 
+/// §6.4.2 "consume user activation".
+pub fn spends(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let site = site(interpreter, mem);
+    mem.edit(site).touched_at = f64::NEG_INFINITY;
+}
+
 /// What a window reads from outside, by the names the solver has for them, and what each holds in a document of no address. The
 /// scheme and the host of its address are those of the visit on every path, and `location.href` is made of its parts.
 const SOURCES: [(&str, &str); 11] = [
@@ -248,7 +267,7 @@ pub const MEMBERS: &[Built] = &[
     does("frames", global),
     does("top", |call| {
         let own = call.mem.get(window(call.interpreter, call.mem)).frame;
-        if !frames::is_alive(call.mem, own) {
+        if frames::is_gone(call.mem, own) {
             return Ok(Value::NULL);
         }
         let top = frames::outermost(call.interpreter, call.mem);
@@ -256,7 +275,7 @@ pub const MEMBERS: &[Built] = &[
     }),
     does("parent", |call| {
         let own = call.mem.get(window(call.interpreter, call.mem)).frame;
-        if !frames::is_alive(call.mem, own) {
+        if frames::is_gone(call.mem, own) {
             return Ok(Value::NULL);
         }
         let above = frames::parent(call.mem, own);
@@ -374,17 +393,15 @@ pub fn fixed<const SOURCE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop
 }
 
 /// Makes the interpreter's realm, which was just made, one of a Window with a new document of a type, whose container is in another renderer
-/// if it has one. `sources`: what is held outside, by the names of `SOURCES`. `at`: its navigable, with what the renderer's documents share,
-/// or none for the first.
+/// if it has one. `at`: its navigable, with what the renderer's documents share, or none for the first.
 pub fn open(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     at: Option<(Ref<Frame>, Ref<Site>)>,
-    sources: &[(&str, &str)],
-    of: &Browser<'_>,
-    sizes: Sizes,
+    visit: &Visit<'_>,
     kind: &str,
 ) -> Ref<Node> {
+    let (sources, of, sizes) = (visit.sources, &visit.browser, visit.window);
     let document = loading::document(interpreter, mem, kind);
     for (name, _) in sources {
         assert!(
@@ -416,6 +433,7 @@ pub fn open(
         let agent = custom_elements::agent(interpreter, mem);
         let (site, new) = mem.make::<Site>(0);
         (new.focus, new.posting, new.agent) = (frame, posting, agent);
+        new.is_isolated = visit.is_isolated.into();
         (frame, site)
     });
     mem.edit(frame).realm = interpreter.realm;
@@ -550,9 +568,7 @@ pub fn begin_worker(
         let key = Key::Name(interpreter.store.name(name));
         interpreter.delete(mem, global, key);
     }
-    if !is_secure(interpreter, mem) {
-        crate::member::hide_secure(interpreter, mem);
-    }
+    hides(interpreter, mem);
 }
 
 /// HTML §7.5.1 "create and initialize a Document object", step 2 of its window: the interpreter's window shows no more than its
@@ -684,9 +700,7 @@ fn make(
         Home::Window,
         Value::handle::<{ tag::STATE }, _>(state),
     );
-    if !is_secure(interpreter, mem) {
-        crate::member::hide_secure(interpreter, mem);
-    }
+    hides(interpreter, mem);
     state
 }
 
@@ -1058,6 +1072,24 @@ pub fn is_secure(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
         // A page of no address is one of the engine's own.
         "https:" | "file:" | "about:" => true,
         _ => cookie::is_local(&of("location.hostname")),
+    }
+}
+
+/// HTML §8.1.3.5 "cross-origin isolated capability": whether the scripts of its origin may share memory.
+pub fn is_isolated(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    mem.get(site(interpreter, mem)).is_isolated != 0
+}
+
+/// Takes from the global object that is made what only a secure context has, and what only an isolated one: Chrome 159 has there no
+/// SharedArrayBuffer without that, though the memories of WebAssembly are over them.
+fn hides(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    if !is_secure(interpreter, mem) {
+        crate::member::hide_secure(interpreter, mem);
+    }
+    if !is_isolated(interpreter, mem) {
+        let global = interpreter.intrinsic(mem, Intrinsic::Global);
+        let name = interpreter.store.name("SharedArrayBuffer");
+        interpreter.delete(mem, global, Key::Name(name));
     }
 }
 

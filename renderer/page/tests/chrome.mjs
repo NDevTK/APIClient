@@ -8,13 +8,15 @@
 //   node renderer/page/tests/chrome.mjs <chrome> [<name>...]
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const [chrome, ...names] = process.argv.slice(2);
+const FILES = mkdtempSync(join(tmpdir(), "files-"));
+process.on("exit", () => rmSync(FILES, { recursive: true, force: true }));
 const cases = fileURLToPath(new URL("cases/", import.meta.url));
 const version = execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim();
 // What a document printed goes to the one that takes its place, which has the script print.js for it.
@@ -57,7 +59,7 @@ async function act(browser, acts) {
   let modifiers = 0;
   const BUTTONS = { left: 1, right: 2, middle: 4 }, MODIFIERS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
   const KEYS = { Tab: [9, "\t"], Enter: [13, "\r"], Space: [32, " "], Escape: [27], Backspace: [8], Delete: [46], ArrowLeft: [37], ArrowUp: [38],
-    ArrowRight: [39], ArrowDown: [40], Home: [36], End: [35], F4: [115], PageUp: [33], PageDown: [34], Alt: [18], Control: [17], Meta: [91], Shift: [16] };
+    ArrowRight: [39], ContextMenu: [93], F10: [121], ArrowDown: [40], Home: [36], End: [35], F4: [115], PageUp: [33], PageDown: [34], Alt: [18], Control: [17], Meta: [91], Shift: [16] };
   const mouse = (type, more) => send("Input.dispatchMouseEvent", { type, ...pointer, modifiers, pointerType: "mouse", ...more }, sessionId);
   const key = (type, name) => {
     const [code, text] = KEYS[name] ?? [name.toUpperCase().charCodeAt(0), name];
@@ -65,7 +67,19 @@ async function act(browser, acts) {
     const place = name in KEYS ? (name in MODIFIERS ? `${name}Left` : name) : /\d/.test(name) ? `Digit${name}` : `Key${name.toUpperCase()}`;
     return send("Input.dispatchKeyEvent", { type, key: name === "Space" ? " " : name, code: place, windowsVirtualKeyCode: code, modifiers, ...typed }, sessionId);
   };
+  // The control whose files the person is to choose: `choose a.txt b.png` gives it files that have their names in them, and `choose` nothing.
+  let asks = null;
+  browser.stdio[4].on("data", part => { const [, node] = /"Page\.fileChooserOpened".*?"backendNodeId":(\d+)/s.exec(part) ?? []; if (node) asks = +node; });
+  if (acts.some(([name]) => name === "choose")) {
+    await send("Page.enable", {}, sessionId);
+    await send("Page.setInterceptFileChooserDialog", { enabled: true }, sessionId);
+  }
   const DO = {
+    choose: (...names) => {
+      const files = names.map(name => join(FILES, name));
+      for (const file of files) { writeFileSync(file, basename(file)); utimesSync(file, 1e9, 1e9); }
+      return send("DOM.setFileInputFiles", { files, backendNodeId: asks }, sessionId);
+    },
     size: size => {
       const [width, height] = size.split("x").map(Number);
       return send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, sessionId).then(() => wait(1000));
@@ -75,8 +89,11 @@ async function act(browser, acts) {
     drag: (x, y) => { Object.assign(pointer, { x: +x, y: +y }); return mouse("mouseMoved", { button: "left" }); },
     press: (button = "left", clickCount = 1) => { pointer.buttons |= BUTTONS[button]; return mouse("mousePressed", { button, clickCount: +clickCount }); },
     release: (button = "left", clickCount = 1) => { pointer.buttons &= ~BUTTONS[button]; return mouse("mouseReleased", { button, clickCount: +clickCount }); },
+    // Both at once, for what goes on while a button is held.
+    click: async () => { await Promise.all([DO.press(), DO.release()]); await wait(600); },
     wheel: (deltaX, deltaY) => mouse("mouseWheel", { deltaX: +deltaX, deltaY: +deltaY }),
-    down: name => { modifiers |= MODIFIERS[name] ?? 0; return key("keyDown", name); },
+    // The keys of the menu do it by the event of the system alone.
+    down: name => { modifiers |= MODIFIERS[name] ?? 0; return key(["ContextMenu", "F10"].includes(name) ? "rawKeyDown" : "keyDown", name); },
     up: name => { modifiers &= ~(MODIFIERS[name] ?? 0); return key("keyUp", name); },
   };
   for (const [name, ...given] of acts) {

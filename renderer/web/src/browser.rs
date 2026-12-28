@@ -9,7 +9,7 @@
 
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, next_type_error, steps, web};
-use crate::{ambient, exception, frames, media, platform, root, tasks, window};
+use crate::{ambient, auxiliary, exception, frames, media, platform, root, tasks, window};
 use csp::sandbox::Flags;
 use renderer_heap::{List, Mem, Value};
 use renderer_idl::Home;
@@ -73,17 +73,21 @@ pub const BARS: &[Built] = bars![
 ];
 
 pub const WINDOW: &[Built] = &[
-    // §7.2.2.2: no page opened this one, as far as the visit says.
     attribute(
         "opener",
-        |_| Ok(Value::NULL),
+        |call| {
+            let own = frames::current(call.interpreter, call.mem);
+            Ok(auxiliary::opener(call.interpreter, call.mem, own))
+        },
+        // Chrome 159 defines the property for null too (dom_window.cc, setOpenerForBindings).
         |call| {
             let (this, given) = (call.this_node(), call.given(0));
-            if given != Value::NULL {
-                let key = Key::Name(call.interpreter.store.name("opener"));
-                call.interpreter
-                    .define_own(call.mem, this, key, given, PLAIN);
+            if given == Value::NULL {
+                auxiliary::disowns(call.interpreter, call.mem);
             }
+            let key = Key::Name(call.interpreter.store.name("opener"));
+            call.interpreter
+                .define_own(call.mem, this, key, given, PLAIN);
             Ok(Value::UNDEFINED)
         },
     ),
@@ -114,7 +118,10 @@ pub const WINDOW: &[Built] = &[
         )))
     }),
     does("originAgentCluster", |_| Ok(Value::TRUE)),
-    does("crossOriginIsolated", |_| Ok(Value::FALSE)),
+    does("crossOriginIsolated", |call| {
+        let is = window::is_isolated(call.interpreter, call.mem);
+        Ok(Value::boolean(is))
+    }),
     does("offscreenBuffering", |_| Ok(Value::TRUE)),
     does("styleMedia", |call| {
         platform::same(call, "styleMedia", Home::StyleMedia)

@@ -2,10 +2,11 @@
 //! origin see them (§7.2.1.3 "cross-origin objects"). Each is a proxy whose traps are functions of this file, so what asks for a property
 //! in any way finds what is here or a SecurityError.
 //!
-//! Residual. Not covered: `focus`, `blur` and `close` do nothing. The next diff builds: the focus of a page that several renderers show, and
-//! windows that open. Absence shows as: a page that moves the focus into an embedded document, whose field does not have it.
+//! Residual. Not covered: `blur` does nothing. The next diff builds: the focus that goes to nothing of the page. Absence shows as: a window that
+//! a script has let go of the focus, and that says it has it.
 
 use crate::address::{self, Resolved};
+use crate::auxiliary;
 use crate::exception;
 use crate::frames::{self, Frame};
 use crate::given::Given;
@@ -316,18 +317,18 @@ fn read(call: &mut Call<'_, '_>, key: Value) -> Result<Value, Stop> {
     Ok(match name {
         "window" | "self" | "frames" => part(call, OWN),
         "location" => part(call, OTHER),
-        "closed" => Value::boolean(!frames::is_alive(mem, frame)),
+        "closed" => Value::boolean(frames::is_closed(mem, frame)),
         "length" => Value::int(others::below(interpreter, mem, frame).len() as i32),
-        "top" | "parent" if !frames::is_alive(mem, frame) => Value::NULL,
+        "top" | "parent" if frames::is_gone(mem, frame) => Value::NULL,
         "top" => {
-            let top = frames::outermost(interpreter, mem);
+            let top = frames::outermost_of(mem, frame);
             frames::global(interpreter, mem, top)
         }
         "parent" => {
             let above = frames::parent(mem, frame);
             frames::global(interpreter, mem, above)
         }
-        "opener" => Value::NULL,
+        "opener" => auxiliary::opener(interpreter, mem, frame),
         "blur" | "close" | "focus" | "postMessage" | "replace" => {
             let at = METHOD.iter().position(|of| *of == name);
             let at = METHODS + at.expect("it is a method") as u32;
@@ -359,9 +360,14 @@ fn method(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             let to = call.given(0);
             goes(call, to, "execute 'replace' on 'Location'")?;
         }
+        Some("close") => {
+            let frame = frames::at(part(call, FRAME));
+            auxiliary::closes(call.interpreter, call.mem, frame);
+        }
         Some("focus") => {
             let views = web(call.interpreter.store).views_focus;
-            return Err(Stop::Run(views, operands([part(call, FRAME)])));
+            let by = frames::value(frames::current(call.interpreter, call.mem));
+            return Err(Stop::Run(views, operands([part(call, FRAME), by])));
         }
         Some("postMessage") => {
             let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);

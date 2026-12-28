@@ -265,7 +265,19 @@ fn solves(
                     draw.send(Draws::Gone(document))
                         .expect("the drawing thread never ends first");
                 }
-                of.person(document, at, &input);
+                if let Given::Stands {
+                    document,
+                    window,
+                    sizes,
+                } = &input
+                {
+                    let number = requests.joins(page, *document);
+                    beside.insert(*document, page);
+                    let window = (window.0, visit::sizes(sizes));
+                    of.stands((*document, number), at, window);
+                } else {
+                    of.person(document, at, &input);
+                }
                 if of.runs && !was {
                     running.push_back(page);
                 }
@@ -283,6 +295,35 @@ fn solves(
                     running.push_back(document);
                 }
             }
+            Some(ToRenderer::Stores {
+                document,
+                at,
+                bytes,
+                last,
+            }) => {
+                let page = *beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                let was = of.runs;
+                of.stores((document, at), &bytes, last);
+                if of.runs && !was {
+                    running.push_back(page);
+                }
+            }
+            Some(ToRenderer::File {
+                document,
+                name,
+                kind,
+                modified,
+            }) => {
+                let page = *beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                of.file(&name, &kind, modified);
+            }
+            Some(ToRenderer::FileBytes { document, bytes }) => {
+                let page = *beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                of.file_bytes(&bytes);
+            }
             Some(ToRenderer::Posted {
                 document,
                 at,
@@ -292,6 +333,19 @@ fn solves(
                 let of = documents.get_mut(&document).expect("it was committed");
                 let was = of.runs;
                 of.posted(at, &bytes, last);
+                if of.runs && !was {
+                    running.push_back(document);
+                }
+            }
+            Some(ToRenderer::Pasted {
+                document,
+                at,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                let was = of.runs;
+                of.pasted(at, &bytes, last);
                 if of.runs && !was {
                     running.push_back(document);
                 }
@@ -357,7 +411,7 @@ fn solves(
                 did.for_each(|did| say_did(&mut requests, document, of, did));
                 faces::asks(&mut faces.table()).iter().for_each(say);
                 // Behind the requests, whose numbers they name.
-                let (questions, records, sightings) = of.records();
+                let (questions, records, better) = of.records();
                 let mut say_long = |long| records::said(document, long).iter().for_each(say);
                 for question in &questions {
                     let long = records::question(question, &mut of.texts);
@@ -369,7 +423,8 @@ fn solves(
                     let long = records::record(record, asked, &mut of.texts);
                     of.texts.before(long).for_each(&mut say_long);
                 }
-                for sighting in &sightings {
+                better.iter().map(records::better).for_each(&mut say_long);
+                for sighting in &of.sightings() {
                     let long = records::sighting(sighting, &mut of.texts);
                     of.texts.before(long).for_each(&mut say_long);
                 }

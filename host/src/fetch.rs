@@ -17,12 +17,14 @@ use url::Url;
 
 use apiclient_check::dfail;
 use apiclient_messages::Credentials;
+use apiclient_net::server_auth::{Challenged, ServerAuth};
 use apiclient_net::stream::FromStream;
 use apiclient_net::web_socket::{FromSocket, Open as OpenSocket};
 use apiclient_net::{
     CredentialState, Header, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
     request_priority_to_string,
 };
+use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
 use apiclient_net_stack::base::request_priority::RequestPriority;
 use apiclient_net_stack::json_object;
 use apiclient_view::endpoint::Outcome as ObservedOutcome;
@@ -44,11 +46,12 @@ use apiclient_zone::observed;
 use apiclient_zone::subresource_integrity::Integrity;
 
 use crate::answer_record::AnswerRecord;
+use crate::embedder_policy;
 use crate::grant_store::GrantStore;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
 use csp::sandbox::Flags;
-use fetch_metadata::{Destination, Mode, Origin};
+use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use http_cache::{Field, HttpCache, Key, Plan, Stale, Transaction};
 
 /// The zone's own record of a document it provisioned: its name, its URL, its origin and how it was reached.
@@ -66,6 +69,10 @@ pub struct DocumentRecord {
     pub is_cross_site: bool,
     /// HTML §7.1.5 Sandboxing: its "active sandboxing flag set".
     pub sandbox: Flags,
+    /// Its policy container's.
+    pub embedder: embedder_policy::Policy,
+    /// HTML §8.1.3.6 "secure context": its origin and those of all documents around it are potentially trustworthy.
+    pub is_secure: bool,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -165,6 +172,8 @@ pub struct Response {
     pub referrer: Option<String>,
     /// Those of the request's guards that an address behind a redirect did not match.
     pub violates: Box<[u32]>,
+    /// The request that it answers had a body, which a redirect may have taken from it.
+    pub is_posted: bool,
 }
 
 /// How a fetch ended. `Declined` is the zone's own refusal, by the signal and its value; `NetworkError` is Fetch's network error, and
@@ -932,6 +941,7 @@ impl Fetch {
             url: h.current.as_str(),
             destination: self.r.destination,
             is_prefetch: self.r.is_prefetch,
+            is_file: self.r.mode == Mode::Navigate && self.r.destination == Destination::None,
             is_workers: self
                 .r
                 .client
@@ -974,6 +984,9 @@ struct Writing {
     /// Its body as far as it came.
     reply: Reply,
 }
+
+/// How much of the body is held of a response that asks for credentials, while the person thinks of them.
+const HELD: usize = 1 << 20;
 
 /// The most bytes of such a body that are held for them. A longer one is kept by neither.
 ///
@@ -1047,6 +1060,13 @@ pub struct ZoneFetch {
     /// The WebSockets that were asked for and not answered, by the network process's id, and those not told by `take_sockets` yet.
     handshakes: HashMap<u64, (Fetch, Vec<String>)>,
     sockets: Vec<(FetchId, u64)>,
+    server_auth: ServerAuth,
+    /// Whether a person is there to be asked for credentials.
+    asks_person: bool,
+    /// The fetches whose server asks for some, each as it was before the answer, what it comes to where the person gives none, and
+    /// those that nobody was told of yet.
+    challenges: BTreeMap<FetchId, (Fetch, Outcome)>,
+    challenged: Vec<(FetchId, AuthChallengeInfo)>,
 }
 
 impl ZoneFetch {
@@ -1079,7 +1099,78 @@ impl ZoneFetch {
             finished: Vec::new(),
             handshakes: HashMap::new(),
             sockets: Vec::new(),
+            server_auth: ServerAuth::default(),
+            asks_person: false,
+            challenges: BTreeMap::new(),
+            challenged: Vec::new(),
         }
+    }
+
+    /// From here on a person is there who is asked for the credentials that a server wants: see `take_challenges`.
+    pub fn asks_person(&mut self) {
+        self.asks_person = true;
+    }
+
+    /// The fetches whose server asks for credentials since the last call, for each of which `signs_in` is owed, or `cancel`.
+    pub fn take_challenges(&mut self) -> Vec<(FetchId, AuthChallengeInfo)> {
+        std::mem::take(&mut self.challenged)
+    }
+
+    pub fn is_challenged(&self, id: FetchId) -> bool {
+        self.challenges.contains_key(&id)
+    }
+
+    /// The fetch that a send of the network process is for.
+    pub fn fetch_of(&self, send: u64) -> Option<FetchId> {
+        self.sends.get(&send).map(|out| out.fetch)
+    }
+
+    /// This came of the body of a response that waits for whether the person gives credentials: it is there if they give none, as far as it is
+    /// held. Whether the send is such a one.
+    pub fn holds(&mut self, net: &mut NetProcess, send: u64, event: &FromStream) -> bool {
+        let mut all = self.challenges.values_mut();
+        let held = all.find_map(|(_, outcome)| match outcome {
+            Outcome::Response(response) if response.stream == Some(send) => Some(response),
+            _ => None,
+        });
+        let Some(response) = held else {
+            return false;
+        };
+        match event {
+            FromStream::Bytes(bytes) if response.body.len() < HELD => {
+                response.body.extend_from_slice(bytes);
+                net.stream_taken(send, bytes.len());
+            }
+            FromStream::Bytes(_) => {
+                response.stream = None;
+                self.drop_stream(net, send);
+            }
+            FromStream::Ended(_) => response.stream = None,
+        }
+        true
+    }
+
+    /// The person gave these for the challenge of a fetch, which asks again with them, or none, and what its server sent is its response.
+    pub fn signs_in(
+        &mut self,
+        net: &mut NetProcess,
+        id: FetchId,
+        credentials: Option<&AuthCredentials>,
+    ) {
+        let challenge = self.challenges.remove(&id);
+        let (f, outcome) = challenge.expect("a fetch that is challenged is answered once");
+        let Some(credentials) = credentials else {
+            return self.finished.push((id, outcome));
+        };
+        if let Outcome::Response(Response {
+            stream: Some(send), ..
+        }) = outcome
+        {
+            self.drop_stream(net, send);
+        }
+        self.server_auth.answer(id.0, credentials);
+        self.fetches.insert(id, f);
+        self.actual(net, id);
     }
 
     /// Fetch §4 Fetching: begins fetching `r` in the network partition of the top-level site `top_level` (None
@@ -1175,6 +1266,9 @@ impl ZoneFetch {
 
     /// The fetches that ended since the last call, each with its outcome, in the order they ended.
     pub fn take_finished(&mut self) -> Vec<(FetchId, Outcome)> {
+        for (id, _) in &self.finished {
+            self.server_auth.ends(id.0);
+        }
         std::mem::take(&mut self.finished)
     }
 
@@ -1659,6 +1753,11 @@ impl ZoneFetch {
             .collect()
     }
 
+    /// See `Jar::taken`.
+    pub fn cookies_taken(&self) -> u64 {
+        self.jar.taken()
+    }
+
     /// The document sets a cookie by this set-cookie-string.
     pub fn document_sets_cookie(&mut self, document: &DocumentRecord, cookie: &str) {
         let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
@@ -1712,7 +1811,13 @@ impl ZoneFetch {
             Outcome::Response(response) => response.stream,
             _ => None,
         };
-        let streams: Vec<u64> = ended.filter_map(stream).collect();
+        let challenged = self
+            .challenges
+            .remove(&id)
+            .map(|(_, outcome)| (id, outcome));
+        self.challenged.retain(|(of, _)| *of != id);
+        self.server_auth.ends(id.0);
+        let streams: Vec<u64> = ended.chain(challenged).filter_map(stream).collect();
         for send in streams {
             self.drop_stream(net, send);
         }
@@ -1807,6 +1912,14 @@ impl ZoneFetch {
         if self.fetches[&id].is_websocket() {
             return self.open_socket(net, id, leg, x);
         }
+        // Fetch §4.6 HTTP-network-or-cache fetch: "If includeCredentials is true", an authentication entry goes along. What the solver
+        // asks has none, and is answered by what the visit was, where that asked the same.
+        let is_persons = x.answerer == Answerer::Person && leg == Leg::Actual && x.act.credentialed;
+        let authorization = is_persons.then(|| {
+            let url = &self.fetches[&id].hop().current;
+            self.server_auth.field(id.0, url, &x.partition)
+        });
+        let authorization = authorization.flatten();
         // The request that leaves: the act with the `Cookie` the store answers now, where it includes credentials.
         // A preflight's act is its request, since it includes none.
         let wire = |zone: &mut ZoneFetch, validators: &[Field]| -> Request {
@@ -1818,8 +1931,18 @@ impl ZoneFetch {
                 .get(&id)
                 .expect("an exchange starts on a fetch being made");
             let cookie = f.send_cookie(&mut zone.jar);
+            let mut headers = f.actual_fields(cookie.as_deref(), validators);
+            // HttpNetworkTransaction::BuildRequestHeaders puts it first, and one of the page's own takes its place.
+            let is_own = |of: &Header| of.name.eq_ignore_ascii_case(b"authorization");
+            if let Some(value) = authorization
+                .clone()
+                .filter(|_| !headers.iter().any(is_own))
+            {
+                let name = b"Authorization".to_vec();
+                headers.insert(0, Header { name, value });
+            }
             Request {
-                headers: f.actual_fields(cookie.as_deref(), validators),
+                headers,
                 ..x.act.request.clone()
             }
         };
@@ -1946,7 +2069,11 @@ impl ZoneFetch {
         let listed: Vec<String> = sent
             .headers
             .iter()
-            .map(|h| format!("{}: {}", isomorphic(&h.name), isomorphic(&h.value)))
+            .map(|h| match h.name.eq_ignore_ascii_case(b"authorization") {
+                // It is the person's, and stands in no log.
+                true => "Authorization: ...".to_owned(),
+                false => format!("{}: {}", isomorphic(&h.name), isomorphic(&h.value)),
+            })
             .collect();
         let privacy_mode = privacy_mode(x.act.credentialed);
         eprintln!(
@@ -2024,23 +2151,79 @@ impl ZoneFetch {
                     self.finished.push((id, outcome));
                 }
             },
-            Leg::Actual => match self.after_actual(&mut f, answer, network) {
-                Next::Hop => {
+            Leg::Actual => {
+                let challenged = self.challenged(id, &f, &answer, network.is_some());
+                if challenged == Challenged::Again {
                     if let Some(send) = f.stream.take() {
                         self.drop_stream(net, send);
                     }
                     self.fetches.insert(id, f);
-                    self.hop(net, id);
+                    return self.actual(net, id);
                 }
-                Next::Done(mut outcome) => {
-                    match (&mut outcome, f.stream) {
-                        (Outcome::Response(response), stream) => response.stream = stream,
-                        (_, Some(send)) => self.drop_stream(net, send),
-                        (_, None) => {}
+                let before = matches!(challenged, Challenged::Asks(_)).then(|| {
+                    let mut f = f.clone();
+                    f.stream = None;
+                    f
+                });
+                match self.after_actual(&mut f, answer, network) {
+                    Next::Hop => {
+                        if let Some(send) = f.stream.take() {
+                            self.drop_stream(net, send);
+                        }
+                        self.fetches.insert(id, f);
+                        self.hop(net, id);
                     }
-                    self.finished.push((id, outcome));
+                    Next::Done(mut outcome) => {
+                        match (&mut outcome, f.stream) {
+                            (Outcome::Response(response), stream) => response.stream = stream,
+                            (_, Some(send)) => self.drop_stream(net, send),
+                            (_, None) => {}
+                        }
+                        match (challenged, before) {
+                            (Challenged::Asks(info), Some(before)) => {
+                                self.challenges.insert(id, (before, outcome));
+                                self.challenged.push((id, info));
+                            }
+                            _ => self.finished.push((id, outcome)),
+                        }
+                    }
                 }
-            },
+            }
+        }
+    }
+
+    /// Fetch §4.6 HTTP-network-or-cache fetch: "If response's status is 401, httpRequest's response tainting is not "cors",
+    /// includeCredentials is true". The person is asked where the document speaks to its own origin or goes there: Chrome 159 shows no question for what
+    /// a page takes in of another origin.
+    fn challenged(
+        &mut self,
+        id: FetchId,
+        f: &Fetch,
+        answer: &Answer,
+        is_network: bool,
+    ) -> Challenged {
+        let h = f.hop();
+        let is_one = answer.status == 401
+            && is_network
+            && h.include_credentials
+            && h.answerer == Answerer::Person
+            && f.tainting != Tainting::Cors
+            && !f.is_websocket();
+        if !is_one {
+            return Challenged::Response;
+        }
+        let mut head = b"HTTP/1.1 401 \0".to_vec();
+        for of in &answer.headers {
+            if of.name.eq_ignore_ascii_case(b"www-authenticate") {
+                head.extend([&of.name[..], b": ", &of.value, b"\0"].concat());
+            }
+        }
+        head.push(0);
+        match self.server_auth.challenged(id.0, &head) {
+            Challenged::Asks(_) if !self.asks_person || f.tainting != Tainting::Basic => {
+                Challenged::Response
+            }
+            challenged => challenged,
         }
     }
 
@@ -2135,8 +2318,14 @@ impl ZoneFetch {
                         && (!safelisted_method(&f.method) || has_unsafe_request_header(&pairs))));
             Tainting::Cors
         };
-        let include_credentials = r.credentials == Credentials::Include
-            || (r.credentials == Credentials::SameOrigin && f.tainting == Tainting::Basic);
+        // Fetch §3.7: "cross-origin-embedder-policy allows credentials".
+        let is_credentialless = f.tainting == Tainting::Opaque
+            && r.client
+                .as_ref()
+                .is_some_and(|of| of.embedder == embedder_policy::Policy::Credentialless);
+        let include_credentials = !is_credentialless
+            && (r.credentials == Credentials::Include
+                || (r.credentials == Credentials::SameOrigin && f.tainting == Tainting::Basic));
         let headers = if classes.is_empty() {
             None
         } else {
@@ -2422,6 +2611,25 @@ impl ZoneFetch {
                 why: format!("{current} failed the CORS check"),
             });
         }
+        let from = origin_of_url(current);
+        let embedder =
+            f.r.client
+                .as_ref()
+                .map_or_else(Default::default, |of| of.embedder);
+        let own = embedder_policy::Response {
+            headers: &reply.headers,
+            origin: &from,
+            is_credentialed: h.include_credentials,
+        };
+        if f.tainting == Tainting::Opaque
+            && !embedder_policy::may_have((&f.request_origin, embedder), &own, false)
+        {
+            return Next::Done(Outcome::NetworkError {
+                why: format!(
+                    "{current} is not for other origins, by its Cross-Origin-Resource-Policy"
+                ),
+            });
+        }
         if matches!(reply.status, 301 | 302 | 303 | 307 | 308) {
             let locations: Vec<&Header> = reply
                 .headers
@@ -2451,6 +2659,7 @@ impl ZoneFetch {
                         })
                         .cloned()
                         .collect(),
+                    is_posted: false,
                     url_list: f.url_list.iter().map(Url::to_string).collect(),
                     body: Vec::new(),
                     stream: None,
@@ -2563,6 +2772,15 @@ impl ZoneFetch {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
             });
         }
+        // HTML §7.1.4.2 "check a global object's embedder policy".
+        if f.r.destination == Destination::Worker
+            && embedder.isolates()
+            && !embedder_policy::stated(&headers, potentially_trustworthy(&from)).isolates()
+        {
+            return Next::Done(Outcome::NetworkError {
+                why: format!("{current} is a worker without the embedder policy of its owner"),
+            });
+        }
         // Fetch §4.1 Main fetch's last steps, as Chrome 159.0.8154.112 takes them: the null body of a 204 or of a HEAD is an empty
         // one, and an opaque response fails a fetch() by any metadata and an element by what names a digest.
         let integrity = Integrity::parse(&f.r.integrity);
@@ -2579,6 +2797,7 @@ impl ZoneFetch {
             status: reply.status,
             status_text: reply.status_text,
             headers,
+            is_posted: f.body.is_some(),
             url_list: f.url_list.iter().map(Url::to_string).collect(),
             body: reply.body,
             stream: None,
@@ -2741,6 +2960,7 @@ pub(crate) mod tests {
                 status: 302,
                 status_text: Vec::new(),
                 headers: Vec::new(),
+                is_posted: false,
                 url_list: vec!["https://a.test/".to_owned()],
                 body: Vec::new(),
                 stream: None,
@@ -2780,6 +3000,8 @@ pub(crate) mod tests {
             is_worker: false,
             is_cross_site: false,
             sandbox: Flags::NONE,
+            embedder: embedder_policy::Policy::UnsafeNone,
+            is_secure: true,
         });
         p.f = Fetch::new(
             r,
@@ -2813,6 +3035,8 @@ pub(crate) mod tests {
                 is_worker: false,
                 is_cross_site: false,
                 sandbox: Flags::NONE,
+                embedder: embedder_policy::Policy::UnsafeNone,
+                is_secure: true,
             });
             f.request_origin = origin_of_url(&seen);
             z.hop_facts(&mut f).map(|_| ())
@@ -2844,6 +3068,8 @@ pub(crate) mod tests {
             is_worker: false,
             is_cross_site: false,
             sandbox: Flags::NONE,
+            embedder: embedder_policy::Policy::UnsafeNone,
+            is_secure: true,
         });
         f.request_origin = origin_of_url(&seen);
         f.method = "POST".to_owned();
@@ -3010,6 +3236,8 @@ pub(crate) mod tests {
                 is_worker: false,
                 is_cross_site: false,
                 sandbox: Flags::NONE,
+                embedder: embedder_policy::Policy::UnsafeNone,
+                is_secure: true,
             });
             z.preview(r, site.to_owned()).expect("it would leave")
         };

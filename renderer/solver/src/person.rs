@@ -7,7 +7,9 @@ use crate::network::Given;
 use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
-use renderer_page::{Act, Became, Changed, Key, Keys, Pages, Pointer, Visit, Window};
+use renderer_page::{
+    Act, Area, Became, Changed, Choice, File, Key, Keys, Pages, Pointer, Visit, Window,
+};
 use std::collections::VecDeque;
 
 /// Where a message comes from: `others::From` with its text.
@@ -35,6 +37,12 @@ pub enum Input {
         number: u32,
         text: Option<String>,
     },
+    /// The `about:blank` in this window, which one of the documents opened, has a number and is seen: see `Changed::Stands`.
+    Stands {
+        window: u32,
+        number: u32,
+        sizes: Window,
+    },
     Pointer(u32, Pointer),
     Key(Typed),
     /// So many entries on in the session history.
@@ -43,7 +51,9 @@ pub enum Input {
     Windows(Became),
     PostsTaken(u32),
     Window(u32, Window),
+    AsksToLeave(u32),
     Retires(u32),
+    Stops(u32),
     /// See `Changed::Picker`.
     Picker {
         number: u32,
@@ -52,6 +62,27 @@ pub enum Input {
         size: [u32; 2],
     },
     PickerRefused(u32),
+    /// See `Changed::Pastes`.
+    Pastes(String),
+    /// See `Changed::Finds`, and the two behind it.
+    Finds {
+        window: u32,
+        number: u32,
+        text: String,
+    },
+    FindsNext {
+        window: u32,
+        number: u32,
+        how: [bool; 3],
+    },
+    EndsFind {
+        window: u32,
+        selects: bool,
+    },
+    /// See `Changed::Menu`.
+    Menu(Choice),
+    /// See `Changed::Chosen`.
+    Chosen(u32, Option<Vec<File>>),
     Moves {
         window: u32,
         address: String,
@@ -90,6 +121,18 @@ pub enum Input {
         is_ok: bool,
         text: String,
     },
+    Cookies {
+        window: u32,
+        all: Vec<String>,
+        written: u32,
+    },
+    Stored {
+        window: u32,
+        kind: Area,
+        key: Option<String>,
+        value: Option<String>,
+        by: String,
+    },
     /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
     Content {
         markup: String,
@@ -100,6 +143,7 @@ pub enum Input {
 /// A `Key` with its texts.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Typed {
+    pub act: u32,
     pub is_down: bool,
     pub key: String,
     pub code: String,
@@ -131,7 +175,9 @@ impl Input {
     fn changes(&self) -> Changed<'_> {
         match self {
             Input::Window(window, sizes) => Changed::Window(*window, *sizes),
+            Input::AsksToLeave(window) => Changed::AsksToLeave(*window),
             Input::Retires(window) => Changed::Retires(*window),
+            Input::Stops(window) => Changed::Stops(*window),
             Input::Picker {
                 number,
                 window,
@@ -143,9 +189,35 @@ impl Input {
                 document: *document,
                 size: *size,
             },
+            Input::Pastes(text) => Changed::Pastes(text),
+            Input::Finds {
+                window,
+                number,
+                text,
+            } => Changed::Finds {
+                window: *window,
+                number: *number,
+                text,
+            },
+            Input::FindsNext {
+                window,
+                number,
+                how,
+            } => Changed::FindsNext {
+                window: *window,
+                number: *number,
+                how: *how,
+            },
+            Input::EndsFind { window, selects } => Changed::EndsFind {
+                window: *window,
+                selects: *selects,
+            },
+            Input::Menu(choice) => Changed::Menu(*choice),
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
+            Input::Chosen(number, files) => Changed::Chosen(*number, files.as_deref()),
             Input::Pointer(window, pointer) => Changed::Pointer(*window, *pointer),
             Input::Key(of) => Changed::Key(Key {
+                act: of.act,
                 is_down: of.is_down,
                 key: &of.key,
                 code: &of.code,
@@ -197,6 +269,37 @@ impl Input {
                 delta: *delta,
             },
             Input::Touched => Changed::Touched,
+            Input::Cookies {
+                window,
+                all,
+                written,
+            } => Changed::Cookies {
+                window: *window,
+                all,
+                written: *written,
+            },
+            Input::Stored {
+                window,
+                kind,
+                key,
+                value,
+                by,
+            } => Changed::Stored {
+                window: *window,
+                kind: *kind,
+                key: key.as_deref(),
+                value: value.as_deref(),
+                by: Some(by),
+            },
+            Input::Stands {
+                window,
+                number,
+                sizes,
+            } => Changed::Stands {
+                window: *window,
+                number: *number,
+                sizes: *sizes,
+            },
             Input::Goes(_) | Input::Joins { .. } | Input::Reads { .. } | Input::Answers { .. } => {
                 unreachable!("the page does something with it")
             }
@@ -211,6 +314,8 @@ pub(crate) struct Person {
     due: Option<f64>,
     /// What the person did that the page has not come to, with the moment of each.
     inputs: VecDeque<(f64, Input)>,
+    /// When the last of all was done.
+    pub(crate) told: f64,
 }
 
 /// What comes to the page next.
@@ -239,6 +344,7 @@ impl Explorer<'_> {
     pub fn does(&mut self, at: f64, input: Input) {
         let person = self.person.as_mut();
         let person = person.expect("a person has the visit before them alone");
+        person.told = person.told.max(at);
         let is_told = person
             .inputs
             .back_mut()
@@ -266,9 +372,10 @@ impl Explorer<'_> {
         let answer = answer.map(|given| (given.at - start, Next::Answer(given)));
         let input = person.inputs.front().map(|(at, _)| (*at, Next::Input));
         let page = passes.map(|passes| (now + passes, Next::Page));
-        let all = [answer, input, page].into_iter().flatten();
-        let all = all.map(|(at, next)| (at.max(now), next));
+        // In the order in which they came, though the path is behind all of them; and what the stores have now is there before the reply that brought it.
+        let all = [input, answer, page].into_iter().flatten();
         let own = all.min_by(|a, b| a.0.total_cmp(&b.0));
+        let own = own.map(|(at, next)| (at.max(now), next));
         let due = own.map(|(at, _)| at);
         person.due = due;
         let moves = self.moves_at().map(|at| (at, Next::Moves));
@@ -316,12 +423,19 @@ impl Explorer<'_> {
                     }
                     input => {
                         let retires = matches!(input, Input::Retires(_));
+                        let begins = match input {
+                            Input::Stands { number, .. } => Some(number),
+                            _ => None,
+                        };
                         self.pages.changed(world, &input.changes());
                         if let Input::Picker { document, .. } = input {
                             self.pictures.iter_mut().for_each(|of| of.begins(document));
                         }
-                        if retires {
+                        if retires || begins.is_some() {
                             self.drops_gone();
+                        }
+                        if let (Some(number), Some(pictures)) = (begins, &mut self.pictures) {
+                            pictures.begins(number);
                         }
                     }
                 }

@@ -8,6 +8,7 @@ pub mod ambient;
 pub mod animation;
 pub mod attr;
 pub mod audio;
+pub mod auxiliary;
 pub mod base64;
 pub mod blob;
 pub mod body;
@@ -24,6 +25,7 @@ pub mod collection;
 pub mod coming;
 mod command;
 pub mod computed;
+pub mod context_menu;
 pub mod control;
 pub mod convert;
 pub mod cookie;
@@ -37,6 +39,7 @@ pub mod devices;
 mod dialog;
 mod direction;
 pub mod document;
+pub mod editing;
 pub mod element;
 pub mod encoding;
 pub mod event;
@@ -44,6 +47,7 @@ pub mod event_source;
 pub mod exception;
 pub mod exchange;
 pub mod fetch;
+pub mod file_chooser;
 pub mod file_reader;
 pub mod focus;
 pub mod fonts;
@@ -112,10 +116,12 @@ pub mod reopen;
 pub mod request;
 pub mod resize;
 pub mod root;
+pub mod saving;
 pub mod scan;
 pub mod scheduler;
 pub mod scheme;
 pub mod script;
+pub mod scroll_bar;
 pub mod search_params;
 pub mod security_policy;
 pub mod select;
@@ -130,6 +136,7 @@ pub mod smil;
 pub mod source_set;
 pub mod speech;
 pub mod state;
+pub mod stopping;
 pub mod storage;
 pub mod streams;
 pub mod style;
@@ -144,6 +151,7 @@ pub mod svg_load;
 pub mod tables;
 pub mod target;
 pub mod tasks;
+mod temporal;
 pub mod timeline;
 mod toggling;
 pub mod tokens;
@@ -221,6 +229,9 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<root::Root>(),
     Kind::of::<root::Partition>(),
     Kind::of::<picker::Picker>(),
+    Kind::of::<picker::Dates>(),
+    Kind::of::<picker::Colours>(),
+    Kind::of::<picker::Suggested>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
@@ -309,6 +320,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Blob, &[blob::BLOB]),
     (Home::BroadcastChannel, &[broadcast::CHANNEL]),
     (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
+    (Home::Clipboard, &[editing::clipboard::CLIPBOARD]),
     (Home::CaretPosition, &[view::CARET]),
     (Home::Cache, &[caches::CACHE]),
     (Home::CacheStorage, &[caches::STORAGE]),
@@ -568,7 +580,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NavigationHistoryEntry, &[navigation::ENTRY]),
     (Home::NavigationPrecommitController, &[navigation::CONTROLLER]),
     (Home::NavigationTransition, &[navigation::TRANSITION]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_session::NAVIGATOR]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_session::NAVIGATOR, editing::clipboard::NAVIGATOR]),
     (Home::NavigatorUAData, &[browser::HINTS]),
     (Home::NetworkInformation, &[browser::CONNECTION]),
     (Home::Node, &[node::MEMBERS]),
@@ -699,6 +711,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         media::WINDOW,
         computed::WINDOW,
         history::WINDOW,
+        stopping::WINDOW,
         navigation::WINDOW,
                 ambient::VIEWS,
         focus::WINDOW,

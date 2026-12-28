@@ -13,6 +13,7 @@ use apiclient_sandbox::pump::Waker;
 use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Part, Shell};
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
+use crate::context_menu::{self, Came};
 use crate::embeds::TabView;
 use crate::lettering::{Sheet, plain};
 use crate::page_view::{PageView, Picture, Place, Sees};
@@ -21,7 +22,7 @@ use crate::picker::{Offer, Open, Picked};
 use crate::pointer::{Area, Pointer, PointerInput};
 use crate::quit_watch::QuitWatch;
 use crate::screen::{Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
-use crate::solving::{PageId, Root};
+use crate::solving::Root;
 use crate::tab_strip_model::TabId;
 
 /// What the person did in the window.
@@ -31,7 +32,7 @@ pub enum PersonAct {
     /// A key pressed or let go.
     Key(Key),
     /// The pointer or the wheel over this page, which the panel's is too.
-    Page(PageId, visit::Pointer),
+    Page(Root, visit::Pointer),
     /// The person took a tab to another place among the others.
     MovesTab(TabId, usize),
     /// The person gave the panel this width, in logical pixels.
@@ -43,6 +44,10 @@ pub enum PersonAct {
     /// The window shows this of the page.
     Sees(Sees),
     Picker(Picked),
+    /// The text of the clipboard came, for a paste of theirs into this page, or into the field of the window's own that has the keys.
+    Pastes(Option<Root>, String),
+    /// The menu of this number is closed, by this choice or none.
+    Menu(u32, Option<context_menu::Does>),
 }
 
 /// The zone's end of the window.
@@ -55,6 +60,8 @@ pub struct Link {
     pub show_title: Box<dyn Fn(Option<Picture>) + Send>,
     /// Shows the picker of a field over the page, or none.
     pub pick: Box<dyn Fn(Option<Offer>) + Send>,
+    /// Opens the browser's own menu over a page.
+    pub open_menu: Box<dyn Fn(context_menu::Offer) + Send>,
     /// This document, of a tab or of a frame in one, is there no more.
     pub lets_go: Box<dyn Fn(Root) + Send>,
     /// Says why nothing else is shown yet.
@@ -63,9 +70,13 @@ pub struct Link {
     pub point: Box<dyn Fn(Area, Cursor) + Send>,
     /// Brings the window to the person's front.
     pub raise: Box<dyn Fn() + Send>,
+    /// Gives it the whole screen, or as much as it had before.
+    pub full_screen: Box<dyn Fn(bool) + Send>,
     /// Closes it, or lets it go where the zone's thread is held.
     pub quit: Arc<QuitWatch>,
     pub acts: Receiver<PersonAct>,
+    /// For what of an act comes later.
+    pub later: Sender<PersonAct>,
     /// Takes the waker of the zone's thread, once there is one.
     pub waker: Sender<Waker>,
 }
@@ -77,6 +88,7 @@ enum Told {
     Panel(Option<Picture>),
     Title(Option<Picture>),
     Picks(Option<Offer>),
+    Menu(context_menu::Offer),
     Gone(Root),
     Says(&'static str),
     /// The pointer looks so over the page or the panel.
@@ -92,9 +104,9 @@ pub struct Ui {
     zone: Option<Waker>,
     quit: Arc<QuitWatch>,
     shown: Option<(Arc<Shown>, Screen)>,
-    /// The pages of all tabs, by the first of each, and which of them stands before the person.
-    pages: BTreeMap<PageId, TabView>,
-    front: Option<PageId>,
+    /// The pages of all tabs, by the document of each, and which of them stands before the person.
+    pages: BTreeMap<Root, TabView>,
+    front: Option<Root>,
     panel: PageView,
     /// The titles that the toolbar does not draw: their picture, and what of it stands on each tab.
     title: PageView,
@@ -124,6 +136,7 @@ pub struct Ui {
     /// Where the window's inside begins on the screen, in logical pixels.
     origin: (f64, f64),
     confirming: Option<Confirming>,
+    menu: Option<context_menu::Open>,
     /// Something of the window is another than the pictures in it.
     is_other: bool,
 }
@@ -141,6 +154,7 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
     let quit = QuitWatch::new(move || {
         closer.close();
     });
+    let later = do_act.clone();
     let ui = Ui {
         quit: quit.clone(),
         told,
@@ -169,6 +183,7 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         picker_hand: Pointer::default(),
         origin: (0.0, 0.0),
         confirming: None,
+        menu: None,
         is_other: true,
     };
     // A window whose loop has ended is told nothing.
@@ -182,21 +197,28 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
     };
     let (shows, says, confirms) = (teller(), teller(), teller());
     let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
-    let (goes, raises, picks) = (teller(), window.clone(), teller());
+    let (goes, picks) = (teller(), teller());
+    let (raises, fills) = (window.clone(), window.clone());
+    let menus = teller();
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
         show_panel: Box::new(move |picture| panels(Told::Panel(picture))),
         show_title: Box::new(move |picture| titles(Told::Title(picture))),
         pick: Box::new(move |offer| picks(Told::Picks(offer))),
+        open_menu: Box::new(move |offer| menus(Told::Menu(offer))),
         lets_go: Box::new(move |root| goes(Told::Gone(root))),
         say: Box::new(move |text| says(Told::Says(text))),
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
         raise: Box::new(move || {
             raises.raise();
         }),
+        full_screen: Box::new(move |is_full| {
+            fills.fills_screen(is_full);
+        }),
         quit: quit.clone(),
         acts,
+        later,
         waker: give,
     };
     let confirm = ConfirmLink {
@@ -269,7 +291,8 @@ impl Ui {
     }
 
     fn lay_out(&mut self, width: u32, height: u32) {
-        let parts = Parts::of([width, height], self.scale, self.panel_width);
+        let is_full = self.shown.as_ref().is_some_and(|(shown, _)| shown.is_full);
+        let parts = Parts::of([width, height], self.scale, self.panel_width, is_full);
         (self.width, self.height) = (width, height);
         if parts != self.parts {
             self.parts = parts;
@@ -296,6 +319,7 @@ impl Ui {
         let places = [parts.page(is_open), parts.panel(), parts.title(0, count)];
         if places != self.places {
             self.places = places;
+            self.closes_menu(None);
             self.leaves_picker();
             self.panel.place(places[1]);
             let sizes = places.map(|place| [place.width, place.height]);
@@ -341,6 +365,11 @@ impl Ui {
         shown.is_some_and(|(_, screen)| screen.has_dialog())
     }
 
+    fn is_over_page(&self, at: (f64, f64)) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|(_, screen)| screen.is_over_page(at))
+    }
+
     fn is_panel_open(&self) -> bool {
         let shown = self.shown.as_ref();
         shown.is_none_or(|(shown, _)| shown.is_panel_open)
@@ -360,8 +389,13 @@ impl Ui {
     /// The document at this place of the window.
     fn over(&self, at: (f64, f64)) -> Area {
         let page = self.front.and_then(|of| self.pages.get(&of));
+        let loose = page.and_then(|of| of.picker.as_ref());
+        if loose.is_some_and(|of| of.offer.is_loose && of.holds(at)) {
+            return Area::Picker;
+        }
         // One that asks something hears nothing before it is answered.
-        if self.shows_page() && !self.has_dialog() && page.is_some_and(|of| of.page.holds(at)) {
+        let is_covered = self.has_dialog() || self.is_over_page(at);
+        if self.shows_page() && !is_covered && page.is_some_and(|of| of.page.holds(at)) {
             return Area::Page;
         }
         let is_shown = self.is_panel_open() && !self.panel.is_empty();
@@ -403,8 +437,20 @@ impl Ui {
                 return false;
             }
         }
+        if self.menu.is_some() {
+            self.is_other |= self.in_menu(&input);
+            return self.is_other;
+        }
         if self.confirming.is_none() && self.has_picker() && self.picks(&input) {
             return self.is_other;
+        }
+        if self.is_loose() && self.over(self.pointer) != Area::Picker {
+            // They are gone as the person does something else, which is the page's all the same.
+            if let Input::PointerButton { pressed: true, .. } | Input::Wheel { .. } | Input::Left =
+                input
+            {
+                self.leaves_picker();
+            }
         }
         if self.confirming.is_none() && self.edge().is_none() && self.dragged.is_none() {
             self.point(&input);
@@ -463,8 +509,13 @@ impl Ui {
                 let moved = match over {
                     Area::Page => self.page().is_some_and(|of| of.turn(at, pixels)),
                     Area::Panel => self.panel.turn(at, pixels),
-                    Area::Picker | Area::Browser => false,
+                    Area::Picker => self.picker().is_some_and(|of| of.view().turn(at, pixels)),
+                    Area::Browser => false,
                 };
+                if self.has_dialog() && delta.1 != 0.0 {
+                    let rows = (delta.1 / 40.0).abs().ceil().copysign(delta.1);
+                    self.act(PersonAct::On(Act::DialogTurn(rows as i32)));
+                }
                 let act = self.hand.wheel(at, delta, modifiers, scale);
                 self.tell(over, &act);
                 self.sees();
@@ -526,19 +577,85 @@ impl Ui {
     /// Tells the page of an area what the pointer did in it.
     fn tell(&mut self, area: Area, act: &PointerInput) {
         let (scale, origin) = (self.scale, self.origin);
-        let Some(view) = self.view(area) else {
-            return;
-        };
-        let (corner, page) = (view.corner(), view.page());
-        let Some(page) = page else {
+        let view = self.view(area);
+        let found = view.and_then(|view| Some((view.corner(), view.root()?)));
+        // A page that no picture came of yet stands there all the same.
+        let place = &self.places[0];
+        let corner = (f64::from(place.left), f64::from(place.top));
+        let front = self.front.filter(|_| area == Area::Page);
+        let Some((corner, root)) = found.or_else(|| Some((corner, front?))) else {
             return;
         };
         let act = act.person(corner, scale, origin);
         let number = self.picker().map(|picker| picker.offer.number);
         self.act(match number.filter(|_| area == Area::Picker) {
-            Some(number) => PersonAct::Picker(Picked::Pointer(page, number, act)),
-            None => PersonAct::Page(page, act),
+            Some(number) => PersonAct::Picker(Picked::Pointer(root.0, number, act)),
+            None => PersonAct::Page(root, act),
         });
+    }
+}
+
+/// The browser's own menu, which has the pointer and the keys as long as it is open.
+impl Ui {
+    fn opens_menu(&mut self, offer: context_menu::Offer) {
+        let number = offer.number;
+        let is_free = self.confirming.is_none() && self.shows_page() && !self.has_dialog();
+        let is_seen = is_free && self.front == Some(offer.top);
+        self.closes_menu(None);
+        let (at, scale) = ((self.pointer, [self.width, self.height]), self.scale);
+        let page = self.front.and_then(|of| self.pages.get(&of));
+        let menu = page.filter(|_| is_seen);
+        self.menu = menu.and_then(|page| context_menu::Open::new(offer, page, at, scale));
+        self.is_other = true;
+        match self.menu {
+            // The release of the button that asked is the menu's.
+            Some(_) => self.hand.dropped(),
+            None => self.act(PersonAct::Menu(number, None)),
+        }
+    }
+
+    fn closes_menu(&mut self, does: Option<context_menu::Does>) {
+        if let Some(menu) = self.menu.take() {
+            self.is_other = true;
+            self.act(PersonAct::Menu(menu.number, does));
+        }
+    }
+
+    /// An input while it is open, of which nobody else hears. Whether something looks other than before.
+    fn in_menu(&mut self, input: &Input) -> bool {
+        let (at, scale) = (self.pointer, self.scale);
+        let Some(menu) = &mut self.menu else {
+            unreachable!("asked while it is open");
+        };
+        let came = match input {
+            Input::PointerMoved { x, y, .. } => return menu.moves((*x, *y)),
+            Input::PointerLeft { .. } => return menu.moves((-1.0, -1.0)),
+            Input::PointerButton { pressed, .. } => menu.button(at, *pressed),
+            Input::Key(key) if key.pressed => menu.key(&key.key),
+            Input::Left => Came::Closes(None),
+            Input::Key(_) | Input::Wheel { .. } => return false,
+        };
+        let Came::Closes(does) = came else {
+            return true;
+        };
+        self.closes_menu(does);
+        // As the press that closes a picker, this one does nothing else to the page, which hears of its release: Chrome 159 on Linux.
+        if let Input::PointerButton {
+            button,
+            pressed: true,
+            modifiers,
+        } = *input
+            && self.over(at) == Area::Page
+        {
+            let (now, hand) = (Instant::now(), &mut self.hand);
+            let acts = hand.after_picker(at, button, modifiers, scale, now, Area::Page);
+            for (area, act) in acts {
+                self.tell(area, &act);
+            }
+        } else {
+            self.page_has_pointer();
+        }
+        true
     }
 }
 
@@ -548,9 +665,19 @@ impl Ui {
         self.page()?.picker.as_mut()
     }
 
+    /// Whether there is one that has the pointer wherever that is.
     fn has_picker(&self) -> bool {
+        self.offered().is_some_and(|offer| !offer.is_loose)
+    }
+
+    /// Whether there is one that has it only where it is.
+    fn is_loose(&self) -> bool {
+        self.offered().is_some_and(|offer| offer.is_loose)
+    }
+
+    fn offered(&self) -> Option<&Offer> {
         let page = self.front.and_then(|of| self.pages.get(&of));
-        page.is_some_and(|of| of.picker.is_some())
+        page.and_then(|of| Some(&of.picker.as_ref()?.offer))
     }
 
     /// An input while there is one. Whether nobody else hears of it: as in Chrome 159 on Linux the press that closes the picker does nothing
@@ -652,7 +779,7 @@ impl Ui {
         self.is_other = true;
         let of = offer.as_ref().map(|offer| (offer.of.0, offer.number));
         let front = self.front;
-        let had_one = self.has_picker();
+        let had_pointer = self.has_picker() || self.over(self.pointer) == Area::Picker;
         // One that is asked for meanwhile a confirmation is shown would be over that.
         let offer = offer
             .filter(|_| self.confirming.is_none() && self.shows_page())
@@ -661,13 +788,15 @@ impl Ui {
         if let Some((page, number)) = of {
             let act = match size {
                 Some(size) => {
-                    self.picker_hand = self.hand.handed();
+                    if self.has_picker() {
+                        self.picker_hand = self.hand.handed();
+                    }
                     Picked::Shown(page, number, size)
                 }
                 None => Picked::Left(page, number),
             };
             self.act(PersonAct::Picker(act));
-        } else if had_one {
+        } else if had_pointer {
             self.page_has_pointer();
         }
     }
@@ -693,6 +822,10 @@ impl Shell for Ui {
             match told {
                 Told::Shows(shown) => {
                     let screen = Screen::of(&shown, self.parts);
+                    let has_dialog = shown.dialog.is_some();
+                    if self.front != shown.front || has_dialog {
+                        self.closes_menu(None);
+                    }
                     if self.front != shown.front {
                         self.leaves_picker();
                         self.front = shown.front;
@@ -700,7 +833,7 @@ impl Shell for Ui {
                         self.cursors[0] = PLAIN;
                     }
                     self.shown = Some((shown, screen));
-                    self.place_pages();
+                    self.lay_out(self.width, self.height);
                 }
                 Told::Page(picture) => {
                     let is_front = self.front == Some(picture.top);
@@ -728,9 +861,10 @@ impl Shell for Ui {
                     self.sees();
                 }
                 Told::Picks(offer) => self.is_picked(offer),
+                Told::Menu(offer) => self.opens_menu(offer),
                 Told::Gone(root) => {
-                    self.is_other |= self.front.is_some_and(|front| front == root.0);
-                    let is_its = |_: &PageId, of: &mut TabView| of.page.root() == Some(root);
+                    self.is_other |= self.front.is_some_and(|front| front == root);
+                    let is_its = |_: &Root, of: &mut TabView| of.page.root() == Some(root);
                     self.pages.extract_if(.., is_its).for_each(drop);
                     self.pages.values_mut().for_each(|of| of.gone(root));
                 }
@@ -741,6 +875,7 @@ impl Shell for Ui {
                 Told::Confirm(asked) => {
                     // A press in progress lands nowhere: a surface came over the window.
                     self.leaves_picker();
+                    self.closes_menu(None);
                     self.dragged = None;
                     self.hand.dropped();
                     self.confirming = asked.map(|asked| Confirming::new(asked, Instant::now()));
@@ -759,9 +894,11 @@ impl Shell for Ui {
     }
 
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part> {
-        let has_dialog = self.has_dialog();
+        let shown = self.shown.as_ref();
+        let is_covered = shown.is_some_and(|(_, screen)| screen.covers());
         let has_last = has_last && !std::mem::take(&mut self.is_other);
-        let has_last = has_last && self.confirming.is_none() && !has_dialog;
+        let has_last = has_last && self.confirming.is_none() && !is_covered;
+        let has_last = has_last && self.menu.is_none();
         self.lay_out(width, height);
         let mut others = Vec::new();
         match &self.shown {
@@ -799,9 +936,12 @@ impl Shell for Ui {
                 sheet.draw(target, width, whole);
             }
         }
-        if let Some((_, screen)) = self.shown.as_ref().filter(|_| has_dialog) {
-            screen.paint_dialog(target, self.places[0]);
+        if let Some((_, screen)) = self.shown.as_ref().filter(|_| is_covered) {
+            screen.paint_over(target, self.places[0]);
             self.is_other = true;
+        }
+        if let Some(menu) = &self.menu {
+            menu.paint(target, width);
         }
         if let Some(asked) = &mut self.confirming {
             asked.paint(target, width, height, self.scale);
@@ -831,7 +971,7 @@ impl Shell for Ui {
             return Cursor::Named(CursorIcon::EwResize);
         }
         match self.over(self.pointer) {
-            _ if self.confirming.is_some() || self.has_picker() => PLAIN,
+            _ if self.confirming.is_some() || self.has_picker() || self.menu.is_some() => PLAIN,
             Area::Page => self.cursors[0].clone(),
             Area::Panel => self.cursors[1].clone(),
             Area::Picker | Area::Browser => PLAIN,

@@ -9,17 +9,19 @@
 
 use std::time::{Duration, Instant};
 
-use apiclient_messages::Document;
 use apiclient_messages::visit::Dialog;
+use apiclient_net_stack::base::auth::AuthChallengeInfo;
+use apiclient_zone::request_referrer::url_potentially_trustworthy;
 use fetch_metadata::Origin;
 use raster::path::{Area, Rect};
 
 use crate::confirmation::PROTECTION;
-use crate::fetch::serialized_origin;
+use crate::fetch::{FetchId, serialized_origin};
+use crate::file_chooser::PAGE;
 use crate::lettering::{Sheet, Type, plain};
 use crate::page_view::Place;
-use crate::screen::{BLUE, FAINT, INK, PAPER};
-use crate::solving::PageId;
+use crate::screen::{BLUE, CHOSEN, FAINT, INK, MUTED, PAPER};
+use crate::solving::Root;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
 
@@ -28,18 +30,144 @@ use crate::toolbar;
 pub struct Shown {
     pub title: String,
     pub said: String,
-    pub is_alert: bool,
-    /// What the person writes into a prompt.
-    pub field: Option<TextEdit>,
+    /// What stands on the button that the page or the person waits for, and whether there is another that cancels.
+    pub ok: &'static str,
+    pub may_cancel: bool,
+    /// What the person writes into, and which of them has the keys.
+    pub fields: Vec<Field>,
+    pub at: usize,
+    pub rows: Option<Rows>,
 }
 
-/// One of a tab's page.
+/// A list to choose from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rows {
+    pub all: Vec<Row>,
+    /// The one that the keys are at, and the first that is seen.
+    pub at: usize,
+    pub first: usize,
+    /// What the button beside the others says, where there is one.
+    pub other: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub name: String,
+    /// It stands at the right end.
+    pub note: String,
+    pub is_dir: bool,
+    /// Whether it is marked, where several may be.
+    pub mark: Option<bool>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Field {
+    /// It stands before it, or is empty.
+    pub label: &'static str,
+    pub edit: TextEdit,
+    /// It is seen as so many dots.
+    pub is_secret: bool,
+}
+
+impl Field {
+    pub fn plain(edit: TextEdit) -> Field {
+        Field {
+            label: "",
+            edit,
+            is_secret: false,
+        }
+    }
+}
+
+/// Without what the person wrote, which no log has.
+impl std::fmt::Debug for Field {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Field({:?})", self.label)
+    }
+}
+
+/// Who asks the person.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum By {
+    Page(Asker),
+    /// The zone, whether the page may be left: see `page_leave`.
+    Leave,
+    /// The zone, whether a form is sent once more: see `sends_again`.
+    Resend,
+    /// A server or a proxy, for credentials.
+    SignIn(SignIn),
+    /// A control of a page, for files: see `file_chooser`.
+    Files(Asker),
+}
+
+/// What waits for credentials.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SignIn {
+    Server(FetchId),
+    /// A tunnel through a proxy, by the number of its connect job.
+    Proxy(u64),
+}
+
+impl By {
+    /// The script that waits, where one does.
+    pub fn asker(self) -> Option<Asker> {
+        match self {
+            By::Page(asker) => Some(asker),
+            By::Leave | By::Resend | By::SignIn(_) | By::Files(_) => None,
+        }
+    }
+}
+
+/// The box before a form is sent once more, in Chrome's words.
+pub fn sends_again() -> Shown {
+    Shown {
+        title: "Confirm Form Resubmission".to_owned(),
+        said: "The page that you're looking for used information that you entered. Returning to that page might cause any action you took to be repeated. Do you want to continue?".to_owned(),
+        ok: "Continue",
+        may_cancel: true,
+        fields: Vec::new(),
+        at: 0,
+        rows: None,
+    }
+}
+
+/// A box that asks for credentials, in Chrome's words.
+pub fn sign_in(info: &AuthChallengeInfo) -> Shown {
+    let at = info.challenger.serialize();
+    let mut said = match info.is_proxy {
+        true => format!("The proxy {at} requires a username and password."),
+        false => at.clone(),
+    };
+    if !url_potentially_trustworthy(&at) {
+        said += "\nYour connection to this site is not private";
+    }
+    let field = |label, is_secret| Field {
+        label,
+        edit: TextEdit::default(),
+        is_secret,
+    };
+    Shown {
+        title: "Sign in".to_owned(),
+        said,
+        ok: "Sign in",
+        may_cancel: true,
+        fields: vec![field("Username", false), field("Password", true)],
+        at: 0,
+        rows: None,
+    }
+}
+
+/// A script that waits for the answer to one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Asker {
+    pub root: Root,
+    pub number: u32,
+}
+
+/// One that stands over a tab's page.
 pub struct PageDialog {
     pub shown: Shown,
-    /// Who asked, and by which number.
-    pub page: PageId,
-    pub of: Document,
-    pub number: u32,
+    pub by: By,
     /// The script behind it goes on already.
     pub is_answered: bool,
     /// Since when it stands before the person.
@@ -48,21 +176,29 @@ pub struct PageDialog {
 
 impl PageDialog {
     pub fn new(
-        (page, of): (PageId, Document),
-        number: u32,
+        asker: Asker,
         title: String,
         (kind, said, first): (&Dialog, String, &str),
     ) -> PageDialog {
-        PageDialog {
-            shown: Shown {
-                title,
-                said,
-                is_alert: *kind == Dialog::Alert,
-                field: (*kind == Dialog::Prompt).then(|| TextEdit::of_all(first)),
+        let shown = Shown {
+            title,
+            said,
+            ok: "OK",
+            may_cancel: *kind != Dialog::Alert,
+            fields: match kind {
+                Dialog::Prompt => vec![Field::plain(TextEdit::of_all(first))],
+                Dialog::Alert | Dialog::Confirm => Vec::new(),
             },
-            page,
-            of,
-            number,
+            at: 0,
+            rows: None,
+        };
+        PageDialog::of(shown, By::Page(asker))
+    }
+
+    pub fn of(shown: Shown, by: By) -> PageDialog {
+        PageDialog {
+            shown,
+            by,
             is_answered: false,
             since: None,
         }
@@ -78,6 +214,13 @@ impl PageDialog {
         let stood = self.since.map_or(NONE, |since| now.duration_since(since));
         stood >= PROTECTION
     }
+}
+
+/// The same for files that a control of a document asks for.
+pub fn for_files(origin: &Origin, top: &Origin) -> String {
+    let title = title(origin, top);
+    let whose = title.strip_suffix(" says").expect("each ends so");
+    format!("{whose} asks for files")
 }
 
 /// Whose it is, in Chrome's words. `top`: the origin of the page that it stands over.
@@ -114,19 +257,100 @@ fn lines(own: Type, text: &str, room: f32) -> Vec<String> {
     all
 }
 
-/// The box laid out: its picture, where that is, and its buttons with whether each is that of OK.
+/// The box laid out: its picture, where that is, and its parts.
 pub struct Layout {
     sheet: Sheet,
     frame: Rect,
-    buttons: Vec<(Rect, bool)>,
+    parts: Vec<(Rect, Part)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
+    /// Whether it is that of OK.
+    Button(bool),
+    Field(usize),
+    /// One of the rows, by its place among all.
+    Row(usize),
+    /// The button beside the others.
+    Other,
 }
 
 const WIDTH: f32 = 450.0;
 const PAD: f32 = 20.0;
 const LINE: f32 = 21.0;
 const BUTTON: f32 = 38.0;
+const ROW: f32 = 28.0;
+const FOLDER: u32 = 0x008a_b4f8;
 /// How far it covers the toolbar.
 const OVER: f32 = 5.0;
+
+/// Draws so many of the rows into their area, with the one that the keys are at among them.
+fn listed(
+    sheet: &mut Sheet,
+    by: f32,
+    (rows, seen): (&Rows, usize),
+    whole: Rect,
+    parts: &mut Vec<(Rect, Part)>,
+) {
+    let (own, small) = (plain(14.0 * by), plain(12.0 * by));
+    let first = rows.first.max((rows.at + 1).saturating_sub(seen));
+    sheet.frame_round(whole, 2.0 * by, by, FAINT);
+    for (line, (place, row)) in rows
+        .all
+        .iter()
+        .enumerate()
+        .skip(first)
+        .take(seen)
+        .enumerate()
+    {
+        let top = whole.top + line as f32 * ROW * by;
+        let area = Rect {
+            top,
+            bottom: top + ROW * by,
+            ..whole
+        };
+        parts.push((area, Part::Row(place)));
+        let inside = Rect {
+            left: area.left + by,
+            top: area.top + by,
+            right: area.right - by,
+            bottom: area.bottom - by,
+        };
+        if place == rows.at {
+            sheet.fill(inside, CHOSEN);
+        }
+        let mut left = area.left + 10.0 * by;
+        let middle = (area.top + area.bottom) / 2.0;
+        let square = |left: f32, [wide, high]: [f32; 2], below: f32| Rect {
+            left,
+            top: (middle - high * by / 2.0 + below * by).round(),
+            right: left + wide * by,
+            bottom: (middle + high * by / 2.0 + below * by).round(),
+        };
+        if let Some(is_on) = row.mark {
+            let area = square(left, [13.0; 2], 0.0);
+            sheet.frame_round(area, 2.0 * by, by, if is_on { BLUE } else { MUTED });
+            if is_on {
+                sheet.fill_round(square(left + 3.0 * by, [7.0; 2], 0.0), [by; 2], BLUE);
+            }
+            left += 22.0 * by;
+        }
+        match row.is_dir {
+            true => {
+                sheet.fill_round(square(left, [7.0, 11.0], -1.0), [by; 2], FOLDER);
+                sheet.fill_round(square(left, [16.0, 10.0], 1.0), [2.0 * by; 2], FOLDER);
+            }
+            false => sheet.frame_round(square(left + 2.0 * by, [12.0, 15.0], 0.0), by, by, MUTED),
+        }
+        left += 26.0 * by;
+        let note = small.width(&row.note);
+        let ends = area.right - 10.0 * by - note;
+        let name = own.cut(&row.name, (ends - 10.0 * by - left).max(1.0));
+        let line = own.baseline(area.top, area.bottom);
+        sheet.text(own, [left, line], &name, INK);
+        sheet.text(small, [ends, line], &row.note, MUTED);
+    }
+}
 
 impl Layout {
     pub fn of(shown: &Shown, page: Place, scale: f64) -> Layout {
@@ -142,9 +366,19 @@ impl Layout {
         let (from, room) = (left + PAD * by, (wide - 2.0 * PAD * by).max(1.0));
         let mut sheet = Sheet::default();
         // What the buttons and the field need stays, however long the text is.
-        let field = if shown.field.is_some() { 56.0 } else { 0.0 };
-        let rest = (PAD + 30.0 + field + 18.0 + BUTTON + PAD) * by;
+        let below = |count: usize| match count {
+            0 => 0.0,
+            count => 8.0 + 48.0 * count as f32,
+        };
+        let fields = below(shown.fields.len());
+        let mut rest = (PAD + 30.0 + fields + 18.0 + BUTTON + PAD) * by;
         let bottom = side(page.top + page.height);
+        // As many of the rows as there is room for, beside a line of the text.
+        let room_for = ((bottom - top - rest - LINE * by) / (ROW * by)).floor() - 1.0;
+        let seen = (room_for.max(1.0) as usize).min(PAGE);
+        if shown.rows.is_some() {
+            rest += (seen as f32 * ROW + 10.0) * by;
+        }
         let most = ((bottom - top - rest) / (LINE * by)).floor().max(1.0) as usize;
         let own = plain(14.0 * by);
         let mut said = lines(own, &shown.said, room);
@@ -171,14 +405,34 @@ impl Layout {
             sheet.text(own, [from, own.baseline(at, at + LINE * by)], line, INK);
             at += LINE * by;
         }
-        if let Some(edit) = &shown.field {
+        let mut parts = Vec::new();
+        let labels = shown.fields.iter().map(|field| own.width(field.label));
+        let beside = labels.fold(0.0, f32::max);
+        let beside = if beside > 0.0 {
+            beside + 16.0 * by
+        } else {
+            0.0
+        };
+        for (place, field) in shown.fields.iter().enumerate() {
             let area = Rect {
-                left: from,
+                left: (from + beside).round(),
                 top: (at + 9.0 * by).round(),
                 right: from + room,
                 bottom: (at + 47.0 * by).round(),
             };
-            sheet.frame_round(area, 8.0 * by, 2.0 * by, BLUE);
+            parts.push((area, Part::Field(place)));
+            let line = [from, own.baseline(area.top, area.bottom)];
+            sheet.text(own, line, field.label, INK);
+            let has_keys = place == shown.at;
+            let edge = if has_keys { (2.0, BLUE) } else { (1.0, FAINT) };
+            sheet.frame_round(area, 8.0 * by, edge.0 * by, edge.1);
+            let edit = match field.is_secret {
+                true => &TextEdit {
+                    text: "\u{2022}".repeat(field.edit.text.chars().count()),
+                    ..field.edit
+                },
+                false => &field.edit,
+            };
             let within = Rect {
                 left: area.left + 10.0 * by,
                 right: area.right - 10.0 * by,
@@ -187,17 +441,37 @@ impl Layout {
             if !within.is_empty() {
                 let begins = [within.left, own.baseline(area.top, area.bottom)];
                 sheet.keep_in(Some(within));
-                toolbar::edited(&mut sheet, by, own, (begins, within), edit);
+                match has_keys {
+                    true => toolbar::edited(&mut sheet, by, own, (begins, within), edit),
+                    false => _ = sheet.text(own, begins, &edit.text, INK),
+                }
                 sheet.keep_in(None);
             }
+            at += 48.0 * by;
         }
-        let mut buttons = Vec::new();
+        if let Some(rows) = &shown.rows {
+            let area = Rect {
+                left: from,
+                top: (at + 10.0 * by).round(),
+                right: from + room,
+                bottom: (at + (10.0 + seen as f32 * ROW) * by).round(),
+            };
+            listed(&mut sheet, by, (rows, seen), area, &mut parts);
+            if let Some(other) = &rows.other {
+                let area = Rect {
+                    left: from,
+                    top: frame.bottom - (PAD + BUTTON) * by,
+                    right: from + own.width(other),
+                    bottom: frame.bottom - PAD * by,
+                };
+                let begins = [area.left, own.baseline(area.top, area.bottom)];
+                sheet.text(own, begins, other, BLUE);
+                parts.push((area, Part::Other));
+            }
+        }
         let mut right = frame.right - PAD * by;
-        let labels: &[(&str, bool)] = match shown.is_alert {
-            true => &[("OK", true)],
-            false => &[("OK", true), ("Cancel", false)],
-        };
-        for (label, is_ok) in labels {
+        let cancel = shown.may_cancel.then_some(("Cancel", false));
+        for (label, is_ok) in [(shown.ok, true)].into_iter().chain(cancel) {
             let wide = (own.width(label) + 48.0 * by).round();
             let area = Rect {
                 left: right - wide,
@@ -206,29 +480,28 @@ impl Layout {
                 bottom: frame.bottom - PAD * by,
             };
             let radius = (area.bottom - area.top) / 2.0;
-            let (ground, ink) = if *is_ok { (BLUE, PAPER) } else { (PAPER, BLUE) };
+            let (ground, ink) = if is_ok { (BLUE, PAPER) } else { (PAPER, BLUE) };
             sheet.fill_round(area, [radius; 2], ground);
             sheet.frame_round(area, radius, by, BLUE);
             let begins = [area.left + 24.0 * by, own.baseline(area.top, area.bottom)];
             sheet.text(own, begins, label, ink);
-            buttons.push((area, *is_ok));
+            parts.push((area, Part::Button(is_ok)));
             right = area.left - 10.0 * by;
         }
         Layout {
             sheet,
             frame,
-            buttons,
+            parts,
         }
     }
 
-    /// Whether the act at this place is one of OK, where it is on a button.
-    pub fn at(&self, (x, y): (f64, f64)) -> Option<bool> {
+    pub fn at(&self, (x, y): (f64, f64)) -> Option<Part> {
         let holds = |area: &Rect| {
             (f64::from(area.left)..f64::from(area.right)).contains(&x)
                 && (f64::from(area.top)..f64::from(area.bottom)).contains(&y)
         };
-        let on = self.buttons.iter().find(|(area, _)| holds(area));
-        on.map(|(_, is_ok)| *is_ok)
+        let on = self.parts.iter().find(|(area, _)| holds(area));
+        on.map(|(_, part)| *part)
     }
 
     /// Draws it over a window so many pixels wide, whose page is darker below it.
@@ -260,8 +533,11 @@ mod tests {
         Shown {
             title: "a.test says".to_owned(),
             said: said.to_owned(),
-            is_alert: field.is_none(),
-            field,
+            ok: "OK",
+            may_cancel: field.is_some(),
+            fields: field.map(Field::plain).into_iter().collect(),
+            at: 0,
+            rows: None,
         }
     }
 
@@ -287,15 +563,15 @@ mod tests {
         for said in ["", "one\ntwo", &"word ".repeat(5000), &"x".repeat(9000)] {
             let of = Layout::of(&shown(said, Some(TextEdit::of_all("y"))), PAGE, 1.0);
             assert!(of.frame.bottom <= 580.0, "{}", of.frame.bottom);
-            let [(ok, _), (cancel, _)] = of.buttons[..] else {
-                panic!("two buttons");
+            let [_, (ok, _), (cancel, _)] = of.parts[..] else {
+                panic!("a field and two buttons");
             };
             assert_eq!(
                 of.at((f64::from(ok.left + 3.0), f64::from(ok.top + 3.0))),
-                Some(true)
+                Some(Part::Button(true))
             );
             let at = (f64::from(cancel.left + 3.0), f64::from(cancel.top + 3.0));
-            assert_eq!(of.at(at), Some(false));
+            assert_eq!(of.at(at), Some(Part::Button(false)));
             let mut target = vec![0x00ff_ffff; 900 * 600];
             of.paint(&mut target, 900, PAGE);
             assert_eq!(target[900 * 570 + 5], 0x007f_7f7f, "the page is darker");
@@ -304,9 +580,7 @@ mod tests {
 
     #[test]
     fn an_act_right_as_it_comes_up_is_not_meant_for_it() {
-        let own = (PageId::for_test(1), Document(1));
-        let asked = (&Dialog::Alert, "a".to_owned(), "");
-        let mut of = PageDialog::new(own, 1, String::new(), asked);
+        let mut of = PageDialog::of(shown("a", None), By::Leave);
         let now = Instant::now();
         assert!(!of.is_meant(now));
         of.is_shown(now);

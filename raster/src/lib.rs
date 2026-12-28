@@ -34,6 +34,7 @@ pub mod scroll_bar;
 pub mod shadow;
 pub mod shared;
 mod sort;
+pub mod space;
 pub mod spare;
 pub mod stroke;
 mod text;

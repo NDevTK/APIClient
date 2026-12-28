@@ -14,7 +14,7 @@ mod parts;
 
 use crate::counters::{Begun, Counters, Passed};
 use crate::drawing::{self, Port};
-use crate::fields::{self, Control, Drawn, Field, Held, Part as ControlPart, PartName, Rows, Wide};
+use crate::fields::{self, Control, Drawn, Field, Held, Part as ControlPart, Rows, Wide};
 use crate::flow::Layouter;
 use crate::fragment::Way;
 use crate::lines::{Faces, There};
@@ -22,8 +22,8 @@ use crate::lists;
 use crate::stops::TAB;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
-    BoxStyle, Collapse, Family, Float, Inner, Length, Outer, Overflow, PageFace, PageFaces, Side,
-    Size, Styled, TextStyle, ellipsis, word,
+    BoxStyle, Collapse, Family, Float, Inner, ItemStyle, Length, Outer, Overflow, PageFace,
+    PageFaces, Side, Size, Styled, TextStyle, ellipsis, word,
 };
 use crate::table::model::{Span, Table};
 use crate::unit::LayoutUnit;
@@ -270,8 +270,12 @@ pub trait Source {
     fn has_letter(&mut self, element: Ref<Node>) -> bool;
     /// The style of that, whose text is in an element that has the other style.
     fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style>;
-    /// The style of a part of a control, by the name of its pseudo-element, in a box that has the other style.
-    fn part(&mut self, element: Ref<Node>, name: PartName, around: &Arc<Style>) -> Arc<Style>;
+    /// The style of a part of a control in a box that has the other style.
+    fn part(&mut self, element: Ref<Node>, part: &ControlPart, around: &Arc<Style>) -> Arc<Style>;
+    /// What is in the box of a control that is `Control::Parts`, or beside the text of one that is written in.
+    fn holds(&mut self, _: Ref<Node>) -> Vec<Held> {
+        Vec::new()
+    }
     /// The size of what an element that is replaced shows.
     fn natural(&mut self, element: Ref<Node>) -> Natural;
     /// None for an element that shows an image or waits for one, or is no `img`.
@@ -297,6 +301,8 @@ pub struct Shown {
     pub kids: Vec<Option<ShownId>>,
     /// What the part of a control is drawn as, where that is not what the element is.
     pub drawn: Option<Drawn>,
+    /// See `Part::number`.
+    pub number: u32,
 }
 
 /// The name of a `Shown`: an element, and which of those that are made with its box, its own the first.
@@ -988,6 +994,12 @@ const REPLACED: [&str; 12] = [
     "textarea", "video",
 ];
 
+/// See `Builder::editing`: the box with its lines, and the style of the placeholder where that is seen.
+struct Editing {
+    lines: (BoxId, Vec<Option<ShownId>>),
+    placeholder: Option<Arc<Style>>,
+}
+
 impl Builder {
     /// Makes those of a document, all but those that stand among `boxes`, whom each change was told of.
     pub fn new(mem: &Mem, root: Ref<Node>, boxes: Option<Boxes>) -> Builder {
@@ -1130,6 +1142,7 @@ impl Builder {
             of,
             kids: Vec::new(),
             drawn: None,
+            number: 0,
         });
         ShownId {
             of,
@@ -1142,9 +1155,10 @@ impl Builder {
         Arc::make_mut(&mut row.shown)[shown.part as usize].kids = kids;
     }
 
-    fn set_drawn(&mut self, shown: ShownId, drawn: Option<Drawn>) {
+    fn is_part(&mut self, shown: ShownId, drawn: Option<Drawn>, number: u32) {
         let row = self.boxes.rows.entry(shown.of, Row::default);
-        Arc::make_mut(&mut row.shown)[shown.part as usize].drawn = drawn;
+        let own = &mut Arc::make_mut(&mut row.shown)[shown.part as usize];
+        (own.drawn, own.number) = (drawn, number);
     }
 
     /// Whether it is the body that says how the window scrolls: the first of the root.
@@ -1324,12 +1338,29 @@ impl Builder {
                         natural
                     }
                     Some(Control::Text { units, field }) => {
+                        let is_written = matches!(field.wide, Wide::Columns(_));
+                        let held = match is_written {
+                            true => source.holds(r),
+                            false => Vec::new(),
+                        };
+                        if !held.is_empty() {
+                            contents.styles.block(&mut styled);
+                            let of = (r, &style, &styled);
+                            self.beside((source, contents), of, (units, field), held);
+                            return Poll::Ready(());
+                        }
                         self.field(source, contents, (r, &style, &styled), units, field);
                         return Poll::Ready(());
                     }
                     Some(Control::File { button, names }) => {
                         let of = (r, &style, &styled);
                         self.file((source, contents), of, (button, names));
+                        return Poll::Ready(());
+                    }
+                    Some(Control::Parts) => {
+                        let held = source.holds(r);
+                        contents.styles.block(&mut styled);
+                        self.parts((source, contents), (r, &style, &styled), held);
                         return Poll::Ready(());
                     }
                     Some(Control::Choice(all)) => {
@@ -1384,11 +1415,7 @@ impl Builder {
         if name.is_html() && tag == "optgroup" {
             let label = fields::attribute(source.store(), source.mem(), r, "label");
             let label = Held::Text(label.unwrap_or_default().encode_utf16().collect());
-            let label = ControlPart {
-                name: (Pseudo::OptgroupLabel, ""),
-                drawn: None,
-                holds: vec![label],
-            };
+            let label = ControlPart::new((Pseudo::OptgroupLabel, ""), vec![label]);
             self.hold((source, contents), vec![Held::Part(label)]);
         }
         Poll::Ready(())
@@ -1640,9 +1667,7 @@ impl Builder {
         );
         let shown = self.show(Some(&style), r);
         if is_inline || word(&item, "list-style-position") == "inside" {
-            let own = contents
-                .styles
-                .own(lists::inside(mark, text.font.size.get()));
+            let own = contents.styles.own(lists::inside(mark, &text));
             let run = self.run();
             run.put(Item::Open(own, text.clone()), Some(shown), Ref::NONE);
             run.put_marker(&shows, &text, shown);
@@ -1761,15 +1786,30 @@ impl Builder {
         self.deliver(contents, content, &styled, shown, r);
     }
 
-    /// A control with a text in it, which is that of the page or its placeholder.
+    /// A control with a text in it.
     fn field(
         &mut self,
         source: &mut dyn Source,
         contents: &mut Contents,
-        (r, style, styled): (Ref<Node>, &Arc<Style>, &Styled),
-        mut units: Vec<u16>,
+        of: (Ref<Node>, &Arc<Style>, &Styled),
+        units: Vec<u16>,
         field: Field,
     ) {
+        let (r, style, styled) = of;
+        let shown = self.show(Some(style), r);
+        let made = self.editing((source, contents), of, units, &field);
+        let held = (styled, made.placeholder);
+        self.put_field(contents, (made.lines, field), held, shown, r);
+    }
+
+    /// The box with the text of a control, which is that of the page or its placeholder.
+    fn editing(
+        &mut self,
+        (source, contents): (&mut dyn Source, &mut Contents),
+        (r, style, styled): (Ref<Node>, &Arc<Style>, &Styled),
+        mut units: Vec<u16>,
+        field: &Field,
+    ) -> Editing {
         let shown = self.show(Some(style), r);
         let (mut own, mut text) = (shown, styled.text.clone());
         // One that is written in shows its text as far as it goes, and so does its placeholder.
@@ -1803,10 +1843,18 @@ impl Builder {
         let inside = contents.styles.own(BoxStyle {
             ellipsis: sign,
             overflow: [cuts; 2],
+            // Where it stands in a row it has what the others leave, and is no wider for a long text.
+            least: [Size::Of(Length::ZERO), Size::Auto],
+            item: ItemStyle {
+                grow: Float::of(1.0),
+                ..ItemStyle::default()
+            },
             ..BoxStyle::anonymous()
         });
-        let new = self.lines_of(contents, inside, &text, &[&units], own);
-        self.put_field(contents, (new, field), (styled, held), shown, r);
+        Editing {
+            lines: self.lines_of(contents, inside, &text, &[&units], own),
+            placeholder: held,
+        }
     }
 
     /// A select, which shows the first of the texts.

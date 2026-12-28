@@ -3,7 +3,7 @@
 
 use crate::node::{self, Changes, Node, Tree};
 use crate::shadow;
-use renderer_heap::{Mem, Ref, record};
+use renderer_heap::{Mem, Ref, Value, record};
 use renderer_js::store::Store;
 
 record! {
@@ -13,6 +13,9 @@ record! {
         pub is_quiet: u16,
         /// 1 once `was` is somewhere.
         has_moved: u32,
+        /// Which part of the control that is under the pointer that is, and of the one that the button went down on: `fields::Part::number`.
+        over_part: u32,
+        active_part: u32,
         /// What is under the pointer, or none.
         over: Ref<Node>,
         /// What the button went down on that is down: what is `:active`.
@@ -21,7 +24,100 @@ record! {
         pub pressed: Ref<Node>,
         /// Where the pointer was on the screen as the document heard of it last, of one whose container is none of this renderer.
         was: [f64; 2],
+        /// The container that has the pointer wherever it goes until all buttons are up: a press went to the document that it shows.
+        pub keeps: Ref<Node>,
+        /// The scroll bar that a press holds, if one does.
+        slide: Ref<Slides>,
     }
+}
+
+record! {
+    pub struct Slides = 164 {
+        what: u16,
+        axis: u32,
+        of: Ref<Node>,
+        way: f64,
+        begins: f64,
+        grabbed: f64,
+        from: f64,
+        at: f64,
+        timer: Value,
+    }
+}
+
+/// What a press holds of a scroll bar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    Thumb = 1,
+    Arrow = 2,
+    Track = 3,
+}
+
+/// A press that holds a scroll bar.
+#[derive(Clone, Copy)]
+pub struct Slide {
+    /// The box that it scrolls, or the document for the window, and along which axis.
+    pub of: Ref<Node>,
+    pub axis: u32,
+    /// One of `Holds`.
+    pub what: u16,
+    /// The way that it goes on, or how far each pixel of a thumb goes.
+    pub way: f64,
+    /// Where the bar begins in the window, how far along it the press was, and how far it was scrolled then.
+    pub begins: f64,
+    pub grabbed: f64,
+    pub from: f64,
+    /// How far along it the pointer is.
+    pub at: f64,
+    /// The task that goes on, or a hole.
+    pub timer: Value,
+}
+
+/// The scroll bar that a press in the document holds.
+pub fn held(mem: &Mem, document: Ref<Node>) -> Option<Slide> {
+    let r = of(mem, document)?.slide.some()?;
+    let Slides {
+        of,
+        axis,
+        what,
+        way,
+        begins,
+        grabbed,
+        from,
+        at,
+        timer,
+        ..
+    } = *mem.get(r);
+    Some(Slide {
+        of,
+        axis,
+        what,
+        way,
+        begins,
+        grabbed,
+        from,
+        at,
+        timer,
+    })
+}
+
+pub fn hold(mem: &mut Mem, document: Ref<Node>, of: Slide) {
+    let r = edit(mem, document).slide.some();
+    let r = r.unwrap_or_else(|| mem.make::<Slides>(0).0);
+    let own = mem.edit(r);
+    (own.of, own.axis, own.what, own.way) = (of.of, of.axis, of.what, of.way);
+    (own.begins, own.grabbed, own.from) = (of.begins, of.grabbed, of.from);
+    (own.at, own.timer) = (of.at, of.timer);
+    edit(mem, document).slide = r;
+}
+
+/// The press is over. Its task, if one waits.
+pub fn lets_go(mem: &mut Mem, document: Ref<Node>) -> Value {
+    let timer = held(mem, document).map_or(Value::HOLE, |of| of.timer);
+    if of(mem, document).is_some() {
+        edit(mem, document).slide = Ref::NONE;
+    }
+    timer
 }
 
 /// The pointer is over the document no more: see `moved`.
@@ -92,9 +188,31 @@ pub fn set_over(store: &Store, mem: &mut Mem, document: Ref<Node>, new: Option<R
     tell(store, mem, old, new);
 }
 
+/// The pointer is on this part of what it is over.
+pub fn set_over_part(mem: &mut Mem, document: Ref<Node>, part: u32) {
+    let over = over(mem, document);
+    let of = edit(mem, document);
+    if std::mem::replace(&mut of.over_part, part) != part
+        && let Some(over) = over
+    {
+        Changes::note(mem, over);
+    }
+}
+
+/// The part of this element that the pointer is over, and the one that the button went down on.
+pub fn parts(mem: &Mem, r: Ref<Node>) -> [Option<u32>; 2] {
+    let Some(of) = of(mem, mem.get(r).owner()) else {
+        return [None; 2];
+    };
+    [(of.over, of.over_part), (of.active, of.active_part)]
+        .map(|(on, part)| (on == r).then_some(part))
+}
+
 pub fn set_active(store: &Store, mem: &mut Mem, document: Ref<Node>, new: Option<Ref<Node>>) {
     let old = active(mem, document);
-    edit(mem, document).active = new.unwrap_or(Ref::NONE);
+    let of = edit(mem, document);
+    of.active = new.unwrap_or(Ref::NONE);
+    of.active_part = of.over_part;
     tell(store, mem, old, new);
 }
 

@@ -11,7 +11,7 @@ use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::picture::{Painting, Parts};
-use renderer_page::{Pages, Rest, Visit};
+use renderer_page::{Changed, Happened, Pages, Rest, Visit};
 use std::task::Poll;
 
 /// As large as `pictures.mjs` has them, in a window of its size.
@@ -224,8 +224,8 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "t.append('x')",
         "document.body.style.color = 'navy'",
         "g.firstElementChild.setAttribute('fill', 'lime')",
-        "stop.setAttribute('stop-color', 'yellow')",
-        "stop.style.stopColor = 'blue'",
+        "end.setAttribute('stop-color', 'yellow')",
+        "end.style.stopColor = 'blue'",
         "s.firstElementChild.setAttribute('x', '3')",
         "s.append(s.firstElementChild.cloneNode())",
         "s.id = 'other'",
@@ -263,7 +263,7 @@ fn parts_of_a_picture_are_those_of_the_next() {
             #cut {{ width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }}
         </style>
         <svg width=0 height=0><symbol id=s viewBox='0 0 9 9'><rect width=5 height=5 fill=url(#grad) /></symbol>
-            <linearGradient id=grad><stop stop-color=red /><stop id=stop offset=1 stop-color=lime /></linearGradient></svg>
+            <linearGradient id=grad><stop stop-color=red /><stop id=end offset=1 stop-color=lime /></linearGradient></svg>
         <p><u id=u>xx <a id=a href=#>x x</a> x<b style='display: inline-block; width: 9px; border: 1px solid'>x</b> x</u> <span id=t>x</span></p>
         <p id=cut>xxxxx <i>xx</i> xx</p>
         <svg id=g width=20 height=20><rect width=9 height=9 /><use href=#s /></svg><svg width=20 height=20><use href=#s /></svg>
@@ -323,6 +323,18 @@ fn the_parts_of_controls_are_drawn_in_both_schemes() {
 }
 
 #[test]
+fn colours_have_their_swatches() {
+    let markup = include_str!("pictures/colours.html");
+    check(markup, include_str!("pictures/colours.txt"), 14);
+}
+
+#[test]
+fn dates_and_times_have_their_fields() {
+    let markup = include_str!("pictures/dates.html");
+    check(markup, include_str!("pictures/dates.txt"), 14);
+}
+
+#[test]
 fn ranges_and_progresses_are_drawn_in_both_schemes() {
     let markup = include_str!("pictures/gauges.html");
     // Their round ends.
@@ -340,6 +352,13 @@ fn a_fieldset_has_its_legend_in_its_border() {
 fn the_text_of_a_field_is_cut_while_it_has_no_focus() {
     let markup = include_str!("pictures/cut-fields.html");
     check(markup, include_str!("pictures/cut-fields.txt"), 0);
+}
+
+#[test]
+fn what_is_selected_has_the_ground_and_the_colour_of_that() {
+    let markup = include_str!("pictures/selected.html");
+    // What is half seen, whose group is rounded apart.
+    check(markup, include_str!("pictures/selected.txt"), 1);
 }
 
 #[test]
@@ -367,4 +386,67 @@ fn the_top_layer_is_painted_over_all_else() {
 fn what_replaced_elements_show_is_before_backgrounds() {
     let markup = include_str!("pictures/front.html");
     check(markup, include_str!("pictures/front.txt"), 0);
+}
+
+/// As Chrome 159's bar goes through a page of these words. Most of a `p` of this font shows the ground.
+#[test]
+fn the_words_of_a_person_are_found_and_drawn_over() {
+    const YELLOW: [u8; 3] = [255, 255, 0];
+    const ORANGE: [u8; 3] = [255, 150, 50];
+    let markup = "<!doctype html><style>* { margin: 0 } body { font: 10px/16px Ahem; color: #060; width: 200px }</style>
+        <p>pox word and pox <i>p\u{f6}x</i> <b>P</b>ox <span style='display: none'>pox</span><s style='visibility: hidden'>pox</s></p>
+        <p style='user-select: none'>spoxe</p><p>the last pox<input value='pox x' style='font: inherit; border: 0; padding: 0; width: 60px'></p>
+        <p id=below style='margin-top: 900px'>po</p><p>x</p>";
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, markup);
+    opened.pages.notes = true;
+    opened.run(&store);
+    let mut found = |what: Changed<'_>| {
+        opened.pages.changed(&mut opened.world, &what);
+        opened.run(&store);
+        let all = opened.pages.happened(&mut opened.world).into_iter();
+        let mut said = all.filter_map(|of| match of.what {
+            Happened::Found { count, active, .. } => Some([active, count]),
+            _ => None,
+        });
+        said.next()
+    };
+    let goes = |is_on, is_anew, wraps| Changed::FindsNext {
+        window: 0,
+        number: 1,
+        how: [is_on, is_anew, wraps],
+    };
+    let pox = Changed::Finds {
+        window: 0,
+        number: 1,
+        text: "pox",
+    };
+    assert_eq!(found(pox), Some([0, 7]));
+    assert_eq!(found(goes(false, false, false)), Some([7, 7]));
+    assert_eq!(found(goes(true, false, false)), Some([0, 7]));
+    assert_eq!(found(goes(true, true, false)), Some([1, 7]));
+    assert_eq!(found(goes(false, false, true)), Some([7, 7]));
+    assert_eq!(found(goes(true, false, true)), Some([1, 7]));
+    let list = opened.painted(1 << 20);
+    let area = Area {
+        left: 0,
+        top: 0,
+        right: SIZE[0],
+        bottom: SIZE[1],
+    };
+    let mut tile = Tile::new(area);
+    tile.pixels.fill([255; 4]);
+    Picture::new(&list, area).draw(&mut tile);
+    let at = |x: i32, y: i32| {
+        let [r, g, b, _] = tile.pixels[(y * SIZE[0] + x) as usize];
+        [r, g, b]
+    };
+    assert_eq!([at(5, 4), at(5, 12), at(35, 8)], [ORANGE, [0; 3], [255; 3]]);
+    assert_eq!([at(135, 4), at(135, 1)], [YELLOW, [255; 3]]);
+}
+
+#[test]
+fn a_field_with_suggestions_has_its_arrow() {
+    let markup = include_str!("pictures/listed.html");
+    check(markup, include_str!("pictures/listed.txt"), 14);
 }

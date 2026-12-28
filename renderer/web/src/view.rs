@@ -10,7 +10,9 @@ use crate::member::thread;
 use crate::member::{Built, attribute_of_steps, does, steps};
 use crate::state::{States, is_disabled_control};
 use crate::tree::{is_connected, or_null};
-use crate::{document, geometry, node, platform, range, rendering, svg_geometry, window};
+use crate::{
+    document, geometry, node, platform, range, rendering, scroll_bar, svg_geometry, window,
+};
 use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_dom::Node;
@@ -111,7 +113,7 @@ pub fn asked_with<R>(
 }
 
 /// The same with how wide each letter of a text is, for what is asked of a place within one.
-fn asked_with_faces<R>(
+pub fn asked_with_faces<R>(
     s: &mut Step<'_, '_>,
     r: Ref<Node>,
     ask: impl FnOnce(&View<'_>, Advances<'_>) -> R,
@@ -335,12 +337,44 @@ pub fn go_to(s: &mut Step<'_, '_>, to: [f64; 2], behavior: &str) -> Early<()> {
 }
 
 /// §3.1 "perform a scroll" of what an element scrolls, or of the window for the document: whether there is somewhere to go.
-fn scroll(
+pub fn scroll(
     s: &mut Step<'_, '_>,
     r: Ref<Node>,
     goal: impl FnOnce(&Port) -> Goal,
     behavior: &str,
 ) -> Early<Option<Value>> {
+    let Some((of, to, is_smooth)) = goes_to(s, r, goal, behavior)? else {
+        return Ok(None);
+    };
+    let promise = s.interpreter.new_promise(s.mem);
+    if !is_smooth {
+        boxes::keep(s.interpreter, s.mem, of, to);
+    }
+    rendering::scrolled(s.interpreter, s.mem, of, to, promise);
+    Ok(Some(promise))
+}
+
+/// The same for a drag that selects beyond an edge, at once. Chrome 159 tells of no end of these: no `scrollend`.
+pub fn scroll_on(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    goal: impl FnOnce(&Port) -> Goal,
+) -> Early<bool> {
+    let Some((of, to, _)) = goes_to(s, r, goal, "instant")? else {
+        return Ok(false);
+    };
+    boxes::keep(s.interpreter, s.mem, of, to);
+    rendering::scrolled(s.interpreter, s.mem, of, to, Value::UNDEFINED);
+    Ok(true)
+}
+
+/// What a scroll moves, where to and whether smoothly, if that is somewhere else.
+fn goes_to(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    goal: impl FnOnce(&Port) -> Goal,
+    behavior: &str,
+) -> Early<Option<(Ref<Node>, renderer_layout::fragment::Point, bool)>> {
     let document = window::document(s.interpreter, s.mem);
     let found = asked(s, r, |view| {
         let (of, port) = match r == document {
@@ -357,18 +391,8 @@ fn scroll(
         };
         Some((of, port.at, port.within(to), is_smooth))
     })?;
-    let Some((of, at, to, is_smooth)) = found.flatten() else {
-        return Ok(None);
-    };
-    if at == to {
-        return Ok(None);
-    }
-    let promise = s.interpreter.new_promise(s.mem);
-    if !is_smooth {
-        boxes::keep(s.interpreter, s.mem, of, to);
-    }
-    rendering::scrolled(s.interpreter, s.mem, of, to, promise);
-    Ok(Some(promise))
+    let found = found.flatten().filter(|(_, at, to, _)| at != to);
+    Ok(found.map(|(of, _, to, is_smooth)| (of, to, is_smooth)))
 }
 
 /// What a scroll gives a script: the promise of its end, or one that is kept already where nothing moves.
@@ -435,6 +459,16 @@ fn around(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
     let mut all = std::iter::successors(above(&r), above);
     let is_one = |r: &Ref<Node>| view.scroller(*r).is_some();
     all.find(is_one).unwrap_or(document)
+}
+
+/// The same around a text: the element that it is in may scroll it.
+fn scroller_of(view: &View<'_>, text: Ref<Node>) -> Ref<Node> {
+    let of = shadow::flat_parent(view.laid().store, view.mem(), text);
+    match of {
+        Some(of) if view.scroller(of).is_some() => of,
+        Some(of) => around(view, of),
+        None => view.mem().get(text).owner(),
+    }
 }
 
 /// The side that a keyword names: of a text that goes from the right the beginning is at the right.
@@ -607,24 +641,59 @@ pub fn window_at(s: &mut Step<'_, '_>) -> Early<[f64; 2]> {
     Ok(found.unwrap_or_default())
 }
 
-/// The element that is on top at this point of the window, or none outside of it, and css-ui-4 §6.1 `cursor` of the pointer there.
-pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<(Ref<Node>, &'static str)>> {
+/// What the pointer is on.
+#[derive(Clone, Copy)]
+pub struct Top {
+    pub element: Ref<Node>,
+    /// css-ui-4 §6.1 `cursor` of the pointer there.
+    pub cursor: &'static str,
+    /// Which part of a control it is: `fields::Part::number`.
+    pub part: u32,
+    /// The scroll bar of the element or of the window that it is on.
+    pub bar: Option<scroll_bar::Place>,
+}
+
+/// Whether a point is on a text of what was found there.
+pub fn is_text(at: &renderer_layout::hit::At) -> bool {
+    matches!(at.on, On::Text)
+}
+
+/// The element that is on top at this point of the window, or none outside of it.
+pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
     let document = window::document(s.interpreter, s.mem);
     let mut looked = Work::new(u32::MAX);
     let found = asked_with(s, document, |view, faces| {
+        let on_bar = |element: Ref<Node>, bar| Top {
+            element,
+            cursor: "default",
+            part: 0,
+            bar: Some(bar),
+        };
         if !view.window().sees(point) {
-            return None;
+            let root = node::document_element(view.mem(), document).some()?;
+            return Some(on_bar(root, scroll_bar::of_window(view, point)?));
         }
         let hits = view.hits(&mut looked);
         let first = view.at_point(&hits, point, faces, &mut looked).next();
+        if let Some(bar) = first.as_ref().and_then(|at| scroll_bar::of_box(view, at)) {
+            return Some(on_bar(bar.of, bar));
+        }
         let is_text = first.is_some_and(|at| matches!(at.on, On::Text));
+        let part = first.map_or(0, |at| at.part);
         let first = first.map(|at| at.element);
         let r = first.or_else(|| node::document_element(view.mem(), document).some())?;
         // Its images, each before a comma, are not looked at.
         let words = words(view.style(r).named("cursor"));
-        Some(match words.last().copied() {
-            Some("auto") | None => (r, if is_text { "text" } else { "default" }),
-            Some(word) => (r, word.strip_prefix("-webkit-").unwrap_or(word)),
+        let cursor = match words.last().copied() {
+            Some("auto") | None if is_text => "text",
+            Some("auto") | None => "default",
+            Some(word) => word.strip_prefix("-webkit-").unwrap_or(word),
+        };
+        Some(Top {
+            element: r,
+            cursor,
+            part,
+            bar: None,
         })
     })?;
     s.work.charge(looked.charged());
@@ -819,12 +888,45 @@ pub fn bring(
     how: [&str; 2],
     is_nearest: bool,
 ) -> Next {
+    bring_part(s, (r, None), behavior, how, is_nearest)
+}
+
+/// The boxes of an element, or those of a part of a text.
+fn boxes_of(
+    view: &View<'_>,
+    (r, part): (Ref<Node>, Option<[u32; 2]>),
+    faces: &mut dyn Faces,
+) -> Option<Vec<Rect>> {
+    let Some(part) = part else {
+        return rects_of(view, r, faces);
+    };
+    let mut advances = |style: &_, text: &[u16], units| {
+        let mut to = Vec::new();
+        faces.advances(style, text, units, &mut to);
+        to
+    };
+    let corner = view.window().at;
+    let all = view.laid().text_rects(r, part, corner, &mut advances);
+    (!all.is_empty()).then_some(all)
+}
+
+/// The same of the units of a text from the one to before the other, where `part` has them.
+pub fn bring_part(
+    s: &mut Step<'_, '_>,
+    (r, part): (Ref<Node>, Option<[u32; 2]>),
+    behavior: &str,
+    how: [&str; 2],
+    is_nearest: bool,
+) -> Next {
     /// The scroller whose turn it is, or null once the window had its, and the promise of the last scroll.
     const NEXT: usize = OWN;
     const PROMISE: usize = NEXT + 1;
     if s.stage() == 0 {
         let next = need!(asked_with(s, r, |view, faces| {
-            rects_of(view, r, faces).map(|_| around(view, r))
+            boxes_of(view, (r, part), faces).map(|_| match part {
+                Some(_) => scroller_of(view, r),
+                None => around(view, r),
+            })
         }));
         let Some(next) = next.flatten() else {
             return promised(s, None);
@@ -839,8 +941,15 @@ pub fn bring(
     };
     let document = window::document(s.interpreter, s.mem);
     let found = need!(asked_with(s, r, |view, faces| {
-        let own = boxes::around(&rects_of(view, r, faces).unwrap_or_default());
-        let margin = edges(view, r, "scroll-margin", [LayoutUnit::ZERO; 2]);
+        let own = boxes::around(&boxes_of(view, (r, part), faces).unwrap_or_default());
+        let r = match part {
+            Some(_) => view.mem().get(r).parent(),
+            None => r,
+        };
+        let margin = match part {
+            Some(_) => [0.0; 4],
+            None => edges(view, r, "scroll-margin", [LayoutUnit::ZERO; 2]),
+        };
         let own = [0, 1].map(|axis: usize| {
             let from = own[axis] - margin[axis];
             [from, own[axis] + own[axis + 2] + margin[axis + 2]]

@@ -9,6 +9,7 @@
 //! button of a group.
 
 use crate::computed;
+use crate::editing::frame_selection;
 use crate::event;
 use crate::frames;
 use crate::given::Given;
@@ -20,6 +21,7 @@ use crate::select::Answers;
 use crate::sheets;
 use crate::state::States;
 use crate::tasks;
+use crate::temporal;
 use crate::tree::is_connected;
 use crate::typing;
 use crate::{boxes, document, window};
@@ -88,7 +90,11 @@ pub const SCOPE: &[Built] = &[does("activeElement", |call| {
 pub const WINDOW: &[Built] = &[
     steps("focus", 0, |s| {
         let own = frames::value(frames::current(s.interpreter, s.mem));
-        s.run_last(web(s.interpreter.store).views_focus, [own])
+        let caller = s.interpreter.caller;
+        let by = frames::within(s.interpreter, s.mem, caller, |interpreter, mem| {
+            frames::value(frames::current(interpreter, mem))
+        });
+        s.run_last(web(s.interpreter.store).views_focus, [own, by])
     }),
     does("blur", |_| Ok(Value::UNDEFINED)),
 ];
@@ -499,6 +505,10 @@ pub const UNSEEN: i32 = 1;
 pub const SCROLLS: i32 = 2;
 /// A script moves the focus: see `kept::is_pointed`.
 pub const SCRIPTED: i32 = 4;
+/// It came by a press of the pointer, which says itself where the caret is.
+pub const PRESSED: i32 = 16;
+/// It came by its key, for which the text of an input is chosen as a whole.
+pub const TABBED: i32 = 8;
 
 /// §6.6.6 focus ( options ), whose members lie in the order of their names.
 fn focus(s: &mut Step<'_, '_>) -> Next {
@@ -588,7 +598,8 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             kept::set(s.mem, page, Ref::NONE, false);
             // §6.6.4 "focus update steps", step 2: what the person typed is committed.
             let store: &Store = s.interpreter.store;
-            let is_changed = typing::is_changed(store, s.mem, page, old);
+            let is_changed =
+                temporal::leaves(store, s.mem, old) || typing::is_changed(store, s.mem, page, old);
             kept::note_before(s.mem, page, None);
             if !is_changed {
                 return s.to(CHANGED);
@@ -639,7 +650,30 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
         SHOWS => tell(s, new, "focus", old, GOT, HAS),
         HAS => tell(s, new, "focusin", old, GOT, HAS_OLD),
         HAS_OLD => tell(s, new, "DOMFocusIn", old, GOT, LAST),
-        _ => end(s),
+        _ => {
+            let states = States {
+                store: s.interpreter.store,
+                mem: s.mem,
+            };
+            let is_line = states.is_one(new, &["input"]);
+            if !new.is_none() && flags & PRESSED != 0 {
+                if frame_selection::takes(states, new) {
+                    frame_selection::leaves(s.interpreter, s.mem, new);
+                }
+            } else if !new.is_none() && frame_selection::takes(states, new) {
+                let length = states.written_in(new).len() as u32;
+                frame_selection::enters(s.interpreter, s.mem, new);
+                let is_new = flags & TABBED != 0 && is_line && {
+                    let all = (0, length);
+                    frame_selection::choose(s.interpreter, s.mem, new, all, false)
+                };
+                if is_new && length > 0 {
+                    end(s);
+                    return s.run_last(web(s.interpreter.store).selected, [Value::object(new)]);
+                }
+            }
+            end(s)
+        }
     }
 }
 

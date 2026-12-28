@@ -315,6 +315,8 @@ fn begin(s: &mut Step<'_, '_>, [out, seen, open]: [usize; 3], v: Value) {
             parts.extend((0..of.len()).filter_map(|i| of.get(s.mem, i)));
             Mark::Exception
         }
+        // They stay in their agent cluster.
+        Class::SharedBuffer | Class::WasmModule | Class::WasmMemory => Mark::Lacks,
         _ => Mark::Plain,
     };
     mark(s.mem, out, kind);

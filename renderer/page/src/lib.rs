@@ -6,6 +6,7 @@
 
 pub mod drawing;
 pub mod picture;
+mod selected;
 pub mod source;
 mod workers;
 
@@ -22,6 +23,7 @@ use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
+pub use renderer_web::context_menu::Choice;
 use renderer_web::frames::Frame;
 use renderer_web::loading;
 pub use renderer_web::loading::Reads;
@@ -43,12 +45,13 @@ use renderer_web::script::{self, Prepared, Prepares};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::simple_dialog::Kind as Asks;
 use renderer_web::simple_dialog::{self, Dialog};
+use renderer_web::stopping;
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
-    Act, Browser, Changed, Entry, Framing, Happened, Hints, How, Key, Keys, Noted, Pointer, Visit,
-    Window,
+    Act, Browser, Changed, Entry, File, Framing, Happened, Hints, How, Key, Keys, Noted, Pointer,
+    Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
@@ -90,7 +93,7 @@ record! {
         /// How many tasks and scripts of the parser began.
         begun: u64,
                         titled_at: u32,
-        /// What it does before another document takes its place, a `Leaving` whose turn is next, or 0.
+        /// 1 where another document is about to take its place: see `Pages::hides`.
         leaving: u32,
         /// The text a script writes, while the driver that asked for it looks, or a hole.
         written: Value,
@@ -118,8 +121,7 @@ enum Runs {
     Custom,
     /// A task of `javascript::evaluate`, which gives the text of the next document or undefined.
     Address,
-    /// `unload::ask`, which gives whether the person is to be asked, and `unload::hide`.
-    Asks,
+    /// `unload::hide`.
     Hides,
     /// The jobs behind the latter.
     Left,
@@ -130,14 +132,6 @@ enum Runs {
 pub enum Behind {
     Html(Place),
     Xml(renderer_xml::Place),
-}
-
-/// What a page does before another document takes its place.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u32)]
-enum Leaving {
-    Asks = 1,
-    Hides,
 }
 
 /// HTML §13.2.7 The end, its steps.
@@ -152,8 +146,8 @@ enum Phase {
     Loads,
     /// What its styles name was asked for, which delays it too.
     Shows,
-    /// The load event is queued.
-    Done,
+    /// The load event is queued, or the document was stopped.
+    Done = stopping::DONE,
 }
 
 /// What a document did that had its turn.
@@ -182,17 +176,20 @@ pub fn asked_store() -> Store {
 /// The records of this crate.
 pub const KINDS: &[Kind] = &[Kind::of::<Page>()];
 
+/// Those of all that a page is made of.
+const ALL_KINDS: [&[Kind]; 6] = [
+    renderer_js::KINDS,
+    renderer_dom::KINDS,
+    renderer_html::KINDS,
+    renderer_xml::KINDS,
+    renderer_web::KINDS,
+    KINDS,
+];
+const _: () = Kind::are_apart(&ALL_KINDS);
+
 /// A heap for pages, of so many bytes at most.
 pub fn heap(ceiling: usize) -> Arc<Heap> {
-    let kinds = [
-        renderer_js::KINDS,
-        renderer_dom::KINDS,
-        renderer_html::KINDS,
-        renderer_xml::KINDS,
-        renderer_web::KINDS,
-        KINDS,
-    ];
-    Heap::new(&kinds.concat(), ceiling)
+    Heap::new(&ALL_KINDS.concat(), ceiling)
 }
 
 /// Why a page rests.
@@ -230,8 +227,6 @@ pub enum Rest {
         member: Name,
         text: Value,
     },
-    /// The answer to [`Pages::asks_to_leave`]: whether the page wants the person to be asked before it goes.
-    MayLeave(bool),
     /// The end of [`Pages::hides`].
     Left,
     /// The page called `alert` with this text, as the program of an attack does.
@@ -331,6 +326,7 @@ impl<'s> Pages<'s> {
     pub fn new(store: &'s Store) -> Pages<'s> {
         let mut interpreter = Interpreter::new(store);
         interpreter.start = START;
+        interpreter.later = Some(tasks::later);
         Pages {
             store,
             interpreter,
@@ -411,7 +407,8 @@ impl<'s> Pages<'s> {
     fn feeds(&mut self, world: &mut World, frame: Ref<Frame>, text: Option<Value>) {
         let realm = world.mem.get(frame).realm;
         self.at(world, realm, |interpreter, mem| {
-            if mem.get(tasks::of(interpreter, mem)).opened != Opened::No as u16 {
+            let is_stopped = mem.get(frame).phase == stopping::DONE;
+            if is_stopped || mem.get(tasks::of(interpreter, mem)).opened != Opened::No as u16 {
                 return;
             }
             match text {
@@ -615,20 +612,10 @@ impl<'s> Pages<'s> {
         }
     }
 
-    /// Another document is to take the place of the page's: first of all else it is asked whether it wants the person to be asked,
-    /// which [`Rest::MayLeave`] says. Whether they are asked, and what they said, is for who runs the page.
-    pub fn asks_to_leave(&self, world: &mut World) {
-        self.leaves(world, Leaving::Asks);
-    }
-
     /// Another document takes its place: it hears that it is no longer seen, and then rests with [`Rest::Left`] for good.
     pub fn hides(&self, world: &mut World) {
-        self.leaves(world, Leaving::Hides);
-    }
-
-    fn leaves(&self, world: &mut World, how: Leaving) {
         let page = world.anchor::<Page>();
-        world.mem.edit(page).leaving = how as u32;
+        world.mem.edit(page).leaving = 1;
         self.waits_again(world);
     }
 
@@ -1100,12 +1087,7 @@ impl<'s> Pages<'s> {
         (of.top, of.realm) = (top, self.interpreter.realm);
         let leaving = std::mem::take(&mut world.mem.edit(page).leaving);
         if leaving != 0 {
-            let (runs, machine) = if leaving == Leaving::Asks as u32 {
-                (Runs::Asks, web(self.store).ask_to_leave)
-            } else {
-                (Runs::Hides, web(self.store).hide)
-            };
-            self.begin(world, runs, machine, &operands([]));
+            self.begin(world, Runs::Hides, web(self.store).hide, &operands([]));
             return None;
         }
         frames::sweep(&mut self.interpreter, &mut world.mem);
@@ -1354,7 +1336,7 @@ impl<'s> Pages<'s> {
         let page = world.anchor::<Page>();
         let frame = self.written_into(world);
         let (parser, runs) = (world.mem.get(frame).parser, world.mem.get(page).runs);
-        let is_left = [Runs::Asks, Runs::Hides, Runs::Left].iter();
+        let is_left = [Runs::Hides, Runs::Left].iter();
         let is_left = is_left.map(|of| *of as u16).any(|of| of == runs);
         let by = self.interpreter.realm_before(&world.mem, &world.stack);
         let is_read = !parser.is_none() && Parser::has_insertion_point(&world.mem, parser);
@@ -1503,9 +1485,6 @@ impl<'s> Pages<'s> {
                     frames::commit(interpreter, mem, here, address, text);
                 }
                 None
-            }
-            interpret::Rest::Done(asks) if world.mem.get(page).runs == Runs::Asks as u16 => {
-                Some(Rest::MayLeave(asks == Value::TRUE))
             }
             interpret::Rest::Done(_) if world.mem.get(page).runs == Runs::Left as u16 => {
                 // Whatever is asked of it from here on, it stays so.

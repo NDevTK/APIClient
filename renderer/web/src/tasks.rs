@@ -32,7 +32,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OPERANDS, OWN, Operands, Step, operands};
 use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row, tag};
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::text;
 
 record! {
@@ -263,6 +263,12 @@ pub fn now(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     time(interpreter, mem) - origin(interpreter, mem)
 }
 
+/// What the person's clock shows, in milliseconds since 1970 where they are.
+pub fn local(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+    let now = time(interpreter, mem);
+    now + interpreter.person.offset(now)
+}
+
 /// High Resolution Time §4 "time origin", in milliseconds since 1970.
 pub fn origin(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     mem.get(of(interpreter, mem)).start
@@ -413,6 +419,32 @@ pub fn cancel(mem: &mut Mem, task: Value, place: u32) -> Option<Value> {
     let r = task.as_handle::<{ tag::STATE }, Task>()?;
     mem.edit(r).machine = Value::HOLE;
     mem.get(mem.get(r).given).cells.get(mem, place)
+}
+
+/// Takes all tasks of this machine back that wait in the window whose realm runs.
+pub fn drops(interpreter: &Interpreter<'_>, mem: &mut Mem, machine: Machine) {
+    let waiting = *mem.get(of(interpreter, mem)).waiting;
+    let number = Value::int(machine.number());
+    for r in Vec::from_iter(waiting.iter(mem)) {
+        if mem.get(task(r)).machine == number {
+            mem.edit(task(r)).machine = Value::HOLE;
+        }
+    }
+}
+
+/// A task of the realm, which may be another agent's, so many milliseconds from now by the clock of who queues it: `Interpreter::later`.
+pub fn later(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    realm: Ref<Realm>,
+    (machine, given): (Machine, Value),
+    delay: f64,
+) {
+    let held = hold(interpreter, mem, machine, [given]);
+    mem.edit(task(held)).due += delay;
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        release(interpreter, mem, held);
+    });
 }
 
 /// The same after so many milliseconds.

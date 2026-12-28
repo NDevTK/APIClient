@@ -10,10 +10,10 @@ mod hosts;
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Did, Opens, Target};
+use apiclient_messages::visit::{Did, Input, Opens, Target};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
-    Reader, Redirect, Request, Str, ToHost, ToRenderer, Way, frame,
+    Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_sandbox::{Channel, Role, lockdown};
 use hosts::{Asked, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
@@ -60,6 +60,7 @@ fn ask(request: u32, address: &str) -> ToHost {
         by: None,
         policy: Policy::Unstated,
         is_prefetch: false,
+        keepalive: false,
         frame: None,
         integrity: Str::new("").expect("short"),
         guards: 0,
@@ -518,18 +519,49 @@ fn goes_round(
                 replaces: false,
                 window: short(""),
                 policy: Str::new("").expect("it is short"),
-                is_download: false,
+                download: None,
                 is_behind: false,
                 other: None,
             },
         };
-        let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
-        let part = ToHost::Part {
-            document: PAGE,
-            bytes: Bytes::new(bytes).expect("it is short"),
-            last: true,
+        let says = |channel: &mut Channel, did| {
+            let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
+            let part = ToHost::Part {
+                document: PAGE,
+                bytes: Bytes::new(bytes).expect("it is short"),
+                last: true,
+            };
+            channel.write_all(&frame(&part)).expect("the zone hears");
         };
-        channel.write_all(&frame(&part)).expect("the zone hears");
+        says(channel, did);
+        // The next document waits until this one has heard that it is left, as one with a listener for that has to.
+        let mut inputs = 0;
+        loop {
+            let mut asks = false;
+            let hears = |message: &ToRenderer| {
+                if let ToRenderer::Input { input, .. } = message {
+                    inputs += 1;
+                    asks = matches!(input, Input::AsksToLeave);
+                    return true;
+                }
+                false
+            };
+            if !next(channel, &mut reader, hears) {
+                continue;
+            }
+            if asks {
+                says(channel, Did::MayLeave { asks: false });
+            }
+            let rests = ToHost::Resting {
+                document: PAGE,
+                waits: Waits::Nothing,
+                at: 0,
+                inputs,
+                memory: 0,
+                done: 0,
+            };
+            channel.write_all(&frame(&rests)).expect("the zone hears");
+        }
     }
     loop {
         next(channel, &mut reader, |_| false);

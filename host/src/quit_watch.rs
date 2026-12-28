@@ -46,6 +46,11 @@ impl QuitWatch {
         }
     }
 
+    /// The person keeps the browser: the watch ends.
+    pub fn stays(&self) {
+        self.watched.store(false, SeqCst);
+    }
+
     /// The person asked to close the browser: the window goes once the zone's thread was held for HELD. The watch ends with it.
     pub fn watch(self: &Arc<QuitWatch>) {
         if self.watched.swap(true, SeqCst) {
@@ -56,7 +61,7 @@ impl QuitWatch {
             .name("quit".to_owned())
             .spawn(move || {
                 let mut last = (watch.turns.load(SeqCst), Instant::now());
-                while !watch.gone.load(SeqCst) {
+                while watch.watched.load(SeqCst) && !watch.gone.load(SeqCst) {
                     std::thread::sleep(LOOK);
                     let turns = watch.turns.load(SeqCst);
                     if turns != last.0 || turns % 2 == 1 {

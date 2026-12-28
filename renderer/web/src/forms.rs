@@ -3,9 +3,11 @@
 use crate::address::{self, Resolved};
 use crate::blob;
 use crate::collection::{self, Filter};
-use crate::control::{self, Mode, choose, mode, place, set_value, stepped, to_number};
+use crate::control::{self, Mode, mode, set_value, stepped, to_number};
+use crate::editing::frame_selection;
 use crate::element;
 use crate::exception;
+use crate::file_chooser;
 use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, FACTORY, attribute, does, steps, type_error, web};
@@ -13,6 +15,7 @@ use crate::moment;
 use crate::node::set_text_content;
 use crate::platform;
 use crate::state::States;
+use crate::tasks;
 use crate::tree::{self, Mode as Insert, or_null};
 use crate::view;
 use crate::window;
@@ -126,8 +129,9 @@ fn set_number(call: &mut Call<'_, '_>, to: f64) {
 
 fn write(call: &mut Call<'_, '_>, text: &str) {
     let (this, value) = (call.this_node(), text::of_str(call.mem, text));
+    let was = frame_selection::in_field(call.interpreter.store, call.mem, this);
     set_value(call.mem, this, value);
-    place(call.mem, this, None);
+    frame_selection::forget(call.interpreter, call.mem, this, was);
 }
 
 /// Forgets where the selection of a text control is, or puts it there.
@@ -160,6 +164,7 @@ fn is_numeric(kind: &str) -> bool {
 pub const INPUT: &[Built] = &[
     OWNER,
     LABELS,
+    steps("showPicker", 0, show_picker),
     FORM_ACTION,
     attribute("value", value, |call| {
         let (this, given) = (call.this_node(), call.text_or_empty(0));
@@ -174,9 +179,10 @@ pub const INPUT: &[Built] = &[
                     Some(clean) => text::of_str(call.mem, &clean),
                     None => given,
                 };
+                let was = frame_selection::in_field(call.interpreter.store, call.mem, this);
                 set_value(call.mem, this, given);
                 if now != before {
-                    place(call.mem, this, None);
+                    frame_selection::forget(call.interpreter, call.mem, this, was);
                 }
             }
             Mode::Default | Mode::DefaultOn => put(call, "value", Some(given)),
@@ -309,18 +315,7 @@ pub const INPUT: &[Built] = &[
     does("list", |call| {
         let states = states(call);
         let this = call.this_node();
-        const NONE: [&str; 9] = [
-            "hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button",
-        ];
-        let id = states.text(this, "list");
-        let id = id.filter(|_| !NONE.contains(&&states.input_type(this)[..]));
-        let found = id.and_then(|id| {
-            let mut all = states.tree(states.root(this));
-            all.find(|r| {
-                call.mem.get(*r).is_a(Kind::Element) && states.text(*r, "id").as_ref() == Some(&id)
-            })
-        });
-        let found = found.filter(|r| states.is_one(*r, &["datalist"]));
+        let found = states.suggestions(this);
         Ok(or_null(found.unwrap_or(Ref::NONE)))
     }),
     does("select", |call| {
@@ -373,10 +368,19 @@ fn selected(call: &Call<'_, '_>) -> Option<(u32, u32)> {
     Some(states(call).chosen(call.this_node(), length))
 }
 
+/// "Set the selection range", with the events of that.
+fn choose_range(call: &mut Call<'_, '_>, field: Ref<Node>, at: (u32, u32), way: u16) {
+    let is_back = way == flag::BACKWARD;
+    if frame_selection::choose(call.interpreter, call.mem, field, at, is_back) {
+        let machine = web(call.interpreter.store).selected;
+        tasks::queue(call.interpreter, call.mem, machine, [Value::object(field)]);
+    }
+}
+
 fn choose_all(call: &mut Call<'_, '_>) {
     let length = units(call).map_or(0, |units| units.len() as u32);
     let this = call.this_node();
-    place(call.mem, this, Some((0, length)));
+    choose_range(call, this, (0, length), 0);
 }
 
 const NO_SELECTION: &str = "does not support selection.";
@@ -400,8 +404,7 @@ fn set_edge(call: &mut Call<'_, '_>, is_start: bool) -> Result<Value, Stop> {
     };
     let direction = way(call);
     let this = call.this_node();
-    place(call.mem, this, Some(at));
-    node::control_mut(call.mem, this).set(direction, true);
+    choose_range(call, this, at, direction);
     Ok(Value::UNDEFINED)
 }
 
@@ -417,7 +420,7 @@ fn direction(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let said = match way(call) {
         flag::FORWARD => "forward",
         flag::BACKWARD => "backward",
-        _ => "none",
+        _ => "forward",
     };
     Ok(Value::name(call.store().name(said).0))
 }
@@ -435,8 +438,7 @@ fn set_direction(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         return Err(refuse_selection(call));
     };
     let (this, way) = (call.this_node(), way_of(call, 0));
-    place(call.mem, this, Some(at));
-    node::control_mut(call.mem, this).set(way, true);
+    choose_range(call, this, at, way);
     Ok(Value::UNDEFINED)
 }
 
@@ -447,8 +449,7 @@ fn set_range(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let length = units.len() as u32;
     let [start, end] = [0, 1].map(|i| (call.number(i) as u32).min(length));
     let (this, way) = (call.this_node(), way_of(call, 2));
-    place(call.mem, this, Some((start.min(end), end)));
-    node::control_mut(call.mem, this).set(way, true);
+    choose_range(call, this, (start.min(end), end), way);
     Ok(Value::UNDEFINED)
 }
 
@@ -491,7 +492,7 @@ fn set_range_text(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     };
     let (this, value) = (call.this_node(), text::of_units(call.mem, &units));
     set_value(call.mem, this, value);
-    place(call.mem, this, Some(at));
+    choose_range(call, this, at, 0);
     Ok(Value::UNDEFINED)
 }
 
@@ -512,9 +513,10 @@ pub const TEXT_AREA: &[Built] = &[
     attribute("value", value, |call| {
         let (this, given) = (call.this_node(), call.text_or_empty(0));
         let before = states(call).area_value(this);
+        let was = frame_selection::in_field(call.interpreter.store, call.mem, this);
         set_value(call.mem, this, given);
         if states(call).area_value(this) != before {
-            place(call.mem, this, None);
+            frame_selection::forget(call.interpreter, call.mem, this, was);
         }
         Ok(Value::UNDEFINED)
     }),
@@ -663,15 +665,14 @@ pub const OPTION: &[Built] = &[
             let name = QName::plain(store.name("selected"));
             attributes::set(store, call.mem, r, name, Value::name(Name::EMPTY.0));
         }
-        choose(store, call.mem, r, call.given(3) == Value::TRUE);
+        control::choose(store, call.mem, r, call.given(3) == Value::TRUE);
         node::control_mut(call.mem, r).set(flag::DIRTY, false);
         platform::made(call, r)
     }),
     does("value", value),
     does("label", |call| {
         let (states, this) = (states(call), call.this_node());
-        let label = states.text(this, "label").filter(|label| !label.is_empty());
-        let label = label.unwrap_or_else(|| states.option_text(this));
+        let label = states.option_label(this);
         said(call, &label)
     }),
     Built {
@@ -690,7 +691,7 @@ pub const OPTION: &[Built] = &[
         },
         |call| {
             let (this, to) = (call.this_node(), call.given(0) == Value::TRUE);
-            choose(call.interpreter.store, call.mem, this, to);
+            control::choose(call.interpreter.store, call.mem, this, to);
             Ok(Value::UNDEFINED)
         },
     ),
@@ -837,9 +838,9 @@ fn remove(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 
 pub const OPTIONS: &[Built] = &[LENGTH, SELECTED_INDEX, ADD, does("remove", remove)];
 
-/// §4.10.5.4 `showPicker()` of a select, which lives in the browser's own window over the page.
+/// §4.10.5.4 `showPicker()` of an input and §4.10.7 of a select. The picker lives in a window of the browser's own over the page.
 fn show_picker(s: &mut Step<'_, '_>) -> Next {
-    let select = s.object(B);
+    let field = s.object(B);
     let own = frames::current(s.interpreter, s.mem);
     let top = frames::ancestors(s.interpreter, s.mem, own).pop();
     let is_own = top.is_none_or(|top| {
@@ -851,29 +852,32 @@ fn show_picker(s: &mut Step<'_, '_>) -> Next {
         store: s.interpreter.store,
         mem: s.mem,
     };
+    let is_input = states.is_one(field, &["input"]);
+    let is_own = is_own || states.is_input(field, &["color", "file"]);
     let why = if !is_own {
-        Some((
-            "SecurityError",
-            "showPicker() called from cross-origin iframe.",
-        ))
-    } else if states.is_disabled(select) {
-        let why = "showPicker() cannot be used on immutable controls.";
-        Some(("InvalidStateError", why))
+        Some(("SecurityError", "called from cross-origin iframe."))
+    } else if states.is_disabled(field) || states.is_locked(field) {
+        Some(("InvalidStateError", "cannot be used on immutable controls."))
     } else if !window::is_active(s.interpreter, s.mem) {
-        Some(("NotAllowedError", "showPicker() requires user activation."))
-    } else if need!(view::asked(s, select, |view| view.is_shown(select))) != Some(true) {
-        let why = "showPicker() requires the select is rendered.";
-        Some(("NotSupportedError", why))
+        Some(("NotAllowedError", "requires user activation."))
+    } else if !is_input && need!(view::asked(s, field, |view| view.is_shown(field))) != Some(true) {
+        Some(("NotSupportedError", "requires the select is rendered."))
     } else {
         None
     };
     if let Some((name, why)) = why {
-        return exception::next(s, name, why);
+        let whose = if is_input { "HTMLInputElement::" } else { "" };
+        return exception::next(s, name, &format!("{whose}showPicker() {why}"));
     }
     window::is_used(s.interpreter, s.mem);
+    let store = s.interpreter.store;
+    if file_chooser::has(States { store, mem: s.mem }, field) {
+        file_chooser::opens(s.interpreter, s.mem, field);
+        return Next::Return(Value::UNDEFINED);
+    }
     s.run_last(
         web(s.interpreter.store).picker_opens,
-        [Value::object(select)],
+        [Value::object(field), Value::FALSE],
     )
 }
 

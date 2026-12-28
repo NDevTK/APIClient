@@ -1,6 +1,6 @@
 //! A host of its own for a test, with a program in the renderer's place beside it, and the server that its pages come from.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -49,9 +49,18 @@ impl Programs {
         let itself = std::env::current_exe().expect("a program has a path");
         let name = itself.file_stem().expect("a program has a name");
         let name = format!("{}-{}", name.display(), std::process::id());
-        // Where the rules of a system that says which programs make a sandbox name them (host/sandbox/apparmor).
-        let own = beside.with_file_name(name);
-        std::fs::create_dir(&own).expect("a directory of its own");
+        // Where the rules of a system that says which programs make a sandbox name them (host/sandbox/apparmor). A program that was stopped
+        // left its own there, and its number may be this one's.
+        let own = (0..)
+            .map(|of| beside.with_file_name(format!("{name}-{of}")))
+            .find(|own| match std::fs::create_dir(own) {
+                Err(why) if why.kind() == ErrorKind::AlreadyExists => false,
+                made => {
+                    made.expect("a directory of its own");
+                    true
+                }
+            });
+        let own = own.expect("one of all numbers is free");
         let suffix = std::env::consts::EXE_SUFFIX;
         let named = |name: &str| format!("{name}{suffix}");
         let (host, network) = (named("apiclient-host"), named("apiclient-net-process"));
