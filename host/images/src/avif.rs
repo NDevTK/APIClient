@@ -237,6 +237,9 @@ impl Reader {
                     of.convert(to.as_flattened_mut());
                 }
                 to.iter_mut().for_each(multiply);
+            } else if of.is_multiplied {
+                // The file says so, and a colour in it may be above its alpha all the same.
+                to.iter_mut().for_each(within);
             }
             self.row += 1;
         }
@@ -272,6 +275,14 @@ fn divide(pixel: &mut [u8; 4]) {
         let whole = (u32::from(*part) * 255 + alpha / 2).checked_div(alpha);
         *part = whole.unwrap_or(0).min(255) as u8;
     }
+}
+
+/// The colours of a pixel, none of them above its alpha.
+pub fn within(pixel: &mut [u8; 4]) {
+    let [color @ .., alpha] = pixel;
+    color
+        .iter_mut()
+        .for_each(|part| *part = (*part).min(*alpha));
 }
 
 fn multiply(pixel: &mut [u8; 4]) {

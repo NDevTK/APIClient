@@ -61,3 +61,4 @@ pub mod unit;
 pub mod value;
 pub mod value_text;
 pub mod variables;
+pub mod zoom;

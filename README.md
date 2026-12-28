@@ -23,7 +23,7 @@ Ctrl+Tab goes to the next, and you can drag it to another place. A link opens in
 Below stand back, forward, reload or stop, and the address, which you can type in. The count at the right of the address, or
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
-Ctrl+F, the menu of the second button, downloads, and the shortcuts of Chrome. Of images it draws PNG, JPEG, GIF,
+Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. Of images it draws PNG, JPEG, GIF,
 WebP, AVIF, JPEG XL, BMP, ICO and SVG, the first picture of an animation alone.
 
 | Tab | What it lists |
@@ -41,22 +41,14 @@ sent from the panel.
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
-Not built yet: a value for each field of a request that the page never sent (many say "no value known"), writing in a page's
-editors, dragging, full screen, zoom, sound, printing, the clipboard and a choice of files on Windows and macOS, the
-places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
+Not built yet: a value for each field of a request that the page never sent (many say "no value known"), lists and pasting in a
+page's editors, dragging, full screen, sound, printing, the clipboard and a choice of files on Windows and macOS, the places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 
-Downloads that are built each night, and put there once they opened a page on their own system. They need no account:
-
-| System | Download |
-|---|---|
-| Linux (x64), as new as Ubuntu 22.04 or Debian 12 | [apiclient-linux-x64.tar.gz](https://github.com/NDevTK/APIClient/releases/download/nightly/apiclient-linux-x64.tar.gz) |
-| Windows 10 and 11 (x64) | [apiclient-windows-x64.zip](https://github.com/NDevTK/APIClient/releases/download/nightly/apiclient-windows-x64.zip) |
-| macOS (Apple silicon) | [apiclient-macos-arm64.tar.gz](https://github.com/NDevTK/APIClient/releases/download/nightly/apiclient-macos-arm64.tar.gz) |
-
-<https://ndevtk.github.io/APIClient/> has the same files with the revision, the time and the SHA-256 of each. It is early software: use it for
-sites you may test. The programs are not signed, so Windows and macOS have to be told once that you want to start them.
+**[Download it from the project's page](https://ndevtk.github.io/APIClient/)**, for Linux (x64, as new as Ubuntu 22.04 or Debian 12), Windows 10
+and 11 (x64) and macOS (Apple silicon). It is built each night and put there once it opened a page on its own system. It is early software:
+use it for sites you may test. The programs are not signed, so Windows and macOS have to be told once that you want to start them.
 
 **Linux.** Unpack it and start it with an address:
 

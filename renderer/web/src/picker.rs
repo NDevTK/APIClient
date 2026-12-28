@@ -111,9 +111,8 @@ pub enum End {
     Left = 2,
 }
 
-/// LISTBOX_SELECT_BORDER, and what a scroll bar takes.
+/// LISTBOX_SELECT_BORDER.
 const BORDER: f64 = 1.0;
-const BAR: f64 = 15.0;
 /// How high one without any option is.
 const EMPTY: f64 = 8.0;
 
@@ -157,13 +156,19 @@ fn items(states: States<'_>, select: Ref<Node>) -> Vec<Ref<Node>> {
     states.tree(select).skip(1).filter(is_one).collect()
 }
 
-/// What of the field is seen, in the outermost of the documents around it that this renderer has, with the root of that.
+/// What of the field is seen, in pixels of the screen and in the window of the outermost of the documents around it that this renderer has,
+/// with the root of that.
 fn place(s: &mut Step<'_, '_>, field: Ref<Node>) -> Early<Option<([f64; 4], Ref<Node>)>> {
     let mut at = field;
     let mut area: Option<[f64; 4]> = None;
     loop {
         let document = s.mem.get(at).owner();
-        let seen = frames::step_in(s, document, |s| view::part_seen(s, at, area))?;
+        let seen = frames::step_in(s, document, |s| {
+            let zoom = window::sizes(s.interpreter, s.mem).zoom;
+            let own = area.map(|area| area.map(|side| side / zoom));
+            let seen = view::part_seen(s, at, own)?;
+            Ok(seen.map(|seen| seen.map(|side| side * zoom)))
+        })?;
         let Some(seen) = seen else {
             return Ok(None);
         };
@@ -550,13 +555,19 @@ fn list(s: &Step<'_, '_>) -> Option<Ref<Node>> {
     all.find(|r| s.mem.get(*r).is_a(Kind::Element) && states.is_one(*r, &["select"]))
 }
 
-/// `fixWindowSize_`: the picker says how large it wants to be, once its document is parsed. `A`: how wide its field is.
+/// What a scroll bar takes, in pixels of the screen.
+fn bar(s: &Step<'_, '_>) -> f64 {
+    let scale = window::sizes(s.interpreter, s.mem).scale;
+    renderer_layout::style::bar_width(renderer_layout::style::BAR, scale).pixels()
+}
+
+/// `fixWindowSize_`: the picker says how large it wants to be, once its document is parsed. `A`: how wide its field is on the screen.
 pub fn fits(s: &mut Step<'_, '_>) -> Next {
     let picker = open(s.interpreter, s.mem).filter(|_| is_own(s.interpreter, s.mem));
     if let (Some(picker), Some(panel)) = (picker, panel(s)) {
         let is_loose = matches!(panel, Panel::Suggested(_));
         let size = need!(fitting(s, panel));
-        let bar = if is_loose { BAR as u32 } else { 0 };
+        let bar = if is_loose { bar(s) as u32 } else { 0 };
         need!(wants(s, picker, size, (bar, false, is_loose)));
         return Next::Return(Value::UNDEFINED);
     }
@@ -589,17 +600,19 @@ pub fn fits(s: &mut Step<'_, '_>) -> Next {
     } else {
         content + 2.0 * BORDER
     };
-    let mut width = if scrolls { width - BAR } else { width };
-    let (mut height, mut bar) = (whole, BAR);
+    let zoom = window::sizes(s.interpreter, s.mem).zoom;
+    let bar = bar(s);
+    let mut width = if scrolls { width - bar / zoom } else { width };
+    let (mut height, mut beside) = (whole, bar);
     if height > most {
-        (height, width, bar) = (most, width + BAR, 0.0);
+        (height, width, beside) = (most, width + bar / zoom, 0.0);
     }
-    let width = width.max(s.number(A));
+    let width = width.max(s.number(A) / zoom);
     let is_rtl = need!(view::asked(s, list, |view| {
         renderer_layout::style::word(&view.style(list), "direction") == "rtl"
     }));
-    let whole = |side: f64| side.ceil().max(1.0) as u32;
-    let (size, bar) = ([whole(width), whole(height)], bar as u32);
+    let whole = |side: f64| (side * zoom).ceil().max(1.0) as u32;
+    let (size, bar) = ([whole(width), whole(height)], beside as u32);
     need!(wants(
         s,
         picker,
@@ -609,19 +622,21 @@ pub fn fits(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
-/// How large the window of a picker that is no list is to be: for suggestions as the element that all of them are in with the border around it,
+/// How large the window of a picker that is no list is to be on the screen: for suggestions as the element that all of them are in with the border around it,
 /// and no narrower than their field.
 fn fitting(s: &mut Step<'_, '_>, panel: Panel) -> Early<[u32; 2]> {
+    let zoom = window::sizes(s.interpreter, s.mem).zoom;
+    let of = |size: [u32; 2]| size.map(|side| (f64::from(side) * zoom).ceil() as u32);
     let suggested = match panel {
-        Panel::Dates(r) => return Ok(s.mem.get(r).size()),
-        Panel::Colours(r) => return Ok(s.mem.get(r).size()),
+        Panel::Dates(r) => return Ok(of(s.mem.get(r).size())),
+        Panel::Colours(r) => return Ok(of(s.mem.get(r).size())),
         Panel::Suggested(r) => r,
     };
     let document = window::document(s.interpreter, s.mem);
     let all = by_id(states_of(s.interpreter, s.mem), document, "all");
     let all = all.expect("the markup has it");
     let [_, _, width, height] = view::rect_of(s, all)?.unwrap_or_default();
-    let [width, height] = [width, height].map(|side| (side + 2.0 * BORDER).ceil() as u32);
+    let [width, height] = [width, height].map(|side| ((side + 2.0 * BORDER) * zoom).ceil() as u32);
     Ok([width.max(s.mem.get(suggested).wide), height])
 }
 
@@ -757,7 +772,7 @@ pub fn shows_chosen(s: &mut Step<'_, '_>) -> Next {
     let store = s.interpreter.store;
     match s.stage() {
         0 => {
-            let [width, height] = window::sizes(s.interpreter, s.mem).view;
+            let [width, height] = window::sizes(s.interpreter, s.mem).viewport();
             let name = QName::plain(store.name("style"));
             let was = attributes::get(s.mem, list, name);
             let was = was.map_or(String::new(), |was| {
@@ -1302,7 +1317,8 @@ pub fn draws(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == SIZES {
         let size = need!(fitting(s, panel));
         if s.mem.get(picker).size != size {
-            need!(wants(s, picker, size, (BAR as u32, false, true)));
+            let bar = bar(s) as u32;
+            need!(wants(s, picker, size, (bar, false, true)));
         }
         let all = by_id(states_of(s.interpreter, s.mem), document, "all");
         let class = QName::plain(store.name("class"));

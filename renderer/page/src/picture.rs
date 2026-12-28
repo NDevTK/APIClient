@@ -57,8 +57,8 @@ pub struct Picture {
     /// What changes without another painting: of each animation its transform and its group, and the transforms of what sticks.
     pub moving: Vec<[Space; 2]>,
     pub stuck: Vec<u32>,
-    /// Of each hole the scheme that what it shows has around it.
-    schemes: Vec<u16>,
+    /// Of each hole the scheme that what it shows has around it, and its zoom.
+    schemes: Vec<(u16, f64)>,
     /// Whether it is of a document in a frame of another renderer, through which what is below that frame is seen.
     pub is_within: bool,
 }
@@ -313,7 +313,10 @@ impl One {
                         0 => Vec::new(),
                         _ => vec![(Rect::new(0.0, 0.0, size[0] as f32, size[1] as f32), None)],
                     };
-                    let around = |hole: &Hole| scheme::within(&view.style(hole.of), styled.schemes);
+                    let around = |hole: &Hole| {
+                        let style = view.style(hole.of);
+                        (scheme::within(&style, styled.schemes), style.zoom)
+                    };
                     let schemes = painted.holes.iter().map(around).collect();
                     ends = window.ends();
                     let areas = painted.areas.iter().filter(|area| is_open(&view, area.of));
@@ -506,7 +509,7 @@ impl Motion {
                 continue;
             };
             let style = motion.styled.moved(&answers, r)?;
-            if !own.follows(&style, &mut moves) {
+            if !own.follows(&style.laid(), &mut moves) {
                 return None;
             }
         }
@@ -598,7 +601,7 @@ impl Painting {
                 let holes = std::mem::take(&mut of.painted.holes);
                 holes.into_iter().zip(std::mem::take(&mut of.schemes))
             });
-            for (hole, scheme) in holes.into_iter().flatten() {
+            for (hole, (scheme, zoom)) in holes.into_iter().flatten() {
                 if let Some(number) = frames::far_at(interpreter, mem, hole.of) {
                     let of = painting.all[own].shows.as_mut();
                     if !frames::is_free(interpreter, mem, hole.of) {
@@ -609,7 +612,8 @@ impl Painting {
                     painting.far.push((own, hole, number));
                     continue;
                 }
-                let shown = frames::pictured(interpreter, mem, hole.of, hole.size(), scheme);
+                let shown =
+                    frames::pictured(interpreter, mem, hole.of, (hole.size(), zoom), scheme);
                 let inner = shown.map(|document| One::new(document, Some((own, hole)), false));
                 painting.all.extend(inner);
             }

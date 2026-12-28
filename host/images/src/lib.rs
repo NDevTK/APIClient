@@ -68,7 +68,7 @@ pub struct Image {
     pub exif: exif::Exif,
     /// The size the image is to be shown at, where the file states one that is not its own.
     pub density_corrected: Option<(u32, u32)>,
-    /// Whether the colours of its picture are multiplied by their alpha already.
+    /// Whether the colours of its picture are multiplied by their alpha already, so that none is above it.
     pub is_multiplied: bool,
     /// How many frames the file states it holds, and how often they are played, 0 for without end.
     pub frames: u32,
@@ -313,12 +313,12 @@ fn as_chrome(cases: &str) {
             let (end, image, mut rgba, _) = decode(&file, Goal::FirstFrame, work);
             let is_multiplied = image.is_some_and(|of| of.is_multiplied);
             for [color @ .., alpha] in rgba.as_chunks_mut::<4>().0 {
-                // What is no colour multiplied by its alpha was one for the canvas that said them.
+                if is_multiplied {
+                    assert!(color.iter().all(|part| *part <= *alpha), "{}", fields[0]);
+                    continue;
+                }
                 color.iter_mut().for_each(|part| {
-                    *part = match is_multiplied {
-                        true => (*part).min(*alpha),
-                        false => ((u32::from(*part) * u32::from(*alpha) + 127) / 255) as u8,
-                    }
+                    *part = ((u32::from(*part) * u32::from(*alpha) + 127) / 255) as u8;
                 });
             }
             let found = image.map_or("none".to_owned(), |of| {

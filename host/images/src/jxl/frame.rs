@@ -16,6 +16,7 @@ use super::patches::Patches;
 use super::plane::{Plane, Round, Strength, smoothed};
 use super::splines::Splines;
 use super::transforms::Step;
+use crate::avif::within;
 use std::ops::Range;
 use std::sync::Arc;
 use std::task::Poll;
@@ -881,7 +882,11 @@ pub fn draw(
                 to[i] = (of * 255.0 + more).clamp(0.0, 255.0).round_ties_even() as u8;
             }
         }
-        for (x, of) in bytes.iter().enumerate() {
+        for (x, of) in bytes.iter_mut().enumerate() {
+            if is_multiplied {
+                // What was spread brings a colour one over its alpha, which none is that is multiplied by it.
+                within(of);
+            }
             let (x, y) = turned.of(x, y);
             rgba[y * stride + x * 4..][..4].copy_from_slice(of);
         }

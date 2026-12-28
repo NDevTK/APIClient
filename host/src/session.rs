@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Dialog, Did, Hints, How, Input, Key as OfKey,
-    Keys, LONGEST, Menu, Opens, Owner, Picks, Policy, Size, Stores, Target, Window, Within,
+    Keys, LONGEST, Menu, Opens, Owner, Picks, Policy, Size, Stores, Target, Window, Within, Zoom,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -76,6 +76,7 @@ use crate::toolbar;
 use crate::ui::{Link, PersonAct};
 use crate::visit::{self, Form, To, essence};
 use crate::web_storage::StorageAreas;
+use crate::zoom_levels::{ZoomLevels, Zooms};
 
 /// The memory that the machine is left: a page's work is ended before the pages together take the last of it.
 ///
@@ -226,6 +227,7 @@ pub struct Session {
     zone: ZoneFetch,
     store: RecordStore,
     fonts: FontService,
+    zooms: ZoomLevels,
     solving: Solving,
     tabs: TabStripModel<Tab>,
     /// Those that were closed and may come again, the last one last.
@@ -275,11 +277,17 @@ impl View {
         all.into_iter().find(|own| own.page() == Some(page))
     }
 
-    /// The window as a page is told of it, or none while it has no size.
+    /// How many pixels of the screen one of the window's own is wide.
+    fn scale(&self) -> f64 {
+        self.display.map_or(1.0, |display| display.scale_factor)
+    }
+
+    /// The window as a page is told of it that the person has so many times as large as by itself, or none while it has no size.
     ///
-    /// Residual. Not covered: more than one pixel of the screen to a CSS pixel. The next diff builds: the scale beside the sizes, and
-    /// tiles of that many pixels. Absence shows as: a page whose letters are small on a screen of many pixels.
-    fn window(&self) -> Option<Window> {
+    /// Residual. Not covered: letters on a Linux screen with one and a half pixels or more for each of its own, which Chrome 159 has stand at parts of a
+    /// pixel, with a pixel of their height below the line. The next diff builds: the font service's metrics by the scale. Absence shows as: a
+    /// line that is a pixel of such a screen higher or lower than Chrome's.
+    fn window(&self, zoom: f64) -> Option<Window> {
         let [width, height] = self.areas[0];
         let display = self.display.filter(|_| width > 0 && height > 0)?;
         let size = |of: Rect| Size {
@@ -288,6 +296,9 @@ impl View {
         };
         Some(Window {
             page: Size { width, height },
+            // A product of single floats, as Chrome's is.
+            zoom: Zoom::near(f64::from(display.scale_factor as f32 * zoom as f32)),
+            scale: Zoom::near(display.scale_factor),
             whole: size(display.outer),
             screen: size(display.monitor),
             owner: Owner::NONE,
@@ -376,6 +387,9 @@ fn stated(attack: &[Step]) -> Value {
     Value::List(all.collect())
 }
 
+/// Of a document in a frame the site of the page, what is around it, how its window is, and the name of that.
+type InFrame<'a> = (&'a str, Within, (Size, Zoom, Owner), Str<LONGEST>);
+
 impl Session {
     pub fn new(
         pump: Pump,
@@ -384,6 +398,7 @@ impl Session {
         store: RecordStore,
         fonts: FontService,
         downloads: PathBuf,
+        zooms: ZoomLevels,
     ) -> Session {
         let mut solving = Solving::default();
         let tabs = TabStripModel::new(Tab::new(solving.tab()));
@@ -396,6 +411,7 @@ impl Session {
             zone,
             store,
             fonts,
+            zooms,
             solving,
             tabs,
             closed: Vec::new(),
@@ -724,20 +740,18 @@ impl Session {
         let Some(mut head) = self.heads.remove(&send) else {
             return false;
         };
-        let is_over = match event {
+        let of = &mut head.response;
+        match event {
             FromStream::Bytes(bytes) => {
-                head.response.body.extend_from_slice(bytes);
+                of.body.extend_from_slice(bytes);
                 self.net.stream_taken(send, bytes.len());
-                false
             }
             // What came of one that was cut off is there: Chrome shows as much.
-            FromStream::Ended(_) => true,
-        };
-        if is_over {
-            head.response.stream = None;
+            FromStream::Ended(length) => {
+                (of.stream, of.length) = (None, length.clone().unwrap_or_default());
+            }
         }
-        let of = &mut head.response;
-        if !is_over && of.body.len() < mime_sniff::HEADER {
+        if of.stream.is_some() && of.body.len() < mime_sniff::HEADER {
             self.heads.insert(send, head);
             return true;
         }
@@ -882,7 +896,10 @@ impl Session {
                 next.document.body.extend_from_slice(bytes);
                 self.net.stream_taken(send, bytes.len());
             }
-            FromStream::Ended(_) => next.document.stream = None,
+            FromStream::Ended(length) => {
+                let length = length.clone().unwrap_or_default();
+                (next.document.stream, next.document.length) = (None, length);
+            }
         }
         true
     }
@@ -1209,21 +1226,21 @@ impl Session {
         }
     }
 
-    /// What the page finds as it opens, from the zone's own stores. `of`: for a document in a frame the site of the page, what is around it, and
-    /// its size.
+    /// What the page finds as it opens, from the zone's own stores. `of`: for a document in a frame.
     fn opens(
         &mut self,
         tab: TabId,
         document: &visit::Document,
         (kind, state): (Str<256>, &[u8]),
-        of: Option<(&str, Within, (Size, Owner), Str<LONGEST>)>,
+        of: Option<InFrame<'_>>,
     ) -> Option<Opens> {
         let own = site_of_origin(&document.record.origin);
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
         let cookies = self.zone.document_cookies(&document.record);
         let (before, behind) = self.tabs[tab].history.around();
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
-        let window = self.view.as_ref().and_then(View::window);
+        let zoom = self.zooms.factor(&document.record.url);
+        let window = self.view.as_ref().and_then(|view| view.window(zoom));
         let mut window = window.unwrap_or(Window::COMMON);
         let (within, name) = match of {
             Some((_, within, size, name)) => (Some((within, size)), name),
@@ -1231,8 +1248,8 @@ impl Session {
         };
         window.is_hidden = tab != self.tabs.active();
         match &within {
-            Some((_, (size, owner))) => {
-                (window.page, window.owner) = (size.clone(), *owner);
+            Some((_, (size, zoom, owner))) => {
+                (window.page, window.zoom, window.owner) = (size.clone(), *zoom, *owner);
             }
             None => self.tabs[tab].told = Some(window.clone()),
         }
@@ -1366,6 +1383,16 @@ impl Session {
                         tab.history.stop();
                     }
                     self.is_changed();
+                }
+                return;
+            }
+            Did::LeavesWheel { act } => {
+                let by = self.solving.leaves_wheel((page, of), act);
+                let is_before = self.tab_of((page, of)) == Some(self.tabs.active());
+                match by.filter(|_| is_before) {
+                    Some(by) if by < 0.0 => self.zooms(Zooms::In),
+                    Some(by) if by > 0.0 => self.zooms(Zooms::Out),
+                    _ => {}
                 }
                 return;
             }
@@ -1523,6 +1550,7 @@ impl Session {
             | Did::MayLeave { .. }
             | Did::Saves { .. }
             | Did::LeavesKey { .. }
+            | Did::LeavesWheel { .. }
             | Did::Stops
             | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
@@ -2158,7 +2186,8 @@ impl Session {
         let Some(opener) = self.tab_of(opened.by) else {
             return;
         };
-        let window = self.view.as_ref().and_then(View::window);
+        let zoom = self.zooms.factor("about:blank");
+        let window = self.view.as_ref().and_then(|view| view.window(zoom));
         let window = window.unwrap_or(Window::COMMON);
         let area = self.view.as_ref().map_or([0; 2], |view| view.areas[0]);
         let origin = opened.document.origin.clone();
@@ -2718,8 +2747,10 @@ impl Session {
 
     /// Tells the page before the person of the window's size where it is another, and each whether it is that one.
     fn resize(&mut self) {
-        let window = self.view.as_ref().and_then(View::window);
         let active = self.tabs.active();
+        let address = self.tabs[active].history.current_url();
+        let zoom = self.zooms.factor(address.unwrap_or_default());
+        let window = self.view.as_ref().and_then(|view| view.window(zoom));
         for tab in self.tabs.ids().collect::<Vec<_>>() {
             let of = &mut self.tabs[tab];
             let was = of.told.clone();
@@ -3129,6 +3160,7 @@ impl Session {
                 (view.link.full_screen)(view.is_full);
                 return self.is_changed();
             }
+            Command::Zoom(zooms) => return self.zooms(zooms),
             Command::Panel => {
                 let view = self.view.as_mut().expect("the person acts in a window");
                 return view.toggle_panel();
@@ -3136,6 +3168,14 @@ impl Session {
         };
         if let Some(tab) = to {
             self.selects(tab);
+        }
+    }
+
+    /// Gives the site before the person another zoom. `resize` tells the page.
+    fn zooms(&mut self, zooms: Zooms) {
+        let address = self.tabs[self.tabs.active()].history.current_url();
+        if self.zooms.does(zooms, address.unwrap_or_default()) {
+            self.is_changed();
         }
     }
 
@@ -3203,6 +3243,7 @@ impl Session {
                 let view = self.view.as_mut().expect("the person acts in a window");
                 view.toggle_panel();
             }
+            Act::Zoom(zooms) => self.zooms(zooms),
             Act::Tab(_)
             | Act::CloseTab(_)
             | Act::NewTab
@@ -3269,7 +3310,8 @@ impl Session {
         let is_panel_gone = view.panel_page.own.is_gone();
         if view.is_panel_open {
             let own = (&self.pump, &mut self.solving);
-            view.panel_page.show(own, panel, view.areas[1]);
+            view.panel_page
+                .show(own, panel, (view.areas[1], view.scale()));
         }
         let is_live = |root: Root| self.solving.is_live(root.0);
         let tabs = self.tabs.all();
@@ -3286,7 +3328,9 @@ impl Session {
                 });
             }
         }
-        let letters = toolbar::letters(view.display.map_or(1.0, |of| of.scale_factor));
+        let address = of.history.current_url().unwrap_or_default();
+        let zoom = self.zooms.of(address);
+        let letters = toolbar::letters(view.scale());
         let own = (&self.pump, &mut self.solving);
         if lines.is_empty() {
             let pages: Vec<_> = self.tabs.all().filter_map(|(_, of)| of.solved).collect();
@@ -3308,6 +3352,7 @@ impl Session {
             is_panel_open: view.is_panel_open,
             is_full: view.is_full,
             is_panel_gone,
+            zoom,
             dialog,
             downloads: self.downloads.lines(),
             find: of.find.as_ref().map(Find::shown),

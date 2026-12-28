@@ -2,7 +2,7 @@
 //! What is drawn here is written to the file that the environment names `PICTURE`, to be looked at beside Chrome's.
 
 use raster::Tile;
-use raster::list::{List, Picture};
+use raster::list::{Item, List, Paint, Picture};
 use raster::path::Area;
 use renderer_base::Work;
 use renderer_faces::{Ask, Font, Question, Shared};
@@ -11,7 +11,7 @@ use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::picture::{Painting, Parts};
-use renderer_page::{Changed, Happened, Pages, Rest, Visit};
+use renderer_page::{Answer, Changed, Happened, ImageFile, Pages, Rest, Visit, Window};
 use std::task::Poll;
 
 /// As large as `pictures.mjs` has them, in a window of its size.
@@ -54,15 +54,30 @@ struct Opened<'s> {
     world: World,
     faces: Shared,
     parts: Parts,
+    /// The requests that wait for an answer.
+    asks: Vec<u32>,
 }
 
 impl<'s> Opened<'s> {
     fn new(store: &'s Store, markup: &str) -> Opened<'s> {
+        Opened::at(store, markup, 1.0)
+    }
+
+    /// One that the person has so many times as large.
+    fn at(store: &'s Store, markup: &str, zoom: f64) -> Opened<'s> {
         let mut pages = Pages::new(store);
         let faces = Shared::default();
         pages.measures_with(Box::new(faces.clone()));
         let mut world = World::new(&renderer_page::heap(1 << 32));
-        pages.open(&mut world, &Visit::of(&[]));
+        let window = Window {
+            zoom,
+            ..Window::default()
+        };
+        let visit = Visit {
+            window,
+            ..Visit::of(&[])
+        };
+        pages.open(&mut world, &visit);
         let parser = Pages::parser(&world);
         Parser::feed(&mut world.mem, parser, Value::name(store.name(markup).0));
         Parser::close(&mut world.mem, parser);
@@ -71,6 +86,7 @@ impl<'s> Opened<'s> {
             world,
             faces,
             parts: Parts::default(),
+            asks: Vec::new(),
         }
     }
 
@@ -80,6 +96,7 @@ impl<'s> Opened<'s> {
             pages,
             world,
             faces,
+            asks,
             ..
         } = self;
         loop {
@@ -97,7 +114,8 @@ impl<'s> Opened<'s> {
                 }
                 Rest::Script(interpret::Rest::Outside) => answer(faces),
                 // What comes later is no part of the picture.
-                Rest::Done | Rest::Waits { requests: 0, .. } => break,
+                Rest::Done | Rest::Waits { .. } => break,
+                Rest::Ask(of) => asks.push(of.id),
                 rest => panic!("{rest:?}"),
             }
         }
@@ -110,6 +128,7 @@ impl<'s> Opened<'s> {
             world,
             faces,
             parts,
+            ..
         } = self;
         let next = world.fork();
         let old = world.switch(next);
@@ -137,8 +156,16 @@ impl<'s> Opened<'s> {
 
 /// Each colour is off by so much at most.
 fn check(markup: &str, expected: &str, most: u8) {
+    let wrong = wrong_at(markup, expected, most, 1.0);
+    let first = wrong[..wrong.len().min(20)].join("\n");
+    assert!(wrong.is_empty(), "{} pixels\n{first}", wrong.len());
+}
+
+/// The pixels that are another, of a page that the person has so many times as large.
+fn wrong_at(markup: &str, expected: &str, most: u8, zoom: f64) -> Vec<String> {
+    let mut wrong = Vec::new();
     let store = renderer_page::asked_store();
-    let mut opened = Opened::new(&store, markup);
+    let mut opened = Opened::at(&store, markup, zoom);
     opened.run(&store);
     for quantum in [1 << 20, 1] {
         let area = Area {
@@ -150,7 +177,6 @@ fn check(markup: &str, expected: &str, most: u8) {
         let mut tile = Tile::new(area);
         tile.pixels.fill([255; 4]);
         Picture::new(&opened.painted(quantum), area).draw(&mut tile);
-        let mut wrong = Vec::new();
         let rows = tile.pixels.chunks(SIZE[0] as usize);
         for (y, (ours, theirs)) in rows.zip(expected.lines().skip(1)).enumerate() {
             for (x, (ours, theirs)) in ours.iter().zip(row(theirs)).enumerate() {
@@ -164,9 +190,46 @@ fn check(markup: &str, expected: &str, most: u8) {
             let head = format!("P6 {} {} 255\n", SIZE[0], SIZE[1]).into_bytes();
             std::fs::write(to, [head, bytes].concat()).expect("written");
         }
-        let first = wrong[..wrong.len().min(20)].join("\n");
-        assert!(wrong.is_empty(), "{} pixels\n{first}", wrong.len());
     }
+    wrong
+}
+
+/// A page that the person has larger, whose lines end at pixels of the screen and whose controls grow with it. With each picture: how far a
+/// color may be from Chrome's, and how many pixels are further. These are edges a pixel or a part of one away, and no more of them may come.
+#[test]
+fn a_larger_page_is_drawn_as_in_chrome() {
+    let read = |name: &str| {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pictures");
+        std::fs::read_to_string(folder.join(name)).expect("a case")
+    };
+    let all = [
+        ("canvas", 1, 2160),
+        ("colours", 14, 12),
+        ("controls", 14, 1324),
+        ("cut-fields", 0, 0),
+        ("dates", 14, 848),
+        ("fieldsets", 20, 0),
+        ("frame-bars", 5, 54),
+        ("frames", 5, 8),
+        ("front", 0, 76),
+        ("gauges", 28, 0),
+        ("layers", 0, 0),
+        ("listed", 14, 360),
+        ("made-faces", 7, 2498),
+        ("parts", 14, 40),
+        ("schemes", 5, 42),
+        ("selected", 1, 32),
+    ];
+    let mut others = String::new();
+    for (name, most, count) in all {
+        let markup = read(&format!("{name}.html"));
+        let wrong = wrong_at(&markup, &read(&format!("{name}@1.25.txt")), most, 1.25);
+        if wrong.len() > count {
+            let first = wrong[..wrong.len().min(12)].join("\n  ");
+            others += &format!("{name}: {} pixels, not {count}\n  {first}\n", wrong.len());
+        }
+    }
+    assert!(others.is_empty(), "{others}");
 }
 
 /// A focus that moves changes the tiles that its ring leaves and those that it comes to, and no other.
@@ -363,6 +426,14 @@ fn the_text_of_a_field_is_cut_while_it_has_no_focus() {
 }
 
 #[test]
+fn what_a_box_or_a_select_cuts_is_cut_where_chrome_does() {
+    let markup = include_str!("pictures/clips.html");
+    check(markup, include_str!("pictures/clips.txt"), 14);
+    let markup = include_str!("pictures/cut-choices.html");
+    check(markup, include_str!("pictures/cut-choices.txt"), 14);
+}
+
+#[test]
 fn what_is_selected_has_the_ground_and_the_colour_of_that() {
     let markup = include_str!("pictures/selected.html");
     // What is half seen, whose group is rounded apart.
@@ -387,6 +458,33 @@ fn a_dark_scheme_has_a_dark_ground() {
 fn the_top_layer_is_painted_over_all_else() {
     let markup = include_str!("pictures/layers.html");
     check(markup, include_str!("pictures/layers.txt"), 0);
+}
+
+/// An element out of the document asked for the file first, so that the style has no request of its own.
+#[test]
+fn a_background_is_seen_when_the_image_of_an_element_comes() {
+    let markup = "<!doctype html><style>div { background: url(https://a.test/i); height: 9px }</style><div></div>
+        <script>new Image().src = 'https://a.test/i'</script>";
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, markup);
+    opened.run(&store);
+    // The frame in which the style asks.
+    opened.pages.pass(&mut opened.world, 17.0);
+    opened.run(&store);
+    let images = |opened: &mut Opened<'_>| {
+        let list = opened.painted(1 << 20);
+        let is_image =
+            |of: &(_, &Item)| matches!(of.1.paint, Paint::Image(..) | Paint::Repeated(..));
+        list.items().filter(is_image).count()
+    };
+    assert_eq!(images(&mut opened), 0);
+    let [id] = opened.asks[..] else {
+        panic!("asked for {:?}", opened.asks);
+    };
+    let file = Answer::Image(ImageFile::of([200, 9], 1));
+    opened.pages.answer(&mut opened.world, id, id, file);
+    opened.run(&store);
+    assert_eq!(images(&mut opened), 1);
 }
 
 /// Of a box that a sibling's background is over: what a replaced element shows is in front of that, and its own background is not.

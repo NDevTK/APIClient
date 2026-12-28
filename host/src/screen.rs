@@ -16,6 +16,7 @@ use crate::solving::Root;
 use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
+use crate::zoom_levels::Zooms;
 
 /// What the window shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +43,8 @@ pub struct Shown {
     pub dialog: Option<page_dialog::Shown>,
     pub downloads: Vec<downloads::Line>,
     pub find: Option<find_bar::Shown>,
+    /// How large the site before the person is, in hundredths of what it is by itself.
+    pub zoom: u32,
     /// How many attacks and how many requests the solver has.
     pub findings: usize,
     pub requests: usize,
@@ -96,6 +99,8 @@ pub enum Act {
     Tab(TabId),
     CloseTab(TabId),
     NewTab,
+    /// Has the page larger or smaller, as the keys for that do.
+    Zoom(Zooms),
     /// Opens or closes the solver panel, as F12 does.
     TogglePanel,
     /// Ends the download of this number, or takes the line of one that is over away.
@@ -410,6 +415,7 @@ mod tests {
             is_panel_open: true,
             is_full: false,
             is_panel_gone: false,
+            zoom: 100,
             dialog: None,
             downloads: Vec::new(),
             find: None,

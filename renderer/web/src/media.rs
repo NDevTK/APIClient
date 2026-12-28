@@ -23,9 +23,9 @@ use renderer_js::text;
 
 pub fn machine(window: Window) -> Machine {
     Machine {
-        viewport: window.view.map(f64::from),
+        viewport: window.viewport(),
         screen: window.screen.map(f64::from),
-        scale: 1.0,
+        scale: window.zoom,
         color: 8.0,
         words: match window.prefers_dark {
             true => vec![("prefers-color-scheme", "dark")],
