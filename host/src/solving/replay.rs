@@ -5,7 +5,6 @@ use super::requests::Namer;
 use apiclient_messages::Request;
 use apiclient_messages::sockets::Hears;
 use apiclient_renderer::{Answer, Asked, Comes};
-use crypto::digest::EvpMd;
 
 /// What comes of a request that has more than one answer.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -65,19 +64,7 @@ fn is_same(a: &Asked, b: &Asked) -> bool {
         by: b.by,
         ..a.clone()
     };
-    match (&a.kept, &b.kept) {
-        (Some(a), Some(b)) => a.is_like(b),
-        _ => a.address == b.address && as_b() == *b,
-    }
-}
-
-/// One with a digest in the place of each body that is to be kept: what two are compared by, and all that there is of one for as long as the page.
-pub fn summed(asked: &Asked) -> Asked {
-    let sum = |body: &[u8]| EvpMd::Sha256.digest(body);
-    Asked {
-        kept: asked.kept.as_ref().map(|does| does.with_bodies(sum)),
-        ..asked.clone()
-    }
+    a.address == b.address && as_b() == *b
 }
 
 impl Replay {

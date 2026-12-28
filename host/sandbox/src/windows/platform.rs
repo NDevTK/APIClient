@@ -81,22 +81,6 @@ pub(crate) fn machine_memory() -> u64 {
     memory_status().ullTotalPhys
 }
 
-/// GetDiskFreeSpaceExW of a directory: what this user may have of the disk in all, and what of that is free.
-pub(crate) fn disk(dir: &std::path::Path) -> std::io::Result<(u64, u64)> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-
-    let dir: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
-    let (mut free, mut all) = (0, 0);
-    // SAFETY: a path that ends with a zero, two numbers that the call writes, and none for the third.
-    let ok =
-        unsafe { GetDiskFreeSpaceExW(dir.as_ptr(), &mut free, &mut all, std::ptr::null_mut()) };
-    match ok {
-        0 => Err(std::io::Error::last_os_error()),
-        _ => Ok((all, free)),
-    }
-}
-
 /// The least of the physical memory and the commit limit's room still available.
 pub(crate) fn commit_room() -> u64 {
     let m = memory_status();

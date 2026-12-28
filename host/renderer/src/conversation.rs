@@ -172,6 +172,7 @@ fn names_what_it_has(frame: &Frame) -> bool {
         thumb: _,
         track: _,
         holds: _,
+        writes: _,
         map: _,
         ground: _,
     } = frame;
@@ -609,7 +610,7 @@ impl Conversation {
         };
         match half {
             Half::Asking(asking) if asking.is_whole() => {
-                Ok(Some(Heard::Asked(Box::new(asking.whole()?))))
+                Ok(Some(Heard::Asked(Box::new(asking.whole()))))
             }
             half => {
                 self.half = Some(half);
@@ -1085,6 +1086,7 @@ mod tests {
             embeds: List::new(Vec::new()).unwrap(),
             groups: List::new(Vec::new()).unwrap(),
             map: None,
+            writes: None,
         };
         ToHost::Drawn {
             document: Document(document),

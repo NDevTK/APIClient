@@ -39,12 +39,6 @@ pub fn commit_room() -> u64 {
     backend::platform::commit_room()
 }
 
-/// How many bytes the disk that this directory is on has in all, and how many of them this user may still take: Chromium's
-/// `SysInfo::AmountOfTotalDiskSpace` and `AmountOfFreeDiskSpace`.
-pub fn disk(dir: &std::path::Path) -> std::io::Result<(u64, u64)> {
-    backend::platform::disk(dir)
-}
-
 /// Arms the OS's requests to the host: a request to close the browser (SIGINT or SIGHUP on Linux and macOS, Ctrl+C
 /// or break on Windows), which `close_requests` counts, and the session's end (SIGTERM on Linux and macOS, a console
 /// close, logoff or shutdown on Windows), which `session_ending` reads. Each wakes every pump waiting in

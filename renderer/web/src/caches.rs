@@ -1,10 +1,8 @@
-//! Service Workers §5.4 Cache and §5.5 CacheStorage: replies that a page keeps by their requests. What stands in the caches is in the path's heap, and
-//! what it does to them reaches who runs the page: see `acts`.
-
-mod acts;
-pub mod does;
-
-pub use acts::{Caches, Queue, answered, changed, does_done, of_request, reply_of};
+//! Service Workers §5.4 Cache and §5.5 CacheStorage: replies that a page keeps by their requests, in the path's heap.
+//!
+//! Residual. Not covered: a visit finds no cache and what it wrote reaches nobody. The next diff builds: the messages by which the
+//! zone keeps them, with those of the databases. Absence shows as: a page that kept a reply on one visit asks for it again on the
+//! next.
 
 use crate::body::{self, Response, Whose};
 use crate::coming::{self, Whole};
@@ -13,13 +11,11 @@ use crate::given::Given;
 use crate::headers::Headers;
 use crate::member::{Built, does, steps, web};
 use crate::request::{self, How, Request};
-use crate::root;
 use crate::streams::body as stream;
-use crate::{exception, platform, tasks};
-use acts::{Act, Given as Asked};
+use crate::{exception, platform, root, tasks};
 use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_idl::Home;
 use renderer_js::builtins::promise::Reaction;
-use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Machine, Next, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
@@ -30,12 +26,20 @@ record! {
     /// §2.1 "request response list" under its name.
     pub struct Kept = 122 {
         gap: u16,
-        /// That which who runs the page has it by, or 0 for one that the path alone has.
-        pub number: u32,
-        pub name: Value,
-        /// `Row`s of a request, its response and the number of the entry, which is 0 for one that the path alone has. The body of a response is a
-        /// hole where who runs the page has it, and the path does not.
+        gap2: u32,
+        name: Value,
+        /// `Row`s of a request and its response.
         entries: List<Value>,
+    }
+}
+
+record! {
+    /// §2.1 "name to cache map" of the document's storage key.
+    pub struct Caches = 123 {
+        gap: u16,
+        gap2: u32,
+        /// Each a `Kept`, in the order they were made.
+        all: List<Value>,
     }
 }
 
@@ -48,56 +52,108 @@ fn kept(v: Value) -> Ref<Kept> {
     r.expect("a cache")
 }
 
-pub const WINDOW: &[Built] = &[does("caches", |call| {
-    match root::refuses(call.interpreter, call.mem, "Cache storage is") {
-        Some(why) => Err(exception::throw(call, "SecurityError", &why)),
-        None => Ok(acts::storage(call.interpreter, call.mem)),
+fn caches(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Caches> {
+    let of = root::partition(interpreter, mem);
+    if let Some(known) = mem.get(of).caches.some() {
+        return known;
     }
+    let (new, _) = mem.make::<Caches>(0);
+    mem.edit(of).caches = new;
+    new
+}
+
+fn named(interpreter: &Interpreter<'_>, mem: &mut Mem, name: Value) -> Option<Ref<Kept>> {
+    let all = caches(interpreter, mem);
+    let name = text::whole(interpreter.store, mem, name);
+    let is_it = |r: &Ref<Kept>| text::whole(interpreter.store, mem, mem.get(*r).name) == name;
+    mem.get(all).all.iter(mem).map(kept).find(is_it)
+}
+
+/// A promise that a task fulfills with this.
+fn promised(interpreter: &Interpreter<'_>, mem: &mut Mem, v: Value) -> Value {
+    let promise = interpreter.new_promise(mem);
+    tasks::queue(
+        interpreter,
+        mem,
+        Machine::Settle,
+        [promise, v, Value::FALSE],
+    );
+    promise
+}
+
+pub const WINDOW: &[Built] = &[does("caches", |call| {
+    platform::same(call, "caches", Home::CacheStorage)
 })];
 
 pub const STORAGE: &[Built] = &[
     steps("match", 0, |s| {
         let given = s.given(0);
-        let of = match asked(s, given) {
-            Ok(request) => request::value(request),
+        let request = match asked(s, given) {
+            Ok(request) => request,
             Err(next) => return next,
         };
         let (options, name) = (Options::of(s), s.given_field(1, 3));
-        let given = Asked {
-            of,
-            name,
-            options,
-            ..Asked::default()
+        let all = caches(s.interpreter, s.mem);
+        let all: Vec<Ref<Kept>> = match name {
+            Value::HOLE => s.mem.get(all).all.iter(s.mem).map(kept).collect(),
+            name => named(s.interpreter, s.mem, name).into_iter().collect(),
         };
-        Next::Return(acts::does(s.interpreter, s.mem, Act::Find, given, None))
+        let store = s.interpreter.store;
+        let found = all.into_iter().find_map(|of| {
+            let found = matching(store, s.mem, of, Some(request), options);
+            found.first().map(|(_, entry)| entry.1)
+        });
+        let found = found.map_or(Value::UNDEFINED, |r| given_back(s.interpreter, s.mem, r));
+        Next::Return(promised(s.interpreter, s.mem, found))
     }),
-    does("has", |call| named(call, Act::Has)),
-    does("open", |call| named(call, Act::Open)),
-    does("delete", |call| named(call, Act::Drop)),
+    does("has", |call| {
+        let has = named(call.interpreter, call.mem, call.given(0)).is_some();
+        Ok(promised(call.interpreter, call.mem, Value::boolean(has)))
+    }),
+    does("open", |call| {
+        let name = call.given(0);
+        let known = named(call.interpreter, call.mem, name);
+        let r = known.unwrap_or_else(|| {
+            let (new, of) = call.mem.make::<Kept>(0);
+            of.name = name;
+            let all = caches(call.interpreter, call.mem);
+            let list = std::mem::take(&mut call.mem.edit(all).all).push(call.mem, value(new));
+            call.mem.edit(all).all = list;
+            new
+        });
+        let made = platform::make(call.interpreter, call.mem, Home::Cache, value(r));
+        Ok(promised(call.interpreter, call.mem, Value::object(made)))
+    }),
+    does("delete", |call| {
+        let known = named(call.interpreter, call.mem, call.given(0));
+        if let Some(known) = known {
+            let all = caches(call.interpreter, call.mem);
+            let list = std::mem::take(&mut call.mem.edit(all).all);
+            let list = without(call.mem, list, |v| v == value(known));
+            call.mem.edit(all).all = list;
+        }
+        let was_there = Value::boolean(known.is_some());
+        Ok(promised(call.interpreter, call.mem, was_there))
+    }),
     does("keys", |call| {
-        let given = Asked::default();
-        Ok(acts::does(
-            call.interpreter,
-            call.mem,
-            Act::Names,
-            given,
-            None,
-        ))
+        let all = caches(call.interpreter, call.mem);
+        let all = call.mem.get(all).all.iter(call.mem);
+        let names: Vec<Value> = all.map(|v| call.mem.get(kept(v)).name).collect();
+        let names = List::default().extend(call.mem, names);
+        let names = call.interpreter.array(call.mem, names);
+        Ok(promised(call.interpreter, call.mem, names))
     }),
 ];
 
-/// Does this with the cache of the name that is given.
-fn named(call: &mut Call<'_, '_>, act: Act) -> Result<Value, Stop> {
-    let given = Asked {
-        name: call.given(0),
-        ..Asked::default()
-    };
-    Ok(acts::does(call.interpreter, call.mem, act, given, None))
+fn without(mem: &mut Mem, list: List<Value>, is_out: impl Fn(Value) -> bool) -> List<Value> {
+    let rest: Vec<Value> = list.iter(mem).filter(|v| !is_out(*v)).collect();
+    let list = list.cut(mem, 0);
+    list.extend(mem, rest)
 }
 
 /// CacheQueryOptions.
 #[derive(Clone, Copy)]
-pub struct Options {
+struct Options {
     ignores_method: bool,
     ignores_search: bool,
     ignores_vary: bool,
@@ -117,22 +173,6 @@ impl Options {
             ignores_method: is(0),
             ignores_search: is(1),
             ignores_vary: is(2),
-        }
-    }
-
-    fn packed(self) -> i32 {
-        let all = [self.ignores_method, self.ignores_search, self.ignores_vary];
-        all.into_iter()
-            .rev()
-            .fold(0, |sum, is| sum * 2 + i32::from(is))
-    }
-
-    fn of_packed(packed: i32) -> Options {
-        let is = |bit| packed & bit != 0;
-        Options {
-            ignores_method: is(1),
-            ignores_search: is(2),
-            ignores_vary: is(4),
         }
     }
 }
@@ -163,40 +203,10 @@ fn is_get(store: &Store, mem: &Mem, r: Ref<Request>) -> bool {
     text::whole(store, mem, mem.get(r).method).to_string() == "GET"
 }
 
-/// An entry of a cache.
-#[derive(Clone, Copy)]
-struct Entry {
-    row: Value,
-    request: Ref<Request>,
-    response: Ref<Response>,
-}
+/// An entry of a cache behind its place.
+type Entry = (u32, (Ref<Request>, Ref<Response>));
 
-impl Entry {
-    fn number(&self, mem: &Mem) -> u32 {
-        number(mem, self.row)
-    }
-}
-
-fn number(mem: &Mem, row: Value) -> u32 {
-    let number = mem.get(Row::at(row)).cells.get(mem, 2);
-    let number = number.and_then(Value::as_number);
-    number.expect("each entry has its number") as u32
-}
-
-fn entries(mem: &Mem, of: Ref<Kept>) -> Vec<Entry> {
-    let entry = |row| {
-        let cells = *mem.get(Row::at(row)).cells;
-        let cell = |i| cells.get(mem, i).expect("a request and a response");
-        Entry {
-            row,
-            request: request::request(cell(0)),
-            response: body::of(cell(1)),
-        }
-    };
-    mem.get(of).entries.iter(mem).map(entry).collect()
-}
-
-/// §A.1 "Request Matches Cached Item" and "Query Cache": the entries that answer a request, or all.
+/// §A.1 "Request Matches Cached Item" and "Query Cache": the entries that answer a request, or all, each with its place.
 fn matching(
     store: &Store,
     mem: &mut Mem,
@@ -204,18 +214,24 @@ fn matching(
     request: Option<Ref<Request>>,
     options: Options,
 ) -> Vec<Entry> {
-    let mut found = entries(mem, of);
-    let Some(asked) = request else {
-        return found;
-    };
-    if !options.ignores_method && !is_get(store, mem, asked) {
-        return Vec::new();
+    let entries: Vec<Value> = mem.get(of).entries.iter(mem).collect();
+    let mut found = Vec::new();
+    for (i, entry) in (0..).zip(entries) {
+        let cells = *mem.get(Row::at(entry)).cells;
+        let cell = |mem: &Mem, i| cells.get(mem, i).expect("a request and a response");
+        let (kept, response) = (request::request(cell(mem, 0)), body::of(cell(mem, 1)));
+        if let Some(asked) = request {
+            let is_method = options.ignores_method || is_get(store, mem, asked);
+            let address = |r| address(store, mem, r, options);
+            if !is_method || address(asked) != address(kept) {
+                continue;
+            }
+            if !options.ignores_vary && varies(store, mem, kept, response, asked) {
+                continue;
+            }
+        }
+        found.push((i, (kept, response)));
     }
-    let wanted = address(store, mem, asked, options);
-    found.retain(|of| {
-        wanted == address(store, mem, of.request, options)
-            && (options.ignores_vary || !varies(store, mem, of.request, of.response, asked))
-    });
     found
 }
 
@@ -244,61 +260,39 @@ fn varies(
 }
 
 /// A new Response for a script of what is kept.
-fn given_back(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Entry) -> Value {
-    let (body, number) = (mem.get(of.response).body, of.number(mem));
-    let came = (body == Value::HOLE).then(|| acts::reads(interpreter, mem, number));
-    let body = came.map_or(body, coming::value);
-    let copy = body::copy(mem, of.response, body);
-    let new = mem.edit(copy);
-    (new.by_entry, new.coming) = (number, came.unwrap_or(Ref::NONE));
+fn given_back(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Response>) -> Value {
+    let body = mem.get(r).body;
+    let copy = body::copy(mem, r, body);
     Value::object(body::object(interpreter, mem, copy))
 }
 
-fn this_cache(mem: &Mem, r: Ref<Object>) -> Value {
-    platform::state(mem, r)
+fn this_cache(mem: &Mem, r: Ref<Object>) -> Ref<Kept> {
+    kept(platform::state(mem, r))
 }
 
 /// §5.4 "batch cache operations" of one put: what was there for the address goes, as Chrome 159 keeps one reply for each.
-fn put_in(
-    store: &Store,
-    mem: &mut Mem,
-    of: Ref<Kept>,
-    (request, response): (Ref<Request>, Ref<Response>),
-    number: u32,
-) {
+fn put_in(store: &Store, mem: &mut Mem, of: Ref<Kept>, request: Ref<Request>, r: Ref<Response>) {
     let plain = Options {
         ignores_vary: true,
         ..Options::NONE
     };
-    let old = matching(store, mem, of, Some(request), plain);
-    let old: Vec<Value> = old.into_iter().map(|of| of.row).collect();
+    let old: Vec<u32> = matching(store, mem, of, Some(request), plain)
+        .into_iter()
+        .map(|(i, _)| i)
+        .collect();
     take_out(mem, of, &old);
-    adds_row(mem, of, (request, response), number);
-}
-
-fn adds_row(
-    mem: &mut Mem,
-    of: Ref<Kept>,
-    (request, response): (Ref<Request>, Ref<Response>),
-    number: u32,
-) {
-    let cells = [
-        request::value(request),
-        value(response),
-        Value::number(number.into()),
-    ];
-    let cells = List::default().extend(mem, cells);
-    let row = Row::value(Row::of(mem, cells));
-    let entries = std::mem::take(&mut mem.edit(of).entries).push(mem, row);
+    let entry = List::default().extend(mem, [request::value(request), value(r)]);
+    let entry = Row::value(Row::of(mem, entry));
+    let entries = std::mem::take(&mut mem.edit(of).entries).push(mem, entry);
     mem.edit(of).entries = entries;
 }
 
-fn take_out(mem: &mut Mem, of: Ref<Kept>, rows: &[Value]) {
-    if rows.is_empty() {
-        return;
-    }
+fn take_out(mem: &mut Mem, of: Ref<Kept>, places: &[u32]) {
     let entries = *mem.get(of).entries;
-    let rest: Vec<Value> = entries.iter(mem).filter(|v| !rows.contains(v)).collect();
+    let rest = (0..)
+        .zip(entries.iter(mem))
+        .filter(|(i, _)| !places.contains(i));
+    let rest: Vec<Value> = rest.map(|(_, v)| v).collect();
     let entries = std::mem::take(&mut mem.edit(of).entries).cut(mem, 0);
     let entries = entries.extend(mem, rest);
     mem.edit(of).entries = entries;
@@ -330,26 +324,74 @@ fn unkept(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Option<&'static str
     is_taken.then_some("Response body is already used")
 }
 
-const KEPT_AS: How = How {
-    mode: How::NO_CORS,
-    ..How::FETCH
-};
-
 /// The request as a cache keeps it, which is no longer the script's.
 fn copy_of(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Ref<Request> {
     let of = mem.get(r);
     let (address, headers) = (of.address, of.headers);
     let headers = Headers::copy(mem, headers);
-    let new = Request::new(interpreter, mem, address, KEPT_AS);
+    let how = How {
+        mode: How::NO_CORS,
+        ..How::FETCH
+    };
+    let new = Request::new(interpreter, mem, address, how);
     mem.edit(new).headers = headers;
     new
 }
 
 pub const CACHE: &[Built] = &[
-    steps("match", 0, |s| looks(s, Act::Match)),
-    steps("matchAll", 0, |s| looks(s, Act::MatchAll)),
-    steps("keys", 0, |s| looks(s, Act::Keys)),
-    steps("delete", 0, |s| looks(s, Act::TakeOut)),
+    steps("match", 0, |s| {
+        let given = s.given(0);
+        let request = match asked(s, given) {
+            Ok(request) => request,
+            Err(next) => return next,
+        };
+        let (of, options) = (this_cache(s.mem, s.this_node()), Options::of(s));
+        let found = matching(s.interpreter.store, s.mem, of, Some(request), options);
+        let found = found.first().map(|(_, entry)| entry.1);
+        let found = found.map_or(Value::UNDEFINED, |r| given_back(s.interpreter, s.mem, r));
+        Next::Return(promised(s.interpreter, s.mem, found))
+    }),
+    steps("matchAll", 0, |s| {
+        let found = match selected(s) {
+            Ok(found) => found,
+            Err(next) => return next,
+        };
+        let found = found.into_iter();
+        let found: Vec<Value> = found
+            .map(|(_, (_, r))| given_back(s.interpreter, s.mem, r))
+            .collect();
+        let found = List::default().extend(s.mem, found);
+        let found = s.array(found);
+        Next::Return(promised(s.interpreter, s.mem, found))
+    }),
+    steps("keys", 0, |s| {
+        let found = match selected(s) {
+            Ok(found) => found,
+            Err(next) => return next,
+        };
+        let mut keys = List::default();
+        for (_, (request, _)) in found {
+            let copy = copy_of(s.interpreter, s.mem, request);
+            let copy = request::value(copy);
+            let key = platform::make(s.interpreter, s.mem, Home::Request, copy);
+            keys = keys.push(s.mem, Value::object(key));
+        }
+        let keys = s.array(keys);
+        Next::Return(promised(s.interpreter, s.mem, keys))
+    }),
+    steps("delete", 0, |s| {
+        let given = s.given(0);
+        let request = match asked(s, given) {
+            Ok(request) => request,
+            Err(next) => return next,
+        };
+        let (of, options) = (this_cache(s.mem, s.this_node()), Options::of(s));
+        let found = matching(s.interpreter.store, s.mem, of, Some(request), options);
+        let places: Vec<u32> = found.iter().map(|(i, _)| *i).collect();
+        take_out(s.mem, of, &places);
+        let did = Value::boolean(!places.is_empty());
+        Next::Return(promised(s.interpreter, s.mem, did))
+    }),
     steps("put", 0, |s| {
         let given = s.given(0);
         let request = match asked(s, given) {
@@ -377,12 +419,12 @@ pub const CACHE: &[Built] = &[
         let request = copy_of(s.interpreter, s.mem, request);
         let response = body::copy(s.mem, response, bytes);
         if coming::of(s.mem, bytes).is_none() {
-            let pair = [request::value(request), value(response)];
-            return Next::Return(commits(s, of, &pair, None));
+            put_in(store, s.mem, of, request, response);
+            return Next::Return(promised(s.interpreter, s.mem, Value::UNDEFINED));
         }
         let promise = s.interpreter.new_promise(s.mem);
         let machine = web(store).cache_put;
-        let given = [promise, of, request::value(request), value(response)];
+        let given = [promise, value(of), request::value(request), value(response)];
         coming::then(s.interpreter, s.mem, bytes, machine, given);
         Next::Return(promise)
     }),
@@ -399,7 +441,7 @@ pub const CACHE: &[Built] = &[
 /// The body of a response came that put() keeps: the promise, the cache, the request and the response.
 pub fn puts(s: &mut Step<'_, '_>) -> Next {
     let (store, promise) = (s.interpreter.store, s.at(A));
-    let (of, response) = (s.at(B), body::of(s.at(D)));
+    let (of, request, response) = (kept(s.at(B)), request::request(s.at(C)), body::of(s.at(D)));
     let body = s.mem.get(response).body;
     let came = coming::whole(store, s.mem, body);
     if let Some(r) = coming::of(s.mem, body) {
@@ -408,9 +450,9 @@ pub fn puts(s: &mut Step<'_, '_>) -> Next {
     let error = match came {
         Whole::Is(bytes) => {
             s.mem.edit(response).body = bytes;
-            let pair = [s.at(C), s.at(D)];
-            commits(s, of, &pair, Some(promise));
-            return Next::Return(Value::UNDEFINED);
+            put_in(store, s.mem, of, request, response);
+            let given = [promise, Value::UNDEFINED, Value::FALSE, Value::TRUE];
+            return s.run_last(Machine::Settle, given);
         }
         Whole::Failed => {
             let why = "Failed to execute 'put' on 'Cache': Cache.put() encountered a network error";
@@ -422,33 +464,16 @@ pub fn puts(s: &mut Step<'_, '_>) -> Next {
     s.run_last(Machine::Settle, [promise, error, Value::TRUE, Value::TRUE])
 }
 
-/// Has the cache keep these, each a request and behind it its response. The promise of that: this one, or a new one.
-fn commits(s: &mut Step<'_, '_>, cache: Value, pairs: &[Value], promise: Option<Value>) -> Value {
-    let pairs = List::default().extend(s.mem, pairs.iter().copied());
-    let given = Asked {
-        cache,
-        of: Row::value(Row::of(s.mem, pairs)),
-        ..Asked::default()
+/// What the arguments of matchAll() and keys() choose.
+#[allow(clippy::type_complexity)]
+fn selected(s: &mut Step<'_, '_>) -> Result<Vec<Entry>, Next> {
+    let given = s.given(0);
+    let request = match given {
+        Value::HOLE => None,
+        given => Some(asked(s, given)?),
     };
-    acts::does(s.interpreter, s.mem, Act::Put, given, promise)
-}
-
-/// Does this with the entries of the cache that the arguments choose: all where the first is not given.
-fn looks(s: &mut Step<'_, '_>, act: Act) -> Next {
-    let of = match s.given(0) {
-        Value::HOLE => Value::HOLE,
-        given => match asked(s, given) {
-            Ok(request) => request::value(request),
-            Err(next) => return next,
-        },
-    };
-    let given = Asked {
-        cache: this_cache(s.mem, s.this_node()),
-        of,
-        options: Options::of(s),
-        ..Asked::default()
-    };
-    Next::Return(acts::does(s.interpreter, s.mem, act, given, None))
+    let (of, options) = (this_cache(s.mem, s.this_node()), Options::of(s));
+    Ok(matching(s.interpreter.store, s.mem, of, request, options))
 }
 
 /// What addAll() waits for: its promise, the cache, how many replies are not there yet, and behind them each request with the reply.
@@ -480,15 +505,13 @@ fn add(s: &mut Step<'_, '_>, given: Vec<Value>) -> Next {
         let why = format!("Cache.addAll(): duplicate requests ({})", addresses[twice]);
         return exception::next(s, "InvalidStateError", &why);
     }
-    let of = this_cache(s.mem, s.this_node());
-    let promise = s.interpreter.new_promise(s.mem);
     if requests.is_empty() {
-        let given = [promise, Value::UNDEFINED, Value::FALSE];
-        tasks::queue(s.interpreter, s.mem, Machine::Settle, given);
-        return Next::Return(promise);
+        return Next::Return(promised(s.interpreter, s.mem, Value::UNDEFINED));
     }
+    let promise = s.interpreter.new_promise(s.mem);
+    let of = this_cache(s.mem, s.this_node());
     let context = Value::int(web(store).context_of(store, s.mem, s.object(A)));
-    let first = [promise, of, Value::int(requests.len() as i32)];
+    let first = [promise, value(of), Value::int(requests.len() as i32)];
     let state = List::default().extend(s.mem, first);
     let state = Row::of(s.mem, state);
     for (i, request) in requests.into_iter().enumerate() {
@@ -564,8 +587,16 @@ pub fn came(s: &mut Step<'_, '_>) -> Next {
     if left > 0 {
         return Next::Return(Value::UNDEFINED);
     }
-    let of = at(s.mem, CACHE_OF);
-    let pairs: Vec<Value> = (PAIRS..cells.len()).map(|i| at(s.mem, i)).collect();
-    commits(s, of, &pairs, Some(promise));
-    Next::Return(Value::UNDEFINED)
+    let of = kept(at(s.mem, CACHE_OF));
+    for i in (PAIRS..cells.len()).step_by(2) {
+        let (request, response) = (at(s.mem, i), at(s.mem, i + 1));
+        put_in(
+            store,
+            s.mem,
+            of,
+            request::request(request),
+            body::of(response),
+        );
+    }
+    s.run_last(Machine::Settle, [promise, Value::UNDEFINED, Value::FALSE])
 }

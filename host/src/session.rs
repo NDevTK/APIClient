@@ -2,13 +2,12 @@
 //! the person, and the records of both. Everything of it happens on one thread, in the order that the pump reports it, and
 //! nothing of it waits in place: a page, a server and the person are each taken when they have something.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
-use apiclient_messages::caches::Done;
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Copied as Clipped, Delta, Dialog, Did,
     Disposition, Hints, How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType,
@@ -28,7 +27,7 @@ use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
-use apiclient_window::{Display, Key, Modifiers, Rect, Spec, Windows};
+use apiclient_window::{Composes, Display, Key, Modifiers, Rect, Spec, Windows};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
@@ -83,7 +82,6 @@ use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
 use crate::session_store::{self, SessionStore};
 use crate::site::Site;
-use crate::site_store::{Asks, Kept, SiteStore};
 use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
@@ -406,9 +404,6 @@ pub struct Session {
     zone: ZoneFetch,
     store: RecordStore,
     fonts: FontService,
-    /// What the sites keep, and by the number of an answer that it owes who asked, and by which storage key.
-    sites: SiteStore,
-    keeps: HashMap<u64, (solving::Owed, String)>,
     zooms: ZoomLevels,
     visited: HistoryStore,
     permissions: PermissionStore,
@@ -766,7 +761,7 @@ impl Session {
         net: NetProcess,
         zone: ZoneFetch,
         store: RecordStore,
-        (fonts, sites): (FontService, SiteStore),
+        fonts: FontService,
         downloads: PathBuf,
         (zooms, visited, kept, engine, permissions): (
             ZoomLevels,
@@ -787,8 +782,6 @@ impl Session {
             zone,
             store,
             fonts,
-            sites,
-            keeps: HashMap::new(),
             zooms,
             visited,
             kept,
@@ -2732,39 +2725,6 @@ impl Session {
         }
     }
 
-    /// Hands on what the documents do to their caches.
-    fn asks_caches(&mut self) {
-        for (owed, document, site, does) in self.solving.keeps() {
-            let key = Session::storage_key(&document, &site);
-            let (Some(key), Some(does)) = (key, does) else {
-                self.solving.caches_did(owed, Kept::Done(Done::Apart));
-                continue;
-            };
-            let is_visits = owed.is_of_visit();
-            let asks = Asks {
-                key: key.clone(),
-                does,
-                is_visits,
-            };
-            self.keeps.insert(self.sites.asks(asks), (owed, key));
-        }
-    }
-
-    /// Takes what came of it. The documents of the same key that other renderers have hear of a change before who made it goes on.
-    fn caches_go_on(&mut self) {
-        for (number, kept) in self.sites.answers().collect::<Vec<_>>() {
-            let (owed, key) = (self.keeps.remove(&number)).expect("it was asked for once");
-            if let Kept::Done(Done::Changed { change }) = &kept {
-                let change = change.clone();
-                let stores = Stores::Caches { change };
-                self.solving.stored(owed.page(), &stores, |document, site| {
-                    Session::storage_key(document, site).as_ref() == Some(&key)
-                });
-            }
-            self.solving.caches_did(owed, kept);
-        }
-    }
-
     fn sets_cookie(&mut self, page: solving::PageId, of: (&DocumentRecord, &Site), cookie: &str) {
         self.zone.document_sets_cookie(of, cookie);
         self.solving.writes(page);
@@ -2952,8 +2912,6 @@ impl Session {
             Some(history_page::Asked::Clears) => {
                 self.visited.clears();
                 self.kept.forgets_last();
-                self.sites.clears();
-                self.solving.forget_caches();
             }
             None => return,
         }
@@ -3890,7 +3848,6 @@ impl Session {
                     self.says_gone(who, &document, &gone);
                 }
             }
-            self.caches_go_on();
             let mut zone = solving::Zone {
                 net: &mut self.net,
                 fetch: &mut self.zone,
@@ -3898,7 +3855,6 @@ impl Session {
             for (fetch, owed) in self.solving.replay(&mut zone) {
                 self.waiting.insert(fetch, Then::Solving(owed));
             }
-            self.asks_caches();
             self.fold();
             self.take_person();
             self.solving.gives_pointer();
@@ -4660,6 +4616,10 @@ impl Session {
             if key.pressed {
                 self.find_key(tab, key);
             }
+        } else if let (true, Some(what)) = (is_in_page, &key.composes) {
+            if let Some(root) = self.front(at) {
+                self.solving.has_method_do(root, composed(what));
+            }
         } else if is_in_page {
             let or = command.filter(is_done);
             let front = self.front(at);
@@ -5178,6 +5138,7 @@ impl Session {
             is_full: view.is_full,
             is_popup: view.is_popup,
             is_panel_gone,
+            is_panel_written: view.panel.is_written() && !view.is_in_page,
             has_site,
             zoom,
             dialog,
@@ -5257,6 +5218,24 @@ fn is_enter(key: &Key) -> bool {
 }
 
 /// The key as the page is told it, or none for one whose names are longer than there are any.
+/// What an input method does, of whose text a page gets as much as a message has.
+fn composed(what: &Composes) -> Input {
+    let text = Str::cut;
+    match what {
+        Composes::Text {
+            text: said,
+            selected,
+            now,
+        } => Input::Composes {
+            text: text(said),
+            selected: *selected,
+            now: *now,
+        },
+        Composes::Writes(said) => Input::Writes { text: text(said) },
+        Composes::Ends => Input::EndsComposing,
+    }
+}
+
 fn keyed(key: &Key) -> Option<OfKey> {
     let Modifiers {
         alt,

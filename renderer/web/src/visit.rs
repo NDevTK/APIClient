@@ -2,10 +2,10 @@
 //! `LocalFrameHost`, as far as they are built.
 
 use crate::auxiliary;
-use crate::caches::{self, does::Change};
 use crate::channel;
 use crate::context_menu;
 use crate::cookie;
+use crate::editing::composition::{self, Composes};
 use crate::editing::{clipboard, clipboard_promise, text_finder};
 use crate::file_chooser;
 use crate::frames::{self, Frame};
@@ -592,6 +592,8 @@ pub struct Clip {
 pub enum Changed<'a> {
     /// The person pastes this.
     Pastes(&'a Clip),
+    /// Their input method does this with the text under way.
+    Composes(Composes<'a>),
     /// The answer to the `Happened::ReadsClipboard` of this number, in the document of this window: what is there, or none where the person
     /// allowed no read.
     Reads {
@@ -643,11 +645,6 @@ pub enum Changed<'a> {
         key: Option<&'a str>,
         value: Option<&'a str>,
         by: Option<&'a str>,
-    },
-    /// Another renderer, or the person, changed the caches of the document in this window.
-    Caches {
-        window: u32,
-        change: &'a Change,
     },
     /// Another renderer of the page has another window, or one of its windows is gone or has another name.
     Windows(&'a Became),
@@ -751,11 +748,6 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         } => at_root(interpreter, mem, window, |interpreter, mem| {
             storage::changed(interpreter, mem, kind, [key, value, by]);
         }),
-        Changed::Caches { window, change } => {
-            at_root(interpreter, mem, window, |interpreter, mem| {
-                caches::changed(interpreter, mem, change);
-            })
-        }
         Changed::Windows(what) => others::changed(interpreter, mem, what),
         Changed::FrameGoes { window, number } => frames::goes(interpreter, mem, window, number),
         Changed::Moves {
@@ -785,6 +777,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Pastes(clip) => clipboard::queue_paste(interpreter, mem, clip),
+        Changed::Composes(what) => composition::queue(interpreter, mem, what),
         Changed::Reads {
             window,
             number,

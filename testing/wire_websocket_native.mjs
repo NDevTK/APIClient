@@ -173,8 +173,8 @@ for (const [name, server, scheme, forChrome, forHost] of [
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const seed = `${scheme}://localhost:${server.address().port}/`;
   const ended = () => run.over === true;
-  // Now and then the first socket of a page of Chrome 159 comes by a connection of its own, where that of the page over HTTP/2 is not known yet to take
-  // sockets. It is asked again then: what is compared is a socket over HTTP/2.
+  // Chrome 159 now and then has the sockets of a page that came over HTTP/2 come by connections of their own, both of them, though its other requests go
+  // over that one. It is asked again then: what is compared is a socket over HTTP/2.
   let chrome, tries = 0;
   do {
     chrome = run = [];

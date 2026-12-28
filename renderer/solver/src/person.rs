@@ -6,11 +6,10 @@ use crate::explorer::{Explorer, Here, Waiting, Waits};
 use crate::network::Given;
 use crate::stand::Stand;
 use renderer_heap::Value;
-use renderer_page::caches::Change;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Permits, Pointer,
-    TextPiece, Visit, Window,
+    Act, Area, Became, Changed, Choice, Clip, Composes, Edit, File, Key, Keys, Pages, Permits,
+    Pointer, TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -87,6 +86,10 @@ pub enum Input {
     PickerRefused(u32),
     /// See `Changed::Pastes`.
     Pastes(Clip),
+    /// See `Composes`, which has the text, what is selected of it and what the input method is at.
+    Composes(String, [[u32; 2]; 2]),
+    Writes(String),
+    EndsComposing,
     /// See `Changed::Reads`.
     HasClipboard {
         window: u32,
@@ -168,11 +171,6 @@ pub enum Input {
         value: Option<String>,
         by: String,
     },
-    /// Another renderer, or the person, changed the caches of the document in this window.
-    Caches {
-        window: u32,
-        change: Change,
-    },
     /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
     Content {
         edits: Vec<Edit>,
@@ -234,6 +232,11 @@ impl Input {
                 size: *size,
             },
             Input::Pastes(clip) => Changed::Pastes(clip),
+            Input::Composes(text, [selected, now]) => {
+                Changed::Composes(Composes::Text(text, *selected, *now))
+            }
+            Input::Writes(text) => Changed::Composes(Composes::Writes(text)),
+            Input::EndsComposing => Changed::Composes(Composes::Ends),
             Input::HasClipboard {
                 window,
                 number,
@@ -339,10 +342,6 @@ impl Input {
                 window: *window,
                 all,
                 written: *written,
-            },
-            Input::Caches { window, change } => Changed::Caches {
-                window: *window,
-                change,
             },
             Input::Stored {
                 window,

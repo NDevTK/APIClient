@@ -1,7 +1,6 @@
 //! What the host gives a page as it opens, and what of it the host hears while the person has it before them. Both are longer than
 //! a message may be, and go in parts of it.
 
-use crate::caches;
 use crate::custom_data::CUSTOM;
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
@@ -18,6 +17,9 @@ pub const NAME: usize = 4096;
 pub const PIECE: usize = 1 << 20;
 /// The most bytes of what a person looks for in a page.
 pub const WORDS: usize = 4096;
+
+/// The most bytes of a text that an input method has the person write at once, or has under way.
+pub const COMPOSED: usize = 1 << 14;
 
 /// The most bytes of a text that a page puts on the system's clipboard or gets from there, and of markup.
 pub const CLIPBOARD: usize = 1 << 20;
@@ -427,6 +429,13 @@ choice! {
         Permits { now: Permits, } = 49,
         /// The document does not get what is on the clipboard, for which `Did::ReadsClipboard` asked under this number.
         ReadsNothing { number: u32, } = 50,
+        /// An input method has this text under way where the person writes, in place of the one that it had there, or none any more. Of its units of
+        /// UTF-16 those from one of `selected` to the other are selected, and the method is at those of `now`.
+        Composes { text: Str<COMPOSED>, selected: [u32; 2], now: [u32; 2], } = 52,
+        /// It writes this, in place of what it has under way.
+        Writes { text: Str<COMPOSED>, } = 53,
+        /// What is under way is written as it stands.
+        EndsComposing = 54,
     }
 }
 
@@ -765,8 +774,6 @@ choice! {
         Cookies { all: List<Text, 4096>, written: u32, } = 1,
         /// `Did::Stored` of the document at the address `by`, which another renderer has.
         Stored { area: Area, key: Option<Text>, value: Option<Text>, by: Text, } = 2,
-        /// What another renderer's document, or the person, did to its caches.
-        Caches { change: caches::Change, } = 3,
     }
 }
 

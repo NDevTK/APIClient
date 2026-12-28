@@ -5,8 +5,6 @@ use crate::address::{self, Resolved};
 use crate::base64;
 use crate::blob;
 use crate::body;
-use crate::caches;
-use crate::caches::does::{Does, Done};
 use crate::coming::{self, Coming};
 use crate::event_source;
 use crate::exchange;
@@ -198,8 +196,6 @@ pub enum Use {
     Worker,
     /// HTML §10.3.1 importScripts(), for which the script of a worker stands still.
     Imported,
-    /// Service Workers §5.4: no request of a server's, but what a script does to its caches. See `caches`.
-    Kept,
 }
 
 /// What a page does with a socket that is open, or with any request ([`Says::Drops`]).
@@ -246,7 +242,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 35] = [
+const USES: [Use; 34] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -281,7 +277,6 @@ const USES: [Use; 35] = [
     Use::Events,
     Use::Worker,
     Use::Imported,
-    Use::Kept,
 ];
 
 /// What record answers a request.
@@ -626,7 +621,7 @@ impl Comes {
 }
 
 /// "Type" of a response: what a page may see of it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[repr(u16)]
 pub enum Filter {
     #[default]
@@ -1197,19 +1192,6 @@ pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer:
     interpreter.enter_realm(mem, home);
 }
 
-/// This came of what the page does to its caches by the request of this number.
-pub fn kept(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, done: &Done) {
-    let r = by_number(interpreter, mem, id);
-    if mem.get(r).answer != Value::HOLE {
-        return;
-    }
-    answer(interpreter, mem, id, Value::TRUE);
-    let realm = mem.get(r).realm;
-    frames::within(interpreter, mem, realm, |interpreter, mem| {
-        caches::does_done(interpreter, mem, r, done);
-    });
-}
-
 /// Which of [`Sent::guards`] the request of this number violated behind a redirect: said before its answer.
 pub fn violated(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, which: &[u32]) {
     let r = by_number(interpreter, mem, id);
@@ -1329,15 +1311,8 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
         mem.get(r).purpose(),
         Use::Fetch | Use::Exchange | Use::Pauses
     );
-    if is_scripts && answer != Value::NULL {
-        match is_told(mem, r) {
-            true => body::is_for_scripts(interpreter.store, mem, body::of(answer), r),
-            false => {
-                let out = by_number(interpreter, mem, mem.get(r).out);
-                let number = mem.get(out).number;
-                mem.edit(body::of(answer)).by_request = number;
-            }
-        }
+    if is_scripts && is_told(mem, r) && answer != Value::NULL {
+        body::is_for_scripts(interpreter.store, mem, body::of(answer), r);
     }
     let links = std::mem::take(&mut mem.edit(r).links);
     if !links.is_empty() {
@@ -1370,10 +1345,6 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
             mem.edit(r).answer = answer;
             let is_good = is_good(mem, r, answer) && fonts::is_one(interpreter.store, mem, answer);
             fonts::answered(interpreter, mem, r, is_good);
-        }
-        Use::Kept => {
-            mem.edit(r).answer = answer;
-            caches::answered(interpreter, mem, r, answer);
         }
         Use::Prefetch | Use::Font | Use::Track => mem.edit(r).answer = answer,
         Use::Pauses | Use::Imported => mem.edit(r).answer = answer,
@@ -1501,8 +1472,6 @@ pub enum Destination {
     Events,
     Worker,
     Report,
-    /// None: what it has is in `Sent::kept`.
-    Kept,
 }
 
 /// Who asks, of those that are one document to who sends it: HTML §10.2.4 Processing model, steps "set up a worker environment settings
@@ -1558,8 +1527,6 @@ pub struct Sent {
     pub loads: u32,
     /// Of what the page does with a socket or another request, the number of that by the page's own count, and what it is.
     pub says: Option<(u32, Says)>,
-    /// What the page does to its caches: no server is asked.
-    pub kept: Option<Does>,
     pub wants: Wants,
 }
 
@@ -1632,7 +1599,6 @@ impl Sent {
             guards: Vec::new(),
             loads: 0,
             says: None,
-            kept: None,
             wants: Wants::Pieces,
         }
     }
@@ -1694,7 +1660,6 @@ impl Sent {
             },
             says: Says::of(of.says).map(|says| (mem.get(of.by).id, says)),
             is_prefetch: of.purpose() == Use::Prefetch,
-            kept: caches::of_request(store, mem, r),
             guards: security_policy::guards(interpreter, mem, r),
             wants: match of.purpose() {
                 Use::Events => Wants::Pieces,
@@ -1709,7 +1674,6 @@ impl Sent {
                     Destination::None
                 }
                 Use::Report => Destination::Report,
-                Use::Kept => Destination::Kept,
                 Use::Socket | Use::Says => Destination::Socket,
                 Use::Events => Destination::Events,
                 Use::Worker => Destination::Worker,

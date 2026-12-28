@@ -65,7 +65,7 @@ pub struct Begun {
     pub body: Vec<u8>,
     /// Whether the head waits for as much of the body as tells its type.
     pub waits: bool,
-    /// Whether no script may read the body: the answer is told at once, and what comes is for the HTTP cache and for `opaque_bodies`.
+    /// Whether no script may read the body: the answer is told at once, and what comes is for the HTTP cache alone.
     pub is_opaque: bool,
 }
 
@@ -119,7 +119,6 @@ impl Visited {
     /// The fetch for a request whose answer is wanted as it comes ended with its head, or without one.
     pub(super) fn begins(&mut self, owed: Owed, outcome: Outcome, zone: &mut Zone<'_>) {
         let (is_visits, took) = (owed.who.is_visits, took(owed.since));
-        self.has_head(&owed, &outcome);
         let Some(begun) = requests::begins(&owed.asked, outcome) else {
             if let Some(place) = owed.place {
                 self.replay.answered(place, Answer::Unsent, took, None);
@@ -154,14 +153,6 @@ impl Visited {
         self.tells(&of, begun.first, took);
         if is_head && begun.is_opaque {
             self.tells(&of, Comes::Ends(Ends::Whole, 0), took);
-            let request = of.request.0;
-            if is_visits {
-                self.opaque_bodies.begins(request);
-                self.opaque_bodies.goes_on(request, &begun.body);
-                if begun.stream.is_none() {
-                    self.opaque_bodies.ends(request, true);
-                }
-            }
             if let Some(send) = begun.stream {
                 let is_silent = true;
                 self.streams.all.insert(send, Stream { is_silent, ..of });
@@ -200,19 +191,9 @@ impl Visited {
         let mut of = self.streams.all.remove(&send).expect("it is of this page");
         let took = took(of.since);
         if of.is_silent {
-            let request = of.request.0;
-            match event {
-                FromStream::Bytes(bytes) => {
-                    zone.net.stream_taken(send, bytes.len());
-                    if of.is_visits {
-                        self.opaque_bodies.goes_on(request, &bytes);
-                    }
-                    self.streams.all.insert(send, of);
-                }
-                FromStream::Ended(how) if of.is_visits => {
-                    self.opaque_bodies.ends(request, how.is_ok());
-                }
-                FromStream::Ended(_) => {}
+            if let FromStream::Bytes(bytes) = event {
+                zone.net.stream_taken(send, bytes.len());
+                self.streams.all.insert(send, of);
             }
             return;
         }

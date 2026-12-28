@@ -74,7 +74,6 @@ step "a request of the solver panel that a person sends" node testing/window_sen
 step "the address bar, the history and the last session" node testing/window_omnibox_native.mjs --host "$pkg/apiclient-host$exe"
 step "several pages in one window" node testing/window_tabs_native.mjs --host "$pkg/apiclient-host$exe"
 step "more pages that are solved than the machine has cores" node testing/window_solvers_native.mjs --host "$pkg/apiclient-host$exe"
-step "what two tabs of a site keep" node testing/window_caches_native.mjs --host "$pkg/apiclient-host$exe"
 step "a page that does not answer the person" node testing/window_silent_native.mjs --host "$pkg/apiclient-host$exe"
 step "whose page it is that the address bar says" node testing/window_address_native.mjs --host "$pkg/apiclient-host$exe"
 step "a window for each popup of a page" node testing/window_popups_native.mjs --host "$pkg/apiclient-host$exe"

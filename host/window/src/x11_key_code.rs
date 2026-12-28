@@ -62,8 +62,26 @@ impl Keymap {
         Some((on(KeyButMask::LOCK), on(KeyButMask::MOD2), group))
     }
 
+    /// Whether an input method is there to ask.
+    pub fn has_method(&self) -> bool {
+        has_method(&self.c).unwrap_or(false)
+    }
+
     /// The keyCode of the key of `scancode`, which evdev counts, with `held`; None where the server does not say.
     pub fn key_code(&mut self, scancode: u32, held: Levels) -> Option<u32> {
+        let (keysyms, group, keycode) = self.keysyms(scancode)?;
+        Some(key_code(keysyms, group, keycode, held))
+    }
+
+    /// The key value of the same.
+    pub fn name(&mut self, scancode: u32, held: Levels) -> Option<String> {
+        let (keysyms, group, _) = self.keysyms(scancode)?;
+        let level = usize::from(held.shift) + 2 * usize::from(held.alt_graph);
+        name(keysym(keysyms, group, level))
+    }
+
+    /// Those of the key, the layout in use, and the key's number in X11.
+    fn keysyms(&mut self, scancode: u32) -> Option<(&[u32], usize, u32)> {
         // The one event a client is sent unasked says the map changed.
         while let Ok(Some(event)) = self.c.poll_for_event() {
             if matches!(event, Event::MappingNotify(_)) {
@@ -74,7 +92,53 @@ impl Keymap {
         let keycode = u8::try_from(scancode + 8).ok()?;
         let at = usize::from(keycode.checked_sub(self.first)?) * self.width;
         let keysyms = self.keysyms.get(at..at + self.width)?;
-        Some(key_code(keysyms, group, u32::from(keycode), held))
+        Some((keysyms, group, u32::from(keycode)))
+    }
+}
+
+/// Whether a program is there that input methods are asked by, as `XMODIFIERS` names it: X11's "The Input Method Protocol", §3.
+fn has_method(c: &RustConnection) -> Option<bool> {
+    let named = std::env::var("XMODIFIERS").ok()?;
+    let (_, name) = named.split_once("@im=")?;
+    let name = format!("@server={}", name.split('@').next()?);
+    let atom = c
+        .intern_atom(true, name.as_bytes())
+        .ok()?
+        .reply()
+        .ok()?
+        .atom;
+    let owner = c.get_selection_owner(atom).ok()?.reply().ok()?.owner;
+    Some(owner != x11rb::NONE)
+}
+
+/// UI Events KeyboardEvent key Values, of the keys that a method may take.
+fn name(keysym: u32) -> Option<String> {
+    let name = match keysym {
+        0xFF08 => "Backspace",
+        0xFF09 => "Tab",
+        0xFF0D | 0xFF8D => "Enter",
+        0xFF1B => "Escape",
+        0xFF50 => "Home",
+        0xFF51 => "ArrowLeft",
+        0xFF52 => "ArrowUp",
+        0xFF53 => "ArrowRight",
+        0xFF54 => "ArrowDown",
+        0xFF55 => "PageUp",
+        0xFF56 => "PageDown",
+        0xFF57 => "End",
+        0xFFFF => "Delete",
+        0xFE50..=0xFE6F => "Dead",
+        _ => return sign(keysym).map(String::from),
+    };
+    Some(name.to_owned())
+}
+
+/// The character of a keysym: X11's "Keysym Encoding", §2 and §3.
+pub fn sign(keysym: u32) -> Option<char> {
+    match keysym {
+        0x20..=0x7E | 0xA0..=0xFF => char::from_u32(keysym),
+        0x0100_0100..=0x0110_FFFF => char::from_u32(keysym - 0x0100_0000),
+        _ => None,
     }
 }
 
