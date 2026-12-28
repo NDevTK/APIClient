@@ -1,12 +1,13 @@
 //! What the menu of the browser is for: Blink's ContextMenuController. The page hears `contextmenu` first, and where it keeps nothing back who
 //! runs it hears what the place is good for. That one shows a menu with words of its own, and what the person chose there comes back.
 //!
-//! Residual. Not covered: an image itself for the clipboard, a video and a sound, a link or an image that is kept as a file, and on Windows
-//! the menu key and the button, which ask as they are let go. The next diffs build: images on the clipboard; downloads by the menu; and which
-//! system it is. Absence shows as: a menu over a video that is the one of the page.
+//! Residual. Not covered: a video and a sound, a link or an image that is kept as a file, and on Windows the menu key and the button, which
+//! ask as they are let go. The next diffs build: downloads by the menu; and which system it is. Absence shows as: a menu over a video that is the one of the page.
 
 use crate::activation;
 use crate::address::{self, Resolved};
+use crate::canvas::picture;
+use crate::editing::clipboard;
 use crate::editing::frame_selection;
 use crate::editing::selection_controller;
 use crate::editing::steps::{self, Place};
@@ -14,13 +15,14 @@ use crate::member::web;
 use crate::request::{Aim, Disposition};
 use crate::state::States;
 use crate::target::OUTSIDE;
-use crate::visit::{Act, Happened, Keys, Pointer, happened};
+use crate::visit::{Act, Copied, Happened, Keys, Pointer, happened};
 use crate::{frames, history, image, keys, pace, page_focus, pointer, tasks, typing, view, window};
-use renderer_dom::Kind;
-use renderer_dom::Tree;
+use raster::image::Pixels;
+use renderer_dom::attributes;
 use renderer_dom::focus as kept;
 use renderer_dom::node::{self, Node};
 use renderer_dom::shadow;
+use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Early, Next, OWN, Step};
@@ -52,15 +54,17 @@ pub enum Choice {
     OpensLink,
     OpensImage,
     OpensLinkApart,
+    CopiesImage,
 }
 
-const CHOICES: [Choice; 6] = [
+const CHOICES: [Choice; 7] = [
     Choice::Copies,
     Choice::Cuts,
     Choice::SelectsAll,
     Choice::OpensLink,
     Choice::OpensImage,
     Choice::OpensLinkApart,
+    Choice::CopiesImage,
 ];
 
 /// The link that an element is in.
@@ -92,6 +96,31 @@ fn image_of(s: &mut Step<'_, '_>, at: Ref<Node>) -> Option<Value> {
     let request = image::request_of(s.interpreter, s.mem, at)?;
     let of = s.mem.get(request);
     (of.answer != Value::HOLE).then_some(of.address)
+}
+
+/// The pixels of the image that an element shows, as large as it is by itself. None where it has none here.
+fn pixels_of(s: &mut Step<'_, '_>, at: Ref<Node>) -> Early<Option<Pixels>> {
+    let of = match image::content(s.interpreter, s.mem, at) {
+        image::Content::Shows(size, file) if file != 0 && !size.contains(&0) => {
+            picture::of_file(s.mem, size, file)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(picture::ready(s, of)?.as_ref().clone()))
+}
+
+/// URLToImageMarkup, for hosts of markup that are to show the image from where it is.
+fn markup_of(s: &Step<'_, '_>, at: Ref<Node>, address: Value) -> String {
+    let store = s.interpreter.store;
+    let quoted = |of: Value| {
+        let of = text::whole(store, s.mem, of).to_string();
+        let of = of.replace('&', "&amp;").replace('"', "&quot;");
+        of.replace('<', "&lt;").replace('>', "&gt;")
+    };
+    let alt = attributes::get(s.mem, at, QName::plain(store.name("alt"))).map(quoted);
+    let alt = alt.filter(|alt| !alt.is_empty());
+    let alt = alt.map_or_else(String::new, |alt| format!(" alt=\"{alt}\""));
+    format!("<img src=\"{}\"{alt}/>", quoted(address))
 }
 
 /// The machine that a `contextmenu` leads to which the page did not cancel: `A` is what it was fired at, `B` and `C` the place in the window,
@@ -201,7 +230,7 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, choice: Choice) {
     let given = [Value::int(at.expect("one of them") as i32)];
     if !matches!(
         choice,
-        Choice::OpensLink | Choice::OpensLinkApart | Choice::OpensImage
+        Choice::OpensLink | Choice::OpensLinkApart | Choice::OpensImage | Choice::CopiesImage
     ) {
         return page_focus::in_focused(interpreter, mem, |interpreter, mem| {
             tasks::queue_of_person(interpreter, mem, machine, given);
@@ -230,6 +259,21 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
         Choice::SelectsAll => {
             let at = keys::target(s);
             s.run_last(web(store).selects_all, [Value::object(at)])
+        }
+        Choice::CopiesImage => {
+            let site = window::site(s.interpreter, s.mem);
+            let at = s.mem.get(site).menu;
+            let Some(to) = image_of(s, at) else {
+                return Next::Return(Value::UNDEFINED);
+            };
+            let picture = need!(pixels_of(s, at));
+            let clip = Copied {
+                text: None,
+                html: Some(markup_of(s, at, to)),
+                picture,
+            };
+            clipboard::puts(s.interpreter, s.mem, clip);
+            Next::Return(Value::UNDEFINED)
         }
         Choice::OpensLink | Choice::OpensLinkApart | Choice::OpensImage => {
             let site = window::site(s.interpreter, s.mem);

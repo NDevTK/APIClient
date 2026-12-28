@@ -20,6 +20,8 @@ pub const WORDS: usize = 4096;
 /// The most bytes of a text that a page puts on the system's clipboard or gets from there, and of markup.
 pub const CLIPBOARD: usize = 1 << 20;
 pub const MARKUP: usize = 1 << 22;
+/// The most bytes that the file of a picture has which a page gets from there, and that the pixels have of one that it puts there.
+pub const PICTURE: usize = 1 << 27;
 
 type Text = Str<LONGEST>;
 
@@ -580,7 +582,9 @@ choice! {
         /// The person asked for the menu of the browser, and the page kept nothing back.
         Menu { asked: Menu, } = 44,
         /// This is to go to the system's clipboard, which it does for something that the person did in the page just now.
-        Copies { clip: Clip, } = 45,
+        Copies { clip: Copied, } = 45,
+        /// Some rows of the picture that the next `Copies` is of, after all those above them.
+        CopiesRows { rows: Rows, } = 54,
         /// A script of the document wants what is on the system's clipboard, by what the zone knows of the document and what the person allows its site
         /// or is asked now. The answer is a `ToRenderer::Pasted` or an `Input::ReadsNothing`. One waits at a time.
         ReadsClipboard { number: u32, } = 51,
@@ -603,12 +607,36 @@ choice! {
 }
 
 record! {
-    /// What is copied or pasted, in each of the forms that it has.
+    /// What is copied, in each of the forms that it has.
+    pub struct Copied {
+        pub text: Option<Str<CLIPBOARD>>,
+        pub html: Option<Str<MARKUP>>,
+        /// `CopiesRows` said the picture.
+        pub has_picture: bool,
+    }
+}
+
+record! {
+    /// Rows of a picture, whole ones, of pixels that are multiplied by their alpha.
+    pub struct Rows {
+        pub size: [u32; 2],
+        /// No pixel of the picture lets anything through.
+        pub is_opaque: bool,
+        /// Which row is the first of these.
+        pub from: u32,
+        pub pixels: Bytes<PIECE>,
+    }
+}
+
+record! {
+    /// What the system's clipboard has, in each of the forms that a page may have.
     pub struct Clip {
         pub text: Option<Str<CLIPBOARD>>,
         pub html: Option<Str<MARKUP>>,
         /// From which unit of UTF-16 of the markup to which another program copied it, where that says so.
         pub part: Option<[u32; 2]>,
+        /// The file of a picture, as the program that put it there made it.
+        pub picture: Option<Bytes<PICTURE>>,
     }
 }
 
@@ -656,6 +684,7 @@ choice! {
         OpensImage = 5,
         /// In a window of its own.
         OpensLinkApart = 6,
+        CopiesImage = 7,
     }
 }
 

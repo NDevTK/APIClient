@@ -30,6 +30,7 @@ use crate::tasks;
 use crate::window::{self, Site};
 use csp::sandbox::Flags;
 use encoding::Encoding;
+use raster::image::Pixels;
 use renderer_dom::node::{self, Node};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::date::Person;
@@ -431,7 +432,7 @@ pub enum Happened {
     Places(Bounds),
     /// This goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
     /// page just now.
-    Copies(Clip),
+    Copies(Copied),
     /// A script wants to read the system's clipboard, under this number: who runs the page asks the person, and answers with
     /// `Changed::Reads`.
     ReadsClipboard(u32),
@@ -549,7 +550,16 @@ pub struct File {
     pub bytes: Vec<u8>,
 }
 
-/// What is copied or pasted, in each of the forms that it has.
+/// What is copied, in each of the forms that it has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Copied {
+    /// `text/plain` and `text/html`.
+    pub text: Option<String>,
+    pub html: Option<String>,
+    pub picture: Option<Pixels>,
+}
+
+/// What is on the clipboard, in each of the forms that it has.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Clip {
     /// `text/plain` and `text/html`.
@@ -557,6 +567,8 @@ pub struct Clip {
     pub html: Option<String>,
     /// Which units of the markup are meant, where that has more around them, by which they look as they do. All of them without.
     pub part: Option<[u32; 2]>,
+    /// The file of `image/png`.
+    pub picture: Option<Vec<u8>>,
 }
 
 /// What changed outside of the page.

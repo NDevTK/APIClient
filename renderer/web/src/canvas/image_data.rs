@@ -203,7 +203,7 @@ fn read(s: &mut Step<'_, '_>) -> Result<Value, Next> {
     for y in top.max(0)..(top + high).min(down) {
         for x in left.max(0)..(left + wide).min(across) {
             let pixel = pixels.pixels[(y * across + x) as usize];
-            let pixel = u32::from_le_bytes(renderer_canvas::straight(pixel));
+            let pixel = u32::from_le_bytes(raster::straight(pixel));
             let to = ((y - top) * wide + x - left) * 4;
             Bytes::write(s.mem, bytes, to as u32, 4, pixel.into());
         }

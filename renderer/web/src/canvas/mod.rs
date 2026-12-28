@@ -12,7 +12,7 @@ mod bitmap;
 mod image_data;
 mod matrix;
 mod offscreen;
-mod picture;
+pub(crate) mod picture;
 mod print;
 mod state;
 mod style;
@@ -414,7 +414,7 @@ fn file(s: &mut Step<'_, '_>, kind: Value) -> Result<Option<Vec<u8>>, Next> {
     }
     let pixels = picture::ready(s, of)?;
     s.work.charge(pixels.pixels.len() as u64 / 2);
-    Ok(Some(renderer_canvas::png::encoded(size, &pixels.pixels)))
+    Ok(Some(raster::png::encoded(size, &pixels.pixels, false)))
 }
 
 fn to_address(s: &mut Step<'_, '_>) -> Result<Value, Next> {

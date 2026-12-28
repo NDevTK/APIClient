@@ -1,8 +1,8 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
-use crate::images::{Asked, Files};
+use crate::images::{self, Asked, Files};
 use crate::records::{Texts, renewed, set};
-use crate::visit::{Found, Told, did, done, filled, posted, stored};
+use crate::visit::{Found, Told, all_of, done, filled, posted, stored};
 use apiclient_messages::records::Compose;
 use apiclient_messages::visit::{self, Content, Input as Given, Opens, Size, Stores};
 use apiclient_messages::windows::Posted;
@@ -467,6 +467,7 @@ impl<'s> Document<'s> {
                 text: clip.text.map(|text| text.to_string()),
                 html: clip.html.map(|html| html.to_string()),
                 part: clip.part,
+                picture: clip.picture.and_then(|file| images::png_of(&file)),
             };
             let window = self.beside.get(&document).map_or(0, |of| of.window);
             self.does(
@@ -610,7 +611,7 @@ impl<'s> Document<'s> {
     pub fn did(&mut self) -> Vec<Told> {
         let all = std::mem::take(&mut self.solver().did);
         match self.paths {
-            Paths::Visit => all.into_iter().map(did).collect(),
+            Paths::Visit => all.into_iter().flat_map(all_of).collect(),
             Paths::All => Vec::new(),
         }
     }
