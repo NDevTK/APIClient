@@ -52,7 +52,7 @@ use crate::file_chooser::{self, Accept, FileChooser, Giving};
 use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
 use crate::history_page::{self, HistoryPage};
-use crate::history_store::{self, HistoryStore};
+use crate::history_store::{self, Budget, HistoryStore};
 use crate::lettering;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
 use crate::opener_policy::{self, Stands};
@@ -121,6 +121,8 @@ struct Tab {
     stands: Option<Stands>,
     icon: TabIcon,
     history: NavigationController,
+    /// How much of it the profile keeps.
+    budget: Budget,
     /// HTML §12.2.2 "The sessionStorage getter": the session storage of its origins.
     session: StorageAreas,
     /// What stands in the page's area, but for a page that runs.
@@ -163,6 +165,7 @@ impl Tab {
             stands: None,
             icon: TabIcon::default(),
             history: NavigationController::default(),
+            budget: Budget::default(),
             session: StorageAreas::default(),
             page: Page::default(),
             refused: None,
@@ -192,6 +195,9 @@ struct Closed {
 
 /// How many of them there are at the most: TabRestoreServiceHelper's kMaxEntries.
 const CLOSED: usize = 25;
+
+/// How long the title of a page is, in chars: blink::mojom::kMaxTitleChars.
+const LONGEST_TITLE: usize = 4096;
 
 /// How long what is new of the solver waits while more of it comes: each time the window and the panel are drawn. What the person does is
 /// shown at once.
@@ -624,8 +630,9 @@ impl Session {
     }
 
     /// The person came to a page by an act of theirs or of the page's, which a window alone keeps.
-    fn visits(&mut self, address: &str, is_typed: bool) {
+    fn visits(&mut self, tab: TabId, address: &str, is_typed: bool) {
         if self.view.is_some()
+            && self.tabs[tab].budget.has_visit()
             && let Some(address) = kept_as(address)
         {
             self.visited
@@ -980,7 +987,7 @@ impl Session {
                 }
                 let state = entry.state.clone();
                 if is_new && !entry.is_attack {
-                    self.visits(&entry.address, entry.is_typed);
+                    self.visits(tab, &entry.address, entry.is_typed);
                 }
                 self.tabs[tab].history.finalize(entry);
                 let next = Follows {
@@ -1626,11 +1633,14 @@ impl Session {
         let origin = serialized_origin(&document.origin);
         match did {
             Did::Title { title } => {
-                self.tabs[tab].title = title.to_string();
-                self.tabs[tab].history.is_titled(&title);
-                let address = self.tabs[tab].history.current_url();
-                if let Some(address) = address.and_then(kept_as) {
-                    self.visited.is_titled(&address, &self.tabs[tab].title);
+                let of = &mut self.tabs[tab];
+                of.title = title.chars().take(LONGEST_TITLE).collect();
+                of.history.is_titled(&of.title);
+                let address = of.history.current_url().and_then(kept_as);
+                if let Some(address) = address
+                    && of.budget.has_title(Instant::now())
+                {
+                    self.visited.is_titled(&address, &of.title);
                 }
                 self.is_changed();
             }
@@ -1642,6 +1652,7 @@ impl Session {
             Did::Loaded => {
                 eprintln!("[host] @LOADED {}", json_object!("url": &document.url));
                 self.tabs[tab].is_open = false;
+                self.tabs[tab].budget.is_loaded(Instant::now());
                 self.is_changed();
                 let due = self.tabs[tab].icon.loaded();
                 self.ask_icon(tab, due, &document);
@@ -1669,7 +1680,7 @@ impl Session {
                 let history = &mut self.tabs[tab].history;
                 history.stands(address.clone(), state.to_vec(), how);
                 if how == Goes::Pushed && !self.tabs[tab].history.is_attack() {
-                    self.visits(&address, false);
+                    self.visits(tab, &address, false);
                 }
                 self.is_changed();
             }
@@ -2527,15 +2538,8 @@ impl Session {
                 window.active = window.tabs.len();
             }
             let entries = entries.iter().filter(is_kept);
-            let entries = entries.map(|of| session_store::Entry {
-                address: of.address.clone(),
-                title: of.title.clone(),
-                state: of.state.clone(),
-            });
-            window.tabs.push(session_store::Tab {
-                entries: entries.collect(),
-                current,
-            });
+            let entries = entries.map(|of| (&of.address[..], &of.title[..], &of.state[..]));
+            window.tabs.push(session_store::Tab::of(entries, current));
         }
         window
     }
@@ -3081,6 +3085,16 @@ impl Session {
 
     fn act(&mut self, act: PersonAct) {
         self.sees_hearer();
+        let is_press = match &act {
+            PersonAct::Key(key) => key.pressed,
+            PersonAct::Page(_, pointer) => matches!(pointer.act, OfPointer::Press { .. }),
+            PersonAct::On(_) | PersonAct::Menu(..) | PersonAct::Picker(_) => true,
+            _ => false,
+        };
+        if is_press {
+            let tab = self.tabs.active();
+            self.tabs[tab].budget.acts();
+        }
         let view = self.view.as_mut().expect("the person acts in a window");
         // What they do to the page is seen in its next picture.
         view.changed |= !matches!(
