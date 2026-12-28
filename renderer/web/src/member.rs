@@ -1305,7 +1305,7 @@ pub fn tables(is_asked: bool) -> Tables {
     );
     let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
     let player = machine(&mut tables, "player", 2, crate::player::run);
-    let fill = machine(&mut tables, "fill", 1, crate::own_page::fill);
+    let fill = machine(&mut tables, "fill", 2, crate::own_page::fill);
     let nears = machine(&mut tables, "nears", 2, crate::own_page::nears);
     let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
     let drawn = machine(&mut tables, "drawn", 1, crate::svg_files::drawn);

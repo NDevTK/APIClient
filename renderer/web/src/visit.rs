@@ -597,9 +597,9 @@ pub enum Changed<'a> {
     Chosen(u32, Option<&'a [File]>),
     /// The document of this window, whose container is in another renderer, is to go: another renderer has the next, or none is left.
     Retires(u32),
-    /// A page of the browser's own holds this markup in its body, of which the element of this id is seen: see `own_page`.
+    /// A page of the browser's own holds something else, of which the element of this id is seen: see `own_page`.
     Content {
-        markup: &'a str,
+        edits: &'a [own_page::Edit],
         seen: &'a str,
     },
 }
@@ -697,7 +697,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             let own = frames::value(frames::current(interpreter, mem));
             tasks::queue(interpreter, mem, web(interpreter.store).retires, [own]);
         }),
-        Changed::Content { markup, seen } => own_page::queue(interpreter, mem, markup, seen),
+        Changed::Content { edits, seen } => own_page::queue(interpreter, mem, edits, seen),
     }
 }
 

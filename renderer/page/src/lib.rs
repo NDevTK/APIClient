@@ -32,6 +32,7 @@ pub use renderer_web::markup::Gives;
 pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
 use renderer_web::member::{thread, web};
 pub use renderer_web::others::{self, Became, Post};
+pub use renderer_web::own_page::Edit;
 pub use renderer_web::person::By;
 pub use renderer_web::picker;
 use renderer_web::reopen::{Ended, Opened};

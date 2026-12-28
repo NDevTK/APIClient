@@ -2,7 +2,7 @@
 //! the person, and the records of both. Everything of it happens on one thread, in the order that the pump reports it, and
 //! nothing of it waits in place: a page, a server and the person are each taken when they have something.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::TryRecvError;
@@ -194,8 +194,13 @@ struct View {
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
     areas: [[u32; 2]; 3],
     display: Option<Display>,
-    /// Whether another state than the one shown last is to be shown.
+    /// Whether another state than the one shown last is to be shown, and the same of the panel's, which waits until that has drawn its last.
     changed: bool,
+    is_panel_due: bool,
+    /// How many acts the panel's page had with the person's last press in it, until it is through with that; and the keys that came since, which
+    /// are for what the press leads to.
+    pressed: Option<u32>,
+    keys: VecDeque<Key>,
 }
 
 /// What a document wrote to its storage, as `Did::Stored` has it.
@@ -443,6 +448,9 @@ impl Session {
             areas: [[0; 2]; 3],
             display: None,
             changed: true,
+            is_panel_due: false,
+            pressed: None,
+            keys: VecDeque::new(),
         });
     }
 
@@ -2512,8 +2520,8 @@ impl Session {
             self.fold();
             self.take_person();
             self.aborts();
+            self.show_panel();
             if let Some(view) = &mut self.view {
-                view.panel_page.goes_on(&mut self.solving);
                 view.title_page.goes_on(&mut self.solving);
             }
             self.give_work();
@@ -2658,6 +2666,7 @@ impl Session {
 
     /// Takes what the person did since the last turn, one act after what follows from the one before it.
     fn take_person(&mut self) {
+        self.panel_keys();
         while let Some(act) = self.view.as_ref().and_then(|v| v.link.acts.try_recv().ok()) {
             self.act(act);
             self.follow();
@@ -2735,13 +2744,21 @@ impl Session {
             PersonAct::Sees(sees) => self.solving.sees(&sees),
             PersonAct::Picker(act) => self.solving.picked(act),
             PersonAct::Page(root, pointer) => {
+                let is_button = matches!(
+                    pointer.act,
+                    OfPointer::Press { .. } | OfPointer::Release { .. }
+                );
+                let is_panel = view.panel_page.own.page() == Some(root.0);
+                if is_button && is_panel {
+                    view.pressed = Some(self.solving.inputs(root.0) + 1);
+                }
                 if matches!(pointer.act, OfPointer::Press { .. }) {
                     let tab = self.tabs.active();
                     self.tabs[tab].editing = None;
                     if let Some(find) = &mut self.tabs[tab].find {
                         find.has_keys = false;
                     }
-                    view.is_in_page = view.panel_page.own.page() != Some(root.0);
+                    view.is_in_page = !is_panel;
                     if view.is_in_page {
                         view.panel.leave_field();
                     }
@@ -3050,9 +3067,27 @@ impl Session {
             }
         } else {
             let view = self.view.as_mut().expect("just seen");
+            view.keys.push_back(key.clone());
+            self.panel_keys();
+        }
+    }
+
+    /// The panel has the keys that wait, once its page has said what the person's last press in it is for.
+    fn panel_keys(&mut self) {
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let page = view.panel_page.own.page();
+        let is_behind = |pressed| page.is_some_and(|page| self.solving.is_before(page, pressed));
+        if view.pressed.is_some_and(is_behind) {
+            return;
+        }
+        view.pressed = None;
+        for key in std::mem::take(&mut view.keys) {
+            view.changed = true;
             // One that the panel has no use for scrolls its document.
-            if !(key.pressed && view.panel.key(key))
-                && let (Some(page), Some(key)) = (view.panel_page.own.page(), keyed(key))
+            if !(key.pressed && view.panel.key(&key))
+                && let (Some(page), Some(key)) = (page, keyed(&key))
             {
                 self.solving.key((page, solving::DOCUMENT), key, None);
             }
@@ -3229,11 +3264,25 @@ impl Session {
     }
 
     /// Hands the window what it is to show, where that is not what it shows.
+    /// Hands the panel its state, once it is through with the one before: what changes meanwhile is drawn at once.
+    fn show_panel(&mut self) {
+        let Some(view) = &mut self.view else {
+            return;
+        };
+        let own = (&self.pump, &mut self.solving);
+        let is_due = view.is_panel_due && view.is_panel_open;
+        if is_due && view.panel_page.is_ready(own, view.areas[1]) {
+            let state = view.panel.state(&self.store, &self.zone, &self.speakers);
+            view.panel_page.show(&mut self.solving, state);
+            view.is_panel_due = false;
+        }
+    }
+
     fn show_state(&mut self) {
         let Some(view) = self.view.as_mut().filter(|view| view.changed) else {
             return;
         };
-        view.changed = false;
+        (view.changed, view.is_panel_due) = (false, true);
         let active = self.tabs.active();
         let dialog = self.tabs[active].dialog.as_mut().map(|of| {
             of.is_shown(Instant::now());
@@ -3245,14 +3294,9 @@ impl Session {
             (Page::None, Some(_)) => Page::Crashed,
             (page, _) => page.clone(),
         };
-        let panel = view.panel.state(&self.store, &self.zone, &self.speakers);
-        let [findings, requests, ..] = panel.counts.map(|(held, _)| held);
-        let is_early = panel.solver.is_early();
+        let [findings, requests, ..] = view.panel.counts().map(|(held, _)| held);
+        let is_early = view.panel.solver().is_early();
         let is_panel_gone = view.panel_page.own.is_gone();
-        if view.is_panel_open {
-            let own = (&self.pump, &mut self.solving);
-            view.panel_page.show(own, panel, view.areas[1]);
-        }
         let is_live = |root: Root| self.solving.is_live(root.0);
         let tabs = self.tabs.all();
         let mut tabs: Vec<TabShown> = tabs.map(|(id, tab)| shown(id, tab, is_live)).collect();

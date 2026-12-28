@@ -21,8 +21,8 @@ fn main() {
         let glyph = face.glyph(c).unwrap_or(0);
         print!("{} {}", u32::from(c), face.advance(glyph));
         if let Drawing::Outline(pieces) = face.drawing(glyph, size) {
-            for piece in pieces {
-                let (letter, points) = match piece {
+            for piece in pieces.iter() {
+                let (letter, points) = match *piece {
                     Piece::Move(to) => ('M', vec![to]),
                     Piece::Line(to) => ('L', vec![to]),
                     Piece::Quad(points) => ('Q', points.to_vec()),
