@@ -283,6 +283,31 @@ const BESIDE: u32 = 4;
 /// How long a reading of the machine's free memory holds.
 const READING: Duration = Duration::from_millis(100);
 
+/// What the page has under the pointer: where a link leads, and words for it, which are shown once the pointer rests there.
+struct Under {
+    link: String,
+    title: String,
+    due: Instant,
+}
+
+/// How long it rests: views::TooltipController's delay.
+const RESTS: Duration = Duration::from_millis(500);
+
+impl Under {
+    fn nothing() -> Under {
+        Under {
+            link: String::new(),
+            title: String::new(),
+            due: Instant::now(),
+        }
+    }
+
+    /// When the words are to be shown that are not yet.
+    fn due(&self) -> Option<Instant> {
+        (!self.title.is_empty() && self.due > Instant::now()).then_some(self.due)
+    }
+}
+
 /// How the person came to name an address.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Named {
@@ -324,6 +349,9 @@ struct View {
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
     areas: [[u32; 2]; 3],
     display: Option<Display>,
+    under: Under,
+    /// When the window has to show another state for that alone.
+    tells_at: Option<Instant>,
     /// Whether another state than the one shown last is to be shown, and the same of the panel's, which waits until that has drawn its last.
     changed: bool,
     is_panel_due: bool,
@@ -457,6 +485,8 @@ impl View {
             panel_width,
             areas: [[0; 2]; 3],
             display: None,
+            under: Under::nothing(),
+            tells_at: None,
             changed: true,
             is_panel_due: false,
             has_news: false,
@@ -939,6 +969,10 @@ impl Session {
         form: Option<Form>,
     ) {
         self.is_changed(tab);
+        let is_seen = self.tabs.is_active(tab);
+        if let Some(view) = self.view_mut(tab).filter(|_| is_seen) {
+            view.under = Under::nothing();
+        }
         let of = &mut self.tabs[tab];
         of.loads.clone_from(&entry.address);
         of.is_anew = cache_mode == CacheMode::Reload;
@@ -1940,6 +1974,7 @@ impl Session {
             Did::Captures { is_held } => return self.solving.captures((page, of), is_held),
             Did::Cursor { name } => return self.points((page, of), &name),
             Did::Copies { clip } => return self.copies((page, of), clip),
+            Did::Under { link, title } => return self.is_under((page, of), &link, &title),
             Did::Menu { asked } => return self.opens_menu((page, of), asked),
             Did::Found {
                 number,
@@ -2067,6 +2102,7 @@ impl Session {
             | Did::Tabs { .. }
             | Did::Passes { .. }
             | Did::Cursor { .. }
+            | Did::Under { .. }
             | Did::Copies { .. }
             | Did::Menu { .. }
             | Did::Found { .. }
@@ -2682,6 +2718,19 @@ impl Session {
         }
     }
 
+    /// The page says what is under the pointer, which the window shows where the person sees that page.
+    fn is_under(&mut self, root: Root, link: &str, title: &str) {
+        let seen = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
+        if let Some(view) = seen.and_then(|tab| self.view_mut(tab)) {
+            view.under = Under {
+                link: kept_as(link).unwrap_or_default(),
+                title: title.trim().to_owned(),
+                due: Instant::now() + RESTS,
+            };
+            view.changed = true;
+        }
+    }
+
     /// The document that a frame shows did something. Its title and its icon are nothing of the page's.
     ///
     /// Residual. Not covered: its entries are none of the page's session history, `history.back()` in it does nothing, and one that a form brought is
@@ -3264,6 +3313,9 @@ impl Session {
             self.solving.comes_to_front(self.tabs[tab].window);
         }
         self.is_changed(tab);
+        if let Some(view) = self.views.get_mut(&at).filter(|_| tab != was) {
+            view.under = Under::nothing();
+        }
         self.loads_restored(tab);
         if tab != was
             && let Some(of) = &mut self.tabs.get_mut(was).and_then(|of| of.dialog.as_mut())
@@ -3778,6 +3830,7 @@ impl Session {
                 next_read,
                 self.ends_by,
                 self.views.values().filter_map(View::news_at).min(),
+                self.views.values().filter_map(|view| view.tells_at).min(),
             ];
             let due = due.into_iter().flatten().min();
             let waits = !self.waiting.is_empty()
@@ -3940,6 +3993,7 @@ impl Session {
             (view.copied, view.changed) = (Some(copied), true);
         }
         view.changed |= view.news_at().is_some_and(|at| at <= Instant::now());
+        view.changed |= view.tells_at.is_some_and(|at| at <= Instant::now());
         for (n, leaving) in view.panel.take_sends() {
             let fetch = match leaving {
                 Leaving::First(mut request, site) => {
@@ -4018,6 +4072,16 @@ impl Session {
                 | PersonAct::Draws(..)
                 | PersonAct::Picker(_)
         );
+        let is_rest = match &act {
+            PersonAct::Page(_, pointer) => matches!(pointer.act, OfPointer::Move),
+            PersonAct::Key(_) | PersonAct::On(_) | PersonAct::Points(..) => false,
+            _ => true,
+        };
+        // The words are gone as the person does something, until the pointer goes to another place.
+        if !is_rest && !view.under.title.is_empty() {
+            view.under.title.clear();
+            view.changed = true;
+        }
         match act {
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
             // Residual. Not covered: that the page of another window has the focus no more, where that one is of no group with this one or is
@@ -4912,6 +4976,10 @@ impl Session {
         if of.page != Page::History {
             view.history_page.leaves(&mut self.solving);
         }
+        view.tells_at = view.under.due();
+        let link = Some(view.under.link.clone()).filter(|link| !link.is_empty());
+        let tip = Some(view.under.title.clone());
+        let tip = tip.filter(|tip| !tip.is_empty() && view.tells_at.is_none());
         let own = view.history_page.own.page();
         let own = own.map(|page| (page, solving::DOCUMENT));
         let front = of.solved.or(own);
@@ -4965,6 +5033,8 @@ impl Session {
                 let own = self.engine.own();
                 own.map_or(String::new(), |own| own.name.clone())
             }),
+            link,
+            tip,
             suggestions: of.editing.as_ref().and_then(Omnibox::shown),
             can_back: of.history.around().0 > 0,
             can_forward: of.history.around().1 > 0,
