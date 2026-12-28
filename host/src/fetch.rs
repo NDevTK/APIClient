@@ -26,6 +26,7 @@ use apiclient_net::{
 use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
 use apiclient_net_stack::base::request_priority::RequestPriority;
 use apiclient_net_stack::json_object;
+use apiclient_sandbox::platform;
 use apiclient_view::endpoint::Outcome as ObservedOutcome;
 use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, SUBPROTOCOLS, WebSocketComposition,
@@ -1130,7 +1131,7 @@ impl ZoneFetch {
             grants,
             jar: Jar::new(),
             opaque: 0,
-            cache: HttpCache::new(),
+            cache: HttpCache::new(platform::machine_memory()),
             preflights: PreflightCache::new(),
             record: AnswerRecord::default(),
             passive: Vec::new(),
