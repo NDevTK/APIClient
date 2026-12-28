@@ -1,0 +1,258 @@
+//! Two windows in the system's own loop, as a person has them: each gets the keys as it comes to the front, one closes and the other goes on, and
+//! it stands where it is told to. On Linux it runs where there is an X server (`xvfb-run`), and says so where there is none.
+
+use std::process::ExitCode;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use apiclient_window::{
+    Cursor, CursorIcon, Display, Input, Part, Rect, Shell, Spec, Waker, Windows, run,
+};
+
+/// What a window says of itself, by its name.
+#[derive(Debug)]
+enum Said {
+    Opened(char, Display),
+    Resized(char, Display),
+    Painted(char),
+    Hears(char, Input),
+}
+
+struct Says {
+    name: char,
+    to: Sender<Said>,
+}
+
+impl Says {
+    fn says(&self, said: Said) {
+        // The driver ends before the last window does.
+        let _ = self.to.send(said);
+    }
+}
+
+impl Shell for Says {
+    fn input(&mut self, input: Input) -> bool {
+        self.says(Said::Hears(self.name, input));
+        false
+    }
+
+    fn woken(&mut self) -> bool {
+        true
+    }
+
+    fn opened(&mut self, display: Display) {
+        self.says(Said::Opened(self.name, display));
+    }
+
+    fn resized(&mut self, display: Display) {
+        self.says(Said::Resized(self.name, display));
+    }
+
+    fn paint(&mut self, target: &mut [u32], _: u32, _: u32, _: bool) -> Vec<Part> {
+        target.fill(0x00FF_FFFF);
+        self.says(Said::Painted(self.name));
+        Vec::new()
+    }
+
+    fn cursor(&self) -> Cursor {
+        Cursor::Named(CursorIcon::Default)
+    }
+
+    fn is_whole(&mut self) -> bool {
+        true
+    }
+
+    fn closed(&mut self) {}
+}
+
+/// How long each thing may take that the system does.
+const SOON: Duration = Duration::from_secs(20);
+
+/// What was said so far, and what is still to be.
+struct Heard {
+    said: Receiver<Said>,
+    all: Vec<String>,
+}
+
+impl Heard {
+    /// The first thing from now on that `is` answers for.
+    fn until<T>(&mut self, what: &str, is: impl Fn(&Said) -> Option<T>) -> T {
+        let by = Instant::now() + SOON;
+        loop {
+            let left = by.saturating_duration_since(Instant::now());
+            let Ok(said) = self.said.recv_timeout(left) else {
+                println!("no {what}; the windows said:\n{}", self.all.join("\n"));
+                // The loop has the first thread and would go on.
+                std::process::exit(1);
+            };
+            self.all.push(format!("{said:?}"));
+            if let Some(found) = is(&said) {
+                println!("{what}");
+                return found;
+            }
+        }
+    }
+
+    /// The window comes to the front, and what the person types is for it.
+    fn types_in(&mut self, name: char, waker: &Waker) {
+        waker.raise();
+        // A system may say nothing where it has the keys already.
+        std::thread::sleep(Duration::from_millis(500));
+        #[cfg(target_os = "linux")]
+        manages(&titled(name));
+        types();
+        self.until(&format!("a key in {name}"), |said| match said {
+            Said::Hears(of, Input::Key(key)) if key.pressed && key.key == "a" => {
+                assert_eq!(*of, name, "the key is another window's");
+                Some(())
+            }
+            _ => None,
+        });
+    }
+}
+
+fn titled(name: char) -> String {
+    format!("window {name}")
+}
+
+/// What a window manager does as a program asks for its window of this title to be the active one, where the X server has none, as one that
+/// was started for a test.
+#[cfg(target_os = "linux")]
+fn manages(title: &str) {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, InputFocus};
+    let (server, screen) = x11rb::connect(None).expect("an X server");
+    let root = server.setup().roots[screen].root;
+    let atom = server.intern_atom(false, b"_NET_SUPPORTING_WM_CHECK");
+    let atom = atom.expect("sent").reply().expect("an atom").atom;
+    let text = |of, name, kind| {
+        let asked = server.get_property(false, of, name, kind, 0, 64);
+        asked
+            .expect("sent")
+            .reply()
+            .map_or(Vec::new(), |of| of.value)
+    };
+    if !text(root, atom, AtomEnum::ANY).is_empty() {
+        return;
+    }
+    let all = server.query_tree(root).expect("sent").reply();
+    let own = all
+        .expect("the windows")
+        .children
+        .into_iter()
+        .find(|of| text(*of, AtomEnum::WM_NAME.into(), AtomEnum::ANY) == title.as_bytes());
+    let own = own.expect("a window of the title");
+    let set = server.set_input_focus(InputFocus::PARENT, own, x11rb::CURRENT_TIME);
+    set.expect("sent").check().expect("the window is seen");
+}
+
+/// The person types an `a`.
+#[cfg(target_os = "linux")]
+fn types() {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{KEY_PRESS_EVENT, KEY_RELEASE_EVENT};
+    use x11rb::protocol::xtest::ConnectionExt;
+    let (server, screen) = x11rb::connect(None).expect("an X server");
+    let root = server.setup().roots[screen].root;
+    // The place of KeyA on the keyboards that Linux's servers have.
+    for kind in [KEY_PRESS_EVENT, KEY_RELEASE_EVENT] {
+        let sent = server.xtest_fake_input(kind, 38, 0, root, 0, 0, 0);
+        sent.expect("sent").check().expect("the server has XTEST");
+    }
+}
+
+#[cfg(windows)]
+fn types() {
+    let script = "(New-Object -ComObject WScript.Shell).SendKeys('a')";
+    ran(std::process::Command::new("powershell").args(["-NoProfile", "-Command", script]));
+}
+
+#[cfg(target_os = "macos")]
+fn types() {
+    let script = "tell application \"System Events\" to keystroke \"a\"";
+    ran(std::process::Command::new("osascript").args(["-e", script]));
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ran(command: &mut std::process::Command) {
+    let output = command.output().expect("the system has it");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{command:?}: {said}");
+}
+
+fn opens(
+    windows: &Windows<Says>,
+    name: char,
+    (at, size): (Option<(f64, f64)>, Option<[u32; 2]>),
+    to: &Sender<Said>,
+) -> Waker {
+    let mut own = None;
+    let title = titled(name);
+    windows.open(Spec { title, at, size }, |waker| {
+        own = Some(waker);
+        let to = to.clone();
+        Says { name, to }
+    });
+    own.expect("it was made")
+}
+
+fn drives(windows: &Windows<Says>) {
+    let (to, said) = channel();
+    let mut heard = Heard {
+        said,
+        all: Vec::new(),
+    };
+    let painted =
+        |name| move |said: &Said| matches!(said, Said::Painted(of) if *of == name).then_some(());
+    let a = opens(windows, 'A', (None, None), &to);
+    heard.until("A is drawn", painted('A'));
+    let place = (Some((120.0, 90.0)), Some([300, 200]));
+    let b = opens(windows, 'B', place, &to);
+    let inner = heard.until("B is open", |said| match said {
+        Said::Opened('B', display) => Some(display.inner),
+        _ => None,
+    });
+    assert_eq!((inner.width, inner.height), (300.0, 200.0));
+    heard.until("B is drawn", painted('B'));
+    heard.types_in('B', &b);
+    heard.types_in('A', &a);
+    a.close();
+    b.wake();
+    heard.until("B is drawn after A closed", painted('B'));
+    heard.types_in('B', &b);
+    let to = Rect {
+        x: 160.0,
+        y: 130.0,
+        width: 420.0,
+        height: 310.0,
+    };
+    b.stands(to);
+    heard.until("B stands where it is told to", |said| match said {
+        Said::Resized('B', of) => {
+            let near = |a: f64, b: f64| (a - b).abs() <= 2.0;
+            let of = of.outer;
+            let is_there = near(of.x, to.x) && near(of.y, to.y);
+            (is_there && near(of.width, to.width) && near(of.height, to.height)).then_some(())
+        }
+        _ => None,
+    });
+    b.close();
+}
+
+fn main() -> ExitCode {
+    if cfg!(target_os = "linux") && std::env::var_os("DISPLAY").is_none() {
+        println!("NOT RUN: no X server is named by DISPLAY");
+        return ExitCode::SUCCESS;
+    }
+    let mut driver = None;
+    run(|windows| {
+        driver = Some(std::thread::spawn(move || drives(&windows)));
+    });
+    match driver.expect("the loop began").join() {
+        Ok(()) => {
+            println!("two windows in the system's loop: ok");
+            ExitCode::SUCCESS
+        }
+        Err(_) => ExitCode::FAILURE,
+    }
+}

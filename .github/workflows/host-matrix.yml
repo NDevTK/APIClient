@@ -49,11 +49,12 @@ jobs:
         run: |
           rustup toolchain install 1.101.0 --profile minimal --component clippy,rustfmt
           rustup default 1.101.0
-      # The wire step's Chrome runs headed, under Xvfb on Linux (testing/wire_capture.mjs).
+      # The wire step's Chrome runs headed, under Xvfb on Linux (testing/wire_capture.mjs), as the windows of `host/window` do, whose keyboard
+      # library a desktop has.
       - name: Xvfb
         if: runner.os == 'Linux'
         shell: bash
-        run: sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
+        run: sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0
       - name: Matrix
         shell: bash
         run: bash testing/ci/host_matrix.sh "$RUNNER_TEMP/result/$RESULT.md" "${{ inputs.part }}"
