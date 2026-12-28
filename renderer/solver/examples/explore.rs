@@ -239,6 +239,7 @@ fn main() {
     let mut asked = BTreeSet::new();
     let (mut ended, mut thrown) = (0, 0);
     let (mut taken, mut done, mut count, mut times) = (0, 0, 0, 0);
+    let mut end = "the work that it was given is done";
     while done < most {
         taken += 1;
         if gone.is_some_and(|each| done >= each * (times + 1)) {
@@ -261,7 +262,7 @@ fn main() {
             *gaps.entry(end.gap.unwrap_or("none")).or_insert(0) += 1;
         }
         if waits == Waits::Full {
-            println!("its paths take all memory at {done}");
+            end = "its paths take all memory";
             break;
         }
         for ask in asks {
@@ -316,6 +317,7 @@ fn main() {
             println!("threw {threw}, on the visit: {is_visits}");
         }
         if is_idle {
+            end = "nothing is left that leads anywhere";
             break;
         }
         explorer.questions.clear();
@@ -351,5 +353,6 @@ fn main() {
     if says_json {
         say_functions(&store, &explorer.called, &came);
     }
+    println!("it ended as {end}");
     println!("{count} records, {done} work");
 }
