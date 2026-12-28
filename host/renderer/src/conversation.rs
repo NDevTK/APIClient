@@ -609,7 +609,7 @@ impl Conversation {
         };
         match half {
             Half::Asking(asking) if asking.is_whole() => {
-                Ok(Some(Heard::Asked(Box::new(asking.whole()))))
+                Ok(Some(Heard::Asked(Box::new(asking.whole()?))))
             }
             half => {
                 self.half = Some(half);

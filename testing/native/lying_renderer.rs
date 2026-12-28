@@ -8,6 +8,7 @@
 #[path = "hosts.rs"]
 mod hosts;
 
+use apiclient_messages::caches::{Does, Head, Kind, New, Of};
 use apiclient_messages::picture::{
     Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile,
 };
@@ -85,6 +86,65 @@ fn ask(request: u32, address: &str) -> ToHost {
 fn with(mut message: ToHost, does: impl FnOnce(&mut ToHost)) -> ToHost {
     does(&mut message);
     message
+}
+
+/// It asks for something of its caches in these words, and hears of it where `is_heard`.
+fn keeps(request: u32, words: &[u8], is_heard: bool) -> Vec<Act> {
+    let ask = with(ask(request, "about:caches"), |message| {
+        if let ToHost::Ask {
+            destination, bytes, ..
+        } = message
+        {
+            *destination = Destination::Kept;
+            *bytes = Some(words.len() as u32);
+        }
+    });
+    let request = Request(request);
+    let bytes = Bytes::new(words).expect("short");
+    let heard = is_heard.then_some(Hears(request.0));
+    let says = [asks(ask), asks(ToHost::AskBytes { request, bytes })];
+    says.into_iter().chain(heard).collect()
+}
+
+/// Something that a page may do to a cache which is not there, with a reply that nobody gave it, and with what it made and calls a server's.
+fn keeps_what_is_not_there() -> Vec<Act> {
+    let new = |of| New {
+        address: Str::new("https://a.test/").expect("short"),
+        headers: List::new(Vec::new()).expect("none"),
+        of,
+        body: None,
+    };
+    let made = Of::Made {
+        head: Head {
+            kind: Kind::Opaque,
+            address: Str::new("https://b.test/").expect("short"),
+            redirected: false,
+            status: 70000,
+            status_text: Bytes::new(Vec::new()).expect("none"),
+            headers: List::new(Vec::new()).expect("none"),
+        },
+    };
+    let request = Request(77);
+    let puts = |cache, of| Does::Puts {
+        cache,
+        entries: List::new(vec![new(of)]).expect("one"),
+    };
+    let name = Str::new("v").expect("short");
+    let entries = List::new(vec![5, 5]).expect("two");
+    let all = [
+        Does::Finds,
+        Does::Opens { name },
+        puts(1, Of::Reply { request }),
+        puts(1, Of::Entry { entry: 9 }),
+        puts(1, made),
+        puts(8, Of::Entry { entry: 1 }),
+        Does::Deletes { cache: 8 },
+        Does::TakesOut { cache: 1, entries },
+        Does::Reads { entry: 9 },
+    ];
+    let all = (1..).zip(&all);
+    all.flat_map(|(at, does)| keeps(at, &does.bytes(), true))
+        .collect()
 }
 
 fn for_frame(message: ToHost) -> ToHost {
@@ -652,6 +712,16 @@ fn lies(own: &str) -> Vec<Lie> {
                 asks(for_frame(ask(2, &far("nothing")))),
                 Hears(2),
             ],
+        ),
+        (
+            "asks for its caches in words that nobody knows",
+            false,
+            keeps(1, &[99, 1], false),
+        ),
+        (
+            "has a cache keep what is not there",
+            true,
+            keeps_what_is_not_there(),
         ),
         (
             "reports what is no report",
