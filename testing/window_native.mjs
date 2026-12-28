@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { hostArguments, killsLate, report } from './host_session.mjs';
-import { BACK, RELOAD, TOP, click, go, panel } from './window_places.mjs';
+import { BACK, RELOAD, TOP, go, panel } from './window_places.mjs';
 
 const args = hostArguments('window_native.mjs', ['host'], ' [--pictures <dir>] [--log <file>]');
 const FIRST = `<!doctype html><title>first</title><script>
@@ -71,9 +71,7 @@ const ACTS = [
   ...BACK, 'wait 2000', ...RELOAD, 'wait 4000',
   // The first row of the list is its heading, the second the request; its detail offers to send it, and the form does.
   'key ArrowDown ArrowDown 40', 'key ArrowDown ArrowDown 40', 'key Enter Enter 13', 'wait 500', ...picture('detail'),
-  ...SEND, 'wait 500', ...picture('form'), ...SEND, 'wait 4000', ...picture('asks'),
-  // The window asks before it leaves, in its middle: this is the button that sends, whether the user agent takes one line there or two.
-  ...click(WIDTH / 2 + 271, 626), 'wait 1500', ...picture('sent'),
+  ...SEND, 'wait 500', ...picture('form'), ...SEND, 'wait 1500', ...picture('sent'),
   // The panel's edge is taken to the left, F12 closes the panel and opens it again.
   `move ${PANEL.edge} 400`, 'press', 'move 400 400', 'release', 'wait 500', ...picture('wide'),
   'key F12 F12 123', 'wait 500', ...picture('closed'), 'key F12 F12 123', 'resize 700 500', 'wait 500', ...picture('small'),
@@ -113,8 +111,7 @@ const bands = ['top', 'down', 'end'].map((name) => pixel(name, 100, 300)).join('
 const parts = ['part', 'back'].map((name) => pixel(name, 100, 300)).join(', ');
 const sized = [pixel('narrow', 100, 300), pixel('whole', 600, 300), pixel('whole', 1300, 300)].join(', ');
 const images = [25, 75].map((y) => pixel('top', 225, TOP + y)).join(', ');
-const width = join(dir, 'profile', 'Default', 'Panel Width');
-const kept = existsSync(width) ? readFileSync(width, 'utf8').trim().split('\n').pop() : 'none';
+const kept = readFileSync(join(dir, 'profile', 'Default', 'Panel Width'), 'utf8').trim().split('\n').pop();
 rmSync(dir, { recursive: true, force: true });
 const visits = first.asked.filter((r) => !r.startsWith('GET /width'));
 const widths = first.asked.filter((r) => r.startsWith('GET /width')).map((r) => r.slice(11));

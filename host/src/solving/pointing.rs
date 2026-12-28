@@ -3,13 +3,12 @@
 //! RenderWidgetHostInputEventRouter of 159, `mouse_capture_target_` and `SendMouseEnterOrLeaveEvents`.
 
 use std::collections::BTreeSet;
-use std::time::Instant;
 
 use apiclient_messages::picture::Number;
-use apiclient_messages::visit::{Act, Did, Input, Place, Pointer};
+use apiclient_messages::visit::{Act, Input, Place, Pointer};
 use apiclient_messages::windows::Navigable;
 
-use super::{ACTIVE, PageId, Root, Solving};
+use super::{Root, Solving};
 
 /// An act of the pointer that a page was given.
 pub struct Passing {
@@ -58,11 +57,8 @@ pub struct Held {
     tab: Root,
     /// The way from there to it: each document with the window of its frame that the next is in, and where that stands in the tab.
     way: Vec<Step>,
-    /// Whether it asks for all acts from then on, once it has said so: see `is_held`.
-    says: Option<bool>,
-    /// How many inputs its page had with the press, and when that was.
-    inputs: u32,
-    pressed: Instant,
+    /// Whether it asks for all acts from then on.
+    is_held: bool,
 }
 
 #[derive(Clone)]
@@ -154,7 +150,7 @@ impl Solving {
     pub(super) fn holds(&mut self, tab: Root, pointer: &Pointer) -> Option<bool> {
         let is_over = pointer.buttons == 0;
         let is_let_go = matches!(pointer.act, Act::Release { .. });
-        let is_its = |held: &Held| held.tab == tab && self.is_held(held);
+        let is_its = |held: &Held| held.is_held && held.tab == tab && !held.way.is_empty();
         if let Some(held) = self.held.as_ref().filter(|held| is_its(held)) {
             let way = held.way.clone();
             let step = way.last().expect("just seen").clone();
@@ -175,19 +171,10 @@ impl Solving {
             self.held = Some(Held {
                 tab,
                 way: Vec::new(),
-                says: None,
-                inputs: self.inputs(tab.0).wrapping_add(1),
-                pressed: Instant::now(),
+                is_held: false,
             });
         }
         None
-    }
-
-    /// Whether the document of a frame that the press went to has the pointer. It has it from the press on, before it says anything: most say so, since a
-    /// page leaves a press to the browser, and it hears what comes then in its order. One that has rested behind the press and did not has it not.
-    fn is_held(&self, held: &Held) -> bool {
-        let is_open = || !self.has_said(held.to().0, held.inputs);
-        !held.way.is_empty() && held.says.unwrap_or_else(is_open)
     }
 
     /// The pointer is let go where it may be out of the frame that held it: that frame and those around it which it is out of hear that it leaves
@@ -272,7 +259,7 @@ impl Solving {
         let of = self.pages.get(&page).map_or(of, |page| page.outer_of(of));
         let held = self.held.as_mut();
         if let Some(held) = held.filter(|held| held.to() == (page, of)) {
-            held.says = Some(is_held);
+            held.is_held = is_held;
         }
     }
 
@@ -327,77 +314,7 @@ impl Solving {
                 });
             }
             self.person_at(shown, (window, document), Input::Pointer { pointer });
-            let inputs = self.inputs(shown);
-            if let Some(held) = self.held.as_mut().filter(|_| is_press) {
-                held.inputs = inputs;
-            }
         }
-    }
-
-    /// Whether what the person does with the pointer behind a press waits: until the document that has the press, and that has a frame of another renderer
-    /// in it, has said whether it is for that. No act is for another document before, and the tab, its window and the other ones have their own.
-    /// One that answers nobody ends it as the person leaves its page: see `silent`.
-    fn is_awaited(&self, tab: Root) -> bool {
-        let Some(held) = self.held.as_ref().filter(|held| held.tab == tab) else {
-            return false;
-        };
-        let to = held.to();
-        !self.has_said(to.0, held.inputs) && self.has_far_frame(to)
-    }
-
-    /// Whether the page has rested behind so many inputs, and the zone has all that it said of the pointer.
-    fn has_said(&self, page: PageId, inputs: u32) -> bool {
-        let Some(page) = self.pages.get(&page) else {
-            return true;
-        };
-        let is_of_it = |did: &Did| matches!(did, Did::Passes { .. } | Did::Captures { .. });
-        let visit = page.visit.as_ref();
-        visit.is_none_or(|visit| visit.has_had(inputs))
-            && !page.acts.iter().any(|of| is_of_it(&of.2))
-    }
-
-    /// Whether a document of another renderer stands in this one.
-    fn has_far_frame(&self, (page, document): Root) -> bool {
-        let Some(window) = self.shown_with(page, document).map(|of| of.window) else {
-            return false;
-        };
-        let tab = self.windows.tab_of(page, window);
-        let mut all = tab
-            .map_or(Vec::new(), |tab| self.windows.roots(tab))
-            .into_iter();
-        all.any(|(of, inner)| {
-            let container = self.windows.container(of, inner);
-            container.is_some_and(|(by, window_of)| {
-                by == page && self.windows.root_around(by, window_of) == Some(window)
-            })
-        })
-    }
-
-    /// Keeps an act of the pointer that waits, with the moment that it was done at. None for one that does not.
-    pub(super) fn keeps_behind(&mut self, tab: Root, input: &Input) -> Option<()> {
-        let waits = self.behind.iter().any(|of| of.0 == tab) || self.is_awaited(tab);
-        let is_one = waits && matches!(input, Input::Pointer { .. });
-        is_one.then(|| (self.behind).push_back((tab, input.clone(), Instant::now())))
-    }
-
-    /// Gives the documents what waited behind a press, as far as nothing else does.
-    pub fn gives_pointer(&mut self) {
-        while let Some((tab, ..)) = self.behind.front()
-            && !self.is_awaited(*tab)
-        {
-            let (tab, input, at) = self.behind.pop_front().expect("just seen");
-            self.acted = Some(at);
-            self.gives_person(tab, input);
-            self.acted = None;
-        }
-    }
-
-    /// Until when a key waits for the press before it, which may give another document the focus. The browser's own keys are among them, so no longer
-    /// than what the press leads to may come.
-    pub(super) fn next_key_behind(&self, now: Instant) -> Option<Instant> {
-        let held = self.held.as_ref()?;
-        let until = held.pressed + ACTIVE;
-        (until > now && self.is_awaited(held.tab)).then_some(until)
     }
 }
 

@@ -634,22 +634,6 @@ impl PageView {
         }
     }
 
-    /// Where the next text goes that the person writes in the document, in the pixels of its window, and how often it left one, with whether it
-    /// is a password: see `Writes`.
-    pub fn writes_at(&self) -> Option<(raster::path::Area, (u32, bool))> {
-        let frame = &self.picture.as_ref()?.frame;
-        let of = frame.writes.as_ref()?;
-        let [x, y] = self.at.map(|at| at.round() as i64);
-        let to = |of: u32, by: i64| side(i64::from(of) - by);
-        let at = raster::path::Area {
-            left: to(of.at.left.min(frame.width), x),
-            top: to(of.at.top.min(frame.height), y),
-            right: to(of.at.right.min(frame.width), x),
-            bottom: to(of.at.bottom.min(frame.height), y),
-        };
-        Some((at, (of.left, of.is_secret)))
-    }
-
     /// What its renderer is to be told, where that is another than the last.
     pub fn sees(&mut self) -> Option<Sees> {
         let picture = self.picture.as_ref()?;
@@ -1003,7 +987,6 @@ pub mod tests {
                 down: 0,
                 thumb: 0,
                 track: 0,
-                writes: None,
                 holds: Few::new(holds).expect("a few"),
                 ground: 0x00AB_CDEF,
                 scrollers: Few::new(Vec::new()).expect("none"),

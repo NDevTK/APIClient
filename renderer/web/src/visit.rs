@@ -5,11 +5,10 @@ use crate::auxiliary;
 use crate::channel;
 use crate::context_menu;
 use crate::cookie;
-use crate::editing::composition::{self, Composes};
 use crate::editing::{clipboard, clipboard_promise, text_finder};
 use crate::file_chooser;
 use crate::frames::{self, Frame};
-use crate::history::{self, Steps};
+use crate::history;
 use crate::kept;
 use crate::keys;
 use crate::load_timing;
@@ -388,27 +387,6 @@ pub struct Entry<'a> {
     pub behind: u32,
 }
 
-/// What who runs the page has it do for a traversal of its history: HTML §7.4.6.1 Updating the traversable. The windows are named by their
-/// numbers.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Goes {
-    /// The document goes so many of its own entries on, to the one of this address, with its states and names as [`Entry::state`] has them.
-    Within {
-        window: u32,
-        delta: i32,
-        address: String,
-        state: Vec<u8>,
-    },
-    /// The next document of this frame stands at an entry with these.
-    Frame { window: u32, state: Vec<u8> },
-    /// The frame goes to an `about:` address, whose document has this markup.
-    Blank {
-        window: u32,
-        address: String,
-        markup: Vec<u8>,
-    },
-}
-
 impl<'a> Visit<'a> {
     pub fn of(sources: &'a [(&'a str, &'a str)]) -> Visit<'a> {
         Visit {
@@ -497,13 +475,6 @@ pub enum Happened {
     /// The frame that shows it has a content box of this size and with this `Window::zoom` from now on, and gives what it shows this, with whether the dark scheme is asked
     /// for: first as it begins to.
     FrameSized(u32, window::Framed, (Framing, bool)),
-    /// A frame shows a document at an `about:` address with this markup, for which nobody was asked.
-    FrameStands {
-        window: u32,
-        address: String,
-        markup: Vec<u8>,
-        replaces: bool,
-    },
     /// A window of a frame is there, or gone, or a window of the page has another name.
     Windows(Became),
     /// A message goes to a window of another renderer.
@@ -620,8 +591,6 @@ pub struct Clip {
 pub enum Changed<'a> {
     /// The person pastes this.
     Pastes(&'a Clip),
-    /// Their input method does this with the text under way.
-    Composes(Composes<'a>),
     /// The answer to the `Happened::ReadsClipboard` of this number, in the document of this window: what is there, or none where the person
     /// allowed no read.
     Reads {
@@ -676,14 +645,6 @@ pub enum Changed<'a> {
     },
     /// Another renderer of the page has another window, or one of its windows is gone or has another name.
     Windows(&'a Became),
-    /// The history of the page around all, whose window is this one, has these entries, as `messages::visit::Input::History` has it.
-    History {
-        window: u32,
-        steps: Steps,
-        is_joint: bool,
-        heard: u32,
-    },
-    Goes(&'a Goes),
     /// A document of another renderer has the window of this number go somewhere: see `frames::goes`.
     FrameGoes {
         window: u32,
@@ -784,37 +745,6 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             storage::changed(interpreter, mem, kind, [key, value, by]);
         }),
         Changed::Windows(what) => others::changed(interpreter, mem, what),
-        Changed::History {
-            window,
-            mut steps,
-            is_joint,
-            heard,
-        } => {
-            if let Some(frame) = others::find(interpreter, mem, window) {
-                let of = mem.edit(frame);
-                // Those that it made since are still on their way.
-                for _ in 0..of.pushed.saturating_sub(heard).min(history::MOST) {
-                    steps = steps.pushed();
-                }
-                (of.steps, of.is_joint) = ([steps.at, steps.count], is_joint.into());
-            }
-        }
-        Changed::Goes(Goes::Within {
-            window,
-            delta,
-            address,
-            state,
-        }) => at_root(interpreter, mem, *window, |interpreter, mem| {
-            history::goes_within(interpreter, mem, *delta, address, state);
-        }),
-        Changed::Goes(Goes::Frame { window, state }) => {
-            frames::is_kept(interpreter, mem, *window, state);
-        }
-        Changed::Goes(Goes::Blank {
-            window,
-            address,
-            markup,
-        }) => frames::goes_blank(interpreter, mem, *window, (address, markup)),
         Changed::FrameGoes { window, number } => frames::goes(interpreter, mem, window, number),
         Changed::Moves {
             window,
@@ -840,7 +770,6 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Pastes(clip) => clipboard::queue_paste(interpreter, mem, clip),
-        Changed::Composes(what) => composition::queue(interpreter, mem, what),
         Changed::Reads {
             window,
             number,
@@ -969,21 +898,7 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     for of in visit.others {
         others::changed(interpreter, mem, of);
     }
-    begins_at(interpreter, mem, &visit.entry);
     document
-}
-
-/// The page around all is at this entry of its history as the document whose realm runs begins.
-fn begins_at(interpreter: &mut Interpreter<'_>, mem: &mut Mem, entry: &Entry<'_>) {
-    let steps = Steps {
-        at: entry.before,
-        count: entry.before + 1 + entry.behind,
-    };
-    history::set_used(interpreter, mem, steps);
-    if frames::is_outermost(interpreter, mem) {
-        let past = history::past(interpreter, mem);
-        mem.edit(past).before = entry.before;
-    }
 }
 
 /// A document of the origin of this renderer's comes into a navigable whose container is in another one, or takes the place of one that was
@@ -1003,7 +918,6 @@ pub fn joins(
     };
     frames::within(interpreter, mem, realm, |interpreter, mem| {
         finds(interpreter, mem, Some(at), visit);
-        begins_at(interpreter, mem, &visit.entry);
         loading::begin(interpreter, mem, frame);
     });
 }
@@ -1029,7 +943,7 @@ fn finds(
     storage::fill(interpreter, mem, Kind::Session, visit.session);
     let state = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
-    history::stands(interpreter, mem, [state, given]);
+    history::stands(interpreter, mem, [state, given], visit.entry);
     node::set_encoding(mem, document, visit.encoding);
     let own = visit.within.map_or("", |of| of.own);
     security_policy::begin(interpreter, mem, (visit.policies, own), visit.status);

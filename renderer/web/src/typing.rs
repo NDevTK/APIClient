@@ -1,7 +1,7 @@
 //! What a key writes in a field, and where it leaves the caret: Input Events 2 §4.1.2 "inputType values" for `input` and `textarea`.
 
 use crate::control;
-use crate::editing::composition;
+
 use crate::editing::edits::{self, Kind};
 use crate::editing::frame_selection;
 use crate::event;
@@ -23,8 +23,6 @@ use renderer_js::object::ObjectValue;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
-
-const COMPOSES: &str = "insertCompositionText";
 
 /// A part of a field's units that others take the place of.
 pub struct Write {
@@ -252,41 +250,7 @@ impl Write {
         }
     }
 
-    /// What an input method has under way in the place of what is selected. The field takes it whole until it is written.
-    pub fn composed(states: States<'_>, r: Ref<Node>, given: &str, is_last: bool) -> Write {
-        let units = states.written_in(r);
-        let (from, to) = states.chosen(r, units.len() as u32);
-        let (from, to) = (from as usize, to as usize);
-        let new = match is_last {
-            true => taken(states, r, given, (&units, [from, to])),
-            false => given.encode_utf16().collect(),
-        };
-        Write {
-            kind: COMPOSES,
-            data: Some(given.to_owned()),
-            from,
-            to,
-            new,
-        }
-    }
-
-    /// From which unit to which it is once it is written.
-    pub fn ends(&self) -> [u32; 2] {
-        [self.from, self.from + self.new.len()].map(|at| at as u32)
-    }
-
-    /// The event for the text that the field takes.
-    pub fn text_event(&self, s: &mut Step<'_, '_>) -> Value {
-        let said = text::of_units(s.mem, &self.new);
-        text_event(s, said)
-    }
-
-    /// Has the event for what was written say that, and not what was to be, also where the field took nothing of it.
-    pub fn says_all_written(&mut self) {
-        self.data = Some(String::from_utf16_lossy(&self.new));
-    }
-
-    /// The same, where nothing is no text.
+    /// Has the event for what was written say that, and not what was to be.
     pub fn says_written(&mut self) {
         let written = String::from_utf16_lossy(&self.new);
         self.data = Some(written).filter(|written| !written.is_empty());
@@ -308,7 +272,6 @@ impl Write {
         let given = [
             ("inputType", Value::name(store.name(self.kind).0)),
             ("data", data),
-            ("isComposing", Value::boolean(self.kind == COMPOSES)),
         ];
         let flags = flags | event::flag::BUBBLES | event::flag::COMPOSED;
         let home = Home::InputEvent;
@@ -342,12 +305,8 @@ impl Write {
         let new = self.new.iter().copied();
         let old: Vec<u16> = units.splice(self.from..self.to, new).collect();
         let value = text::of_units(mem, &units);
-        let composed = composition::in_field(interpreter, mem, r);
+
         control::set_value(mem, r, value);
-        if let Some([was, now]) = composed {
-            let change = (self.from as u32, old.len() as u32, self.new.len() as u32);
-            composition::follows(interpreter, mem, (r, was, now), change);
-        }
         let at = (self.from + self.new.len()) as u32;
         frame_selection::choose(interpreter, mem, r, (at, at), false);
         let change = (self.from, &old[..], &self.new[..]);

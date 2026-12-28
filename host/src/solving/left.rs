@@ -71,13 +71,6 @@ impl Stands {
         self.going.extend(was.map(|was| (was, new, now + HELD)));
     }
 
-    /// The window of the frame that shows this document.
-    pub fn window_of(&self, document: Document) -> Option<Navigable> {
-        let mut all = self.shown.iter();
-        all.find(|(_, of)| **of == document)
-            .map(|(window, _)| *window)
-    }
-
     /// The frame is there no more.
     pub fn removed(&mut self, window: Navigable, by: Document, now: Instant) {
         self.comes(window, by, None, now);

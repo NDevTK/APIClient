@@ -5,7 +5,6 @@
 //! Residual. Not covered: the arrows on a radio button. The next diff builds: the group's next button. Absence shows as: a group of which the
 //! arrows choose nothing.
 
-use crate::editing::composition;
 use crate::editing::edits;
 use crate::editing::frame_selection::{self, Moves};
 use crate::editing::key_bindings;
@@ -141,7 +140,7 @@ impl Given {
             "keypress" => (character, character),
             _ => (self.number, 0),
         };
-        let is_composing = composition::found(s.interpreter, s.mem).is_some();
+
         let given = [
             ("view", Value::object(global)),
             ("key", name(&self.key)),
@@ -154,7 +153,6 @@ impl Given {
             ("ctrlKey", Value::boolean(self.keys.control)),
             ("metaKey", Value::boolean(self.keys.meta)),
             ("shiftKey", Value::boolean(self.keys.shift)),
-            ("isComposing", Value::boolean(is_composing)),
         ];
         let flags = event::flag::BUBBLES | event::flag::CANCELABLE | event::flag::COMPOSED;
         let home = Home::KeyboardEvent;

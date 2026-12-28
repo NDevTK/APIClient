@@ -6,7 +6,6 @@
 
 pub mod clipboard;
 mod event_loop;
-mod input_method;
 mod keys;
 mod scripted;
 #[cfg(target_os = "linux")]
@@ -126,43 +125,6 @@ pub struct Key {
     /// The text the press enters, as Chrome's key handling hands it on: "" for a release and for a press that
     /// enters none.
     pub text: String,
-    /// It is no key, but what an input method does, in its place among the keys, to whatever has those.
-    pub composes: Option<Composes>,
-}
-
-impl Key {
-    /// It is one of those that change what the others are.
-    pub fn is_modifier(&self) -> bool {
-        matches!(
-            &self.key[..],
-            "Shift" | "Control" | "Alt" | "AltGraph" | "Meta" | "CapsLock" | "NumLock"
-        )
-    }
-}
-
-/// What an input method does with the text that the person writes. Places are in units of UTF-16.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Composes {
-    /// The text is under way in place of the one before, or none any more. This of it is selected, and the method is at `now`, or at nothing.
-    Text {
-        text: String,
-        selected: [u32; 2],
-        now: [u32; 2],
-    },
-    /// It is written in place of the one under way.
-    Writes(String),
-    /// The one under way is written as it stands.
-    Ends,
-}
-
-/// Where the next text goes that the person writes.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Writes {
-    pub at: Part,
-    /// Another number is another field, or one that left what was under way: the method begins anew.
-    pub number: u64,
-    /// No method hears of it, and a dead key makes a letter with the one behind it all the same.
-    pub is_secret: bool,
 }
 
 /// What the pointer looks like.
@@ -208,10 +170,6 @@ pub trait Shell {
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part>;
     /// What the pointer looks like where it is.
     fn cursor(&self) -> Cursor;
-    /// Where the person writes, or none where nothing takes a text or it is a secret, of which no input method hears.
-    fn writes_at(&self) -> Option<Writes> {
-        None
-    }
     /// Whether the page before the person is there as it was when this was asked first, with all that is in it: its pictures are decoded and
     /// drawn. It is asked again until that is so. Before its first picture a press reaches no page.
     fn is_whole(&mut self) -> bool;

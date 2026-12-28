@@ -13,7 +13,7 @@ use crate::frames::{self, Frame};
 use crate::given::Given;
 use crate::import_map::ImportMap;
 use crate::load_timing::{self, Part};
-use crate::member::{Built, does, thread, web};
+use crate::member::{Built, does, web};
 use crate::pace::Pace;
 use crate::performance;
 use crate::platform;
@@ -864,22 +864,17 @@ pub fn is_loaded(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
 }
 
 /// The page goes so many entries on in the session history, to one of another document, or loads its own again where it is none.
-/// A frame's own document is loaded by the one around it, and where it goes to another is for who has the person before them alone: see
-/// `history::is_joint`.
+///
+/// Residual. Not covered: a frame goes to no other entry than its own, since `Past` has those of one document. The next diff builds
+/// HTML §7.4.1.4's joint session history. Absence shows as: `history.back()` in a frame that went on does nothing.
 pub fn leave(interpreter: &mut Interpreter<'_>, mem: &mut Mem, delta: i32) {
-    let mut own = frames::current(interpreter, mem);
     if !frames::is_top(interpreter, mem) {
         if delta == 0 {
-            return frames::reload(interpreter, mem);
+            frames::reload(interpreter, mem);
         }
-        if !thread(interpreter).notes {
-            return;
-        }
-        while let Some(around) = frames::above(mem, own) {
-            own = around;
-        }
+        return;
     }
-    let r = mem.get(window::of_realm(mem, mem.get(own).realm)).tasks;
+    let r = of(interpreter, mem);
     let leaves = std::mem::take(&mut mem.edit(r).leaves).push(mem, Value::int(delta));
     mem.edit(r).leaves = leaves;
 }

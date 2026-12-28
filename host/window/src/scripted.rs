@@ -1,13 +1,13 @@
-//! Windows with no screen, for a test: `run` at the `Shell` boundary by what a person does, in a script that only who starts the process names.
-//! It has one act a line, but for blank lines and those that begin with `#`:
-//!   window <number> | resize <width> <height>   what follows is for the one opened as that, from 1, once it is there | its inner area, in pixels
+//! Windows with no screen, for a test: `run`'s place taken at the `Shell` boundary by a script of what a person does, who may do no more.
+//! Only who starts the process names a script: one act a line, but for blank lines and those that begin with `#`:
+//!   window <number>                      what follows is for this one, by the order that they were opened in, once it is there: the first is 1
 //!   wait <milliseconds> | drawn          drawn: until the page is in the window as it is now, with its images and frames
+//!   resize <width> <height>              the window's inner area, in pixels
 //!   move <x> <y>                         the pointer, in window pixels, be it outside with a button held
 //!   press | release [secondary | auxiliary]   a button of the pointer, the primary one where none is named
 //!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
 //!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms, `\r` for the text of Enter and `\s` for a space
 //!   down | up <key> <code> <keyCode> [text]   one half of that; a Shift, Control, Alt or Meta that is down is so for each later act
-//!   composes <text> | writes <text> | composed   an input method has that under way | writes it | leaves what it has as it stands
 //!   look <x> <y> <width> <height>        from now on, state each change of the picture there
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   clipboard | copied <text>            from now on, the system's in place of its own | another program puts this there
@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use crate::clipboard;
 use crate::{
-    Button, Composes, Cursor, CursorIcon, Display, Input, Key, Modifiers, Number, Rect, Shell,
-    Told, Wake, Windows,
+    Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Number, Rect, Shell, Told, Wake,
+    Windows,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,14 +63,6 @@ impl Pixels {
         shell.paint(&mut self.all, size.0, size.1, has_last);
         &self.all
     }
-}
-
-fn composes(what: Composes) -> Act {
-    Act::Input(Input::Key(Key {
-        pressed: true,
-        composes: Some(what),
-        ..Key::default()
-    }))
 }
 
 /// The acts of `script`, or the line that is none.
@@ -128,7 +120,6 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                     modifiers: Modifiers::default(),
                     key_code: 0,
                     text: text(f.get(4).filter(|_| pressed).unwrap_or(&"")),
-                    composes: None,
                 };
                 let halves: &[bool] = match kind {
                     "key" => &[true, false],
@@ -142,15 +133,6 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                     })));
                 }
             }
-            ("composes" | "writes", 2) => acts.push(composes(match f[0] {
-                "writes" => Composes::Writes(f[1].to_owned()),
-                _ => Composes::Text {
-                    selected: [f[1].encode_utf16().count() as u32; 2],
-                    text: f[1].to_owned(),
-                    now: [0; 2],
-                },
-            })),
-            ("composed", 1) => acts.push(composes(Composes::Ends)),
             ("look", 5) => {
                 let mut at = [0; 4];
                 for (k, v) in at.iter_mut().enumerate() {

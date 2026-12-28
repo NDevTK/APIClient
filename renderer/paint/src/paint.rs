@@ -126,8 +126,6 @@ pub struct Painted {
     pub moving: Vec<Moving>,
     /// The group of the caret, whose opacity is one while that is seen and nothing else.
     pub caret: Option<u32>,
-    /// Where the next text goes that the person writes, in the space of this transform.
-    pub writes: Option<(Rect, Option<u32>)>,
     /// The transform that all is in which stands still as the page goes by in the window, at whose corner it is.
     pub still: Option<u32>,
     pub scrolls: Scrolls,
@@ -262,11 +260,6 @@ impl Painted {
             let port = pixels(seen.port[0], size);
             let matrix = Matrix::shift(area.left - at[0].float(), area.top - at[1].float());
             let place = place_of((space, clip));
-            // As `lay` counts them.
-            let base = list.transforms.len() as u32;
-            let within = |of: Option<u32>| Some(of.map_or(base, |of| base + 1 + of));
-            let writes = inner.writes.map(|(at, space)| (at, within(space)));
-            self.writes = self.writes.or(writes);
             list.lay(inner.list, place, Shape::Rect(port), matrix);
             for (shape, color) in seen.shapes() {
                 let paint = Paint::Color(color);
@@ -912,7 +905,6 @@ impl Painter {
             (place.0.transform, place.1) = (moved.of(place.0.transform), cut.of(place.1));
         }
         painted.still = moved.of(painted.still);
-        painted.writes = painted.writes.map(|(at, space)| (at, moved.of(space)));
         painted.scrolls.numbered(|of| moved.of(of));
         for of in &mut painted.areas {
             of.transform = moved.of(Some(of.transform)).expect("it has a place");
@@ -936,8 +928,6 @@ impl Painter {
                 (taken.transform(space.transform), taken.group(space.group));
         }
         painted.still = taken.transform(painted.still);
-        let own = painted.writes;
-        painted.writes = own.map(|(at, space)| (at, taken.transform(space)));
         painted.caret = taken.group(painted.caret);
         painted.scrolls.numbered(|of| taken.transform(of));
         for of in &mut painted.areas {
@@ -1112,13 +1102,6 @@ impl Drawing {
     /// css-ui-4 §5.2 "insertion caret", if it is there: above what the box that it is in has painted by itself. It is as wide on the screen
     /// whatever the scale is: AdjustBarCaretRectForTransform.
     fn paint_caret(&mut self, page: Page<'_>, found: &Found, unit: Unit, place: Place) {
-        let writes = page.selected.and_then(|selected| selected.writes);
-        if let Some(writes) = writes.filter(|writes| writes.place == place) {
-            let [at, size] = writes.area;
-            let at = [unit.at[0] + at[0], unit.at[1] + at[1]];
-            self.painted.writes = Some((pixels(at, size), unit.space.transform));
-            self.part_is_not_kept();
-        }
         let caret = page.selected.and_then(|selected| selected.caret);
         let Some(caret) = caret.filter(|caret| caret.place == place) else {
             return;
@@ -2386,23 +2369,6 @@ impl Drawing {
                     let [left, right] = sides(part);
                     let along = ([at[0] + left, at[1]], right - left, ascent);
                     self.paint_glyphs((laid, found), own, of, glyphs, along, (ink, false));
-                }
-                // StyleableMarkerPainter::PaintUnderline: a pixel less at each end, so that two parts are seen as two.
-                for chosen in chosen.iter().filter(|of| of.highlight.line != 0) {
-                    let [left, right] = sides(part_of(chosen)).map(LayoutUnit::float);
-                    let metrics = faces.metrics(text);
-                    let zoom = laid.contents.get(unit.of).style.zoom.get();
-                    let thin = zoom.trunc().max(1.0);
-                    let thick = (f32::from(chosen.highlight.line) * zoom).trunc();
-                    let is_room = metrics.descent.float() >= thick;
-                    let high = if is_room { thick.max(thin) } else { thin };
-                    let below = (metrics.ascent + metrics.descent).float().trunc();
-                    let below = at[1].float() + below;
-                    let ends = [left + 1.0, right - 1.0].map(|side| at[0].float() + side);
-                    let rect = Rect::new(ends[0], below - high, ends[1], below);
-                    if rect.right > rect.left {
-                        self.put(place_in, Shape::Rect(rect), current);
-                    }
                 }
             }
             (Shows::Hyphen(_), OfText::Text(.., text)) => {

@@ -170,9 +170,6 @@ record! {
         pub baked: u32,
         /// `ISOLATED`, see `is_isolated`, and `FREE`, see `may_open`.
         grants: u32,
-        /// How often the page left a text that an input method had under way: see `composition::leaves`.
-        pub composed: u32,
-        gap: u32,
     }
 }
 

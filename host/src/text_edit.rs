@@ -1,7 +1,7 @@
 //! A line of text a person edits with the keyboard, in a surface the zone draws: the omnibox and the solver panel's fields.
 
+use apiclient_window::Key;
 use apiclient_window::clipboard::{self, Contents, Selection};
-use apiclient_window::{Composes, Key};
 
 /// A change of the text: what stood at a place and what stands there since, and what was selected before.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,9 +11,6 @@ struct Change {
     gave: String,
     was: [usize; 2],
 }
-
-/// A text, its caret and its mark.
-type Before = Box<(String, usize, usize)>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextEdit {
@@ -27,8 +24,6 @@ pub struct TextEdit {
     undone: Vec<Change>,
     /// The person types, and what they enter now is one change with what was before.
     is_typing: bool,
-    /// What an input method has under way, from which char to which, with the text, the caret and the mark as they were before.
-    composed: Option<([usize; 2], Before)>,
     /// What the button that is down selected first, by words where it was pressed twice.
     held: Option<([usize; 2], bool)>,
 }
@@ -106,49 +101,6 @@ impl TextEdit {
 
     pub fn has_selected(&self) -> bool {
         self.caret != self.mark
-    }
-
-    /// The text before what an input method has under way, and that.
-    pub fn under_way(&self) -> Option<[&str; 2]> {
-        let ([from, to], _) = self.composed.as_ref()?;
-        let [from, to] = [*from, *to].map(|c| self.at(c));
-        Some([&self.text[..from], &self.text[from..to]])
-    }
-
-    /// Takes what an input method does. A text under way is no change that can be undone, and one that is written is.
-    fn composes(&mut self, what: &Composes) {
-        let before = self.composed.take();
-        let own = || (self.text.clone(), self.caret, self.mark);
-        let before = match (before, what) {
-            (None, Composes::Ends) => return,
-            (Some((under, before)), Composes::Ends) => {
-                let [from, to] = under.map(|c| self.at(c));
-                let written = self.text[from..to].to_owned();
-                (self.text, self.caret, self.mark) = *before;
-                return self.enters(&written);
-            }
-            (before, _) => before.map_or_else(|| Box::new(own()), |of| of.1),
-        };
-        (self.text, self.caret, self.mark) = (*before).clone();
-        match what {
-            Composes::Text { text, selected, .. } if !text.is_empty() => {
-                let [from, to] = self.selected();
-                let [start, end] = [from, to].map(|c| self.at(c));
-                self.text.replace_range(start..end, text);
-                let char_at = |unit: u32| {
-                    let mut units = 0;
-                    let is_before = |c: &char| {
-                        units += c.len_utf16() as u32;
-                        units <= unit
-                    };
-                    from + text.chars().take_while(is_before).count()
-                };
-                [self.mark, self.caret] = selected.map(char_at);
-                self.composed = Some(([from, from + text.chars().count()], before));
-            }
-            Composes::Writes(text) => self.enters(text),
-            _ => self.enters(""),
-        }
     }
 
     /// The text before what is selected, that, and what is behind it.
@@ -299,12 +251,7 @@ impl TextEdit {
 
     /// The pressed key `k` taken by the edit; whether it was one the edit has a use for.
     pub fn key(&mut self, k: &Key) -> bool {
-        // One that a method took comes before what that does, and leaves what is under way as a modifier does.
-        if k.composes.is_none() && (k.key == "Process" || k.is_modifier()) {
-            return false;
-        }
-        self.composes(k.composes.as_ref().unwrap_or(&Composes::Ends));
-        k.composes.is_some() || self.takes(k, bound(k, cfg!(target_os = "macos")))
+        self.takes(k, bound(k, cfg!(target_os = "macos")))
     }
 
     fn takes(&mut self, k: &Key, (key, reach): (&str, Reach)) -> bool {
@@ -362,7 +309,6 @@ impl TextEdit {
 
     /// What the pointer does in it.
     pub fn points(&mut self, points: Points) {
-        self.composes(&Composes::Ends);
         self.is_typing = false;
         // The text may be another than the one that the window showed.
         let count = self.count();
@@ -483,7 +429,6 @@ mod tests {
             modifiers: Modifiers::default(),
             key_code: 0,
             text: text.to_owned(),
-            composes: None,
         }
     }
 
@@ -613,50 +558,5 @@ mod tests {
             does(&[press(4, 1, false), press(7, 1, true)]),
             "one [two| three"
         );
-    }
-
-    #[test]
-    fn a_text_under_way_is_no_change_until_it_is_written() {
-        let composes = |of: Composes| Key {
-            composes: Some(of),
-            ..key("", "")
-        };
-        let under = |text: &str, at: u32| {
-            composes(Composes::Text {
-                text: text.to_owned(),
-                selected: [at; 2],
-                now: [0; 2],
-            })
-        };
-        let mut e = TextEdit::of("abc");
-        e.caret = 2;
-        e.mark = 1;
-        assert!(e.key(&under("に🙂", 3)));
-        assert_eq!(
-            (&e.text[..], e.caret, e.has_selected()),
-            ("aに🙂c", 3, false)
-        );
-        assert_eq!(e.under_way(), Some(["a", "に🙂"]));
-        for name in ["Process", "Shift"] {
-            assert!(!e.key(&key(name, "")));
-        }
-        e.key(&under("日", 0));
-        assert_eq!((&e.text[..], e.caret), ("a日c", 1));
-        // Nothing is left of it, and what was selected is gone.
-        let mut gone = e.clone();
-        gone.key(&under("", 0));
-        assert_eq!((&gone.text[..], gone.under_way()), ("ac", None));
-        gone.key(&with("c", "z"));
-        assert_eq!(gone.text, "abc");
-        e.key(&composes(Composes::Writes("日本".to_owned())));
-        assert_eq!((&e.text[..], e.caret, e.under_way()), ("a日本c", 3, None));
-        e.key(&with("c", "z"));
-        assert_eq!((&e.text[..], e.selected()), ("abc", [1, 2]));
-        // Something else ends it as it stands.
-        e.key(&under("x", 1));
-        e.key(&key("Home", ""));
-        assert_eq!((&e.text[..], e.caret, e.under_way()), ("axc", 0, None));
-        e.key(&with("c", "z"));
-        assert_eq!(e.text, "abc");
     }
 }

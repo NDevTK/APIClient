@@ -9,9 +9,8 @@ import { killsLate, report } from './host_session.mjs';
 
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** Starts the host at `/` of a server that has `answer(pathname, res)` answer all but `/told`, with these further arguments. `name`: that of the server for the
-    page. `isSolved`: with solvers. */
-export async function scripted(program, answer, more = [], { isSolved = false, name = '127.0.0.1' } = {}) {
+/** Starts the host at `/` of a server that has `answer(pathname, res)` answer all but `/told`, with these further arguments. `isSolved`: with solvers. */
+export async function scripted(program, answer, more = [], isSolved = false) {
   const told = [], rows = [];
   const server = createServer((req, res) => {
     const { pathname, search } = new URL(req.url, 'http://a.test');
@@ -20,7 +19,7 @@ export async function scripted(program, answer, more = [], { isSolved = false, n
     return res.writeHead(204).end();
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const origin = `http://${name}:${server.address().port}`, profile = mkdtempSync(join(tmpdir(), 'scripted-windows-'));
+  const origin = `http://127.0.0.1:${server.address().port}`, profile = mkdtempSync(join(tmpdir(), 'scripted-windows-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
   const host = spawn(program, ['--user-data-dir', profile, '--scripted-window', '-', ...(isSolved ? [] : ['--disable-solver']), '--seed', `${origin}/`, ...more], { stdio: ['pipe', 'ignore', 'pipe'], env });
   let text = '', code = null, last = '';
@@ -49,13 +48,12 @@ export async function scripted(program, answer, more = [], { isSolved = false, n
     origin,
     /** Does these acts and waits until each of `wanted` was told since then, and none of `never`. */
     async step(what, acts, wanted, never = []) {
-      const from = told.length, own = () => told.slice(from), begun = Date.now();
+      const from = told.length, own = () => told.slice(from);
       for (const act of acts) host.stdin.write(`${act}\n`);
       const holds = () => wanted.every((of) => own().includes(of));
       for (const end = Date.now() + 10000; !holds() && code === null && Date.now() < end;) await nap(50);
-      const ms = Date.now() - begun;
       await nap(200);
-      rows.push([what, holds() && !never.some((of) => own().includes(of)), `${ms} ms: ${own().join('; ')}`]);
+      rows.push([what, holds() && !never.some((of) => own().includes(of)), own().join('; ')]);
     },
     /** The size of the window and its colours at these places. */
     async seen(what, acts, places, wanted) {
@@ -71,8 +69,6 @@ export async function scripted(program, answer, more = [], { isSolved = false, n
       const lines = Array.from({ length: width ? bottom - top : 0 }, (_, y) => pixels.subarray(((top + y) * width + left) * 3, ((top + y) * width + right) * 3));
       return Buffer.concat(lines).toString('hex');
     },
-    /** All that was told so far. */
-    told: () => told,
     holds(what, is, said = '') { rows.push([what, is, said]); },
     /** The script is over, by which the host ends. */
     async ends() {

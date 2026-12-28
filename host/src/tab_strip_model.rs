@@ -4,7 +4,7 @@
 use std::ops::{Index, IndexMut};
 
 /// Its number is given by `browser_list`, and is its own as long as the session is.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct TabId(pub(crate) u32);
 
 /// How a tab came to be.

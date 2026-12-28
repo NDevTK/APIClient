@@ -3,19 +3,17 @@
 // scrolls, one inside of another, one that stands still over the page, one on a dark ground, some that are turned or scaled and one in a card
 // that fades. The pointer moves, presses and turns the wheel over them, and the window's pixels behind each act are compared with those of
 // Chrome, and the events that each document heard. A press in a frame has it hear of the pointer beyond its edges until the release.
-// Behind the acts of a step, which it gets at once, this browser has some seconds for the documents to hear what those of Chrome heard of it, and for the picture: one that is slow is
-// late, and one that loses an event says which.
 // `--pictures <dir>` keeps the two pictures of each step that differs, as PPM files.
 //
 //   node testing/frame_pictures_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>]
 "use strict";
-import { writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
 import { chromeWindow } from './chrome_window.mjs';
-import { hostArguments } from './host_session.mjs';
-import { scripted } from './scripted_windows.mjs';
+import { hostArguments, hostSession, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
 const args = hostArguments('frame_pictures_native.mjs', ['chrome', 'host'], ' [--pictures <dir>]');
@@ -23,11 +21,12 @@ const SIZE = [800, 520];
 /* How far Chrome 159 scrolls by one notch of the wheel. */
 const NOTCH = 120;
 
-const NOTES = `<style>:root { user-select: none }</style><script>let count = 0;
-const tells = (what) => fetch("http://a.test:PORT/told?" + encodeURIComponent([location.pathname + location.hash, count++, what].join(" ")), { mode: "no-cors" });
+const NOTES = `<style>:root { user-select: none }</style><script>const noted = [];
 for (const kind of ["pointerover", "pointerenter", "pointermove", "pointerout", "pointerleave", "pointerdown", "pointerup", "mousemove", "click", "wheel", "scroll"])
-  addEventListener(kind, (e) => { tells([kind, e.target === document ? "document" : e.target.id || e.target.localName, ...(kind === "scroll" ? [] : [e.clientX, e.clientY, e.movementX, e.movementY, e.button, e.buttons, e.detail, ...(kind === "wheel" ? [e.deltaX, e.deltaY] : [])]), navigator.userActivation.hasBeenActive].join()); }, { capture: true, passive: false });
-addEventListener("load", () => tells("loads"));</script>`;
+  addEventListener(kind, (e) => { noted.push([kind, e.target === document ? "document" : e.target.id || e.target.localName, ...(kind === "scroll" ? [] : [e.clientX, e.clientY, e.movementX, e.movementY, e.button, e.buttons, e.detail, ...(kind === "wheel" ? [e.deltaX, e.deltaY] : [])]), navigator.userActivation.hasBeenActive].join()); }, { capture: true, passive: false });
+addEventListener("keyup", (e) => { if (e.key === "q") top.postMessage("say", "*"); });
+addEventListener("message", ({ data }) => { if (data === "say") { for (const f of document.querySelectorAll("iframe")) f.contentWindow.postMessage("say", "*");
+  fetch("http://a.test:PORT/said", { method: "POST", mode: "no-cors", body: JSON.stringify([location.pathname + location.hash, noted]) }); } });</script>`;
 const boxes = (...colors) => colors.map((of, i) => `<div id=r${i} style="height:40px;background:${of}"></div>`).join('');
 const frame = (host, name, style, more = '') => `<iframe src="http://${host}.test:PORT/${name}" style="${style}" ${more}></iframe>`;
 const PAGES = {
@@ -94,18 +93,22 @@ const STEPS = [
   ['held, and out of both', ['press', 'move 400 470', 'release', 'move 405 475']],
 ];
 
-/* The pages of either browser, but for what they tell, which each has its own server for. */
-function answer(path, res) {
-  const name = path.slice(1) || 'page', port = res.req.headers.host.split(':')[1];
-  if (!(name in PAGES)) { res.writeHead(404); return res.end(); }
-  res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
-  return res.end(PAGES[name].replaceAll('PORT', port));
-}
+let said = new Map(), port;
+const server = createServer((req, res) => {
+  const body = [];
+  req.on('data', (of) => body.push(of)).on('end', () => {
+    const name = req.url.slice(1) || 'page';
+    if (name === 'said') { const [who, what] = JSON.parse(Buffer.concat(body)); said.set(who, what); return res.end(); }
+    if (!(name in PAGES)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
+    return res.end(PAGES[name].replaceAll('PORT', port));
+  });
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+port = String(server.address().port);
+const seed = `http://a.test:${port}/`;
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
-const DOCUMENTS = ['/', '/tall', '/around', '/bare', '/bare#2', '/flat', '/long', '/about', '/plain#8', ...[1, 2, 3, 4, 5, 6, 7].map((n) => `/plain#${n}`)];
-const THERE = DOCUMENTS.map((of) => `${of} 0 loads`);
-/* Its single acts, of which each turn of the wheel is as many as it has notches. */
-const single = (act) => { const [kind, , y] = act.split(' '); return kind === 'wheel' ? Array(Number(y) / NOTCH).fill('wheel') : [act]; };
+const until = async (what, ms) => { for (const end = Date.now() + ms; !what() && Date.now() < end;) await nap(100); return what(); };
 
 /* PNG §9 Filtering: the pixels of an image of 8 bits to a channel, three bytes each. */
 function pixels(png) {
@@ -124,79 +127,62 @@ function pixels(png) {
   return out;
 }
 
-let told = [], last = 0;
-const server = createServer((req, res) => {
-  const { pathname, search } = new URL(req.url, 'http://a.test');
-  if (pathname !== '/told') return answer(pathname, res);
-  told.push(decodeURIComponent(search.slice(1)));
-  last = Date.now();
-  return res.writeHead(204).end();
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-/* Until nothing more came for so long. */
-const quiet = async (ms) => { const from = Date.now(); while (Date.now() - Math.max(from, last) < ms) await nap(50); };
 const { send, pointer, corner, stop } = await chromeWindow(args.chrome, SIZE);
 await pointer.move(0, 0);
-await send('Page.navigate', { url: `http://a.test:${server.address().port}/` });
-for (const end = Date.now() + 30000; !THERE.every((of) => told.includes(of)) && Date.now() < end;) await nap(100);
-await quiet(1000);
-/* What each act led to, and the picture behind each step. */
-const heard = [], pictures = new Map(), all = [...told];
+await send('Page.navigate', { url: seed });
+await nap(3000);
+const chrome = new Map();
 for (const [name, acts] of STEPS) {
-  for (const act of acts.flatMap(single)) {
-    told = [];
-    const [kind, x, y] = act.split(' ');
-    if (kind === 'move') await pointer.move(Number(x) + corner[0], Number(y) + corner[1]);
+  for (const act of acts) {
+    const [kind, a, b] = act.split(' ');
+    if (kind === 'move') await pointer.move(Number(a) + corner[0], Number(b) + corner[1]);
     if (kind === 'press' || kind === 'release') await pointer.button(1, kind === 'press');
-    if (kind === 'wheel') { await pointer.button(5, true); await pointer.button(5, false); }
-    await quiet(500);
-    heard.push(told);
-    all.push(...told);
+    // A turn of the wheel of so many notches, each of which is a press of a button.
+    if (kind === 'wheel') for (let i = 0; i < Number(b) / NOTCH; i++) { await pointer.button(5, true); await pointer.button(5, false); await nap(50); }
+    await nap(300);
   }
-  await nap(300);
-  pictures.set(name, pixels(Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')));
+  await nap(700);
+  chrome.set(name, pixels(Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')));
 }
+const DOCUMENTS = ['/', '/tall', '/around', '/bare', '/bare#2', '/flat', '/long', '/about', '/plain#8', ...[1, 2, 3, 4, 5, 6, 7].map((n) => `/plain#${n}`)];
+const ended = () => said.size === DOCUMENTS.length;
+for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'q', code: 'KeyQ', windowsVirtualKeyCode: 81 });
+await until(ended, 20000);
+const chromes = said;
 await stop();
-server.closeAllConnections();
+
+said = new Map();
+const dir = mkdtempSync(join(tmpdir(), 'frame-pictures-')), script = join(dir, 'script'), file = (i) => join(dir, `${i}.ppm`);
+const moved = (act) => {
+  const [kind, x, y] = act.split(' ');
+  if (kind === 'wheel') return Array(Number(y) / NOTCH).fill(['wheel 0 ' + NOTCH, 'wait 50']).flat();
+  return [kind === 'move' ? `move ${x} ${Number(y) + TOP}` : act];
+};
+const lines = STEPS.flatMap(([, acts], i) => [...acts.flatMap((act) => [...moved(act), 'wait 300']), 'wait 1200', `picture ${file(i)}`]);
+writeFileSync(script, ['wait 500', 'key F12 F12 123', 'wait 8000', ...lines, 'key q KeyQ 81 q', 'wait 60000'].join('\n') + '\n');
+const last = await hostSession(args, seed, { done: ended, ms: 90000, extra: ['--scripted-window', script, `--window-size=${SIZE[0]},${SIZE[1] + TOP}`] });
 server.close();
 
-/* How far a picture is from Chrome's. The arrows of the window's own scroll bar differ by up to 5. */
-function differs(own, want) {
-  let count = 0, most = 0, first = null;
+const rows = [];
+for (const [i, [name]] of STEPS.entries()) {
+  if (!existsSync(file(i))) { rows.push([name, false, 'no picture']); continue; }
+  const bytes = readFileSync(file(i)), head = /^P6\s(\d+)\s(\d+)\s255\s/.exec(bytes.subarray(0, 40).toString('latin1'));
+  const own = bytes.subarray(head[0].length + SIZE[0] * TOP * 3), want = chrome.get(name);
+  // The arrows of the window's own scroll bar differ by so little.
+  let differs = 0, most = 0, first = null;
   for (let p = 0; p < SIZE[0] * SIZE[1]; p++) {
     const by = Math.max(...[0, 1, 2].map((k) => Math.abs(own[p * 3 + k] - want[p * 3 + k])));
-    if (by > 5) { count++; first ??= [p % SIZE[0], Math.floor(p / SIZE[0])]; }
+    if (by > 5) { differs++; first ??= [p % SIZE[0], Math.floor(p / SIZE[0])]; }
     most = Math.max(most, by);
   }
-  return [count, `${count} pixels differ, by at most ${most}${first ? `, first at ${first}` : ''}`];
+  rows.push([name, differs === 0, `${differs} pixels differ, by at most ${most}${first ? `, first at ${first}` : ''}`]);
+  if (differs && args.pictures) for (const [who, of] of [['chrome', want], ['host', own]]) writeFileSync(join(args.pictures, `${i}-${who}.ppm`), Buffer.concat([Buffer.from(`P6\n${SIZE.join(' ')}\n255\n`), of]));
 }
-const s = await scripted(args.host, answer, ['--host-resolver-rules', 'MAP * 127.0.0.1', `--window-size=${SIZE[0]},${SIZE[1] + TOP}`], { isSolved: true, name: 'a.test' });
-await s.step('the documents are there', ['key F12 F12 123'], THERE);
-for (const [name, acts] of STEPS) {
-  // As many at once as are not told together: moves within one frame are one, and turns of the wheel scroll once. So what comes behind a press is there
-  // before its document has it.
-  const parts = [];
-  for (const act of acts.flatMap(single)) {
-    const kind = act.split(' ')[0], last = parts.at(-1);
-    if (!last || kind === 'wheel' || kind === 'move' && last.at(-1).startsWith('move')) parts.push([act]); else last.push(act);
-  }
-  const at = (act) => { const [kind, x, y] = act.split(' '); return { move: `move ${x} ${Number(y) + TOP}`, wheel: `wheel 0 ${NOTCH}` }[kind] ?? act; };
-  for (const part of parts) await s.step(`${name}: ${part.join(', ')}`, part.map(at), part.flatMap(() => heard.shift()));
-  const want = pictures.get(name);
-  let own, by;
-  for (const end = Date.now() + 5000; ;) {
-    own = Buffer.from(await s.area(['drawn'], [0, TOP, SIZE[0], SIZE[1] + TOP]), 'hex');
-    by = differs(own, want);
-    if (by[0] === 0 || Date.now() > end) break;
-  }
-  s.holds(name, by[0] === 0, by[1]);
-  if (by[0] && args.pictures) for (const [who, of] of [['chrome', want], ['host', own]]) writeFileSync(join(args.pictures, `${name}-${who}.ppm`), Buffer.concat([Buffer.from(`P6\n${SIZE.join(' ')}\n255\n`), of]));
-}
-const own = s.told();
+rmSync(dir, { recursive: true, force: true });
 for (const name of DOCUMENTS) {
-  // The requests of one document may overtake each other.
-  const [want, got] = [all, own].map((of) => of.filter((line) => line.startsWith(`${name} `)).sort((a, b) => a.split(' ')[1] - b.split(' ')[1]));
-  const at = want.findIndex((of, i) => of !== got[i]), from = at < 0 && want.length !== got.length ? want.length : at;
-  s.holds(`what ${name} heard`, from < 0, from < 0 ? `${want.length} events` : `from ${from}: Chrome ${want.slice(from, from + 6).join(' ')}; host ${got.slice(from, from + 6).join(' ')}`);
+  const [want, got] = [chromes, said].map((of) => of.get(name) ?? []);
+  const at = want.findIndex((of, i) => of !== got[i]), differs = at < 0 && want.length === got.length ? null : Math.max(at, 0);
+  rows.push([`what ${name} heard`, chromes.has(name) && differs === null, differs === null ? `${want.length} events` : `from ${differs}: Chrome ${chromes.has(name) ? want.slice(differs, differs + 6).join(' ') : 'did not say'}; host ${got.slice(differs, differs + 6).join(' ')}`]);
 }
-await s.ends();
+if (args.pictures) writeFileSync(join(args.pictures, 'heard.json'), JSON.stringify([[...chromes], [...said]]));
+report(rows, last);

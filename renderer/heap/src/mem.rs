@@ -412,6 +412,9 @@ impl Mem {
             std::any::type_name::<T>()
         );
         let places = T::places(tail);
+        crate::zz::ZZALLOC[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::zz::ZZALLOC[1].fetch_add(places as u64, std::sync::atomic::Ordering::Relaxed);
+        crate::zz::ZZALLOC[2 + T::KIND as usize].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if places > self.left {
             self.open(places);
         }

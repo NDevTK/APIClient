@@ -228,7 +228,6 @@ mod tests {
             },
             key_code: 0,
             text: String::new(),
-            composes: None,
         }
     }
 

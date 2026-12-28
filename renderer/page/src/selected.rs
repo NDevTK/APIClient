@@ -37,7 +37,6 @@ fn highlight(
                 ground: None,
                 ink: None,
                 is_low: false,
-                line: 0,
             });
             let ground = color(&style, "background-color");
             found = Some(Highlight {
@@ -48,7 +47,6 @@ fn highlight(
                 },
                 ground: if has_ground { ground } else { around.ground },
                 is_low: false,
-                line: 0,
             });
         }
         known.insert(r, found);
@@ -95,14 +93,17 @@ pub fn caret(view: &View<'_>, place: Place, faces: &mut dyn Faces) -> Result<Opt
     }))
 }
 
-/// What the person looks for, or composes, in the order of the document. `of`: how a part looks, and the one that they are at.
-pub fn adds(laid: Laid<'_>, parts: &[Part], of: [Highlight; 2], to: &mut Selected) {
+/// What the person looks for, in the order of the document.
+pub fn adds_found(laid: Laid<'_>, parts: &[Part], to: &mut Selected) {
     for part in parts {
         let is_there = shadow::includes(laid.mem, laid.document(), part.of);
         let Some((inline, units)) = laid.units_of(part.of, part.units).filter(|_| is_there) else {
             continue;
         };
-        let highlight = of[usize::from(part.is_active)];
+        let highlight = match part.is_active {
+            true => Highlight::FOUND_NOW,
+            false => Highlight::FOUND,
+        };
         let chosen = Chosen {
             units,
             goes_on: false,

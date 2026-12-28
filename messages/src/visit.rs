@@ -18,9 +18,6 @@ pub const PIECE: usize = 1 << 20;
 /// The most bytes of what a person looks for in a page.
 pub const WORDS: usize = 4096;
 
-/// The most bytes of a text that an input method has the person write at once, or has under way.
-pub const COMPOSED: usize = 1 << 14;
-
 /// The most bytes of a text that a page puts on the system's clipboard or gets from there, and of markup.
 pub const CLIPBOARD: usize = 1 << 20;
 pub const MARKUP: usize = 1 << 22;
@@ -375,10 +372,8 @@ choice! {
         Window { window: Window, } = 1,
         Pointer { pointer: Pointer, } = 2,
         Key { key: Key, } = 3,
-        /// The session history of the page around all, whose window is this one, has so many entries, of which so many are before the current one.
-        /// `is_joint`: some are of its frames alone, so where one of its documents goes in it is asked for by `Did::Goes`. `heard`: how many the
-        /// renderer had made by then, by its `Did::Entry`. Those behind that come on top.
-        History { window: Navigable, at: u32, count: u32, is_joint: bool, heard: u32, } = 4,
+        /// They go to another entry of the session history that is of this document.
+        Goes { delta: Delta, } = 4,
         /// A window of the page that another renderer shows, or whose container it has, is another one now.
         Windows { change: Change, } = 5,
         /// So much of the messages that the page posted to other renderers went on, by `Post::weight`, so it may say as much more.
@@ -431,13 +426,6 @@ choice! {
         Permits { now: Permits, } = 49,
         /// The document does not get what is on the clipboard, for which `Did::ReadsClipboard` asked under this number.
         ReadsNothing { number: u32, } = 50,
-        /// An input method has this text under way where the person writes, in place of the one that it had there, or none any more. Of its units of
-        /// UTF-16 those from one of `selected` to the other are selected, and the method is at those of `now`.
-        Composes { text: Str<COMPOSED>, selected: [u32; 2], now: [u32; 2], } = 52,
-        /// It writes this, in place of what it has under way.
-        Writes { text: Str<COMPOSED>, } = 53,
-        /// What is under way is written as it stands.
-        EndsComposing = 54,
     }
 }
 
@@ -555,7 +543,7 @@ choice! {
         Leaves { to: Target, } = 7,
         /// `location.reload()`
         Reloads = 8,
-        /// It goes so many entries on, or back, to one of another document, or in a history that is joint.
+        /// It goes so many entries on, or back, to one of another document.
         Goes { delta: Delta, } = 9,
         /// The page's icon is another, or it has none where the address is empty.
         Icon { address: Text, } = 10,
@@ -622,8 +610,6 @@ choice! {
         LeavesWheel { act: u32, } = 48,
         /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.
         Stops = 43,
-        /// A frame shows an `about:` document that the renderer made without asking for it. `text`: the markup of an `about:srcdoc`.
-        FrameStands { window: Navigable, address: Text, text: Bytes<LONGEST>, replaces: bool, } = 55,
     }
 }
 
@@ -744,34 +730,7 @@ choice! {
         /// Behind the one that was, and those that were there are gone.
         Pushed = 1,
         Replaced = 2,
-        /// By so many of the document's own. None: it did not go where a `Goes` has it.
         Went { delta: Delta, } = 3,
-    }
-}
-
-choice! {
-    /// §7.4.6.1 Updating the traversable: what the zone has a document do for a traversal, in the bytes of `ToRenderer::Goes`.
-    pub enum Goes {
-        /// The document of this window goes so many of its own entries on, or back, to the one with this address and these states and names. One
-        /// that was loaded again since has none but the one that it stands at, and that one is made of these.
-        Within { window: Navigable, delta: Delta, address: Text, state: Bytes<LONGEST>, } = 1,
-        /// The next document of this frame stands at an entry with these states and names.
-        Frame { window: Navigable, state: Bytes<LONGEST>, } = 2,
-        /// This frame goes to an `about:` address, of which `about:srcdoc` has this markup.
-        Blank { window: Navigable, address: Text, text: Bytes<LONGEST>, } = 3,
-    }
-}
-
-impl Goes {
-    /// The bytes that the parts of the message carry.
-    pub fn bytes(&self) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        self.write(&mut bytes);
-        bytes
-    }
-
-    pub fn of(bytes: &[u8]) -> Result<Goes, Wrong> {
-        Piece::whole(bytes)
     }
 }
 

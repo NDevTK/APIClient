@@ -563,10 +563,7 @@ impl Layout {
                 let text = [(&edit.text[..], INK)];
                 let edit = if has_keys { Ok(edit) } else { Err(&text[..]) };
                 let field = edit_line::Field::Dialog(place);
-                let mut line = EditLine::draw(field, (&mut sheet, by), own, within, edit);
-                // No input method hears of a secret.
-                line.caret.take_if(|_| shown.fields[place].is_secret);
-                lines.push(line);
+                lines.push(EditLine::draw(field, (&mut sheet, by), own, within, edit));
             }
             at += 48.0 * by;
         }

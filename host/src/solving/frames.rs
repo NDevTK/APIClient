@@ -23,7 +23,6 @@ use super::{PageId, Root};
 use crate::document_place::DocumentPlace;
 use crate::fetch::{DocumentRecord, Outcome, Response, computed_type, get, isomorphic};
 use crate::fetch::{address_of, origin_of_url, serialized_origin, stated_policy};
-use crate::navigation_controller::Place;
 use crate::site::Site;
 use crate::{data_url, embedder_policy, visit};
 
@@ -53,8 +52,6 @@ pub struct Framed {
     /// "Fallback base URL" of one whose address is none that others are resolved by, or empty.
     pub base: String,
     pub top_level_site: Site,
-    /// `visit::Opens::state` of the entry that the frame was led back to, or empty.
-    pub state: Arc<[u8]>,
     /// The content box of its container, and what the document has of that.
     pub sized: (Size, Zoom, Owner),
 }
@@ -154,14 +151,11 @@ pub struct Going {
     pub to: Target,
     pub by: DocumentRecord,
     pub is_reload: bool,
-    /// Where the frame stood before, which it is led back to.
-    pub back: Option<Arc<Place>>,
 }
 
 impl Going {
     /// The request of the container's renderer, as it is.
     pub fn asks(self, asked: &mut Asked) -> DocumentRecord {
-        let cache = self.cache();
         let Target {
             method,
             address,
@@ -180,9 +174,6 @@ impl Going {
         asked.policy = Policy::Unstated;
         if self.is_reload {
             asked.cache = Cache::NoCache;
-        }
-        if let Some(cache) = cache {
-            asked.cache = cache;
         }
         let stated = ReferrerPolicy::named(&policy);
         DocumentRecord {
@@ -393,7 +384,6 @@ impl Container<'_> {
             began: response.timing.began(),
             how: match asked.cache {
                 Cache::NoCache => NavigationType::Reloads,
-                Cache::ForceCache | Cache::OnlyIfCached => NavigationType::Traverses,
                 _ => NavigationType::Navigates,
             },
             length: response.length,
@@ -430,7 +420,6 @@ impl Container<'_> {
             document,
             base,
             top_level_site: top,
-            state: Arc::default(),
             sized: (Window::COMMON.page, Zoom::ONE, Owner::NONE),
         }))
     }

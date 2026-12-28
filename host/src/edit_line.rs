@@ -9,7 +9,7 @@ use crate::text_edit::TextEdit;
 const SELECTED: u32 = 0x00b9_d6fb;
 
 /// Which of them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     Address,
     Find,
@@ -23,8 +23,6 @@ pub struct EditLine {
     own: Type,
     left: f32,
     text: String,
-    /// The place of the caret, where the line has the keys.
-    pub caret: Option<Rect>,
 }
 
 impl EditLine {
@@ -39,12 +37,9 @@ impl EditLine {
     ) -> EditLine {
         let baseline = own.baseline(within.top, within.bottom);
         sheet.keep_in(Some(within));
-        let mut caret = None;
         let line = match edit {
             Ok(edit) => {
-                let within = ([within.left, baseline], within);
-                let (left, at) = edited(sheet, scale, own, within, edit);
-                caret = Some(at);
+                let left = edited(sheet, scale, own, ([within.left, baseline], within), edit);
                 (left, edit.text.clone())
             }
             Err(parts) => {
@@ -61,7 +56,6 @@ impl EditLine {
             own,
             left: line.0,
             text: line.1,
-            caret,
         }
     }
 
@@ -83,15 +77,14 @@ impl EditLine {
     }
 }
 
-/// Draws it with what is selected, or the caret, and the line below what an input method has under way. Answers where the text begins, and the
-/// caret.
+/// Draws it with what is selected, or the caret. Answers where the text begins.
 fn edited(
     sheet: &mut Sheet,
     scale: f32,
     own: Type,
     ([left, baseline], within): ([f32; 2], Rect),
     edit: &TextEdit,
-) -> (f32, Rect) {
+) -> f32 {
     let (before, _) = edit.halves();
     let caret = own.width(before);
     let edge = (1.5 * scale).round().max(1.0);
@@ -114,15 +107,8 @@ fn edited(
     for part in [first, chosen, rest] {
         x = sheet.text(own, [x, baseline], part, INK);
     }
-    if let Some([before, composed]) = edit.under_way() {
-        let from = left + own.width(before);
-        let below = mark(from, from + own.width(composed));
-        let top = below.bottom - scale.round().max(1.0);
-        sheet.fill(Rect { top, ..below }, INK);
-    }
-    let at = mark(left + caret, left + caret + edge);
     if !edit.has_selected() {
-        sheet.fill(at, BLUE);
+        sheet.fill(mark(from, from + edge), BLUE);
     }
-    (left, at)
+    left
 }

@@ -4,7 +4,7 @@ use renderer_faces::Shared;
 use renderer_js::store::Store;
 use renderer_solver::{
     Act, Answer, Area, Became, Came, Did, Explorer, Finds, Happened, Input, Keys, Pointer, Reply,
-    Sizes, TextPiece, Typed, Visit, Waits, Window, others,
+    Sizes, TextPiece, Typed, Visit, Waits, Window,
 };
 
 const PAGE: &str = "<!doctype html><script>
@@ -504,7 +504,6 @@ fn a_frame_in_a_window_of_another_renderer_sees_who_opened_that() {
             around: window,
             place: 0,
             name: String::new(),
-            entered: others::Entered::Rests,
         }),
     );
     page.does(

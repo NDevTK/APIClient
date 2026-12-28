@@ -531,11 +531,6 @@ impl PanelView {
         self.api.leave_field();
     }
 
-    /// Whether a field has the keys.
-    pub fn is_written(&self) -> bool {
-        self.filter.editing.is_some() || self.tab == Tab::Api && self.api.typing()
-    }
-
     /// The person's key: a field's that they edit, or the view's. Whether it did anything.
     pub fn key(&mut self, k: &Key) -> bool {
         if self.filter.editing.is_some() {

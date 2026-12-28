@@ -82,12 +82,11 @@ fn written(ends: [Place; 2]) -> [Value; 4] {
     [a[0], a[1], b[0], b[1]]
 }
 
-/// The step that is typed on by this command where the selection is now, if there is one of this host. What is composed goes on wherever the
-/// selection is in it.
+/// The step that is typed on where the selection is now, if there is one of this host.
 pub fn open(
     interpreter: &Interpreter<'_>,
     mem: &Mem,
-    (host, kind): (Ref<Node>, Kind),
+    host: Ref<Node>,
     at: [Place; 2],
 ) -> Option<Entry> {
     let entry = last(mem, stacks(interpreter, mem)?[0])?;
@@ -95,9 +94,7 @@ pub fn open(
         && cell(mem, entry, Cell::Host as usize) == Value::object(host);
     let stands =
         |(i, value): (usize, &Value)| cell(mem, entry, Cell::Behind as usize + i) == *value;
-    let is_composed = kind == Kind::Compose && kinds(mem, entry)[1] == Kind::Compose;
-    let is_one = is_composed || written(at).iter().enumerate().all(stands);
-    (is_open && is_one).then_some(entry)
+    (is_open && written(at).iter().enumerate().all(stands)).then_some(entry)
 }
 
 /// The commands that began and ended a step so far.
@@ -119,8 +116,7 @@ pub fn note(
     let [undone, done] = made(interpreter, mem);
     mem.edit(done).cells = List::default();
     let number = Value::int(kind as i32);
-    let on =
-        open(interpreter, mem, (host, kind), before).filter(|on| kind.goes_on(kinds(mem, *on)));
+    let on = open(interpreter, mem, host, before).filter(|on| kind.goes_on(kinds(mem, *on)));
     if let Some(on) = on {
         let all = Row::at(cell(mem, on, Cell::Changes as usize));
         let more = *mem.get(changes).cells;
