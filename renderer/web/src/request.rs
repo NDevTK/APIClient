@@ -95,7 +95,7 @@ record! {
         pub decodes: List<Value>,
         /// "Keepalive": 1 for one that goes on where the page ends.
         pub keepalive: u16,
-        /// 1 for that of an element's image which a style came to name while it was under way.
+        /// 1 for that of an element's image which a style came to name as well.
         pub is_in_style: u16,
         /// `How`, packed.
         how: u32,
