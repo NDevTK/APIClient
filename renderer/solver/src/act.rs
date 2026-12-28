@@ -6,9 +6,10 @@ use crate::queue::{Arm, Rank, To};
 use crate::stand::Stand;
 use crate::step::{ATTACKER, Key, Step};
 use crate::uncalled::Called;
-use crate::way::Way;
+use crate::way::{Acting, Way};
 use renderer_js::store::{Name, Store};
 use renderer_page::{By, Entered};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 /// What is done to the page, and when: between two tasks, as it waits or has nothing left to do, at this `Explorer::moment`.
@@ -82,6 +83,30 @@ pub(crate) fn of_any(store: &Store, name: Name) -> Name {
         Some((kind, rest.trim_start_matches(|c: char| c.is_ascii_digit())))
     });
     numbered.map_or(name, |(kind, rest)| store.name(&format!("{kind}{rest}")))
+}
+
+impl Way {
+    /// The page takes these acts now.
+    fn takes(&mut self, all: &[(Does, Arm)]) {
+        let mut digest = DefaultHasher::new();
+        for (does, _) in all {
+            match does {
+                Does::Click(target, _) => target.selector.hash(&mut digest),
+                Does::Fill(filled, _) => {
+                    for (target, _, _) in &filled.fields {
+                        target.selector.hash(&mut digest);
+                    }
+                    let button = filled.button.as_ref();
+                    button.map(|of| &of.selector).hash(&mut digest);
+                }
+                Does::Post(_) => "a message".hash(&mut digest),
+                _ => unreachable!("nobody outside of the page does it"),
+            }
+        }
+        let digest = digest.finish();
+        let (last, count) = self.takes;
+        self.takes = (digest, if last == digest { count + 1 } else { 0 });
+    }
 }
 
 impl Target {
@@ -175,7 +200,11 @@ impl Explorer<'_> {
     /// Has the page rest between two tasks where the next act is due, or where somebody may do something.
     pub(crate) fn rests_between(&mut self, here: &Here) {
         self.rests_where_due(here);
-        if here.way.due.is_empty() && self.takes_acts(here) && Self::is_time(here) {
+        if here.way.due.is_empty()
+            && here.way.acting == Acting::Over
+            && self.takes_acts(here)
+            && Self::is_time(here)
+        {
             self.pages.between = Some(here.looked);
         }
     }
@@ -185,7 +214,12 @@ impl Explorer<'_> {
         let meets = here.way.meets();
         self.pages.interpreter.meets = meets.map_or(-1, i64::from);
         let due = here.way.due.first().filter(|_| !here.way.is_due_inside());
-        self.pages.between = due.map(|next| next.at.saturating_sub(here.way.stood));
+        let due = due.map(|next| next.at.saturating_sub(here.way.stood));
+        // The task of the last act is over with the next rest between two.
+        let is_task = here.way.acting == Acting::Task;
+        let acted = here.way.acts.last().filter(|_| is_task);
+        let acted = acted.map(|act| act.at + 2 - here.way.stood);
+        self.pages.between = acted.or(due);
     }
 
     fn takes_acts(&self, here: &Here) -> bool {
@@ -230,7 +264,7 @@ impl Explorer<'_> {
                 self.pages.click(&mut self.world, &target.place)
             }
             Does::Fill(filled, _) => {
-                self.has_clicked = true;
+                self.has_filled = true;
                 let fields = filled.fields.iter();
                 let fields = fields.map(|(target, _, source)| (&target.place[..], *source));
                 let button = filled.button.as_ref().map(|target| &target.place[..]);
@@ -253,7 +287,13 @@ impl Explorer<'_> {
             return Next::Lost;
         }
         let at = self.moment(here);
-        here.way.is_acting = matches!(does, Does::Post(_) | Does::Click(..) | Does::Fill(..));
+        here.way.acting = match does {
+            Does::Post(_) | Does::Click(..) | Does::Fill(..) if here.way.rounds == LOADED => {
+                Acting::Stood
+            }
+            Does::Post(_) | Does::Click(..) | Does::Fill(..) => Acting::Task,
+            _ => Acting::Over,
+        };
         here.way.acts.push(Act { at, does });
         here.way.stood += 1;
         here.way.invites = None;
@@ -358,6 +398,7 @@ impl Explorer<'_> {
                 }
                 here.way.offered = here.way.work;
                 let all = self.taken(here);
+                here.way.takes(&all);
                 if !all.is_empty() {
                     here.way.rounds += u32::from(here.way.rounds < LOADED - 1);
                     self.waits_for(here, all);
@@ -367,6 +408,7 @@ impl Explorer<'_> {
         }
         self.has_stood |= here.is_visits();
         let all = self.taken(here);
+        here.way.takes(&all);
         self.waits_for(here, all);
     }
 
@@ -378,6 +420,7 @@ impl Explorer<'_> {
         let arms: Rc<[Arm]> = all.iter().map(|(_, arm)| *arm).collect();
         let mut way = here.way.clone();
         way.printed = self.pages.interpreter.printed.clone();
+        way.repeats = way.takes.1;
         way.due = vec![Act {
             at: self.moment(here),
             does: Does::Any(all.into()),

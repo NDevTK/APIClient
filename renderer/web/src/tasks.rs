@@ -346,6 +346,18 @@ pub fn queue_by<const N: usize>(
     wait_at(interpreter, mem, r, delay, behind);
 }
 
+/// Queues a task of what a person does, which has its turn before all others: HTML §8.1.7.1 has the task source of user interaction as the one
+/// whose tasks a browser may take first, and Chrome does.
+pub fn queue_of_person<const N: usize>(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    machine: Machine,
+    given: [Value; N],
+) {
+    let turn = Turn::Blocking;
+    queue_by(interpreter, mem, machine, given, -LAST, turn);
+}
+
 /// "Queue a global task", which runs the machine on these operands, and what stands for it: `cancel` takes it back.
 pub fn queue<const N: usize>(
     interpreter: &Interpreter<'_>,
