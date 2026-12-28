@@ -6,6 +6,7 @@
 //! a width that goes by a text it was sent.
 
 use crate::animation::{self, css};
+use crate::editing::styled_markup::Looks;
 use crate::focus;
 use crate::fonts;
 use crate::frames;
@@ -26,7 +27,8 @@ use renderer_css::matching::Elements;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::pseudo::State;
-use renderer_css::resolved::Used;
+use renderer_css::resolved::{self, Resolved, Used};
+use renderer_css::resolver::Said;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind as Node_, QName, Tree, flag, raised};
@@ -915,6 +917,7 @@ pub struct View<'a> {
     document: Ref<Node>,
     scrolled: Name,
     making: &'a Making,
+    styled: &'a Styled,
     length: &'a dyn Fn(Ref<Node>, Unit) -> Option<f64>,
 }
 
@@ -969,9 +972,54 @@ pub fn view<R>(
         document,
         scrolled,
         making: &styled.boxes,
+        styled,
         length: &|r, unit| styled.length(&answers, r, unit),
     };
     ask(Some(view))
+}
+
+/// What getComputedStyle() says of an element of this style, in one of the other.
+fn resolved_text(
+    store: &Store,
+    styled: &Styled,
+    (style, around): (&Style, Option<Arc<Style>>),
+    own: Option<Own<'_>>,
+    name: &str,
+) -> String {
+    let resolved = Resolved {
+        store,
+        style,
+        registered: &styled.rules().registered,
+        is_item: around.is_some_and(|around| around.blockifies),
+        has_box: own.is_some(),
+        used: own.as_ref().map(used_of),
+        in_lines: false,
+    };
+    String::from_utf16_lossy(&resolved.text(name))
+}
+
+/// The looks in a document that no window shows, and that has no boxes: see `sheets::staged`.
+pub fn looks_of<R>(
+    store: &Store,
+    mem: &Mem,
+    styled: &Styled,
+    ask: impl FnOnce(&Looks<'_>) -> R,
+) -> R {
+    let answers = Answers::new(store, mem);
+    let style = |r| styled.whole_style(&answers, r, None);
+    ask(&Looks {
+        style: &style,
+        said: &|r| {
+            style(r);
+            styled.said(r)
+        },
+        text: &|r, name| {
+            let around = tree::around(store, mem, r).next().map(style);
+            resolved_text(store, styled, (&style(r), around), None, name)
+        },
+        height: &|_| 0.0,
+        is_quirky: mem.get(styled.document()).has(flag::QUIRKS),
+    })
 }
 
 /// How far the box of an element is scrolled, or the window for the document, as a script or a person left it, in the pixels of the zoom that it
@@ -1226,6 +1274,18 @@ impl<'a> View<'a> {
 
     pub fn style(&self, r: Ref<Node>) -> Arc<Style> {
         (self.laid.style)(r)
+    }
+
+    /// See `Resolver::said`.
+    pub fn said(&self, r: Ref<Node>) -> Said {
+        self.styled.said(r)
+    }
+
+    /// What getComputedStyle() says of an element.
+    pub fn text(&self, r: Ref<Node>, name: &str) -> String {
+        let own = self.own(r).filter(|_| resolved::asks_for_box(name));
+        let around = self.around(r).next().map(|r| self.style(r));
+        resolved_text(self.store, self.styled, (&self.style(r), around), own, name)
     }
 
     /// The pixels that one of a unit is on an element.

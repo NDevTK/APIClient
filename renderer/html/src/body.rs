@@ -1,5 +1,6 @@
 //! HTML §13.2.6.4.7 The "in body" insertion mode, the list of active formatting elements and the adoption agency.
 
+use crate::inert;
 use crate::kinds::{self, SPECIAL};
 use crate::modes::is_head_tag;
 use crate::state::{Mode, State, Step, flag};
@@ -137,6 +138,7 @@ impl Step<'_> {
                 self.reconstruct_formatting();
                 self.insert_formatting(tag);
             }
+            _ if self.has(flag::INERT) && inert::is_plugin(tag) => {}
             Name::APPLET | Name::MARQUEE | Name::OBJECT => {
                 self.reconstruct_formatting();
                 self.insert_html(tag);
