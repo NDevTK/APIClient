@@ -232,6 +232,10 @@ pub fn done(own: u32, input: &Given) -> Input {
             window: own,
             selects: *selects,
         },
+        Given::Pings { number } => Input::Pings {
+            window: own,
+            number: *number,
+        },
         Given::Menu { choice } => Input::Menu(match choice {
             Choice::Copies => Chosen::Copies,
             Choice::Cuts => Chosen::Cuts,
@@ -680,6 +684,7 @@ fn happened(of: Happened) -> Option<Did> {
         },
         Happened::LeavesKey(act) => Did::LeavesKey { act },
         Happened::HadKey(act) => Did::HadKey { act },
+        Happened::HadPing(number) => Did::HadPing { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
         Happened::Stops => Did::Stops,
         Happened::Focuses { window, is_left } => Did::Focuses {
