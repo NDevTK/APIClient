@@ -14,21 +14,25 @@ use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Modifier
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
 use crate::context_menu::{self, Came};
+use crate::edit_line::Field;
 use crate::embeds::TabView;
 use crate::lettering::{Sheet, plain};
 use crate::page_view::{PageView, Picture, Place, Sees};
 use crate::panel::ConfirmLink;
 use crate::picker::{Offer, Open, Picked};
-use crate::pointer::{Area, Pointer, PointerInput};
+use crate::pointer::{Area, Pointer, PointerInput, PointerKind};
 use crate::quit_watch::QuitWatch;
 use crate::screen::{Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
 use crate::solving::Root;
 use crate::tab_strip_model::TabId;
+use crate::text_edit::Points;
 
 /// What the person did in the window.
 pub enum PersonAct {
     /// An act on a part of the toolbar, by the pointer.
     On(Act),
+    /// What the pointer does in a line that the person writes in.
+    Points(Field, Points),
     /// A key pressed or let go.
     Key(Key),
     /// The pointer or the wheel over this page, which the panel's is too.
@@ -132,6 +136,8 @@ pub struct Ui {
     dragged: Option<f64>,
     /// The tab that the person holds, while the pointer that pressed it is down.
     held: Option<TabId>,
+    /// The line of the browser's own that it was pressed in, and the char of its text that it was at last.
+    writes: Option<(Field, usize)>,
     /// What the pointer looks like over the page, and over the panel.
     cursors: [Cursor; 2],
     /// The pointer as the page and what is around it hear of it.
@@ -189,6 +195,7 @@ pub fn ends(
         panel_width: panel_width.map(f64::from),
         dragged: None,
         held: None,
+        writes: None,
         cursors: [PLAIN, PLAIN],
         hand: Pointer::default(),
         picker_hand: Pointer::default(),
@@ -497,7 +504,7 @@ impl Ui {
                 pressed: true,
                 ..
             } => {
-                let shown = self.shown.as_ref();
+                let shown = self.shown.as_ref().filter(|_| self.writes.is_none());
                 if let Some(act) = shown.and_then(|(_, screen)| screen.at(self.pointer)) {
                     if let Act::Tab(tab) = act {
                         self.held = Some(tab);
@@ -562,6 +569,11 @@ impl Ui {
         }
     }
 
+    fn is_over_line(&self) -> bool {
+        let shown = self.shown.as_ref();
+        self.writes.is_some() || shown.is_some_and(|(_, of)| of.field_at(self.pointer).is_some())
+    }
+
     fn edge(&self) -> Option<f64> {
         let is_open = self.shown.as_ref()?.0.is_panel_open;
         self.parts.edge_at(self.pointer).filter(|_| is_open)
@@ -590,8 +602,48 @@ impl Ui {
         }
     }
 
+    /// What the pointer does where the browser draws: a press in a line that the person writes in has it until its release.
+    fn writes(&mut self, act: &PointerInput) {
+        let Some((_, screen)) = &self.shown else {
+            return;
+        };
+        let place = |field| screen.char_at(field, act.client.0);
+        let told = match (act.kind, act.button, self.writes) {
+            (PointerKind::Press, 0, _) => {
+                let field = screen.field_at(act.client);
+                field.and_then(|field| {
+                    let at = place(field)?;
+                    self.writes = Some((field, at));
+                    let (clicks, is_shift) = (act.clicks, act.modifiers.shift);
+                    let press = Points::Press {
+                        at,
+                        clicks,
+                        is_shift,
+                    };
+                    Some((field, press))
+                })
+            }
+            (PointerKind::Move, _, Some((field, was))) => {
+                let at = place(field).filter(|at| *at != was);
+                self.writes = Some((field, at.unwrap_or(was)));
+                at.map(|at| (field, Points::Drag { at }))
+            }
+            (PointerKind::Release, 0, Some((field, _))) => {
+                self.writes = None;
+                Some((field, Points::Release))
+            }
+            _ => None,
+        };
+        if let Some((field, points)) = told {
+            self.act(PersonAct::Points(field, points));
+        }
+    }
+
     /// Tells the page of an area what the pointer did in it.
     fn tell(&mut self, area: Area, act: &PointerInput) {
+        if area == Area::Browser {
+            return self.writes(act);
+        }
         let (scale, origin) = (self.scale, self.origin);
         let view = self.view(area);
         let found = view.and_then(|view| Some((view.corner(), view.root()?)));
@@ -994,6 +1046,7 @@ impl Shell for Ui {
             _ if self.confirming.is_some() || self.has_picker() || self.menu.is_some() => PLAIN,
             Area::Page => self.cursors[0].clone(),
             Area::Panel => self.cursors[1].clone(),
+            Area::Browser if self.is_over_line() => Cursor::Named(CursorIcon::Text),
             Area::Picker | Area::Browser => PLAIN,
         }
     }

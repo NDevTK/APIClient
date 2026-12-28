@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Dialog, Did, Hints, How, Input, Key as OfKey,
-    Keys, LONGEST, Menu, Opens, Owner, Picks, Pointer, Policy, Size, Stores, Target, Window,
-    Within, Zoom,
+    Keys, LONGEST, Menu, NavigationType, Opens, Owner, Picks, Pointer, Policy, Size, Stores,
+    Target, Window, Within, Zoom,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -43,6 +43,7 @@ use crate::context_menu::{self, Does};
 use crate::data_url;
 use crate::download_name::{self, Asked};
 use crate::downloads::{Downloads, From};
+use crate::edit_line::Field;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type, get,
     origin_of_url, serialized_origin, site_of_origin, type_is_inside,
@@ -50,6 +51,8 @@ use crate::fetch::{
 use crate::file_chooser::{self, Accept, FileChooser, Giving};
 use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
+use crate::history_page::{self, HistoryPage};
+use crate::history_store::{self, HistoryStore};
 use crate::lettering;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
 use crate::opener_policy::{self, Stands};
@@ -68,10 +71,13 @@ use crate::poc_steps;
 use crate::pointer;
 use crate::process_singleton::ProcessSingleton;
 use crate::screen::{Act, Page, Shown, TabShown};
+use crate::search_engine::SearchEngine;
+use crate::session_store::{self, SessionStore};
 use crate::solving::{self, Framed, Root, Solving, WindowId};
+use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
 use crate::tab_strip_model::{Opened, TabId, TabStripModel};
-use crate::text_edit::TextEdit;
+use crate::text_edit::{Points, TextEdit};
 use crate::title_page::{Line, TitlePage};
 use crate::toolbar;
 use crate::ui::{Link, PersonAct};
@@ -122,7 +128,9 @@ struct Tab {
     /// Why what the person asked for last was not done.
     refused: Option<String>,
     /// The address as the person edits it.
-    editing: Option<TextEdit>,
+    editing: Option<Omnibox>,
+    /// The press that is down began that: one that selects nothing selects all of it. OmniboxViewViews::OnMouseReleased.
+    is_entered: bool,
     /// The window as the page was told of it last.
     told: Option<Window>,
     /// The address that loads.
@@ -131,6 +139,8 @@ struct Tab {
     is_anew: bool,
     /// Its document is there and not loaded yet.
     is_open: bool,
+    /// It is of another session, and loads once the person is at it.
+    is_restored: bool,
     /// `document.title` of the page.
     title: String,
     /// What the page asks the person, or the zone of the page.
@@ -157,10 +167,12 @@ impl Tab {
             page: Page::default(),
             refused: None,
             editing: None,
+            is_entered: false,
             told: None,
             loads: String::new(),
             is_anew: false,
             is_open: false,
+            is_restored: false,
             title: String::new(),
             dialog: None,
             find: None,
@@ -191,12 +203,22 @@ const BESIDE: u32 = 4;
 /// How long a reading of the machine's free memory holds.
 const READING: Duration = Duration::from_millis(100);
 
+/// How the person came to name an address.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Named {
+    Typed,
+    /// The panel opens it to show an attack.
+    Attack,
+    Otherwise,
+}
+
 /// What the window shows, and what the person does in it.
 struct View {
     link: Link,
     panel: PanelView,
     panel_page: PanelPage,
     title_page: TitlePage,
+    history_page: HistoryPage,
     is_panel_open: bool,
     /// The window has the whole screen, by F11, and shows nothing of the browser's own above the page.
     is_full: bool,
@@ -256,10 +278,15 @@ pub struct Session {
     store: RecordStore,
     fonts: FontService,
     zooms: ZoomLevels,
+    visited: HistoryStore,
+    kept: SessionStore,
+    engine: SearchEngine,
     solving: Solving,
     tabs: TabStripModel<Tab>,
     /// The address of the first page, until the window was painted.
     first: Option<String>,
+    /// The tabs of the last session come before that.
+    restores_last: bool,
     /// Those that were closed and may come again, the last one last.
     closed: Vec<Closed>,
     /// The browser's own menu that is open, by its number, with the document that it is for and what that says is there; and how many there were.
@@ -320,7 +347,11 @@ impl View {
 
     /// The browser's own document that this page is, if it is one.
     fn own(&self, page: solving::PageId) -> Option<&OwnPage> {
-        let all = [&self.panel_page.own, &self.title_page.own];
+        let all = [
+            &self.panel_page.own,
+            &self.title_page.own,
+            &self.history_page.own,
+        ];
         all.into_iter().find(|own| own.page() == Some(page))
     }
 
@@ -445,7 +476,7 @@ impl Session {
         store: RecordStore,
         fonts: FontService,
         downloads: PathBuf,
-        zooms: ZoomLevels,
+        (zooms, visited, kept, engine): (ZoomLevels, HistoryStore, SessionStore, SearchEngine),
     ) -> Session {
         let mut solving = Solving::default();
         let tabs = TabStripModel::new(Tab::new(solving.tab()));
@@ -459,6 +490,9 @@ impl Session {
             store,
             fonts,
             zooms,
+            visited,
+            kept,
+            engine,
             solving,
             tabs,
             closed: Vec::new(),
@@ -480,6 +514,7 @@ impl Session {
             ends_by: None,
             singleton: None,
             first: None,
+            restores_last: false,
         }
     }
 
@@ -506,6 +541,7 @@ impl Session {
             panel: PanelView::new(confirm),
             panel_page: PanelPage::default(),
             title_page: TitlePage::default(),
+            history_page: HistoryPage::default(),
             is_panel_open,
             is_full: false,
             is_in_page: false,
@@ -537,6 +573,10 @@ impl Session {
                     start.refused(&why);
                     continue;
                 }
+                Some(Typed::Search(..)) => {
+                    start.refused("the text names no address");
+                    continue;
+                }
                 Some(Typed::Navigate(url)) => self.navigate(url.as_str()),
                 None => {}
             }
@@ -556,17 +596,38 @@ impl Session {
         }
     }
 
+    /// The window begins with the tabs of the last one, beside the first page: Chromium's `--restore-last-session`.
+    pub fn restores(&mut self) {
+        self.restores_last = true;
+    }
+
     /// The person's navigation to an address that they named, as a browser loads a typed address.
     pub fn navigate(&mut self, address: &str) {
+        self.goes_to(address, Named::Otherwise);
+    }
+
+    fn goes_to(&mut self, address: &str, by: Named) {
         let tab = self.tabs.active();
         let is_new = self.tabs[tab].history.current_url().is_none();
         self.tabs.navigates(tab, is_new);
         let navigation = self.tabs[tab].history.navigate(address);
         let entry = Entry {
             address: address.to_owned(),
+            is_typed: by == Named::Typed,
+            is_attack: by == Named::Attack,
             ..Entry::default()
         };
         self.load(tab, entry, CacheMode::Default, (navigation, true), None);
+    }
+
+    /// The person came to a page by an act of theirs or of the page's, which a window alone keeps.
+    fn visits(&mut self, address: &str, is_typed: bool) {
+        if self.view.is_some()
+            && let Some(address) = kept_as(address)
+        {
+            self.visited
+                .visits(&address, is_typed, history_store::now());
+        }
     }
 
     /// The tab that has the document, or has it in a frame. None for one that the person left.
@@ -896,6 +957,7 @@ impl Session {
         let is_posted = response.as_ref().is_ok_and(|of| of.is_posted);
         let opaque = self.zone.opaque();
         let how = self.tabs[tab].history.how();
+        let is_new = how == NavigationType::Navigates;
         match response.map(|response| visit::document(&entry.address, response, how, opaque)) {
             Ok(None) => {
                 self.tabs[tab].history.stop();
@@ -914,6 +976,9 @@ impl Session {
                     entry.form = None;
                 }
                 let state = entry.state.clone();
+                if is_new && !entry.is_attack {
+                    self.visits(&entry.address, entry.is_typed);
+                }
                 self.tabs[tab].history.finalize(entry);
                 let next = Follows {
                     tab,
@@ -1428,6 +1493,8 @@ impl Session {
             // The title's has nothing that the person can act on.
             if view.panel_page.own.page() == Some(page) {
                 self.panel_did(did);
+            } else if view.history_page.own.page() == Some(page) {
+                self.history_did(did);
             }
             return;
         }
@@ -1555,6 +1622,11 @@ impl Session {
         match did {
             Did::Title { title } => {
                 self.tabs[tab].title = title.to_string();
+                self.tabs[tab].history.is_titled(&title);
+                let address = self.tabs[tab].history.current_url();
+                if let Some(address) = address.and_then(kept_as) {
+                    self.visited.is_titled(&address, &self.tabs[tab].title);
+                }
                 self.is_changed();
             }
             Did::ContentLoaded => {}
@@ -1588,8 +1660,12 @@ impl Session {
                     How::Replaced => Goes::Replaced,
                     How::Went { delta } => Goes::Went(delta.0),
                 };
+                let address = address.to_string();
                 let history = &mut self.tabs[tab].history;
-                history.stands(address.to_string(), state.to_vec(), how);
+                history.stands(address.clone(), state.to_vec(), how);
+                if how == Goes::Pushed && !self.tabs[tab].history.is_attack() {
+                    self.visits(&address, false);
+                }
                 self.is_changed();
             }
             Did::Reloads => {
@@ -1948,6 +2024,8 @@ impl Session {
                 self.answers_dialog(true);
             }
             ("Tab", Some(_)) => shown.at = (shown.at + 1) % count,
+            // Nobody else reads it, the clipboard included.
+            ("c" | "x", Some(field)) if field.is_secret && key.modifiers.control => {}
             (_, Some(field)) => {
                 field.edit.key(key);
             }
@@ -2157,6 +2235,57 @@ impl Session {
         }
     }
 
+    fn history_did(&mut self, did: Did) {
+        let view = self.view.as_mut().expect("the list is in a window");
+        match did {
+            Did::Entry { address, .. } => match view.history_page.asked(&address) {
+                Some(history_page::Asked::Goes(address)) => return self.navigate(&address),
+                Some(history_page::Asked::Forgets(address)) => self.visited.forgets(&address),
+                Some(history_page::Asked::Turns) => {}
+                Some(history_page::Asked::Clears) => {
+                    self.visited.clears();
+                    self.kept.forgets_last();
+                }
+                None => return,
+            },
+            Did::Cursor { name } => {
+                let cursor = solving::cursor(&name).expect("no other was heard");
+                return (view.link.point)(pointer::Area::Page, cursor);
+            }
+            _ => return,
+        }
+        self.is_changed();
+    }
+
+    /// The list of the pages that the person visited stands in the tab that has it, or in a new one.
+    fn opens_history(&mut self) {
+        let has_it = |(id, tab): (TabId, &Tab)| (tab.page == Page::History).then_some(id);
+        let there = self.tabs.all().find_map(has_it);
+        match there {
+            Some(tab) => self.selects(tab),
+            None => {
+                self.opens_empty();
+                let tab = self.tabs.active();
+                let of = &mut self.tabs[tab];
+                (of.editing, of.page) = (None, Page::History);
+                "History".clone_into(&mut of.title);
+            }
+        }
+        if let Some(view) = &mut self.view {
+            view.history_page.own.is_asked();
+            view.is_in_page = true;
+        }
+        self.is_changed();
+    }
+
+    /// The document that stands before the person: that of the tab, or one of the browser's own.
+    fn front(&self) -> Option<Root> {
+        let tab = &self.tabs[self.tabs.active()];
+        let own = self.view.as_ref()?.history_page.own.page();
+        let own = own.filter(|_| tab.page == Page::History);
+        tab.solved.or(own.map(|page| (page, solving::DOCUMENT)))
+    }
+
     fn ask_icon(&mut self, tab: TabId, due: Option<String>, document: &DocumentRecord) {
         let Some(address) = due else {
             return;
@@ -2201,13 +2330,12 @@ impl Session {
         };
         let entry = Entry {
             address,
-            state: Vec::new(),
             by: Some(DocumentRecord {
                 referrer_policy: policy,
                 ..document
             }),
             form: to.body.is_some().then(|| Arc::new(form.clone())),
-            document: None,
+            ..Entry::default()
         };
         self.load(
             tab,
@@ -2313,6 +2441,11 @@ impl Session {
             self.solving.comes_to_front(self.tabs[tab].window);
         }
         self.is_changed();
+        if std::mem::take(&mut self.tabs[tab].is_restored)
+            && let Some((navigation, entry)) = self.tabs[tab].history.again()
+        {
+            self.load(tab, entry, CacheMode::Default, (navigation, true), None);
+        }
         if tab != was
             && let Some(of) = &mut self.tabs.get_mut(was).and_then(|of| of.dialog.as_mut())
         {
@@ -2337,12 +2470,81 @@ impl Session {
         self.comes_to_front(was);
     }
 
+    /// The tabs of the last session are there again, of which each loads once the person is at it. Whether there were any.
+    fn opens_last(&mut self) -> bool {
+        let Some(last) = self.kept.take_last() else {
+            return false;
+        };
+        let was = self.tabs.active();
+        let mut all = Vec::new();
+        for kept in last.tabs {
+            let mut tab = Tab::new(self.solving.tab());
+            tab.title.clone_from(&kept.entries[kept.current].title);
+            tab.is_restored = true;
+            let entries = kept.entries.into_iter().map(|of| Entry {
+                address: of.address,
+                title: of.title,
+                state: of.state,
+                ..Entry::default()
+            });
+            tab.history = NavigationController::restored(entries.collect(), kept.current);
+            all.push(self.tabs.add(tab, Opened::ByPerson));
+        }
+        self.tabs.select(all[last.active]);
+        self.comes_to_front(was);
+        // A window that began with them has no other.
+        let of = &self.tabs[was];
+        if of.history.current_url().is_none() && !of.history.is_loading() {
+            self.closed(was);
+        }
+        true
+    }
+
+    /// The window as the next session finds it.
+    fn as_kept(&self) -> session_store::Window {
+        let mut window = session_store::Window::default();
+        for (id, tab) in self.tabs.all() {
+            let Some((entries, current)) = tab.history.entries() else {
+                continue;
+            };
+            // An attack that was shown does not run once more by itself.
+            let is_kept = |of: &&Entry| !of.is_attack;
+            let current = entries[..=current].iter().filter(is_kept).count();
+            let Some(current) = current.checked_sub(1) else {
+                continue;
+            };
+            if id == self.tabs.active() {
+                window.active = window.tabs.len();
+            }
+            let entries = entries.iter().filter(is_kept);
+            let entries = entries.map(|of| session_store::Entry {
+                address: of.address.clone(),
+                title: of.title.clone(),
+                state: of.state.clone(),
+            });
+            window.tabs.push(session_store::Tab {
+                entries: entries.collect(),
+                current,
+            });
+        }
+        window
+    }
+
+    /// Keeps the window for the next session where that is due. When it is next.
+    fn keeps_window(&mut self) -> Option<Instant> {
+        if self.kept.due().is_some_and(|due| due <= Instant::now()) {
+            let window = self.as_kept();
+            self.kept.writes(window);
+        }
+        self.kept.due()
+    }
+
     /// The person opens a tab, and names what stands in it.
     fn opens_empty(&mut self) {
         let was = self.tabs.active();
         let tab = Tab::new(self.solving.tab());
         let tab = self.tabs.add(tab, Opened::ByPerson);
-        self.tabs[tab].editing = Some(TextEdit::of_all(""));
+        self.tabs[tab].editing = Some(Omnibox::of(TextEdit::default()));
         self.comes_to_front(was);
     }
 
@@ -2458,6 +2660,9 @@ impl Session {
             if view.panel_page.own.page() == Some(who.page()) {
                 view.panel_page.ended();
                 (view.link.show_panel)(None);
+            }
+            if view.history_page.own.page() == Some(who.page()) {
+                view.history_page.ended();
             }
             if view.title_page.own.page() == Some(who.page()) {
                 view.title_page.ended();
@@ -2610,6 +2815,7 @@ impl Session {
                 self.window_closes();
             }
             let next_leave = self.leaves_due();
+            let next_kept = self.keeps_window();
             if self.is_over && self.pages_are_gone() {
                 break;
             }
@@ -2646,6 +2852,7 @@ impl Session {
             self.show_panel();
             if let Some(view) = &mut self.view {
                 view.title_page.goes_on(&mut self.solving);
+                view.history_page.goes_on(&mut self.solving);
             }
             self.give_work();
             // What each of these left to another is due at once.
@@ -2657,6 +2864,7 @@ impl Session {
                 next_send,
                 next_run,
                 next_leave,
+                next_kept,
                 self.ends_by,
                 self.view.as_ref().and_then(View::news_at),
             ];
@@ -2683,6 +2891,10 @@ impl Session {
                 Next::Woken => self.net.connected(),
                 Next::Peer(peer, event) => self.hear(peer, event),
             }
+        }
+        if self.view.is_some() {
+            let window = self.as_kept();
+            self.kept.writes(window);
         }
         self.end();
     }
@@ -2825,7 +3037,7 @@ impl Session {
         }
         // An opened proof is a load, since its payload runs as its page's own code does.
         if let Some(address) = view.panel.take_opened(self.store.feed()) {
-            self.navigate(&address);
+            self.goes_to(&address, Named::Attack);
         }
         self.settle();
         self.resize();
@@ -2869,7 +3081,13 @@ impl Session {
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
             PersonAct::Painted => {
-                if let Some(address) = self.first.take() {
+                let address = self.first.take();
+                if self.restores_last && self.opens_last() {
+                    if let Some(address) = address {
+                        self.opens_empty();
+                        self.navigate(&address);
+                    }
+                } else if let Some(address) = address {
                     self.navigate(&address);
                 }
             }
@@ -2933,15 +3151,9 @@ impl Session {
                     self.answers_dialog(is_ok);
                 }
             }
-            PersonAct::On(Act::DialogField(place)) => {
-                view.changed = true;
-                let tab = self.tabs.active();
-                if let Some(dialog) = &mut self.tabs[tab].dialog {
-                    dialog.shown.at = place;
-                }
-            }
+            PersonAct::Points(field, points) => self.hears_field(field, points),
             PersonAct::On(Act::Find(part)) => match part {
-                find_bar::Part::Field => self.find_has_keys(true),
+                find_bar::Part::Field => unreachable!("as the address is"),
                 find_bar::Part::Goes(is_on) => self.finds_next(is_on),
                 find_bar::Part::Closes => self.closes_find(),
             },
@@ -2952,12 +3164,23 @@ impl Session {
                     self.chooses(|of| of.presses(row, now));
                 }
             }
+            PersonAct::On(Act::Suggestion(row)) => {
+                let tab = self.tabs.active();
+                let engine = self.engine.own();
+                if let Some(own) = &mut self.tabs[tab].editing {
+                    let does = own.picks(row, engine);
+                    self.address_does(does);
+                }
+            }
             PersonAct::On(Act::DialogOther) => self.chooses(FileChooser::other),
             PersonAct::On(Act::DialogTurn(by)) => self.chooses(|of| of.turns(by)),
             PersonAct::On(Act::EndsDownload(number)) => {
                 view.changed = true;
                 let stream = self.downloads.ends(number);
                 self.lets_go(stream);
+            }
+            PersonAct::On(Act::Address | Act::DialogField(_)) => {
+                unreachable!("the pointer is in a line there, which `PersonAct::Points` says");
             }
             PersonAct::On(act) => {
                 view.is_in_page = false;
@@ -3190,7 +3413,7 @@ impl Session {
             }
         } else if is_in_page {
             let or = command.filter(is_done);
-            let left = match (self.tabs[tab].solved, keyed(key)) {
+            let left = match (self.front(), keyed(key)) {
                 (Some(root), Some(key)) => self.solving.key(root, key, or),
                 _ => or,
             };
@@ -3287,13 +3510,16 @@ impl Session {
             Command::Reload => return self.toolbar(Act::Reload),
             Command::ReloadAnew => return self.reloads(CacheMode::Reload),
             Command::Stop => return self.toolbar(Act::Stop),
-            Command::Location => {
+            Command::Location | Command::Search => {
                 let view = self.view.as_mut().expect("the person acts in a window");
                 // The bar is not there in full screen.
                 if !view.is_full {
-                    view.is_in_page = false;
-                    view.panel.leave_field();
-                    self.toolbar(Act::Address);
+                    let own = self.edits_address();
+                    own.edit.selects_all();
+                    if command == Command::Search {
+                        let tab = self.tabs.active();
+                        self.tabs[tab].editing = Some(self.with_known(Omnibox::of_search));
+                    }
                 }
                 return;
             }
@@ -3303,6 +3529,7 @@ impl Session {
                 (view.link.full_screen)(view.is_full);
                 return self.is_changed();
             }
+            Command::History => return self.opens_history(),
             Command::Zoom(zooms) => return self.zooms(zooms),
             Command::Panel => {
                 let view = self.view.as_mut().expect("the person acts in a window");
@@ -3329,9 +3556,11 @@ impl Session {
         }
     }
 
-    /// The tab that was closed last is there again, where it was, with its history: TabRestoreService.
+    /// The tab that was closed last is there again, where it was, with its history: TabRestoreService. Behind all of them comes the window of the
+    /// last session.
     fn restores_tab(&mut self) {
         let Some(closed) = self.closed.pop() else {
+            _ = self.opens_last();
             return;
         };
         let was = self.tabs.active();
@@ -3376,12 +3605,6 @@ impl Session {
                     self.solving.stops(window);
                 }
             }
-            Act::Address if of.editing.is_none() => {
-                let address = of.history.current_url().unwrap_or_default();
-                of.editing = Some(TextEdit::of_all(address));
-                of.refused = None;
-            }
-            Act::Address => {}
             Act::TogglePanel => {
                 let view = self.view.as_mut().expect("the person acts in a window");
                 view.toggle_panel();
@@ -3390,7 +3613,9 @@ impl Session {
             Act::Tab(_)
             | Act::CloseTab(_)
             | Act::NewTab
+            | Act::Suggestion(_)
             | Act::Answers(_)
+            | Act::Address
             | Act::DialogField(_)
             | Act::Find(_)
             | Act::DialogRow(_)
@@ -3402,32 +3627,140 @@ impl Session {
         }
     }
 
+    /// The person writes in the address from now on, if they do not yet.
+    fn edits_address(&mut self) -> &mut Omnibox {
+        let view = self.view.as_mut().expect("the person acts in a window");
+        view.is_in_page = false;
+        view.panel.leave_field();
+        let tab = self.tabs.active();
+        let of = &mut self.tabs[tab];
+        of.refused = None;
+        let address = of.history.current_url().unwrap_or_default();
+        of.editing
+            .get_or_insert_with(|| Omnibox::of(TextEdit::of(address)))
+    }
+
+    /// What the pointer does in a line of the browser's own.
+    fn hears_field(&mut self, field: Field, points: Points) {
+        let tab = self.tabs.active();
+        let is_press = matches!(points, Points::Press { .. });
+        match field {
+            Field::Address => {
+                let is_new = self.tabs[tab].editing.is_none();
+                if is_new && !is_press {
+                    return;
+                }
+                let of = self.edits_address();
+                of.edit.points(points);
+                if is_press {
+                    of.closes();
+                }
+                let has_selected = of.edit.has_selected();
+                let of = &mut self.tabs[tab];
+                if is_press {
+                    of.is_entered = is_new;
+                } else if points == Points::Release
+                    && std::mem::take(&mut of.is_entered)
+                    && !has_selected
+                {
+                    self.edits_address().edit.selects_all();
+                }
+            }
+            Field::Find => {
+                if is_press {
+                    self.find_has_keys(true);
+                }
+                if let Some(find) = &mut self.tabs[tab].find {
+                    find.field.points(points);
+                }
+            }
+            Field::Dialog(place) => {
+                if self.tabs[tab].chooser.is_some() {
+                    self.chooses(|of| of.points(points));
+                } else if let Some(dialog) = &mut self.tabs[tab].dialog
+                    && let Some(field) = dialog.shown.fields.get_mut(place)
+                {
+                    field.edit.points(points);
+                    dialog.shown.at = place;
+                }
+            }
+        }
+        self.is_changed();
+    }
+
     /// A key of the person's while they edit the address.
     fn edit(&mut self, key: &Key) {
         let tab = self.tabs.active();
         let of = &mut self.tabs[tab];
-        let Some(edit) = &mut of.editing else {
+        let Some(own) = &mut of.editing else {
             unreachable!("asked while the address is edited");
         };
         match key.key.as_str() {
-            // OmniboxEditModel::OnEscapeKeyPressed: the address is there again, and one that is stays, whose key is the browser's.
+            // OmniboxEditModel::OnEscapeKeyPressed: the list goes, then the address is there again, and one that is stays, whose key is the
+            // browser's.
+            "Escape" if own.gives_back() => {}
             "Escape" => {
                 let address = TextEdit::of_all(of.history.current_url().unwrap_or_default());
-                if std::mem::replace(edit, address.clone()) == address {
+                let was = std::mem::replace(own, Omnibox::of(address));
+                let edit = &own.edit;
+                if was.edit.text == edit.text && was.edit.selected() == edit.selected() {
                     self.does(Command::Stop);
                 }
             }
-            "Enter" => match omnibox::classify(&edit.text) {
-                Typed::Navigate(url) => self.navigate(url.as_str()),
-                Typed::Refused(why) => {
-                    of.refused = Some(why);
-                    of.editing = None;
-                }
-            },
+            "Enter" => {
+                let does = own.enters(self.engine.own());
+                self.address_does(does);
+            }
+            "Delete" if key.modifiers.shift && own.has_kept() => own.forgets(&mut self.visited),
             _ => {
-                edit.key(key);
+                let mut own = of.editing.take().expect("just seen");
+                self.with_known(|known| own.key(key, known));
+                self.tabs[tab].editing = Some(own);
             }
         }
+    }
+
+    /// What the address bar proposes from, given to who proposes.
+    fn with_known<T>(&self, does: impl FnOnce(&Known<'_>) -> T) -> T {
+        let others = self.tabs.all().filter(|(id, _)| *id != self.tabs.active());
+        let address = |tab: &Tab| tab.history.current_url().map(str::to_owned);
+        let tabs = others.filter_map(|(id, tab)| Some((id, address(tab)?)));
+        does(&Known {
+            history: &self.visited,
+            engine: self.engine.own(),
+            tabs: &tabs.collect::<Vec<_>>(),
+        })
+    }
+
+    /// What the person chose in the address bar.
+    fn address_does(&mut self, does: OfBar) {
+        let tab = self.tabs.active();
+        match does {
+            OfBar::Goes { address, is_typed } => {
+                let by = match is_typed {
+                    true => Named::Typed,
+                    false => Named::Otherwise,
+                };
+                self.goes_to(&address, by);
+            }
+            OfBar::Tab(to) => {
+                self.tabs[tab].editing = None;
+                self.selects(to);
+            }
+            OfBar::Chooses(engine, address) => {
+                self.engine.chooses(engine);
+                match address {
+                    Some(address) => self.goes_to(&address, Named::Otherwise),
+                    None => self.tabs[tab].editing = Some(self.with_known(Omnibox::of_search)),
+                }
+            }
+            OfBar::Stays => {}
+            OfBar::Refused(why) => {
+                let of = &mut self.tabs[tab];
+                (of.refused, of.editing) = (Some(why), None);
+            }
+        }
+        self.is_changed();
     }
 
     /// Hands the panel its state, once it is through with the one before: what changes meanwhile is drawn at once.
@@ -3454,6 +3787,7 @@ impl Session {
             return;
         };
         (view.changed, view.is_panel_due) = (false, true);
+        self.kept.changes(Instant::now());
         (view.has_news, view.told) = (false, Instant::now());
         let active = self.tabs.active();
         let dialog = self.tabs[active].dialog.as_mut().map(|of| {
@@ -3464,8 +3798,21 @@ impl Session {
         let page = match (&of.page, of.solved) {
             (Page::None, Some(root)) if self.solving.is_live(root.0) => Page::Runs,
             (Page::None, Some(_)) => Page::Crashed,
+            (Page::History, _) => {
+                let own = (&self.pump, &mut self.solving);
+                let size = (view.areas[0], view.scale());
+                let now = history_store::now();
+                view.history_page.show(own, &self.visited, size, now);
+                Page::Runs
+            }
             (page, _) => page.clone(),
         };
+        if of.page != Page::History {
+            view.history_page.leaves(&mut self.solving);
+        }
+        let own = view.history_page.own.page();
+        let own = own.map(|page| (page, solving::DOCUMENT));
+        let front = of.solved.or(own);
         let [findings, requests, ..] = view.panel.counts().map(|(held, _)| held);
         let is_early = view.panel.solver().is_early();
         let is_panel_gone = view.panel_page.own.is_gone();
@@ -3499,8 +3846,13 @@ impl Session {
         (view.link.show)(Arc::new(Shown {
             tabs,
             active,
-            front: of.solved,
-            editing: of.editing.clone(),
+            front,
+            editing: of.editing.as_ref().map(|of| of.edit.clone()),
+            search: of.editing.as_ref().filter(|of| of.searches).map(|_| {
+                let own = self.engine.own();
+                own.map_or(String::new(), |own| own.name.clone())
+            }),
+            suggestions: of.editing.as_ref().and_then(Omnibox::shown),
             can_back: of.history.around().0 > 0,
             can_forward: of.history.around().1 > 0,
             page,
@@ -3517,6 +3869,14 @@ impl Session {
             is_early,
         }));
     }
+}
+
+/// An address as the history has it: without a name and a password.
+fn kept_as(address: &str) -> Option<String> {
+    let mut url = Url::parse(address, None)?;
+    url.set_username("");
+    url.set_password("");
+    Some(url.as_str().to_owned())
 }
 
 /// What of a tab stands in the strip.

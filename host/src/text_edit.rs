@@ -3,30 +3,77 @@
 use apiclient_window::Key;
 use apiclient_window::clipboard::{self, Selection};
 
+/// A change of the text: what stood at a place and what stands there since, and what was selected before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Change {
+    at: usize,
+    took: String,
+    gave: String,
+    was: [usize; 2],
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextEdit {
     pub text: String,
     /// The caret's position, in chars.
     pub caret: usize,
-    /// Whether the whole text is selected, which the next key replaces, deletes or lets go of.
-    pub all: bool,
+    /// The other end of what is selected: where the caret is, if that is nothing.
+    mark: usize,
+    /// What can be undone, the last one last, and what was undone since.
+    done: Vec<Change>,
+    undone: Vec<Change>,
+    /// The person types, and what they enter now is one change with what was before.
+    is_typing: bool,
+    /// What the button that is down selected first, by words where it was pressed twice.
+    held: Option<([usize; 2], bool)>,
+}
+
+/// What of the pointer's a field hears, whose place is that of a char of its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Points {
+    /// With Shift, what is selected goes to there from where it began.
+    Press {
+        at: usize,
+        clicks: u32,
+        is_shift: bool,
+    },
+    Drag {
+        at: usize,
+    },
+    Release,
+}
+
+fn is_letter(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
 }
 
 impl TextEdit {
     /// An edit of `text` with the caret at its end.
     pub fn of(text: &str) -> TextEdit {
+        let count = text.chars().count();
         TextEdit {
             text: text.to_owned(),
-            caret: text.chars().count(),
-            all: false,
+            caret: count,
+            mark: count,
+            ..TextEdit::default()
         }
     }
 
     /// An edit of `text` with all of it selected.
     pub fn of_all(text: &str) -> TextEdit {
         TextEdit {
-            all: !text.is_empty(),
+            mark: 0,
             ..TextEdit::of(text)
+        }
+    }
+
+    /// The same edit of a text whose chars are all this one.
+    pub fn hidden(&self, by: char) -> TextEdit {
+        TextEdit {
+            text: self.text.chars().map(|_| by).collect(),
+            caret: self.caret,
+            mark: self.mark,
+            ..TextEdit::default()
         }
     }
 
@@ -38,23 +85,165 @@ impl TextEdit {
             .map_or(self.text.len(), |(i, _)| i)
     }
 
+    fn count(&self) -> usize {
+        self.text.chars().count()
+    }
+
     /// The text before the caret and after it.
     pub fn halves(&self) -> (&str, &str) {
         self.text.split_at(self.at(self.caret))
     }
 
-    /// The command of a key that is pressed with Control: all of it is chosen, or what is chosen goes to the clipboard. Whether it is one of
-    /// these. A paste comes as a key that enters its text.
-    fn command(&mut self, key: &str) -> bool {
+    /// What is selected, from which char to which.
+    pub fn selected(&self) -> [usize; 2] {
+        [self.caret.min(self.mark), self.caret.max(self.mark)]
+    }
+
+    pub fn has_selected(&self) -> bool {
+        self.caret != self.mark
+    }
+
+    /// The text before what is selected, that, and what is behind it.
+    pub fn parts(&self) -> [&str; 3] {
+        let [from, to] = self.selected().map(|c| self.at(c));
+        [&self.text[..from], &self.text[from..to], &self.text[to..]]
+    }
+
+    pub fn selects_all(&mut self) {
+        (self.mark, self.caret) = (0, self.count());
+    }
+
+    /// Has a text with the caret behind so many of its chars and the rest selected, as what is proposed for what the person typed. What they
+    /// typed can be undone, and the proposal is no change of theirs.
+    pub fn proposes(&mut self, text: &str) {
+        debug_assert!(text.starts_with(&self.text[..]), "it goes on as they typed");
+        debug_assert!(self.caret == self.count(), "they are at its end");
+        self.text = text.to_owned();
+        self.mark = self.count();
+    }
+
+    /// Takes back what `proposes` had them see.
+    pub fn withdraws(&mut self) {
+        let end = self.at(self.caret);
+        self.text.truncate(end);
+        self.mark = self.caret;
+    }
+
+    /// Has these chars be another text, with the caret behind it.
+    fn changes(&mut self, [from, to]: [usize; 2], new: &str) {
+        let was = [self.mark, self.caret];
+        let (start, end) = (self.at(from), self.at(to));
+        let took = self.text[start..end].to_owned();
+        if took.is_empty() && new.is_empty() {
+            return;
+        }
+        self.text.replace_range(start..end, new);
+        self.caret = from + new.chars().count();
+        self.mark = self.caret;
+        self.undone.clear();
+        let last = self.done.last_mut().filter(|of| {
+            self.is_typing && took.is_empty() && of.at + of.gave.chars().count() == from
+        });
+        match last {
+            Some(last) => last.gave.push_str(new),
+            None => self.done.push(Change {
+                at: from,
+                took,
+                gave: new.to_owned(),
+                was,
+            }),
+        }
+    }
+
+    /// Enters a text where the caret is, or in place of what is selected.
+    pub fn enters(&mut self, text: &str) {
+        self.changes(self.selected(), text);
+    }
+
+    fn undoes(&mut self) {
+        let Some(last) = self.done.pop() else {
+            return;
+        };
+        let [from, to] = [last.at, last.at + last.gave.chars().count()].map(|c| self.at(c));
+        self.text.replace_range(from..to, &last.took);
+        [self.mark, self.caret] = last.was;
+        self.undone.push(last);
+    }
+
+    fn redoes(&mut self) {
+        let Some(next) = self.undone.pop() else {
+            return;
+        };
+        let [from, to] = [next.at, next.at + next.took.chars().count()].map(|c| self.at(c));
+        self.text.replace_range(from..to, &next.gave);
+        self.caret = next.at + next.gave.chars().count();
+        self.mark = self.caret;
+        self.done.push(next);
+    }
+
+    /// Whether each char is one of a word. A dot or an apostrophe between two letters is: UAX #29 WB6 and WB7.
+    fn letters(&self) -> Vec<bool> {
+        let all: Vec<char> = self.text.chars().collect();
+        let is = |at: Option<usize>| at.and_then(|at| all.get(at)).is_some_and(|c| is_letter(*c));
+        let of = |at: usize| {
+            let joins = matches!(all[at], '.' | '\'' | '\u{2019}');
+            is(Some(at)) || joins && is(at.checked_sub(1)) && is(Some(at + 1))
+        };
+        (0..all.len()).map(of).collect()
+    }
+
+    /// The word around a char, or what stands between two.
+    fn word(&self, at: usize) -> [usize; 2] {
+        let all = self.letters();
+        let Some(own) = all.get(at.min(all.len().saturating_sub(1))) else {
+            return [0; 2];
+        };
+        let at = at.min(all.len() - 1);
+        let from = all[..at].iter().rposition(|of| of != own);
+        let to = all[at..].iter().position(|of| of != own);
+        [
+            from.map_or(0, |from| from + 1),
+            to.map_or(all.len(), |to| at + to),
+        ]
+    }
+
+    /// Where the word before a place begins.
+    fn back(&self, at: usize) -> usize {
+        let all = self.letters();
+        let last = all[..at].iter().rposition(|of| *of);
+        let gap = last.and_then(|last| all[..last].iter().rposition(|of| !of));
+        last.map_or(0, |_| gap.map_or(0, |gap| gap + 1))
+    }
+
+    /// Where the word behind a place ends, or on Windows the next one begins.
+    fn on(&self, at: usize) -> usize {
+        let all = self.letters();
+        let next = |from: usize, is: bool| {
+            let found = all[from..].iter().position(|of| *of == is);
+            found.map_or(all.len(), |by| from + by)
+        };
+        match cfg!(windows) {
+            true => next(next(at, false), true),
+            false => next(next(at, true), false),
+        }
+    }
+
+    /// The command of a letter that is pressed with Control: all of it is selected, or what is selected goes to the clipboard, or a change is
+    /// undone or done again. Whether it is one of these. A paste comes as a key that enters its text.
+    fn command(&mut self, key: &str, is_shift: bool) -> bool {
         match key {
-            "a" => self.all = !self.text.is_empty(),
-            "c" | "x" if self.all => {
+            "a" => self.selects_all(),
+            "c" | "x" if self.has_selected() => {
                 let on = Selection::Clipboard;
-                // Where the system has it not, what was chosen stays.
-                if clipboard::write_text(on, &self.text).is_ok() && key == "x" {
-                    *self = TextEdit::default();
+                let is_there = clipboard::write_text(on, self.parts()[1]).is_ok();
+                // Where the system has it not, what was selected stays.
+                if is_there && key == "x" {
+                    self.enters("");
                 }
             }
+            "z" if is_shift => self.redoes(),
+            "z" => self.undoes(),
+            "y" => self.redoes(),
             _ => return false,
         }
         true
@@ -62,60 +251,104 @@ impl TextEdit {
 
     /// The pressed key `k` taken by the edit; whether it was one the edit has a use for.
     pub fn key(&mut self, k: &Key) -> bool {
-        if k.modifiers.control || k.modifiers.meta {
-            return self.command(&k.key.to_ascii_lowercase());
-        }
-        let mut n = self.text.chars().count();
-        let selected = std::mem::take(&mut self.all);
-        if selected {
-            match k.key.as_str() {
-                "Backspace" | "Delete" => {
-                    *self = TextEdit::default();
-                    return true;
-                }
-                "ArrowLeft" => {
-                    self.caret = 0;
-                    return true;
-                }
-                "ArrowRight" => {
-                    self.caret = n;
-                    return true;
-                }
-                "Home" | "End" => {}
-                "Enter" | "Escape" | "Tab" => {
-                    self.all = true;
-                    return false;
-                }
-                _ if !k.text.is_empty() => {
-                    *self = TextEdit::default();
-                    n = 0;
-                }
-                _ => {
-                    self.all = true;
-                    return false;
-                }
+        let is_typing = std::mem::take(&mut self.is_typing);
+        let is_shift = k.modifiers.shift;
+        let by_words = k.modifiers.control || k.modifiers.meta;
+        let (count, [from, to]) = (self.count(), self.selected());
+        let is_plain = !is_shift && !by_words && from != to;
+        let place = match k.key.as_str() {
+            "ArrowLeft" if is_plain => from,
+            "ArrowRight" if is_plain => to,
+            "ArrowLeft" if by_words => self.back(self.caret),
+            "ArrowRight" if by_words => self.on(self.caret),
+            "ArrowLeft" => self.caret.saturating_sub(1),
+            "ArrowRight" => (self.caret + 1).min(count),
+            "Home" => 0,
+            "End" => count,
+            "Backspace" | "Delete" if from != to => {
+                self.enters("");
+                return true;
             }
-        }
-        match k.key.as_str() {
-            "Backspace" if self.caret > 0 => {
-                self.caret -= 1;
-                self.text.remove(self.at(self.caret));
+            "Backspace" => {
+                let from = match by_words {
+                    true => self.back(self.caret),
+                    false => self.caret.saturating_sub(1),
+                };
+                self.changes([from, self.caret], "");
+                return true;
             }
-            "Delete" if self.caret < n => {
-                self.text.remove(self.at(self.caret));
+            "Delete" => {
+                let to = match by_words {
+                    true => self.on(self.caret),
+                    false => (self.caret + 1).min(count),
+                };
+                self.changes([self.caret, to], "");
+                return true;
             }
-            "ArrowLeft" => self.caret = self.caret.saturating_sub(1),
-            "ArrowRight" => self.caret = (self.caret + 1).min(n),
-            "Home" => self.caret = 0,
-            "End" => self.caret = n,
             "Enter" | "Escape" | "Tab" => return false,
+            key if by_words => return self.command(&key.to_ascii_lowercase(), is_shift),
             _ if !k.text.is_empty() => {
-                self.text.insert_str(self.at(self.caret), &k.text);
-                self.caret += k.text.chars().count();
+                self.is_typing = is_typing;
+                self.enters(&k.text);
+                self.is_typing = true;
+                return true;
             }
             _ => return false,
+        };
+        self.caret = place;
+        if !is_shift {
+            self.mark = place;
         }
         true
+    }
+
+    /// What the pointer does in it.
+    pub fn points(&mut self, points: Points) {
+        self.is_typing = false;
+        // The text may be another than the one that the window showed.
+        let count = self.count();
+        let points = match points {
+            Points::Press {
+                at,
+                clicks,
+                is_shift,
+            } => Points::Press {
+                at: at.min(count),
+                clicks,
+                is_shift,
+            },
+            Points::Drag { at } => Points::Drag { at: at.min(count) },
+            Points::Release => points,
+        };
+        match points {
+            Points::Press { at, is_shift, .. } if is_shift => {
+                self.caret = at;
+                self.held = Some(([self.mark; 2], false));
+            }
+            Points::Press { at, clicks, .. } => {
+                let own = match clicks {
+                    1 => [at; 2],
+                    2 => self.word(at),
+                    _ => [0, self.count()],
+                };
+                [self.mark, self.caret] = own;
+                self.held = Some((own, clicks == 2));
+            }
+            Points::Drag { at } => {
+                let Some(([from, to], by_words)) = self.held else {
+                    return;
+                };
+                let own = match by_words {
+                    true => self.word(at),
+                    false => [at; 2],
+                };
+                (self.mark, self.caret) = match at < from {
+                    true => (to, own[0].min(from)),
+                    false => (from, own[1].max(to)),
+                };
+            }
+            Points::Release => self.held = None,
+        }
     }
 }
 
@@ -137,19 +370,105 @@ mod tests {
         }
     }
 
+    /// A key with those of `held` down: `c` for Control and `s` for Shift.
+    fn with(held: &str, name: &str) -> Key {
+        let mut key = key(name, "");
+        (key.modifiers.control, key.modifiers.shift) = (held.contains('c'), held.contains('s'));
+        key
+    }
+
+    /// Its text with `|` where the caret is and `[` at the other end of what is selected.
+    fn seen(of: &TextEdit) -> String {
+        let mut all: Vec<char> = of.text.chars().collect();
+        let [from, to] = of.selected();
+        let caret_first = of.has_selected() && of.caret == from;
+        all.insert(to, if caret_first { '[' } else { '|' });
+        if of.has_selected() {
+            all.insert(from, if caret_first { '|' } else { '[' });
+        }
+        all.into_iter().collect()
+    }
+
     /// What a key does to a text that is all selected.
     #[test]
     fn a_selected_text_goes_with_the_first_key() {
         let after = |k: &str, text: &str| {
             let mut e = TextEdit::of_all("abc");
             e.key(&key(k, text));
-            (e.text, e.caret, e.all)
+            seen(&e)
         };
-        assert_eq!(after("x", "x"), ("x".to_owned(), 1, false));
-        assert_eq!(after("Backspace", ""), (String::new(), 0, false));
-        assert_eq!(after("ArrowLeft", ""), ("abc".to_owned(), 0, false));
-        assert_eq!(after("End", ""), ("abc".to_owned(), 3, false));
-        assert_eq!(after("Shift", ""), ("abc".to_owned(), 3, true));
-        assert!(!TextEdit::of_all("").all, "nothing to select");
+        assert_eq!(after("x", "x"), "x|");
+        assert_eq!(after("Backspace", ""), "|");
+        assert_eq!(after("ArrowLeft", ""), "|abc");
+        assert_eq!(after("End", ""), "abc|");
+        assert_eq!(after("Shift", ""), "[abc|");
+        assert!(!TextEdit::of_all("").has_selected(), "nothing to select");
+    }
+
+    #[test]
+    fn keys_go_by_words_and_select() {
+        let mut e = TextEdit::of("https://a.test/one two");
+        let mut does = |held: &str, name: &str| {
+            e.key(&with(held, name));
+            seen(&e)
+        };
+        assert_eq!(does("c", "ArrowLeft"), "https://a.test/one |two");
+        assert_eq!(does("cs", "ArrowLeft"), "https://a.test/|one [two");
+        assert_eq!(does("s", "ArrowRight"), "https://a.test/o|ne [two");
+        assert_eq!(does("", "ArrowLeft"), "https://a.test/o|ne two");
+        assert_eq!(does("c", "Backspace"), "https://a.test/|ne two");
+        assert_eq!(does("c", "ArrowLeft"), "https://|a.test/ne two");
+        assert_eq!(does("s", "Home"), "|https://[a.test/ne two");
+        assert_eq!(does("", "Delete"), "|a.test/ne two");
+        assert_eq!(does("c", "z"), "|https://[a.test/ne two");
+        assert_eq!(does("c", "z"), "https://a.test/o|ne two");
+        assert_eq!(does("cs", "z"), "https://a.test/|ne two");
+    }
+
+    #[test]
+    fn what_is_typed_in_one_go_is_undone_in_one() {
+        let mut e = TextEdit::of("a");
+        for c in ["b", "c"] {
+            e.key(&key(c, c));
+        }
+        e.key(&with("", "ArrowLeft"));
+        e.key(&key("d", "d"));
+        assert_eq!(seen(&e), "abd|c");
+        e.key(&with("c", "z"));
+        assert_eq!(seen(&e), "ab|c");
+        e.key(&with("c", "z"));
+        assert_eq!(seen(&e), "a|");
+        e.key(&with("c", "z"));
+        assert_eq!(seen(&e), "a|");
+        e.key(&with("c", "y"));
+        assert_eq!(seen(&e), "abc|");
+    }
+
+    #[test]
+    fn the_pointer_selects_chars_and_words() {
+        let mut e = TextEdit::of("one two three");
+        let mut does = |points: &[Points]| {
+            points.iter().for_each(|of| e.points(*of));
+            seen(&e)
+        };
+        let press = |at, clicks, is_shift| Points::Press {
+            at,
+            clicks,
+            is_shift,
+        };
+        assert_eq!(does(&[press(5, 1, false)]), "one t|wo three");
+        assert_eq!(does(&[Points::Drag { at: 2 }]), "on|e t[wo three");
+        assert_eq!(
+            does(&[Points::Release, Points::Drag { at: 9 }]),
+            "on|e t[wo three"
+        );
+        assert_eq!(does(&[press(5, 2, false)]), "one [two| three");
+        assert_eq!(does(&[Points::Drag { at: 1 }]), "|one two[ three");
+        assert_eq!(does(&[Points::Drag { at: 10 }]), "one [two three|");
+        assert_eq!(does(&[press(5, 3, false)]), "[one two three|");
+        assert_eq!(
+            does(&[press(4, 1, false), press(7, 1, true)]),
+            "one [two| three"
+        );
     }
 }
