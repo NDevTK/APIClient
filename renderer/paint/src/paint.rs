@@ -989,6 +989,8 @@ impl Eye for Hand<'_> {
         // LayoutTheme::ShouldDrawDefaultFocusRing.
         let shown = laid.boxes.shown(of.shown(laid));
         let look = (self.page.look)(shown.of, shown.drawn);
+        let asked = (shown.of, shown.drawn, look);
+        self.drawing.part_goes_by(|beside| beside.looks.push(asked));
         let is_open = look.is_some_and(|look| look.is_open);
         let is_ring = is(style.named("outline-style"), "auto");
         if is_visible(style) && !(is_open && is_ring) {

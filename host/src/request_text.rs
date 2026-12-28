@@ -103,6 +103,36 @@ pub fn kind_word(leaf: &Leaf) -> &'static str {
     }
 }
 
+/// What a text is that stands for a value that is not known.
+fn mark_of(of: &Stands) -> Mark {
+    match of.why {
+        Why::Made => Mark::Made,
+        _ => Mark::Example,
+    }
+}
+
+/// Whether nothing but that it is an object is known of what stands there.
+pub fn is_open(leaf: &Leaf) -> bool {
+    let of = leaf.spans.iter().filter_map(|of| of.stands.as_ref());
+    leaf.example_kind == Some(LeafKind::Json) && of.map(|of| &of.text[..]).eq(["{}"])
+}
+
+/// Behind the last member of each container that ends where a node stands that so many hold: whether it has members that are not known.
+fn leaves(around: &mut Vec<(String, usize, bool)>, depth: usize, to: &mut Vec<Member>) {
+    while around.len() > depth {
+        let (.., has_more) = around.pop().expect("one is left");
+        to.extend(has_more.then(|| Member {
+            depth: around.len(),
+            name: String::new(),
+            kind: "",
+            value: plain_words::MORE.to_owned(),
+            mark: Some(Mark::Unknown),
+            from: String::new(),
+            is_attackers: false,
+        }));
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Payload {
     Text(String),
@@ -227,11 +257,9 @@ impl RequestText {
                 domain: leaf.map(|l| l.domain.clone()).unwrap_or_default(),
                 others: leaf.map(|l| l.others.clone()).unwrap_or_default(),
             });
-            let is_made = |of: &Stands| of.why == Why::Made;
             mark = mark.and(match (&s.text, &s.stands) {
                 (Some(_), _) => Mark::Example,
-                (None, Some(of)) if !is_made(of) => Mark::Example,
-                (None, Some(_)) => Mark::Made,
+                (None, Some(of)) => mark_of(of),
                 (None, None) => Mark::Unknown,
             });
             match s.value() {
@@ -271,20 +299,30 @@ impl RequestText {
         }
     }
 
-    /// Its members, each with its value as a person reads it.
+    /// Its members, each with its value as a person reads it, or the body itself where nothing but that it is an object is known.
     fn members(&mut self, b: &Composed) -> Vec<Member> {
         let mut all = Vec::new();
-        // The containers around a node, each with its name and how many of its nodes were there.
-        let mut around = vec![("value".to_owned(), 0)];
-        for n in &b.nodes[1..] {
-            around.truncate(n.depth);
-            let (holder, count) = around.last_mut().expect("the body holds each");
+        let body = &b.nodes[0];
+        let is_known = match &body.value {
+            NodeValue::Object(0) => !body.is_open,
+            NodeValue::Leaf(leaf) => !is_open(leaf),
+            _ => true,
+        };
+        // The containers around a node, each with its name, how many of its nodes were there, and whether it has others.
+        let mut around = vec![("value".to_owned(), 0, is_known && body.is_open)];
+        let nodes = if is_known { &b.nodes[1..] } else { &b.nodes };
+        for n in nodes {
+            leaves(&mut around, n.depth.max(1), &mut all);
+            let (holder, count, _) = around.last_mut().expect("the body holds each");
             let (holder, at) = (holder.clone(), std::mem::replace(count, *count + 1));
             let (name, wanted) = self.name_of(n, &holder);
             let name = name.or_else(|| wire_body::label(n));
             let mut one = Member {
-                depth: n.depth - 1,
-                name: name.unwrap_or_else(|| at.to_string()),
+                depth: n.depth.saturating_sub(1),
+                name: name.unwrap_or_else(|| match n.depth {
+                    0 => "body".to_owned(),
+                    _ => at.to_string(),
+                }),
                 kind: "",
                 value: String::new(),
                 mark: None,
@@ -296,6 +334,10 @@ impl RequestText {
                 _ => String::new(),
             };
             match &n.value {
+                NodeValue::Object(0) if n.is_open => {
+                    (one.kind, one.value) = ("object", plain_words::OPEN.to_owned());
+                    one.mark = Some(Mark::Unknown);
+                }
                 NodeValue::Object(k)
                 | NodeValue::Fields(k)
                 | NodeValue::Message(k)
@@ -311,6 +353,10 @@ impl RequestText {
                     if let Some(file) = &n.filename {
                         one.value.clone_from(file);
                     }
+                    if is_open(leaf) {
+                        (one.kind, one.value) = ("object", plain_words::OPEN.to_owned());
+                        one.mark = Some(Mark::Unknown);
+                    }
                     let unknowns = || leaf.spans.iter().filter_map(|of| of.unknown.as_ref());
                     if unknowns().next().is_some() {
                         let from = plain_words::unknown(&Unknown::of(unknowns()), &self.origin);
@@ -319,9 +365,11 @@ impl RequestText {
                     }
                 }
             }
-            around.push((wanted, 0));
+            let has_more = n.is_open && !matches!(n.value, NodeValue::Object(0));
+            around.push((wanted, 0, has_more));
             all.push(one);
         }
+        leaves(&mut around, 0, &mut all);
         all
     }
 
@@ -636,6 +684,10 @@ impl RequestText {
         let Some(unknown) = &p.unknown else {
             return (example.clone(), self.known);
         };
+        let (example, mark) = match &p.stands {
+            None => (example, Mark::Example),
+            Some(of) => (&of.text, mark_of(of)),
+        };
         self.input(&p.name, unknown, |name, from| Input {
             name,
             kind: None,
@@ -645,7 +697,7 @@ impl RequestText {
             domain: p.domain.clone(),
             others: p.examples.iter().skip(1).map(|e| e.text.clone()).collect(),
         });
-        (example.clone(), Mark::Example)
+        (example.clone(), mark)
     }
 
     /// The method: where the page's code takes it from elsewhere the one that the page itself sends here by, else its example or a
