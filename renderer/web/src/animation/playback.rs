@@ -6,7 +6,7 @@ use super::{
     timeline, timeline_time, timing, unheld_time,
 };
 use crate::member::web;
-use crate::{event, exception, platform, rendering, window};
+use crate::{event, exception, pace, platform, rendering, window};
 use renderer_heap::{List, Mem, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::promise;
@@ -232,7 +232,7 @@ pub(super) fn plan(interpreter: &mut Interpreter<'_>, mem: &mut Mem, animation: 
     if let Some(next) = next {
         let timeline = cell(mem, animation, of::TIMELINE);
         let origin = number(mem, timeline, 0).unwrap_or_default();
-        rendering::ask_at(interpreter, mem, now + (next - time) / rate + origin);
+        pace::ask_at(interpreter, mem, now + (next - time) / rate + origin);
     }
 }
 

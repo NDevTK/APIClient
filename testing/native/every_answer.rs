@@ -478,6 +478,7 @@ fn renderer() -> ! {
             },
             at,
             inputs: 0,
+            is_awaited: false,
             memory: 0,
             done: 0,
         })

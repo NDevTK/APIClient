@@ -19,6 +19,7 @@ use renderer_js::unknown::Path;
 use renderer_web::exchange;
 use renderer_web::member::web;
 use renderer_web::request::{self, Request};
+use renderer_web::tasks;
 use renderer_web::worker::{self, Worker};
 
 /// The work that an agent has at once while another can go on: docs/scheduler-policy.md.
@@ -299,6 +300,7 @@ impl Pages<'_> {
             machine::answer(&mut world.stack, Value::UNDEFINED);
         }
         if world.stack.size() == 0 {
+            tasks::catches_up(&self.interpreter, &mut world.mem);
             let clock = world.mem.get(path).time;
             let Some(due) = worker::due(&self.interpreter, &mut world.mem, r) else {
                 return Some(match requests {

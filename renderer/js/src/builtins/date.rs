@@ -239,7 +239,7 @@ impl Interpreter<'_> {
     pub fn clock(&self, mem: &mut Mem) -> f64 {
         const EACH: f64 = 1.0 / 64.0;
         let path: &mut Path = mem.edit(self.path);
-        path.time += EACH;
+        path.time = (path.time + EACH).max(self.real);
         path.time
     }
 }
