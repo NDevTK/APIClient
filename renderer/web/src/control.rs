@@ -116,7 +116,7 @@ impl States<'_> {
         KINDS.into_iter().find(|kind| self.is_one(r, &[*kind]))
     }
 
-    fn held(&self, r: Ref<Node>) -> Option<&Control> {
+    pub fn held(&self, r: Ref<Node>) -> Option<&Control> {
         node::control(self.mem, r)
     }
 
@@ -578,7 +578,15 @@ pub fn value(store: &Store, mem: &mut Mem, r: Ref<Node>) -> Value {
         Some("select") => {
             let options = states.options(r);
             let place = states.selected(r, &options).iter().position(|is| *is);
-            place.map_or(String::new(), |place| states.option_value(options[place]))
+            let whole = place.map_or(String::new(), |place| states.option_value(options[place]));
+            let held = states.held(r).map(|held| held.value);
+            let is_same = |held: &Value| {
+                *held != Value::HOLE && text::whole(store, mem, *held).to_string() == whole
+            };
+            match held.filter(is_same) {
+                Some(held) => return held,
+                None => whole,
+            }
         }
         Some("option") => match states.value(r, "value") {
             Some(value) => return value,
@@ -628,6 +636,11 @@ fn fields_go_by_value(mem: &mut Mem, r: Ref<Node>) {
 pub fn set_value(mem: &mut Mem, r: Ref<Node>, value: Value) {
     fields_go_by_value(mem, r);
     writes_value(mem, r, value);
+}
+
+/// Has a select say its value with this text, which is that of the option it has: a text that a source gave is known as such.
+pub fn says_value(mem: &mut Mem, select: Ref<Node>, value: Value) {
+    node::control_mut(mem, select).value = value;
 }
 
 /// The same for the value that the fields of a date make.

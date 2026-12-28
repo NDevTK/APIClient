@@ -52,8 +52,13 @@ pub enum Rest {
         likely: Option<bool>,
     },
     /// The path reads `source`, for a driver that asked for it with [`Interpreter::asks_sources`]. The read goes on with
-    /// `example`, what the page itself would find there, if any, or with what [`machine::give`] puts in its place.
-    Source { source: Name, example: Value },
+    /// `example`, what the page itself would find there, if any, or with what [`machine::give`] puts in its place. `patterns`: a row of
+    /// the patterns that its texts match, each with its flags behind it, or a hole where its name says them.
+    Source {
+        source: Name,
+        example: Value,
+        patterns: Value,
+    },
     /// A native function that the host has is called with this value; or with a hole, where a script has ended that the host ran on
     /// top of it, and `threw` says whether by a throw that nothing caught. It returns what [`machine::answer`] says.
     Host {
@@ -825,8 +830,16 @@ impl<'s> Interpreter<'s> {
                     });
                     stack.frame()[into] = call;
                 }
-                Next::Source { source, example } => {
-                    return Leave::Rest(Rest::Source { source, example });
+                Next::Source {
+                    source,
+                    example,
+                    patterns,
+                } => {
+                    return Leave::Rest(Rest::Source {
+                        source,
+                        example,
+                        patterns,
+                    });
                 }
                 Next::Read { text, entry, given } => {
                     return Leave::Rest(Rest::Read { text, entry, given });

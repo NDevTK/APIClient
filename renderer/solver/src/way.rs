@@ -77,6 +77,8 @@ pub(crate) struct Way {
     pub due: Vec<Act>,
     /// How often it went on from a wait or had an act.
     pub stood: u32,
+    /// The page does what the last act led to, and did not wait since.
+    pub is_acting: bool,
     /// When somebody does something to the page next, in milliseconds since it began, and how long they wait after that: none before it
     /// was loaded, or behind an act before the page waited again.
     pub invites: Option<(f64, f64)>,
@@ -235,9 +237,9 @@ impl Way {
         self.sources.iter().filter(|of| of.within.is_none())
     }
 
-    /// The sources that are no attacker's and hold another text than on the visit.
+    /// The sources that neither an attacker nor the person sets and that hold another text than on the visit.
     pub fn others(&self) -> impl Iterator<Item = &Source> {
-        let changed = |of: &&Source| !of.class.is_attackers() && of.held != of.visit;
+        let changed = |of: &&Source| of.class == Class::Other && of.held != of.visit;
         self.read().filter(changed)
     }
 
@@ -373,7 +375,7 @@ impl Unforced<'_> {
     }
 
     pub fn acts(&self, store: &Store) -> impl Iterator<Item = step::Step> {
-        self.0.acts.iter().map(|act| act.step(store, self.0))
+        self.0.acts.iter().flat_map(|act| act.steps(store, self.0))
     }
 
     /// What the attacker's server answers the scripts that read its replies.
@@ -389,11 +391,12 @@ impl Unforced<'_> {
         })
     }
 
-    /// The sources whose texts an attacker has to set for it, or `None` where one that is not theirs to set differs from the
-    /// visit's.
+    /// The sources whose texts an attacker has to set for it, or `None` where one that is neither theirs nor the person's to set differs
+    /// from the visit's.
     pub fn attack(&self) -> Option<Vec<&Source>> {
         let others = self.0.read().filter(|of| of.held != of.visit);
         others
+            .filter(|of| of.class != Class::Person)
             .map(|of| of.class.is_attackers().then_some(of))
             .collect()
     }

@@ -206,6 +206,8 @@ pub struct ApiRow {
     pub made_up: Vec<String>,
     /// The function of the page whose call its path began with, where nothing in the page was seen to call it.
     pub uncalled: Option<String>,
+    /// How many of the texts that its path read were not the visit's, and how many answers the path was told that no text of it has.
+    pub strays: u32,
     /// What its path was asked on its way.
     pub asked: Trail,
     pub door: String,
@@ -230,6 +232,14 @@ pub struct ApiRow {
     pub sent_here: SentHere,
     /// How many times the runs asked for it, as of the row's last statement: at least so many.
     pub sightings: u64,
+}
+
+impl ApiRow {
+    /// What its path rests on that is not the visit's, the less the nearer: a call that nobody made, replies that no server sent, and other
+    /// texts and answers. Of two that come to one request the nearer has the examples.
+    pub fn rests_on(&self) -> (bool, usize, u32) {
+        (self.uncalled.is_some(), self.made_up.len(), self.strays)
+    }
 }
 
 /// A header of a recorded request, its value's unknowns apart from the page's bytes.

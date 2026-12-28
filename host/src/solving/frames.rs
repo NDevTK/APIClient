@@ -398,6 +398,8 @@ impl TryFrom<&Framed> for Within {
             windows: List::new(Vec::new()).ok_or(())?,
             sandbox: of.around.sandbox.into(),
             is_cross_site: of.document.record.is_cross_site,
+            // Whoever has the page's tab says it.
+            opens_alone: true,
             site: Str::new(&of.top_level_site[..]).ok_or(())?,
             base: Str::new(&of.base[..]).ok_or(())?,
             own: Str::new(&of.around.own[..]).ok_or(())?,

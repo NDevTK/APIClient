@@ -5,7 +5,7 @@
 use crate::fact::{Asks, Fact, Step};
 use crate::literals::{Literals, Spelled};
 use crate::record::{
-    self, Better, Body, Entry, Hole, Kind, Node, Record, Run, Runs, Stands, Value, Why,
+    self, Better, Body, Entry, Hole, Kind, Node, Record, Run, Runs, Stands, Value, Why, Wired,
 };
 use crate::structure;
 use crate::way::Way;
@@ -13,6 +13,7 @@ use renderer_content::code::Compare;
 use renderer_content::tree::{List, Node as Syntax, Tree};
 use renderer_js::spot::Sort;
 use renderer_js::store::{Name, Store};
+use renderer_page::source::Class;
 use renderer_string_domain::Test;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -293,6 +294,11 @@ fn filler(name: Option<&str>, sort: Option<Sort>, is_text: bool) -> (Kind, Strin
     }
 }
 
+/// The filler as a text, for what is typed in a field of this name.
+pub(crate) fn filler_text(name: &str) -> String {
+    filler_value(Some(name), Some(Sort::Text)).1
+}
+
 fn filler_value(name: Option<&str>, sort: Option<Sort>) -> (Kind, String) {
     let is = |kind, text: &str| (kind, text.to_owned());
     let mut words = name.map(words).unwrap_or_default();
@@ -409,6 +415,14 @@ fn places(record: &Record) -> Vec<At> {
             }
         }
         Some(Body::Text { runs, .. }) => all.extend(runs.iter().map(|_| At::Beside)),
+        Some(Body::Wire { fields, .. }) => {
+            for field in fields {
+                if let Wired::Leaf { runs, .. } | Wired::Bytes(runs) = &field.value {
+                    let at = field.name.clone().map_or(At::Beside, At::Member);
+                    all.extend(runs.iter().map(|_| at.clone()));
+                }
+            }
+        }
         Some(Body::Bytes { .. }) | None => {}
     }
     all
@@ -648,7 +662,7 @@ impl Examples {
             }]
         };
         let mut better = Vec::new();
-        let body = structure::read("application/json".to_owned(), own(text));
+        let body = structure::read("application/json".to_owned(), own(text), None);
         let (Body::Json { nodes, .. }, Some((path, _))) = (body, path_of(&own(address))) else {
             return better;
         };
@@ -899,10 +913,16 @@ impl Examples {
                 said: said.clone(),
             }
         };
+        // What a person types is an example already, of nobody's.
+        let is_entered = |run: &Run| {
+            let mut from = run.from.iter();
+            from.any(|of| record.sources[of.source as usize].class == Class::Person)
+        };
         let behind = record.method.len();
         for (run, at) in record.address.iter().zip(&places[behind..]) {
             if let At::Segment(_) = at
                 && !run.from.is_empty()
+                && !is_entered(run)
                 && run.text.as_ref().is_some_and(|text| !text.contains('/'))
             {
                 self.learns(keys(at, None, path), &one(&vec![run.clone()]), better);
@@ -913,6 +933,9 @@ impl Examples {
             entries.extend(all.iter().filter(|of| of.file.is_none()).cloned());
         }
         for entry in entries {
+            if entry.value.iter().any(is_entered) {
+                continue;
+            }
             if let Some(name) = whole(&entry.name) {
                 self.learns(
                     keys(&At::Member(name), None, path),
@@ -924,6 +947,15 @@ impl Examples {
         if let Some(Body::Json { nodes, .. }) = &record.body {
             let nodes = Rc::new(nodes.clone());
             for (at, node) in nodes.iter().enumerate() {
+                let inside = nodes[at + 1..].iter();
+                let inside = inside.take_while(|of| of.depth > node.depth);
+                let has_entered = [node].into_iter().chain(inside).any(|of| match &of.value {
+                    Value::Leaf { runs, .. } => runs.iter().any(is_entered),
+                    Value::Object { .. } | Value::List(_) => false,
+                });
+                if has_entered {
+                    continue;
+                }
                 if let Some(name) = node.name.as_ref().and_then(whole) {
                     let of = Known {
                         of: nodes.clone(),

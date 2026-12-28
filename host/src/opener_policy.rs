@@ -1,8 +1,4 @@
 //! HTML §7.1.3 Cross-origin opener policies: whether a page that another site opens stays in reach of it.
-//!
-//! Residual. Not covered: §7.2.2.1 "window open steps", by which a document in a frame of another origin than the page, where that has one of the
-//! first two of `Policy`, opens windows as if by `noopener`. The next diff builds: the policy of the page beside what is around a document. Absence
-//! shows as: such a frame that is given the window which it opens.
 
 use apiclient_net::Header;
 use fetch_metadata::{Origin, potentially_trustworthy};
@@ -26,6 +22,12 @@ pub struct Stands {
     pub origin: Origin,
     /// Whether it is the `about:blank` that a window begins with.
     pub is_initial: bool,
+}
+
+/// §7.3.1.7 "The rules for choosing a navigable": whether a document of this origin in the page opens windows as if by `noopener`, by which none of
+/// what it opens is among the windows that reach the page.
+pub fn opens_alone(page: &Stands, origin: &Origin) -> bool {
+    page.policy == Policy::SameOrigin && page.origin != *origin
 }
 
 /// §7.1.3.2 "check if COOP values require a browsing context group switch": whether a tab that goes from one document to another leaves the tabs
@@ -106,6 +108,31 @@ mod tests {
                 "a.test",
             );
             assert_eq!(is_alone, is_initial);
+        }
+    }
+
+    #[test]
+    fn a_frame_of_another_origin_opens_windows_alone() {
+        let origin = |host: &str| Origin::Tuple {
+            scheme: "https".to_owned(),
+            host: host.to_owned(),
+            port: None,
+        };
+        let opens = |policy, host| {
+            let page = Stands {
+                policy,
+                origin: origin("a.test"),
+                is_initial: false,
+            };
+            opens_alone(&page, &origin(host))
+        };
+        assert!(opens(Policy::SameOrigin, "b.test") && !opens(Policy::SameOrigin, "a.test"));
+        for policy in [
+            Policy::UnsafeNone,
+            Policy::SameOriginAllowPopups,
+            Policy::NoopenerAllowPopups,
+        ] {
+            assert!(!opens(policy, "b.test"));
         }
     }
 
