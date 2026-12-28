@@ -1855,6 +1855,11 @@ fn a_use_shows_what_another_file_has_as_in_chrome() {
 }
 
 #[test]
+fn a_document_that_one_in_it_opens_keeps_its_origin() {
+    check("opened-from-within");
+}
+
+#[test]
 fn a_reference_of_svg_to_the_page_by_its_address_is_its_own_as_in_chrome() {
     check("svg-own-address");
 }
