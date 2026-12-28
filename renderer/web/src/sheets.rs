@@ -935,12 +935,13 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         |old: &Arc<Styled>| Arc::ptr_eq(&old.rules, &rules) && !held(&old.resolver).is_full();
     if let Some(old) = &old {
         if !(changed.is_some() && is_alike(old)) {
+            let is_full = held(&old.resolver).is_full();
             renderer_base::zz::say(&format!(
                 "U at {:.0} sizes {} examples {} full {} rules {} base {} quirks {} schemes {} fonts {} adopted {} others {} sheets {}",
                 renderer_base::zz::now(),
                 old.sizes == sizes,
                 old.boxes.took_examples(),
-                held(&old.resolver).is_full(),
+                is_full,
                 Arc::ptr_eq(&old.rules, &rules),
                 old.base.as_deref() == base.as_deref(),
                 old.is_quirky == is_quirky,
