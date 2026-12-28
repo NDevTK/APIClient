@@ -3,7 +3,8 @@
 use raster::Tile;
 use raster::filter::{Backdrop, Filter, Filters};
 use raster::list::{
-    Clip, Group, Item, List, Node, Paint, Part, Picture, Place, Run, Shape, Swatch, Transform,
+    Changes, Clip, Group, Item, List, Node, Paint, Part, Picture, Place, Run, Shape, Swatch,
+    Transform,
 };
 use raster::matrix::Matrix;
 use raster::mode::Mode;
@@ -141,8 +142,13 @@ fn kept_from(first: impl FnOnce(&mut List), change: impl FnOnce(&mut List)) -> [
     let (mut before, mut after) = (page(), page());
     first(&mut before);
     change(&mut after);
-    let [old, new] = [&before, &after].map(|list| Picture::new(list, AREA));
-    let [others, items] = [&before, &after].map(|list| 0..list.runs.len());
+    kept_of(&before, &after)
+}
+
+/// The same of any two lists.
+fn kept_of(before: &List, after: &List) -> [usize; 2] {
+    let [old, new] = [before, after].map(|list| Picture::new(list, AREA));
+    let [others, items] = [before, after].map(|list| 0..list.runs.len());
     let changes = new.changes(&items, (&old, &others));
     let [was, group] = [(&old, &others), (&new, &items)].map(|(of, items)| of.last_backdrop(items));
     let below = group
@@ -158,7 +164,7 @@ fn kept_from(first: impl FnOnce(&mut List), change: impl FnOnce(&mut List)) -> [
             bottom: top + TILE,
         };
         let own = drawn(&new, items.len(), part);
-        let changed = new.changed_part(&old, &changes, part);
+        let changed = changes.part(part);
         kept[0] += usize::from(changed.is_none());
         // Beside what changed it is as before, and that alone is as in all of the tile.
         let mut parts = drawn(&old, others.len(), part);
@@ -167,7 +173,7 @@ fn kept_from(first: impl FnOnce(&mut List), change: impl FnOnce(&mut List)) -> [
             parts.put(&drawn(&new, items.len(), changed));
         }
         assert!(own.pixels == parts.pixels, "{part:?}");
-        let is_same = |of| !new.is_changed(&old, of, part);
+        let is_same = |of: &Changes| !of.is_in(part);
         let of = match (group, was) {
             (Some(_), Some(was)) if below.as_ref().is_some_and(is_same) => {
                 kept[1] += 1;
@@ -341,4 +347,161 @@ fn a_clip_may_stand_before_its_parent() {
             "{tiles} {below}"
         );
     }
+}
+
+/// A page of things in rows, some in a group, of which each has its own way to be drawn, and each with nodes of its own.
+#[derive(Clone)]
+struct Things {
+    all: Vec<Thing>,
+    /// What each group does: nothing, an opacity, a blur, a backdrop, a mask.
+    groups: Vec<u32>,
+}
+
+#[derive(Clone)]
+struct Thing {
+    at: [f32; 4],
+    color: [u8; 4],
+    group: Option<usize>,
+    is_cut: bool,
+}
+
+/// Numbers that come one after the other by chance.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, end: usize) -> usize {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        ((self.0 >> 33) % end as u64) as usize
+    }
+
+    fn thing(&mut self, groups: usize) -> Thing {
+        let mut side = |from: usize, to: usize| (from + self.below(to)) as f32 / 2.0;
+        let at = [side(0, 360), side(0, 280), side(8, 80), side(8, 80)];
+        let part = [(); 4].map(|()| self.below(256) as u8);
+        let group = self.below(2 * groups);
+        Thing {
+            at,
+            color: part,
+            group: (group < groups).then_some(group),
+            is_cut: self.below(3) == 0,
+        }
+    }
+
+    fn change(&mut self, of: &mut Things) {
+        let groups = of.groups.len();
+        let at = self.below(of.all.len());
+        match self.below(6) {
+            0 => {
+                let new = self.thing(groups);
+                of.all.insert(at, new);
+            }
+            1 if of.all.len() > 3 => drop(of.all.remove(at)),
+            2 => of.all[at].color[1] ^= 0x7f,
+            3 => of.all[at].at[0] += 7.5,
+            4 => of.groups[at % groups] = self.below(5) as u32,
+            _ => of.all[at].group = self.thing(groups).group,
+        }
+    }
+}
+
+impl Things {
+    /// What is in one group stands together, where the first of it is.
+    fn list(&self) -> List {
+        let mut list = List::default();
+        let shift = |list: &mut List, x| {
+            let matrix = Matrix::shift(x, 0.0);
+            list.transforms.push(Transform {
+                parent: None,
+                matrix,
+            });
+            Some(list.transforms.len() as u32 - 1)
+        };
+        let mut done = vec![false; self.groups.len()];
+        for thing in &self.all {
+            let with = |of: &&Thing| of.group == thing.group && thing.group.is_some();
+            let all: Vec<&Thing> = match thing.group {
+                Some(at) if std::mem::replace(&mut done[at], true) => continue,
+                Some(_) => self.all.iter().filter(with).collect(),
+                None => vec![thing],
+            };
+            let group = thing.group.map(|at| {
+                let transform = shift(&mut list, 0.0).expect("just made");
+                let blur = filters(transform, vec![Filter::Blur(1.5)]);
+                let kind = self.groups[at];
+                list.groups.push(Group {
+                    parent: None,
+                    opacity: if kind == 1 { 0.6 } else { 1.0 },
+                    begins_below: false,
+                    mode: if kind == 4 {
+                        Mode::DstIn
+                    } else {
+                        Mode::SrcOver
+                    },
+                    clip: None,
+                    is_light: false,
+                    filters: (kind == 2).then(|| Box::new(blur.clone())),
+                    backdrop: (kind == 3).then(|| {
+                        let shape = rect([20.0, 10.0, 90.0, 70.0]);
+                        Box::new(Backdrop {
+                            filters: blur,
+                            shape,
+                        })
+                    }),
+                });
+                let own = list.groups.len() as u32 - 1;
+                if kind == 3 {
+                    // An item by which it is met.
+                    let place = [Some(transform), None, Some(own)];
+                    list.runs
+                        .push(item(place, [20.0, 10.0, 90.0, 70.0], [0; 4]));
+                }
+                own
+            });
+            for of in all {
+                let transform = shift(&mut list, 1.5);
+                let clip = of.is_cut.then(|| {
+                    list.clips.push(Clip {
+                        parent: None,
+                        transform,
+                        shape: rect([30.0, 20.0, 120.0, 90.0]),
+                    });
+                    list.clips.len() as u32 - 1
+                });
+                list.runs
+                    .push(item([transform, clip, group], of.at, of.color));
+            }
+        }
+        list
+    }
+}
+
+/// Whatever becomes another in a page, however many things come and go before the others.
+#[test]
+fn a_tile_that_is_kept_is_that_of_the_new_picture() {
+    let mut all = [0; 2];
+    for seed in 0..150 {
+        let mut random = Random(seed);
+        let groups = 1 + random.below(3);
+        let mut page = Things {
+            all: Vec::new(),
+            groups: (0..groups).map(|_| random.below(5) as u32).collect(),
+        };
+        page.all.resize_with(12, || random.thing(groups));
+        let mut before = page.list();
+        for _ in 0..4 {
+            for _ in 0..=random.below(3) {
+                random.change(&mut page);
+            }
+            let after = page.list();
+            let kept = kept_of(&before, &after);
+            all = [all[0] + kept[0], all[1] + 1];
+            before = after;
+        }
+    }
+    // Of 80 tiles.
+    let mean = all[0] / all[1];
+    assert!((20..70).contains(&mean), "{mean}");
 }
