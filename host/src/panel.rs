@@ -17,8 +17,9 @@ use crate::gap_list::GapList;
 use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
 use crate::person_send::Speaker;
 use crate::record_list::{Copied, RecordList};
-use crate::send_form::{Reply, Sent};
+use crate::send_form::{Asks, Reply, Sent};
 use crate::site::Site;
+use crate::solving::Composed;
 use crate::text_edit::TextEdit;
 use crate::text_filter::TextFilter;
 
@@ -186,6 +187,7 @@ impl PanelView {
                 || self.answered_open(answer)
                 || self.answered(zone, answer);
         }
+        turned |= self.api.goes();
         self.api.open_form(store);
         if self.api.take_send() {
             self.ask_send(zone, speakers);
@@ -258,6 +260,24 @@ impl PanelView {
         true
     }
 
+    /// What the Send form asks of the page's solver.
+    pub fn take_asks(&mut self) -> Option<Asks> {
+        self.api.take_asks()
+    }
+
+    /// The solver makes the form's request under this number, or there is none to do it.
+    pub fn composes(&mut self, number: Option<u32>) {
+        if let Some(form) = self.api.form_mut() {
+            form.runs(number);
+        }
+    }
+
+    /// What came of that. Whether the panel shows something else by it.
+    pub fn composed(&mut self, number: u32, came: &Composed) -> bool {
+        let form = self.api.form_mut();
+        form.is_some_and(|form| form.came(number, came.clone()))
+    }
+
     /// The person's sends that are to leave, each with its number.
     pub fn take_sends(&mut self) -> impl Iterator<Item = (u64, Leaving)> + use<> {
         let sends = std::mem::take(&mut self.sends);
@@ -267,13 +287,10 @@ impl PanelView {
     /// The person's send of this number ended.
     pub fn replied(&mut self, n: u64, outcome: Outcome) {
         // A form that the person closed or changed meanwhile asks for no reply.
-        if let Some(form) = self.api.form_mut()
-            && form.sent == Sent::Out(n)
+        if self.api.sent(n, sent_outcome(&outcome))
+            && let Outcome::Redirect(paused) = outcome
         {
-            form.sent = sent_outcome(&outcome);
-            if let Outcome::Redirect(paused) = outcome {
-                self.stopped = Some(paused);
-            }
+            self.stopped = Some(paused);
         }
     }
 
