@@ -1036,6 +1036,11 @@ impl<'s> Pages<'s> {
         std::mem::take(&mut thread(&mut self.interpreter).threw)
     }
 
+    /// How many elements the looks for the largest paint and for shifts of the layout came to so far, on whatever path.
+    pub fn looked(&mut self) -> usize {
+        thread(&mut self.interpreter).looks.came_to
+    }
+
     /// Goes on until the page rests.
     pub fn run(&mut self, world: &mut World, work: &mut Work) -> Rest {
         self.interpreter.stand(&world.mem, Self::path(world));

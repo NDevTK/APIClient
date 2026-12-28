@@ -7,7 +7,7 @@
 //   node testing/window_omnibox_native.mjs --host <apiclient-host> [--log <file>]
 "use strict";
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -16,10 +16,15 @@ import { ADDRESS as BAR, BACK, IS_MAC, TOP, click, command } from './window_plac
 
 const args = hostArguments('window_omnibox_native.mjs', ['host'], ' [--log <file>]');
 const TITLES = { '/': 'home', '/first': 'one page of words', '/second': 'another', '/third': 'one more' };
+const MANY = `<!doctype html><title>many</title><script>onload = () => setTimeout(() => {
+  for (let i = 0; i < 10000; i++) document.title = 'title ' + i;
+  for (let i = 0; i < 10000; i++) { history.pushState(i, '', '/many?' + i); document.title = 'title of ' + i; }
+  setTimeout(() => fetch('/done'), 500); }, 0);</script>`;
 let log = [], all = '';
 const server = createServer((req, res) => {
   if (req.url !== '/favicon.ico') log.push(`GET ${req.url}`);
   res.writeHead(TITLES[req.url] ? 200 : 404, { 'Content-Type': 'text/html' });
+  if (req.url === '/many') return res.end(MANY);
   res.end(`<!doctype html><title>${TITLES[req.url] ?? 'none'}</title><p>${req.url}`);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -53,7 +58,7 @@ async function session(profile, seed, steps, killed = false) {
     const lines = (last + d).split('\n');
     last = lines.pop();
     all += lines.join('\n') + '\n';
-    log.push(...lines.filter((l) => /@ERRORDOCUMENT|@OPENED|panicked/.test(l)));
+    log.push(...lines.filter((l) => /@ERRORDOCUMENT|@OPENED|@CLOSED|panicked/.test(l)));
   });
   host.stdin.on('error', () => { /* it ended, which `close` reads */ });
   const ended = new Promise((r) => host.on('close', (code, signal) => r(signal ?? String(code))));
@@ -121,7 +126,12 @@ await session(profile, `http://${own}/`, [
 await session(profile, `http://${own}/`, [
   ['the session after that', ['drawn'], /GET \/$/],
   ['Ctrl+Shift+T has both windows, each with one page that loads', control(...shift(letter('t'))), /^(?=[^]*GET \/second)(?=[^]*GET \/third)(?=[^]*window 2] @OPENED)/, /google|GET \/first/],
+  ['one of them closes', ['window 2', 'close', 'window 1'], /window 2] @CLOSED/],
 ]);
+const lines = (kind) => readFileSync(join(profile, 'Default', 'History'), 'utf8').split('\n').filter((l) => l.startsWith(kind) && l.includes('/many')).length;
+await session(profile, `http://${own}/many`, [['a page that has the history keep all that it can', ['drawn'], /GET \/done/]]);
+const kept = { visits: lines('visit'), titles: lines('title') };
+rows.push(['has ten visits kept and ten titles for each', kept.visits > 0 && kept.visits <= 10 && kept.titles > 0 && kept.titles <= 10 * kept.visits, JSON.stringify(kept)]);
 server.close(); server.closeAllConnections();
 if (args.log) writeFileSync(args.log, all);
 rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
