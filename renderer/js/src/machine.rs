@@ -429,14 +429,9 @@ impl Machine {
 /// The cells of a machine that begins, its link apart.
 pub fn frame(machine: Machine, operands: &Operands) -> [Value; FRAME] {
     let mut frame = [Value::HOLE; FRAME];
-    begin_with(&mut frame, machine, operands);
-    frame
-}
-
-/// Begins the machine in a frame whose other cells are holes.
-pub fn begin_with(frame: &mut [Value; FRAME], machine: Machine, operands: &Operands) {
-    begin(frame, machine);
+    begin(&mut frame, machine);
     frame[A..A + OPERANDS].copy_from_slice(operands);
+    frame
 }
 
 pub fn begin(frame: &mut [Value; FRAME], machine: Machine) {

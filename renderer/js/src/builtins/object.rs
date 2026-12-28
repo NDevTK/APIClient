@@ -11,7 +11,7 @@ use crate::map::Map;
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row, flag};
 use crate::operate::{self, Kind};
-use crate::property::{Descriptor, Got, Key};
+use crate::property::{Descriptor, Key};
 use crate::proxy;
 use crate::realm::Intrinsic::{
     self, ObjectConstructor as OF, ObjectPrototype as PROTOTYPE, ObjectToText,
@@ -19,28 +19,12 @@ use crate::realm::Intrinsic::{
 use crate::spot::{Sort, Spot};
 use crate::store::{ENUMERABLE, Name, PLAIN};
 use crate::text;
-use crate::unknown::{self, Question, as_unknown};
+use crate::unknown::{self, Question};
 use renderer_content::code::Compare;
 use renderer_heap::{List, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
-    quick(
-        Intrinsic::Global,
-        "Object",
-        1,
-        |call| {
-            let v = call.argument(0);
-            let is_own = [Value::UNDEFINED, Value::object(call.callee)].contains(&call.new_target);
-            if is_own && [Value::UNDEFINED, Value::NULL].contains(&v) {
-                let above = call.mem.get(call.interpreter.realm).object_prototype;
-                return Some(Value::object(call.interpreter.new_object(call.mem, above)));
-            }
-            v.as_object().filter(|_| is_own).map(Value::object)
-        },
-        1,
-        construct,
-    )
-    .constructor(OF, PROTOTYPE),
+    steps(Intrinsic::Global, "Object", 1, 1, construct).constructor(OF, PROTOTYPE),
     steps(OF, "assign", 2, 3, assign),
     steps(OF, "create", 2, 1, create),
     steps(OF, "defineProperties", 2, 4, define_properties),
@@ -115,7 +99,7 @@ pub const NATIVES: &[Native] = &[
     steps(PROTOTYPE, "isPrototypeOf", 1, 1, is_prototype_of),
     steps(PROTOTYPE, "propertyIsEnumerable", 1, 1, is_enumerable),
     steps(PROTOTYPE, "toLocaleString", 0, 1, to_locale_text),
-    quick(PROTOTYPE, "toString", 0, to_text_quickly, 2, to_text).is(ObjectToText),
+    steps(PROTOTYPE, "toString", 0, 2, to_text).is(ObjectToText),
     steps(PROTOTYPE, "valueOf", 0, 0, |s| {
         let r = need!(s.to_object(s.frame[THIS]));
         Next::Return(Value::object(r))
@@ -915,52 +899,24 @@ fn to_text(s: &mut Step<'_, '_>) -> Next {
             }
             let object = s.mem.get(s.object(THIS));
             let name = match object.class() {
+                Class::Array => "Array",
                 Class::Proxy if s.at(IS_ARRAY) == Value::TRUE => "Array",
-                _ => builtin_tag(object),
+                _ if object.is_callable() => "Function",
+                Class::Arguments => "Arguments",
+                Class::Error => "Error",
+                Class::Text => "String",
+                Class::Date => "Date",
+                Class::Regexp => "RegExp",
+                Class::Primitive => match operate::kind(object.own_cell(0)) {
+                    Kind::Number(_) => "Number",
+                    Kind::Boolean(_) => "Boolean",
+                    _ => "Object",
+                },
+                _ => "Object",
             };
             answer(s, name)
         }
     }
-}
-
-/// The "builtinTag" of an object that is no proxy of an array.
-fn builtin_tag(object: &Object) -> &'static str {
-    match object.class() {
-        Class::Array => "Array",
-        _ if object.is_callable() => "Function",
-        Class::Arguments => "Arguments",
-        Class::Error => "Error",
-        Class::Text => "String",
-        Class::Date => "Date",
-        Class::Regexp => "RegExp",
-        Class::Primitive => match operate::kind(object.own_cell(0)) {
-            Kind::Number(_) => "Number",
-            Kind::Boolean(_) => "Boolean",
-            _ => "Object",
-        },
-        _ => "Object",
-    }
-}
-
-fn to_text_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
-    let r = call.this.as_object()?;
-    if call.mem.get(r).is(Class::Proxy) {
-        return None;
-    }
-    let key = Key::Name(Name::TO_STRING_TAG);
-    let tag = match call.interpreter.get(call.mem, r, key) {
-        Got::Value(v) if as_unknown(v).is_some() => return None,
-        Got::Value(v) if text::is_text(v) => Some(v),
-        Got::Value(_) | Got::Absent => None,
-        _ => return None,
-    };
-    let Some(tag) = tag else {
-        let text = format!("[object {}]", builtin_tag(call.mem.get(r)));
-        return Some(call.text(&text));
-    };
-    let (before, after) = (call.text("[object "), call.text("]"));
-    let v = call.join(before, tag).ok()?;
-    call.join(v, after).ok()
 }
 
 /// §20.1.3.8.1 get Object.prototype.__proto__.
