@@ -2,9 +2,10 @@
 // one in a frame of b.test. The pointer opens them, goes over them, chooses in them, leaves them and presses beside them, and keys do, and
 // the pixels of the screen behind each act are compared with those of Chrome's window with its list over it, and the events that each document
 // heard. No list here reaches beyond the window, where Chrome's may go and the host's does not. `--pictures <dir>` keeps the two pictures of
-// each step that differs, as PPM files.
+// each step that differs, as PPM files. The suggestions of a `datalist` are a window of Chrome's own, with looks of its own: of these the events
+// are compared alone, and Chrome gets the keys from the X server, since those of the DevTools protocol pass by that window.
 //
-//   node testing/pickers_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>] [--of page|dates|colours]
+//   node testing/pickers_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>] [--of page|dates|colours|suggestions]
 "use strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -14,11 +15,17 @@ import { chromeWindow } from './chrome_window.mjs';
 import { hostArguments, hostSession, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
-const args = hostArguments('pickers_native.mjs', ['chrome', 'host'], ' [--pictures <dir>] [--of page|dates|colours]');
+const args = hostArguments('pickers_native.mjs', ['chrome', 'host'], ' [--pictures <dir>] [--of page|dates|colours|suggestions]');
 const rows = [];
 const SIZE = [800, 620];
-const KEYS = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Tab: 9, End: 35, Space: 32, F4: 115, t: 84, 1: 49, 3: 51, a: 65 };
-const TEXTS = { Enter: '\r', Space: ' ', t: 't', q: 'q', 1: '1', 3: '3', a: 'a' };
+const KEYS = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Tab: 9, End: 35, Space: 32, F4: 115, t: 84, 1: 49, 3: 51, a: 65, b: 66, Backspace: 8, PageDown: 34, PageUp: 33 };
+const TEXTS = { Enter: '\r', Space: ' ', t: 't', q: 'q', 1: '1', 3: '3', a: 'a', b: 'b' };
+
+/* The keycodes of an evdev keyboard, for the suites whose keys Chrome gets from the X server. */
+const CODES = { ArrowDown: 116, ArrowUp: 111, Enter: 36, Escape: 9, Tab: 23, a: 38, b: 56, Backspace: 22, PageDown: 117, PageUp: 112, q: 24 };
+const APART = ['suggestions'];
+/* The picker of a colour has no pipette here yet, and Chrome's without it is another state of the same resource. */
+const FLAGS = ['--disable-features=EyeDropper'];
 
 const NOTES = `<script>const noted = [];
 for (const kind of ["pointerdown", "pointerup", "mousedown", "mouseup", "mousemove", "mouseout", "click", "wheel", "keydown", "keypress", "keyup", "input", "change", "focus", "blur"])
@@ -43,6 +50,10 @@ const PAGES = {
 <input id=a type=color value=#3366cc style="left:40px;top:40px"><input id=b type=color style="left:140px;top:40px" list=l><input id=c type=color value=#123456 disabled style="left:240px;top:40px">
 <input id=d type=color value=#ff0000 style="left:340px;top:40px;color-scheme:dark"><input id=e type=color value=#abcdef style="left:440px;top:40px;width:120px;height:60px;border-radius:9px;padding:0;border:3px solid green">
 <datalist id=l><option value=#ff0000><option value=#00ff00><option value=#ffff00><option value=#0000ff><option value=#808080><option value=#c0ffee></datalist>`,
+  suggestions: `<!doctype html><title>suggestions</title><style>body { margin: 0; font: 16px Arial; background: #eef } input { position: absolute }</style><body>${NOTES}
+<input id=a list=l style="left:40px;top:40px"><input id=b list=l value=b style="left:260px;top:40px;width:80px;font:20px serif"><input id=c type=number list=n style="left:380px;top:40px"><input id=e type=email multiple list=m style="left:40px;top:440px"><input id=f list=l readonly style="left:300px;top:440px">
+<datalist id=l><option value=Apple><option value=Banana label="A yellow one"><option value=apricot>stone fruit<option disabled value=Avocado><option value="Black currant"><option value=Cherry label=Cherry><option value=><option value=Blueberry></datalist>
+<datalist id=n><option value=1><option value=10 label=ten><option value=25><option value=100></datalist><datalist id=m><option value="a@b.example"><option value="c@d.example"></datalist>`,
   inner: `<!doctype html><body style="margin:0;background:#fed">${NOTES}<select id=g style="left:20px;top:20px;position:absolute"><option>in a frame<option>over what is around it<option>and more</select>`,
 };
 /* What the person does before each picture. */
@@ -124,12 +135,31 @@ const SUITES = { page: [
   ['left', ['key Escape']],
   ['swatches', ['move 160 52', 'press', 'release']],
   ['over one', ['move 172 104']],
-  ['by keys', ['key ArrowRight', 'key ArrowDown']],
+  // Chrome shows the digits of a swatch beside a pointer that rests on it.
+  ['by keys', ['move 230 130', 'key ArrowRight', 'key ArrowDown']],
   ['all others', ['move 172 156', 'press', 'release']],
   ['one of them', ['move 260 90', 'press', 'release', 'key Enter']],
   ['a swatch', ['move 160 52', 'press', 'release', 'move 198 104', 'press', 'release']],
   ['a dark one', ['move 360 52', 'press', 'release']],
   ['a last press', ['move 200 500', 'press', 'release']],
+], suggestions: [
+  ['suggestions', []],
+  ['a field', ['move 100 50', 'press', 'release']],
+  ['the second', ['key ArrowDown', 'key ArrowDown']],
+  ['taken', ['key Enter']],
+  ['opened by a key', ['key ArrowDown']],
+  ['left', ['key Escape']],
+  ['written in', ['key Backspace', 'key Backspace', 'key Backspace', 'key Backspace', 'key Backspace']],
+  ['the last', ['key ArrowUp']],
+  ['taken by Tab', ['key Tab']],
+  ['one by the pointer', ['key Tab', 'key Tab', 'move 100 50', 'press', 'release', 'key Backspace', 'move 100 90']],
+  ['chosen', ['press', 'release']],
+  ['by its label', ['move 300 50', 'press', 'release', 'key Backspace', 'key a']],
+  ['pages', ['key PageDown', 'key PageUp']],
+  ['pressed beside it', ['move 300 400', 'press', 'release']],
+  ['a number', ['move 420 50', 'press', 'release', 'key ArrowDown', 'key ArrowDown', 'key Enter']],
+  ['addresses', ['move 100 450', 'press', 'release', 'key ArrowUp', 'key Enter']],
+  ['one that is locked', ['move 340 450', 'press', 'release', 'key ArrowDown']],
 ] };
 
 let said = new Map(), port;
@@ -155,10 +185,13 @@ const seed = `http://a.test:${port}/${page}`;
 const documents = page === 'page' ? ['/page', '/inner'] : [`/${page}`];
 const ended = () => said.size === documents.length;
 said = new Map();
-const { send, pointer, corner, stop } = await chromeWindow(args.chrome, SIZE);
+const { send, pointer, corner, stop } = await chromeWindow(args.chrome, SIZE, FLAGS);
+const isApart = APART.includes(page);
 const key = async (name) => {
+  if (isApart) { for (const isDown of [true, false]) { await pointer.key(CODES[name], isDown); await nap(40); } return; }
   const typed = { key: name === 'Space' ? ' ' : name, code: codeOf(name), windowsVirtualKeyCode: KEYS[name] ?? 81 };
   await send('Input.dispatchKeyEvent', { type: TEXTS[name] ? 'keyDown' : 'rawKeyDown', ...typed, text: TEXTS[name] });
+  await nap(40);
   await send('Input.dispatchKeyEvent', { type: 'keyUp', ...typed });
 };
 await pointer.move(0, 0);
@@ -195,19 +228,21 @@ const lines = steps.flatMap(([, acts], i) => [...acts.flatMap((act) => [moved(ac
 writeFileSync(script, ['wait 500', 'key F12 F12 123', `resize ${SIZE[0]} ${SIZE[1] + TOP}`, 'wait 8000', ...lines, 'key q KeyQ 81 q', 'wait 60000'].join('\n') + '\n');
 last = await hostSession(args, seed, { done: ended, ms: 90000, extra: ['--scripted-window', script] });
 
+const save = (i, ...both) => both.forEach((of, who) => writeFileSync(join(args.pictures, `${page}-${i}-${['chrome', 'host'][who]}.ppm`), Buffer.concat([Buffer.from(`P6\n${SIZE.join(' ')}\n255\n`), of])));
 for (const [i, [name]] of steps.entries()) {
   if (!existsSync(file(i))) { rows.push([`${page}: ${name}`, false, 'no picture']); continue; }
   const bytes = readFileSync(file(i)), head = /^P6\s(\d+)\s(\d+)\s255\s/.exec(bytes.subarray(0, 40).toString('latin1'));
   const own = bytes.subarray(head[0].length + SIZE[0] * TOP * 3), want = chrome.get(name);
   let differs = 0, most = 0, first = null;
-  // Chrome's toolbar has a shadow over the first rows, and the corners of its list's own window are darker by 14.
+  // Chrome's toolbar has a shadow over the first rows, and the corners of a picker's own window have another colour below them than the page.
   for (let p = SIZE[0] * 8; p < SIZE[0] * SIZE[1]; p++) {
     const by = Math.max(...[0, 1, 2].map((k) => Math.abs(own[p * 3 + k] - want[p * 3 + k])));
     if (by > 14) { differs++; first ??= [p % SIZE[0], Math.floor(p / SIZE[0])]; }
     most = Math.max(most, by);
   }
-  rows.push([`${page}: ${name}`, differs === 0, `${differs} pixels differ, by at most ${most}${first ? `, first at ${first}` : ''}`]);
-  if (differs && args.pictures) for (const [who, of] of [['chrome', want], ['host', own]]) writeFileSync(join(args.pictures, `${page}-${i}-${who}.ppm`), Buffer.concat([Buffer.from(`P6\n${SIZE.join(' ')}\n255\n`), of]));
+  if (isApart) { if (args.pictures) save(i, want, own); continue; }
+  rows.push([`${page}: ${name}`, differs === 0 || differs <= 4 && most <= 26, `${differs} pixels differ, by at most ${most}${first ? `, first at ${first}` : ''}`]);
+  if (differs && args.pictures) save(i, want, own);
 }
 rmSync(dir, { recursive: true, force: true });
 // The move that a page hears as its list closes comes before or behind the key that goes up then, in either browser, and

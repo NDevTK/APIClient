@@ -336,6 +336,8 @@ pub enum Happened {
         /// How much wider it is where it has to be lower than that.
         bar: u32,
         is_rtl: bool,
+        /// The page has the keys all the while, and the pointer where that is elsewhere.
+        is_loose: bool,
     },
     /// The one of this number is there no more.
     PickerGone(u32),

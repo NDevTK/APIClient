@@ -8,7 +8,7 @@ use crate::frames::{self, Frame};
 use crate::member::web;
 use crate::target::OUTSIDE;
 use crate::visit::{self, Happened};
-use crate::{others, tasks, temporal, window};
+use crate::{others, picker, tasks, temporal, window};
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
 use renderer_dom::node::{self, Node};
@@ -68,7 +68,9 @@ pub fn attends(s: &mut Step<'_, '_>) -> Next {
         return gets(s, new);
     }
     let old = focused(s.interpreter, s.mem);
-    if old == Some(new) || !frames::is_alive(s.mem, new) {
+    // The document of a picker has the focus in it while the page keeps its own.
+    let is_there = old == Some(new) || picker::is_own(s.interpreter, s.mem);
+    if is_there || !frames::is_alive(s.mem, new) {
         return Next::Return(Value::UNDEFINED);
     }
     let is_left = s.at(B) == Value::TRUE;

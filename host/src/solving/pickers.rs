@@ -21,6 +21,8 @@ pub(super) struct Picker {
     number: u32,
     /// What it is to the renderer, once the window has a place for it.
     document: Option<Document>,
+    /// Its page has the keys all the while.
+    is_loose: bool,
 }
 
 impl Picker {
@@ -45,6 +47,7 @@ impl Solving {
             root,
             number: asked.number,
             document: None,
+            is_loose: asked.is_loose,
         });
         if !is_active {
             self.leaves_picker();
@@ -70,6 +73,7 @@ impl Solving {
             size: [asked.size.width, asked.size.height],
             bar: asked.bar,
             is_rtl: asked.is_rtl,
+            is_loose: asked.is_loose,
         })
     }
 
@@ -133,7 +137,7 @@ impl Solving {
 
     /// Where the keys go that this page would have: to the picker, which has them as long as it is open.
     pub(super) fn picker_with_keys(&self, page: PageId) -> Option<Root> {
-        let own = self.picker.as_ref()?;
+        let own = self.picker.as_ref().filter(|own| !own.is_loose)?;
         let document = own.document?;
         (self.top_of(own.root.0) == self.top_of(page)).then_some((own.root.0, document))
     }
