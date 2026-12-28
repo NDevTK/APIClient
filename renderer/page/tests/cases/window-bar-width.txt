@@ -1,0 +1,9 @@
+# Google Chrome for Testing 159.0.8154.112
+ 285 135
+html { scrollbar-width: none } 300 150
+html { scrollbar-width: thin } 290 140
+body { scrollbar-width: none } 285 135
+body { scrollbar-width: thin; overflow: scroll } 285 135
+html { scrollbar-width: none; overflow: scroll } 300 150
+html { scrollbar-width: thin; zoom: 2 } 290 140
+later 300

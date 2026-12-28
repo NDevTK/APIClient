@@ -1,9 +1,5 @@
 //! The picture of a page that rests, as a list for who draws it (docs/renderer-design.md §15 "The display list"). A frame's document is
 //! painted behind that of its container and laid into its box.
-//!
-//! Residual. Not covered: the document of a frame that another renderer has where the frame is in a transform that does more than move it, or in
-//! one group with something else, by an opacity, a filter, a mask or a blending. The next diff builds: the picture of such a frame through a
-//! matrix in the window. Absence shows as: an embedded player that is empty as its box fades in.
 
 use crate::{Pages, selected, tasks};
 use raster::list::{Moves, Node as Space};

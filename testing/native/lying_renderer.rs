@@ -9,7 +9,7 @@
 mod hosts;
 
 use apiclient_messages::picture::{
-    Area, Backdrop, Cut, Embed, Frame, Ground, Layer, Number, Scroller, Step, Tile,
+    Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile,
 };
 use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::Long;
@@ -259,6 +259,8 @@ fn drawn(number: u32) -> ToHost {
             tiles: none(),
             backdrops: none(),
             embeds: none(),
+            map: None,
+            groups: none(),
         },
     }
 }
@@ -1279,7 +1281,7 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
     let embed = |layer: u32, at: Number| Embed {
         layer,
         window: Navigable(1),
-        at: [at; 2],
+        map: [Number(1.0), at, at, most, at, at],
         width: u32::MAX,
         height: u32::MAX,
         cut: far.clone(),
@@ -1320,6 +1322,13 @@ fn lying_picture(place: usize, number: u32) -> ToHost {
             });
             frame.tiles = List::new(tiles.collect()).expect("as many as there may be");
             frame.backdrops = all(backdrop(number % 32));
+            frame.map = Some([most; 6]);
+            let groups = (0..32).map(|first| Group {
+                first,
+                end: first + 1,
+                opacity: most,
+            });
+            frame.groups = List::new(groups.collect()).expect("as many as there may be");
             frame.embeds = all(embed(
                 31,
                 if number % 2 == 0 {

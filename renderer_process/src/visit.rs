@@ -480,12 +480,10 @@ fn points(of: &told::Pointer) -> Pointer {
         act: match of.act {
             told::Act::Move => Act::Move,
             told::Act::Leave => Act::Leave,
-            // Residual. Not covered: a document that hears where the pointer is and of no move. The next diff builds: that act in the page's own.
-            // Absence shows as: a move behind a drag out of a frame that Chrome has none of.
-            told::Act::Over => Act::Move,
+            told::Act::Over => Act::Over,
             told::Act::Press { button, clicks } => Act::Press(button, clicks),
             told::Act::Release { button, clicks } => Act::Release(button, clicks),
-            told::Act::Wheel { by } => Act::Wheel(pair(by)),
+            told::Act::Wheel { by, scrolls } => Act::Wheel(pair(by), pair(scrolls)),
         },
         at: pair(of.at),
         screen: pair(of.screen),
