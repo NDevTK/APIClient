@@ -278,7 +278,8 @@ fn pop(mem: &mut Mem, r: Ref<Loop>) -> Option<Value> {
     Some(first)
 }
 
-fn time(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+/// What its clock shows, in milliseconds since 1970.
+pub fn time(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     mem.get(interpreter.path).time
 }
 
