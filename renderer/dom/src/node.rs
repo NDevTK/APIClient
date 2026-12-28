@@ -129,7 +129,8 @@ record! {
         /// How many of the changes were of children, and how many of an attribute that a live collection goes by: see `Changes::of_rows`.
         rows: u32,
         named: u32,
-        more: u32,
+        /// The number of the last change when nodes last came from another document, where theirs were noted.
+        came: u32,
         /// Two words for each entry, by their numbers: the node, which it does not keep, and four times the number of its change with its
         /// `Change`. A node has its last change of each sort, and may have earlier ones until the log is gone through: it is as long as so
         /// many nodes changed, however often they did.
@@ -1607,6 +1608,7 @@ impl Changes {
         let to = mem.edit(Changes::of(mem, to));
         to.rows = to.rows.max(was[0]).wrapping_add(1);
         to.named = to.named.max(was[1]).wrapping_add(1);
+        to.came = to.count;
     }
 
     /// Whether something in the tree of `root` changed since the change number `seen` of its document, or may have: more changes than a few are
@@ -1616,6 +1618,9 @@ impl Changes {
         const CLIMBS: u32 = 512;
         let changes = mem.get(Changes::of(mem, mem.get(root).owner()));
         let is_new = |number: u32| (number.wrapping_sub(seen) as i32) > 0;
+        if changes.came == seen || is_new(changes.came) {
+            return true;
+        }
         let mut climbs = 0;
         for behind in 0..=MOST {
             let entry = Changes::entry(mem, *changes.log, behind);
