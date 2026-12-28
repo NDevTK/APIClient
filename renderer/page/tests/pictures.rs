@@ -463,17 +463,28 @@ fn the_top_layer_is_painted_over_all_else() {
     check(markup, include_str!("pictures/layers.txt"), 0);
 }
 
-/// An element out of the document asked for the file first, so that the style has no request of its own.
+/// An element out of the document asked for the file first, so that the style has no request of its own. The page is painted before that comes,
+/// and before the style asks or behind it.
 #[test]
 fn a_background_is_seen_when_the_image_of_an_element_comes() {
+    for asks_first in [true, false] {
+        background_of_an_element(asks_first);
+    }
+}
+
+fn background_of_an_element(asks_first: bool) {
     let markup = "<!doctype html><style>div { background: url(https://a.test/i); height: 9px }</style><div></div>
         <script>new Image().src = 'https://a.test/i'</script>";
     let store = renderer_page::asked_store();
     let mut opened = Opened::new(&store, markup);
     opened.run(&store);
-    // The frame in which the style asks.
-    opened.pages.pass(&mut opened.world, 17.0);
-    opened.run(&store);
+    let frame = |opened: &mut Opened<'_>| {
+        opened.pages.pass(&mut opened.world, 17.0);
+        opened.run(&store);
+    };
+    if asks_first {
+        frame(&mut opened);
+    }
     let images = |opened: &mut Opened<'_>| {
         let list = opened.painted(1 << 20);
         let is_image =
@@ -487,6 +498,9 @@ fn a_background_is_seen_when_the_image_of_an_element_comes() {
     let file = Answer::Image(ImageFile::of([200, 9], 1));
     opened.pages.answer(&mut opened.world, id, id, file);
     opened.run(&store);
+    if !asks_first {
+        frame(&mut opened);
+    }
     assert_eq!(images(&mut opened), 1);
 }
 
