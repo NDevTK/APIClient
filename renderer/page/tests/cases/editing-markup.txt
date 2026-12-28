@@ -1,0 +1,714 @@
+# Google Chrome for Testing 159.0.8154.112
+a|b
+  insertHTML x true "axb" 0:2 input  null  false
+|
+  insertHTML x true "x" 0:1 input  null  false
+a[b]c
+  insertHTML x true "axc" 0:2 input  null  false
+<p>a|b</p>
+  insertHTML x true "<p>axb</p>" 0.0:2 input  null  false
+<p>ab|</p>
+  insertHTML x true "<p>abx</p>" 0.0:3 input  null  false
+<p>|<br></p>
+  insertHTML x true "<p>x</p>" 0.0:1 input  null  false
+<p>|ab</p>
+  insertHTML x true "<p>xab</p>" 0.0:1 input  null  false
+<b>a|b</b>
+  insertHTML x true "<b>a</b>x<b>b</b>" 1:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML x true "<ul><li>axb</li></ul>" 0.0.0:2 input  null  false
+<ul><li>a|</ul>
+  insertHTML x true "<ul><li>ax</li></ul>" 0.0.0:2 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML x true "<p>axd</p>" 0.0:2 input  null  false
+<pre>a|b</pre>
+  insertHTML x true "<pre>axb</pre>" 0.0:2 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML x true "<p style=\"color:red\">axb</p>" 0.0:2 input  null  false
+<h1>a|b</h1>
+  insertHTML x true "<h1>axb</h1>" 0.0:2 input  null  false
+<table><tr><td>a|</table>
+  insertHTML x true "<table><tbody><tr><td>ax</td></tr></tbody></table>" 0.0.0.0.0:2 input  null  false
+<a href=x>a|b</a>
+  insertHTML x true "<a href=\"x\">axb</a>" 0.0:2 input  null  false
+a|b
+  insertHTML <b>x</b> true "a<b>x</b>b" 1.0:1 input  null  false
+|
+  insertHTML <b>x</b> true "<b>x</b>" 0.0:1 input  null  false
+a[b]c
+  insertHTML <b>x</b> true "a<b>x</b>c" 1.0:1 input  null  false
+<p>a|b</p>
+  insertHTML <b>x</b> true "<p>a<b>x</b>b</p>" 0.1.0:1 input  null  false
+<p>ab|</p>
+  insertHTML <b>x</b> true "<p>ab<b>x</b></p>" 0.1.0:1 input  null  false
+<p>|<br></p>
+  insertHTML <b>x</b> true "<p><b>x</b></p>" 0.0.0:1 input  null  false
+<p>|ab</p>
+  insertHTML <b>x</b> true "<p><b>x</b>ab</p>" 0.0.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <b>x</b> true "<b>a</b><b>x</b><b>b</b>" 1.0:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <b>x</b> true "<ul><li>a<b>x</b>b</li></ul>" 0.0.1.0:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML <b>x</b> true "<ul><li>a<b>x</b></li></ul>" 0.0.1.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <b>x</b> true "<p>a<b>x</b>d</p>" 0.1.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML <b>x</b> true "<pre>a<b>x</b>b</pre>" 0.1.0:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <b>x</b> true "<p style=\"color:red\">a<b>x</b>b</p>" 0.1.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <b>x</b> true "<h1>a<b>x</b>b</h1>" 0.1.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <b>x</b> true "<table><tbody><tr><td>a<b>x</b></td></tr></tbody></table>" 0.0.0.0.1.0:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <b>x</b> true "<a href=\"x\">a<b>x</b>b</a>" 0.1.0:1 input  null  false
+a|b
+  insertHTML <p>x</p> true "axb<br>" 0:2 input  null  false
+|
+  insertHTML <p>x</p> true "<p>x</p>" 0.0:1 input  null  false
+a[b]c
+  insertHTML <p>x</p> true "axc<br>" 0:2 input  null  false
+<p>a|b</p>
+  insertHTML <p>x</p> true "<p>axb</p>" 0.0:2 input  null  false
+<p>ab|</p>
+  insertHTML <p>x</p> true "<p>abx</p>" 0.0:3 input  null  false
+<p>|<br></p>
+  insertHTML <p>x</p> true "<p>x</p>" 0.0:1 input  null  false
+<p>|ab</p>
+  insertHTML <p>x</p> true "<p>xab</p>" 0.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <p>x</p> true "<b>a</b>x<b>b</b><br>" 1:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <p>x</p> true "<ul><li>axb<br></li></ul>" 0.0.0:2 input  null  false
+<ul><li>a|</ul>
+  insertHTML <p>x</p> true "<ul><li>ax</li></ul>" 0.0.0:2 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <p>x</p> true "<p>axd</p>" 0.0:2 input  null  false
+<pre>a|b</pre>
+  insertHTML <p>x</p> true "<pre>axb<br></pre>" 0.0:2 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <p>x</p> true "<p style=\"color:red\">axb</p>" 0.0:2 input  null  false
+<h1>a|b</h1>
+  insertHTML <p>x</p> true "<h1>axb</h1>" 0.0:2 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <p>x</p> true "<table><tbody><tr><td>ax</td></tr></tbody></table>" 0.0.0.0.0:2 input  null  false
+<a href=x>a|b</a>
+  insertHTML <p>x</p> true "<a href=\"x\">a<a href=\"x\"><p style=\"display: inline !important;\">x</p></a><a href=\"x\">b</a><br></a>" 0.1.0.0:1 input  null  false
+a|b
+  insertHTML <p>x</p><p>y</p> true "ax<br>yb" 2:1 input  null  false
+|
+  insertHTML <p>x</p><p>y</p> true "<p>x</p><p>y</p>" 1.0:1 input  null  false
+a[b]c
+  insertHTML <p>x</p><p>y</p> true "ax<br>yc" 2:1 input  null  false
+<p>a|b</p>
+  insertHTML <p>x</p><p>y</p> true "<p>ax</p><p>yb</p>" 1.0:1 input  null  false
+<p>ab|</p>
+  insertHTML <p>x</p><p>y</p> true "<p>abx</p><p>y</p>" 1.0:1 input  null  false
+<p>|<br></p>
+  insertHTML <p>x</p><p>y</p> true "<p>x</p><p>y</p>" 1.0:1 input  null  false
+<p>|ab</p>
+  insertHTML <p>x</p><p>y</p> true "<p>x</p><p>yab</p>" 1.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <p>x</p><p>y</p> true "<b>a</b>x<b><br></b><br>y<b>b</b>" 4:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <p>x</p><p>y</p> true "<ul><li>ax<br>yb</li></ul>" 0.0.2:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML <p>x</p><p>y</p> true "<ul><li>ax<p>y</p></li></ul>" 0.0.1.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <p>x</p><p>y</p> true "<p>ax</p><p>yd</p>" 1.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML <p>x</p><p>y</p> true "<pre>ax<br>yb</pre>" 0.2:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <p>x</p><p>y</p> true "<p style=\"color:red\">ax</p><p style=\"color:red\">yb</p>" 1.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <p>x</p><p>y</p> true "<h1>ax</h1><h1>yb</h1>" 1.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <p>x</p><p>y</p> true "<table><tbody><tr><td>ax<p>y</p></td></tr></tbody></table>" 0.0.0.0.1.0:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <p>x</p><p>y</p> true "<a href=\"x\">a<a href=\"x\"><p style=\"display: inline !important;\">x<br></p></a><a href=\"x\"><p style=\"display: inline !important;\">y</p></a>b</a>" 0.2.0.0:1 input  null  false
+a|b
+  insertHTML <div>x</div> true "axb<br>" 0:2 input  null  false
+|
+  insertHTML <div>x</div> true "<div>x</div>" 0.0:1 input  null  false
+a[b]c
+  insertHTML <div>x</div> true "axc<br>" 0:2 input  null  false
+<p>a|b</p>
+  insertHTML <div>x</div> true "<p>axb</p>" 0.0:2 input  null  false
+<p>ab|</p>
+  insertHTML <div>x</div> true "<p>abx</p>" 0.0:3 input  null  false
+<p>|<br></p>
+  insertHTML <div>x</div> true "<div>x</div>" 0.0:1 input  null  false
+<p>|ab</p>
+  insertHTML <div>x</div> true "<p>xab</p>" 0.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <div>x</div> true "<b>a</b>x<b>b</b><br>" 1:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <div>x</div> true "<ul><li>axb<br></li></ul>" 0.0.0:2 input  null  false
+<ul><li>a|</ul>
+  insertHTML <div>x</div> true "<ul><li>ax</li></ul>" 0.0.0:2 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <div>x</div> true "<p>axd</p>" 0.0:2 input  null  false
+<pre>a|b</pre>
+  insertHTML <div>x</div> true "<pre>axb<br></pre>" 0.0:2 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <div>x</div> true "<p style=\"color:red\">axb</p>" 0.0:2 input  null  false
+<h1>a|b</h1>
+  insertHTML <div>x</div> true "<h1>axb</h1>" 0.0:2 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <div>x</div> true "<table><tbody><tr><td>ax</td></tr></tbody></table>" 0.0.0.0.0:2 input  null  false
+<a href=x>a|b</a>
+  insertHTML <div>x</div> true "<a href=\"x\">a<a href=\"x\"><div style=\"display: inline !important;\">x</div></a><a href=\"x\">b</a><br></a>" 0.1.0.0:1 input  null  false
+a|b
+  insertHTML x<br>y true "ax<br>yb" 2:1 input  null  false
+|
+  insertHTML x<br>y true "x<br>y" 2:1 input  null  false
+a[b]c
+  insertHTML x<br>y true "ax<br>yc" 2:1 input  null  false
+<p>a|b</p>
+  insertHTML x<br>y true "<p>ax<br>yb</p>" 0.2:1 input  null  false
+<p>ab|</p>
+  insertHTML x<br>y true "<p>abx</p>y" 1:1 input  null  false
+<p>|<br></p>
+  insertHTML x<br>y true "<p>x<br>y</p>" 0.2:1 input  null  false
+<p>|ab</p>
+  insertHTML x<br>y true "x<br><p>yab</p>" 2.0:1 input  null  false
+<b>a|b</b>
+  insertHTML x<br>y true "<b>a</b>x<br>y<b>b</b>" 3:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML x<br>y true "<ul><li>ax<br>yb</li></ul>" 0.0.2:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML x<br>y true "<ul><li>ax<br>y</li></ul>" 0.0.2:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML x<br>y true "<p>ax</p><p>yd</p>" 1.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML x<br>y true "<pre>ax<br>yb</pre>" 0.2:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML x<br>y true "<p style=\"color:red\">ax<br>yb</p>" 0.2:1 input  null  false
+<h1>a|b</h1>
+  insertHTML x<br>y true "<h1>ax<br>yb</h1>" 0.2:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML x<br>y true "<table><tbody><tr><td>ax<br>y</td></tr></tbody></table>" 0.0.0.0.2:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML x<br>y true "<a href=\"x\">ax<br>yb</a>" 0.2:1 input  null  false
+a|b
+  insertHTML <ul><li>x<li>y</ul> true "a<ul><li>x</li><li>y</li></ul>b" 1.1.0:1 input  null  false
+|
+  insertHTML <ul><li>x<li>y</ul> true "<ul><li>x</li><li>y</li></ul>" 0.1.0:1 input  null  false
+a[b]c
+  insertHTML <ul><li>x<li>y</ul> true "a<ul><li>x</li><li>y</li></ul>c" 1.1.0:1 input  null  false
+<p>a|b</p>
+  insertHTML <ul><li>x<li>y</ul> true "<p>a</p><ul><li>x</li><li>y</li></ul><p>b</p>" 1.1.0:1 input  null  false
+<p>ab|</p>
+  insertHTML <ul><li>x<li>y</ul> true "<p>ab</p><ul><li>x</li><li>y</li></ul>" 1.1.0:1 input  null  false
+<p>|<br></p>
+  insertHTML <ul><li>x<li>y</ul> true "<ul><li>x</li><li>y</li></ul>" 0.1.0:1 input  null  false
+<p>|ab</p>
+  insertHTML <ul><li>x<li>y</ul> true "<ul><li>x</li><li>y</li></ul><p>ab</p>" 0.1.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <ul><li>x<li>y</ul> true "<b>a</b><ul><li>x</li><li>y</li></ul><b>b</b>" 1.1.0:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <ul><li>x<li>y</ul> true "<ul><li>a</li><li>x</li><li>y</li><li>b</li></ul>" 0.2.0:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML <ul><li>x<li>y</ul> true "<ul><li>a</li><li>x</li><li>y</li></ul>" 0.2.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <ul><li>x<li>y</ul> true "<p>a</p><ul><li>x</li><li>y</li></ul><p>d</p>" 1.1.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML <ul><li>x<li>y</ul> true "<pre>a<ul><li>x</li><li>y</li></ul>b</pre>" 0.1.1.0:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <ul><li>x<li>y</ul> true "<p style=\"color:red\">a</p><ul><li>x</li><li>y</li></ul><p style=\"color:red\">b</p>" 1.1.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <ul><li>x<li>y</ul> true "<h1>a</h1><ul><li>x</li><li>y</li></ul><h1>b</h1>" 1.1.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <ul><li>x<li>y</ul> true "<table><tbody><tr><td>a<ul><li>x</li><li>y</li></ul></td></tr></tbody></table>" 0.0.0.0.1.1.0:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <ul><li>x<li>y</ul> true "<a href=\"x\">a<ul><li>x</li><li>y</li></ul>b</a>" 0.1.1.0:1 input  null  false
+a|b
+  insertHTML <li>x</li> true "a<li>x</li>b" 1.0:1 input  null  false
+|
+  insertHTML <li>x</li> true "<li>x</li>" 0.0:1 input  null  false
+a[b]c
+  insertHTML <li>x</li> true "a<li>x</li>c" 1.0:1 input  null  false
+<p>a|b</p>
+  insertHTML <li>x</li> true "<p>a</p><li>x</li><p>b</p>" 1.0:1 input  null  false
+<p>ab|</p>
+  insertHTML <li>x</li> true "<p>ab</p><li>x</li>" 1.0:1 input  null  false
+<p>|<br></p>
+  insertHTML <li>x</li> true "<li>x</li>" 0.0:1 input  null  false
+<p>|ab</p>
+  insertHTML <li>x</li> true "<li>x</li><p>ab</p>" 0.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <li>x</li> true "<b>a</b><li>x</li><b>b</b>" 1.0:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <li>x</li> true "<ul><li>a</li><li>x</li><li>b</li></ul>" 0.1.0:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML <li>x</li> true "<ul><li>a</li><li>x</li></ul>" 0.1.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <li>x</li> true "<p>a</p><li>x</li><p>d</p>" 1.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML <li>x</li> true "<pre>a<li>x</li>b</pre>" 0.1.0:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <li>x</li> true "<p style=\"color:red\">a</p><li>x</li><p style=\"color:red\">b</p>" 1.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <li>x</li> true "<h1>a</h1><li>x</li><h1>b</h1>" 1.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <li>x</li> true "<table><tbody><tr><td>a<li>x</li></td></tr></tbody></table>" 0.0.0.0.1.0:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <li>x</li> true "<a href=\"x\">a<li>x</li>b</a>" 0.1.0:1 input  null  false
+a|b
+  insertHTML <img> true "a<img>b" :2 input  null  false
+|
+  insertHTML <img> true "<img>" :1 input  null  false
+a[b]c
+  insertHTML <img> true "a<img>c" :2 input  null  false
+<p>a|b</p>
+  insertHTML <img> true "<p>a<img>b</p>" 0:2 input  null  false
+<p>ab|</p>
+  insertHTML <img> true "<p>ab<img></p>" 0:2 input  null  false
+<p>|<br></p>
+  insertHTML <img> true "<p><img></p>" 0:1 input  null  false
+<p>|ab</p>
+  insertHTML <img> true "<p><img>ab</p>" 0:1 input  null  false
+<b>a|b</b>
+  insertHTML <img> true "<b>a</b><img><b>b</b>" :2 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <img> true "<ul><li>a<img>b</li></ul>" 0.0:2 input  null  false
+<ul><li>a|</ul>
+  insertHTML <img> true "<ul><li>a<img></li></ul>" 0.0:2 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <img> true "<p>a<img>d</p>" 0:2 input  null  false
+<pre>a|b</pre>
+  insertHTML <img> true "<pre>a<img>b</pre>" 0:2 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <img> true "<p style=\"color:red\">a<img>b</p>" 0:2 input  null  false
+<h1>a|b</h1>
+  insertHTML <img> true "<h1>a<img>b</h1>" 0:2 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <img> true "<table><tbody><tr><td>a<img></td></tr></tbody></table>" 0.0.0.0:2 input  null  false
+<a href=x>a|b</a>
+  insertHTML <img> true "<a href=\"x\">a<img>b</a>" 0:2 input  null  false
+a|b
+  insertHTML  x  true "a x b" 0:4 input  null  false
+|
+  insertHTML  x  true "&nbsp;x&nbsp;" 0:2 input  null  false
+a[b]c
+  insertHTML  x  true "a x c" 0:4 input  null  false
+<p>a|b</p>
+  insertHTML  x  true "<p>a x b</p>" 0.0:4 input  null  false
+<p>ab|</p>
+  insertHTML  x  true "<p>ab x </p>" 0.0:4 input  null  false
+<p>|<br></p>
+  insertHTML  x  true "<p>&nbsp;x&nbsp;</p>" 0.0:2 input  null  false
+<p>|ab</p>
+  insertHTML  x  true "<p> x ab</p>" 0.0:3 input  null  false
+<b>a|b</b>
+  insertHTML  x  true "<b>a</b> x&nbsp;<b>b</b>" 1:3 input  null  false
+<ul><li>a|b</ul>
+  insertHTML  x  true "<ul><li>a x b</li></ul>" 0.0.0:4 input  null  false
+<ul><li>a|</ul>
+  insertHTML  x  true "<ul><li>a x </li></ul>" 0.0.0:3 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML  x  true "<p>axd</p>" 0.0:2 input  null  false
+<pre>a|b</pre>
+  insertHTML  x  true "<pre>a x b</pre>" 0.0:4 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML  x  true "<p style=\"color:red\">a x b</p>" 0.0:4 input  null  false
+<h1>a|b</h1>
+  insertHTML  x  true "<h1>a x b</h1>" 0.0:4 input  null  false
+<table><tr><td>a|</table>
+  insertHTML  x  true "<table><tbody><tr><td>a x </td></tr></tbody></table>" 0.0.0.0.0:3 input  null  false
+<a href=x>a|b</a>
+  insertHTML  x  true "<a href=\"x\">a x b</a>" 0.0:4 input  null  false
+a|b
+  insertHTML <span style="color:blue">x</span> true "a<span style=\"color:blue\">x</span>b" 1.0:1 input  null  false
+|
+  insertHTML <span style="color:blue">x</span> true "<span style=\"color:blue\">x</span>" 0.0:1 input  null  false
+a[b]c
+  insertHTML <span style="color:blue">x</span> true "a<span style=\"color:blue\">x</span>c" 1.0:1 input  null  false
+<p>a|b</p>
+  insertHTML <span style="color:blue">x</span> true "<p>a<span style=\"color:blue\">x</span>b</p>" 0.1.0:1 input  null  false
+<p>ab|</p>
+  insertHTML <span style="color:blue">x</span> true "<p>ab<span style=\"color: blue;\">x</span></p>" 0.1.0:1 input  null  false
+<p>|<br></p>
+  insertHTML <span style="color:blue">x</span> true "<p><span style=\"color:blue\">x</span></p>" 0.0.0:1 input  null  false
+<p>|ab</p>
+  insertHTML <span style="color:blue">x</span> true "<p><span style=\"color: blue;\">x</span>ab</p>" 0.0.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <span style="color:blue">x</span> true "<b>a</b><span style=\"color:blue\">x</span><b>b</b>" 1.0:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <span style="color:blue">x</span> true "<ul><li>axb</li></ul>" 0.0.0:2 input  null  false
+<ul><li>a|</ul>
+  insertHTML <span style="color:blue">x</span> true "<ul><li>ax</li></ul>" 0.0.0:2 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <span style="color:blue">x</span> true "<p>a<span style=\"color: blue;\">x</span>d</p>" 0.1.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML <span style="color:blue">x</span> true "<pre>axb</pre>" 0.0:2 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <span style="color:blue">x</span> true "<p style=\"color:red\">a<span style=\"color:blue\">x</span>b</p>" 0.1.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <span style="color:blue">x</span> true "<h1>a<span style=\"color:blue\">x</span>b</h1>" 0.1.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <span style="color:blue">x</span> true "<table><tbody><tr><td>ax</td></tr></tbody></table>" 0.0.0.0.0:2 input  null  false
+<a href=x>a|b</a>
+  insertHTML <span style="color:blue">x</span> true "<a href=\"x\">a<span style=\"color:blue\">x</span>b</a>" 0.1.0:1 input  null  false
+a|b
+  insertHTML x<p>y</p>z true "ax<p>y</p>zb" 2:1 input  null  false
+|
+  insertHTML x<p>y</p>z true "x<p>y</p>z" 2:1 input  null  false
+a[b]c
+  insertHTML x<p>y</p>z true "ax<p>y</p>zc" 2:1 input  null  false
+<p>a|b</p>
+  insertHTML x<p>y</p>z true "<p>ax</p><p>y</p><p>zb</p>" 2.0:1 input  null  false
+<p>ab|</p>
+  insertHTML x<p>y</p>z true "<p>abx</p><p>y</p>z" 2:1 input  null  false
+<p>|<br></p>
+  insertHTML x<p>y</p>z true "<p>x</p><p>y</p><p>z</p>" 2.0:1 input  null  false
+<p>|ab</p>
+  insertHTML x<p>y</p>z true "x<p>y</p><p>zab</p>" 2.0:1 input  null  false
+<b>a|b</b>
+  insertHTML x<p>y</p>z true "<b>a</b>x<p>y</p>z<b>b</b>" 3:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML x<p>y</p>z true "<ul><li>ax<p>y</p>zb</li></ul>" 0.0.2:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML x<p>y</p>z true "<ul><li>ax<p>y</p>z</li></ul>" 0.0.2:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML x<p>y</p>z true "<p>ax</p><p>y</p><p>zd</p>" 2.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML x<p>y</p>z true "<pre>ax<p>y</p>zb</pre>" 0.2:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML x<p>y</p>z true "<p style=\"color:red\">ax</p><p>y</p><p style=\"color:red\">zb</p>" 2.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML x<p>y</p>z true "<h1>ax</h1><p>y</p><h1>zb</h1>" 2.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML x<p>y</p>z true "<table><tbody><tr><td>ax<p>y</p>z</td></tr></tbody></table>" 0.0.0.0.2:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML x<p>y</p>z true "<a href=\"x\">ax<p>y</p>zb</a>" 0.2:1 input  null  false
+a|b
+  insertHTML <h2>x</h2> true "a<h2>x</h2>b" 1.0:1 input  null  false
+|
+  insertHTML <h2>x</h2> true "<h2>x</h2>" 0.0:1 input  null  false
+a[b]c
+  insertHTML <h2>x</h2> true "a<h2>x</h2>c" 1.0:1 input  null  false
+<p>a|b</p>
+  insertHTML <h2>x</h2> true "<p>a</p><h2>x</h2><p>b</p>" 1.0:1 input  null  false
+<p>ab|</p>
+  insertHTML <h2>x</h2> true "<p>ab</p><h2>x</h2>" 1.0:1 input  null  false
+<p>|<br></p>
+  insertHTML <h2>x</h2> true "<h2>x</h2>" 0.0:1 input  null  false
+<p>|ab</p>
+  insertHTML <h2>x</h2> true "<h2>x</h2><p>ab</p>" 0.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <h2>x</h2> true "<b>a</b><h2>x</h2><b>b</b>" 1.0:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <h2>x</h2> true "<ul><li>a<h2>x</h2>b</li></ul>" 0.0.1.0:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML <h2>x</h2> true "<ul><li>a<h2>x</h2></li></ul>" 0.0.1.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <h2>x</h2> true "<p>a</p><h2>x</h2><p>d</p>" 1.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML <h2>x</h2> true "<pre>a<h2>x</h2>b</pre>" 0.1.0:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <h2>x</h2> true "<p style=\"color:red\">a</p><h2>x</h2><p style=\"color:red\">b</p>" 1.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <h2>x</h2> true "<h1>a</h1><h2>x</h2><h1>b</h1>" 1.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <h2>x</h2> true "<table><tbody><tr><td>a<h2>x</h2></td></tr></tbody></table>" 0.0.0.0.1.0:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <h2>x</h2> true "<a href=\"x\">a<h2>x</h2>b</a>" 0.1.0:1 input  null  false
+a|b
+  insertHTML <table><tr><td>x</table> true "a<table><tbody><tr><td>x</td></tr></tbody></table>b" 1.0.0.0.0:1 input  null  false
+|
+  insertHTML <table><tr><td>x</table> true "<table><tbody><tr><td>x</td></tr></tbody></table>" 0.0.0.0.0:1 input  null  false
+a[b]c
+  insertHTML <table><tr><td>x</table> true "a<table><tbody><tr><td>x</td></tr></tbody></table>c" 1.0.0.0.0:1 input  null  false
+<p>a|b</p>
+  insertHTML <table><tr><td>x</table> true "<p>a</p><table><tbody><tr><td>x</td></tr></tbody></table><p>b</p>" 1.0.0.0.0:1 input  null  false
+<p>ab|</p>
+  insertHTML <table><tr><td>x</table> true "<p>ab</p><table><tbody><tr><td>x</td></tr></tbody></table>" 1.0.0.0.0:1 input  null  false
+<p>|<br></p>
+  insertHTML <table><tr><td>x</table> true "<table><tbody><tr><td>x</td></tr></tbody></table>" 0.0.0.0.0:1 input  null  false
+<p>|ab</p>
+  insertHTML <table><tr><td>x</table> true "<table><tbody><tr><td>x</td></tr></tbody></table><p>ab</p>" 0.0.0.0.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <table><tr><td>x</table> true "<b>a</b><table><tbody><tr><td>x</td></tr></tbody></table><b>b</b>" 1.0.0.0.0:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <table><tr><td>x</table> true "<ul><li>a<table><tbody><tr><td>x</td></tr></tbody></table>b</li></ul>" 0.0.1.0.0.0.0:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML <table><tr><td>x</table> true "<ul><li>a<table><tbody><tr><td>x</td></tr></tbody></table></li></ul>" 0.0.1.0.0.0.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <table><tr><td>x</table> true "<p>a</p><table><tbody><tr><td>x</td></tr></tbody></table><p>d</p>" 1.0.0.0.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML <table><tr><td>x</table> true "<pre>a<table><tbody><tr><td>x</td></tr></tbody></table>b</pre>" 0.1.0.0.0.0:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <table><tr><td>x</table> true "<p style=\"color:red\">a</p><table><tbody><tr><td>x</td></tr></tbody></table><p style=\"color:red\">b</p>" 1.0.0.0.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <table><tr><td>x</table> true "<h1>a</h1><table><tbody><tr><td>x</td></tr></tbody></table><h1>b</h1>" 1.0.0.0.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <table><tr><td>x</table> true "<table><tbody><tr><td>a<table><tbody><tr><td>x</td></tr></tbody></table></td></tr></tbody></table>" 0.0.0.0.1.0.0.0.0:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <table><tr><td>x</table> true "<a href=\"x\">a<table><tbody><tr><td>x</td></tr></tbody></table>b</a>" 0.1.0.0.0.0:1 input  null  false
+a|b
+  insertHTML <!--c-->x true "a<!--c-->xb" 2:1 input  null  false
+|
+  insertHTML <!--c-->x true "<!--c-->x" 1:1 input  null  false
+a[b]c
+  insertHTML <!--c-->x true "a<!--c-->xc" 2:1 input  null  false
+<p>a|b</p>
+  insertHTML <!--c-->x true "<p>a<!--c-->xb</p>" 0.2:1 input  null  false
+<p>ab|</p>
+  insertHTML <!--c-->x true "<p>abx</p><!--c-->" 0.0:3 input  null  false
+<p>|<br></p>
+  insertHTML <!--c-->x true "<p><!--c-->x</p>" 0.1:1 input  null  false
+<p>|ab</p>
+  insertHTML <!--c-->x true "<p>xab</p>" 0.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <!--c-->x true "<b>a</b><!--c-->x<b>b</b>" 2:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <!--c-->x true "<ul><li>a<!--c-->xb</li></ul>" 0.0.2:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML <!--c-->x true "<ul><li>a<!--c-->x</li></ul>" 0.0.2:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <!--c-->x true "<p>axd</p><!--c-->" 0.0:2 input  null  false
+<pre>a|b</pre>
+  insertHTML <!--c-->x true "<pre>a<!--c-->xb</pre>" 0.2:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <!--c-->x true "<p style=\"color:red\">a<!--c-->xb</p>" 0.2:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <!--c-->x true "<h1>a<!--c-->xb</h1>" 0.2:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <!--c-->x true "<table><tbody><tr><td>a<!--c-->x</td></tr></tbody></table>" 0.0.0.0.2:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <!--c-->x true "<a href=\"x\">a<!--c-->xb</a>" 0.2:1 input  null  false
+a|b
+  insertHTML <script>1</script>x true "a<script>1</script>xb" 2:1 input  null  false
+|
+  insertHTML <script>1</script>x true "<script>1</script>x" 1:1 input  null  false
+a[b]c
+  insertHTML <script>1</script>x true "a<script>1</script>xc" 2:1 input  null  false
+<p>a|b</p>
+  insertHTML <script>1</script>x true "<p>a<script>1</script>xb</p>" 0.2:1 input  null  false
+<p>ab|</p>
+  insertHTML <script>1</script>x true "<p>abx</p><script>1</script>" 0.0:3 input  null  false
+<p>|<br></p>
+  insertHTML <script>1</script>x true "<p><script>1</script>x</p>" 0.1:1 input  null  false
+<p>|ab</p>
+  insertHTML <script>1</script>x true "<p>xab</p>" 0.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <script>1</script>x true "<b>a</b><script>1</script>x<b>b</b>" 2:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <script>1</script>x true "<ul><li>a<script>1</script>xb</li></ul>" 0.0.2:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML <script>1</script>x true "<ul><li>a<script>1</script>x</li></ul>" 0.0.2:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <script>1</script>x true "<p>axd</p><script>1</script>" 0.0:2 input  null  false
+<pre>a|b</pre>
+  insertHTML <script>1</script>x true "<pre>a<script>1</script>xb</pre>" 0.2:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <script>1</script>x true "<p style=\"color:red\">a<script>1</script>xb</p>" 0.2:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <script>1</script>x true "<h1>a<script>1</script>xb</h1>" 0.2:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <script>1</script>x true "<table><tbody><tr><td>a<script>1</script>x</td></tr></tbody></table>" 0.0.0.0.2:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <script>1</script>x true "<a href=\"x\">a<script>1</script>xb</a>" 0.2:1 input  null  false
+a|b
+  insertHTML  true "ab" 0:1 input  null  false
+|
+  insertHTML  true "" :0 input  null  false
+a[b]c
+  insertHTML  true "ac" 0:1 input  null  false
+<p>a|b</p>
+  insertHTML  true "<p>ab</p>" 0.0:1 input  null  false
+<p>ab|</p>
+  insertHTML  true "<p>ab</p>" 0.0:2 input  null  false
+<p>|<br></p>
+  insertHTML  true "<p><br></p>" 0:0 input  null  false
+<p>|ab</p>
+  insertHTML  true "<p>ab</p>" 0.0:0 input  null  false
+<b>a|b</b>
+  insertHTML  true "<b>ab</b>" 0.0:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML  true "<ul><li>ab</li></ul>" 0.0.0:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML  true "<ul><li>a</li></ul>" 0.0.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML  true "<p>a</p><p>d</p>" 0.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML  true "<pre>ab</pre>" 0.0:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML  true "<p style=\"color:red\">ab</p>" 0.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML  true "<h1>ab</h1>" 0.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML  true "<table><tbody><tr><td>a</td></tr></tbody></table>" 0.0.0.0.0:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML  true "<a href=\"x\">ab</a>" 0.0:1 input  null  false
+a|b
+  insertHTML <b></b> true "a<b></b>b" 0:1 input  null  false
+|
+  insertHTML <b></b> true "<b></b>" :0 input  null  false
+a[b]c
+  insertHTML <b></b> true "a<b></b>c" 0:1 input  null  false
+<p>a|b</p>
+  insertHTML <b></b> true "<p>a<b></b>b</p>" 0.0:1 input  null  false
+<p>ab|</p>
+  insertHTML <b></b> true "<p>ab</p><b></b>" 0.0:2 input  null  false
+<p>|<br></p>
+  insertHTML <b></b> true "<p><b></b></p>" 0:0 input  null  false
+<p>|ab</p>
+  insertHTML <b></b> true "<b></b><p>ab</p>" 1.0:0 input  null  false
+<b>a|b</b>
+  insertHTML <b></b> true "<b>a</b><b></b><b>b</b>" 0.0:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <b></b> true "<ul><li>a<b></b>b</li></ul>" 0.0.0:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML <b></b> true "<ul><li>a<b></b></li></ul>" 0.0.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <b></b> true "<p>ad</p><b></b><p><br></p>" 2:0 input  null  false
+<pre>a|b</pre>
+  insertHTML <b></b> true "<pre>a<b></b>b</pre>" 0.0:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <b></b> true "<p style=\"color:red\">a<b></b>b</p>" 0.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <b></b> true "<h1>a<b></b>b</h1>" 0.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <b></b> true "<table><tbody><tr><td>a<b></b></td></tr></tbody></table>" 0.0.0.0.0:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <b></b> true "<a href=\"x\">a<b></b>b</a>" 0.0:1 input  null  false
+a|b
+  insertHTML <p></p> true "ab<p></p><br>" :2 input  null  false
+|
+  insertHTML <p></p> true "<p></p>" :0 input  null  false
+a[b]c
+  insertHTML <p></p> true "ac<p></p><br>" :2 input  null  false
+<p>a|b</p>
+  insertHTML <p></p> true "<p>ab</p><p></p><p><br></p>" 2:0 input  null  false
+<p>ab|</p>
+  insertHTML <p></p> true "<p>ab</p><p></p>" 0.0:2 input  null  false
+<p>|<br></p>
+  insertHTML <p></p> true "<p></p><p></p>" 0:0 input  null  false
+<p>|ab</p>
+  insertHTML <p></p> true "<p></p><p>ab</p>" 1.0:0 input  null  false
+<b>a|b</b>
+  insertHTML <p></p> true "<b>a</b><b>b</b><p></p><b><br></b>" 3:0 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <p></p> true "<ul><li>ab<p></p><br></li></ul>" 0.0:2 input  null  false
+<ul><li>a|</ul>
+  insertHTML <p></p> true "<ul><li>a<p></p></li></ul>" 0.0.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <p></p> true "<p>ad</p><p></p><p><br></p>" 2:0 input  null  false
+<pre>a|b</pre>
+  insertHTML <p></p> true "<pre>ab<p></p><br></pre>" 0:2 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <p></p> true "<p style=\"color:red\">ab</p><p></p><p style=\"color:red\"><br></p>" 2:0 input  null  false
+<h1>a|b</h1>
+  insertHTML <p></p> true "<h1>ab</h1><p></p><h1><br></h1>" 2:0 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <p></p> true "<table><tbody><tr><td>a<p></p></td></tr></tbody></table>" :1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <p></p> true "<a href=\"x\">a<a href=\"x\">b</a><p></p><br></a>" 0:3 input  null  false
+a|b
+  insertHTML <a href=y>x</a> true "a<a href=\"y\">x</a>b" 1.0:1 input  null  false
+|
+  insertHTML <a href=y>x</a> true "<a href=\"y\">x</a>" 0.0:1 input  null  false
+a[b]c
+  insertHTML <a href=y>x</a> true "a<a href=\"y\">x</a>c" 1.0:1 input  null  false
+<p>a|b</p>
+  insertHTML <a href=y>x</a> true "<p>a<a href=\"y\">x</a>b</p>" 0.1.0:1 input  null  false
+<p>ab|</p>
+  insertHTML <a href=y>x</a> true "<p>ab<a href=\"y\">x</a></p>" 0.1.0:1 input  null  false
+<p>|<br></p>
+  insertHTML <a href=y>x</a> true "<p><a href=\"y\">x</a></p>" 0.0.0:1 input  null  false
+<p>|ab</p>
+  insertHTML <a href=y>x</a> true "<p><a href=\"y\">x</a>ab</p>" 0.0.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <a href=y>x</a> true "<b>a</b><a href=\"y\">x</a><b>b</b>" 1.0:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <a href=y>x</a> true "<ul><li>a<a href=\"y\">x</a>b</li></ul>" 0.0.1.0:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML <a href=y>x</a> true "<ul><li>a<a href=\"y\">x</a></li></ul>" 0.0.1.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <a href=y>x</a> true "<p>a<a href=\"y\">x</a>d</p>" 0.1.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML <a href=y>x</a> true "<pre>a<a href=\"y\">x</a>b</pre>" 0.1.0:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <a href=y>x</a> true "<p style=\"color:red\">a<a href=\"y\">x</a>b</p>" 0.1.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <a href=y>x</a> true "<h1>a<a href=\"y\">x</a>b</h1>" 0.1.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <a href=y>x</a> true "<table><tbody><tr><td>a<a href=\"y\">x</a></td></tr></tbody></table>" 0.0.0.0.1.0:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <a href=y>x</a> true "<a href=\"x\">a<a href=\"y\">x</a>b</a>" 0.1.0:1 input  null  false
+a|b
+  insertHTML <b>x</b><i>y</i> true "a<b>x</b><i>y</i>b" 2.0:1 input  null  false
+|
+  insertHTML <b>x</b><i>y</i> true "<b>x</b><i>y</i>" 1.0:1 input  null  false
+a[b]c
+  insertHTML <b>x</b><i>y</i> true "a<b>x</b><i>y</i>c" 2.0:1 input  null  false
+<p>a|b</p>
+  insertHTML <b>x</b><i>y</i> true "<p>a<b>x</b><i>y</i>b</p>" 0.2.0:1 input  null  false
+<p>ab|</p>
+  insertHTML <b>x</b><i>y</i> true "<p>ab<b>x</b><i>y</i></p>" 0.2.0:1 input  null  false
+<p>|<br></p>
+  insertHTML <b>x</b><i>y</i> true "<p><b>x</b><i>y</i></p>" 0.1.0:1 input  null  false
+<p>|ab</p>
+  insertHTML <b>x</b><i>y</i> true "<p><b>x</b><i>y</i>ab</p>" 0.1.0:1 input  null  false
+<b>a|b</b>
+  insertHTML <b>x</b><i>y</i> true "<b>a</b><b>x</b><i>y</i><b>b</b>" 2.0:1 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <b>x</b><i>y</i> true "<ul><li>a<b>x</b><i>y</i>b</li></ul>" 0.0.2.0:1 input  null  false
+<ul><li>a|</ul>
+  insertHTML <b>x</b><i>y</i> true "<ul><li>a<b>x</b><i>y</i></li></ul>" 0.0.2.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <b>x</b><i>y</i> true "<p>a<b>x</b><i>y</i>d</p>" 0.2.0:1 input  null  false
+<pre>a|b</pre>
+  insertHTML <b>x</b><i>y</i> true "<pre>a<b>x</b><i>y</i>b</pre>" 0.2.0:1 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <b>x</b><i>y</i> true "<p style=\"color:red\">a<b>x</b><i>y</i>b</p>" 0.2.0:1 input  null  false
+<h1>a|b</h1>
+  insertHTML <b>x</b><i>y</i> true "<h1>a<b>x</b><i>y</i>b</h1>" 0.2.0:1 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <b>x</b><i>y</i> true "<table><tbody><tr><td>a<b>x</b><i>y</i></td></tr></tbody></table>" 0.0.0.0.2.0:1 input  null  false
+<a href=x>a|b</a>
+  insertHTML <b>x</b><i>y</i> true "<a href=\"x\">a<b>x</b><i>y</i>b</a>" 0.2.0:1 input  null  false
+a|b
+  insertHTML <hr> true "a<hr>b" :2 input  null  false
+|
+  insertHTML <hr> true "<hr>" :1 input  null  false
+a[b]c
+  insertHTML <hr> true "a<hr>c" :2 input  null  false
+<p>a|b</p>
+  insertHTML <hr> true "<p>a</p><hr><p>b</p>" :2 input  null  false
+<p>ab|</p>
+  insertHTML <hr> true "<p>ab</p><hr>" :2 input  null  false
+<p>|<br></p>
+  insertHTML <hr> true "<hr>" :1 input  null  false
+<p>|ab</p>
+  insertHTML <hr> true "<hr><p>ab</p>" :1 input  null  false
+<b>a|b</b>
+  insertHTML <hr> true "<b>a</b><hr><b>b</b>" :2 input  null  false
+<ul><li>a|b</ul>
+  insertHTML <hr> true "<ul><li>a<hr>b</li></ul>" 0.0:2 input  null  false
+<ul><li>a|</ul>
+  insertHTML <hr> true "<ul><li>a<hr></li></ul>" 0.0:2 input  null  false
+<p>a[b</p><p>c]d</p>
+  insertHTML <hr> true "<p>a</p><hr><p>d</p>" :2 input  null  false
+<pre>a|b</pre>
+  insertHTML <hr> true "<pre>a<hr>b</pre>" 0:2 input  null  false
+<p style="color:red">a|b</p>
+  insertHTML <hr> true "<p style=\"color:red\">a</p><hr><p style=\"color:red\">b</p>" :2 input  null  false
+<h1>a|b</h1>
+  insertHTML <hr> true "<h1>a</h1><hr><h1>b</h1>" :2 input  null  false
+<table><tr><td>a|</table>
+  insertHTML <hr> true "<table><tbody><tr><td>a<hr></td></tr></tbody></table>" 0.0.0.0:2 input  null  false
+<a href=x>a|b</a>
+  insertHTML <hr> true "<a href=\"x\">a<hr>b</a>" 0:2 input  null  false
+a|b
+  insertHTML <i>x</i> true "a<i>x</i>b" 1.0:1 input  null  false
+  insertText y true "a<i>xy</i>b" 1.0:2 input insertText "y"  false
+<p>a|</p>
+  insertHTML <i>x</i> true "<p>a<i>x</i></p>" 0.1.0:1 input  null  false
+  insertText y true "<p>a<i>xy</i></p>" 0.1.0:2 input insertText "y"  false
+|
+  insertHTML <i>x</i> true "<i>x</i>" 0.0:1 input  null  false
+  insertText y true "<i>xy</i>" 0.0:2 input insertText "y"  false

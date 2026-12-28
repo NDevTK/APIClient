@@ -362,8 +362,6 @@ impl Of {
             name: short(""),
             sandbox: 0,
             allow: short(""),
-            allows_full_screen: false,
-            declared: short(""),
             replaces: true,
             goes: 0,
         });

@@ -4,7 +4,7 @@ use crate::requests::{Asked, Asking, is_first_of_worker};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, Ground, TILES, Tile, UNSHOWN};
-use apiclient_messages::records::{Finding, Long, Step, Words};
+use apiclient_messages::records::{Composed, Content, Finding, Long, Record, Step, Words};
 use apiclient_messages::streams::Comes;
 use apiclient_messages::visit::Input;
 use apiclient_messages::{
@@ -305,6 +305,7 @@ impl Conversation {
             | ToRenderer::Posted { .. }
             | ToRenderer::Stores { .. }
             | ToRenderer::Pasted { .. }
+            | ToRenderer::Compose { .. }
             | ToRenderer::File { .. }
             | ToRenderer::FileBytes { .. } => {
                 return;
@@ -549,7 +550,8 @@ impl Conversation {
         let long = Long::of(&whole).map_err(Broken::Bytes)?;
         let is_visits = matches!(long, Long::Did { .. });
         self.judge_paths(document, if is_visits { Paths::Visit } else { Paths::All })?;
-        if is_visits {
+        // What is told once and not kept.
+        if is_visits || matches!(long, Long::Composed { .. }) {
             self.kept = self.kept.saturating_sub(whole.len());
         }
         let opens = |finding: &Finding| {
@@ -585,13 +587,25 @@ impl Conversation {
             })
         };
         let questions = self.questions.entry(document).or_default();
+        let record = long.record();
+        let is_whole = |of: &Record| of.body.as_ref().is_none_or(Content::is_whole);
+        if !record.is_none_or(is_whole) {
+            return Err(Broken::Order(document));
+        }
         let last = match long {
-            Long::Record { record } => {
-                if record.body.as_ref().is_some_and(|body| !body.is_whole()) {
-                    return Err(Broken::Order(document));
+            Long::Record { record } => record.needs,
+            Long::Composed { end, .. } => match end {
+                Composed::Same { record, changed } => {
+                    let runs = record.runs().len();
+                    if changed.iter().any(|run| *run as usize >= runs) {
+                        return Err(Broken::Order(document));
+                    }
+                    record.needs
                 }
-                record.needs
-            }
+                Composed::Other { record } => record.needs,
+                Composed::Left { question } => *question,
+                Composed::Ended { .. } | Composed::Gone => None,
+            },
             Long::Question { question } => {
                 let names = question.of.iter().flat_map(|part| part.from.iter());
                 let mut names = names.map(|place| place.source as usize);
@@ -847,8 +861,6 @@ mod tests {
                 name: Str::new("").unwrap(),
                 sandbox: 0,
                 allow: Str::new("").unwrap(),
-                allows_full_screen: false,
-                declared: Str::new("").unwrap(),
                 replaces: true,
                 goes: 0,
             }),

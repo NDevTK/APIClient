@@ -653,8 +653,13 @@ pub fn adjusted(s: &mut Step<'_, '_>, [anchor, focus]: [Place; 2]) -> Early<[Pla
     }
 }
 
-/// Selects all of the field that the selection is in, or of the document.
-fn select_all(s: &mut Step<'_, '_>, state: State, field: Option<Ref<Node>>) -> Early<()> {
+/// Selects all of a field, or of the host that the selection is in or else the element with the focus, or of the document.
+fn select_all(
+    s: &mut Step<'_, '_>,
+    state: State,
+    focused: Ref<Node>,
+    field: Option<Ref<Node>>,
+) -> Early<()> {
     let all = match field {
         Some(field) => {
             let states = States {
@@ -665,7 +670,16 @@ fn select_all(s: &mut Step<'_, '_>, state: State, field: Option<Ref<Node>>) -> E
             Some([Place::Field(field, 0), Place::Field(field, length)])
         }
         None => {
-            let at = places(s.interpreter, s.mem, state).map(|places| places[0]);
+            let states = States {
+                store: s.interpreter.store,
+                mem: s.mem,
+            };
+            let own = Place::Tree((focused, 0));
+            let is_other = |of: &Ref<Node>| Some(*of) != edits::host(s.interpreter, s.mem);
+            let at = match edits::host_of(states, own).filter(is_other) {
+                Some(_) => Some(own),
+                None => places(s.interpreter, s.mem, state).map(|places| places[0]),
+            };
             steps::all(s, at)?
         }
     };
@@ -693,13 +707,16 @@ pub fn selects_all(s: &mut Step<'_, '_>) -> Next {
         }
         _ if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
         _ => {
-            renderer_js::need!(select_all(s, state, field));
+            renderer_js::need!(select_all(s, state, at, field));
             match field {
                 Some(field) => {
                     let machine = web(s.interpreter.store).selected;
                     s.run_last(machine, [Value::object(field)])
                 }
-                None => Next::Return(Value::UNDEFINED),
+                None => match focus::follows(s.interpreter, s.mem) {
+                    Some(given) => s.run_last(web(s.interpreter.store).refocus, given),
+                    None => Next::Return(Value::UNDEFINED),
+                },
             }
         }
     }

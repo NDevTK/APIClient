@@ -1,0 +1,109 @@
+# Google Chrome for Testing 159.0.8154.112
+host a|b "x" "axb" 0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host | "x" "x" 0:1 beforeinput insertFromPaste null ["text/plain"]"x" :0 :0 true; input insertFromPaste null ["text/plain"]"x"  false
+host a[b]c "x" "axc" 0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0:1 0:2 true; input insertFromPaste null ["text/plain"]"x"  false
+host <p>a|b</p> "x" "<p>axb</p>" 0.0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <p>ab|</p> "x" "<p>abx</p>" 0.0:3 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"x"  false
+host <p>|<br></p> "x" "<p>x</p>" 0.0:1 beforeinput insertFromPaste null ["text/plain"]"x" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"x"  false
+host <p>|ab</p> "x" "<p>xab</p>" 0.0:1 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:0 0.0:0 true; input insertFromPaste null ["text/plain"]"x"  false
+host <b>a|b</b> "x" "<b>axb</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <ul><li>a|b</ul> "x" "<ul><li>axb</li></ul>" 0.0.0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <ul><li>a|</ul> "x" "<ul><li>ax</li></ul>" 0.0.0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <p>a[b</p><p>c]d</p> "x" "<p>axd</p>" 0.1:1 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 1.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <pre>a|b</pre> "x" "<pre>axb</pre>" 0.0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <p style="color:red">a|b</p> "x" "<p style=\"color:red\">axb</p>" 0.0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <h1>a|b</h1> "x" "<h1>axb</h1>" 0.0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <table><tr><td>a|</table> "x" "<table><tbody><tr><td>ax</td></tr></tbody></table>" 0.0.0.0.0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0.0.0.0.0:1 0.0.0.0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <a href=x>a|b</a> "x" "<a href=\"x\">axb</a>" 0.0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <div>a|b</div> "x" "<div>axb</div>" 0.0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <p>[ab]</p> "x" "<p>x</p>" 0.0:1 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:0 0.0:2 true; input insertFromPaste null ["text/plain"]"x"  false
+host a|b "x\ny" "ax<br>yb" 2:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host | "x\ny" "<div>x</div><div>y</div>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" :0 :0 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host a[b]c "x\ny" "ax<br>yc" 2:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0:1 0:2 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <p>a|b</p> "x\ny" "<p>ax</p><p>yb</p>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <p>ab|</p> "x\ny" "<p>abx</p><p>y</p>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <p>|<br></p> "x\ny" "<p>x</p><p>y</p>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <p>|ab</p> "x\ny" "<p>x</p><p>yab</p>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:0 0.0:0 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <b>a|b</b> "x\ny" "<b>ax<br>yb</b>" 0.0:0 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <ul><li>a|b</ul> "x\ny" "<ul><li>a</li><li>x</li><li>y</li><li>b</li></ul>" 0.2.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <ul><li>a|</ul> "x\ny" "<ul><li>a</li><li>x</li><li>y</li></ul>" 0.2.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <p>a[b</p><p>c]d</p> "x\ny" "<p>ax</p><p>yd</p>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 1.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <pre>a|b</pre> "x\ny" "<pre>ax\nyb</pre>" 0.0:4 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <p style="color:red">a|b</p> "x\ny" "<p style=\"\"><span style=\"color: red;\">a</span><font color=\"#ff0000\">x</font></p><p style=\"\"><font color=\"#ff0000\">y</font><span style=\"color: red;\">b</span></p>" 1.0.0:0 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <h1>a|b</h1> "x\ny" "<h1>ax</h1><h1>yb</h1>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <table><tr><td>a|</table> "x\ny" "<table><tbody><tr><td>a<td>x</td><td>y</td></td></tr></tbody></table>" 0.0.0.0.2.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0.0.0.0:1 0.0.0.0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <a href=x>a|b</a> "x\ny" "<a href=\"x\">a<a href=\"x\"><div style=\"display: inline !important;\">x<br></div></a><a href=\"x\"><div style=\"display: inline !important;\">y</div></a>b</a>" 0.2.0.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <div>a|b</div> "x\ny" "<div>ax</div><div>yb</div>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <p>[ab]</p> "x\ny" "<p>x</p><p>y</p>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:0 0.0:2 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host a|b "x" "axb" 0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <p>a|b</p> "x" "<p>axb</p>" 0.0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <p>ab|</p> "x" "<p>abx</p>" 0.0:3 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"x"  false
+host <p>|<br></p> "x" "<p>x</p>" 0.0:1 beforeinput insertFromPaste null ["text/plain"]"x" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"x"  false
+host <ul><li>a|b</ul> "x" "<ul><li>axb</li></ul>" 0.0.0:2 beforeinput insertFromPaste null ["text/plain"]"x" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host <b>a|b</b> "x" "<b>axb</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false
+host a|b "x y" "ax yb" 0:4 beforeinput insertFromPaste null ["text/plain"]"x y" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"x y"  false
+host <p>a|b</p> "x y" "<p>ax yb</p>" 0.0:4 beforeinput insertFromPaste null ["text/plain"]"x y" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x y"  false
+host <p>ab|</p> "x y" "<p>abx y</p>" 0.0:5 beforeinput insertFromPaste null ["text/plain"]"x y" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"x y"  false
+host <p>|<br></p> "x y" "<p>x y</p>" 0.0:3 beforeinput insertFromPaste null ["text/plain"]"x y" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"x y"  false
+host <ul><li>a|b</ul> "x y" "<ul><li>ax yb</li></ul>" 0.0.0:4 beforeinput insertFromPaste null ["text/plain"]"x y" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x y"  false
+host <b>a|b</b> "x y" "<b>ax yb</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x y" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x y"  false
+host a|b "x\ny" "ax<br>yb" 2:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <p>a|b</p> "x\ny" "<p>ax</p><p>yb</p>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <p>ab|</p> "x\ny" "<p>abx</p><p>y</p>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <p>|<br></p> "x\ny" "<p>x</p><p>y</p>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <ul><li>a|b</ul> "x\ny" "<ul><li>a</li><li>x</li><li>y</li><li>b</li></ul>" 0.2.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host <b>a|b</b> "x\ny" "<b>ax<br>yb</b>" 0.0:0 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false
+host a|b "x\n" "ax<br>b" 2:0 beforeinput insertFromPaste null ["text/plain"]"x\n" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"x\n"  false
+host <p>a|b</p> "x\n" "<p>ax</p><p>b</p>" 1.0:0 beforeinput insertFromPaste null ["text/plain"]"x\n" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\n"  false
+host <p>ab|</p> "x\n" "<p>abx</p><div><br></div>" 1:0 beforeinput insertFromPaste null ["text/plain"]"x\n" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"x\n"  false
+host <p>|<br></p> "x\n" "<p>x</p><div><br></div>" 1:0 beforeinput insertFromPaste null ["text/plain"]"x\n" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"x\n"  false
+host <ul><li>a|b</ul> "x\n" "<ul><li>a</li><li>x</li><li>b</li></ul>" 0.2.0:0 beforeinput insertFromPaste null ["text/plain"]"x\n" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x\n"  false
+host <b>a|b</b> "x\n" "<b>ax<br>b</b>" 0.3:0 beforeinput insertFromPaste null ["text/plain"]"x\n" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\n"  false
+host a|b "\nx" "a<div><br></div>xb" 2:1 beforeinput insertFromPaste null ["text/plain"]"\nx" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"\nx"  false
+host <p>a|b</p> "\nx" "<p>a</p><p><br></p><p>xb</p>" 2.0:1 beforeinput insertFromPaste null ["text/plain"]"\nx" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"\nx"  false
+host <p>ab|</p> "\nx" "<p>ab</p><p><br></p><p>x</p>" 2.0:1 beforeinput insertFromPaste null ["text/plain"]"\nx" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"\nx"  false
+host <p>|<br></p> "\nx" "<p><br></p><p>x</p>" 1.0:1 beforeinput insertFromPaste null ["text/plain"]"\nx" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"\nx"  false
+host <ul><li>a|b</ul> "\nx" "<ul><li>a</li><li><br></li><li>x</li><li>b</li></ul>" 0.2.0:1 beforeinput insertFromPaste null ["text/plain"]"\nx" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"\nx"  false
+host <b>a|b</b> "\nx" "<b>a</b><div style=\"\"><b><br></b></div><b>xb</b>" 2.0:0 beforeinput insertFromPaste null ["text/plain"]"\nx" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"\nx"  false
+host a|b "x\n\ny" "ax<div><br></div>yb" 2:1 beforeinput insertFromPaste null ["text/plain"]"x\n\ny" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"x\n\ny"  false
+host <p>a|b</p> "x\n\ny" "<p>ax</p><p><br></p><p>yb</p>" 2.0:1 beforeinput insertFromPaste null ["text/plain"]"x\n\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\n\ny"  false
+host <p>ab|</p> "x\n\ny" "<p>abx</p><p><br></p><p>y</p>" 2.0:1 beforeinput insertFromPaste null ["text/plain"]"x\n\ny" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"x\n\ny"  false
+host <p>|<br></p> "x\n\ny" "<p>x</p><p><br></p><p>y</p>" 2.0:1 beforeinput insertFromPaste null ["text/plain"]"x\n\ny" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"x\n\ny"  false
+host <ul><li>a|b</ul> "x\n\ny" "<ul><li>a</li><li>x</li><li><br></li><li>y</li><li>b</li></ul>" 0.3.0:1 beforeinput insertFromPaste null ["text/plain"]"x\n\ny" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x\n\ny"  false
+host <b>a|b</b> "x\n\ny" "<b>ax</b><div><b><br></b></div><b>yb</b>" 2.0:0 beforeinput insertFromPaste null ["text/plain"]"x\n\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\n\ny"  false
+host a|b " x " "a x b" 0:4 beforeinput insertFromPaste null ["text/plain"]" x " 0:1 0:1 true; input insertFromPaste null ["text/plain"]" x "  false
+host <p>a|b</p> " x " "<p>a x b</p>" 0.0:4 beforeinput insertFromPaste null ["text/plain"]" x " 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]" x "  false
+host <p>ab|</p> " x " "<p>ab x&nbsp;</p>" 0.0:5 beforeinput insertFromPaste null ["text/plain"]" x " 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]" x "  false
+host <p>|<br></p> " x " "<p>&nbsp;x&nbsp;</p>" 0.0:3 beforeinput insertFromPaste null ["text/plain"]" x " 0:0 0:0 true; input insertFromPaste null ["text/plain"]" x "  false
+host <ul><li>a|b</ul> " x " "<ul><li>a x b</li></ul>" 0.0.0:4 beforeinput insertFromPaste null ["text/plain"]" x " 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]" x "  false
+host <b>a|b</b> " x " "<b>a&nbsp;x b</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]" x " 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]" x "  false
+host a|b "x  y" "ax&nbsp; yb" 0:5 beforeinput insertFromPaste null ["text/plain"]"x  y" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"x  y"  false
+host <p>a|b</p> "x  y" "<p>ax&nbsp; yb</p>" 0.0:5 beforeinput insertFromPaste null ["text/plain"]"x  y" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x  y"  false
+host <p>ab|</p> "x  y" "<p>abx&nbsp; y</p>" 0.0:6 beforeinput insertFromPaste null ["text/plain"]"x  y" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"x  y"  false
+host <p>|<br></p> "x  y" "<p>x&nbsp; y</p>" 0.0:4 beforeinput insertFromPaste null ["text/plain"]"x  y" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"x  y"  false
+host <ul><li>a|b</ul> "x  y" "<ul><li>ax&nbsp; yb</li></ul>" 0.0.0:5 beforeinput insertFromPaste null ["text/plain"]"x  y" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x  y"  false
+host <b>a|b</b> "x  y" "<b>ax&nbsp; yb</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x  y" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x  y"  false
+host a|b "x\ty" "ax<span style=\"white-space:pre\">\t</span>yb" 2:1 beforeinput insertFromPaste null ["text/plain"]"x\ty" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"x\ty"  false
+host <p>a|b</p> "x\ty" "<p>ax<span style=\"white-space: pre;\">\t</span>yb</p>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x\ty" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ty"  false
+host <p>ab|</p> "x\ty" "<p>abx<span style=\"white-space: pre;\">\t</span>y</p>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x\ty" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"x\ty"  false
+host <p>|<br></p> "x\ty" "<p>x<span style=\"white-space:pre\">\t</span>y</p>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x\ty" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"x\ty"  false
+host <ul><li>a|b</ul> "x\ty" "<ul><li>ax<span style=\"white-space:pre\">\t</span>yb</li></ul>" 0.0.2:1 beforeinput insertFromPaste null ["text/plain"]"x\ty" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x\ty"  false
+host <b>a|b</b> "x\ty" "<b>ax<span style=\"white-space: pre;\">\t</span>yb</b>" 0.4:1 beforeinput insertFromPaste null ["text/plain"]"x\ty" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ty"  false
+host a|b "x\r\ny\r\nz" "ax<div>y</div>zb" 2:1 beforeinput insertFromPaste null ["text/plain"]"x\r\ny\r\nz" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"x\r\ny\r\nz"  false
+host <p>a|b</p> "x\r\ny\r\nz" "<p>ax</p><p>y</p><p>zb</p>" 2.0:1 beforeinput insertFromPaste null ["text/plain"]"x\r\ny\r\nz" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\r\ny\r\nz"  false
+host <p>ab|</p> "x\r\ny\r\nz" "<p>abx</p><p>y</p><p>z</p>" 2.0:1 beforeinput insertFromPaste null ["text/plain"]"x\r\ny\r\nz" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"x\r\ny\r\nz"  false
+host <p>|<br></p> "x\r\ny\r\nz" "<p>x</p><p>y</p><p>z</p>" 2.0:1 beforeinput insertFromPaste null ["text/plain"]"x\r\ny\r\nz" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"x\r\ny\r\nz"  false
+host <ul><li>a|b</ul> "x\r\ny\r\nz" "<ul><li>a</li><li>x</li><li>y</li><li>z</li><li>b</li></ul>" 0.3.0:1 beforeinput insertFromPaste null ["text/plain"]"x\r\ny\r\nz" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"x\r\ny\r\nz"  false
+host <b>a|b</b> "x\r\ny\r\nz" "<b>ax</b><div><b>y</b></div><b>zb</b>" 2.0:0 beforeinput insertFromPaste null ["text/plain"]"x\r\ny\r\nz" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\r\ny\r\nz"  false
+host a|b "<b>x</b>" "a&lt;b&gt;x&lt;/b&gt;b" 0:9 beforeinput insertFromPaste null ["text/plain"]"<b>x</b>" 0:1 0:1 true; input insertFromPaste null ["text/plain"]"<b>x</b>"  false
+host <p>a|b</p> "<b>x</b>" "<p>a&lt;b&gt;x&lt;/b&gt;b</p>" 0.0:9 beforeinput insertFromPaste null ["text/plain"]"<b>x</b>" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"<b>x</b>"  false
+host <p>ab|</p> "<b>x</b>" "<p>ab&lt;b&gt;x&lt;/b&gt;</p>" 0.0:10 beforeinput insertFromPaste null ["text/plain"]"<b>x</b>" 0.0:2 0.0:2 true; input insertFromPaste null ["text/plain"]"<b>x</b>"  false
+host <p>|<br></p> "<b>x</b>" "<p>&lt;b&gt;x&lt;/b&gt;</p>" 0.0:8 beforeinput insertFromPaste null ["text/plain"]"<b>x</b>" 0:0 0:0 true; input insertFromPaste null ["text/plain"]"<b>x</b>"  false
+host <ul><li>a|b</ul> "<b>x</b>" "<ul><li>a&lt;b&gt;x&lt;/b&gt;b</li></ul>" 0.0.0:9 beforeinput insertFromPaste null ["text/plain"]"<b>x</b>" 0.0.0:1 0.0.0:1 true; input insertFromPaste null ["text/plain"]"<b>x</b>"  false
+host <b>a|b</b> "<b>x</b>" "<b>a&lt;b&gt;x&lt;/b&gt;b</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"<b>x</b>" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"<b>x</b>"  false
+plain a|b "x" "axb" 0:2 beforeinput insertFromPaste "x" null  true; input insertFromPaste "x" null  false
+plain | "x" "x" 0:1 beforeinput insertFromPaste "x" null  true; input insertFromPaste "x" null  false
+plain a|b "x\ny" "ax\nyb" 0:4 beforeinput insertFromPaste "x\ny" null  true; input insertFromPaste "x\ny" null  false
+plain | "x\ny" "x\ny" 0:3 beforeinput insertFromPaste "x\ny" null  true; input insertFromPaste "x\ny" null  false
+plain a|b " x " "a x b" 0:4 beforeinput insertFromPaste " x " null  true; input insertFromPaste " x " null  false
+plain | " x " " x " 0:3 beforeinput insertFromPaste " x " null  true; input insertFromPaste " x " null  false

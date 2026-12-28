@@ -9,6 +9,7 @@ pub mod number;
 pub mod shelf;
 pub mod text;
 pub mod work;
+pub mod zz;
 
 pub use hash::{NumberHasher, Numbered};
 pub use shelf::Shelf;

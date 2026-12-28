@@ -1,0 +1,60 @@
+# Google Chrome for Testing 159.0.8154.112
+80 15 0 0:2 0 0:2 div null undefined undefined "ab<button>cd</button>ef" click button 
+q 0 0:3 0 0:3 div null undefined undefined "abq<button>cd</button>ef" beforeinput div insertText; input div insertText
+ArrowLeft 0 0:2 0 0:2 div null undefined undefined "abq<button>cd</button>ef" 
+Enter 0 1.0:0 0 1.0:0 div null undefined undefined "ab<div>q<button>cd</button>ef</div>" beforeinput div insertParagraph; input div insertParagraph
+Escape 0 1.0:0 0 1.0:0 div null undefined undefined "ab<div>q<button>cd</button>ef</div>" 
+80 65 1 :1 1 :1 input "cd" 1 1 "ab<input value=\"cd\" size=\"4\">ef" click input 
+q 1 :1 1 :1 input "cqd" 2 2 "ab<input value=\"cd\" size=\"4\">ef" beforeinput input insertText; input input insertText
+ArrowLeft 1 :1 1 :1 input "cqd" 1 1 "ab<input value=\"cd\" size=\"4\">ef" 
+Enter 1 :1 1 :1 input "cqd" 1 1 "ab<input value=\"cd\" size=\"4\">ef" beforeinput input insertLineBreak; change input 
+Escape 1 :1 1 :1 input "cqd" 1 1 "ab<input value=\"cd\" size=\"4\">ef" 
+80 115 1 :1 1 :1 select "cd" undefined undefined "ab<select><option>cd</option></select>ef" click select 
+Enter 1 :1 1 :1 select "cd" undefined undefined "ab<select><option>cd</option></select>ef" click select 
+Escape 1 :1 1 :1 select "cd" undefined undefined "ab<select><option>cd</option></select>ef" 
+80 165 3 :1 3 :1 textarea "cd" 1 1 "ab<textarea rows=\"1\" cols=\"4\">cd</textarea>ef" click textarea 
+q 3 :1 3 :1 textarea "cqd" 2 2 "ab<textarea rows=\"1\" cols=\"4\">cd</textarea>ef" beforeinput textarea insertText; input textarea insertText
+ArrowLeft 3 :1 3 :1 textarea "cqd" 1 1 "ab<textarea rows=\"1\" cols=\"4\">cd</textarea>ef" 
+Enter 3 :1 3 :1 textarea "c\nqd" 2 2 "ab<textarea rows=\"1\" cols=\"4\">cd</textarea>ef" beforeinput textarea insertLineBreak; input textarea insertLineBreak
+Escape 3 :1 3 :1 textarea "c\nqd" 2 2 "ab<textarea rows=\"1\" cols=\"4\">cd</textarea>ef" 
+40 365 3 :1 3 :1 button "" undefined undefined "<button>cd</button>" change textarea ; click button 
+q 3 :1 3 :1 button "" undefined undefined "<button>cd</button>" 
+ArrowLeft 3 :1 3 :1 button "" undefined undefined "<button>cd</button>" 
+Enter 3 :1 3 :1 button "" undefined undefined "<button>cd</button>" click button 
+Escape 3 :1 3 :1 button "" undefined undefined "<button>cd</button>" 
+30 15 0 0:1 0 0:1 div null undefined undefined "ab<div>q<button>cd</button>ef</div>" click div 
+a 0 0:0 0 1.2:2 div null undefined undefined "ab<div>q<button>cd</button>ef</div>" 
+Control 0 0:0 0 1.2:2 div null undefined undefined "ab<div>q<button>cd</button>ef</div>" 
+z 0 0:1 0 0:1 div null undefined undefined "z" beforeinput div insertText; input div insertText
+30 65 1 0:1 1 0:1 div null undefined undefined "ab<input value=\"cd\" size=\"4\">ef" click div 
+a 1 0:0 1 2:2 div null undefined undefined "ab<input value=\"cd\" size=\"4\">ef" 
+Control 1 0:0 1 2:2 div null undefined undefined "ab<input value=\"cd\" size=\"4\">ef" 
+z 1 0:1 1 0:1 div null undefined undefined "z" beforeinput div insertText; input div insertText
+30 115 2 0:1 2 0:1 div null undefined undefined "ab<select><option>cd</option></select>ef" click div 
+a 2 0:0 2 2:2 div null undefined undefined "ab<select><option>cd</option></select>ef" 
+Control 2 0:0 2 2:2 div null undefined undefined "ab<select><option>cd</option></select>ef" 
+z 2 0:1 2 0:1 div null undefined undefined "z" beforeinput div insertText; input div insertText
+30 165 3 0:1 3 0:1 div null undefined undefined "ab<textarea rows=\"1\" cols=\"4\">cd</textarea>ef" click div 
+a 3 0:0 3 2:2 div null undefined undefined "ab<textarea rows=\"1\" cols=\"4\">cd</textarea>ef" 
+Control 3 0:0 3 2:2 div null undefined undefined "ab<textarea rows=\"1\" cols=\"4\">cd</textarea>ef" 
+z 3 0:1 3 0:1 div null undefined undefined "z" beforeinput div insertText; input div insertText
+30 215 4 0.0:1 4 0.0:1 div null undefined undefined "<p>ab</p><p>cd</p>" click p 
+a 4 0.0:0 4 1.0:2 div null undefined undefined "<p>ab</p><p>cd</p>" 
+Control 4 0.0:0 4 1.0:2 div null undefined undefined "<p>ab</p><p>cd</p>" 
+z 4 0.0:1 4 0.0:1 div null undefined undefined "<p>z</p>" beforeinput div insertText; input div insertText
+30 265 5 :0 5 :0 div null undefined undefined "" click div 
+a 5 :0 5 :0 div null undefined undefined "" 
+Control 5 :0 5 :0 div null undefined undefined "" 
+z 5 0:1 5 0:1 div null undefined undefined "z" beforeinput div insertText; input div insertText
+30 315 6 0:1 6 0:1 div null undefined undefined "ab<span contenteditable=\"false\">off</span>" click div 
+a 6 0:0 6 :2 div null undefined undefined "ab<span contenteditable=\"false\">off</span>" 
+Control 6 0:0 6 :2 div null undefined undefined "ab<span contenteditable=\"false\">off</span>" 
+z 6 0:1 6 0:1 div null undefined undefined "z" beforeinput div insertText; input div insertText
+30 365 6 0:1 6 0:1 button "" undefined undefined "<button>cd</button>" click button 
+a 7 0.0:0 7 0.0:2 div null undefined undefined "<button>cd</button>" 
+Control 7 0.0:0 7 0.0:2 div null undefined undefined "<button>cd</button>" 
+z 7 0.0:1 7 0.0:1 div null undefined undefined "<button>z</button>" beforeinput div insertText; input div insertText
+30 415 8 0:0 8 0:0 div null undefined undefined "<p><br></p>" click p 
+a 8 0:0 8 0:0 div null undefined undefined "<p><br></p>" 
+Control 8 0:0 8 0:0 div null undefined undefined "<p><br></p>" 
+z 8 0.0:1 8 0.0:1 div null undefined undefined "<p>z</p>" beforeinput div insertText; input div insertText

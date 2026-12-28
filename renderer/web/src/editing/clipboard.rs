@@ -7,6 +7,7 @@
 //! with ClipboardItem; and that question. Absence shows as: an editor into which a copied list comes as lines.
 
 use crate::data_transfer;
+use crate::editing::edits::{self, Kind};
 use crate::editing::frame_selection;
 use crate::editing::steps::Place;
 use crate::event;
@@ -17,8 +18,7 @@ use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::typing::Write;
 use crate::visit::{Happened, happened};
-use crate::{document, page_focus, permissions_policy, platform, window};
-use csp::permissions::{Feature, To};
+use crate::{document, page_focus, platform, window};
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
 use renderer_dom::node::Node;
@@ -123,13 +123,15 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
             if !frame_selection::is_range(s.interpreter, s.mem, state) {
                 return done;
             }
-            if is_cut && open_field(s, at).is_none() {
+            let is_host = edits::host(s.interpreter, s.mem).is_some();
+            if is_cut && !is_host && open_field(s, at).is_none() {
                 return done;
             }
             let units = need!(frame_selection::text(s, state));
             let text = String::from_utf16_lossy(&units).replace('\u{A0}', " ");
             puts(s.interpreter, s.mem, text);
             match is_cut {
+                true if is_host => edit(s, Kind::Cut, Value::HOLE),
                 true => {
                     let write = Write::cut(States { store, mem: s.mem }, at);
                     let event = write.event(s, "beforeinput", event::flag::CANCELABLE);
@@ -150,6 +152,12 @@ pub fn copies(s: &mut Step<'_, '_>) -> Next {
         }
         _ => done,
     }
+}
+
+/// Has a command go on in the host that the selection is in.
+fn edit(s: &mut Step<'_, '_>, kind: Kind, given: Value) -> Next {
+    let given = [Value::int(kind as i32), given, Value::FALSE];
+    s.run_last(web(s.interpreter.store).does_edit, given)
 }
 
 /// Writes in a field, and tells of it.
@@ -200,7 +208,10 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
         TOLD | WRITES if s.at(GOT) == Value::FALSE => done,
         stage @ (TOLD | WRITES) => {
             let Some((write, at)) = write(s, s.object(AT)) else {
-                return done;
+                return match edits::host(s.interpreter, s.mem) {
+                    Some(_) => edit(s, Kind::Paste, s.at(A)),
+                    None => done,
+                };
             };
             if stage == WRITES {
                 return writes(s, write, at, GOT, DONE);
@@ -217,22 +228,8 @@ pub const NAVIGATOR: &[Built] = &[does("clipboard", |call| {
     platform::same(call, "clipboard", Home::Clipboard)
 })];
 
-/// Clipboard API and events §9.1 "check clipboard read permission" and "check clipboard write permission": why this member of `Clipboard`, which is
-/// for this feature, is refused at once, if it is. As in Chrome 159 the focus comes before the policy.
-fn why_not(call: &Call<'_, '_>, feature: &str) -> Option<&'static str> {
-    if !page_focus::has(call.interpreter, call.mem) {
-        return Some("Document is not focused.");
-    }
-    let feature = Feature::named(feature).expect("Chrome has it");
-    let is_blocked = !permissions_policy::own(call.interpreter, call.mem).allows(feature, To::Own);
-    is_blocked.then_some(
-        "The Clipboard API has been blocked because of a permissions policy applied to the current document. See https://crbug.com/414348233 for more details.",
-    )
-}
-
-fn refused(call: &mut Call<'_, '_>, promise: Value, (member, why): (&str, &str)) {
-    let said = format!("Failed to execute '{member}' on 'Clipboard': {why}");
-    let error = exception::object(call.interpreter, call.mem, "NotAllowedError", &said);
+fn refused(call: &mut Call<'_, '_>, promise: Value, why: &str) {
+    let error = exception::object(call.interpreter, call.mem, "NotAllowedError", why);
     call.interpreter
         .reject(call.mem, promise, Value::object(error));
 }
@@ -241,10 +238,12 @@ pub const CLIPBOARD: &[Built] = &[
     does("writeText", |call| {
         let promise = call.interpreter.new_promise(call.mem);
         let said = call.text_of(0).expect("it was converted").to_string();
-        let is_active = window::is_active(call.interpreter, call.mem);
-        let denied = (!is_active).then_some("Write permission denied.");
-        if let Some(why) = why_not(call, "clipboard-write").or(denied) {
-            refused(call, promise, ("writeText", why));
+        // §9.1 "check clipboard write permission".
+        let is_focused = page_focus::has(call.interpreter, call.mem);
+        if !is_focused {
+            refused(call, promise, "Document is not focused.");
+        } else if !window::is_active(call.interpreter, call.mem) {
+            refused(call, promise, "Write permission denied.");
         } else {
             puts(call.interpreter, call.mem, said);
             call.interpreter.fulfil(call.mem, promise, Value::UNDEFINED);
@@ -254,8 +253,12 @@ pub const CLIPBOARD: &[Built] = &[
     // Nobody is asked, and nobody said yes.
     does("readText", |call| -> Result<Value, Stop> {
         let promise = call.interpreter.new_promise(call.mem);
-        let why = why_not(call, "clipboard-read").unwrap_or("Read permission denied.");
-        refused(call, promise, ("readText", why));
+        let is_focused = page_focus::has(call.interpreter, call.mem);
+        let why = match is_focused {
+            true => "Read permission denied.",
+            false => "Document is not focused.",
+        };
+        refused(call, promise, why);
         Ok(promise)
     }),
 ];

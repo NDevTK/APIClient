@@ -211,6 +211,18 @@ pub(crate) struct Given {
     is_made: bool,
 }
 
+impl Given {
+    /// The number of its request in the page.
+    pub fn id(&self) -> u32 {
+        self.open.id
+    }
+
+    /// The place of that among the requests of all paths.
+    pub fn entry(&self) -> u32 {
+        self.open.entry
+    }
+}
+
 /// What a path knows of its requests.
 #[derive(Clone, Default)]
 pub(crate) struct Requests {
@@ -504,6 +516,12 @@ impl Explorer<'_> {
                 .answer(&mut self.world, asked.id, 0, Answer::Failed);
             return true;
         }
+        if here.way.composing.of.is_some() {
+            if !self.comes_to(here, asked) {
+                self.asks_again(here, asked, sent);
+            }
+            return true;
+        }
         if self.serves(here, asked, &sent) {
             return true;
         }
@@ -557,6 +575,38 @@ impl Explorer<'_> {
             });
         }
         entry.is_some()
+    }
+
+    /// The page asks on a path that makes a request again for one that comes before that: it has the answers that the path of the record had for
+    /// its request of this number, whatever it asks for now, and nobody is asked.
+    fn asks_again(&mut self, here: &mut Here, asked: Asked, sent: Sent) {
+        let names = matches!(
+            sent.destination,
+            Destination::Style | Destination::Script | Destination::Worker
+        );
+        let behind = Behind::of(asked.purpose, sent.mode);
+        let at = self.pages.time_of(&self.world, asked.id);
+        let marks = Marks {
+            forced: true,
+            pinned: true,
+        };
+        let own = here.way.composing.entry(asked.id);
+        let equal = self
+            .network
+            .entry(&mut here.way, marks, sent, (None, self.gone));
+        let Some(entry) = own.or(equal) else {
+            return;
+        };
+        if names {
+            here.way.requests.named.set(asked.id, entry);
+        }
+        here.way.requests.open.push(Open {
+            id: asked.id,
+            entry,
+            at,
+            heard: 0,
+            behind,
+        });
     }
 
     /// The method and the address without its query, as one name.
@@ -635,6 +685,10 @@ impl Explorer<'_> {
         let left = match to {
             Leaves::To(asked) => {
                 let sent = self.pages.sent(&self.world, asked);
+                if here.way.composing.of.is_some() {
+                    self.comes_to(here, asked);
+                    return;
+                }
                 if leaves(&sent) && !here.is_made_again() {
                     self.assumes(here);
                     here.brings |= self.record(here, asked, None);
@@ -672,7 +726,8 @@ impl Explorer<'_> {
             }
             return Then::Goes;
         }
-        if here.is_made_again() && passes.is_some() {
+        let has_left = here.way.composing.has_left();
+        if here.is_made_again() && !has_left && passes.is_some() {
             return Then::Goes;
         }
         let next = self.next_answer(here);
@@ -697,7 +752,10 @@ impl Explorer<'_> {
                 if passes.is_some_and(|passes| next.at > now + passes) {
                     return Then::Goes;
                 }
-                self.has_answer(here, next);
+                match here.way.composing.of.is_some() {
+                    true => self.give_answer(here, next),
+                    false => self.has_answer(here, next),
+                }
                 Then::Gives
             }
             (None, Some(_)) => Then::Goes,
@@ -730,6 +788,7 @@ impl Explorer<'_> {
     /// The first answer that the path has of its requests, no sooner than now, as far as they are known. Those that did not leave are not
     /// open any more.
     pub(crate) fn next_answer(&mut self, here: &mut Here) -> Option<Given> {
+        let is_composing = here.way.composing.of.is_some();
         let of = &mut here.way.requests;
         let entries = &self.network.entries;
         let mut unsent = of.unsent.clone();
@@ -755,7 +814,9 @@ impl Explorer<'_> {
                     heard.iter().for_each(|(_, took)| comes(*took));
                 }
                 Some(Came::Answer { took, .. }) => comes(took),
-                Some(Came::Unsent) if open.behind != Behind::Nothing && self.person.is_none() => {
+                Some(Came::Unsent)
+                    if open.behind != Behind::Nothing && self.person.is_none() && !is_composing =>
+                {
                     comes(MADE_BEHIND);
                 }
                 Some(Came::Unsent) => {
@@ -1014,6 +1075,16 @@ impl Requests {
             open: self.page.into_iter().collect(),
             ..Requests::default()
         }
+    }
+
+    /// Whether the request of this number may have an answer to come.
+    pub fn has_open(&self, id: u32) -> bool {
+        self.open.iter().any(|open| open.id == id)
+    }
+
+    /// The numbers of those that may have an answer to come, in the page and among the requests of all paths.
+    pub fn open_ones(&self) -> impl Iterator<Item = (u32, u32)> {
+        self.open.iter().map(|open| (open.id, open.entry))
     }
 
     /// Whether one of them did not leave, for which a path waits for good.

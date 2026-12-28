@@ -14,7 +14,6 @@ use crate::loading;
 use crate::member::{Act, Built, does, web};
 use crate::others;
 use crate::others::Posting;
-use crate::permissions_policy;
 use crate::picker::Picker;
 use crate::platform;
 use crate::rendering;
@@ -232,7 +231,6 @@ pub fn is_own_document(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     let own = window(interpreter, mem);
     let of = mem.edit(own);
     (of.container, of.policy) = (Ref::NONE, 0);
-    permissions_policy::begin(interpreter, mem, Default::default(), None);
 }
 
 /// §6.4.1 "transient activation", which Chrome 159 lets last for five seconds.

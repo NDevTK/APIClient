@@ -7,6 +7,7 @@ pub mod draft;
 pub mod edits;
 pub mod exec;
 pub mod frame_selection;
+pub mod replace;
 pub mod selection_controller;
 pub mod steps;
 pub mod style;

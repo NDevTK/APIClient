@@ -560,7 +560,6 @@ pub mod tests {
             sandbox: Flags::NONE,
             embedder: crate::embedder_policy::Policy::UnsafeNone,
             is_secure: true,
-            permissions: Arc::default(),
         }
     }
 
@@ -801,8 +800,6 @@ pub mod tests {
                     name: Str::new("").expect("it is short"),
                     sandbox: Flags::of(sandbox).into(),
                     allow: Str::new("").expect("it is short"),
-                    allows_full_screen: false,
-                    declared: Str::new("").expect("it is short"),
                     replaces: true,
                     goes: 0,
                 }),

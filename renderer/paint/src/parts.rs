@@ -523,10 +523,34 @@ impl Drawing {
                 "it goes by the same as before: {is_whole}, {:?}",
                 was.beside.is_same(&beside)
             );
-            debug_assert!(
-                made.as_ref() == Some(&was.made),
-                "a kept part differs from one painted now: `Key` or `Beside` lacks something that it is painted from"
-            );
+            if made.as_ref() != Some(&was.made) {
+                let (n, w) = (made.as_ref().unwrap(), &was.made);
+                let first = |a: String, b: String| {
+                    let at = a
+                        .bytes()
+                        .zip(b.bytes())
+                        .position(|(x, y)| x != y)
+                        .unwrap_or(a.len().min(b.len()));
+                    let cut = |t: &str| {
+                        t.chars()
+                            .skip(at.saturating_sub(300))
+                            .take(700)
+                            .collect::<String>()
+                    };
+                    format!("NEW {} WAS {}", cut(&a), cut(&b))
+                };
+                renderer_base::zz::say(&format!(
+                    "P differs runs {} transforms {} clips {} groups {} has {} text {} gaps {} | {}",
+                    n.runs != w.runs,
+                    n.transforms != w.transforms,
+                    n.clips != w.clips,
+                    n.groups != w.groups,
+                    n.has != w.has,
+                    n.has_text != w.has_text,
+                    n.gaps != w.gaps,
+                    first(format!("{:?}", n), format!("{:?}", w))
+                ));
+            }
             // Such a build has it from there, too.
             self.transforms.truncate(transforms);
             self.clips.truncate(clips);

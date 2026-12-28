@@ -92,8 +92,6 @@ fn for_frame(message: ToHost) -> ToHost {
                 name: empty(),
                 sandbox: 0,
                 allow: Str::new("").expect("short"),
-                allows_full_screen: true,
-                declared: Str::new("").expect("short"),
                 replaces: true,
                 goes: 0,
             });

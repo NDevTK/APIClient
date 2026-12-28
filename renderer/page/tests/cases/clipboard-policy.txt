@@ -1,3 +1,0 @@
-# Google Chrome for Testing 159.0.8154.112
-write NotAllowedError Failed to execute 'writeText' on 'Clipboard': The Clipboard API has been blocked because of a permissions policy applied to the current document. See https://crbug.com/414348233 for more details.
-read NotAllowedError Failed to execute 'readText' on 'Clipboard': The Clipboard API has been blocked because of a permissions policy applied to the current document. See https://crbug.com/414348233 for more details.

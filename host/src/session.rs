@@ -1350,7 +1350,6 @@ impl Session {
             refresh: Str::new(&document.refresh[..])?,
             status: document.status.into(),
             policies: List::new(policies.collect::<Option<_>>()?)?,
-            permissions: Str::new(&document.permissions[..])?,
             charset: charset(&document.computed_type),
             apart: document.opener_policy != opener_policy::Policy::UnsafeNone,
             isolated: document.is_isolated,
@@ -2505,6 +2504,12 @@ impl Session {
                         json_object!("url": &document.url, "what": what, "on": format!("{on:?}"))
                     );
                 }
+            }
+            solving::Said::Composed(number, of) => {
+                eprintln!(
+                    "[host] @COMPOSED {}",
+                    json_object!("url": &document.url, "number": number, "what": format!("{of:?}"))
+                );
             }
             solving::Said::Threw(what, on) => eprintln!(
                 "[host] @THREW {}",

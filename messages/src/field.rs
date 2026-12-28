@@ -93,19 +93,20 @@ impl Field for u64 {
     }
 }
 
-impl<F: Field + Copy + Default, const N: usize> Field for [F; N] {
-    const MOST: usize = N * F::MOST;
+/// A key of 256 bits.
+impl Field for [u64; 4] {
+    const MOST: usize = 4 * u64::MOST;
 
     fn write(&self, to: &mut Vec<u8>) {
         self.iter().for_each(|part| part.write(to));
     }
 
-    fn read(from: &mut Piece<'_>) -> Result<[F; N], Wrong> {
-        let mut all = [F::default(); N];
-        for part in &mut all {
-            *part = F::read(from)?;
+    fn read(from: &mut Piece<'_>) -> Result<[u64; 4], Wrong> {
+        let mut key = [0; 4];
+        for part in &mut key {
+            *part = u64::read(from)?;
         }
-        Ok(all)
+        Ok(key)
     }
 }
 

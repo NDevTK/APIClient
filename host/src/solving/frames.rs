@@ -12,7 +12,6 @@ use apiclient_net::Header;
 use apiclient_renderer::Asked;
 use apiclient_zone::egress_policy::DocRecord;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_referrer};
-use csp::permissions::{Attributes, Inherited, Policy as Permissions, To};
 use csp::sandbox::Flags;
 use fetch_metadata::{Origin, potentially_trustworthy};
 use mime_sniff::Comes;
@@ -20,7 +19,7 @@ use url::Url;
 
 use super::{PageId, Root};
 use crate::fetch::{DocumentRecord, Outcome, Response, computed_type, get, isomorphic};
-use crate::fetch::{address_of, origin_of_url, serialized_origin, site_of_origin, stated_policy};
+use crate::fetch::{origin_of_url, serialized_origin, site_of_origin, stated_policy};
 use crate::{data_url, embedder_policy, visit};
 
 /// What stands around a document that a frame shows. Its clones are one.
@@ -102,22 +101,12 @@ fn refuses(headers: &[Header], url: &Url, around: &[Origin]) -> bool {
         reported: "",
         options: &of("X-Frame-Options"),
     };
-    let around: Vec<Option<Url>> = around.iter().map(address_of).collect();
-    stated.framed(Some(url), &around).refuses
-}
-
-/// What a response states: its policies, its header `Permissions-Policy`, and what its document may use by that.
-type Stated = (Vec<(bool, String)>, String, Permissions);
-
-/// What a document with this policy withholds from one of the origin `to` that a frame of it is to show.
-pub fn hands_down(of: &Permissions, frame: &FrameOf, to: To<'_>) -> Inherited {
-    let declared = Url::parse(&frame.declared, None);
-    let attributes = Attributes {
-        allow: &frame.allow,
-        allows_full_screen: frame.allows_full_screen,
-        declared: declared.as_ref(),
+    let address = |origin: &Origin| match origin {
+        Origin::Opaque(_) => None,
+        origin => Url::parse(&serialized_origin(origin), None),
     };
-    of.hands_down(&attributes, to)
+    let around: Vec<Option<Url>> = around.iter().map(address).collect();
+    stated.framed(Some(url), &around).refuses
 }
 
 /// Who asks for the document of a frame, by the zone's records.
@@ -215,7 +204,6 @@ impl Container<'_> {
         let url = response.url_list.last().expect("it has one").clone();
         let url = Url::parse(&url, None).expect("the zone asked for it");
         let policies = visit::policies(&response.headers);
-        let permissions = visit::permissions(&response.headers);
         around.sandbox = around.sandbox.with(visit::sandbox(&policies));
         let is_alone = around.sandbox.is_alone();
         let own = origin_of_url(&url);
@@ -233,9 +221,7 @@ impl Container<'_> {
         if refuses(&response.headers, &url, &around.origins) {
             return Came::Nothing;
         }
-        let permits = self.permits(frame, &origin, &permissions);
-        let of = (policies, permissions, permits);
-        self.framed(asked, (around, of), origin, response, String::new())
+        self.framed(asked, (around, policies), origin, response, String::new())
     }
 
     /// Whether a document of this origin in the container is a secure context.
@@ -310,21 +296,8 @@ impl Container<'_> {
         };
         let policies = asked.guards.iter();
         let policies = policies.map(|(is_enforced, _, policy)| (*is_enforced, policy.clone()));
-        let permits = self.permits(frame, &origin, "");
-        let of = (policies.collect(), String::new(), permits);
-        self.framed(asked, (around, of), origin, response, base)
-    }
-
-    /// Permissions Policy §9.6, of a document of this origin with this header.
-    fn permits(&self, frame: &FrameOf, origin: &Origin, header: &str) -> Permissions {
-        let own = address_of(origin);
-        let to = match &own {
-            _ if *origin == self.record.origin => To::Own,
-            Some(own) => To::Of(own),
-            None => To::Opaque,
-        };
-        let withheld = hands_down(&self.record.permissions, frame, to);
-        Permissions::new(withheld, own, header)
+        let around = (around, policies.collect());
+        self.framed(asked, around, origin, response, base)
     }
 
     /// What 'self' is in the policies of the document with the container.
@@ -340,7 +313,7 @@ impl Container<'_> {
     fn framed(
         &self,
         asked: &Asked,
-        (around, (policies, permissions, permits)): (Around, Stated),
+        (around, policies): (Around, Vec<(bool, String)>),
         origin: Origin,
         response: Response,
         base: String,
@@ -379,7 +352,6 @@ impl Container<'_> {
             referrer: response.referrer.unwrap_or_default(),
             refresh: isomorphic(&get(&response.headers, "Refresh").unwrap_or_default()),
             policies,
-            permissions,
             opener_policy: crate::opener_policy::Policy::UnsafeNone,
             // None in another renderer is, without a word of the page's for it.
             is_isolated: false,
@@ -397,7 +369,6 @@ impl Container<'_> {
                 sandbox,
                 embedder,
                 is_secure,
-                permissions: Arc::new(permits),
             },
             computed_type: response.computed_type,
             body: response.body,
@@ -426,7 +397,6 @@ impl TryFrom<&Framed> for Within {
             // Whoever begins the document has them.
             windows: List::new(Vec::new()).ok_or(())?,
             sandbox: of.around.sandbox.into(),
-            withheld: of.document.record.permissions.withheld().parts(),
             is_cross_site: of.document.record.is_cross_site,
             // Whoever has the page's tab says it.
             opens_alone: true,
