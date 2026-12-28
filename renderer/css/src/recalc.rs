@@ -696,12 +696,12 @@ impl Resolver {
         }
     }
 
-    /// Whom the element reaches by the states that it is in, where these are others than when its last change was followed up.
-    fn look_by_states(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
+    /// Whom the element reaches by the states that it is in, where these are others than when its last change was followed up. Whether they are.
+    fn look_by_states(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) -> bool {
         let was = self.entries.get(r).expect("it has a style").states.clone();
         let now = self.states(rules, of, r);
         if now == was {
-            return;
+            return false;
         }
         let is_new = |of: &Simple| {
             let was = was.iter().find(|(state, _)| state == of);
@@ -722,6 +722,7 @@ impl Resolver {
             self.begin(of, r, below, beside);
         }
         self.entries.entry(r, || unreachable!("it is there")).states = now;
+        true
     }
 
     /// See `Entry::states`.
@@ -895,8 +896,13 @@ impl Resolver {
     fn asks(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
         // Those beside one that nobody asked for may have a style by it.
         let has_style = |r: &Ref<Node>| self.entries.get(*r).is_some();
-        if has_style(&r) || of.parent(r).as_ref().is_some_and(has_style) {
+        let is_styled = has_style(&r);
+        if is_styled || of.parent(r).as_ref().is_some_and(has_style) {
             let sets = rules.of(of.mem, r);
+            let asks_focus = sets.iter().any(|set| rules.get(set).invalidation.focus);
+            if is_styled && asks_focus && self.look_by_states(rules, of, r) {
+                self.mark(r, true);
+            }
             for set in sets.iter() {
                 let own = rules.get(set);
                 if !own.invalidation.above.is_empty() {
