@@ -27,7 +27,7 @@ use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
-use apiclient_window::{Display, Key, Modifiers, Rect, Spec, Windows};
+use apiclient_window::{Composes, Display, Key, Modifiers, Rect, Spec, Windows};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
@@ -4608,6 +4608,10 @@ impl Session {
             if key.pressed {
                 self.find_key(tab, key);
             }
+        } else if let (true, Some(what)) = (is_in_page, &key.composes) {
+            if let Some(root) = self.front(at) {
+                self.solving.has_method_do(root, composed(what));
+            }
         } else if is_in_page {
             let or = command.filter(is_done);
             let front = self.front(at);
@@ -5126,6 +5130,7 @@ impl Session {
             is_full: view.is_full,
             is_popup: view.is_popup,
             is_panel_gone,
+            is_panel_written: view.panel.is_written() && !view.is_in_page,
             has_site,
             zoom,
             dialog,
@@ -5205,6 +5210,24 @@ fn is_enter(key: &Key) -> bool {
 }
 
 /// The key as the page is told it, or none for one whose names are longer than there are any.
+/// What an input method does, of whose text a page gets as much as a message has.
+fn composed(what: &Composes) -> Input {
+    let text = Str::cut;
+    match what {
+        Composes::Text {
+            text: said,
+            selected,
+            now,
+        } => Input::Composes {
+            text: text(said),
+            selected: *selected,
+            now: *now,
+        },
+        Composes::Writes(said) => Input::Writes { text: text(said) },
+        Composes::Ends => Input::EndsComposing,
+    }
+}
+
 fn keyed(key: &Key) -> Option<OfKey> {
     let Modifiers {
         alt,

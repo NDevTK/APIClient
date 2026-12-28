@@ -3,6 +3,7 @@
 //! carries authority is confirmed on a surface drawn over everything else (confirmation.rs), which takes all input while shown.
 
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
@@ -11,7 +12,9 @@ use apiclient_messages::visit::{self, Bounds};
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::Waker;
 use apiclient_window::clipboard::Contents;
-use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Part, Shell};
+use apiclient_window::{
+    Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Part, Shell, Writes,
+};
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
 use crate::context_menu::{self, Came};
@@ -1152,6 +1155,65 @@ impl Shell for Ui {
             Area::Browser if self.is_over_line() => Cursor::Named(CursorIcon::Text),
             Area::Picker | Area::Browser => PLAIN,
         }
+    }
+
+    fn writes_at(&self) -> Option<Writes> {
+        if self.confirming.is_some() || self.menu.is_some() {
+            return None;
+        }
+        let (shown, screen) = self.shown.as_ref()?;
+        let part = |left: f32, top: f32, right: f32, bottom: f32| {
+            let side = |of: f32| of.max(0.0) as u32;
+            Part {
+                left: side(left),
+                top: side(top),
+                width: side(right - left).max(1),
+                height: side(bottom - top).max(1),
+            }
+        };
+        let hash = |of: &dyn Fn(&mut DefaultHasher)| {
+            let mut hasher = DefaultHasher::new();
+            of(&mut hasher);
+            hasher.finish()
+        };
+        if let Some((field, at)) = screen.caret() {
+            let at = part(at.left, at.top, at.right, at.bottom);
+            let number = hash(&|to| (0, field, shown.active).hash(to));
+            let is_secret = false;
+            return Some(Writes {
+                at,
+                number,
+                is_secret,
+            });
+        }
+        if shown.is_panel_written {
+            // Residual. Not covered: the place of the caret in a field of the panel, whose page is drawn by a renderer. The next diff builds: the
+            // caret of an own page as a field of its own. Absence shows as: the candidates of an input method below the pointer.
+            let [x, y] = [self.pointer.0 as f32, self.pointer.1 as f32];
+            let at = part(x, y, x + 1.0, y + 20.0 * self.scale as f32);
+            return Some(Writes {
+                at,
+                number: 1,
+                is_secret: false,
+            });
+        }
+        if shown.dialog.is_some() || !self.shows_page() {
+            return None;
+        }
+        let page = self.front.and_then(|of| self.pages.get(&of))?;
+        let (at, of, is_secret) = page.writes_at()?;
+        let at = part(
+            at.left as f32,
+            at.top as f32,
+            at.right as f32,
+            at.bottom as f32,
+        );
+        let number = hash(&|to| (1, of, is_secret).hash(to));
+        Some(Writes {
+            at,
+            number,
+            is_secret,
+        })
     }
 
     fn is_whole(&mut self) -> bool {
