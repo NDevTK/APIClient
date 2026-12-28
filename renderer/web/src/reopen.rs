@@ -13,7 +13,7 @@ use crate::tree;
 use crate::window;
 use renderer_dom::Tree;
 use renderer_dom::node::{self, Node, flag};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Machine, Next, OWN, Step, operands};
@@ -140,9 +140,7 @@ pub fn empty(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         mem.edit(document).set_flag(quirks, false);
     }
     let all = tasks::of(interpreter, mem);
-    let of = mem.edit(all);
-    (of.ready, of.opened, of.deferred) =
-        (Ready::Loading as u16, Opened::Waits as u16, List::default());
+    mem.edit(all).is_opened();
 }
 
 /// `document.close()`: the parser that a script made reads to its end, and what the end brings comes before this returns where nothing

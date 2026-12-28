@@ -1958,6 +1958,11 @@ fn a_form_has_its_controls_by_name_as_in_chrome() {
 }
 
 #[test]
+fn a_document_opened_while_it_fires_its_load_event_fires_none_as_in_chrome() {
+    check("reopened-in-load");
+}
+
+#[test]
 fn live_collections_follow_the_changes_as_in_chrome() {
     check("collection-changes");
 }
