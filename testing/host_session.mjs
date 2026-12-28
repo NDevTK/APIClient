@@ -3,7 +3,7 @@
 // waits for has had `after` milliseconds, or after `ms`. `line` is told each record of the host, by its name. Answers what the host
 // wrote, how it ended and whether `done` held.
 "use strict";
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -18,6 +18,18 @@ export function hostArguments(name, needs, more = '') {
     process.exit(2);
   }
   return args;
+}
+
+/** Ends a host that is still there in so many milliseconds, and says before where it stands: what it wrote from now on, and each of its threads where
+ *  there is a debugger. The timer, for who sees it end. */
+export function killsLate(host, ms) {
+  let text = '';
+  host.stderr.on('data', (d) => { text = (text + d).slice(-20000); });
+  return setTimeout(() => {
+    const stands = spawnSync('gdb', ['-p', String(host.pid), '-batch', '-ex', 'thread apply all bt 30'], { encoding: 'utf8', timeout: 60000 });
+    console.log(`  the host is there still, and wrote last:\n${text.split('\n').slice(-50).join('\n')}\n${(stands.stdout ?? '').split('\n').filter((l) => /^(#|Thread)/.test(l)).join('\n')}`);
+    host.kill('SIGKILL');
+  }, ms);
 }
 
 export async function hostSession(args, seed, { done, after = 0, ms = 90000, prepare = () => {}, extra = [], line = () => {} }) {
@@ -44,7 +56,7 @@ export async function hostSession(args, seed, { done, after = 0, ms = 90000, pre
   const held = done();
   for (const end = Date.now() + after; code === null && Date.now() < end;) await nap(100);
   if (code === null) host.kill('SIGTERM');
-  const kill = setTimeout(() => host.kill('SIGKILL'), 60000);
+  const kill = killsLate(host, 60000);
   await ended;
   clearTimeout(kill);
   rmSync(profile, { recursive: true, force: true });

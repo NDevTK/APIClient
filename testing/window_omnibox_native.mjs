@@ -11,7 +11,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostArguments, report } from './host_session.mjs';
+import { hostArguments, killsLate, report } from './host_session.mjs';
 import { ADDRESS as BAR, BACK, IS_MAC, TOP, click, command } from './window_places.mjs';
 
 const args = hostArguments('window_omnibox_native.mjs', ['host'], ' [--log <file>]');
@@ -80,7 +80,7 @@ async function session(profile, seed, steps, killed = false) {
     return;
   }
   host.stdin.write('close\n');
-  const stop = setTimeout(() => host.kill('SIGKILL'), 15000);
+  const stop = killsLate(host, 15000);
   const code = await ended;
   clearTimeout(stop);
   rows.push(['the session ends with status 0', code === '0', `status ${code}`]);

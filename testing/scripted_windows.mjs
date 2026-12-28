@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { report } from './host_session.mjs';
+import { killsLate, report } from './host_session.mjs';
 
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -73,7 +73,7 @@ export async function scripted(program, answer) {
     /** The script is over, by which the host ends. */
     async ends() {
       host.stdin.end();
-      const kill = setTimeout(() => host.kill('SIGKILL'), 20000);
+      const kill = killsLate(host, 20000);
       await ended;
       clearTimeout(kill);
       server.close();
