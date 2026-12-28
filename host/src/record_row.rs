@@ -2,18 +2,19 @@
 //! under that, and what the text filter reads of it.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use apiclient_view::attack::Step;
 use apiclient_view::body::NodeValue;
 use apiclient_view::endpoint::{
-    GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, RequestKind,
+    GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part, RequestKind,
 };
 use apiclient_view::surface::{
     ApiRow, Body, BodyContent, Feed, FindingRow, Provenance, RecordClass, Row, RowKey,
 };
 use apiclient_view::unknown::spelled;
 
+use crate::field_values::{self, FieldValues, Leaves, Request, Way};
 use crate::panel_state::{Mark, RowRef, RowTone, RowView, Section, section_words};
 use crate::plain_words;
 use crate::poc_steps;
@@ -41,6 +42,8 @@ pub struct Record {
     pub text: String,
     /// An endpoint's requests, what the page itself sent first, by the store's rows they are; empty for any other row.
     pub members: Vec<RowKey>,
+    /// The values that its fields have over all of those, or of the one request.
+    pub values: Vec<FieldValues>,
 }
 
 impl Record {
@@ -137,6 +140,13 @@ fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
     (said, mark)
 }
 
+/// The values of each field of an endpoint's requests.
+fn values(template: &[Part], requests: &[Request<'_>]) -> Vec<FieldValues> {
+    let mut values = field_values::in_path(template, requests);
+    values.extend(field_values::joined(requests));
+    values
+}
+
 /// What the person's page sent to an address no record's endpoint takes.
 pub fn observed(o: &ObservedRow) -> Record {
     let (said, mark) = page_sent(&[o]);
@@ -156,6 +166,10 @@ pub fn observed(o: &ObservedRow) -> Record {
         words.extend(r.body.iter().flat_map(body_words));
     }
     let text = lower(&words);
+    let leaves = Leaves::sent(o);
+    let requests: Vec<Request<'_>> = leaves.iter().map(|of| (0, of)).collect();
+    let values = values(&o.key.template, &requests);
+    let fields = row_parts::with_values(row_parts::sent(o), &values);
     Record {
         section: of_kind(o.kind),
         view: RowView {
@@ -164,7 +178,7 @@ pub fn observed(o: &ObservedRow) -> Record {
             main,
             mark: Some(mark),
             sub: String::new(),
-            fields: row_parts::sent(o),
+            fields,
             attacks: Vec::new(),
             tone: RowTone::Plain,
         },
@@ -175,6 +189,7 @@ pub fn observed(o: &ObservedRow) -> Record {
         attacker: false,
         text,
         members: Vec::new(),
+        values,
     }
 }
 
@@ -246,6 +261,7 @@ pub fn api(a: &ApiRow) -> Record {
         waits: false,
         text,
         members: Vec::new(),
+        values: Vec::new(),
     }
 }
 
@@ -295,6 +311,7 @@ pub fn finding(f: &FindingRow) -> Record {
         attacker: true,
         text,
         members: Vec::new(),
+        values: Vec::new(),
     }
 }
 
@@ -312,12 +329,23 @@ fn called(address: &str, of: Option<&Operation>) -> String {
     }
 }
 
-/// What tells a request from another a reader is shown: its address, its headers and its body, whoever it was learned from.
-fn as_read(r: &RequestText) -> String {
+/// What tells a request from another a reader is shown: its address, its headers and its body, whoever it was learned from, but for what each path
+/// draws anew.
+fn as_read(r: &RequestText, leaves: &Leaves) -> String {
     let headers = r.headers.iter();
-    let headers = headers.map(|(n, v, _)| (n.to_ascii_lowercase(), v));
-    let headers: BTreeSet<(String, &String)> = headers.collect();
-    format!("{:?}", (&r.address, headers, &r.body))
+    let headers = headers.map(|(name, value, _)| {
+        let value = Some(value).filter(|value| !field_values::is_drawn(value));
+        (name.to_ascii_lowercase(), value)
+    });
+    let headers: BTreeSet<(String, Option<&String>)> = headers.collect();
+    let query = leaves.undrawn("query");
+    let address = match &query {
+        Some(_) => r.address.split('?').next().expect("a first part"),
+        None => &r.address,
+    };
+    let fields = leaves.undrawn("body");
+    let body = r.body.as_ref().filter(|_| fields.is_none());
+    format!("{:?}", (address, query, headers, fields, body))
 }
 
 /// What a reader calls an operation: its name, or the start of the hash that stands for a document no run saw.
@@ -329,10 +357,17 @@ pub fn operation(o: &Operation) -> String {
     o.value.clone()
 }
 
-/// The endpoint `g` as one row over its records and what the page itself sent there, as `feed` holds them. Records whose
-/// requests read the same are one of its requests, the one that says most: what an attacker chooses of it first, then the
-/// one the page's code came nearest to sending, with the visit's own texts where those lead to one.
-pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
+/// Whether it is of a function that nobody called or made, so that what stands around it is made up too.
+fn rests_on_nobody(a: &ApiRow) -> bool {
+    let mut reads = record_detail::reads(a).into_iter();
+    reads.any(|(source, _)| source.starts_with("scope of "))
+}
+
+/// The endpoint `g` as one row over its records and what the page itself sent there, as `feed` holds them, and `leaves` their values. Records whose
+/// requests read the same are one of its requests. The first is the one that says most: what an attacker chooses of it, then the one with the
+/// most fields, and of those with the most whose value is known, and then the one the page's code came nearest to sending, with the visit's own texts where those lead to
+/// one.
+pub fn endpoint(g: &GroupRow, feed: &Feed, leaves: &HashMap<RowKey, Vec<Leaves>>) -> Record {
     let mut sent: Vec<(RowKey, &ObservedRow)> = Vec::new();
     for k in &g.observed {
         let key = RowKey::Observed(k.clone());
@@ -354,13 +389,32 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         Provenance::Derived => 1,
         Provenance::Forced => 2,
     };
-    records.sort_by_key(|(_, a)| {
+    records.sort_by_cached_key(|(key, a)| {
         let is_plain = a.class != RecordClass::SecurityApi;
         let chosen = Reverse(row_parts::count_chosen(a));
-        (is_plain, chosen, near(a), a.rests_on())
+        let (fields, unknown) = leaves[key][0].counts();
+        let says = (Reverse(fields), unknown);
+        (
+            rests_on_nobody(a),
+            is_plain,
+            chosen,
+            says,
+            near(a),
+            a.rests_on(),
+        )
+    });
+    // One that nobody comes to says no more where another has all its fields.
+    let ways = |key: &RowKey| -> HashSet<&Way> {
+        let all = leaves[key].iter().flat_map(|of| &of.all);
+        all.map(|leaf| &leaf.place.way).collect()
+    };
+    let others = records.iter().filter(|(_, a)| !rests_on_nobody(a));
+    let others: Vec<HashSet<&Way>> = others.map(|(key, _)| ways(key)).collect();
+    records.retain(|(key, a)| {
+        !rests_on_nobody(a) || !others.iter().any(|other| ways(key).is_subset(other))
     });
     let mut read = BTreeSet::new();
-    records.retain(|(_, a)| read.insert(as_read(&RequestText::new(a))));
+    records.retain(|(key, a)| read.insert(as_read(&RequestText::new(a), &leaves[key][0])));
     let rows: Vec<Record> = records.iter().map(|(_, a)| api(a)).collect();
     let best = rows.first().expect("a group holds a record");
 
@@ -371,12 +425,11 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         (said, Some(mark))
     };
     let attacks = row_parts::attacks(&records.iter().map(|(_, a)| *a).collect::<Vec<_>>());
-    let of = |o: &ObservedRow| -> Vec<String> {
-        let texts = o.requests.iter();
-        let texts = texts.map(|r| as_read(&RequestText::observed(&o.key.method, r)));
-        texts.collect()
-    };
-    read.extend(sent.iter().flat_map(|(_, o)| of(o)));
+    for (key, o) in &sent {
+        for (r, leaves) in o.requests.iter().zip(&leaves[key]) {
+            read.insert(as_read(&RequestText::observed(&o.key.method, r), leaves));
+        }
+    }
     if read.len() > 1 {
         said.push(format!("{} requests", read.len()));
     }
@@ -385,6 +438,16 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         let sent: Vec<&ObservedRow> = sent.iter().map(|(_, o)| *o).collect();
         row_parts::endpoint(g, &records, &sent)
     };
+    let keys = sent.iter().map(|(key, _)| key);
+    let members: Vec<RowKey> = keys
+        .chain(records.iter().map(|(key, _)| key))
+        .cloned()
+        .collect();
+    let requests: Vec<Request<'_>> = { members.iter().enumerate() }
+        .flat_map(|(at, key)| leaves[key].iter().map(move |of| (at, of)))
+        .collect();
+    let values = values(&g.key.template, &requests);
+    let fields = row_parts::with_values(fields, &values);
     if others > 0 {
         said.push(format!("other fields in {others} more"));
     }
@@ -413,10 +476,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         waits: false,
         attacker: rows.iter().any(|r| r.attacker),
         text: words.join("\n"),
-        members: sent
-            .into_iter()
-            .map(|(k, _)| k)
-            .chain(records.into_iter().map(|(k, _)| k))
-            .collect(),
+        members,
+        values,
     }
 }

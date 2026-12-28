@@ -5,7 +5,7 @@ use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
 use crate::protobuf;
 use crate::record::{
-    self, At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What, Why,
+    self, At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Source, What, Why,
 };
 use crate::stands::{self, Knows};
 use crate::structure;
@@ -51,8 +51,8 @@ struct Said {
     /// The number of the record that was said last of it, and what the paths rest on of which one was said.
     number: u32,
     paths: Vec<RestsOn>,
-    /// What the sources of its texts held.
-    held: HashSet<Vec<Text>>,
+    /// What each source of its texts held on some path, by its place among them.
+    held: HashSet<(usize, Text)>,
 }
 
 impl Said {
@@ -552,6 +552,7 @@ impl<'w> Named<'w> {
                 texts,
                 bound: *self.bounds.get(name).unwrap_or(&Bound::Nothing),
                 reply_to: None,
+                offers: None,
             }
         });
         sources.collect()
@@ -783,9 +784,9 @@ fn knows(named: &Named<'_>, run: &Run) -> Knows {
 }
 
 impl Explorer<'_> {
-    /// Says the request that the path asks for, unless one like it was said: then only the values that are new in it, if the page
-    /// asked for them. One is said again of a path that needed less for it. `number` is that of the `Ask`. Whether it goes where none went,
-    /// or has a name that none had there.
+    /// Says the request that the path asks for, unless one like it was said: then only where a source has a text in it that it had in none
+    /// before, and the page asked for it. That is another example of the one that was said. One is said again of a path that needed less for it.
+    /// `number` is that of the `Ask`. Whether it goes where none went, or has a name that none had there.
     ///
     /// Residual: a script's place in the code is not said. It comes with the interpreter's own knowledge of where a call stands;
     /// until then `Record::at` is none.
@@ -811,7 +812,10 @@ impl Explorer<'_> {
             .said
             .entry(shape.clone())
             .or_insert(Said::of(next));
-        let is_new = said.held.insert(held.clone());
+        let mut is_new = false;
+        for held in held.into_iter().enumerate() {
+            is_new |= said.held.insert(held);
+        }
         if let Some(number) = number {
             self.recorder.asked.insert(number, said.number);
         }
@@ -820,10 +824,15 @@ impl Explorer<'_> {
             let is_found = way.found.len() > 0;
             let is_sought = facts.any(|of| of.is_sought);
             if is_new && (is_sought || is_found) {
-                self.sightings.push(Sighting {
-                    record: said.number,
-                    held: (0..).zip(held).collect(),
-                });
+                let example_of = Some(said.number);
+                self.recorder.count += 1;
+                let told = told.structured(way);
+                let record = Record {
+                    example_of,
+                    ..self.states(way, told, (next, number), true)
+                };
+                self.keeps_recipe(here, asked, &record);
+                self.records.push(record);
             }
             return false;
         }
@@ -1000,6 +1009,7 @@ impl Explorer<'_> {
         let (needs, given) = self.chain(&mut named, way);
         let mut record = Record {
             number: next,
+            example_of: None,
             asked: number,
             sources: named.sources(),
             method,
@@ -1020,6 +1030,9 @@ impl Explorer<'_> {
                 .map(|of| of.words())
                 .collect(),
         };
+        for (source, name) in record.sources.iter_mut().zip(&named.names) {
+            source.offers = self.offers.get(name).cloned();
+        }
         let mut replies = record.sources.iter_mut().filter_map(|of| {
             let (id, _) = replied_to(&of.name)?;
             Some((id, &mut of.reply_to))

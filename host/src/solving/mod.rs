@@ -1375,6 +1375,11 @@ impl Solving {
         of.map_or(page, |again| again.of)
     }
 
+    /// The number that its records have for it: see `MadeBy`.
+    pub fn number(&self, page: PageId) -> u64 {
+        self.solves(page).0
+    }
+
     /// How many bytes one more solver has where the machine has `room` left for them, for which the oldest end where they are too many. None
     /// where there is no room for one at all, or for the document of a frame beside the others: it is no reason to end the page around it.
     fn makes_room(&mut self, room: u64, is_framed: bool) -> Option<u64> {
@@ -3808,9 +3813,6 @@ impl Visited {
                     Some(composed) => Said::Composed(number, composed),
                     None => return self.breaks(is_visits, "a request that nobody has made again"),
                 },
-                // Residual: another example of a record is not shown. The store is to add it to the row's; it shows as a
-                // parameter with one value where the page compares it with several.
-                Long::Sighting { .. } => return None,
                 Long::Text { text } => {
                     worker.told.entry(document).or_default().text(&text);
                     return None;

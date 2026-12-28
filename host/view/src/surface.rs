@@ -145,8 +145,9 @@ pub struct Domain {
     pub min_length: Option<u64>,
     pub max_length: Option<u64>,
     pub required: bool,
-    /// A select's options, each its value and its label.
+    /// What its control offers, each a value and its label, and whether a person can give it another too.
     pub options: Vec<(String, String)>,
+    pub is_free: bool,
 }
 
 /// Where in an address a param stands.

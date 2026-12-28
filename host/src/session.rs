@@ -4036,6 +4036,8 @@ impl Session {
             return;
         }
         let solver = self.solver(at);
+        let solved = self.tabs[self.tabs.active(at)].solved;
+        let done = solved.map(|(page, _)| (self.solving.number(page), solver == Solver::Done));
         let view = self.views.get_mut(&at).expect("just seen");
         let tab = self.tabs.active(at);
         let page = self.tabs[tab].history.current_url();
@@ -4044,7 +4046,7 @@ impl Session {
             &mut self.zone,
             &self.speakers,
             page,
-            solver,
+            (solver, done),
         );
         if let Some(copied) = view.panel.take_copied() {
             (view.copied, view.changed) = (Some(copied), true);

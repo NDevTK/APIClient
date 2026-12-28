@@ -63,7 +63,6 @@ pub struct Input {
     pub attacker: bool,
     pub example: Option<String>,
     pub domain: Domain,
-    pub others: Vec<String>,
 }
 
 /// One line of the body as the panel shows it.
@@ -76,6 +75,8 @@ pub struct Line {
 /// A member of the body as the panel shows it, a container before what it holds.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Member {
+    /// Its node in the body, if it is one.
+    pub at: Option<usize>,
     /// How many containers of the body hold it.
     pub depth: usize,
     /// Its name, or its place in a list from 0 on.
@@ -159,6 +160,7 @@ fn leaves(around: &mut Vec<(String, usize, bool)>, depth: usize, to: &mut Vec<Me
     while around.len() > depth {
         let (.., has_more) = around.pop().expect("one is left");
         to.extend(has_more.then(|| Member {
+            at: None,
             depth: around.len(),
             name: String::new(),
             kind: "",
@@ -323,7 +325,6 @@ impl RequestText {
                 attacker: u.is_attackers(),
                 example: s.text.clone(),
                 domain: leaf.map(|l| l.domain.clone()).unwrap_or_default(),
-                others: leaf.map(|l| l.others.clone()).unwrap_or_default(),
             });
             mark = mark.and(match (&s.text, &s.stands) {
                 (Some(_), _) => Mark::Example,
@@ -379,14 +380,14 @@ impl RequestText {
         };
         // The containers around a node, each with its name, how many of its nodes were there, and whether it has others.
         let mut around = vec![("value".to_owned(), 0, is_known && body.is_open)];
-        let nodes = if is_known { &b.nodes[1..] } else { &b.nodes };
-        for n in nodes {
+        for (node, n) in b.nodes.iter().enumerate().skip(usize::from(is_known)) {
             leaves(&mut around, n.depth.max(1), &mut all);
             let (holder, count, _) = around.last_mut().expect("the body holds each");
             let (holder, at) = (holder.clone(), std::mem::replace(count, *count + 1));
             let (name, wanted) = self.name_of(n, &holder);
             let name = name.or_else(|| wire_body::label(n));
             let mut one = Member {
+                at: Some(node),
                 depth: n.depth.saturating_sub(1),
                 name: name.unwrap_or_else(|| match n.depth {
                     0 => "body".to_owned(),
@@ -625,7 +626,6 @@ impl RequestText {
                     attacker: u.is_attackers(),
                     example: s.bytes.is_some().then(|| hex.trim_end().to_owned()),
                     domain: s.domain.clone(),
-                    others: Vec::new(),
                 });
             }
             match (&mut all, bytes) {
@@ -783,7 +783,6 @@ impl RequestText {
             attacker: unknown.is_attackers(),
             example: Some(read(example)),
             domain: p.domain.clone(),
-            others: p.examples.iter().skip(1).map(|e| read(&e.text)).collect(),
         });
         (example.clone(), mark)
     }
@@ -803,7 +802,6 @@ impl RequestText {
             attacker: unknown.is_attackers(),
             example: known.clone(),
             domain: Domain::default(),
-            others: Vec::new(),
         });
         self.method = known.unwrap_or_else(|| format!("<{name}>"));
     }
