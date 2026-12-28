@@ -12,9 +12,8 @@ use crate::fetch::{get, isomorphic, origin_of_url};
 
 #[derive(Clone, Debug)]
 pub struct FetchTiming {
-    /// When it began, when its first request left, and when each redirect that it followed led on.
+    /// When it began, and when each redirect that it followed led on.
     began: Instant,
-    first: Option<Instant>,
     redirects: Vec<Instant>,
     /// When the last request of it left, and what the network process said of that. None of one that the HTTP cache answered.
     sent: Option<Instant>,
@@ -27,7 +26,6 @@ impl FetchTiming {
     pub fn now() -> Box<FetchTiming> {
         Box::new(FetchTiming {
             began: Instant::now(),
-            first: None,
             redirects: Vec::new(),
             sent: None,
             load: None,
@@ -55,7 +53,6 @@ impl FetchTiming {
 
     pub fn leaves(&mut self) {
         self.sent = Some(Instant::now());
-        self.first = self.first.or(self.sent);
     }
 
     pub fn answers(&mut self, load: LoadTiming, protocol: Protocol) {
@@ -110,7 +107,7 @@ impl FetchTiming {
             },
             redirect: match is_its && !self.redirects.is_empty() {
                 true => Span {
-                    start: self.first.map_or(0, since),
+                    start: 0,
                     end: fetch,
                 },
                 false => Span { start: 0, end: 0 },

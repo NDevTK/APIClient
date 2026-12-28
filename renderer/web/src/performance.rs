@@ -263,11 +263,14 @@ pub fn full(s: &mut Step<'_, '_>) -> Next {
     s.to(0)
 }
 
+/// How much later than it is painted a picture is seen, in milliseconds.
+const SEEN: f64 = 0.1;
+
 /// Paint Timing §4.1 "report paint timing".
 pub fn paints(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) {
     let [name, kind] = [name, "paint"].map(|of| Value::name(interpreter.store.name(of).0));
-    let now = Value::number(now(interpreter, mem));
-    let parts = [name, kind, now, Value::int(0), Value::HOLE];
+    let seen = Value::number(coarse(now(interpreter, mem) + SEEN));
+    let parts = [name, kind, seen, Value::int(0), Value::HOLE];
     let entry = make(interpreter, mem, Home::PerformancePaintTiming, parts);
     let performance = own(interpreter, mem);
     add(interpreter, mem, performance, entry);
@@ -578,9 +581,12 @@ fn time(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
     Ok(Value::number(time))
 }
 
-/// Paint Timing §3.2 The PerformancePaintTiming interface. A picture is taken to be seen as it is painted.
+/// Paint Timing §3.2 The PerformancePaintTiming interface. Nobody says when a picture is seen: that is as little later as the page can tell.
 pub const PAINT: &[Built] = &[
-    does("paintTime", |call| part(call, START)),
+    does("paintTime", |call| {
+        let seen = part(call, START)?.as_number().expect("a time");
+        Ok(Value::number(coarse(seen - SEEN)))
+    }),
     does("presentationTime", |call| part(call, START)),
     does("toJSON", to_json),
 ];
