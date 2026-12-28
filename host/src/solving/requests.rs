@@ -587,6 +587,7 @@ pub mod tests {
             computed_type: String::new(),
             referrer: None,
             violates: Box::default(),
+            is_posted: false,
         }
     }
 

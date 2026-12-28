@@ -24,6 +24,11 @@ pub fn time_zone() -> String {
     name.unwrap_or_else(|| "UTC".to_owned())
 }
 
+/// The person's own directory for downloads, where the system or their settings name one.
+pub fn downloads() -> Option<std::path::PathBuf> {
+    backend::platform::downloads().filter(|of| of.is_absolute())
+}
+
 /// The machine's memory in bytes.
 pub fn machine_memory() -> u64 {
     backend::platform::machine_memory()
@@ -56,16 +61,24 @@ pub fn close_requests() -> u64 {
     CLOSE_REQUESTS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether there were any since this was asked last. Behind it `stop_requested` waits for the next.
+pub fn takes_close_requests() -> bool {
+    let all = close_requests();
+    CLOSES_TAKEN.swap(all, std::sync::atomic::Ordering::Relaxed) < all
+}
+
 /// Whether the session is ending since `arm_stop_request`. Chromium 155 answers SIGTERM with
 /// chrome::SessionEnding(), which writes what persists and exits with no page's beforeunload or pagehide.
 pub fn session_ending() -> bool {
     SESSION_END.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Whether either request arrived since `arm_stop_request`: what wakes a pump.
+/// Whether either request arrived since `arm_stop_request` that nobody took: what wakes a pump.
 pub fn stop_requested() -> bool {
-    close_requests() > 0 || session_ending()
+    close_requests() > CLOSES_TAKEN.load(std::sync::atomic::Ordering::Relaxed) || session_ending()
 }
+
+static CLOSES_TAKEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Counted and set by the backend's handler, which may run on a signal or a console thread.
 pub(crate) static CLOSE_REQUESTS: std::sync::atomic::AtomicU64 =

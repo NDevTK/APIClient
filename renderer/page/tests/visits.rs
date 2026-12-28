@@ -442,23 +442,37 @@ fn a_page_is_asked_before_it_goes() {
     let run = |script: &str| {
         let store = renderer_page::asked_store();
         let mut pages = Pages::new(&store);
+        pages.notes = true;
         let mut world = World::new(&renderer_page::heap(1 << 30));
         pages.open(&mut world, &plain(&sources));
         feed(&mut world, &store, script);
-        let mut asks = None;
+        // Nobody is asked before they did something in the page.
+        let mut asks = Vec::new();
         loop {
             match pages.run(&mut world, &mut Work::new(1 << 20)) {
-                Rest::Done => pages.asks_to_leave(&mut world),
-                Rest::MayLeave(is_asked) => {
-                    asks = Some(is_asked);
-                    pages.hides(&mut world);
+                Rest::Done => {
+                    let said = pages.happened(&mut world).into_iter();
+                    asks.extend(said.filter_map(|of| match of.what {
+                        Happened::MayLeave(is_asked) => Some(is_asked),
+                        _ => None,
+                    }));
+                    if asks.len() == 2 {
+                        pages.hides(&mut world);
+                        continue;
+                    }
+                    if asks.len() == 1 {
+                        pages.interpreter.printed.clear();
+                        pages.changed(&mut world, &Changed::Touched);
+                    }
+                    pages.changed(&mut world, &Changed::AsksToLeave(0));
                 }
                 Rest::Left => break,
                 rest => goes_on(&store, &mut world, rest),
             }
         }
         assert_eq!(pages.run(&mut world, &mut Work::new(1 << 20)), Rest::Left);
-        (asks, std::mem::take(&mut pages.interpreter.printed))
+        assert!(!asks[0]);
+        (asks[1], std::mem::take(&mut pages.interpreter.printed))
     };
     let hears = "<script>['beforeunload', 'pagehide', 'unload'].forEach(function (kind) { addEventListener(kind, function (event) { print(kind, event.target === document, event.constructor.name, event.cancelable, event.returnValue === '', document.visibilityState); Promise.resolve().then(function () { print('a job'); }); }); });
         document.addEventListener('visibilitychange', function () { print('visibilitychange', document.visibilityState, document.hidden); });";
@@ -472,7 +486,7 @@ fn a_page_is_asked_before_it_goes() {
     let (asks, printed) = run(&format!("{hears}</script>"));
     assert_eq!(
         (asks, &printed[..]),
-        (Some(false), &expected.map(str::to_owned)[..])
+        (false, &expected.map(str::to_owned)[..])
     );
     for (script, expected) in [
         ("onbeforeunload = function () { return 'text'; }", true),
@@ -492,10 +506,19 @@ fn a_page_is_asked_before_it_goes() {
             false,
         ),
         ("onbeforeunload = function () { throw 1; }", false),
+        (
+            "document.documentElement.append(document.createElement('iframe')); frames[0].onbeforeunload = function () { return 'x'; }",
+            true,
+        ),
+        // Nothing is said by a dialog then.
+        (
+            "onbeforeunload = function () { return confirm('?') ? 'x' : undefined; }",
+            false,
+        ),
     ] {
         assert_eq!(
             run(&format!("<script>{script}</script>")).0,
-            Some(expected),
+            expected,
             "{script}"
         );
     }
@@ -881,6 +904,50 @@ fn documents_beside_each_other_are_in_one_world() {
 }
 
 /// A script stands still for each until it is answered, and what the page does behind it comes then.
+#[test]
+fn the_bytes_of_a_page_are_kept_in_pieces() {
+    let store = renderer_page::asked_store();
+    let mut pages = Pages::new(&store);
+    (pages.notes, pages.has_person) = (true, true);
+    let mut world = World::new(&renderer_page::heap(1 << 30));
+    let sources = [("location.href", ADDRESS)];
+    pages.open(&mut world, &plain(&sources));
+    let script =
+        "<body><script>const all = Array(1500).fill(new Uint8Array(1024).map((_, i) => i));
+        for (const [name, of] of [['a.csv', all], ['', []]]) {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob(of, { type: 'text/csv' }));
+            a.download = name;
+            a.click();
+            URL.revokeObjectURL(a.href);
+        }</script>";
+    feed(&mut world, &store, script);
+    let mut pieces = Vec::new();
+    loop {
+        let rest = pages.run(&mut world, &mut Work::new(1 << 20));
+        for of in pages.happened(&mut world) {
+            if let Happened::Saves(piece) = of.what {
+                assert!(piece.address.starts_with("blob:https://a.test/"));
+                assert_eq!(piece.kind, "text/csv");
+                assert!(piece.bytes.iter().enumerate().all(|(i, b)| *b == i as u8));
+                let count = piece.bytes.len();
+                pieces.push((piece.number, piece.name, piece.from, count, piece.whole));
+            }
+        }
+        if rest == Rest::Done {
+            break;
+        }
+        goes_on(&store, &mut world, rest);
+    }
+    let one = |from, count| (1, "a.csv".to_owned(), from, count, 1_536_000);
+    let expected = [
+        one(0, 1 << 20),
+        one(1 << 20, 487_424),
+        (2, String::new(), 0, 0, 0),
+    ];
+    assert_eq!(pieces, expected);
+}
+
 #[test]
 fn a_dialog_is_answered_before_the_script_goes_on() {
     let store = renderer_page::asked_store();

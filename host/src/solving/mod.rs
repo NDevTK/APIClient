@@ -30,7 +30,7 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Act as OfPointer, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place, Size,
+    Act as OfPointer, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place, Saved, Size,
     Stores, Target, Window,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
@@ -221,6 +221,8 @@ pub struct Heard {
     windows: Vec<(Document, Change)>,
     /// The tabs that its documents opened, for each of which `opens_tab` is owed.
     pub opened: Vec<Opened>,
+    /// The pieces of files that its documents had the person keep.
+    saved: Vec<(Document, Saved)>,
     /// Those that show one and have another size now.
     sized: Vec<(Root, (Size, Owner))>,
     /// Those that no frame shows any more.
@@ -342,6 +344,8 @@ struct Visited {
     pressed: Option<Instant>,
     /// The press that it opened a window by.
     opened: Option<Instant>,
+    /// The press behind which it had the person keep a file last, where it had: none is one before the first.
+    kept_by: Option<Option<Instant>>,
     /// Whether its scripts asked for another page last without an act of the person, and whether that led away from it.
     goes_itself: bool,
     is_left_so: bool,
@@ -390,6 +394,12 @@ impl Owed {
     /// Whether it is this one of that renderer.
     pub fn is_of(&self, who: Who, request: Request) -> bool {
         self.who == who && self.asked.request == request
+    }
+
+    /// The document of a visit that asked it, where one did.
+    pub fn visits(&self) -> Option<Root> {
+        let root = (self.who.page, self.asked.document);
+        self.who.is_visits.then_some(root)
     }
 
     /// Whether the visit of this page made it.
@@ -450,6 +460,9 @@ pub struct Solving {
     goes: u32,
     /// The documents that frames showed and show no more, of which the window was not told yet.
     lost: Vec<Root>,
+    /// What pages of these numbers had for frames that is a file, and pieces of files that pages have themselves.
+    kept: Vec<(PageId, Response)>,
+    saved: Vec<(Root, Saved)>,
     /// The number of the last act of the pointer, and the last ones that pages were given, which they may say are for their frames.
     acts_at: u32,
     hand: VecDeque<Passing>,
@@ -1164,6 +1177,7 @@ impl Solving {
             acts_size: 0,
             pressed: None,
             opened: None,
+            kept_by: None,
             goes_itself: false,
             is_left_so: false,
             frames: VecDeque::new(),
@@ -1202,6 +1216,26 @@ impl Solving {
             page.opened = pressed;
         }
         is_new
+    }
+
+    /// Whether the person did something in the page since it had them keep a file, or it had not yet: it has from now on.
+    pub fn may_keep(&mut self, page: PageId) -> bool {
+        let Some(page) = self.pages.get_mut(&page) else {
+            return false;
+        };
+        let is_new = page.kept_by != Some(page.pressed);
+        page.kept_by = Some(page.pressed);
+        is_new
+    }
+
+    /// The files that came for frames since this was asked last.
+    pub fn kept(&mut self) -> Vec<(PageId, Response)> {
+        std::mem::take(&mut self.kept)
+    }
+
+    /// The pieces of files that pages had since then.
+    pub fn saved(&mut self) -> Vec<(Root, Saved)> {
+        std::mem::take(&mut self.saved)
     }
 
     /// The page asked for another in its place.
@@ -1600,6 +1634,16 @@ impl Solving {
                 for (of, change) in std::mem::take(&mut heard.windows) {
                     self.windows_are((who.page, of), change, &mut heard);
                 }
+                let page = self.pages.get(&who.page).expect("just seen");
+                let may = |document| {
+                    let visit = page.visit.as_ref();
+                    let record = visit.map(|visit| visit.record(document, &page.document));
+                    record.is_some_and(|record| record.sandbox.may_download())
+                };
+                let saved = std::mem::take(&mut heard.saved).into_iter();
+                let saved = saved.filter(|(document, _)| may(*document));
+                let saved = saved.map(|(document, file)| ((who.page, document), file));
+                self.saved.extend(saved);
             }
         }
         let page = self.pages.get_mut(&who.page).expect("just seen");
@@ -2070,6 +2114,17 @@ impl Solving {
         })
     }
 
+    /// Another document is to take the place of the one in the tab, or none: it and those in its frames are asked whether they want the person to be
+    /// asked before. Those that will say it.
+    pub fn asks_to_leave(&mut self, tab: WindowId) -> BTreeSet<Root> {
+        let of = self.pages.iter();
+        let all = of.flat_map(|(of, page)| page.roots.keys().map(|root| (*of, *root)));
+        let its = all.filter(|root| self.tab_of(*root) == Some(tab));
+        let its: Vec<Root> = its.collect();
+        let tells = |root: &Root| self.tells(root.0, root.1, Input::AsksToLeave);
+        its.into_iter().filter(tells).collect()
+    }
+
     /// The person said OK to the dialog of this number, with what they wrote, or did not.
     pub fn answers(&mut self, page: PageId, number: u32, answer: Option<&str>) {
         let text = Str::new(answer.unwrap_or_default());
@@ -2243,6 +2298,13 @@ impl Solving {
             match came.unwrap_or(frames::Came::Nothing) {
                 frames::Came::Near(near) => outcome = near,
                 came => {
+                    let came = match came {
+                        frames::Came::File(response) => {
+                            self.kept.push((owed.who.page, response));
+                            frames::Came::Stays
+                        }
+                        came => came,
+                    };
                     let took = took(owed.since);
                     return page.shows_far(owed.who, (&owed.asked, place), came, took);
                 }
@@ -2566,7 +2628,7 @@ impl Visited {
             frames::Came::Far(framed) => (Answer::Elsewhere, Some(Far::Comes(framed))),
             frames::Came::Nothing => (Answer::Failed, None),
             frames::Came::Stays => (requests::stays(asked), None),
-            frames::Came::Near(_) => unreachable!("it is its own"),
+            frames::Came::Near(_) | frames::Came::File(_) => unreachable!("it was taken before"),
         };
         self.far.extend(far.map(|far| (asked.request, far)));
         self.replay.answered(place, answer.clone(), took, None);
@@ -2910,6 +2972,14 @@ impl Visited {
                     ..
                 } => {
                     heard.windows.push((document, change));
+                    return None;
+                }
+                // Nor do the pieces of a file, which goes on when the page is left.
+                Long::Did {
+                    did: Did::Saves { file },
+                    ..
+                } => {
+                    heard.saved.push((document, file));
                     return None;
                 }
                 Long::Did { at, did } => {

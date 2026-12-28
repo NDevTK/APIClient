@@ -348,6 +348,11 @@ impl Ui {
         shown.is_some_and(|(_, screen)| screen.has_dialog())
     }
 
+    fn is_over_page(&self, at: (f64, f64)) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|(_, screen)| screen.is_over_page(at))
+    }
+
     fn is_panel_open(&self) -> bool {
         let shown = self.shown.as_ref();
         shown.is_none_or(|(shown, _)| shown.is_panel_open)
@@ -368,7 +373,8 @@ impl Ui {
     fn over(&self, at: (f64, f64)) -> Area {
         let page = self.front.and_then(|of| self.pages.get(&of));
         // One that asks something hears nothing before it is answered.
-        if self.shows_page() && !self.has_dialog() && page.is_some_and(|of| of.page.holds(at)) {
+        let is_covered = self.has_dialog() || self.is_over_page(at);
+        if self.shows_page() && !is_covered && page.is_some_and(|of| of.page.holds(at)) {
             return Area::Page;
         }
         let is_shown = self.is_panel_open() && !self.panel.is_empty();
@@ -768,9 +774,10 @@ impl Shell for Ui {
     }
 
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part> {
-        let has_dialog = self.has_dialog();
+        let shown = self.shown.as_ref();
+        let is_covered = shown.is_some_and(|(_, screen)| screen.covers());
         let has_last = has_last && !std::mem::take(&mut self.is_other);
-        let has_last = has_last && self.confirming.is_none() && !has_dialog;
+        let has_last = has_last && self.confirming.is_none() && !is_covered;
         self.lay_out(width, height);
         let mut others = Vec::new();
         match &self.shown {
@@ -808,8 +815,8 @@ impl Shell for Ui {
                 sheet.draw(target, width, whole);
             }
         }
-        if let Some((_, screen)) = self.shown.as_ref().filter(|_| has_dialog) {
-            screen.paint_dialog(target, self.places[0]);
+        if let Some((_, screen)) = self.shown.as_ref().filter(|_| is_covered) {
+            screen.paint_over(target, self.places[0]);
             self.is_other = true;
         }
         if let Some(asked) = &mut self.confirming {

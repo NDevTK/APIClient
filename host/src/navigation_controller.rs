@@ -6,7 +6,10 @@
 //! document of it (`popstate`). The next diff has the renderer take the person's acts, this one first. Absence shows as Back in an
 //! application of one page that asks its server for the document again.
 
+use std::sync::Arc;
+
 use crate::fetch::DocumentRecord;
+use crate::visit::Form;
 
 /// A navigation of the traversable (§7.4.2.1's navigation ID), which the zone mints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,8 +35,8 @@ pub struct Entry {
     /// The document that asked for this one, as it was then: its "initiator origin" and "request referrer". None for one that the
     /// person named.
     pub by: Option<DocumentRecord>,
-    /// Whether the document came of a request with a body, which a reload would send again.
-    pub is_posted: bool,
+    /// The form whose body the document came of, which a reload sends again.
+    pub form: Option<Arc<Form>>,
     /// The navigation that brought the document that stood here last: its other entries have the same.
     pub document: Option<NavigationId>,
 }

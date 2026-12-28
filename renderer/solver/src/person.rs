@@ -49,6 +49,7 @@ pub enum Input {
     Windows(Became),
     PostsTaken(u32),
     Window(u32, Window),
+    AsksToLeave(u32),
     Retires(u32),
     Stops(u32),
     /// See `Changed::Picker`.
@@ -151,6 +152,7 @@ impl Input {
     fn changes(&self) -> Changed<'_> {
         match self {
             Input::Window(window, sizes) => Changed::Window(*window, *sizes),
+            Input::AsksToLeave(window) => Changed::AsksToLeave(*window),
             Input::Retires(window) => Changed::Retires(*window),
             Input::Stops(window) => Changed::Stops(*window),
             Input::Picker {

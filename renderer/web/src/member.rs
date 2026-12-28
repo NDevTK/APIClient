@@ -354,6 +354,7 @@ pub struct Web {
     pub raised: toggling::Machines,
     /// Those of `unload` and of `refresh`.
     pub ask_to_leave: Machine,
+    pub saves: Machine,
     pub hide: Machine,
     pub refresh: Machine,
     /// Those of `submission` and of `validity`.
@@ -1107,6 +1108,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let validate = machine(&mut tables, "validate", 3, crate::validity::validate);
     let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);
     let hide = machine(&mut tables, "hide", 2, crate::unload::hide);
+    let saves = machine(&mut tables, "saves", 4, crate::saving::saves);
     let refresh = machine(&mut tables, "refresh", 0, crate::refresh::refresh);
     let toggle = machine(&mut tables, "toggle", 0, crate::details::toggle);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
@@ -1506,6 +1508,7 @@ pub fn tables(is_asked: bool) -> Tables {
         toggle,
         raised,
         ask_to_leave,
+        saves,
         hide,
         refresh,
         submit,
