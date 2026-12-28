@@ -556,6 +556,8 @@ choice! {
         Saves { file: Saved, } = 23,
         /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
         LeavesKey { act: u32, } = 42,
+        /// The page is through with this keydown, by its `Key::act`, whether it left it or not: the next key may go on.
+        HadKey { act: u32, } = 50,
         /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: the browser zooms by it.
         LeavesWheel { act: u32, } = 48,
         /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.
