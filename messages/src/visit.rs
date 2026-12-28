@@ -218,10 +218,23 @@ record! {
 }
 
 record! {
-    /// What a page of the browser's own holds in its body from now on.
+    /// Another content of an element of a page of the browser's own.
+    pub struct Edit {
+        /// The id of the element, a child of the body, or nothing for the body itself.
+        pub of: Str<16>,
+        /// Behind so many of its children, so many go, and these come in their place.
+        pub at: u32,
+        pub drops: u32,
+        /// Whole elements, written by the zone, in which every text that a site wrote is no markup.
+        pub puts: Text,
+    }
+}
+
+record! {
+    /// What a page of the browser's own holds from now on.
     pub struct Content {
-        /// Written by the zone, in which every text that a site wrote is no markup.
-        pub markup: Text,
+        /// One after the other, each of what those before left.
+        pub edits: List<Edit, { 1 << 16 }>,
         /// The id of the element that is to be seen of it, or nothing.
         pub seen: Text,
     }

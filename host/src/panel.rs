@@ -15,7 +15,7 @@ use crate::fetch::{
     FetchRequest, Grant, Outcome, Paused, Preview, Response, ZoneFetch, isomorphic,
 };
 use crate::gap_list::GapList;
-use crate::panel_state::{PanelIntent, PanelState, RowRef, Section, Solver, Tab};
+use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
 use crate::person_send::Speaker;
 use crate::record_list::RecordList;
 use crate::send_form::{Reply, Sent};
@@ -379,6 +379,20 @@ impl PanelView {
         true
     }
 
+    /// How many rows each tab has, in TABS' order.
+    pub fn counts(&self) -> [Count; 4] {
+        [
+            self.findings.count(Section::Proven),
+            self.api.count(Section::Requests),
+            self.egress.count(),
+            self.gaps.count(),
+        ]
+    }
+
+    pub fn solver(&self) -> Solver {
+        self.solver
+    }
+
     /// What the window is to show: the tab's state, with a detail read from `store` and a refusal group's release from `zone`'s
     /// policy.
     pub fn state(
@@ -395,12 +409,7 @@ impl PanelView {
             Tab::NotSent => self.egress.view(&|o, s, v| zone.grant(o, s, v)),
             Tab::Gaps => self.gaps.view(),
         };
-        state.counts = [
-            self.findings.count(Section::Proven),
-            self.api.count(Section::Requests),
-            self.egress.count(),
-            self.gaps.count(),
-        ];
+        state.counts = self.counts();
         state.filter = self.filter.text().to_owned();
         let halves = |e: &TextEdit| {
             let (before, after) = e.halves();

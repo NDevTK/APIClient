@@ -8,7 +8,7 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, File, Key, Keys, Pages, Pointer, Visit, Window,
+    Act, Area, Became, Changed, Choice, Edit, File, Key, Keys, Pages, Pointer, Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -135,7 +135,7 @@ pub enum Input {
     },
     /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
     Content {
-        markup: String,
+        edits: Vec<Edit>,
         seen: String,
     },
 }
@@ -227,7 +227,7 @@ impl Input {
                 text: &of.text,
                 keys: of.keys,
             }),
-            Input::Content { markup, seen } => Changed::Content { markup, seen },
+            Input::Content { edits, seen } => Changed::Content { edits, seen },
             Input::Windows(what) => Changed::Windows(what),
             Input::FrameGoes { window, number } => Changed::FrameGoes {
                 window: *window,

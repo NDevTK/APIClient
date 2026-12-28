@@ -1642,6 +1642,18 @@ impl Solving {
         is_taken
     }
 
+    /// How many things were done to a page.
+    pub fn inputs(&self, id: PageId) -> u32 {
+        let visit = self.pages.get(&id).and_then(|page| page.visit.as_ref());
+        visit.map_or(0, |visit| visit.inputs)
+    }
+
+    /// Whether the page is still at one of the first so many of them.
+    pub fn is_before(&self, id: PageId, inputs: u32) -> bool {
+        let visit = self.pages.get(&id).and_then(|page| page.visit.as_ref());
+        visit.is_some_and(|visit| visit.taken < inputs)
+    }
+
     /// Whether the page has rested behind all that was done to it.
     pub fn has_taken(&self, id: PageId) -> bool {
         let page = self.pages.get(&id);

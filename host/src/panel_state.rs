@@ -77,7 +77,7 @@ pub enum Sort {
 
 /// What a row shows: a row of the store, the refused requests at one origin that one signal value refused, a gap
 /// construct runs crossed, or a section's heading.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RowRef {
     Row(RowKey),
     Refusal {
