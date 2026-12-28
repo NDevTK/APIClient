@@ -145,6 +145,15 @@ impl Rank {
         }
     }
 
+    /// The same before its first turn.
+    pub fn as_it_came(&self) -> Rank {
+        Rank {
+            turns: self.turns - 1,
+            came: None,
+            ..self.clone()
+        }
+    }
+
     /// It went on by its own clock for long, and came to nothing.
     pub fn only_ticks(&self) -> bool {
         self.ticks >= TICKS
