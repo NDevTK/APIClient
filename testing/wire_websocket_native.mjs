@@ -173,15 +173,20 @@ for (const [name, server, scheme, forChrome, forHost] of [
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const seed = `${scheme}://localhost:${server.address().port}/`;
   const ended = () => run.over === true;
-  const chrome = run = [];
-  const c = launchChrome(args.chrome, seed, ['--no-proxy-server', ...forChrome]);
-  const until = Date.now() + 30000;
-  while (!ended() && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
-  await c.stop();
+  // Chrome 159 now and then has the sockets of a page that came over HTTP/2 come by connections of their own, both of them, though its other requests go
+  // over that one. It is asked again then: what is compared is a socket over HTTP/2.
+  let chrome, tries = 0;
+  do {
+    chrome = run = [];
+    const c = launchChrome(args.chrome, seed, ['--no-proxy-server', ...forChrome]);
+    const until = Date.now() + 30000;
+    while (!ended() && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
+    await c.stop();
+  } while (scheme === 'https' && chrome.some(([what]) => what.startsWith('GET /chat')) && ++tries < 5);
   const host = run = [];
   last = await hostSession(args, seed, { done: ended, ms: 30000, extra: forHost });
   server.close();
-  rows.push([`${name}: Chrome reached the page's end`, chrome.over === true, `${chrome.length} things`]);
+  rows.push([`${name}: Chrome reached the page's end`, chrome.over === true, `${chrome.length} things, at launch ${tries + 1}`]);
   for (let i = 0; i < Math.max(chrome.length, host.length); i++) {
     const [want, got] = [chrome[i], host[i]].map((of) => JSON.stringify(of ?? 'nothing'));
     rows.push([`${name}: ${(chrome[i] ?? host[i])[0]}`, want === got, want === got ? want.slice(0, 160) : `Chrome ${want}, host ${got}`]);
