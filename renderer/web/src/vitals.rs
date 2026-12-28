@@ -54,9 +54,8 @@ record! {
         pub scrolled: [f64; 2],
         /// By what `Looks` knows the last look of `largest_paint` and that of `layout_shift`: another number is none of theirs.
         pub names: [f64; 2],
-        /// The elements with a picture that was not there yet as `largest_paint` came to them, a `Row`, and how many pictures were there then.
+        /// The elements with a picture on its way as `largest_paint` came to them.
         pub awaits: List<Value>,
-        pub pictured: f64,
     }
 }
 

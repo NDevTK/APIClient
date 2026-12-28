@@ -11,7 +11,6 @@ use crate::intersection::{Clips, Sides, common, sides};
 use crate::member::{Built, does, thread, to_json_of};
 use crate::performance;
 use crate::rendering;
-use crate::state::States;
 use crate::timeline;
 use crate::view;
 use crate::vitals::{self, Kind, OWN};
@@ -143,14 +142,6 @@ fn has_ink(style: &Style) -> bool {
     !is_clear("color") || has_shadow || !is_clear("-webkit-text-stroke-color")
 }
 
-/// Whether an element with this style shows pictures, there or not.
-fn has_picture(states: States<'_>, r: Ref<Node>, style: &Style) -> bool {
-    let is_url = |of: &Item| matches!(of, Item::Url(_));
-    states.is_one(r, &["img", "video", "input"])
-        || states.mem.get(r).name() == QName::svg(Name::IMAGE)
-        || style.named("background-image").items().iter().any(is_url)
-}
-
 /// The machine of a frame that looks for them, of the elements that the frame changed. Paint Timing §4.1 "mark paint timing" has the texts of a
 /// box as one.
 pub fn looks(s: &mut Step<'_, '_>) -> Next {
@@ -173,16 +164,12 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
         looks.came_to += found.len();
         let name = looks.keep(before);
         let count = count(s.interpreter, s.mem);
-        let pictured = f64::from(s.mem.get(rendering::of(s.interpreter, s.mem)).pictured);
         let found = found.into_iter();
         let mut fresh: Vec<Value> = found.map(|of| Value::object(of.of)).collect();
-        if s.mem.get(r).pictured != pictured {
-            let awaits = *s.mem.get(r).awaits;
-            fresh.extend(awaits.iter(s.mem));
-            s.mem.edit(r).awaits = List::default();
-        }
+        // The picture of an element is no change of its box.
+        fresh.extend(s.mem.get(r).awaits.iter(s.mem));
         let own = s.mem.edit(r);
-        (own.looked, own.pictured, own.names[0]) = (count, pictured, name);
+        (own.looked, own.awaits, own.names[0]) = (count, List::default(), name);
         let fresh = List::default().extend(s.mem, fresh);
         let fresh = Row::value(Row::of(s.mem, fresh));
         s.set(FRESH, fresh);
@@ -270,7 +257,7 @@ impl Looking<'_> {
         let style = view.style(r);
         if word(&style, "visibility") == "visible" && view.own(r).is_some() {
             let painted = image::painted(store, mem, (r, key), images, &style);
-            if painted.is_empty() && has_picture(States { store, mem }, r, &style) {
+            if image::awaits(store, mem, (r, key), images, &style) {
                 self.awaits.push(r);
             }
             for picture in painted {

@@ -1,9 +1,9 @@
 //! Layout Instability: how much of the window was moved under the person's eyes from one frame to the next.
 //!
 //! Residual. Not covered: what an animation moves by another property than `transform`, which counts at the next change of the page; the
-//! shadow of a box, for which the box is taken; one whose lines go down, where the way that lines go is not across; and what the page
-//! scrolled itself to keep its place beside what the person scrolled. The next diffs build: the places with what is painted around a box,
-//! from `renderer-paint`. Absence shows as: a card with a shadow that counts as less than in Chrome.
+//! shadow of a box, for which the box is taken; one whose lines go down, where the way that lines go is not across; what is in a box that sticks;
+//! and what a box, or the page for the person, scrolled itself to keep its place. The next diffs build: the places with what is painted around
+//! a box, from `renderer-paint`. Absence shows as: a card with a shadow that counts as less than in Chrome.
 
 use crate::boxes::View;
 use crate::geometry;
