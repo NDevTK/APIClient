@@ -27,8 +27,8 @@ use renderer_web::editing::{composition, frame_selection, text_finder};
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
 use renderer_web::{
-    canvas, document, frames, member, node, pace, picker, rendering, scheme, sheets, visibility,
-    window,
+    canvas, document, frames, member, node, own_page, pace, picker, rendering, scheme, sheets,
+    visibility, window,
 };
 use std::sync::Arc;
 use std::task::Poll;
@@ -273,7 +273,7 @@ impl One {
             writes.is_some_and(|(_, is_secret)| is_secret),
         );
         let writes = writes.map(|(place, _)| place);
-        let is_own = mem.get(window::site(interpreter, mem)).fills > 0;
+        let is_own = own_page::is_one(interpreter, mem);
         let now = tasks::now(interpreter, mem);
         let mut waits = None;
         let answers = Answers::new(store, mem);
@@ -689,6 +689,11 @@ impl Painting {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(There::Yes) => {}
                 Poll::Ready(There::Comes | There::Never) => return Poll::Ready(None),
+            }
+            if faces.table().takes_late() {
+                // Nothing of it stays for the next one.
+                parts.painted = Default::default();
+                return Poll::Ready(None);
             }
             let shows = one.shows.as_mut();
             let holes = shows.map(|of| {

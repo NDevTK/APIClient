@@ -199,6 +199,8 @@ pub struct OwnTexts {
     of: [Drawn; 2],
     /// The lines that the person writes in as they were drawn last, for while what they changed is not.
     lines: Vec<(Field, TextEdit, Shape)>,
+    /// The end of what the person wrote last that a renderer drew.
+    wrote: String,
 }
 
 #[derive(Default)]
@@ -227,7 +229,7 @@ pub enum Found {
 
 impl OwnTexts {
     /// The window is laid out anew.
-    pub fn begins(&mut self) {
+    pub fn is_laid(&mut self) {
         for of in &mut self.of {
             of.now.clear();
             of.is_open = false;
@@ -236,6 +238,9 @@ impl OwnTexts {
 
     /// What each process is told once it was, where that is something else.
     pub fn asks(&mut self) -> Vec<Asked> {
+        if self.of[Writer::Person as usize].is_open && !self.wrote.is_empty() {
+            self.begins();
+        }
         let mut all = Vec::new();
         for (whose, of) in ALL.into_iter().zip(&mut self.of) {
             if of.now == of.asked && of.is_open == of.was_open {
@@ -372,6 +377,28 @@ impl OwnTexts {
         )
     }
 
+    /// Has what draws the person's words be there before it is needed, with the font of the script that they wrote last, or of the one that most
+    /// input methods write: by a line that nobody sees.
+    pub fn begins(&mut self) {
+        if !self.of[Writer::Person as usize].now.is_empty() {
+            return;
+        }
+        let text = match &self.wrote[..] {
+            "" => "\u{4E2D}".to_owned(),
+            wrote => wrote.to_owned(),
+        };
+        let text = Text {
+            text,
+            size: 14.0,
+            high: 30,
+            room: 200,
+            ink: 0,
+            fits: Fits::Cut,
+            is_address: false,
+        };
+        _ = self.find(Writer::Person, text);
+    }
+
     /// The person may write in a line of these from now on.
     pub fn is_open(&mut self, whose: Writer) {
         self.of[whose as usize].is_open = true;
@@ -384,6 +411,10 @@ impl OwnTexts {
             return Some(Shape::plain(own, &text.text));
         }
         let (plain, is_rtl) = (text.text.clone(), text.is_rtl());
+        if whose == Writer::Person {
+            let end = plain.chars().rev().filter(|c| !draws(&c.to_string()));
+            self.wrote = end.take(4).collect();
+        }
         match self.find(whose, text) {
             Found::There(line) => Some(Shape {
                 sides: line.letters.clone(),
@@ -546,7 +577,7 @@ mod tests {
     fn what_a_renderer_says_of_a_line_is_held_to_the_text() {
         let mut texts = OwnTexts::default();
         let mut line = |ends: [u32; 2], letters: &[[f32; 2]]| {
-            texts.begins();
+            texts.is_laid();
             let own = || text("\u{4e2d}\u{645}", Fits::Written);
             _ = texts.find(Writer::Person, own());
             texts.asks();
@@ -577,7 +608,7 @@ mod tests {
     fn a_renderer_is_asked_for_what_is_another() {
         let mut texts = OwnTexts::default();
         let mut pass = |of: &[&str], is_open: bool| {
-            texts.begins();
+            texts.is_laid();
             for one in of {
                 _ = texts.find(Writer::Person, text(one, Fits::Cut));
             }
