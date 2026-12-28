@@ -332,7 +332,7 @@ impl Conversation {
                 let is_visit = self.paths.get(&page) == Some(&Paths::Visit);
                 // What the visit heard of other renderers, the solver's path that nobody forced hears too.
                 let is_others = match message {
-                    ToRenderer::Posted { .. } => true,
+                    ToRenderer::Posted { .. } | ToRenderer::Stores { .. } => true,
                     ToRenderer::Input { input, .. } => {
                         matches!(input, Input::Windows { .. } | Input::PortCloses { .. })
                     }
@@ -359,7 +359,8 @@ impl Conversation {
                     self.documents.contains_key(document) || self.pages.contains_key(document);
                 assert!(!is_known, "{document:?} is known");
                 let is_visit = self.paths.get(page) == Some(&Paths::Visit);
-                assert!(is_visit, "{page:?} has no person before it");
+                let is_seen = matches!(message, ToRenderer::Picker { .. });
+                assert!(is_visit || !is_seen, "{page:?} has no person before it");
                 self.pages.insert(*document, *page);
                 match message {
                     ToRenderer::Picker { .. } => {
