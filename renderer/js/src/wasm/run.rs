@@ -11,7 +11,7 @@ use crate::store::Store;
 use renderer_base::Work;
 use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_wasm::simd;
-use renderer_wasm::{Access, Cell, Function as Code, Trap, What};
+use renderer_wasm::{Access, Cell, Function as Code, Op, Trap, What};
 
 /// Registers that a frame has at most, so that no register's number is behind them.
 const SPAN: usize = 1 << 16;
@@ -48,12 +48,14 @@ pub enum Rest {
     Deep,
     /// The threads proposal, memory.atomic.notify at this place of the memory, for so many. How many woke goes into the register `to`.
     Notifies {
+        memory: u32,
         at: u32,
         count: u32,
         to: u32,
     },
     /// The same, memory.atomic.wait: what lies there is what was expected, and it waits so many nanoseconds, or for ever where they are below zero.
     Waits {
+        memory: u32,
         at: u32,
         most: i64,
         to: u32,
@@ -239,8 +241,9 @@ struct Bytes {
 }
 
 impl Bytes {
-    fn of(mem: &Mem, memories: Cells<Value>) -> Bytes {
-        let Some(memory) = memories.get(mem, 0) else {
+    /// Those of the memory of this number.
+    fn of(mem: &Mem, memories: Cells<Value>, which: u32) -> Bytes {
+        let Some(memory) = memories.get(mem, which) else {
             return Bytes {
                 words: *List::default(),
                 length: 0,
@@ -295,6 +298,13 @@ struct At {
     left: i64,
 }
 
+/// The number of the memory that an instruction is of: the one before it says so.
+fn memory_of(ops: &[Op], pc: usize) -> u32 {
+    let before = pc.checked_sub(1).map(|at| &ops[at]);
+    let before = before.filter(|op| op.what == What::Memory);
+    before.map_or(0, |op| op.k as u32)
+}
+
 /// Runs the instructions of one frame that change nothing but registers, memory and globals, up to one that does more. They are apart from the
 /// others so that what they read lies in the machine's registers.
 #[inline(never)]
@@ -302,8 +312,8 @@ fn within(
     mem: &mut Mem,
     function: &Code,
     r: &mut [u64; SPAN],
-    bytes: Bytes,
-    globals: Cells<Value>,
+    mut bytes: Bytes,
+    [memories, globals]: [Cells<Value>; 2],
     at: &mut At,
 ) -> Stop {
     let ops = &function.ops[..];
@@ -442,6 +452,17 @@ fn within(
                         }
                     )*
                     What::Constant => r[usize::from(op.a)] = op.k,
+                    What::Memory => bytes = Bytes::of(mem, memories, op.k as u32),
+                    What::Narrow => {
+                        let v = r[usize::from(op.b)].checked_add(op.k);
+                        let v = v.filter(|v| *v <= u32::MAX.into());
+                        r[usize::from(op.a)] = match (v, op.c) {
+                            (Some(v), _) => v,
+                            (None, 0) => break Stop::Trap(Trap::Memory),
+                            (None, 1) => break Stop::Trap(Trap::TableIndex),
+                            (None, _) => u32::MAX.into(),
+                        };
+                    }
                     What::MoveVector => vector!(op.a, vector!(op.b)),
                     What::SelectVector => {
                         let from = if r[usize::from(op.k as u16)] as u32 != 0 { op.b } else { op.c };
@@ -684,7 +705,10 @@ pub fn run(
         let of = tables.get(mem, k).expect("validation saw it");
         Table::at(of)
     };
-    let mut bytes = Bytes::of(mem, memories);
+    let mut bytes = Bytes::of(mem, memories, 0);
+    // Which of them the next instruction is of is asked where there are several.
+    let has_many = memories.len() > 1;
+    let mut which = 0;
     let mut function = code(running);
     let mut frames = Frames::new(mem, window, activation);
     frames.load(mem, base, function.registers[0]);
@@ -722,10 +746,17 @@ pub fn run(
             if at.left <= 0 {
                 break 'runs Rest::Work;
             }
-            match within(mem, function, r, bytes, globals, &mut at) {
+            if has_many {
+                bytes = Bytes::of(mem, memories, memory_of(&function.ops, at.pc));
+            }
+            match within(mem, function, r, bytes, [memories, globals], &mut at) {
                 Stop::Work => break 'runs Rest::Work,
                 Stop::Trap(trap) => break 'runs Rest::Trap(trap),
                 Stop::Other => {}
+            }
+            if has_many {
+                which = memory_of(&function.ops, at.pc);
+                bytes = Bytes::of(mem, memories, which);
             }
             let op = &function.ops[at.pc];
             at.pc += 1;
@@ -921,11 +952,11 @@ pub fn run(
                     throws!(Exception::at(v), 'runs);
                 }
                 What::MemoryGrow => {
-                    let memory = memories.get(mem, 0).expect("validation saw it");
+                    let memory = memories.get(mem, which).expect("validation saw it");
                     let by = r[usize::from(op.b)] as u32;
                     let old = Memory::grow(mem, Memory::at(memory), by.min(MOST_PAGES + 1));
                     r[usize::from(op.a)] = old.unwrap_or(u32::MAX).into();
-                    bytes = Bytes::of(mem, memories);
+                    bytes = Bytes::of(mem, memories, which);
                 }
                 What::Atomic | What::AtomicStore => {
                     let access = Access::of(op.high()).expect("the compiler saw it");
@@ -959,22 +990,36 @@ pub fn run(
                     let (at, to) = (place as u32, base + u32::from(op.a));
                     if op.what == What::AtomicNotify {
                         let count = r[from + 1] as u32;
-                        break 'runs Rest::Notifies { at, count, to };
+                        break 'runs Rest::Notifies {
+                            memory: which,
+                            at,
+                            count,
+                            to,
+                        };
                     }
-                    let memory = memories.get(mem, 0).expect("validation saw it");
+                    let memory = memories.get(mem, which).expect("validation saw it");
                     let is_shared = mem.get(mem.get(Memory::at(memory)).bytes).is_shared();
                     if !is_shared || !may_wait {
                         break 'runs Rest::Trap(Trap::Wait);
                     }
                     if bytes.some(mem, place, size) == r[from + 1] {
                         let most = r[from + 2] as i64;
-                        break 'runs Rest::Waits { at, most, to };
+                        break 'runs Rest::Waits {
+                            memory: which,
+                            at,
+                            most,
+                            to,
+                        };
                     }
                     r[usize::from(op.a)] = NOT_EQUAL;
                 }
                 What::MemoryCopy => {
                     let [to, from, count] = three!();
-                    if !bytes.has(to, count) || !bytes.has(from, count) {
+                    let of = match op.k as u32 {
+                        of if of == which => bytes,
+                        of => Bytes::of(mem, memories, of),
+                    };
+                    if !bytes.has(to, count) || !of.has(from, count) {
                         break 'runs Rest::Trap(Trap::Memory);
                     }
                     let all = count.div_ceil(8) as u32;
@@ -984,7 +1029,7 @@ pub fn run(
                         let i = u64::from(i) * 8;
                         let size = (count - i).min(8);
                         let i = if from < to { count - i - size } else { i };
-                        copied(mem, bytes.words, from + i, to + i, size);
+                        copied(mem, [of.words, bytes.words], from + i, to + i, size);
                     }
                     goes_over!(now, all);
                 }
@@ -1166,16 +1211,16 @@ pub fn run(
     rest
 }
 
-/// Copies at most eight bytes.
+/// Copies at most eight bytes from the one memory to the other.
 #[inline]
-fn copied(mem: &mut Mem, words: Cells<u64>, at: u64, to: u64, count: u64) {
+fn copied(mem: &mut Mem, [of, words]: [Cells<u64>; 2], at: u64, to: u64, count: u64) {
     if count == 8 {
-        let bits = words.load::<8>(mem, at);
+        let bits = of.load::<8>(mem, at);
         return words.store::<8>(mem, to, bits);
     }
     let mut bits = 0;
     for i in 0..count {
-        bits |= words.load::<1>(mem, at + i) << (i * 8);
+        bits |= of.load::<1>(mem, at + i) << (i * 8);
     }
     written(mem, words, to, count, bits);
 }

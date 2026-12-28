@@ -41,6 +41,7 @@ impl From<Result<Value, Fault>> for Now {
             Ok(v) => Now::Is(v),
             Err(Fault::Object) => Now::Runs,
             Err(Fault::Type(text) | Fault::Range(text)) => Now::Wrong(text.to_owned()),
+            Err(Fault::This) => unreachable!("a method of the language has it"),
             Err(Fault::NoBigInt(_) | Fault::Fraction(_)) => {
                 Now::Wrong("is not of type 'bigint'.".to_owned())
             }

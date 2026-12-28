@@ -86,7 +86,7 @@ fn an_identifier_names_the_innermost_binding() {
     );
     assert_eq!(
         names("(a, b = a) => a + b"),
-        "a:Parameter b:Parameter a:Parameter a:Parameter b:Parameter"
+        "a:Parametere b:Parametere a:Parametere a:Parametere b:Parametere"
     );
     assert_eq!(names("(a, b)"), "a:free b:free");
     assert_eq!(

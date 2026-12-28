@@ -551,7 +551,7 @@ pub fn locales(s: &mut Step<'_, '_>) -> Next {
             if given == Value::NULL {
                 return s.type_error("Cannot convert undefined or null to object");
             }
-            let of = need!(s.to_object(given, "Intl"));
+            let of = need!(s.to_object(given));
             if s.mem.get(of).is(Class::Text) {
                 return s.give(NOW, given, ONE);
             }
@@ -636,8 +636,11 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
         1 if service.wants_object() && s.at(B).as_object().is_none() => {
             s.type_error("invalid_argument")
         }
+        1 if s.at(B) == Value::NULL => {
+            s.type_error(&format!("{} called on null or undefined", service.name()))
+        }
         1 => {
-            let of = need!(s.to_object(s.at(B), service.name()));
+            let of = need!(s.to_object(s.at(B)));
             s.set(OF, Value::object(of));
             s.give(AT, Value::int(0), 2)
         }

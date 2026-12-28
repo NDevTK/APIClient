@@ -146,8 +146,12 @@ fn with(s: &mut Step<'_, '_>, how: How) -> Next {
                 How::IsSupersetOf if here < there => return Next::Return(Value::FALSE),
                 How::IsSupersetOf => false,
             };
-            // What the other's `keys` does to the set is before the copy.
-            s.to(if asks { 5 } else { 20 })
+            // What the other's `keys` does to the set is before the copy, but for the difference.
+            s.to(if asks || how == How::Difference {
+                5
+            } else {
+                20
+            })
         }
         // The result's set.
         stage @ (5 | 22) => {
@@ -175,12 +179,17 @@ fn with(s: &mut Step<'_, '_>, how: How) -> Next {
                 return Next::More;
             }
             s.set(POSITION, Value::int(0));
+            if stage == 6 && f64::from(s.mem.get(own).count()) > s.number(SIZE) {
+                return s.to(20);
+            }
             s.to(stage + 1)
         }
         // Each element, asked of the other.
         7 => {
             let (position, after) = (s.number(POSITION) as u32, s.number(AFTER));
-            let Some((position, entry)) = next_entry(s.mem, own, position, after) else {
+            // §24.2.4.5: of the difference it is the copy that is gone through.
+            let of = if how == How::Difference { made(s) } else { own };
+            let Some((position, entry)) = next_entry(s.mem, of, position, after) else {
                 return Next::Return(match how {
                     How::IsSubsetOf | How::IsDisjointFrom => Value::TRUE,
                     _ => result,
@@ -216,7 +225,10 @@ fn with(s: &mut Step<'_, '_>, how: How) -> Next {
         21 if s.at(KEYS).as_object().is_none() => {
             s.type_error("Result of the keys method is not an object")
         }
-        21 => s.get_name(s.at(KEYS), Name::NEXT, NEXT, 22),
+        21 => {
+            let then = if how == How::Difference { 24 } else { 22 };
+            s.get_name(s.at(KEYS), Name::NEXT, NEXT, then)
+        }
         24 => s.run(Machine::StepIterator, [s.at(KEYS), s.at(NEXT)], NOW, 25),
         25 => {
             let v = s.at(NOW);
@@ -227,7 +239,8 @@ fn with(s: &mut Step<'_, '_>, how: How) -> Next {
                 });
             }
             let map = made(s);
-            let is_own = how != How::Union && need!(put(s, own, NOW, false)).is_some();
+            let asks_own = !matches!(how, How::Union | How::Difference);
+            let is_own = asks_own && need!(put(s, own, NOW, false)).is_some();
             match how {
                 How::Union => {
                     need!(put(s, map, NOW, true));
@@ -235,7 +248,12 @@ fn with(s: &mut Step<'_, '_>, how: How) -> Next {
                 How::Intersection if is_own => {
                     need!(put(s, map, NOW, true));
                 }
-                How::Difference | How::SymmetricDifference if is_own => {
+                How::Difference => {
+                    if let Some(position) = need!(put(s, map, NOW, false)) {
+                        Map::remove(s.interpreter.store, s.mem, map, position);
+                    }
+                }
+                How::SymmetricDifference if is_own => {
                     if let Some(position) = need!(put(s, map, NOW, false)) {
                         Map::remove(s.interpreter.store, s.mem, map, position);
                     }

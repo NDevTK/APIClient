@@ -105,6 +105,11 @@ macro_rules! whats {
             $($w,)*
             /// Writes `k`.
             Constant,
+            /// The instruction behind it is one of the memory `k`.
+            Memory,
+            /// The number `b` of 64 bits with `k` more, which reaches into a memory, or where `c` is 1 into a table: one that has more than 32 bits
+            /// reaches nothing. Where `c` is 2 such a one is the greatest of 32 bits.
+            Narrow,
             Move,
             /// These read and write vectors, which lie in the register that is named and the next one. `k` has the number of the instruction in
             /// its lower half, and that of a lane above it, or for `VectorThree` the third register.

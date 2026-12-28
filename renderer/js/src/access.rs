@@ -162,44 +162,6 @@ impl Interpreter<'_> {
         Value::name(self.store.intern(renderer_base::Text::from_units(&name)).0)
     }
 
-    /// What the source calls the function that the instruction `op` calls, if that is names joined by points.
-    pub fn callee_text(&self, _: &Mem, code: u32, op: u32) -> Option<String> {
-        let (source, _) = self.store.source_of(code);
-        let tree = &source.tree;
-        let at = self.store.code(code).place(op);
-        let called = tree.places.iter().zip(&tree.nodes).rev();
-        let mut callee =
-            called
-                .filter(|(place, _)| **place == at)
-                .find_map(|(_, node)| match node {
-                    Node::Call { callee, .. } | Node::New { callee, .. } => Some(*callee),
-                    _ => None,
-                })?;
-        let mut parts = Vec::new();
-        loop {
-            match tree.node(tree.bare(callee)) {
-                Node::Identifier { name, .. } => {
-                    parts.push(self.store.text(name).to_string().trim_start().to_owned());
-                    break;
-                }
-                Node::Member { object, name } => {
-                    parts.push(self.store.text(name).to_string());
-                    callee = object;
-                }
-                Node::Index { object, .. } => {
-                    parts.push("(intermediate value)".to_owned());
-                    callee = object;
-                }
-                _ => {
-                    parts.push("(intermediate value)".to_owned());
-                    break;
-                }
-            }
-        }
-        parts.reverse();
-        Some(parts.join("."))
-    }
-
     /// The ReferenceError of a binding used before its declaration ran, or of `this` before `super()` did.
     #[cold]
     pub fn early(&mut self, mem: &mut Mem, name: Value) -> Value {
@@ -873,6 +835,12 @@ impl Interpreter<'_> {
         Ok((Value::object(r), own_prototype))
     }
 
+    fn private_name(&self, key: Value) -> String {
+        let name = Name(key.as_symbol().expect("a private name"));
+        let name = self.store.symbol(name).description;
+        name.map_or(String::new(), |name| self.store.text(name).to_string())
+    }
+
     /// The own property of a private name, or the error of an object without it.
     fn private(&mut self, mem: &mut Mem, object: Value, key: Value, what: &str) -> Slow<Property> {
         if as_unknown(object).is_some() {
@@ -883,12 +851,19 @@ impl Interpreter<'_> {
             .as_object()
             .and_then(|r| self.own_private(mem, r, name));
         own.ok_or_else(|| {
-            let name = self.store.symbol(name).description;
-            let name = name.map_or(String::new(), |name| self.store.text(name).to_string());
-            let text = format!(
-                "Cannot {what} private member {name} {} an object whose class did not declare it",
-                if what == "read" { "from" } else { "to" }
-            );
+            let (name, reads) = (self.private_name(key), what == "read");
+            let text = if object == Value::UNDEFINED || object == Value::NULL {
+                let of = self.show(mem, object);
+                match reads {
+                    true => format!("Cannot read properties of {of} (reading '{name}')"),
+                    false => format!("Cannot set properties of {of} (setting '{name}')"),
+                }
+            } else {
+                format!(
+                    "Cannot {what} private member {name} {} an object whose class did not declare it",
+                    if reads { "from" } else { "to" }
+                )
+            };
             Leave::Throw(self.type_error(mem, &text))
         })
     }
@@ -906,7 +881,7 @@ impl Interpreter<'_> {
         }
         match mem.get(Accessor::at(own.value)).get {
             Value::UNDEFINED => {
-                let name = self.show(mem, key);
+                let name = self.private_name(key);
                 let text = format!("'{name}' was defined without a getter");
                 Err(Leave::Throw(self.type_error(mem, &text)))
             }
@@ -925,7 +900,7 @@ impl Interpreter<'_> {
         let own = self.private(mem, object, key, "write")?;
         if !own.is_accessor() {
             if !own.has(WRITABLE) {
-                let name = self.show(mem, key);
+                let name = self.private_name(key);
                 let text = format!("Private method '{name}' is not writable");
                 return Err(Leave::Throw(self.type_error(mem, &text)));
             }
@@ -935,7 +910,7 @@ impl Interpreter<'_> {
         }
         match mem.get(Accessor::at(own.value)).set {
             Value::UNDEFINED => {
-                let name = self.show(mem, key);
+                let name = self.private_name(key);
                 let text = format!("'{name}' was defined without a setter");
                 Err(Leave::Throw(self.type_error(mem, &text)))
             }
@@ -949,9 +924,9 @@ impl Interpreter<'_> {
             return gap("a private member of an unknown");
         }
         let Some(r) = object.as_object() else {
-            let text =
-                "Cannot use 'in' operator to search for a private member in what is no object";
-            return Err(Leave::Throw(self.type_error(mem, text)));
+            let (name, object) = (self.private_name(key), self.show(mem, object));
+            let text = format!("Cannot use 'in' operator to search for '{name}' in {object}");
+            return Err(Leave::Throw(self.type_error(mem, &text)));
         };
         let name = Name(key.as_symbol().expect("a private name"));
         Ok(Value::boolean(self.own_private(mem, r, name).is_some()))
@@ -982,7 +957,8 @@ impl Interpreter<'_> {
                 })
             });
         if old.is_some() && !half {
-            let text = "Cannot initialize a private member twice on the same object";
+            let name = self.private_name(key);
+            let text = &format!("Cannot initialize {name} twice on the same object");
             return Err(Leave::Throw(self.type_error(mem, text)));
         }
         let (value, attributes) = match member {
