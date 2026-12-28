@@ -15,10 +15,13 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE};
 use windows_sys::w;
 
-use super::{Contents, Done, MOST, MOST_MARKUP, Selection, Stamp, cf_html};
+use super::{
+    Contents, Done, MOST, MOST_MARKUP, MOST_PICTURE, Picture, Selection, Stamp, cf_html, dib,
+};
 
 /// winuser.h's.
 const CF_UNICODETEXT: u32 = 13;
+const CF_DIBV5: u32 = 17;
 
 /// ScopedClipboard::Acquire's kMaxAttemptsToOpenClipboard, with its pause between two: another program may hold it for a moment.
 const ATTEMPTS: u32 = 5;
@@ -89,14 +92,20 @@ impl Drop for Owner {
     }
 }
 
-/// "HTML Format", by the name that it has for every program. None where the system has no more numbers.
+/// "HTML Format" and "PNG", by the names that they have for every program. None where the system has no more numbers.
 fn html_format() -> Option<u32> {
     // SAFETY: the name is a constant with a NUL.
     let format = unsafe { RegisterClipboardFormatW(w!("HTML Format")) };
     (format != 0).then_some(format)
 }
 
-/// Puts what ends in a NUL there.
+fn png_format() -> Option<u32> {
+    // SAFETY: as above.
+    let format = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    (format != 0).then_some(format)
+}
+
+/// Puts this there, which ends in a NUL where it is a text.
 fn put<T: Copy>(_open: &Open, format: u32, all: &[T]) -> Result<(), String> {
     // SAFETY: the block has room for all of it, nobody else knows it until SetClipboardData, and whoever has it then frees it.
     unsafe {
@@ -118,7 +127,16 @@ fn put<T: Copy>(_open: &Open, format: u32, all: &[T]) -> Result<(), String> {
 }
 
 /// What is there up to a NUL. None where there is nothing in this form, or more than `most` of it.
-fn units<T: Copy + Default + PartialEq>(_open: &Open, format: u32, most: usize) -> Option<Vec<T>> {
+fn units<T: Copy + Default + PartialEq>(open: &Open, format: u32, most: usize) -> Option<Vec<T>> {
+    let mut all = all::<T>(open, format, most + 1)?;
+    let end = all.iter().position(|unit| *unit == T::default());
+    let is_whole = end.is_some() || all.len() <= most;
+    all.truncate(end.unwrap_or(all.len()));
+    is_whole.then_some(all)
+}
+
+/// The first units that are there, no more than `most`.
+fn all<T: Copy>(_open: &Open, format: u32, most: usize) -> Option<Vec<T>> {
     // SAFETY: the clipboard keeps the block while it is open, and it is read within the size that the system says. Each pattern of bits is a T,
     // which is a byte or a unit of UTF-16.
     unsafe {
@@ -131,12 +149,9 @@ fn units<T: Copy + Default + PartialEq>(_open: &Open, format: u32, most: usize) 
         if from.is_null() {
             return None;
         }
-        let all = std::slice::from_raw_parts(from, count.min(most + 1));
-        let end = all.iter().position(|unit| *unit == T::default());
-        let is_whole = end.is_some() || count <= most;
-        let found = is_whole.then(|| all[..end.unwrap_or(count)].to_vec());
+        let found = std::slice::from_raw_parts(from, count.min(most)).to_vec();
         GlobalUnlock(block);
-        found
+        Some(found)
     }
 }
 
@@ -166,7 +181,27 @@ pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
         bytes.push(0);
         put(&open, format, &bytes)?;
     }
+    // As in Chromium the file is before the bitmap, for programs that take the first that they know.
+    if let Some(picture) = contents.picture {
+        if let Some(format) = png_format() {
+            put(&open, format, &picture.file)?;
+        }
+        if let Some((size, pixels)) = picture.bitmap {
+            put(&open, CF_DIBV5, &dib::write(size, &pixels))?;
+        }
+    }
     Ok(())
+}
+
+/// The file of a program that puts one there, or the bitmap of any other, which the system has in this form too whichever way it was put.
+fn picture(open: &Open) -> Option<Picture> {
+    let read = |format| {
+        let bytes = all::<u8>(open, format, MOST_PICTURE + 1)?;
+        (bytes.len() <= MOST_PICTURE && !bytes.is_empty()).then_some(bytes)
+    };
+    let file = png_format().and_then(read);
+    let file = file.or_else(|| dib::file(read(CF_DIBV5)?))?;
+    Some(Picture { file, bitmap: None })
 }
 
 /// The system's own count of changes, or none where this process may not have it.
@@ -192,6 +227,7 @@ pub fn read(on: Selection, of: Stamp, done: Done) {
             let html = html_format().and_then(|format| units::<u8>(&open, format, MOST_MARKUP));
             let html = html.and_then(|bytes| cf_html::read(&bytes));
             contents.html = html.filter(|html| html.text.len() <= MOST_MARKUP);
+            contents.picture = picture(&open);
         }
         done(contents);
     };

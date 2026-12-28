@@ -10,6 +10,7 @@ fn media(body: &[u8]) -> Answer {
 }
 
 use ahem::Ahem;
+use apiclient_images::{Decode, End, Goal, Step};
 use raster::image::Pixels;
 use renderer_base::Work;
 use renderer_faces::Shared;
@@ -18,9 +19,10 @@ use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Clip, Comes, Destination, Ends, File, Filter, Happened, Heard,
-    ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Permits, Permitted, Played,
-    Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit, Wants, Window, picker,
+    Act, Answer, Asked, Changed, Clip, Comes, Copied, Destination, Ends, File, Filter, Happened,
+    Heard, ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Permits, Permitted,
+    Played, Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit, Wants, Window,
+    picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -325,6 +327,7 @@ fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
         text: None,
         html: None,
         part: None,
+        picture: None,
     };
     let is_paste = |act: &Changed<'_>| matches!(act, Changed::Key(key) if key.is_down && key.keys.control && key.key == "v");
     for at in (0..all.len()).rev() {
@@ -373,9 +376,42 @@ impl Images for Files {
         None
     }
 
+    fn whole(&self, file: Vec<u8>) -> Option<Pixels> {
+        let mut decode = Decode::new(file.into(), Goal::FirstFrame);
+        let mut rgba = Vec::new();
+        loop {
+            match decode.step(&mut { usize::MAX }, &mut rgba) {
+                Step::Rest => {}
+                Step::Sized => {
+                    let image = decode.image().expect("it has a size");
+                    rgba.resize(image.width as usize * image.height as usize * 4, 0);
+                }
+                Step::Ended(End::Done) => break,
+                Step::Ended(_) => return None,
+            }
+        }
+        let image = decode.image()?;
+        let size = [image.width as i32, image.height as i32];
+        Some(Pixels::of(size, rgba.as_chunks().0.to_vec()))
+    }
+
     fn played(&self, file: &[u8]) -> Option<Played> {
         let of = media::facts(file)?;
         Some((of.size.unwrap_or_default(), of.duration))
+    }
+}
+
+/// What the clipboard has of what was copied, as the host makes it.
+fn held(of: Copied) -> Clip {
+    let picture = of.picture.map(|of| {
+        let is_opaque = of.pixels.iter().all(|pixel| pixel[3] == 255);
+        raster::png::encoded(of.size, &of.pixels, is_opaque)
+    });
+    Clip {
+        text: of.text,
+        html: of.html,
+        part: None,
+        picture,
     }
 }
 
@@ -392,7 +428,7 @@ fn serves(
     for noted in pages.happened(world) {
         match noted.what {
             Happened::Picks { number, size, .. } => last = Some((number, size)),
-            Happened::Copies(clip) => *clipboard = clip,
+            Happened::Copies(clip) => *clipboard = held(clip),
             Happened::Chooses { number, .. } => *asked = number,
             Happened::ReadsClipboard(number) => read = Some(number),
             _ => {}
@@ -463,6 +499,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
         || [
             "clipboard",
             "clipboard-items",
+            "clipboard-pictures",
             "clipboard-reads",
             "text-input",
             "typed-numbers",
@@ -476,7 +513,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             "editing-paste",
         ]
         .contains(&name);
-    pages.has_person = ["clipboard-items", "clipboard-reads"].contains(&name);
+    pages.has_person = ["clipboard-items", "clipboard-pictures", "clipboard-reads"].contains(&name);
     let mut clipboard = Clip::default();
     let mut allows = Permitted::Asks;
     let mut world = World::new(&renderer_page::heap(1 << 32));
@@ -1640,10 +1677,15 @@ fn what_is_no_number_yet_stands_in_its_field_as_in_chrome() {
 }
 
 #[test]
+fn a_picture_is_copied_and_pasted_as_in_chrome() {
+    check("clipboard-pictures");
+}
+
+#[test]
 fn a_script_writes_and_reads_items_as_in_chrome() {
     const APART: Apart = &[(
         "supports text/plain true,text/html true,image/png true,image/svg+xml true,image/jpeg false,text/uri-list false,TEXT/PLAIN false, false,web text/plain true,web a/b true,web a false,Web a/b false",
-        "pictures, and the formats of a site's own, are not there",
+        "drawings, and the formats of a site's own, are not there",
     )];
     check_apart("clipboard-items", &MODES, APART);
 }

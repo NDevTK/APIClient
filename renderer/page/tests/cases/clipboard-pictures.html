@@ -1,0 +1,87 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 600x500; permit clipboard-read granted; move 30 25; click; move 31 25; move 32 25; move 33 25; move 34 25; move 31 25; move 32 25; move 33 25; move 34 25; down a; up a; move 31 25; move 32 25; move 33 25; move 34 25; down b; up b; move 31 25; move 32 25; move 33 25; move 34 25; down c; up c; move 31 25; move 32 25; move 33 25; move 34 25; down Control; down v; up v; up Control; down d; up d; move 31 25; move 32 25; move 33 25; move 34 25; down Control; down v; up v; up Control; down e; up e; move 31 25; move 32 25; move 33 25; move 34 25; down Control; down v; up v; up Control; move 30 125; click; down End; up End; down Control; down v; up v; up Control; move 30 225; click; down Control; down v; up v; up Control; move 30 325; click; down Control; down v; up v; up Control; move 30 25; click; down f; up f; move 31 25; move 32 25; move 33 25; move 34 25; move 30 125; click; down End; up End; down Control; down v; up v; up Control; down Control; down z; up z; up Control; move 30 25; click; down g; up g; move 31 25; move 32 25; move 33 25; move 34 25; down h; up h -->
+<style>div, input { position: absolute; left: 0; width: 300px; height: 80px }</style>
+<div id=host tabindex=0>x</div>
+<div id=rich contenteditable style="top: 100px">ab</div>
+<div id=plain contenteditable=plaintext-only style="top: 200px">cd</div>
+<input id=field style="top: 300px" value=ef>
+<script>
+/*print*/
+  const clipboard = navigator.clipboard;
+  // What a PNG says of itself: its size, its depth and the type of its colours.
+  const facts = (bytes) => {
+    const view = new DataView(bytes);
+    if (view.byteLength < 29) return `${view.byteLength} bytes`;
+    return view.getUint32(0) === 0x89504E47 ? `PNG ${view.getUint32(16)}x${view.getUint32(20)} ${view.getUint8(24)} ${view.getUint8(25)}` : 'no PNG';
+  };
+  const text = async (of) => of instanceof Blob ? `${of.type}:${of.type === 'image/png' ? facts(await of.arrayBuffer()) : await of.text()}` : of instanceof ClipboardItem ? `item of ${of.types}` : String(of);
+  const says = async (name, does) => {
+    try { print(`${name}: ${await text(await does())}`); } catch (e) { print(`${name}: ${e?.name} ${e?.message ?? e}`); }
+  };
+  const item = (of) => new ClipboardItem(of);
+  const picture = (width, height, colour = 'rgb(255 0 0 / 0.5)') => new Promise((done) => {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = [width, height];
+    const context = canvas.getContext('2d');
+    context.fillStyle = colour;
+    context.fillRect(0, 0, width, height);
+    canvas.toBlob(done);
+  });
+  const read = async (name) => {
+    const [one] = await clipboard.read();
+    print(name, await text(one));
+    for (const type of one.types) await says(`its ${type}`, () => one.getType(type));
+  };
+  const DOES = {
+    a: async () => {
+      const own = await picture(3, 2);
+      await says('a text for a picture', () => clipboard.write([item({ 'image/png': 'x' })]));
+      await says('bytes that are no picture', () => clipboard.write([item({ 'image/png': new Blob(['x'], { type: 'image/png' }) })]));
+      await says('nothing for a picture', () => clipboard.write([item({ 'image/png': new Blob([], { type: 'image/png' }) })]));
+      await says('a picture of another type', () => clipboard.write([item({ 'image/png': new Blob([own], { type: 'image/jpeg' }) })]));
+      await says('a picture that ends too soon', async () => clipboard.write([item({ 'image/png': own.slice(0, own.size - 20, 'image/png') })]));
+      const gif = Uint8Array.from(atob('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'), (of) => of.charCodeAt(0));
+      await says('a gif that says it is a png', () => clipboard.write([item({ 'image/png': new Blob([gif], { type: 'image/png' }) })]));
+      await says('a jpeg', () => clipboard.write([item({ 'image/jpeg': own })]));
+    },
+    b: async () => {
+      await says('writes a picture', () => clipboard.write([item({ 'image/png': picture(3, 2) })]));
+      await read('read');
+      await says('writes an opaque one', () => clipboard.write([item({ 'image/png': picture(4, 5, 'red') })]));
+      await read('read');
+      await says('another object each time', async () => { const [one] = await clipboard.read(); return await one.getType('image/png') === await one.getType('image/png'); });
+      await says('as it is', () => clipboard.read({ unsanitized: ['image/png'] }));
+      await says('the text', () => clipboard.readText().then(JSON.stringify));
+    },
+    c: () => says('a picture alone', () => clipboard.write([item({ 'image/png': picture(3, 2) })])),
+    d: () => says('a picture with a text', () => clipboard.write([item({ 'image/png': picture(5, 2), 'text/plain': 'words' })])),
+    e: () => says('a picture alone again', () => clipboard.write([item({ 'image/png': picture(6, 2) })])),
+    f: () => says('a picture with markup', () => clipboard.write([item({ 'image/png': picture(7, 2), 'text/html': '<b>m</b>', 'text/plain': 'n' })])),
+    g: () => read('all three'),
+    h: () => print('done'),
+  };
+  let last = null;
+  // Chrome's first one takes long.
+  picture(1, 1);
+  addEventListener('paste', async (e) => {
+    const { types, items, files } = e.clipboardData;
+    print(`paste at ${e.target.id}: ${types.join()}; ${[...items].map((of) => `${of.kind} ${of.type}`).join()}; ${files.length} ${[...files].map((of) => `${of.name} ${of.type} ${of instanceof File} ${Math.abs(of.lastModified - Date.now()) < 5000} ${of.webkitRelativePath === ''}`).join()}`);
+    const at = [...items].find((of) => of.kind === 'file');
+    if (!at) return;
+    const file = at.getAsFile();
+    print('the same', at.getAsFile() === file, files[0] === files[0], files[0] === file, e.clipboardData.files === files, e.clipboardData.getData('image/png') === '', e.clipboardData.getData('Files') === '');
+    at.getAsString((of) => print('as a string', of));
+    print('entry', String(at.webkitGetAsEntry()?.name), String(at.webkitGetAsEntry()));
+    print('of the last', last && String(last.getAsFile()), last && JSON.stringify([last.kind, last.type]));
+    last = at;
+    print('its file', await text(file), file.size === (await file.arrayBuffer()).byteLength);
+    try { print('later', String(at.getAsFile()), types.join(), items.length, e.clipboardData.types.join(), e.clipboardData.files.length, JSON.stringify([at.kind, at.type, e.clipboardData.getData('text/plain')])); } catch (e) { print('later', e.name); }
+  });
+  for (const kind of ['beforeinput', 'input', 'textInput']) addEventListener(kind, (e) => {
+    const of = e.dataTransfer;
+    print(`${kind} ${e.inputType ?? ''} ${JSON.stringify(e.data ?? null)} ${of && `${of.types.join()}; ${[...of.items].map((i) => `${i.kind} ${i.type}`).join()}; ${of.files.length}`} ${of && of.getData('text/html').replace(/base64,.*?"/, 'BYTES"')}`);
+    if (kind === 'input' && e.target.innerHTML) print(e.target.innerHTML.replace(/base64,.*?"/g, 'BYTES"'));
+  });
+  addEventListener('keyup', (e) => { if (e.target === host) DOES[e.key]?.(); });
+</script>

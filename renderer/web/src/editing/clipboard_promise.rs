@@ -9,11 +9,13 @@
 //! diff builds: `clipboardchange`, by which it does. Absence shows as: a ClipboardItem that gives a text that is there no more.
 
 use crate::editing::clipboard::puts;
-use crate::editing::clipboard_item::{self, HTML, PLAIN, cell, count, is_supported, reacts, row};
+use crate::editing::clipboard_item::{
+    self, HTML, PLAIN, PNG, cell, count, is_supported, reacts, row,
+};
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does, steps, thread, web};
 use crate::url_record::answer;
-use crate::visit::{Clip, Happened, Permits, Permitted, happened};
+use crate::visit::{Clip, Copied, Happened, Permits, Permitted, happened};
 use crate::{
     address, blob, body, browser, exception, frames, page_focus, permissions_policy, tasks, window,
 };
@@ -82,14 +84,19 @@ fn why_not(interpreter: &Interpreter<'_>, mem: &Mem, feature: &str) -> Option<&'
     )
 }
 
-fn refuses(
+fn refuses(interpreter: &mut Interpreter<'_>, mem: &mut Mem, promise: Value, said: (&str, &str)) {
+    fails(interpreter, mem, promise, "NotAllowedError", said);
+}
+
+fn fails(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     promise: Value,
+    name: &str,
     (member, why): (&str, &str),
 ) {
     let said = format!("Failed to execute '{member}' on 'Clipboard': {why}");
-    let error = exception::object(interpreter, mem, "NotAllowedError", &said);
+    let error = exception::object(interpreter, mem, name, &said);
     interpreter.reject(mem, promise, Value::object(error));
 }
 
@@ -102,10 +109,9 @@ pub const CLIPBOARD: &[Built] = &[
         if let Some(why) = why_not(call.interpreter, call.mem, "clipboard-write").or(denied) {
             refuses(call.interpreter, call.mem, promise, ("writeText", why));
         } else {
-            let clip = Clip {
+            let clip = Copied {
                 text: Some(said),
-                html: None,
-                part: None,
+                ..Copied::default()
             };
             puts(call.interpreter, call.mem, clip);
             call.interpreter.fulfil(call.mem, promise, Value::UNDEFINED);
@@ -210,6 +216,7 @@ pub fn has_form(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const PLAIN_TEXT: usize = OWN + 1;
     const AT: usize = OWN + 2;
+    const PICTURE: usize = OWN + 3;
     const PROMISE: u32 = 0;
     const KINDS: u32 = 1;
     const THERE: u32 = 2;
@@ -263,12 +270,13 @@ pub fn has_form(s: &mut Step<'_, '_>) -> Next {
             if left > 1 {
                 return done;
             }
-            let mut texts = [Value::NULL; 2];
+            let mut texts = [Value::NULL; 3];
             for at in 0..count(s.mem, kinds) {
                 let form = cell(s.mem, kinds, at).as_name().expect("its name");
                 let form = store.text(Name(form)).to_string();
                 let of = cell(s.mem, there, at);
                 let said = match blob::of(store, s.mem, of) {
+                    None if form == PNG => return no_picture(s, promise),
                     None => of,
                     Some(blob) => {
                         let (bytes, kind) = (s.mem.get(blob).bytes, s.mem.get(blob).kind);
@@ -278,13 +286,19 @@ pub fn has_form(s: &mut Step<'_, '_>) -> Next {
                             refuses(s.interpreter, s.mem, promise, ("write", &why));
                             return done;
                         }
-                        body::decoded(store, s.mem, bytes)
+                        match form == PNG {
+                            true => bytes,
+                            false => body::decoded(store, s.mem, bytes),
+                        }
                     }
                 };
-                texts[usize::from(form == HTML)] = said;
+                let all = [PLAIN, HTML, PNG].iter();
+                let at = all.zip(&mut texts).find(|(own, _)| **own == form);
+                *at.expect("it is supported").1 = said;
             }
-            let [plain, html] = texts;
+            let [plain, html, picture] = texts;
             s.set(PLAIN_TEXT, plain);
+            s.set(PICTURE, picture);
             if html == Value::NULL {
                 s.set(GOT, html);
                 return s.to(WRITTEN);
@@ -322,16 +336,34 @@ pub fn has_form(s: &mut Step<'_, '_>) -> Next {
                 let of = Some(of).filter(|of| *of != Value::NULL && *of != Value::HOLE);
                 of.map(|of| text::whole(store, s.mem, of).to_string())
             };
-            let clip = Clip {
+            let mut clip = Copied {
                 text: said(s.at(PLAIN_TEXT)),
                 html: said(s.at(GOT)),
-                part: None,
+                picture: None,
             };
+            if s.at(PICTURE) != Value::NULL {
+                // The clipboard gets the pixels, made anew, and never the bytes that the page has.
+                let file = body::bytes(store, s.mem, s.at(PICTURE));
+                let images = thread(s.interpreter).images.as_ref();
+                let picture = images.and_then(|images| images.whole(file));
+                let Some(picture) = picture else {
+                    return no_picture(s, promise);
+                };
+                s.work.charge(picture.pixels.len() as u64 / 4);
+                clip.picture = Some(picture);
+            }
             puts(s.interpreter, s.mem, clip);
             s.interpreter.fulfil(s.mem, promise, Value::UNDEFINED);
             done
         }
     }
+}
+
+/// ClipboardPromise::RejectFromReadOrDecodeFailure
+fn no_picture(s: &mut Step<'_, '_>, promise: Value) -> Next {
+    let why = "Failed to read or decode ClipboardItemData for type image/png.";
+    fails(s.interpreter, s.mem, promise, "DataError", ("write", why));
+    Next::Return(Value::UNDEFINED)
 }
 
 /// MarkupFormatter::ResolveURLIfNeeded, of each address that an element has.
@@ -413,7 +445,14 @@ fn reads(s: &mut Step<'_, '_>, what: What) -> Next {
             s.run(Machine::ReadSource, given, GOT, READ)
         }
         _ => {
-            let came = row(s.mem, [s.at(GOT), Value::NULL, Value::HOLE, Value::HOLE]);
+            let forms = [
+                s.at(GOT),
+                Value::NULL,
+                Value::HOLE,
+                Value::HOLE,
+                Value::NULL,
+            ];
+            let came = row(s.mem, forms);
             let given = [s.at(PROMISE), came, Value::int(what as i32)];
             tasks::queue(s.interpreter, s.mem, web(store).clipboard_settles, given);
             Next::Return(s.at(PROMISE))
@@ -463,7 +502,8 @@ pub fn answered(
     }
 }
 
-/// The text and the markup of a clipboard, or null for what there is none of, and which part of the markup is meant.
+/// The text and the markup of a clipboard, which part of the markup is meant, and the bytes of the picture: null for each form that there is
+/// none of.
 pub fn came(mem: &mut Mem, clip: &Clip) -> Value {
     let forms = [&clip.text, &clip.html].map(|form| {
         let form = form.as_deref().filter(|form| !form.is_empty());
@@ -472,7 +512,9 @@ pub fn came(mem: &mut Mem, clip: &Clip) -> Value {
     let part = clip.part.map_or([Value::HOLE; 2], |part| {
         part.map(|at| Value::number(at.into()))
     });
-    row(mem, [forms[0], forms[1], part[0], part[1]])
+    let picture = clip.picture.as_deref().filter(|file| !file.is_empty());
+    let picture = picture.map_or(Value::NULL, |file| text::of_latin1(mem, file));
+    row(mem, [forms[0], forms[1], part[0], part[1], picture])
 }
 
 /// The promise in `A` has what came, as `came` has it in `B`, for the `What` in `C`, or is refused where that is null.
@@ -508,12 +550,20 @@ pub fn settles(s: &mut Step<'_, '_>) -> Next {
             What::Items | What::RawItems => s.set(CLEAN, html),
         }
     }
-    let [plain, html] = [0, 1].map(|at| cell(s.mem, came, at));
+    let [plain, html, picture] = [0, 1, 4].map(|at| cell(s.mem, came, at));
     let clean = s.at(CLEAN);
+    let picture = match picture {
+        Value::NULL => Value::NULL,
+        bytes => {
+            let of = [bytes, Value::name(store.name(PNG).0), Value::HOLE];
+            Value::object(blob::make(s.interpreter, s.mem, of, 0.0))
+        }
+    };
     let mut forms = Vec::new();
     for (form, is_there, said) in [
         (PLAIN, plain != Value::NULL, plain),
         (HTML, html != Value::NULL, clean),
+        (PNG, picture != Value::NULL, picture),
     ] {
         if !is_there {
             continue;

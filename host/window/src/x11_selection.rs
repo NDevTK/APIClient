@@ -13,34 +13,34 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use x11rb::connection::{Connection, RequestConnection};
+use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ConnectionExt, CreateWindowAux, EventMask, PropMode, Property,
-    PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent,
-    Timestamp, Window, WindowClass,
+    Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt, CreateWindowAux, EventMask, PropMode,
+    Property, PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent,
+    SelectionRequestEvent, Timestamp, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{Contents, Done, MOST, MOST_MARKUP, Markup, Selection, Stamp};
+use super::{Contents, Done, MOST, MOST_MARKUP, MOST_PICTURE, Markup, Picture, Selection, Stamp};
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
         CLIPBOARD, TARGETS, TIMESTAMP, UTF8_STRING, INCR,
         MIME: b"text/plain;charset=utf-8",
         HTML: b"text/html",
+        PNG: b"image/png",
         COMMAND: b"_APICLIENT_COMMAND",
         TRANSFER: b"_APICLIENT_TRANSFER",
         MARKUP: b"_APICLIENT_MARKUP",
+        PICTURE: b"_APICLIENT_PICTURE",
+        OFFERS: b"_APICLIENT_OFFERS",
     }
 }
 
 type Failed = Box<dyn Error>;
-
-/// The room a request's own fields take beside a property's bytes.
-const REQUEST_HEAD: usize = 64;
 
 /// How long the program that holds a selection may send nothing before it is given up: Chromium's
 /// ui/base/x/selection_requester.cc's kRequestTimeout, 159.0.8154.112.
@@ -152,6 +152,7 @@ fn open() -> Result<Link, Failed> {
         own: Arc::clone(&commands),
         held: [None, None],
         reads: VecDeque::new(),
+        sends: Vec::new(),
         asked: 0,
         changes: [0; 2],
         stamps: VecDeque::new(),
@@ -218,12 +219,18 @@ pub fn read(on: Selection, of: Stamp, done: Done) {
     ));
 }
 
-const TEXTS: usize = 3;
+/// The places among `Selections::targets`: what the owner has at all, the texts, the best first, the markup and the picture.
+const OFFERS: usize = 0;
+const FIRST: usize = 1;
+const LATIN: usize = 3;
+const MARKUP: usize = 4;
+const PICTURE: usize = 5;
 
 /// The most bytes that the conversion of this place among `Selections::targets` brings.
 fn most(target: usize) -> usize {
     match target {
-        TEXTS => MOST_MARKUP,
+        MARKUP => MOST_MARKUP,
+        PICTURE => MOST_PICTURE,
         _ => MOST,
     }
 }
@@ -266,13 +273,28 @@ struct Held {
     since: Timestamp,
 }
 
-/// What another client was asked for: its text, and its markup then.
+/// What a client gets in pieces, each once it has the one before: ICCCM §2.7.2 INCR Properties.
+struct Gift {
+    to: Window,
+    property: Atom,
+    target: Atom,
+    bytes: Vec<u8>,
+    /// How many it has, and None once it was told that these are all.
+    sent: Option<usize>,
+}
+
+/// The bytes of a piece.
+const PIECE: usize = 1 << 18;
+
+/// What another client was asked for: its text, then its markup, and its picture.
 struct Read {
     n: u64,
     on: Selection,
     done: Done,
     /// The conversion asked, in `Selections::targets`' order.
     target: usize,
+    /// Those that the owner makes, where it says so: ICCCM §2.6.2 Target Atoms.
+    offers: Option<Vec<Atom>>,
     found: Contents,
     /// How often the selection had changed its owner as the read began.
     changes: u64,
@@ -292,6 +314,7 @@ struct Selections {
     held: [Option<Held>; 2],
     /// The first is asked; the others wait for it, since each is answered in the one property.
     reads: VecDeque<Read>,
+    sends: Vec<Gift>,
     asked: u64,
     /// How often each selection changed its owner, by Selection's order, and how often it had where the last stamps were made, by their numbers.
     changes: [u64; 2],
@@ -321,25 +344,24 @@ impl Selections {
         of.0.is_none_or(is_so)
     }
 
-    /// The conversions a text is asked for in, the best first.
-    fn texts(&self) -> [Atom; TEXTS] {
+    /// The conversions that are asked for, one after the other.
+    fn targets(&self) -> [Atom; PICTURE + 1] {
         [
+            self.atoms.TARGETS,
             self.atoms.UTF8_STRING,
             self.atoms.MIME,
             AtomEnum::STRING.into(),
+            self.atoms.HTML,
+            self.atoms.PNG,
         ]
     }
 
-    /// Those, and the one of markup.
-    fn targets(&self) -> [Atom; TEXTS + 1] {
-        let [first, second, third] = self.texts();
-        [first, second, third, self.atoms.HTML]
-    }
-
-    /// The property that the first read's answer comes in: another one for markup, as the parts of a text that was given up go on coming in its own.
+    /// The property that the first read's answer comes in: another one for each form, as the parts of one that was given up go on coming in its own.
     fn transfer(&self) -> Atom {
-        match self.reads.front() {
-            Some(r) if r.target == TEXTS => self.atoms.MARKUP,
+        match self.reads.front().map(|r| r.target) {
+            Some(OFFERS) => self.atoms.OFFERS,
+            Some(MARKUP) => self.atoms.MARKUP,
+            Some(PICTURE) => self.atoms.PICTURE,
             _ => self.atoms.TRANSFER,
         }
     }
@@ -347,6 +369,11 @@ impl Selections {
     fn event(&mut self, event: &Event) -> Result<(), Failed> {
         match event {
             Event::PropertyNotify(e) if e.window == self.window => self.property(e),
+            Event::PropertyNotify(e) if e.state == Property::DELETE => self.sends(e),
+            Event::DestroyNotify(e) => {
+                self.sends.retain(|send| send.to != e.window);
+                Ok(())
+            }
             Event::SelectionRequest(ask) => self.answer(ask),
             Event::SelectionClear(e) => {
                 if let Some(s) = self.of(e.selection) {
@@ -363,6 +390,63 @@ impl Selections {
             Event::SelectionNotify(e) if e.requestor == self.window => self.converted(e),
             _ => Ok(()),
         }
+    }
+
+    /// A client took what one of its properties had, which may be a piece that another follows.
+    fn sends(&mut self, e: &PropertyNotifyEvent) -> Result<(), Failed> {
+        let is_its = |send: &Gift| (send.to, send.property) == (e.window, e.atom);
+        let Some(at) = self.sends.iter().position(is_its) else {
+            return Ok(());
+        };
+        let send = &mut self.sends[at];
+        let Some(sent) = send.sent else {
+            self.sends.remove(at);
+            return Ok(());
+        };
+        let to = send.bytes.len().min(sent + PIECE);
+        // An empty one says that there are no more.
+        let piece = &send.bytes[sent..to];
+        send.sent = (!piece.is_empty()).then_some(to);
+        self.c.change_property8(
+            PropMode::REPLACE,
+            send.to,
+            send.property,
+            send.target,
+            piece,
+        )?;
+        self.c.flush()?;
+        Ok(())
+    }
+
+    /// Has a client have these bytes in its property, or the first word of them.
+    fn gives(
+        &mut self,
+        ask: &SelectionRequestEvent,
+        property: Atom,
+        bytes: Vec<u8>,
+    ) -> Result<(), Failed> {
+        let (to, target) = (ask.requestor, ask.target);
+        if bytes.len() <= PIECE {
+            self.c
+                .change_property8(PropMode::REPLACE, to, property, target, &bytes)?;
+            return Ok(());
+        }
+        let hears = EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY;
+        let aux = ChangeWindowAttributesAux::new().event_mask(hears);
+        self.c.change_window_attributes(to, &aux)?;
+        let count = [u32::try_from(bytes.len()).expect("a form of 32 bits")];
+        self.c
+            .change_property32(PropMode::REPLACE, to, property, self.atoms.INCR, &count)?;
+        self.sends
+            .retain(|send| (send.to, send.property) != (to, property));
+        self.sends.push(Gift {
+            to,
+            property,
+            target,
+            bytes,
+            sent: Some(0),
+        });
+        Ok(())
     }
 
     fn property(&mut self, e: &PropertyNotifyEvent) -> Result<(), Failed> {
@@ -403,18 +487,7 @@ impl Selections {
         Ok(())
     }
 
-    fn own(
-        &mut self,
-        on: Selection,
-        mut contents: Contents,
-        time: Timestamp,
-    ) -> Result<(), Failed> {
-        let room = self.c.maximum_request_bytes();
-        let fits = |length: usize| length + REQUEST_HEAD <= room;
-        if !fits(contents.text.as_ref().map_or(0, String::len)) {
-            return Err("the text is longer than one request to the X server holds".into());
-        }
-        contents.html = contents.html.filter(|html| fits(html.text.len()));
+    fn own(&mut self, on: Selection, contents: Contents, time: Timestamp) -> Result<(), Failed> {
         let selection = self.atom(on);
         self.c.set_selection_owner(self.window, selection, time)?;
         if self.c.get_selection_owner(selection)?.reply()?.owner != self.window {
@@ -431,7 +504,7 @@ impl Selections {
     /// SelectionNotify that says so, or that none was made.
     /// Named residual. Not covered: MULTIPLE, which §2.6.2 Target Atoms asks of every owner. Next diff: each pair of its
     /// list converted here. Absence shows as a program that asks for several conversions at once pasting nothing.
-    fn answer(&self, ask: &SelectionRequestEvent) -> Result<(), Failed> {
+    fn answer(&mut self, ask: &SelectionRequestEvent) -> Result<(), Failed> {
         let held = self
             .of(ask.selection)
             .and_then(|s| self.held[s as usize].as_ref());
@@ -447,17 +520,18 @@ impl Selections {
             bytes.collect()
         });
         let html = held.and_then(|h| h.contents.html.as_ref());
+        let picture = held.and_then(|h| h.contents.picture.as_ref());
         let made = match held {
             Some(_) if ask.target == self.atoms.TARGETS => {
                 let mut targets = vec![self.atoms.TARGETS, self.atoms.TIMESTAMP];
-                let texts = self.texts();
-                let count = match (text, &latin) {
-                    (None, _) => 0,
-                    (_, None) => 2,
-                    _ => 3,
+                let end = match (text, &latin) {
+                    (None, _) => FIRST,
+                    (_, None) => LATIN,
+                    _ => LATIN + 1,
                 };
-                targets.extend(&texts[..count]);
+                targets.extend(&self.targets()[FIRST..end]);
                 targets.extend(html.map(|_| self.atoms.HTML));
+                targets.extend(picture.map(|_| self.atoms.PNG));
                 self.atoms_property(ask.requestor, property, AtomEnum::ATOM, &targets)?;
                 property
             }
@@ -465,22 +539,17 @@ impl Selections {
                 self.atoms_property(ask.requestor, property, AtomEnum::INTEGER, &[h.since])?;
                 property
             }
-            Some(_) if self.targets().contains(&ask.target) => {
+            Some(_) if self.targets()[FIRST..].contains(&ask.target) => {
                 let latin_asked = ask.target == Atom::from(AtomEnum::STRING);
                 let bytes = match ask.target {
                     _ if latin_asked => latin.as_deref(),
                     target if target == self.atoms.HTML => html.map(|html| html.text.as_bytes()),
+                    target if target == self.atoms.PNG => picture.map(|of| &of.file[..]),
                     _ => text.map(String::as_bytes),
                 };
-                match bytes {
+                match bytes.map(<[u8]>::to_vec) {
                     Some(bytes) => {
-                        self.c.change_property8(
-                            PropMode::REPLACE,
-                            ask.requestor,
-                            property,
-                            ask.target,
-                            bytes,
-                        )?;
+                        self.gives(ask, property, bytes)?;
                         property
                     }
                     None => x11rb::NONE,
@@ -526,7 +595,8 @@ impl Selections {
             n: self.asked,
             on,
             done,
-            target: 0,
+            target: OFFERS,
+            offers: None,
             found: Contents::default(),
             changes: self.changes[on as usize],
             parts: None,
@@ -543,7 +613,7 @@ impl Selections {
         let Some(r) = self.reads.front() else {
             return Ok(());
         };
-        if r.target == 0 {
+        if r.target == OFFERS {
             let (n, heard, own) = (r.n, Arc::clone(&r.heard), self.own.clone());
             let (c, window, atoms) = (Arc::clone(&self.c), self.window, self.atoms);
             std::thread::Builder::new()
@@ -581,6 +651,18 @@ impl Selections {
         }
         r.heard.fetch_add(1, Ordering::Relaxed);
         if e.property == x11rb::NONE {
+            return self.next(None, e.time);
+        }
+        if r.target == OFFERS {
+            /// Words of a list, of which no program needs so many.
+            const MOST_OFFERS: u32 = 1 << 12;
+            let (window, property) = (self.window, self.atoms.OFFERS);
+            let all =
+                (self.c).get_property(true, window, property, AtomEnum::ANY, 0, MOST_OFFERS)?;
+            let all = all.reply()?;
+            let r = self.reads.front_mut().expect("the read just answered");
+            let is_list = all.type_ != self.atoms.INCR;
+            r.offers = all.value32().filter(|_| is_list).map(Iterator::collect);
             return self.next(None, e.time);
         }
         let (kind, bytes) = self.taken()?;
@@ -622,36 +704,45 @@ impl Selections {
         let whole = bytes.is_empty().then(|| std::mem::take(parts));
         if whole.is_none() {
             // It is as long in every other encoding.
-            r.target = r.target.max(TEXTS - 1);
+            r.target = r.target.max(LATIN);
         }
         self.next(whole, time)
     }
 
     /// What one conversion of the first read brought, or that it brought nothing, and the next one asked, or the read's end.
     fn next(&mut self, bytes: Option<Vec<u8>>, time: Timestamp) -> Result<(), Failed> {
-        let bytes = bytes.filter(|bytes| bytes.len() <= most(TEXTS));
+        let targets = self.targets();
         let r = self.reads.front_mut().expect("the read just answered");
+        let longest = most(r.target).max(MOST_MARKUP);
+        let bytes = bytes.filter(|bytes| bytes.len() <= longest);
         r.parts = None;
         // Its bytes in the encoding that the target names, and Latin-1 can grow past the bound as UTF-8.
-        let latin = TEXTS - 1;
         match (r.target, bytes) {
-            (TEXTS, Some(bytes)) => {
+            (PICTURE, Some(file)) if !file.is_empty() => {
+                r.found.picture = Some(Picture { file, bitmap: None });
+            }
+            (PICTURE, _) => {}
+            (MARKUP, Some(bytes)) => {
                 let text = Some(markup(&bytes)).filter(|text| text.len() <= MOST_MARKUP);
                 r.found.html = text.map(|text| Markup { text, part: None });
             }
             (target, Some(bytes)) => {
-                let text = match target == latin {
+                let text = match target == LATIN {
                     true => Some(bytes.into_iter().map(char::from).collect()),
                     false => String::from_utf8(bytes).ok(),
                 };
                 r.found.text = text.filter(|text: &String| text.len() <= MOST);
-                r.target = latin;
+                r.target = LATIN;
             }
             _ => {}
         }
-        r.target += 1;
+        let offers = r.offers.as_ref();
+        let is_there = |at: &usize| offers.is_none_or(|all| all.contains(&targets[*at]));
+        r.target = (r.target + 1..=PICTURE)
+            .find(is_there)
+            .unwrap_or(PICTURE + 1);
         match r.target {
-            0..=TEXTS => self.ask(time),
+            0..=PICTURE => self.ask(time),
             _ => self.end(time),
         }
     }
@@ -712,15 +803,16 @@ mod tests {
 
     #[test]
     #[ignore = "needs an X server"]
-    fn markup_goes_with_its_text() {
+    fn each_form_goes_with_the_text() {
         let _held = SERVER.lock().unwrap_or_else(PoisonError::into_inner);
         let (a, b) = (open().expect("a client"), open().expect("another"));
         let long = "<b>é</b>".repeat(MOST_MARKUP / 9);
-        for (text, html) in [
-            (Some("é"), Some("<b>é</b>")),
-            (None, Some("<b>é</b>")),
-            (Some("a"), Some(&long[..])),
-            (Some("a"), None),
+        for (text, html, picture) in [
+            (Some("é"), Some("<b>é</b>"), None),
+            (None, Some("<b>é</b>"), Some(5)),
+            (Some("a"), Some(&long[..]), Some(PIECE)),
+            (Some("a"), None, Some(2 * PIECE)),
+            (None, None, Some(18_000_001)),
         ] {
             let html = html.map(|html| Markup {
                 text: html.to_owned(),
@@ -729,6 +821,10 @@ mod tests {
             let contents = Contents {
                 text: text.map(str::to_owned),
                 html,
+                picture: picture.map(|length| Picture {
+                    file: (0..length).map(|at| (at % 251) as u8).collect(),
+                    bitmap: None,
+                }),
             };
             let (to, answer) = channel();
             let command = Command::Write(Selection::Clipboard, contents.clone(), to);
@@ -820,7 +916,10 @@ mod tests {
                     match e {
                         Event::SelectionRequest(ask) => {
                             asker = ask.requestor;
-                            let property = make(&c, atoms, &ask, &mut parts);
+                            let property = match ask.target == atoms.TARGETS {
+                                true => x11rb::NONE,
+                                false => make(&c, atoms, &ask, &mut parts),
+                            };
                             let notify = SelectionNotifyEvent {
                                 response_type: SELECTION_NOTIFY_EVENT,
                                 sequence: 0,

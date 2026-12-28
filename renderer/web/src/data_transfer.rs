@@ -15,9 +15,11 @@ use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Object, ObjectValue, Row, tag};
-use renderer_js::store::Store;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use url::Url;
+
+const PNG: &str = "image/png";
 
 record! {
     /// §6.11.2 "drag data store".
@@ -25,7 +27,7 @@ record! {
         /// It is that of an act, which may say its effects, and not one that a script made.
         is_of_act: u16,
         gap: u32,
-        /// The "drag data store item list": of each a `Row` of its type and its data, a text or a File.
+        /// The "drag data store item list": of each a `Row` of its type and its data, a text or a File, and whether that is the clipboard's.
         entries: List<Value>,
         /// Its FileList.
         files: Value,
@@ -102,26 +104,44 @@ fn make(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Object> {
     platform::make(interpreter, mem, Home::DataTransfer, state)
 }
 
-/// The one of an act of the person's, with these texts by their types.
-pub fn with(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    texts: &[(&str, &str)],
-) -> Ref<Object> {
+/// The one of an act of the person's, with the text, the markup and the bytes of the picture of a clipboard, each null for none.
+pub fn with(interpreter: &mut Interpreter<'_>, mem: &mut Mem, forms: [Value; 3]) -> Ref<Object> {
     let object = make(interpreter, mem);
     let r = of(mem, object);
     mem.edit(r).is_of_act = 1;
-    let entry = |(kind, data): &(&str, &str)| {
+    let mut all = Vec::new();
+    for (kind, data) in ["text/plain", "text/html", PNG].into_iter().zip(forms) {
+        let data = match data {
+            Value::NULL => continue,
+            bytes if kind == PNG => picture(interpreter, mem, bytes),
+            text => text,
+        };
         let kind = Value::name(interpreter.store.name(kind).0);
-        let row = [kind, text::of_str(mem, data)];
-        let row = List::default().extend(mem, row);
-        Row::value(Row::of(mem, row))
-    };
-    let entries: Vec<Value> = texts.iter().map(entry).collect();
-    if !entries.is_empty() {
-        becomes(mem, r, &entries);
+        let row = List::default().extend(mem, [kind, data, Value::TRUE]);
+        all.push(Row::value(Row::of(mem, row)));
+    }
+    if !all.is_empty() {
+        becomes(mem, r, &all);
     }
     object
+}
+
+/// The File that a picture of the clipboard is, as Blink's DataObjectItem::GetAsFile makes it.
+fn picture(interpreter: &mut Interpreter<'_>, mem: &mut Mem, bytes: Value) -> Value {
+    let [kind, name] = [PNG, "image.png"].map(|of| Value::name(interpreter.store.name(of).0));
+    let now = interpreter.now(mem).floor();
+    Value::object(blob::make(interpreter, mem, [bytes, kind, name], now))
+}
+
+/// The event of the act is over: "the drag data store is in the protected mode" has nothing of it told any more, nor do the items that a
+/// script kept.
+pub fn closes(mem: &mut Mem, object: Ref<Object>) {
+    let r = of(mem, object);
+    for entry in entries(mem, r) {
+        let cells = List::default().extend(mem, [Value::name(Name::EMPTY.0), Value::HOLE]);
+        mem.edit(Row::at(entry)).cells = cells;
+    }
+    becomes(mem, r, &[]);
 }
 
 /// The text of a type that it has.
@@ -300,15 +320,18 @@ fn entry(call: &Call<'_, '_>) -> Value {
 
 pub const ITEM: &[Built] = &[
     does("kind", |call| {
-        let is_file = is_file(call.mem, entry(call));
-        let word = if is_file { "file" } else { "string" };
+        let word = match parts(call.mem, entry(call))[1] {
+            Value::HOLE => "",
+            data if data.as_object().is_some() => "file",
+            _ => "string",
+        };
         Ok(Value::name(call.store().name(word).0))
     }),
     does("type", |call| Ok(parts(call.mem, entry(call))[0])),
     does("getAsString", |call| {
         let (callback, entry) = (call.given(0), entry(call));
-        if callback != Value::NULL && !is_file(call.mem, entry) {
-            let data = parts(call.mem, entry)[1];
+        let data = parts(call.mem, entry)[1];
+        if callback != Value::NULL && data != Value::HOLE && !is_file(call.mem, entry) {
             let given = List::default().extend(call.mem, [data]);
             let given = Row::value(Row::of(call.mem, given));
             let machine = web(call.store()).calls_back;
@@ -317,12 +340,16 @@ pub const ITEM: &[Built] = &[
         Ok(Value::UNDEFINED)
     }),
     does("getAsFile", |call| {
-        let data = parts(call.mem, entry(call))[1];
-        Ok(if data.as_object().is_some() {
-            data
-        } else {
-            Value::NULL
-        })
+        let entry = entry(call);
+        let Some(file) = parts(call.mem, entry)[1].as_object() else {
+            return Ok(Value::NULL);
+        };
+        let cells = *call.mem.get(Row::at(entry)).cells;
+        // One of the clipboard is made anew each time that it is asked for, as in Chrome 159.
+        Ok(Value::object(match cells.get(call.mem, 2) {
+            Some(_) => blob::copy(call.interpreter, call.mem, file),
+            None => file,
+        }))
     }),
     // Of what a script put there Chrome 159 says none.
     does("webkitGetAsEntry", |_| Ok(Value::NULL)),
