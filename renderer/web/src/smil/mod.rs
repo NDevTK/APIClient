@@ -143,8 +143,7 @@ fn attribute(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<Strin
 
 /// SVGURIReference::LegacyHrefString.
 fn href(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<String> {
-    let name = QName::new(Space::XLink, store.name("href"));
-    let old = || Some(text::whole(store, mem, attributes::get(mem, r, name)?).to_string());
+    let old = || Some(text::whole(store, mem, attributes::linked(store, mem, r)?.1).to_string());
     attribute(store, mem, r, "href").or_else(old)
 }
 
