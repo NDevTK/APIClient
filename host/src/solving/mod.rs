@@ -39,7 +39,7 @@ use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
     Act as OfPointer, Bounds, Choice, Clip, Content, Did, Input, Key as OfKey, LONGEST, Opens,
-    Owner, Place, Saved, Size, Stores, Target, Window, Zoom,
+    Owner, Permits, Permitted, Place, Saved, Size, Stores, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -734,7 +734,12 @@ impl Worker {
             "[host] @RENDERER {}",
             json_object!("url": &opens.address[..], "isVisit": is_visit, "pids": renderer.pids())
         );
-        renderer.open(DOCUMENT, (SLICE, memory), opens);
+        let mut opens = opens.clone();
+        if !is_visit {
+            // Its paths are no person's, and none is another for what the person allowed.
+            opens.permits.clipboard_read = Permitted::Asks;
+        }
+        renderer.open(DOCUMENT, (SLICE, memory), &opens);
         renderer.reads(DOCUMENT, 0, body, whole);
         Ok(Worker {
             renderer,
@@ -1823,7 +1828,38 @@ impl Solving {
 
     /// The person pastes into what has their keys.
     pub fn pastes(&mut self, to: Hearer, clip: &Clip) {
-        self.does(to.page, |renderer, at| renderer.pastes(DOCUMENT, at, clip));
+        self.does(to.page, |renderer, at| {
+            renderer.pastes(DOCUMENT, at, None, clip)
+        });
+    }
+
+    /// Whether this document has the keys that what `hearer` names hears.
+    pub fn is_hearer(&self, hearer: Hearer, (page, document): Root) -> bool {
+        let root = hearer.at.ok().and_then(|window| self.root_at(page, window));
+        // A frame whose document its page's renderer has too is no root: the renderer knows which of its own has the focus.
+        hearer.page == page && root.is_none_or(|root| root == document)
+    }
+
+    /// What is on the clipboard, for the document's read of this number, or nothing where it may not have it.
+    pub fn has_clipboard(&mut self, (page, document): Root, number: u32, clip: Option<&Clip>) {
+        match clip {
+            Some(clip) => {
+                self.does(page, |renderer, at| {
+                    renderer.pastes(document, at, Some(number), clip);
+                });
+            }
+            None => _ = self.tells(page, document, Input::ReadsNothing { number }),
+        }
+    }
+
+    /// The person allows the site of each tab of `tabs` this from now on.
+    pub fn permits(&mut self, tabs: &[WindowId], now: Permits) {
+        let of = self.pages.iter();
+        let all = of.flat_map(|(of, page)| page.roots.keys().map(|root| (*of, *root)));
+        let its = |root: &Root| self.tab_of(*root).is_some_and(|tab| tabs.contains(&tab));
+        for (page, document) in all.filter(its).collect::<Vec<_>>() {
+            self.tells(page, document, Input::Permits { now });
+        }
     }
 
     /// What has the keys in the tab of this document, where the document has them.

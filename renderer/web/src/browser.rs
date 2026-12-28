@@ -7,6 +7,7 @@
 //! Residual. Not covered: a permission that a person gives. The next diff builds: the message for it, as `simple_dialog` has one, and the question that
 //! the zone draws. Absence shows as: a page that asks where the person is and hears that it may not.
 
+use crate::editing::clipboard_promise;
 use crate::given::{Given, GivenText};
 use crate::load_timing;
 use crate::member::{Built, attribute, does, next_type_error, steps, web};
@@ -17,9 +18,9 @@ use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OWN, Step, operands};
-use renderer_js::object::{Class, ObjectValue, Row};
+use renderer_js::object::{Class, ObjectValue, Row, tag};
 use renderer_js::property::Key;
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::{Name, PLAIN};
 use renderer_js::text;
 
@@ -482,13 +483,57 @@ fn query(s: &mut Step<'_, '_>) -> Next {
             return exception::next(s, "NotSupportedError", why);
         }
     }
-    let state = [*called, *state].map(|word| Value::name(store.name(word).0));
+    let is_asked = name == "clipboard-read";
+    let state = match is_asked {
+        true => clipboard_promise::state(s.interpreter, s.mem),
+        false => state,
+    };
+    let state = [*called, state].map(|word| Value::name(store.name(word).0));
     let state = List::default().extend(s.mem, state);
     let state = Row::value(Row::of(s.mem, state));
     let made = platform::make(s.interpreter, s.mem, Home::PermissionStatus, state);
+    if is_asked {
+        let of = [Value::object(made), realm_value(s.interpreter.realm)];
+        let of = List::default().extend(s.mem, of);
+        let of = Row::value(Row::of(s.mem, of));
+        let leave = clipboard_promise::leave(s.interpreter, s.mem);
+        let all = std::mem::take(&mut s.mem.edit(leave).statuses);
+        let all = all.push(s.mem, of);
+        s.mem.edit(leave).statuses = all;
+    }
     let promise = s.interpreter.new_promise(s.mem);
     let given = [promise, Value::object(made), Value::FALSE, promise];
     s.run_last(web(store).settled, given)
+}
+
+/// §6.2 "PermissionStatus update steps", of those of `clipboard-read`.
+pub fn permission_changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let leave = clipboard_promise::leave(interpreter, mem);
+    let all = *mem.get(leave).statuses;
+    for at in 0..all.len() {
+        let of = *mem
+            .get(Row::at(all.get(mem, at).expect("one of them")))
+            .cells;
+        let [made, realm] = [0, 1].map(|at| of.get(mem, at).expect("an object and a realm"));
+        let realm = realm.as_handle::<{ tag::STATE }, Realm>();
+        frames::within(
+            interpreter,
+            mem,
+            realm.expect("`query` gave it"),
+            |interpreter, mem| {
+                let now = clipboard_promise::state(interpreter, mem);
+                let now = Value::name(interpreter.store.name(now).0);
+                let r = made.as_object().expect("a PermissionStatus");
+                let cells = *mem.get(Row::at(platform::state(mem, r))).cells;
+                if cells.get(mem, 1) != Some(now) {
+                    cells.set(mem, 1, now);
+                    let change = Value::name(interpreter.store.name("change").0);
+                    let given = [made, change];
+                    tasks::queue(interpreter, mem, web(interpreter.store).fire, given);
+                }
+            },
+        );
+    }
 }
 
 fn part_of_state(call: &Call<'_, '_>, i: u32) -> Result<Value, Stop> {

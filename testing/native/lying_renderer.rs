@@ -711,6 +711,9 @@ fn renderer() -> ! {
     if let Some(own) = address.strip_suffix("/keeps") {
         keeps_a_key(&mut channel, reader, own);
     }
+    if let Some(own) = address.strip_suffix("/reads") {
+        reads_the_clipboard(&mut channel, reader, own);
+    }
     if let Some(own) = address.strip_suffix("/left") {
         speaks_as_a_left_one(&mut channel, reader, own);
     }
@@ -938,6 +941,42 @@ fn keeps_a_key(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str)
         }
         if let Some(path) = says {
             asks(channel, path);
+        }
+    }
+}
+
+/// It asks for what is on the clipboard three times at once, and says what comes of each.
+fn reads_the_clipboard(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    let mut request = 0;
+    let mut is_begun = false;
+    loop {
+        let mut says = Vec::new();
+        let mut begins = false;
+        next(channel, &mut reader, |message| {
+            match message {
+                ToRenderer::Input {
+                    input: Input::Key { key },
+                    ..
+                } if key.is_down && &*key.key == "x" => begins = !is_begun,
+                ToRenderer::Input {
+                    input: Input::ReadsNothing { number },
+                    ..
+                } => says.push(format!("nothing-{number}")),
+                ToRenderer::Pasted { read, .. } => says.push(format!("brings-{read:?}")),
+                _ => {}
+            }
+            true
+        });
+        if begins {
+            is_begun = true;
+            for number in 1..=3 {
+                did_so(channel, Did::ReadsClipboard { number });
+            }
+        }
+        for path in says {
+            request += 1;
+            let asked = ask(request, &format!("{own}/{path}"));
+            channel.write_all(&frame(&asked)).expect("the zone hears");
         }
     }
 }
@@ -1999,6 +2038,37 @@ fn pastes_as_pressed(programs: &Programs, place: usize, is_pasted: bool) -> Resu
     }
 }
 
+/// A renderer gets what is on the clipboard once the person says so, for the ask that they answered.
+fn reads_what_is_allowed(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let mut host = Host::start(programs, "reads", Arc::new(answer), "/reads", has);
+    host.person("resize 1200 800\ncopied one\n");
+    let mut tries = 0;
+    loop {
+        host.person("key x KeyX 88 x\n");
+        if waits_for(&mut host, "/nothing-2", Duration::from_millis(500))? {
+            break;
+        }
+        tries += 1;
+        if tries == 60 {
+            return Err(host.states("the second ask has no answer".to_owned()));
+        }
+    }
+    let is_third = waits_for(&mut host, "/nothing-3", Duration::from_secs(5))?;
+    let is_early = waits_for(&mut host, "/brings-Some(1)", Duration::from_millis(900))?;
+    // Allow, in the question over the page's upper edge.
+    host.person("move 763 204\npress\nrelease\n");
+    let comes = waits_for(&mut host, "/brings-Some(1)", Duration::from_secs(5))?;
+    host.stop()?;
+    match (is_third, is_early, comes) {
+        (true, false, true) => Ok(()),
+        all => Err(format!("refused, early and there: {all:?}")),
+    }
+}
+
 /// Says what a page did.
 fn did_so(channel: &mut Channel, did: Did) {
     let part = frame(&did_of(did));
@@ -2117,6 +2187,9 @@ fn main() {
         let result = pastes_as_pressed(&programs, *place, *is_pasted);
         result.map_err(|why| format!("{what} between a key and its answer: {why}"))
     }));
+    if let Err(why) = reads_what_is_allowed(&programs) {
+        failed.push(format!("a read of the clipboard: {why}"));
+    }
     if let Err(why) = a_left_document_is_not_heard(&programs) {
         failed.push(format!("a document that its frame has left: {why}"));
     }

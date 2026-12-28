@@ -8,8 +8,8 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Pointer, TextPiece,
-    Visit, Window,
+    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Permits, Pointer,
+    TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -70,6 +70,17 @@ pub enum Input {
     PickerRefused(u32),
     /// See `Changed::Pastes`.
     Pastes(Clip),
+    /// See `Changed::Reads`.
+    HasClipboard {
+        window: u32,
+        number: u32,
+        clip: Option<Clip>,
+    },
+    /// See `Changed::Permits`.
+    Permits {
+        window: u32,
+        now: Permits,
+    },
     /// See `Changed::Finds`, and the two behind it.
     Finds {
         window: u32,
@@ -196,6 +207,19 @@ impl Input {
                 size: *size,
             },
             Input::Pastes(clip) => Changed::Pastes(clip),
+            Input::HasClipboard {
+                window,
+                number,
+                clip,
+            } => Changed::Reads {
+                window: *window,
+                number: *number,
+                clip: clip.as_ref(),
+            },
+            Input::Permits { window, now } => Changed::Permits {
+                window: *window,
+                now: *now,
+            },
             Input::Finds {
                 window,
                 number,

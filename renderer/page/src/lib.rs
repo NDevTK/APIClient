@@ -56,7 +56,8 @@ use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
     Act, Bounds, Browser, Changed, Clip, Entry, File, Framing, Happened, Hints, How, Key, Keys,
-    Load, Navigated, NavigationType, Noted, Pointer, Sizes, TextPiece, Timing, Visit, Window,
+    Load, Navigated, NavigationType, Noted, Permits, Permitted, Pointer, Sizes, TextPiece, Timing,
+    Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{

@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 600x500; permit clipboard-read denied; move 30 25; click; down Control; down c; up c; up Control; down a; up a; permit clipboard-read granted; down b; up b; down Control; down c; up c; up Control; down b; up b; permit clipboard-read denied; down b; up b; down Control; down v; up v; up Control; down d; up d -->
+<style>#host { position: absolute; top: 0; left: 0; width: 300px; height: 100px }</style>
+<div id=host tabindex=0>x</div>
+<script>
+/*print*/
+  const says = (name, what) => what.then((v) => `${name} has ${JSON.stringify(v?.state ?? v)}`, (e) => `${name}: ${e.name} ${e.message}`);
+  let status, copies = 0;
+  navigator.permissions.query({ name: 'clipboard-read' }).then((of) => {
+    status = of;
+    of.onchange = (e) => print(`change to ${of.state}, ${e.type} ${e.bubbles} ${e.target === of} ${of.name} ${of}`);
+    of.addEventListener('change', () => print('heard twice'));
+  });
+  const asks = (name) => Promise.all([
+    says('one', navigator.clipboard.readText()),
+    says('two', navigator.clipboard.readText().then((text) => text.length)),
+    says('state', navigator.permissions.query({ name: 'clipboard-read' })),
+  ]).then((all) => print(`${name}: ${all.join('; ')}`));
+  addEventListener('copy', (e) => {
+    e.clipboardData.setData('text/plain', `of copy ${++copies} “漢”`);
+    if (copies > 1) e.clipboardData.setData('text/html', '<b>of copy</b>');
+    e.preventDefault();
+  });
+  addEventListener('paste', (e) => {
+    asks(`in paste of ${e.clipboardData.getData('text/plain')}`).then(() => asks('behind paste'));
+  });
+  addEventListener('keyup', (e) => { if ('ab'.includes(e.key)) asks(`${e.key} ${status.state}`); });
+</script>
