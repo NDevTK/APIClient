@@ -1,6 +1,6 @@
 //! The macOS backend, on Chromium's sandbox/mac model: each role's Seatbelt profile (seatbelt.rs, profiles/),
 //! which the program applies to itself in `lockdown` before it reads a byte it did not make. A sandboxed program
-//! holds its channel on descriptor 3 (and, for the network role, the spawner's stderr on 2), /dev/null on the
+//! holds its channel on descriptor 3 (and, for the network role, an end of `words` on 2), /dev/null on the
 //! other standard descriptors, and nothing else.
 
 mod lockdown;
@@ -93,8 +93,7 @@ pub(crate) fn nameless_memory(len: usize) -> OwnedFd {
     object
 }
 
-/// The descriptors `role`'s program holds: its channel, and the spawner's stderr for the network process,
-/// whose records the zone does not relay.
+/// The descriptors `role`'s program holds: its channel, and for the network process an end of `words`.
 fn kept(role: Role) -> &'static [RawFd] {
     match role {
         Role::Network => &[STDERR_FD, CHANNEL_FD],
@@ -112,8 +111,10 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     // `spec.read` is granted by the program's own lockdown, which names the same paths to its profile.
     let chan = spec.channel.0;
     let mut fds = vec![(chan.as_raw_fd(), CHANNEL_FD)];
-    if kept(spec.role).contains(&STDERR_FD) {
-        fds.push((STDERR_FD, STDERR_FD));
+    let words = kept(spec.role).contains(&STDERR_FD);
+    let words = words.then(crate::words::passes_on);
+    if let Some(words) = &words {
+        fds.push((words.as_raw_fd(), STDERR_FD));
     }
     if let Some(region) = spec.region {
         fds.push((region.memory.fd(), REGION_FD));
