@@ -257,6 +257,11 @@ impl Conversation {
                 document,
                 last: true,
                 ..
+            }
+            | ToRenderer::Pasted {
+                document,
+                last: true,
+                ..
             } => {
                 let page = self.page(*document);
                 let state = self.documents.get(&page);
@@ -298,6 +303,7 @@ impl Conversation {
             ToRenderer::Content { .. }
             | ToRenderer::Posted { .. }
             | ToRenderer::Stores { .. }
+            | ToRenderer::Pasted { .. }
             | ToRenderer::File { .. }
             | ToRenderer::FileBytes { .. } => {
                 return;

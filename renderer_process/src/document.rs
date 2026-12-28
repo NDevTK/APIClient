@@ -136,6 +136,8 @@ pub struct Document<'s> {
     threw: Known,
     /// So many bytes of the next `Content` or `Posted` came: none of one stands between those of another.
     content: Vec<u8>,
+    /// And of a text that the person pastes.
+    pasted: Vec<u8>,
     /// The files that the person chose, until they are the page's: `Input::Chosen` of the messages.
     files: Vec<renderer_solver::File>,
     /// How many inputs it was given.
@@ -205,6 +207,7 @@ impl<'s> Document<'s> {
             texts: Texts::default(),
             threw: Known::default(),
             content: Vec::new(),
+            pasted: Vec::new(),
             files: Vec::new(),
             inputs: 0,
             runs: false,
@@ -419,6 +422,16 @@ impl<'s> Document<'s> {
             let stores = Stores::of(&bytes).expect("the zone says what they have");
             let window = self.beside.get(&document).map_or(0, |of| of.window);
             self.does(at, stored(window, stores));
+        }
+    }
+
+    /// The next bytes of a text that the person pastes.
+    pub fn pasted(&mut self, at: u32, bytes: &[u8], last: bool) {
+        self.pasted.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.pasted);
+            let text = String::from_utf8(bytes).expect("the zone brings a text");
+            self.does(at, Input::Pastes(text));
         }
     }
 

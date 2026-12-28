@@ -2,10 +2,10 @@
 //! browser does with a key that no listener took: writes in a field (`typing`), goes on to the next stop, clicks, or scrolls. The orders
 //! are Chrome 159's.
 //!
-//! Residual. Not covered: typing into what is `contenteditable`, the arrows on a radio button, composition,
-//! undoing, and the clipboard. The next diffs build: editing commands on ranges of the document;
-//! and the paste as an act of the person's of its own. Absence shows as: an editor whose keys are heard and write nothing.
+//! Residual. Not covered: typing into what is `contenteditable`, the arrows on a radio button, composition, and undoing. The next diff
+//! builds: editing commands on ranges of the document. Absence shows as: an editor whose keys are heard and write nothing.
 
+use crate::editing::frame_selection::{self, Moves};
 use crate::member::web;
 use crate::person;
 use crate::picker::suggestions;
@@ -144,6 +144,38 @@ impl Given {
         Next::Return(Value::UNDEFINED)
     }
 
+    /// WebFrameWidgetImpl::HandleKeyEvent: whether it asks for the menu of the browser.
+    fn is_of_menu(&self) -> bool {
+        let Keys {
+            alt,
+            control,
+            meta,
+            shift,
+        } = self.keys;
+        let is_one = match &self.key[..] {
+            "ContextMenu" => !shift,
+            "F10" => shift,
+            _ => false,
+        };
+        self.is_down && is_one && !(alt || control || meta)
+    }
+
+    /// Whether it is a key of the commands Copy or Cut, and then whether of the second. That of Paste comes back with the text.
+    fn copies(&self) -> Option<bool> {
+        let Keys {
+            alt,
+            control,
+            meta,
+            shift,
+        } = self.keys;
+        let key = self.key.to_ascii_lowercase();
+        match (&key[..], [control || meta, shift, alt]) {
+            ("c" | "insert", [true, false, false]) => Some(false),
+            ("x", [true, false, false]) | ("delete", [false, true, false]) => Some(true),
+            _ => None,
+        }
+    }
+
     /// How far the key scrolls, in pixels of a window of this height.
     fn scrolls(&self, height: f64) -> Option<[f64; 2]> {
         const LINE: f64 = 40.0;
@@ -167,7 +199,7 @@ impl Given {
 }
 
 /// The element that the keys go to: what has the focus, or else the body or the root.
-fn target(s: &Step<'_, '_>) -> Ref<Node> {
+pub fn target(s: &Step<'_, '_>) -> Ref<Node> {
     let of = window::document(s.interpreter, s.mem);
     let body = || document::body(s.mem, of).some();
     let root = || crate::node::document_element(s.mem, of).some();
@@ -251,6 +283,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             )
         }
         DOWN | PRESSED if s.at(GOT) == Value::FALSE => Next::Return(Value::UNDEFINED),
+        DOWN if of.is_of_menu() => s.run_last(web(store).menu_by_key, []),
         // §6.10.1 "close request".
         DOWN if of.key == "Escape" => {
             let machine = web(store).raised.escapes;
@@ -305,16 +338,24 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                     WRITES,
                 );
             }
-            let is_plain = of.keys == Keys::default();
-            if is_plain
-                && matches!(&of.key[..], "ArrowDown" | "ArrowUp")
-                && suggestions::has(states, at)
-            {
+            let is_far = of.keys.control || of.keys.meta;
+            if let Some(is_cut) = of.copies() {
+                return s.run_last(web(store).copies, [Value::boolean(is_cut)]);
+            }
+            if is_far && !of.keys.alt && of.key.eq_ignore_ascii_case("a") {
+                return s.run_last(web(store).selects_all, [Value::object(at)]);
+            }
+            let moves = need!(frame_selection::key(s, at, &of.key, of.keys));
+            let is_arrow = matches!(&of.key[..], "ArrowDown" | "ArrowUp");
+            let states = States { store, mem: s.mem };
+            if is_arrow && of.keys == Keys::default() && suggestions::has(states, at) {
                 let given = [Value::object(at), Value::TRUE];
                 tasks::queue(s.interpreter, s.mem, web(store).picker_offers, given);
             }
-            if typing::moves(store, s.mem, at, &of.key, of.keys) {
-                return Next::Return(Value::UNDEFINED);
+            match moves {
+                Moves::No => {}
+                Moves::Moved => return Next::Return(Value::UNDEFINED),
+                Moves::Selects => return s.run_last(web(store).selected, [Value::object(at)]),
             }
             let is_free = !(of.keys.control || of.keys.meta || of.keys.alt);
             match (&of.key[..], by) {
@@ -360,7 +401,7 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
                 // Input Events 2 §4.1.2: in a field of one line it submits, behind the event for what was written.
                 return s.to(SUBMITS);
             }
-            if !write.goes_into(store, s.mem, at) {
+            if !write.goes_into(s.interpreter, s.mem, at) {
                 return Next::Return(Value::UNDEFINED);
             }
             if suggestions::has(States { store, mem: s.mem }, at) {

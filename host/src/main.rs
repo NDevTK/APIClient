@@ -11,6 +11,7 @@ mod answer_record;
 mod backdrop;
 mod compose;
 mod confirmation;
+mod context_menu;
 mod data_url;
 mod download_box;
 mod download_name;

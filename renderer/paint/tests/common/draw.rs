@@ -35,6 +35,7 @@ pub fn draw(
             laid,
             body: page.body,
             caret: None,
+            selected: None,
             image: &|_, _| None,
             pictured: 0,
             pictures: &|_| None,

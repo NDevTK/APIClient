@@ -1423,6 +1423,24 @@ impl Styled {
         }
     }
 
+    /// css-pseudo-4 §3.5 Cascading and Per-Element Highlight Styles: the style of the `::selection` of an element that has its own, with whether a
+    /// rule about it says the colour of the text and that of the ground. None where none is about it.
+    pub fn selection(
+        &self,
+        answers: &Answers<'_>,
+        element: Ref<Node>,
+    ) -> Option<(Arc<Style>, [bool; 2])> {
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        let name = Pseudo::Selection;
+        if !resolver.has_pseudo(element, name) {
+            return None;
+        }
+        let said = resolver.declares(&self.scopes, element, name, ["color", "background-color"]);
+        let of = self.matching(answers);
+        let style = resolver.pseudo(&mut maker, &self.scopes, of, element, (name, 0));
+        Some((style, said))
+    }
+
     /// Whether a rule is about the `::first-letter` of an element that has its style.
     pub fn has_letter(&self, element: Ref<Node>) -> bool {
         held(&self.resolver).has_pseudo(element, Pseudo::FirstLetter)

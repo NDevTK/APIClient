@@ -11,9 +11,9 @@ use crate::style::Blocks;
 use crate::trusted_types::{self, Takes};
 use crate::visit::Noted;
 use crate::{
-    BUILT, canvas, collection, custom_elements, event, file_chooser, handler, intersection,
-    iterable, module, named, picker, platform, popover, reflect, rendering, resize, script,
-    search_params, sheets, storage, svg, tasks, toggling, url_record, window,
+    BUILT, canvas, collection, context_menu, custom_elements, event, file_chooser, handler,
+    intersection, iterable, module, named, picker, platform, popover, reflect, rendering, resize,
+    script, search_params, sheets, storage, svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_base::Text;
@@ -235,6 +235,10 @@ pub struct Web {
     pub choice_tells: Machine,
     pub choice_shows: Machine,
     /// See `picker`.
+    /// See `context_menu`.
+    pub menu_opens: Machine,
+    pub menu_by_key: Machine,
+    pub menu_does: Machine,
     pub picker_opens: Machine,
     pub picker_fits: Machine,
     pub picker_shows: Machine,
@@ -315,8 +319,19 @@ pub struct Web {
     pub nears: Machine,
     /// `image::decode`.
     pub decode: Machine,
-    /// `selection::tell`.
+    /// `editing::frame_selection::tell`.
     pub selection_changed: Machine,
+    pub field_selection_changed: Machine,
+    /// `editing::frame_selection::tell_select`.
+    pub selected: Machine,
+    /// `editing::frame_selection::selects_all` and `editing::selection_controller::selects`.
+    pub selects_all: Machine,
+    pub selects: Machine,
+    /// `editing::clipboard`.
+    pub copies: Machine,
+    pub pastes: Machine,
+    /// `editing::selection_controller::autoscrolls`.
+    pub selection_scrolls: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -1171,6 +1186,9 @@ pub fn tables(is_asked: bool) -> Tables {
         1,
         crate::select_type::shows_end,
     );
+    let menu_opens = machine(&mut tables, "menu_opens", 0, context_menu::opens);
+    let menu_by_key = machine(&mut tables, "menu_by_key", 4, context_menu::by_key);
+    let menu_does = machine(&mut tables, "menu_does", 0, context_menu::does);
     let picker_opens = machine(&mut tables, "picker_opens", 0, picker::opens);
     let picker_fits = machine(&mut tables, "picker_fits", 0, picker::fits);
     let picker_shows = machine(&mut tables, "picker_shows", 1, picker::shows_chosen);
@@ -1281,7 +1299,44 @@ pub fn tables(is_asked: bool) -> Tables {
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
         crate::node::clone(s, false)
     });
-    let selection_changed = machine(&mut tables, "selection_changed", 0, crate::selection::tell);
+    let selection_changed = machine(
+        &mut tables,
+        "selection_changed",
+        0,
+        crate::editing::frame_selection::tell,
+    );
+    let field_selection_changed = machine(
+        &mut tables,
+        "field_selection_changed",
+        0,
+        crate::editing::frame_selection::tell_field,
+    );
+    let selected = machine(
+        &mut tables,
+        "selected",
+        0,
+        crate::editing::frame_selection::tell_select,
+    );
+    let selects_all = machine(
+        &mut tables,
+        "selects_all",
+        1,
+        crate::editing::frame_selection::selects_all,
+    );
+    let selects = machine(
+        &mut tables,
+        "selects",
+        1,
+        crate::editing::selection_controller::selects,
+    );
+    let copies = machine(&mut tables, "copies", 1, crate::editing::clipboard::copies);
+    let pastes = machine(&mut tables, "pastes", 1, crate::editing::clipboard::pastes);
+    let selection_scrolls = machine(
+        &mut tables,
+        "selection_scrolls",
+        0,
+        crate::editing::selection_controller::autoscrolls,
+    );
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let raised =
         toggling::Machines::new(&mut |name, own, run| machine(&mut tables, name, own, run));
@@ -1431,6 +1486,9 @@ pub fn tables(is_asked: bool) -> Tables {
         refocus,
         choice_tells,
         choice_shows,
+        menu_opens,
+        menu_by_key,
+        menu_does,
         picker_opens,
         picker_fits,
         picker_shows,
@@ -1493,6 +1551,13 @@ pub fn tables(is_asked: bool) -> Tables {
         tell_abort,
         proceed,
         selection_changed,
+        field_selection_changed,
+        selected,
+        selects_all,
+        selects,
+        copies,
+        pastes,
+        selection_scrolls,
         streams,
         settings,
         idle,

@@ -355,6 +355,13 @@ fn the_text_of_a_field_is_cut_while_it_has_no_focus() {
 }
 
 #[test]
+fn what_is_selected_has_the_ground_and_the_colour_of_that() {
+    let markup = include_str!("pictures/selected.html");
+    // What is half seen, whose group is rounded apart.
+    check(markup, include_str!("pictures/selected.txt"), 1);
+}
+
+#[test]
 fn a_font_without_a_bold_or_slanted_face_gets_one() {
     let markup = include_str!("pictures/made-faces.html");
     // The ends of one that is slanted.

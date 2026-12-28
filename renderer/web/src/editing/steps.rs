@@ -1,0 +1,115 @@
+//! Where a caret comes to from any place, by a character, a word, a line of the layout and so on. It moves nothing.
+
+use crate::view::{asked, asked_with_faces};
+use crate::window;
+use renderer_js::machine::{Early, Step};
+use renderer_layout::caret_flow::Walk;
+use renderer_layout::caret_steps::{self, Steps};
+
+pub use renderer_layout::caret_flow::Place;
+pub use renderer_layout::caret_steps::By;
+
+/// Which way it goes. Left and right are back and forward by how the paragraph goes, as in Chrome 159, whatever the letters between do.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Way {
+    Back,
+    Forward,
+    Left,
+    Right,
+}
+
+/// The ends of what is selected between two places, the first in the tree's order, as Blink's SelectionAdjuster gives them to scripts.
+pub fn ends(s: &mut Step<'_, '_>, [start, end]: [Place; 2]) -> Early<[Place; 2]> {
+    let document = window::document(s.interpreter, s.mem);
+    let found = asked(s, document, |view| {
+        let mut walk = Walk::new(view.laid(), document);
+        let first = walk
+            .around(start)
+            .map(|(flow, stop)| walk.as_start(&flow, stop));
+        let last = walk
+            .around(end)
+            .map(|(flow, stop)| walk.as_end(&flow, stop));
+        [first.unwrap_or(start), last.unwrap_or(end)]
+    })?;
+    Ok(found.unwrap_or([start, end]))
+}
+
+/// The word or the paragraph that a place is in, as a double and a triple click choose them.
+pub fn unit(s: &mut Step<'_, '_>, place: Place, by: By) -> Early<Option<[Place; 2]>> {
+    let document = window::document(s.interpreter, s.mem);
+    let found = asked(s, document, |view| {
+        caret_steps::unit(&mut Walk::new(view.laid(), document), place, by)
+    })?;
+    Ok(found.flatten())
+}
+
+/// The place of the caret for any place, or itself where nothing holds one.
+pub fn canonical(s: &mut Step<'_, '_>, place: Place) -> Early<Place> {
+    let document = window::document(s.interpreter, s.mem);
+    let found = asked(s, document, |view| {
+        caret_steps::flow_place(&mut Walk::new(view.laid(), document), place)
+    })?;
+    Ok(found.flatten().unwrap_or(place))
+}
+
+/// Where in the window the caret is at a place: its side at which the text begins, in the middle of its line. None where that is not seen.
+pub fn corner(s: &mut Step<'_, '_>, place: Place) -> Early<Option<[f64; 2]>> {
+    let document = window::document(s.interpreter, s.mem);
+    let found = asked_with_faces(s, document, |view, advances| {
+        let mut walk = Walk::new(view.laid(), document);
+        let (flow, stop) = walk.around(place)?;
+        let at = walk.corner(&flow, stop, advances)?;
+        let port = view.window();
+        let at = [0, 1].map(|axis: usize| at[axis] - port.at[axis].pixels());
+        port.sees(at).then_some(at)
+    })?;
+    Ok(found.flatten())
+}
+
+/// From the first place of the document to the last.
+pub fn all(s: &mut Step<'_, '_>) -> Early<Option<[Place; 2]>> {
+    let document = window::document(s.interpreter, s.mem);
+    let found = asked(s, document, |view| {
+        let mut walk = Walk::new(view.laid(), document);
+        let (first, last) = (walk.end(false)?, walk.end(true)?);
+        let start = walk.as_start(&first, 0);
+        let end = walk.as_end(&last, last.stops.len() - 1);
+        Some([start, end])
+    })?;
+    Ok(found.flatten())
+}
+
+/// The place that a step from another leads to, and how far right the next one by lines goes on from, given what the last one gave for that.
+/// None where nothing holds a caret.
+pub fn next(
+    s: &mut Step<'_, '_>,
+    place: Place,
+    by: By,
+    way: Way,
+    across: Option<f64>,
+) -> Early<Option<(Place, Option<f64>)>> {
+    let document = window::document(s.interpreter, s.mem);
+    let mut work = 0;
+    let found = asked_with_faces(s, document, |view, advances| {
+        let mut walk = Walk::new(view.laid(), document);
+        let is_on = match way {
+            Way::Back => false,
+            Way::Forward => true,
+            Way::Left | Way::Right => {
+                let is_rtl = walk
+                    .around(place)
+                    .is_some_and(|(flow, stop)| walk.is_rtl(&flow, stop));
+                (way == Way::Right) != is_rtl
+            }
+        };
+        let mut steps = Steps {
+            walk: &mut walk,
+            advances,
+        };
+        let found = steps.next(place, by, is_on, across);
+        work = walk.work;
+        found
+    });
+    s.work.charge(work);
+    Ok(found?.flatten())
+}

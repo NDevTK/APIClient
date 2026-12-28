@@ -42,7 +42,7 @@ fn click(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// Where a link leads: the `href` of an HTML or SVG `a`, or of an `area`.
-fn link(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
+pub fn link(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
     let of = mem.get(r);
     if !of.is_node() || !of.is_a(Kind::Element) {
         return None;

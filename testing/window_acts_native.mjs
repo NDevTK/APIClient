@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments } from './host_session.mjs';
-import { RELOAD, TOP } from './window_places.mjs';
+import { ADDRESS, RELOAD, TOP } from './window_places.mjs';
 
 const args = hostArguments('window_acts_native.mjs', ['host'], ' [--only <name>]');
 const KINDS = ['copy', 'cut', 'paste', 'contextmenu', 'auxclick', 'dblclick', 'dragstart', 'drop', 'click', 'change', 'input', 'fullscreenchange', 'keydown'];
@@ -44,7 +44,7 @@ const EDITED = '<div id=e class="at a" contenteditable style="width: 200px; heig
 const ROWS = [
   ['a click', '<button class="at a">go</button>', click(30, 90), /told click/],
   ['the wheel', '', [at(300, 300), 'wheel 0 100'], /told scroll down/],
-  ['the wheel with Shift', '<div style="width: 5000px; height: 1px"></div>', [at(300, 300), ...shift('wheel 0 100')], /told scroll across/, 'the way across'],
+  ['the wheel with Shift', '<div style="width: 5000px; height: 1px"></div>', [at(300, 300), ...shift('wheel 0 100')], /told scroll across/],
   ['the thumb of the window', '', drag([1270, 40], [1270, 200]), /told scroll down/],
   ['the track of the window', '', click(1270, 500), /told scroll down/],
   ['the thumb of a box', '<div class="at b" style="width: 200px; height: 150px; overflow: auto"><div style="height: 900px"></div></div>', drag([512, 110], [512, 150]), /told scroll/],
@@ -53,20 +53,27 @@ const ROWS = [
   ['a link by the middle button', '<a class="at a" href="/two">link</a>', click(30, 90, 'auxiliary'), /GET \/two/],
   ['scrolling by the middle button', '', [...click(300, 300, 'auxiliary'), at(300, 500), 'wait 600'], /told scroll/, 'autoscroll'],
   ['a drag in the page', '<div id=d draggable=true class="at a">drag</div><div class="at b" ondragover="event.preventDefault()">drop</div>', drag([30, 90], [60, 90], [200, 90], [340, 90]), /told drop/, 'drags'],
-  ['a selection by a drag', '', drag(TEXT, [100, 30], END), /told selected \S+ beta/, 'text selection'],
-  ['a word by a double click', '', [...click(...TEXT), 'press', 'release'], /told selected alpha\s*$/m, 'text selection'],
-  ['a line by three clicks', '', [...click(...TEXT), 'press', 'release', 'press', 'release'], /told selected alpha beta gamma delta/, 'text selection'],
-  ['all by Ctrl+A', '', [...click(300, 300), ...control('a')], /told selected alpha/, 'text selection'],
-  ['a selection beyond the edge', '<p class=at style="top: 1500px">far</p>', [at(...TEXT), 'press', at(100, 30), at(100, 900), 'wait 800', 'release'], /told scroll/, 'text selection'],
-  ['a copy', '', [...drag(TEXT, [100, 30], END), ...control('c')], /told copy/, 'the clipboard'],
-  ['a selection in a field', FIELD, drag([25, 90], [60, 90], [120, 90]), /told selected one/, 'selection by the pointer in a field'],
-  ['a selection by Shift and an arrow', FIELD, [...click(180, 90), ...shift(key('ArrowLeft', 'ArrowLeft', 37))], /told selected o/, 'selection by keys'],
-  ['a cut and a paste', FIELD, [...click(180, 90), ...control('a'), ...control('x'), ...control('v')], /told paste/, 'the clipboard'],
+  ['a selection by a drag', '', drag(TEXT, [100, 30], END), /told selected \S+ beta/],
+  ['a word by a double click', '', [...click(...TEXT), 'press', 'release'], /told selected alpha\s*$/m],
+  ['a line by three clicks', '', [...click(...TEXT), 'press', 'release', 'press', 'release'], /told selected alpha beta gamma delta/],
+  ['all by Ctrl+A', '', [...click(300, 300), ...control('a')], /told selected alpha/],
+  ['a selection beyond the edge', '<p class=at style="top: 1500px">far</p>', [at(...TEXT), 'press', at(100, 30), at(100, 900), 'wait 800', 'release'], /told scroll/],
+  ['a copy', '', [...drag(TEXT, [100, 30], END), ...control('c')], /told copy/],
+  ['a selection in a field', FIELD, drag([25, 90], [60, 90], [120, 90]), /told selected one/],
+  ['a selection by Shift and an arrow', FIELD, [...click(180, 90), ...shift(key('ArrowLeft', 'ArrowLeft', 37))], /told selected o/],
+  ['a copied address in the address bar', "<p id=to class='at a'></p><script>to.textContent = `http://127.0.0.1:${location.port}/two`</script>",
+    [...click(60, 90), 'press', 'release', 'press', 'release', ...control('c'), ...ADDRESS, ...control('v'), key('Enter', 'Enter', 13, '\\r')], /GET \/two/],
+  ['a cut and a paste', FIELD, [...click(180, 90), ...control('a'), ...control('x'), ...control('v')], /told paste[^]*told input/],
+  ['a link in a tab of its own by the menu', '<a class="at a" href="/two">link</a>', [...click(30, 90, 'secondary'), 'wait 300', ...click(60, 109)], /GET \/two/],
+  ['the address of a link by the menu', '<a class="at a" href="/two">link</a>', [...click(30, 90, 'secondary'), 'wait 300', ...click(60, 156), 'wait 200', ...ADDRESS, ...control('v'), key('Enter', 'Enter', 13, '\\r')], /GET \/two/],
+  ['a copy by the menu', '', [...drag(TEXT, [100, 30], END), ...click(100, 30, 'secondary'), 'wait 300', ...click(130, 49)], /told copy/],
+  ['a paste by the menu', FIELD, [...click(180, 90), ...control('a'), ...control('c'), 'wait 200', ...click(60, 90, 'secondary'), 'wait 300', ...click(90, 169)], /told paste[^]*told input/],
+  ['the page once more by the key of the menu', '', [...click(300, 300), key('ContextMenu', 'ContextMenu', 93), 'wait 300', key('ArrowUp', 'ArrowUp', 38), key('Enter', 'Enter', 13)], /GET \/page[^]*GET \/page/],
   ['typing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x')], /told input/],
   ['undoing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x'), ...control('z')], /told input[^]*told input/, 'undo'],
   ['typing in what is edited', EDITED, [...click(40, 90), key('x', 'KeyX', 88, 'x')], /told input/, 'editing'],
   ['a select by the pointer', '<select class="at a" size=1><option>first<option>second</select>', [...click(30, 90), 'wait 300', key('ArrowDown', 'ArrowDown', 40), key('Enter', 'Enter', 13, '\\r')], /told change/],
-  ['an answer to a question', '<button class="at a" onclick="tell(\'answer\', confirm(\'?\'))">ask</button>', [...click(30, 90), 'wait 300', key('Enter', 'Enter', 13)], /told answer true/, 'the questions of scripts'],
+  ['an answer to a question', '<button class="at a" onclick="tell(\'answer\', confirm(\'?\'))">ask</button>', [...click(30, 90), 'wait 800', key('Enter', 'Enter', 13)], /told answer true/],
   ['full screen', '<button class="at a" onclick="document.documentElement.requestFullscreen()">full</button>', click(30, 90), /told fullscreenchange/, 'full screen'],
   ['reloading by the button', '', RELOAD, /GET \/page[^]*GET \/page/],
   ['reloading by F5', '', [key('F5', 'F5', 116)], /GET \/page[^]*GET \/page/],

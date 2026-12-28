@@ -1114,7 +1114,7 @@ impl Dates {
             }
             row += 1;
         }
-        let thumb = (height - 30) / 2;
+        let thumb = (height - 29) / 2;
         out + &format!(
             "</div><div class=bar style='height: {height}px'><div class=thumb style='top: {thumb}px'></div></div></div>"
         )
