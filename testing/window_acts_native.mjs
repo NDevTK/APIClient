@@ -75,6 +75,7 @@ const ROWS = [
   ['the address by a key', '', [...click(300, 300), ...control('l'), key('End', 'End', 35), key('x', 'KeyX', 88, 'x'), key('Enter', 'Enter', 13)], /GET \/pagex/],
   ['another tab by its number', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...held('Control', 17, key('1', 'Digit1', 49))], /told hidden[^]*told visible/],
   ['the whole screen by F11', '', [key('F11', 'F11', 122)], /told resize 1280 \S+$/m],
+  ['a load stopped by Escape', '<a class="at a" href="/slow">link</a>', [...click(30, 90), 'wait 500', key('Escape', 'Escape', 27)], /gone \/slow/],
   ['larger by a key', '', held('Control', 17, key('=', 'Equal', 187)), /told resize \d+ 1\.1/, 'zoom'],
   ['the last tab opened again', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...control('w'), ...held('Control', 17, ...shift(key('T', 'KeyT', 84)))], /GET \/two[^]*GET \/two/],
 ];
@@ -84,6 +85,7 @@ async function run([, body, does, wanted]) {
   const all = [];
   const server = createServer((req, res) => {
     if (req.url === '/favicon.ico') { res.writeHead(404); return res.end(); }
+    if (req.url === '/slow') { all.push('GET /slow'); return res.on('close', () => all.push('gone /slow')); }
     let told = '';
     req.on('data', (d) => { told += d; }).on('end', () => all.push(req.url === '/told' ? `told ${told}` : `${req.method} ${req.url}`));
     res.writeHead(200, { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });

@@ -919,6 +919,11 @@ fn no_script_runs_in_a_sandbox_that_allows_none() {
 }
 
 #[test]
+fn a_document_is_stopped_as_in_chrome() {
+    check("stop");
+}
+
+#[test]
 fn a_policy_puts_the_page_in_a_sandbox() {
     check("sandbox-alone");
     check("sandbox-allows");
