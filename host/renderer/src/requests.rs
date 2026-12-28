@@ -8,6 +8,7 @@ use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
     Redirect, Request, Str, ToHost, ToRenderer, Way,
 };
+use url::Url;
 
 /// What a page asks for, as its renderer says it.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -97,6 +98,7 @@ impl Asking {
                 Destination::Events => wants == Wants::Pieces,
                 _ => wants == Wants::Whole,
             };
+        let is_one = is_one && Url::parse(&address, None).is_some();
         if count > Request::BODY || guards > Request::GUARDS || !is_one {
             return Err(Broken::Request(request));
         }
@@ -211,6 +213,18 @@ pub struct Reply {
     /// The `document.referrer` of a document that it brings.
     pub referrer: String,
     pub load: Box<Load>,
+}
+
+impl Reply {
+    /// See [`stays`].
+    pub fn stays(&self) -> bool {
+        stays(self.status.into())
+    }
+}
+
+/// Whether a navigation whose reply has this status goes nowhere: HTML §7.4.2.2.
+pub(crate) fn stays(status: u32) -> bool {
+    matches!(status, 204 | 205)
 }
 
 /// The messages of an answer that took so many milliseconds. One that no message holds, by an address, a status text or a header
