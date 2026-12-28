@@ -221,7 +221,7 @@ impl Program {
 }
 
 /// The running network process, held in the zone's pump. One that broke or ended fails the sends that were out, and the next send
-/// starts another (content's network_service_instance_impl.cc, GetNetworkService), with the TLS sessions, the proxy credentials and
+/// starts another (content's network_service_instance_impl.cc, GetNetworkService), with the proxy credentials and
 /// what is known of the servers kept here. Sends are issued without waiting: each is answered once, in whatever order its transfer
 /// ends, through an event the zone's pump reports for this process's peer (`take`), so a server holding one reply open holds no other
 /// send and no other peer.
@@ -1147,7 +1147,7 @@ impl NetProcess {
             self.proxy_auth.end_job(job);
         }
         self.written.clear();
-        self.tls_sessions.forget_connections();
+        self.tls_sessions.process_ended();
         self.dropped.clear();
         for id in std::mem::take(&mut self.sockets).into_keys() {
             self.proxy_auth.end(id);

@@ -386,6 +386,8 @@ impl Explorer<'_> {
             let at = person.moment(at);
             person.inputs.push_back((at, input));
         }
+        // What was told is there now, though its own moment is behind the clock of who tells it.
+        let at = person.told.map_or(at, |told| at.max(told));
         self.clock(at);
     }
 

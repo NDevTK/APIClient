@@ -207,6 +207,17 @@ mod common {
         if args.len() == 3 && args[1] == "--peer" {
             peer_main(&args[2]);
         }
+        if args.len() == 2 && args[1] == "--reads-stderr" {
+            std::process::exit(reads_stderr());
+        }
+        if args.len() == 2 && args[1] == "--spawns-reader" {
+            let exe = std::env::current_exe().expect("this binary's path");
+            let end = spawned_reader(&exe);
+            std::process::exit(match end {
+                Exit::Code(code) => code,
+                _ => 1,
+            });
+        }
         if args.len() == 3 && args[1] == "--handed-socket" {
             handed_socket_main(args[2].parse().expect("a port"));
         }
@@ -221,6 +232,9 @@ mod common {
             }
             if args.iter().any(|a| a == "--network-acts") {
                 std::process::exit(network_acts());
+            }
+            if args.iter().any(|a| a == "--reads-stderr") {
+                std::process::exit(reads_stderr());
             }
             std::process::exit(0);
         }
@@ -263,6 +277,68 @@ mod common {
             armed,
             control,
             armed == Exit::Code(10) && control == 13,
+        )
+    }
+
+    /// Reads what this process writes its records to, as an exit code: 10, plus 1 where something came of it.
+    fn reads_stderr() -> i32 {
+        use std::io::Read;
+        #[cfg(unix)]
+        let taken = std::os::fd::AsRawFd::as_raw_fd(&std::io::stderr());
+        #[cfg(windows)]
+        let taken = std::os::windows::io::AsRawHandle::as_raw_handle(&std::io::stderr());
+        #[cfg(unix)]
+        use std::os::fd::FromRawFd as _;
+        #[cfg(windows)]
+        use std::os::windows::io::FromRawHandle as _;
+        // SAFETY: the process ends behind this, and nothing else closes what it takes.
+        #[cfg(unix)]
+        let mut stderr = unsafe { std::fs::File::from_raw_fd(taken) };
+        // SAFETY: as above.
+        #[cfg(windows)]
+        let mut stderr = unsafe { std::fs::File::from_raw_handle(taken) };
+        10 + i32::from(matches!(stderr.read(&mut [0; 16]), Ok(count) if count > 0))
+    }
+
+    /// How the sealed network role ends that reads its stderr.
+    fn spawned_reader(exe: &Path) -> Exit {
+        let reader = Sandboxed::spawn(Spec {
+            role: Role::Network,
+            program: exe,
+            args: &[
+                OsStr::new("sandbox_probe"),
+                OsStr::new("--sealed-network"),
+                OsStr::new("--reads-stderr"),
+            ],
+            env: &[],
+            read: &[],
+            channel: channel().1,
+            region: None,
+            priority: Priority::UserBlocking,
+        });
+        reader.unwrap_or_else(|r| panic!("{}", r.0)).end(END_GRACE)
+    }
+
+    /// The host writes its records to a terminal, which a process that has it reads the person's keys from, as this file is read: the network
+    /// process has no more than an end that is written to (armed, 10), and the host itself reads it (the control, 11).
+    fn probe_stderr(exe: &Path) -> Row {
+        let name = format!("sandbox-probe-stderr-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, "typed").expect("a file of its own");
+        let runs = |args: &[&str]| {
+            let mut options = std::fs::OpenOptions::new();
+            let stderr = options.read(true).write(true).open(&path);
+            let mut program = std::process::Command::new(exe);
+            let program = program.args(args).stderr(stderr.expect("just written"));
+            program.status().expect("this binary starts").code()
+        };
+        let (armed, control) = (runs(&["--spawns-reader"]), runs(&["--reads-stderr"]));
+        std::fs::remove_file(&path).expect("it is there");
+        row(
+            "network role sealed: the terminal that the host writes to is not read",
+            armed,
+            control,
+            armed == Some(10) && control == Some(11),
         )
     }
 
@@ -402,6 +478,7 @@ mod common {
             probe_silent_peer(),
             probe_wait_until(),
             probe_network_acts(exe),
+            probe_stderr(exe),
             probe_handed_socket(exe),
         ];
         for (role, flag) in [

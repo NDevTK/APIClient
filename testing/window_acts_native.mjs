@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { hostArguments } from './host_session.mjs';
+import { hostArguments, killsLate } from './host_session.mjs';
 import { ADDRESS, IS_MAC, RELOAD, TOP, command, type } from './window_places.mjs';
 
 const args = hostArguments('window_acts_native.mjs', ['host'], ' [--only <name>]');
@@ -124,7 +124,7 @@ async function run([, body, does, wanted, lacks]) {
   for (const line of does) { put(line); put('wait 40'); }
   const holds = await until(() => wanted.test(all.join('\n')), lacks ? 3000 : 10000);
   put('close');
-  const stop = setTimeout(() => host.kill('SIGKILL'), 10000);
+  const stop = killsLate(host, 10000);
   await ended;
   clearTimeout(stop);
   server.close(); server.closeAllConnections();

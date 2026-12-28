@@ -427,10 +427,14 @@ fn chrome_155_rows() {
     let mut failed = Vec::new();
     for (i, r) in ROWS.iter().enumerate() {
         let host = format!("www.r{}.test", i + 1);
-        let at = |path| Uri {
-            host: Host::Domain(&host),
-            path,
-            secure: true,
+        let partition = Partition::default();
+        let at = |path| {
+            let uri = Uri {
+                host: Host::Domain(&host),
+                path,
+                secure: true,
+            };
+            (uri, &partition)
         };
         let field = |c: Vec<u8>| (!c.is_empty()).then_some(c);
         let want = |s: Option<&str>| s.map(expand);

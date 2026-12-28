@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { hostArguments, report } from './host_session.mjs';
+import { hostArguments, killsLate, report } from './host_session.mjs';
 import { TOP, click } from './window_places.mjs';
 
 const args = hostArguments('window_silent_native.mjs', ['host']);
@@ -55,7 +55,7 @@ async function run({ ms, isFramed = false, seconds, then = [] }) {
   for (const [second, acts] of then) { await nap(began + second * 1000 - Date.now()); all.push(['acts', second]); put(acts); }
   await nap(began + seconds * 1000 - Date.now());
   put(['close']);
-  const stop = setTimeout(() => host.kill('SIGKILL'), 10000);
+  const stop = killsLate(host, 10000);
   await ended;
   clearTimeout(stop);
   server.close(); server.closeAllConnections();

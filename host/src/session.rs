@@ -47,7 +47,7 @@ use crate::downloads::{self, Downloads, From};
 use crate::edit_line::Field;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, address_of, computed_type, get,
-    origin_of_url, serialized_origin, site_of_origin, type_is_inside,
+    origin_of_url, serialized_origin, type_is_inside,
 };
 use crate::file_chooser::{self, Accept, FileChooser, Giving};
 use crate::find_bar::{self, Find, ToNext};
@@ -77,6 +77,7 @@ use crate::record_list::Copied;
 use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
 use crate::session_store::{self, SessionStore};
+use crate::site::Site;
 use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
@@ -729,7 +730,7 @@ fn stated(attack: &[Step]) -> Value {
 }
 
 /// Of a document in a frame the site of the page, what is around it, how its window is, and the name of that.
-type InFrame<'a> = (&'a str, Within, (Size, Zoom, Owner), Str<LONGEST>);
+type InFrame<'a> = (&'a Site, Within, (Size, Zoom, Owner), Str<LONGEST>);
 
 impl Session {
     pub fn new(
@@ -1327,7 +1328,7 @@ impl Session {
     /// The document begins once the one before it in the tab has heard that it goes, where that is of the same site: what it writes then is there for this
     /// one, as in Chrome, where one renderer has both.
     fn comes_next(&mut self, next: Follows) {
-        let site = site_of_origin(next.document.record.origin());
+        let site = Site::of_origin(next.document.record.origin());
         let waits = next
             .behind
             .filter(|page| self.solving.is_hiding(Some(*page)));
@@ -1613,7 +1614,7 @@ impl Session {
         // An address that no message holds is one that no server takes.
         if let Some(opens) = self.opens(tab, &document, (kind, state), None) {
             let page = solving::Page {
-                top_level_site: site_of_origin(document.record.origin()),
+                top_level_site: Site::of_origin(document.record.origin()),
                 document: document.record,
                 opens,
                 from,
@@ -1662,7 +1663,7 @@ impl Session {
                 ..Within::try_from(&framed).ok()?
             };
             let of = (
-                &framed.top_level_site[..],
+                &framed.top_level_site,
                 within,
                 framed.sized.clone(),
                 Str::new(&framed.around.name[..])?,
@@ -1684,11 +1685,11 @@ impl Session {
 
     /// The key of an origin's storage: Storage Standard §5 "storage key", in which a document within one of another site has the page's too. An
     /// origin that is no one else's has none.
-    fn storage_key(document: &DocumentRecord, top_level_site: &str) -> Option<String> {
+    fn storage_key(document: &DocumentRecord, top_level_site: &Site) -> Option<String> {
         address_of(document.origin())?;
         let origin = serialized_origin(document.origin());
         Some(match document.is_cross_site {
-            true => format!("{origin}^{top_level_site}"),
+            true => format!("{origin}^{}", top_level_site.key()),
             false => origin,
         })
     }
@@ -1701,13 +1702,14 @@ impl Session {
         (kind, state): (Str<256>, &[u8]),
         of: Option<InFrame<'_>>,
     ) -> Option<Opens> {
-        let own = site_of_origin(document.record.origin());
+        let own = Site::of_origin(document.record.origin());
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
         let items = |of: &StorageAreas| match &origin {
             Some(origin) => of.items(origin),
             None => List::new(Vec::new()).expect("nothing is no more than there may be"),
         };
-        let cookies = self.zone.document_cookies(&document.record);
+        let site = of.as_ref().map_or(&own, |of| of.0);
+        let cookies = self.zone.document_cookies((&document.record, site));
         let (before, behind) = self.tabs[tab].history.around();
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
         let zoom = self.zooms.factor(document.record.url());
@@ -2007,10 +2009,14 @@ impl Session {
                 let due = self.tabs[tab].icon.loaded();
                 self.ask_icon(tab, due, &document);
             }
-            Did::Cookie { cookie } => self.sets_cookie(page, &document, &cookie),
+            Did::Cookie { cookie } => {
+                let site = Site::of_origin(document.origin());
+                self.sets_cookie(page, (&document, &site), &cookie);
+            }
             Did::Stored { area, key, value } => {
                 // No other site is around it.
-                let origin = Session::storage_key(&document, "");
+                let site = Site::of_origin(document.origin());
+                let origin = Session::storage_key(&document, &site);
                 self.stored(
                     (Some(tab), page),
                     (area, key, value),
@@ -2449,12 +2455,12 @@ impl Session {
     fn hidden_did(
         &mut self,
         page: solving::PageId,
-        (tab, site): (Option<WindowId>, &str),
+        (tab, site): (Option<WindowId>, &Site),
         did: Did,
         document: &DocumentRecord,
     ) {
         match did {
-            Did::Cookie { cookie } => self.sets_cookie(page, document, &cookie),
+            Did::Cookie { cookie } => self.sets_cookie(page, (document, site), &cookie),
             Did::Stored { area, key, value } => {
                 let origin = Session::storage_key(document, site);
                 let tab = tab.and_then(|tab| self.tab_with(tab));
@@ -2496,8 +2502,8 @@ impl Session {
         }
     }
 
-    fn sets_cookie(&mut self, page: solving::PageId, document: &DocumentRecord, cookie: &str) {
-        self.zone.document_sets_cookie(document, cookie);
+    fn sets_cookie(&mut self, page: solving::PageId, of: (&DocumentRecord, &Site), cookie: &str) {
+        self.zone.document_sets_cookie(of, cookie);
         self.solving.writes(page);
     }
 
@@ -2507,8 +2513,7 @@ impl Session {
         let taken = self.zone.cookies_taken();
         if std::mem::replace(&mut self.cookies_told, taken) != taken {
             let zone = &mut self.zone;
-            self.solving
-                .tells_cookies(|document| zone.document_cookies(document));
+            self.solving.tells_cookies(|of| zone.document_cookies(of));
         }
     }
 
@@ -2571,9 +2576,12 @@ impl Session {
                 );
                 self.solving.frame_loads(container, request);
             }
-            Did::Cookie { cookie } => self.sets_cookie(page, document, &cookie),
+            Did::Cookie { cookie } => {
+                let site = self.solving.site((page, of)).expect("it is there");
+                self.sets_cookie(page, (document, &site), &cookie);
+            }
             Did::Stored { area, key, value } => {
-                let site = self.solving.site((page, of));
+                let site = self.solving.site((page, of)).expect("it is there");
                 let origin = Session::storage_key(document, &site);
                 if let Some(tab) = self.tab_of((page, of)) {
                     self.stored(
@@ -2724,7 +2732,7 @@ impl Session {
             return;
         };
         let request = tab_icon::request(&address, document);
-        let site = Some(site_of_origin(document.origin()));
+        let site = Some(Site::of_origin(document.origin()));
         let fetch = self.zone.begin(&mut self.net, request, site);
         self.waiting.insert(fetch, Then::Icon(tab, address));
     }
@@ -3458,7 +3466,7 @@ impl Session {
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
-                    top_level_site: site_of_origin(document.origin()),
+                    top_level_site: Site::of_origin(document.origin()),
                     record: document,
                     place: "the page".to_owned(),
                 };
@@ -3584,7 +3592,6 @@ impl Session {
                     self.window_closes(at);
                 }
             }
-            let next_leave = self.leaves_due();
             let next_kept = self.keeps_windows();
             if self.is_over && self.pages_are_gone() {
                 break;
@@ -3592,6 +3599,8 @@ impl Session {
             self.take_second_starts();
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
+            // Behind the acts, by which a page may be left.
+            let next_leave = self.leaves_due();
             self.zone.start_due(&mut self.net, Instant::now());
             self.downloads_go_on();
             self.files_go_on();

@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromeWindow } from './chrome_window.mjs';
-import { hostArguments, report } from './host_session.mjs';
+import { hostArguments, killsLate, report } from './host_session.mjs';
 import { TOP, command } from './window_places.mjs';
 
 const args = hostArguments('window_zoom_native.mjs', ['chrome'], ' [--host <apiclient-host>] [--log <file>]');
@@ -120,7 +120,7 @@ const found = await goes(({ at, does: how, by, key, ctrl }) => {
   does(...at ? [`move ${at[0]} ${TOP + at[1]}`, 'wait 100'] : [], ...held ? command(...all) : all);
 });
 host.kill('SIGTERM');
-const kill = setTimeout(() => host.kill('SIGKILL'), 20000);
+const kill = killsLate(host, 20000);
 const code = await ended;
 clearTimeout(kill);
 server.closeAllConnections();

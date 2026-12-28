@@ -3,8 +3,8 @@
 use renderer_faces::Shared;
 use renderer_js::store::Store;
 use renderer_solver::{
-    Act, Answer, Area, Came, Did, Explorer, Happened, Input, Keys, Pointer, Reply, Sizes,
-    TextPiece, Typed, Visit, Waits, Window,
+    Act, Answer, Area, Became, Came, Did, Explorer, Finds, Happened, Input, Keys, Pointer, Reply,
+    Sizes, TextPiece, Typed, Visit, Waits, Window,
 };
 
 const PAGE: &str = "<!doctype html><script>
@@ -167,6 +167,19 @@ fn what_comes_from_outside_keeps_its_order() {
         }
     }
     assert_eq!(wrong, [""; 0]);
+}
+
+/// Two things of one millisecond each have a moment of their own, and are there both.
+#[test]
+fn what_is_told_at_one_moment_is_there_at_once() {
+    let store = renderer_page::asked_store();
+    let mut page = opened(&store);
+    runs(&mut page);
+    page.does(10.0, wide(500));
+    page.does(10.0, Input::AsksToLeave(0));
+    runs(&mut page);
+    let says = |(_, did): &(f64, Did)| matches!(did, Did::Here(of) if of.what == Happened::MayLeave(false));
+    assert!(page.did.iter().any(says));
 }
 
 /// How long an answer took is said in whole milliseconds, and what was done before it came stays before it.
@@ -378,4 +391,81 @@ setTimeout(() => fetch('says?' + Object.values(counts)), 4000);
     let says = asked.iter().find(|(name, _)| name.starts_with("says"));
     let (says, _) = says.expect("the last timer ran");
     assert!(numbers(says).iter().all(|n| *n > 10.0), "{says}");
+}
+
+/// Finds nothing but its address.
+struct At(&'static str);
+
+impl Finds for At {
+    fn visit(&self, run: &mut dyn FnMut(&Visit<'_>)) {
+        let sources = [("location.href", self.0), ("window.name", "")];
+        run(&Visit {
+            is_plain: true,
+            ..Visit::of(&sources)
+        });
+    }
+}
+
+/// The next document of a window that the page opened is in another renderer, and one of the page's origin in a frame of that comes back to this
+/// one. That the first is to go, and
+/// what is there behind it, is told before any task of the page has its turn.
+#[test]
+fn a_frame_in_a_window_of_another_renderer_sees_who_opened_that() {
+    let store = renderer_page::asked_store();
+    let sources = [("location.href", "https://a.test/"), ("window.name", "")];
+    let visit = Visit {
+        is_plain: true,
+        opens_freely: true,
+        ..Visit::of(&sources)
+    };
+    let markup = "<!doctype html><script>const w = open('');</script>";
+    let mut page = Explorer::new(&store, markup, &visit);
+    runs(&mut page);
+    let (window, inner, number) = (1, 1 << 31, 3);
+    let sizes = Window::default();
+    page.does(
+        20.0,
+        Input::Stands {
+            window,
+            number,
+            sizes,
+        },
+    );
+    page.clock(40.0);
+    runs(&mut page);
+    let origin = "https://b.test".to_owned();
+    page.does(60.0, Input::Retires(window));
+    page.does(60.0, Input::Windows(Became::Shows { window, origin }));
+    page.clock(65.0);
+    runs(&mut page);
+    page.does(
+        70.0,
+        Input::Windows(Became::Enters {
+            window: inner,
+            around: window,
+            place: 0,
+            name: String::new(),
+        }),
+    );
+    page.does(
+        70.0,
+        Input::Joins {
+            window: inner,
+            number: 4,
+            finds: Box::new(At("https://a.test/in")),
+        },
+    );
+    let script = "<script>parent.opener.print(parent.opener.origin, parent === top)</script>";
+    for text in [
+        TextPiece::Text(script.to_owned()),
+        TextPiece::End(Sizes::default()),
+    ] {
+        page.does(70.0, Input::Reads { number: 4, text });
+    }
+    for at in 7..20 {
+        page.clock(f64::from(at) * 10.0);
+        runs(&mut page);
+    }
+    let printed = &page.ended.last().expect("it rested").printed;
+    assert_eq!(printed[..], ["https://a.test true"]);
 }

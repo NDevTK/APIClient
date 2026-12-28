@@ -1396,10 +1396,14 @@ pub fn is_known(mem: &Mem, frame: Ref<Frame>) -> bool {
     is_alive(mem, frame) || is_retired && of.outer.some().is_none_or(|of| is_alive(mem, of))
 }
 
-/// Another renderer has the document of a navigable, whose window no script here sees into from now on.
+/// Another renderer has the document of a navigable, whose window no script here sees into from now on, or from the end of `retires` on where
+/// that has yet to run.
 pub fn is_shown_elsewhere(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
-    if mem.get(frame).is_far & RETIRED != 0 {
+    let of = mem.get(frame);
+    if of.is_far & RETIRED != 0 {
         goes_far(interpreter, mem, frame);
+    } else if of.element.is_none() && of.is_far & FAR == 0 {
+        mem.edit(frame).is_far |= COMES;
     }
 }
 
@@ -1415,6 +1419,10 @@ pub fn retires(s: &mut Step<'_, '_>) -> Next {
         return s.run(web(s.interpreter.store).hide, [], OWN, 1);
     }
     if !is_there {
+        return Next::Return(Value::UNDEFINED);
+    }
+    if s.mem.get(frame).is_far & COMES != 0 {
+        goes_far(s.interpreter, s.mem, frame);
         return Next::Return(Value::UNDEFINED);
     }
     s.mem.edit(frame).is_far |= RETIRED;
