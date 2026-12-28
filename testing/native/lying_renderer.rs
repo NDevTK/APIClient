@@ -1034,9 +1034,19 @@ fn passes_presses(
     }
     loop {
         let mut press = None;
-        let mut is_there = false;
+        let (mut is_there, mut is_moved) = (false, false);
         next(channel, &mut reader, |message| {
             match message {
+                // The wheel stands still, and Tab goes on from no frame to the document around it itself.
+                ToRenderer::Input {
+                    input:
+                        Input::Turns { .. }
+                        | Input::Tabs {
+                            window: Navigable::OWN,
+                            ..
+                        },
+                    ..
+                } => is_moved = is_tabs,
                 ToRenderer::Ended { request, .. } => is_there = is_tabs && request.0 == 1,
                 ToRenderer::Input {
                     input: Input::Pointer { pointer },
@@ -1046,8 +1056,13 @@ fn passes_presses(
                 }
                 _ => {}
             }
-            is_there || press.is_some()
+            is_there || is_moved || press.is_some()
         });
+        if is_moved {
+            request += 1;
+            let asked = ask(request, &format!("{own}/forged"));
+            channel.write_all(&frame(&asked)).expect("the zone hears");
+        }
         if is_there {
             let sized = ToHost::FrameSized {
                 document: PAGE,
@@ -1081,6 +1096,18 @@ fn passes_presses(
                 leaves: false,
             };
             did_so(channel, did);
+            if !is_tabs {
+                let window = Navigable(window);
+                let by = Place(0.0, 100.0);
+                did_so(
+                    channel,
+                    Did::Tabs {
+                        window,
+                        is_on: true,
+                    },
+                );
+                did_so(channel, Did::Turns { by });
+            }
         }
         let what = match (is_tabs, is_again) {
             (_, true) => "forged",

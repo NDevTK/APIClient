@@ -75,7 +75,7 @@ pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use pickers::Picker;
 pub use pointing::Passed;
-use pointing::{Held, Passing};
+use pointing::{Held, Passing, Turned};
 use questions::Told;
 use replay::{Came, Has, Replay};
 use requests::Namer;
@@ -350,6 +350,8 @@ struct Shown {
     stream: Option<u64>,
     /// Whether its container's page was told that it may have a use for the wheel: see `Input::Holds`.
     is_held: bool,
+    /// How far the wheel was turned for it.
+    turned: Turned,
     /// The cookies that it was told of last.
     cookies: List<Str<LONGEST>, 4096>,
 }
@@ -1046,6 +1048,7 @@ impl Solving {
                 sizes: page.opens.window.clone(),
                 stream: page.stream,
                 is_held: true,
+                turned: Turned::default(),
                 cookies: page.opens.cookies.clone(),
             };
             let document = self.joins(
@@ -1130,6 +1133,7 @@ impl Solving {
             sizes: sizes.clone(),
             stream: None,
             is_held: true,
+            turned: Turned::default(),
             cookies: List::new(Vec::new()).expect("none"),
         };
         let record = DocumentRecord {
@@ -1319,6 +1323,7 @@ impl Solving {
             sizes: page.opens.window.clone(),
             stream: None,
             is_held: true,
+            turned: Turned::default(),
             cookies: page.opens.cookies.clone(),
         };
         let from = page.from.and_then(|from| self.pages.get(&from));
@@ -1875,6 +1880,9 @@ impl Solving {
             if self.hand.len() == Passing::MOST {
                 self.hand.pop_front();
             }
+            if let OfPointer::Wheel { by } = pointer.act {
+                self.is_turned((id, of), by);
+            }
             self.hand.push_back(Passing {
                 root: (id, of),
                 pointer: pointer.clone(),
@@ -2213,6 +2221,7 @@ impl Solving {
                 sizes,
                 stream: document.stream,
                 is_held: true,
+                turned: Turned::default(),
                 cookies: opens.cookies.clone(),
             };
             let whole = document.stream.is_none().then_some(document.length);
@@ -2555,23 +2564,39 @@ impl Solving {
         to.filter(|_| own != to)
     }
 
-    /// Tab goes on from this page into a window that another shows, or into what is around one of its own.
+    /// Tab goes on from this page into the window of a frame in it that another shows, or into what is around one of its own.
     pub fn tabs(&mut self, page: PageId, window: Navigable, is_on: bool) {
         let to = match self.windows.shows_document(page, window) {
             Some((shown, _)) if shown == page => self.windows.container(page, window),
-            shown => shown,
+            shown => shown.filter(|_| self.windows.root_around(page, window).is_some()),
         };
         if let Some((page, window)) = to {
             self.has(page, Input::Tabs { window, is_on });
         }
     }
 
-    /// This document of the page has no use for a turn of the wheel.
+    /// This document of the page has no use for a turn of the wheel, which the one around it may have. It says so of no more than the person turned.
     pub fn turns(&mut self, page: PageId, of: Document, by: Place) {
-        let own = self.shown_with(page, of).map(|of| of.window);
-        let container = own.and_then(|own| self.windows.container(page, own));
-        if let Some((page, window)) = container {
+        let shown = self.pages.get_mut(&page).and_then(|page| {
+            let root = page.outer_of(of);
+            page.roots.get_mut(&root)
+        });
+        let Some((own, by)) = shown.and_then(|of| Some((of.window, of.turned.takes(by)?))) else {
+            return;
+        };
+        if let Some((page, window)) = self.windows.container(page, own) {
+            let around = self.windows.root_around(page, window);
+            let around = around.and_then(|around| self.root_at(page, around));
+            self.is_turned((page, around.unwrap_or(DOCUMENT)), by);
             self.has(page, Input::Turns { window, by });
+        }
+    }
+
+    /// The wheel was turned for this document.
+    fn is_turned(&mut self, (page, root): Root, by: Place) {
+        let page = self.pages.get_mut(&page);
+        if let Some(of) = page.and_then(|page| page.roots.get_mut(&root)) {
+            of.turned.adds(by);
         }
     }
 
