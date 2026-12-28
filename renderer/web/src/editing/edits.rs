@@ -18,11 +18,13 @@ use crate::editing::undo;
 use crate::element;
 use crate::event;
 use crate::focus;
+use crate::keys;
 use crate::markup;
 use crate::member::web;
 use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::tree::{self, Mode};
+use crate::typing;
 use crate::view;
 use crate::visit::Keys;
 use crate::{node as nodes, platform, window};
@@ -782,11 +784,7 @@ fn event(
     of: Option<[Point; 2]>,
 ) -> Value {
     let store: &Store = s.interpreter.store;
-    let global = s
-        .interpreter
-        .intrinsic(s.mem, renderer_js::realm::Intrinsic::Global);
     let mut given = vec![
-        ("view", Value::object(global)),
         ("inputType", Value::name(store.name(kind).0)),
         ("data", data),
         ("dataTransfer", transfer),
@@ -821,6 +819,8 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
     const CHOOSES: i32 = 3;
     const TELLS: i32 = 4;
     const DONE: i32 = 5;
+    const STARTS: i32 = 6;
+    const HEARS: i32 = 7;
     const LINE_FEED: u16 = 0x0A;
     let store: &Store = s.interpreter.store;
     let kind = Kind::of(s.at(A).as_int().expect("a command"));
@@ -848,7 +848,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
     let input_type = kind.input_type();
     // TypingCommand::InsertTextInternal: each line of a text is a paragraph, and each is told of.
     let part = match s.stage() {
-        0 | BEGINS => 0,
+        0 | BEGINS | HEARS | STARTS => 0,
         _ => s.at(PART).as_int().expect("a number") as usize,
     };
     let count = match kind {
@@ -866,9 +866,25 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
     }
     let dispatch = web(store).dispatch;
     match s.stage() {
-        0 if by_script => s.to(BEGINS),
-        BEGINS if !by_script && s.at(GOT) == Value::FALSE => Next::Return(Value::FALSE),
+        0 if by_script => s.to(STARTS),
+        BEGINS | HEARS if s.at(GOT) == Value::FALSE => Next::Return(Value::FALSE),
+        // What is written has an event of its own.
         BEGINS => {
+            let host = host(s.interpreter, s.mem);
+            let is_plain = host.is_some_and(|r| is_plain(States { store, mem: s.mem }, r));
+            let said = match kind {
+                Kind::InsertText => data,
+                Kind::InsertParagraph | Kind::InsertLineBreak => text::of_str(s.mem, "\n"),
+                Kind::Paste if is_plain && data != Value::NULL => data,
+                Kind::Paste => Value::name(Name::EMPTY.0),
+                _ => return s.to(STARTS),
+            };
+            let event = typing::text_event(s, said);
+            let at = keys::target(s);
+            let given = [event, Value::object(at), Value::int(OUTSIDE)];
+            s.run(dispatch, given, GOT, HEARS)
+        }
+        HEARS | STARTS => {
             s.set(PART, Value::int(0));
             s.set(NODES, Value::HOLE);
             match pasted.map_or(Value::NULL, |forms| forms[2]) {
@@ -896,7 +912,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
             if is_plain && kind.gives_look() {
                 return Next::Return(Value::FALSE);
             }
-            if is_plain && kind == Kind::InsertParagraph {
+            if is_plain && kind == Kind::InsertParagraph && !by_script {
                 kind = Kind::InsertLineBreak;
             }
             let fragment = node::of_value(s.at(NODES)).some();

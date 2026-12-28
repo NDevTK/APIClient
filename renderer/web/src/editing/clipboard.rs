@@ -15,7 +15,7 @@ use crate::inner_text::For;
 use crate::member::{Built, does, web};
 use crate::state::States;
 use crate::target::OUTSIDE;
-use crate::typing::Write;
+use crate::typing::{self, Write};
 use crate::visit::{Clip, Happened, happened};
 use crate::{document, pace, page_focus, platform, tasks, window};
 use renderer_dom::Tree;
@@ -100,7 +100,7 @@ fn open_field(s: &Step<'_, '_>, at: Ref<Node>) -> Option<Ref<Node>> {
         store: s.interpreter.store,
         mem: s.mem,
     };
-    crate::typing::is_open(states, at).then_some(at)
+    typing::is_open(states, at).then_some(at)
 }
 
 /// Whether a script may have the clipboard have something: Blink's CanWriteClipboard. The host asks the same of its own record.
@@ -296,6 +296,7 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
     const WRITES: i32 = 2;
     const DONE: i32 = 3;
     const CLEANED: i32 = 4;
+    const HEARS: i32 = 5;
     let store: &Store = s.interpreter.store;
     let dispatch = web(store).dispatch;
     let done = Next::Return(Value::UNDEFINED);
@@ -335,8 +336,8 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
             let given = [event, Value::object(at), Value::int(OUTSIDE)];
             s.run(dispatch, given, GOT, TOLD)
         }
-        TOLD | WRITES if s.at(GOT) == Value::FALSE => done,
-        stage @ (TOLD | WRITES) => {
+        TOLD | HEARS | WRITES if s.at(GOT) == Value::FALSE => done,
+        stage @ (TOLD | HEARS | WRITES) => {
             let Some((write, at)) = write(s, s.object(AT)) else {
                 let Some(host) = edits::host(s.interpreter, s.mem) else {
                     return done;
@@ -353,9 +354,18 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
             if stage == WRITES {
                 return writes(s, write, at, GOT, DONE);
             }
-            let event = write.event(s, "beforeinput", event::flag::CANCELABLE);
+            let (event, then) = match stage {
+                TOLD => {
+                    let flags = event::flag::CANCELABLE;
+                    (write.event(s, "beforeinput", flags), HEARS)
+                }
+                _ => {
+                    let said = text::of_str(s.mem, &said);
+                    (typing::text_event(s, said), WRITES)
+                }
+            };
             let given = [event, Value::object(at), Value::int(OUTSIDE)];
-            s.run(dispatch, given, GOT, WRITES)
+            s.run(dispatch, given, GOT, then)
         }
         // What the page hears of is as it came, and what goes into it is what is left of that.
         CLEANED => {
