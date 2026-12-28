@@ -68,6 +68,8 @@ pub(crate) enum To {
     Site(Rc<Site>),
     /// A call of the function of this code, which nothing in the page was seen to do.
     Call(u32),
+    /// The same, of one that nobody made.
+    Inside(u32),
     /// The same, in the place of a call of the function of the second one.
     InPlace(u32, u32),
     /// The same, on this ground.
@@ -631,6 +633,7 @@ impl Queue {
                 | To::Item(_)
                 | To::Call(_)
                 | To::InPlace(..)
+                | To::Inside(..)
                 | To::Again(..) => {
                     continue;
                 }

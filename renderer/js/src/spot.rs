@@ -402,6 +402,38 @@ pub fn root(mem: &mut Mem, text: Value) -> Value {
     held(mem, whole, Value::HOLE)
 }
 
+/// What the name of a source has before the function whose arguments it says.
+pub const ARGUMENTS: &str = "arguments of ";
+
+/// The same where the source says what is in the scopes around it too: see `inside.rs`.
+pub const SCOPE: &str = "scope of ";
+
+/// Whether the source of this name says what the page's own code gives a function.
+pub fn is_of_code(name: &str) -> bool {
+    name.starts_with(ARGUMENTS) || name.starts_with(SCOPE)
+}
+
+/// What the source is called whose text of JSON a value stands in.
+pub fn source(store: &Store, mem: &Mem, v: Value) -> Option<String> {
+    let json = |r: Ref<Object>| {
+        let of = Some(mem.get(r)).filter(|of| of.is(Class::Json))?;
+        of.own_cell(0).as_handle::<{ tag::STATE }, Spot>()
+    };
+    let at = of(mem, v).or_else(|| v.as_object().and_then(json))?;
+    let mut whole = mem.get(at);
+    while let Some(above) = whole.above.some() {
+        whole = mem.get(above);
+    }
+    let source = as_unknown(whole.key).and_then(|of| mem.get(of).source());
+    source.map(|name| store.text(name).to_string())
+}
+
+/// Whether the value stands in the scopes around a function that nobody made: that may be a function too, while what stands in any other JSON
+/// text is none.
+pub fn is_of_scope(store: &Store, mem: &Mem, v: Value) -> bool {
+    source(store, mem, v).is_some_and(|name| name.starts_with(SCOPE))
+}
+
 /// Asks what a value in a JSON text is until the path knows its sort: first that of the text at hand, then each that nothing has left out.
 /// Null and an empty object or array, whose members are questions of their own, are what the path then knows the value to be.
 pub fn find_sort(

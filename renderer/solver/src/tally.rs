@@ -18,8 +18,11 @@ pub(crate) const RETURNED: usize = 6;
 /// That of the calls in the place of another that has not.
 pub(crate) const ELSEWHERE: usize = 7;
 
+/// That of the calls of functions that nobody made: `inside.rs`.
+pub(crate) const INSIDE: usize = 8;
+
 /// The first of those of functions which name an address.
-const NAMES: usize = 8;
+const NAMES: usize = 9;
 
 /// That of the calls of functions which name an address, at each moment of the page for itself: one where all of them lack something says nothing
 /// of the next. `is_again`: they were found elsewhere.

@@ -130,7 +130,7 @@ function fits(path, segments) {
 function lacking(record, segments, takesBody) {
   const source = ({ from }) => {
     const names = from.map(([name]) => name);
-    if (names.some((name) => name.startsWith('arguments of '))) return 'an argument';
+    if (names.some((name) => /^(arguments|scope) of /.test(name))) return 'an argument';
     if (names.some((name) => name.startsWith('reply'))) return 'a reply';
     return names.length ? names[0] : 'what the page made of nothing';
   };
