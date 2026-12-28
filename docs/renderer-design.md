@@ -493,8 +493,8 @@ person chose reaches the page in the field's renderer alone, and is an input of 
 1. Until a later one: an IntersectionObserver sees no more than its own window; a frame that stands in one group with something else by a
    blending, a filter or a mask, or by two opacities, has an empty place.
 2. Popups, whose windows are roots of the same tree with an opener, and the one session history of the page.
-3. The solver of such documents, forced worlds' messages and relays: the solver's unforced path has the visit's messages. Until then the
-   results name the document as not solved.
+3. Of the solver of such documents, which each renderer's first one has: the visit's messages for its unforced path, the documents that come
+   beside the first, forced worlds' messages and relays.
 4. What the first left out.
 
 ### Two loops

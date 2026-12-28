@@ -450,6 +450,7 @@ fn made(last: u32, how: u64) -> ToHost {
                 to,
                 ports,
                 value: Bytes::new(*b"abc").expect("short"),
+                came: chance.one(&[0, 1, u32::MAX]),
             };
             long(document, Did::Posts { post })
         }
