@@ -11,16 +11,17 @@ use crate::memo::Own;
 use crate::motion;
 use crate::pseudo::State;
 use crate::resolver::{Entry, Made, Maker, Resolver, Subject, may_ask, split};
-use crate::rules::{Key, Rules};
+use crate::rules::{Around, Difference, Filter, Found, Key, Rules};
 use crate::scopes::{self, Scopes, Sets};
+use crate::selector::Simple;
 use crate::selector_parser::lowered;
 use crate::style::Style;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
-use renderer_content::store::Name;
+use renderer_content::store::{Name, Store};
 use renderer_dom::{Attributes, Kind, Node, QName, Tree, node, shadow};
 use renderer_heap::{Derived, Heap, Mem, Ref};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::task::Poll;
@@ -107,6 +108,8 @@ pub(crate) struct Round {
     pub past: Option<Arc<Past>>,
     /// Each that has another style counts, since a change that comes may still have it move.
     pub keeps_all: bool,
+    /// For measurements: the elements whose rules were found again, and the nodes that were walked by.
+    pub counts: [u32; 2],
 }
 
 /// A look through the elements that a change may reach.
@@ -298,6 +301,55 @@ impl Resolver {
         }
     }
 
+    /// The document goes by these rules from now on, which differ by that from those before.
+    pub fn exchange(&mut self, mem: &Mem, rules: &Scopes, document: Ref<Node>, by: &Difference) {
+        // Nobody knows any more what those said of themselves whose changes are still to be looked at.
+        self.round.changed.any |= !self.memos.exchange(rules.document());
+        self.now = None;
+        let moves = |found: &Found| found.set == 0 && by.number(found.rule) != found.rule;
+        let moved = RefCell::new(Vec::new());
+        self.entries.keep(|r, entry| {
+            let mut all = entry
+                .rules
+                .iter()
+                .chain(entry.pseudo.iter().flat_map(|of| of.iter()));
+            if all.any(moves) {
+                moved.borrow_mut().push(r);
+            }
+            true
+        });
+        // Many elements have the same row, and go on to have it.
+        let mut known: HashMap<*const Found, Arc<[Found]>, Seeded> = HashMap::default();
+        let mut renumber = |all: &mut Arc<[Found]>| {
+            let new = known.entry(all.as_ptr()).or_insert_with(|| {
+                let one = |found: &Found| Found {
+                    rule: match moves(found) {
+                        true => by.number(found.rule),
+                        false => found.rule,
+                    },
+                    ..*found
+                };
+                all.iter().map(one).collect()
+            });
+            std::mem::replace(all, new.clone())
+        };
+        let mut before = Vec::new();
+        for r in moved.into_inner() {
+            let entry = self.entries.entry(r, || unreachable!("it is there"));
+            before.push(renumber(&mut entry.rules));
+            before.extend(entry.pseudo.as_mut().map(&mut renumber));
+        }
+        let Some(root) = children(mem, document).first().copied() else {
+            return;
+        };
+        let sets = rules.of(mem, root);
+        let mut walk = Walk::new(document, None, (sets, 0));
+        walk.deep.push(by.subjects.clone());
+        if !walk.deep[0].is_empty() {
+            self.round.walks.push(walk);
+        }
+    }
+
     /// The shadow tree of the root goes by other rules from now on. `renewed`: the number that those have, if others had it before.
     pub fn restyles(&mut self, mem: &Mem, root: Ref<Node>, renewed: Option<u16>) {
         if let Some(set) = renewed {
@@ -344,6 +396,11 @@ impl Resolver {
     /// Has the change of one be told once more, behind a change around it.
     pub fn put_back(&mut self, moved: Moved) {
         self.round.moved.insert(moved.element, moved.before);
+    }
+
+    /// For measurements: how many elements had their rules found again behind changes, and how many nodes were walked by for them.
+    pub fn take_counts(&mut self) -> [u32; 2] {
+        std::mem::take(&mut self.round.counts)
     }
 
     pub fn has_moved(&self) -> bool {
@@ -519,7 +576,7 @@ impl Resolver {
         self.look_above(rules, of, r);
         let sets = rules.of(of.mem, r);
         self.was(rules, of, r);
-        let is_formed = is_of_form(of.mem, r);
+        let is_formed = is_of_control(of.store, of.mem, r);
         for set in sets.iter() {
             let ways = &rules.get(set).invalidation;
             self.look_anywhere(&ways.anywhere, of, r, (sets, set));
@@ -530,7 +587,8 @@ impl Resolver {
         self.look_within(rules, of, r);
         let parent = of.parent(r);
         let Some(entry) = self.entries.get(r).cloned() else {
-            // One that stood there already without being asked for: what it said of itself is not known.
+            // One that stood there already without being asked for: what it said of itself is not known, nor what it had in it.
+            self.round.changed.any = true;
             let siblings = parent.and_then(|parent| self.entries.get(parent));
             let siblings = siblings.map(|entry| entry.children.clone());
             let siblings = siblings.filter(|all| all.contains(&r));
@@ -577,62 +635,143 @@ impl Resolver {
         }
         if has_others || is_host != entry.is_host {
             let entry = self.entries.entry(r, || unreachable!("it is there"));
-            (entry.children, entry.is_host) = (now, is_host);
+            (entry.children, entry.is_host) = (now.clone(), is_host);
         }
         for set in sets.iter() {
-            self.look_by(rules.get(set), (sets, set), of, r, has_others);
+            let ways = &rules.get(set).invalidation;
+            if !has_others {
+                break;
+            }
+            let mut below = Walk::new(r, None, (sets, set));
+            below.add(&ways.children);
+            self.begin(of, r, below, Walk::new(r, None, (sets, set)));
+            let same = entry.children.iter().zip(now.iter());
+            let same = same.take_while(|(old, new)| old == new).last();
+            let mut behind = Walk::new(r, same.map(|(_, new)| *new), (sets, set));
+            behind.add(&ways.behind);
+            self.begin(of, r, behind, Walk::new(r, None, (sets, set)));
+        }
+        if has_others {
+            let ends = |all: &[Ref<Node>]| [all.first().copied(), all.last().copied()];
+            for end in ends(&entry.children)
+                .into_iter()
+                .chain(ends(&now))
+                .flatten()
+            {
+                self.look_at_end(rules, of, end);
+            }
+        }
+        for set in sets.iter() {
+            self.look_by(rules.get(set), (sets, set), of, r);
+        }
+        // What is in these is what they say, be it a state or a hint.
+        const SAYS: [Name; 4] = [Name::FIELDSET, Name::OPTGROUP, Name::SELECT, Name::TABLE];
+        let name = of.mem.get(r).name();
+        if name.is_html() && SAYS.contains(&name.local()) {
+            for set in sets.iter() {
+                self.round.walks.push(Walk::all(r, None, (sets, set)));
+            }
+        }
+        self.look_by_states(rules, of, r);
+    }
+
+    /// The element is or was the first of the children of another, or the last one, and these are others.
+    fn look_at_end(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
+        if !of.mem.stands(r) || self.entries.get(r).is_none() {
+            return;
+        }
+        let sets = rules.of(of.mem, r);
+        let mut ends = sets.iter().map(|set| rules.get(set).invalidation.ends);
+        if ends.any(|ends| ends) {
+            self.mark(r, true);
+        }
+        let mut is_other = |set| {
+            let memo = self.memos.of(rules.get(set), of.store, set);
+            let own = memo.own(of, r);
+            memo.given(r).is_some_and(|chain| !own.is(chain))
+        };
+        // One that says something else of itself has a change of its own, which is looked at with the keys that it had.
+        if !sets.iter().any(&mut is_other) {
+            self.look_by_states(rules, of, r);
         }
     }
 
-    /// Whom a change of the element reaches by one row of rules. `has_others`: its children are others too.
-    fn look_by(
+    /// Whom the element reaches by the states that it is in, where these are others than when its last change was followed up. Whether they are.
+    fn look_by_states(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) -> bool {
+        let was = self.entries.get(r).expect("it has a style").states.clone();
+        let now = self.states(rules, of, r);
+        if now == was {
+            return false;
+        }
+        let is_new = |of: &Simple| {
+            let was = was.iter().find(|(state, _)| state == of);
+            now.iter().any(|new| new.0 == *of && was != Some(new))
+        };
+        let sets = rules.of(of.mem, r);
+        for set in sets.iter() {
+            let own = rules.get(set);
+            let mut keys = Vec::new();
+            self.memos.of(own, of.store, set).own(of, r).keys(&mut keys);
+            other_keys(of, r, &mut keys);
+            let states = &own.invalidation.states;
+            let ways = keys.iter().filter_map(|key| states.get(key)).flatten();
+            let ways = ways.filter(|(state, _)| is_new(state));
+            let by = (sets, set);
+            let (mut below, mut beside) = (Walk::new(r, None, by), Walk::new(r, None, by));
+            add(ways.map(|(_, ways)| ways), &mut below, &mut beside);
+            self.begin(of, r, below, beside);
+        }
+        self.entries.entry(r, || unreachable!("it is there")).states = now;
+        true
+    }
+
+    /// See `Entry::states`.
+    pub(crate) fn states(
         &mut self,
-        rules: &Rules,
-        by: (Sets, u16),
+        rules: &Scopes,
         of: Matching<'_>,
         r: Ref<Node>,
-        has_others: bool,
-    ) {
-        let mut below = Walk::new(r, None, by);
-        if has_others {
-            below.add(&rules.invalidation.children);
+    ) -> Arc<[(Simple, bool)]> {
+        let mut all: Vec<(Simple, bool)> = Vec::new();
+        for set in rules.of(of.mem, r).iter() {
+            let own = rules.get(set);
+            let asked = &own.invalidation.states;
+            if asked.is_empty() {
+                continue;
+            }
+            let mut keys = Vec::new();
+            self.memos.of(own, of.store, set).own(of, r).keys(&mut keys);
+            other_keys(of, r, &mut keys);
+            for (state, _) in keys.iter().filter_map(|key| asked.get(key)).flatten() {
+                if !all.iter().any(|(known, _)| known == state) {
+                    all.push((*state, of.stands(r, *state)));
+                }
+            }
         }
+        all.into()
+    }
+
+    /// Whom a change of the element reaches by one row of rules and by what it says of itself.
+    fn look_by(&mut self, rules: &Rules, by: (Sets, u16), of: Matching<'_>, r: Ref<Node>) {
         let memo = self.memos.of(rules, of.store, by.1);
         let own = memo.own(of, r);
         let chain = memo.given(r);
-        let is_same = chain.is_some_and(|chain| own.is(chain));
-        let is_known = chain.is_some_and(|chain| !chain.open) && !own.open;
-        let name = of.mem.get(r).name();
-        // What is in these is what they say, be it a state or a hint.
-        let says = [Name::FIELDSET, Name::OPTGROUP, Name::SELECT, Name::TABLE];
-        let mut beside = Walk::new(r, None, by);
-        if is_same || is_known {
-            let mut keys = Vec::new();
-            own.keys(&mut keys);
-            if let Some(chain) = chain.filter(|_| !is_same) {
-                let mut facts = Vec::new();
-                own.differs(of.store, chain, &mut facts);
-                keys.extend(facts.iter().copied());
-                let ways = facts
-                    .iter()
-                    .filter_map(|key| rules.invalidation.facts.get(key));
-                add(ways, &mut below, &mut beside);
-            }
-            other_keys(of, r, &mut keys);
-            let ways = keys
+        if chain.is_some_and(|chain| own.is(chain)) {
+            return;
+        }
+        let (mut below, mut beside) = (Walk::new(r, None, by), Walk::new(r, None, by));
+        if let Some(chain) = chain.filter(|chain| !chain.open && !own.open) {
+            let mut facts = Vec::new();
+            own.differs(of.store, chain, &mut facts);
+            let ways = facts
                 .iter()
-                .filter_map(|key| rules.invalidation.states.get(key));
+                .filter_map(|key| rules.invalidation.facts.get(key));
             add(ways, &mut below, &mut beside);
         } else {
             (below, beside) = (Walk::all(r, None, by), Walk::all(r, None, by));
         }
-        if name.is_html() && says.contains(&name.local()) {
-            below = Walk::all(r, None, by);
-        }
-        if !is_same {
-            memo.forget(r);
-            below.forgets = true;
-        }
+        memo.forget(r);
+        below.forgets = true;
         self.begin(of, r, below, beside);
     }
 
@@ -755,8 +894,15 @@ impl Resolver {
 
     /// Asks an element whether a rule asks something of what is in it, and those beside it whether one asks that of those behind them.
     fn asks(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
-        if self.entries.get(r).is_some() {
+        // Those beside one that nobody asked for may have a style by it.
+        let has_style = |r: &Ref<Node>| self.entries.get(*r).is_some();
+        let is_styled = has_style(&r);
+        if is_styled || of.parent(r).as_ref().is_some_and(has_style) {
             let sets = rules.of(of.mem, r);
+            let asks_focus = sets.iter().any(|set| rules.get(set).invalidation.focus);
+            if is_styled && asks_focus && self.look_by_states(rules, of, r) {
+                self.mark(r, true);
+            }
             for set in sets.iter() {
                 let own = rules.get(set);
                 if !own.invalidation.above.is_empty() {
@@ -808,13 +954,29 @@ impl Resolver {
         let by_keys = keys.iter().filter_map(|key| asked.get(key));
         let all = asked.values().filter(|_| own.open);
         let all = all.chain(by_keys.filter(|_| !own.open)).flatten();
+        // A name that comes or goes above it is a change of its own.
+        let mut above_it: Option<Filter> = None;
         for above in all {
             if !above.asks.meets(&self.round.changed) {
                 continue;
             }
+            if !own.open && !above.names.own.iter().all(|key| keys.contains(key)) {
+                continue;
+            }
+            if above.names.around != Around::default() {
+                let around = above_it.unwrap_or_else(|| {
+                    // Each change was looked at by now, so nothing is lost with a chain of before.
+                    let memo = self.memos.of(rules, of.store, by.1);
+                    let chain = memo.chain(of, r);
+                    memo.get(chain).above
+                });
+                above_it = Some(around);
+                if !around.may_have_all(above.names.around) {
+                    continue;
+                }
+            }
             // A state that comes up from what is in the element may be the one that it lost.
-            let mut keys = above.itself.keys.iter();
-            let by_state = keys.any(|key| matches!(key, Key::State(_)));
+            let by_state = !above.itself.states.is_empty();
             if by_state || self.has_one(rules, by.1, &above.itself, of, r) {
                 self.mark(r, true);
             }
@@ -870,6 +1032,7 @@ impl Resolver {
         let Some((r, depth)) = walk.at else {
             return;
         };
+        self.round.counts[1] += 1;
         if self.entries.get(r).is_some() {
             let near = walk.near.iter().filter(|(near, _)| *near == depth);
             let near = near.map(|(_, all)| all);
@@ -879,7 +1042,7 @@ impl Resolver {
                 self.mark(r, true);
             }
             if walk.forgets {
-                self.memos.forget(walk.sets, r);
+                self.memos.hang_elsewhere(walk.sets, r);
             }
             if walk.parts {
                 self.look_for_parts(rules, of, r);
@@ -897,37 +1060,43 @@ impl Resolver {
         of: Matching<'_>,
         r: Ref<Node>,
     ) -> bool {
-        if all.any || all.keys.is_empty() {
-            return all.any;
+        if all.any {
+            return true;
         }
         let has = |key: Key| all.keys.contains(&key);
-        let tag = of.mem.get(r).name().local_name(of.store);
-        if has(Key::Tag(lowered(of.store, tag))) {
-            return true;
-        }
-        let mut keys = Vec::new();
-        let memo = self.memos.of(rules, of.store, set);
-        match memo.given(r) {
-            Some(chain) if chain.open => return true,
-            Some(chain) => chain.keys(|key| keys.push(key)),
-            None => {
-                let own = memo.own(of, r);
-                if own.open {
-                    return true;
+        if !all.keys.is_empty() {
+            let memo = self.memos.of(rules, of.store, set);
+            match memo.given(r) {
+                Some(chain) => {
+                    let classes = chain.classes.iter();
+                    if chain.open
+                        || has(Key::Tag(chain.tag))
+                        || chain.id.is_some_and(|id| has(Key::Id(id)))
+                        || { classes }.any(|class| has(Key::Class(*class)))
+                    {
+                        return true;
+                    }
                 }
-                own.keys(&mut keys);
+                None => {
+                    let own = memo.own(of, r);
+                    let tag = of.mem.get(r).name().local_name(of.store);
+                    let mut keys = vec![Key::Tag(lowered(of.store, tag))];
+                    own.keys(&mut keys);
+                    if own.open || keys.into_iter().any(has) {
+                        return true;
+                    }
+                }
             }
         }
-        if keys.into_iter().any(has) {
-            return true;
-        }
-        let mut attributes = Attributes::all(of.mem, node::attributes(of.mem, r));
-        attributes
-            .any(|(name, _)| has(Key::Attribute(lowered(of.store, name.local_name(of.store)))))
-            || all.keys.iter().any(|key| match key {
-                Key::State(State::Root) => of.is_root(r),
-                Key::State(state) => of.elements.is(r, *state),
-                _ => false,
+        let is_asked = |name: QName| {
+            let name = lowered(of.store, name.local_name(of.store));
+            all.attributes.contains(&name)
+        };
+        !all.attributes.is_empty()
+            && Attributes::all(of.mem, node::attributes(of.mem, r)).any(|(name, _)| is_asked(name))
+            || all.states.iter().any(|state| match state {
+                State::Root => of.is_root(r),
+                state => of.elements.is(r, *state),
             })
     }
 
@@ -951,10 +1120,9 @@ impl Resolver {
             return;
         };
         let mut walk = Walk::new(root, None, (sets, set));
-        let keys = [Key::Attribute(of.store.name("part"))];
         walk.deep.push(Arc::new(Subjects {
-            any: false,
-            keys: keys.into_iter().collect(),
+            attributes: vec![of.store.name("part")],
+            ..Subjects::default()
         }));
         walk.parts = true;
         self.round.walks.push(walk);
@@ -986,6 +1154,7 @@ impl Resolver {
                 return Poll::Pending;
             };
             self.now = None;
+            self.round.counts[0] += 1;
             split(rules, found)
         } else {
             (old.rules.clone(), old.pseudo.clone())
@@ -1048,6 +1217,11 @@ impl Resolver {
             }
             self.look_for_parts(rules, of, r);
         }
+        // What stands around it may have it be in another state too.
+        let states = match matches {
+            true => self.states(rules, of, r),
+            false => old.states.clone(),
+        };
         let entry = self.entries.entry(r, || unreachable!("it is there"));
         *entry = Entry {
             style,
@@ -1056,6 +1230,7 @@ impl Resolver {
             pseudo,
             rules: own,
             placed,
+            states,
             asks: asked.get(),
             ..old
         };
@@ -1081,10 +1256,27 @@ fn is_control(mem: &Mem, r: Ref<Node>) -> bool {
     name.is_html() && ALL.contains(&name.local())
 }
 
-/// Whether what a control is may follow from the element: it is one, or is in one.
-fn is_of_form(mem: &Mem, r: Ref<Node>) -> bool {
-    let is_one = |r: &Ref<Node>| mem.get(*r).is_a(Kind::Element) && is_control(mem, *r);
-    std::iter::successors(Some(r), |r| mem.get(*r).parent().some()).any(|r| is_one(&r))
+/// Whether what a control is may follow from the element: it is one, or a custom element that may be, or is in one that has its value or its
+/// choice from that.
+fn is_of_control(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
+    const SAYS: [Name; 5] = [
+        Name::SELECT,
+        Name::OPTION,
+        Name::TEXTAREA,
+        Name::OBJECT,
+        Name::OUTPUT,
+    ];
+    let name = |r: Ref<Node>| mem.get(r).name();
+    let is_custom = || {
+        store
+            .text(name(r).local())
+            .units()
+            .any(|unit| unit == u16::from(b'-'))
+    };
+    let is_one = |r: Ref<Node>| mem.get(r).is_a(Kind::Element) && name(r).is_html();
+    let mut around = std::iter::successors(Some(r), |r| mem.get(*r).parent().some());
+    is_one(r) && (is_control(mem, r) || is_custom())
+        || around.any(|r| is_one(r) && SAYS.contains(&name(r).local()))
 }
 
 fn has_control(mem: &Mem, r: Ref<Node>) -> bool {

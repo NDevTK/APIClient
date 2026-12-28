@@ -4,6 +4,7 @@
 
 use apiclient_net_stack::base::json::json_writer::quoted;
 use apiclient_view::attack::{Act, Data, Frame, Gesture, Place, Step};
+use apiclient_view::surface::FindingRow;
 
 /// Who performs a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -211,6 +212,11 @@ pub fn opened_address(attack: &[Step]) -> Option<&str> {
         ] => Some(address),
         _ => None,
     }
+}
+
+/// The same, where the browser may go there at a press of the person's: no renderer has them go to another site.
+pub fn address_to_open(of: &FindingRow) -> Option<&str> {
+    opened_address(&of.attack).filter(|_| !of.is_elsewhere)
 }
 
 #[cfg(test)]

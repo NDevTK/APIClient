@@ -12,7 +12,7 @@ use apiclient_zone::record_store::RecordStore;
 use apiclient_window::clipboard::{self, Contents, Selection};
 use url::Url;
 
-use crate::fetch::{ZoneFetch, site_host};
+use crate::fetch::ZoneFetch;
 use crate::panel_state::{
     self, Detail, Heading, PanelIntent, PanelState, RowRef, RowTone, RowView, Section, Site, Sort,
     Tab,
@@ -23,6 +23,7 @@ use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines, O
 use crate::record_row::{self, Record};
 use crate::request_text::RequestText;
 use crate::send_form::{SendForm, SendView};
+use crate::site;
 use crate::text_filter::Words;
 
 /// A row's place in the list: its heading, whether its address says nothing (where that sorts), whether it rests on a claim about the server and whether it waits for the person, its sort value (its address where
@@ -194,7 +195,7 @@ impl RecordList {
         let mut h = all_of(r.section);
         if let (Section::Requests, RowKey::Group(g) | RowKey::Observed(g)) = (r.section, key) {
             let to = Url::parse(&g.origin, None);
-            h.site = match to.as_ref().and_then(site_host) {
+            h.site = match to.as_ref().and_then(site::host) {
                 None => Site::Unknown,
                 Some(s) if self.page.as_deref() == Some(s) => Site::Own,
                 Some(s) => Site::Other(s.to_owned()),
@@ -206,7 +207,7 @@ impl RecordList {
     /// The person sees the page at `url` now; whether that is of another site than the one before.
     pub fn on_page(&mut self, url: &str) -> bool {
         let url = Url::parse(url, None);
-        let site = url.as_ref().and_then(site_host).map(str::to_owned);
+        let site = url.as_ref().and_then(site::host).map(str::to_owned);
         if site == self.page {
             return false;
         }
@@ -539,7 +540,9 @@ impl RecordList {
         {
             title = format!("{title} {}", record_row::operation(o));
         }
+        let selected = self.selected.iter().chain([key]);
         Some(Detail {
+            of: selected.cloned().map(RowRef::Row).collect(),
             title,
             lines,
             lists,
@@ -565,7 +568,7 @@ impl RecordList {
                         .collect()
                 })
                 .unwrap_or_default(),
-            open: matches!(row, Some(Row::Finding(f)) if poc_steps::opened_address(&f.attack).is_some()),
+            open: matches!(row, Some(Row::Finding(f)) if poc_steps::address_to_open(f).is_some()),
             said: self.said.clone(),
             warning: self.form.as_ref().and_then(SendView::warning),
         })
@@ -605,7 +608,7 @@ impl RecordList {
             .as_ref()
             .filter(|_| std::mem::take(&mut self.open))?;
         match feed.get(key)? {
-            Row::Finding(f) => poc_steps::opened_address(&f.attack).map(str::to_owned),
+            Row::Finding(f) => poc_steps::address_to_open(f).map(str::to_owned),
             _ => None,
         }
     }
@@ -911,6 +914,7 @@ mod tests {
             provenance: Provenance::Observed,
             made_up: vec![],
             uncalled: None,
+            is_cut: false,
             strays: 0,
             asked: Default::default(),
             made: None,
@@ -1071,6 +1075,7 @@ mod tests {
             },
             is_apart: false,
             is_silent: false,
+            is_elsewhere: false,
             attack: Vec::new(),
         }))
     }

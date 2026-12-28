@@ -18,6 +18,7 @@ fn read(store: &Store, texts: &[&str], close: bool) -> (World, Ref<Parser>, Ref<
         scripting: true,
         keeps_mode: false,
         shadow_roots: false,
+        is_inert: false,
     };
     let parser = Parser::new(&mut world.mem, start);
     for text in texts {

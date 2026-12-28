@@ -5,7 +5,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write;
 use std::sync::Arc;
-use std::time::Instant;
 
 use apiclient_sandbox::pump::Pump;
 
@@ -15,7 +14,7 @@ use crate::panel_state::{
 };
 use crate::record_detail::{Act, COPY_FORMS, DetailLine, Tone};
 use crate::record_row::marked;
-use crate::solving::{ACTIVE, Solving};
+use crate::solving::Solving;
 
 const ADDRESS: &str = "https://panel.invalid/";
 
@@ -31,8 +30,6 @@ pub struct PanelPage {
     last: u64,
     /// By this number the link of a row says which one it is, whatever stands before it.
     rows: HashMap<RowRef, u64>,
-    /// When the person last let a button go in it, until its page had one thing asked by that.
-    released: Option<Instant>,
 }
 
 impl Default for PanelPage {
@@ -46,7 +43,6 @@ impl Default for PanelPage {
             given: VecDeque::new(),
             last: 0,
             rows: HashMap::new(),
-            released: None,
         }
     }
 }
@@ -84,20 +80,8 @@ impl PanelPage {
         }
     }
 
-    /// The page is given the end of a press of the person's.
-    pub fn is_released(&mut self) {
-        self.released = Some(Instant::now());
-    }
-
-    /// Whether something that the page asks for now is what the person did in it: one thing for each press, soon behind its end. The page's
-    /// process may be anybody's by the words that stand in it, and has no say without the person.
-    pub fn is_persons(&mut self) -> bool {
-        self.released.take().is_some_and(|at| at.elapsed() < ACTIVE)
-    }
-
-    /// What an address asks that the page went to, with the state that offered it. None for one that is no link of a state that is kept.
-    pub fn asked(&self, address: &str) -> Option<(PanelIntent, Arc<PanelState>)> {
-        let words = address.strip_prefix(ADDRESS)?.strip_prefix('#')?;
+    /// What the words of a link ask, with the state that offered it. None for those of no state that is kept.
+    pub fn asked(&self, words: &str) -> Option<(PanelIntent, Arc<PanelState>)> {
         let mut given = self.given.iter().rev();
         if let Some(number) = words.strip_prefix(ROW) {
             let number: u64 = number.parse().ok()?;
@@ -125,7 +109,7 @@ fn asks_as(one: &PanelState, other: &PanelState) -> bool {
         let acts: Vec<Option<Act>> = of.lines.iter().map(|line| line.act).collect();
         let offers = (of.send, of.form, of.open, of.grant.clone());
         let of = (
-            of.title.clone(),
+            (of.of.clone(), of.title.clone()),
             offers,
             of.copies.clone(),
             of.lists.clone(),
@@ -663,16 +647,6 @@ mod tests {
         parts.flat_map(|(_, of)| of).collect()
     }
 
-    #[test]
-    fn a_page_asks_one_thing_for_each_press() {
-        let mut page = PanelPage::default();
-        assert!(!page.is_persons());
-        page.is_released();
-        assert!(page.is_persons() && !page.is_persons());
-        page.released = Instant::now().checked_sub(ACTIVE);
-        assert!(!page.is_persons());
-    }
-
     /// A text that a site wrote opens no element, ends no attribute and names no link, wherever it stands.
     #[test]
     fn what_a_site_wrote_is_no_markup() {
@@ -695,6 +669,7 @@ mod tests {
         (state.filter, state.typing) = (bad.to_owned(), Some((bad.to_owned(), bad.to_owned())));
         let list = markup(&state);
         state.detail = Some(Detail {
+            of: Vec::new(),
             title: bad.to_owned(),
             lines: vec![DetailLine {
                 heading: false,
@@ -742,19 +717,18 @@ mod tests {
             PanelIntent::Grant,
         ];
         for of in intents {
-            let address = format!("{ADDRESS}#7-{}", word(of));
-            assert_eq!(page.asked(&address), Some((of, state.clone())));
+            let words = format!("7-{}", word(of));
+            assert_eq!(page.asked(&words), Some((of, state.clone())));
         }
-        let row = |page: &PanelPage, number: u64| page.asked(&format!("{ADDRESS}#row{number}"));
+        let row = |page: &PanelPage, number: u64| page.asked(&format!("row{number}"));
         page.rows.insert(state.rows[0].key.clone(), 5);
         assert_eq!(row(&page, 5), Some((PanelIntent::Row(0), state.clone())));
         assert_eq!(row(&page, 0), None);
         for none in [
-            "#8-send", "#7-", "#7-row", "#7-copy9", "#send", "", "?7-send", "#row", "#7-row5",
+            "8-send", "7-", "7-row", "7-copy9", "send", "", "row", "7-row5",
         ] {
-            assert_eq!(page.asked(&format!("{ADDRESS}{none}")), None, "{none}");
+            assert_eq!(page.asked(none), None, "{none}");
         }
-        assert_eq!(page.asked("https://a.test/#7-send"), None);
     }
 
     /// Whatever ended it early stands above every list and every detail, with what was found until then.

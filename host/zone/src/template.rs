@@ -1,6 +1,7 @@
 //! An address's path as an endpoint's template (docs/spec/tool-output.md): which of its segments are parameters.
 
 use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
 
 use apiclient_view::endpoint::{Basis, Part};
 
@@ -48,19 +49,25 @@ pub enum Piece {
 struct Names {
     /// The segment before, where it is a plain word: letters, with `-` or `_` between them.
     after: String,
-    taken: Vec<String>,
+    taken: HashSet<String>,
+    /// How many wanted each name.
+    wanted: HashMap<String, usize>,
 }
 
 impl Names {
     fn param(&mut self, (before, behind): (String, String), wanted: String, basis: Basis) -> Part {
         self.after.clear();
-        let mut name = wanted.clone();
-        let mut k = 2;
-        while self.taken.contains(&name) {
-            name = format!("{wanted} {k}");
-            k += 1;
-        }
-        self.taken.push(name.clone());
+        let count = self.wanted.entry(wanted.clone()).or_default();
+        let name = loop {
+            *count += 1;
+            let name = match *count {
+                1 => wanted.clone(),
+                k => format!("{wanted} {k}"),
+            };
+            if self.taken.insert(name.clone()) {
+                break name;
+            }
+        };
         Part::Param {
             before,
             behind,

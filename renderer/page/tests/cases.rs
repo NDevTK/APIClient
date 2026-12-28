@@ -18,7 +18,7 @@ use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Comes, Destination, Ends, File, Filter, Happened, Heard,
+    Act, Answer, Asked, Changed, Clip, Comes, Destination, Ends, File, Filter, Happened, Heard,
     ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Played, Pointer, Reply, Rest,
     Says, Sent, Sizes, TextPiece, Timing, Use, Visit, Wants, Window, picker,
 };
@@ -300,11 +300,16 @@ fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
     let mut all: Vec<Vec<Changed<'_>>> = named.map_or(Vec::new(), |(all, _)| {
         all.split(';').map(&mut one).collect()
     });
-    // Behind this key comes the text, from where the page's copies went.
+    // Behind this key comes what the page's copies put there.
+    static NOTHING: Clip = Clip {
+        text: None,
+        html: None,
+        part: None,
+    };
     let is_paste = |act: &Changed<'_>| matches!(act, Changed::Key(key) if key.is_down && key.keys.control && key.key == "v");
     for at in (0..all.len()).rev() {
         if all[at].iter().any(is_paste) {
-            all.insert(at + 1, vec![Changed::Pastes("")]);
+            all.insert(at + 1, vec![Changed::Pastes(&NOTHING)]);
         }
     }
     all
@@ -359,13 +364,13 @@ impl Images for Files {
 fn serves(
     pages: &mut Pages<'_>,
     world: &mut World,
-    (clipboard, asked): (&mut String, &mut u32),
+    (clipboard, asked): (&mut Clip, &mut u32),
 ) -> bool {
     let mut last = None;
     for noted in pages.happened(world) {
         match noted.what {
             Happened::Picks { number, size, .. } => last = Some((number, size)),
-            Happened::Copies(text) => *clipboard = text,
+            Happened::Copies(clip) => *clipboard = clip,
             Happened::Chooses { number, .. } => *asked = number,
             _ => {}
         }
@@ -427,11 +432,15 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             "clipboard",
             "clipboard-commands",
             "commands-clipboard",
+            "copy-markup",
+            "copy-rules",
+            "paste-markup",
+            "paste-bypass",
             "editing-cuts",
             "editing-paste",
         ]
         .contains(&name);
-    let mut clipboard = String::new();
+    let mut clipboard = Clip::default();
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
@@ -2415,6 +2424,77 @@ fn markup_for_what_is_edited_is_trusted_as_in_chrome() {
 #[test]
 fn what_is_selected_has_the_lines_that_chrome_gives_it() {
     check("range-lines");
+    check("range-edges");
+}
+
+#[test]
+fn markup_is_pasted_as_in_chrome_and_none_of_it_runs() {
+    const APART: Apart = &[
+        (
+            r#"<p>a|b</p> <= <span></span> == "<p>ab</p>" 0.0:2 had the same beforeinput insertFromPaste null ["text/plain","text/html"]THE SAME; input insertFromPaste null ["text/plain","text/html"]THE SAME"#,
+            "an element without a text in it: the paragraph that was parted for it stays apart",
+        ),
+        (
+            r#"<p>a|b</p> <= <svg><a xlink:href='javascript:x()'><text>b</text></a></svg>a == "<p>ab</p><svg><a><text><br></text></a></svg><p>ab</p>" 2.0:1 had the same beforeinput insertFromPaste null ["text/plain","text/html"]THE SAME; input insertFromPaste null ["text/plain","text/html"]THE SAME"#,
+            "Chrome moves the paragraph of an svg, a math or a video without the element, and loses the text in it or repeats that of the page",
+        ),
+        (
+            r#"<p>a|b</p> <= <svg><foreignObject><b onclick=x()>b</b></foreignObject></svg>a == "<p>a<b>b</b></p><p>ab</p>" 1.0:1 had the same beforeinput insertFromPaste null ["text/plain","text/html"]THE SAME; input insertFromPaste null ["text/plain","text/html"]THE SAME"#,
+            "Chrome moves the paragraph of an svg, a math or a video without the element, and loses the text in it or repeats that of the page",
+        ),
+        (
+            r#"<p>a|b</p> <= <math><mtext>b</mtext></math>a == "<p>ab</p><p>ab</p>" 1.0:1 had the same beforeinput insertFromPaste null ["text/plain","text/html"]THE SAME; input insertFromPaste null ["text/plain","text/html"]THE SAME"#,
+            "Chrome moves the paragraph of an svg, a math or a video without the element, and loses the text in it or repeats that of the page",
+        ),
+        (
+            r#"<p>a|b</p> <= <math href='javascript:x()'>b</math>a == "<p>aab</p>" 0.0:2 had the same beforeinput insertFromPaste null ["text/plain","text/html"]THE SAME; input insertFromPaste null ["text/plain","text/html"]THE SAME"#,
+            "Chrome moves the paragraph of an svg, a math or a video without the element, and loses the text in it or repeats that of the page",
+        ),
+        (
+            r#"<p>a|b</p> <= <math><mtext><table><mglyph><style><!--</style><img title='--&gt;&lt;img src=1 onerror=x()&gt;'> == "<p>a</p><math><mtext><mglyph></mglyph><img title=\"--&gt;&lt;img src=1 onerror=x()&gt;\"></mtext></math><p>b</p>" 1.0:2 had the same beforeinput insertFromPaste null ["text/plain","text/html"]THE SAME; input insertFromPaste null ["text/plain","text/html"]THE SAME"#,
+            "Chrome moves the paragraph of an svg, a math or a video without the element, and loses the text in it or repeats that of the page",
+        ),
+        (
+            r#"<p>a|b</p> <= <video src='https://a.test/x' autoplay></video>a == "<p>aab</p><video src=\"https://a.test/x\" autoplay=\"\"></video>" 0.0:2 had the same beforeinput insertFromPaste null ["text/plain","text/html"]THE SAME; input insertFromPaste null ["text/plain","text/html"]THE SAME"#,
+            "Chrome moves the paragraph of an svg, a math or a video without the element, and loses the text in it or repeats that of the page",
+        ),
+        (
+            r#"<p>a|b</p> <= <div id=host name=b class=c data-d=e contenteditable=false>a</div> == "<p>a</p><div id=\"host\" name=\"b\" class=\"c\" data-d=\"e\" contenteditable=\"false\">a</div><p>b</p>" 1.0:0 had the same beforeinput insertFromPaste null ["text/plain","text/html"]THE SAME; input insertFromPaste null ["text/plain","text/html"]THE SAME"#,
+            "Chrome has the caret in the element that is not edited",
+        ),
+    ];
+    check_apart("paste-markup", &MODES, APART);
+}
+
+/// Known ways past a sanitizer: text of one reading that is an element in the next, handlers and addresses of scripts in every spelling, marks of
+/// the clipboard's own in the markup, and trees deeper than a parser builds.
+#[test]
+fn no_known_way_past_the_sanitizer_leaves_a_script() {
+    const APART: Apart = &[
+        (
+            r#""<math><mi><table><mglyph><svg><mtext><textarea><path id=\"</textarea><img onerror=x() src=1>\">" == "<math><mi><mglyph><svg><mtext><textarea></textarea></mtext></svg></mglyph></mi></math>" left: none ran: 0"#,
+            "Chrome takes the last text away where it is in what draws none",
+        ),
+        (
+            r#""<svg><![CDATA[<img src=1 onerror=x()>]]></svg>" == "<svg></svg>" left: none ran: 0"#,
+            "Chrome takes the last text away where it is in what draws none",
+        ),
+        (
+            r#"2609 units == 5649 units left: none ran: 0"#,
+            "SimplifyMarkupCommand of nested elements that look the same",
+        ),
+        (
+            r#"1584 units == "<b><b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b>a</b><img src=\"1\"></b></b>" left: none ran: 0"#,
+            "SimplifyMarkupCommand of nested elements that look the same",
+        ),
+    ];
+    check_apart("paste-bypass", &MODES, APART);
+}
+
+#[test]
+fn a_copy_has_the_markup_that_chrome_gives_it() {
+    check("copy-markup");
+    check("copy-rules");
 }
 
 #[test]

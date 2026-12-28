@@ -9,7 +9,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from '
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostArguments, report } from './host_session.mjs';
+import { hostArguments, killsLate, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
 const args = hostArguments('page_acts_native.mjs', ['host'], ' [--pictures <dir>] [--log <file>]');
@@ -49,7 +49,7 @@ const host = spawn(args.host, ['--user-data-dir', join(dir, 'profile'), '--host-
 let text = '';
 host.stdout.on('data', (d) => { text += d; });
 host.stderr.on('data', (d) => { text += d; });
-const stop = setTimeout(() => host.kill('SIGKILL'), 60000);
+const stop = killsLate(host, 60000);
 const code = await new Promise((r) => host.on('close', (c, signal) => r(signal ?? c)));
 clearTimeout(stop);
 server.close();

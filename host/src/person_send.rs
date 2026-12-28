@@ -12,6 +12,7 @@ use fetch_metadata::{Destination, Mode};
 
 use crate::fetch::{DocumentRecord, FetchRequest, ZoneFetch, serialized_origin};
 use crate::send_form::Filled;
+use crate::site::Site;
 use request_headers::forbidden_request_header;
 
 /// A document a send can speak as: the zone's record of it, and its top-level traversable's site, which keys the cookies'
@@ -19,7 +20,7 @@ use request_headers::forbidden_request_header;
 #[derive(Clone, Debug)]
 pub struct Speaker {
     pub record: DocumentRecord,
-    pub top_level_site: String,
+    pub top_level_site: Site,
     /// Which navigable's it is, in the reader's words.
     pub place: String,
 }
@@ -32,9 +33,9 @@ pub fn stripped(url: &str) -> &str {
 impl Speaker {
     /// Whether two documents make one request the same and read the same.
     pub fn same(&self, other: &Speaker) -> bool {
-        stripped(&self.record.url) == stripped(&other.record.url)
+        stripped(self.record.url()) == stripped(other.record.url())
             && self.place == other.place
-            && self.record.origin == other.record.origin
+            && self.record.origin() == other.record.origin()
             && self.top_level_site == other.top_level_site
     }
 }
@@ -76,8 +77,8 @@ pub fn adds(
         Some(headers.swap_remove(at).1)
     };
     Some(Adds {
-        page: stripped(&s.record.url).to_owned(),
-        page_origin: serialized_origin(&s.record.origin),
+        page: stripped(s.record.url()).to_owned(),
+        page_origin: serialized_origin(s.record.origin()),
         origin: take("origin"),
         referer: take("referer"),
         is_credentialed,
@@ -129,7 +130,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         } else {
             Credentials::Omit
         },
-        referrer: Some(s.record.url.clone()),
+        referrer: Some(s.record.url().to_owned()),
         referrer_policy: s.record.referrer_policy,
         page_headers,
         body_class: if f.body.is_some() {
@@ -164,6 +165,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document_place::DocumentPlace;
     use apiclient_zone::egress_policy::DocRecord;
     use apiclient_zone::request_referrer::ReferrerPolicy;
     use csp::sandbox::Flags;
@@ -173,8 +175,7 @@ mod tests {
         Speaker {
             record: DocumentRecord {
                 name: "d1".to_owned(),
-                url: url.to_owned(),
-                origin: crate::fetch::origin_of_url(&u),
+                place: DocumentPlace::new(url.to_owned(), crate::fetch::origin_of_url(&u)),
                 referrer_policy: ReferrerPolicy::default(),
                 record: DocRecord {
                     reach: Reach::Observed,
@@ -188,7 +189,7 @@ mod tests {
                 is_secure: true,
                 permissions: Arc::default(),
             },
-            top_level_site: site.to_owned(),
+            top_level_site: Site::of_url(&url::Url::parse(site, None).expect("a URL")),
             place: "the page".to_owned(),
         }
     }
@@ -230,7 +231,7 @@ mod tests {
         assert_eq!(r.asker, Asker::PersonSend);
         assert!(r.asks_redirects, "one send is one request");
         assert_eq!(
-            r.client.expect("a document").origin,
+            *r.client.expect("a document").origin(),
             crate::fetch::origin_of_url(
                 &url::Url::parse("https://app.test/", None).expect("a URL")
             )

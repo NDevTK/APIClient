@@ -18,13 +18,14 @@ use apiclient_view::unknown::{Span, Stands, Unknown, Why};
 use apiclient_window::Key;
 use url::percent;
 
-use crate::fetch::{FetchRequest, site_of_origin};
+use crate::fetch::FetchRequest;
 use crate::person_send::{self, Speaker, stripped};
 use crate::plain_words;
 use crate::record_detail::{Lines, Piece, Tone};
 use crate::request_text::{
     Mark, Payload, RequestText, fits, is_made as stands_for_none, is_open, kind_word,
 };
+use crate::site::Site;
 use crate::text_edit::TextEdit;
 use crate::wire_body;
 
@@ -762,7 +763,7 @@ impl SendView {
 
     /// The request the form states, spoken by its document of `speakers`, and the partition it goes in. Err says what it
     /// lacks.
-    pub fn request(&mut self, speakers: &[Speaker]) -> Result<(FetchRequest, String), String> {
+    pub fn request(&mut self, speakers: &[Speaker]) -> Result<(FetchRequest, Site), String> {
         self.commit();
         let Some(&s) = self.speakers.get(self.speaker) else {
             return Err("no document of this record is known to speak as".to_owned());
@@ -879,7 +880,7 @@ impl SendView {
         }
         for (k, &s) in self.speakers.iter().enumerate() {
             let s = &speakers[s];
-            let url = stripped(&s.record.url);
+            let url = stripped(s.record.url());
             let (label, tone, act) = if k == self.speaker {
                 ("speaks as", Tone::Plain, None)
             } else {
@@ -887,7 +888,7 @@ impl SendView {
             };
             l.acting(label, url, tone, act);
             let mut place = s.place.clone();
-            if s.top_level_site != site_of_origin(&s.record.origin) {
+            if s.top_level_site != Site::of_origin(s.record.origin()) {
                 place += &format!(", under {}", s.top_level_site);
             }
             if !url.starts_with("http") {

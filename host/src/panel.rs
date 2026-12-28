@@ -19,6 +19,7 @@ use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver
 use crate::person_send::Speaker;
 use crate::record_list::{Copied, RecordList};
 use crate::send_form::{Reply, Sent};
+use crate::site::Site;
 use crate::text_edit::TextEdit;
 use crate::text_filter::TextFilter;
 
@@ -112,7 +113,7 @@ pub struct PanelView {
 /// The one request a send is.
 pub enum Leaving {
     /// The form's, in the partition of a top-level site.
-    First(Box<FetchRequest>, String),
+    First(Box<FetchRequest>, Site),
     /// The target of the redirect the last one stopped at.
     Next(Box<Paused>),
 }
@@ -456,7 +457,7 @@ impl PanelView {
             return false;
         };
         let at = self.at_cursor(&seen);
-        let act = |p: &mut PanelView, intent| p.act(intent, &seen).is_ok();
+        let act = |p: &mut PanelView, intent| p.act(intent, &seen, &seen).is_ok();
         match (k.key.as_str(), &seen.detail) {
             ("Escape" | "ArrowLeft", Some(_)) => act(self, PanelIntent::List),
             ("Enter" | "ArrowRight", None) => {
@@ -507,10 +508,18 @@ impl PanelView {
     }
 
     /// The person's `intent` on the panel that showed `seen`, validated against it: one made on another tab
-    /// than the zone's is refused, and the rest are the shown tab's list's.
-    pub fn act(&mut self, intent: PanelIntent, seen: &PanelState) -> Result<(), String> {
+    /// than the zone's is refused, one that the panel does not offer any more, as it is `now`, and the rest are the shown tab's list's.
+    pub fn act(
+        &mut self,
+        intent: PanelIntent,
+        seen: &PanelState,
+        now: &PanelState,
+    ) -> Result<(), String> {
         match intent {
             _ if seen.tab != self.tab => Err("the panel showed another tab".to_owned()),
+            _ if !seen.offers(intent, now) => {
+                Err("the panel shows something else there now".to_owned())
+            }
             PanelIntent::Tab(t) if t == self.tab => Err("the panel showed that tab".to_owned()),
             PanelIntent::Tab(t) => {
                 self.leave_field();
@@ -542,5 +551,83 @@ impl PanelView {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fetch::tests::zone_fetch;
+    use apiclient_view::unknown::Span;
+    use std::sync::mpsc;
+
+    /// The panel's process says which state a press was on, and says what it likes: a line of the form that stood there before is no line of
+    /// what stands there now.
+    #[test]
+    fn a_press_reaches_only_the_record_that_was_seen() {
+        let dir = std::env::temp_dir().join(format!("panel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut store, mut zone) = (RecordStore::open(&dir), zone_fetch());
+        let long = crate::record_detail::tests_row();
+        let mut short = long.clone();
+        short.identity.digest += 1;
+        short.address = vec![Span::own("https://a.test/short")];
+        (short.params, short.headers, short.body) = (Vec::new(), Vec::new(), None);
+        for row in [long, short] {
+            store.solved(row, 0);
+        }
+        let speakers = [Speaker {
+            record: crate::visit::attackers_page(),
+            top_level_site: Site::of_url(
+                &url::Url::parse("https://attacker.test", None).expect("a URL"),
+            ),
+            place: String::new(),
+        }];
+        let mut before: Vec<PanelState> = Vec::new();
+        let mut panel = PanelView::new(ConfirmLink {
+            confirm: Box::new(|_| {}),
+            answers: mpsc::channel().1,
+        });
+        panel.tab = Tab::Api;
+        // What the panel shows after its record of that name was opened, and then its form.
+        let mut opens = |name: &str| {
+            let mut shows = |panel: &mut PanelView| {
+                panel.turn(
+                    &mut store,
+                    &mut zone,
+                    &[],
+                    Some("https://a.test/"),
+                    Solver::Done,
+                );
+                panel.state(&store, &mut zone, &speakers)
+            };
+            let list = shows(&mut panel);
+            let at = list.rows.iter().position(|of| of.main.contains(name));
+            let row = PanelIntent::Row(at.expect("the record is in the list"));
+            panel.act(row, &list, &list).unwrap();
+            let request = shows(&mut panel);
+            panel.act(PanelIntent::Send, &request, &request).unwrap();
+            let form = shows(&mut panel);
+            assert!(form.detail.as_ref().is_some_and(|of| of.form));
+            // Every press that the panel's process may name, on each state that was there, and none ends the browser.
+            for seen in [&list, &request, &form].into_iter().chain(&before) {
+                let lines = seen.detail.as_ref().map_or(0, |of| of.lines.len());
+                for k in 0..lines {
+                    let now = panel.state(&store, &mut zone, &speakers);
+                    let is_that = seen.offers(PanelIntent::Line(k), &now);
+                    let done = panel.act(PanelIntent::Line(k), seen, &now);
+                    assert!(is_that || done.is_err());
+                }
+            }
+            before.extend([request, form]);
+            for _ in 0..2 {
+                let now = panel.state(&store, &mut zone, &speakers);
+                panel.act(PanelIntent::List, &now, &now).unwrap();
+            }
+        };
+        opens("/users");
+        opens("/short");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

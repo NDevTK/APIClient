@@ -196,7 +196,7 @@ pub fn drew(interpreter: &Interpreter<'_>, mem: &mut Mem, of: Ref<Object>) {
     }
     set(mem, of, IS_DRAWN, Value::TRUE);
     let now = tasks::now(interpreter, mem);
-    // As `rendering::ask_at` has the next frame.
+    // As `pace::ask_at` has the next frame.
     let due = ((now / FRAME + 0.01).floor() + 1.0) * FRAME;
     let machine = web(interpreter.store).canvas_commits;
     tasks::queue_later(interpreter, mem, machine, [Value::object(of)], due - now);

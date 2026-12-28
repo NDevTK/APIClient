@@ -9,9 +9,9 @@ use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use apiclient_messages::visit::{
-    Act as OfPointer, Area, Bounds, Brand, Browser, Delta, Dialog, Did, Disposition, Hints, How,
-    Input, Key as OfKey, Keys, LONGEST, Menu, NavigationType, Opens, Owner, Picks, Pointer, Policy,
-    Size, Stores, Target, Window, Within, Zoom,
+    Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Delta, Dialog, Did, Disposition, Hints,
+    How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType, Opens, Owner, Picks,
+    Pointer, Policy, Size, Stores, Target, Window, Within, Zoom,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -25,7 +25,7 @@ use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
-use apiclient_window::clipboard::{self, Contents, Selection, Stamp};
+use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
 use apiclient_window::{Display, Key, Modifiers, Rect, Spec, Windows};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
@@ -47,7 +47,7 @@ use crate::downloads::{self, Downloads, From};
 use crate::edit_line::Field;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, address_of, computed_type, get,
-    origin_of_url, serialized_origin, site_of_origin, type_is_inside,
+    origin_of_url, serialized_origin, type_is_inside,
 };
 use crate::file_chooser::{self, Accept, FileChooser, Giving};
 use crate::find_bar::{self, Find, ToNext};
@@ -57,7 +57,7 @@ use crate::history_store::{self, Budget, HistoryStore};
 use crate::lettering;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
 use crate::opener_policy::{self, Stands};
-use crate::own_page::OwnPage;
+use crate::own_page::{Own, OwnPage};
 use crate::page_dialog::{self, Asker, By, PageDialog, SignIn};
 use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
@@ -77,6 +77,7 @@ use crate::record_list::Copied;
 use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
 use crate::session_store::{self, SessionStore};
+use crate::site::Site;
 use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
@@ -274,6 +275,14 @@ enum Named {
     /// The panel opens it to show an attack.
     Attack,
     Otherwise,
+}
+
+/// The documents of the browser's own that a window has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OwnOf {
+    Panel,
+    Title,
+    History,
 }
 
 /// What the window shows, and what the person does in it.
@@ -487,12 +496,31 @@ impl View {
 
     /// The browser's own document that this page is, if it is one.
     fn own(&self, page: solving::PageId) -> Option<&OwnPage> {
+        Some(match self.own_of(page)? {
+            OwnOf::Panel => &self.panel_page.own,
+            OwnOf::Title => &self.title_page.own,
+            OwnOf::History => &self.history_page.own,
+        })
+    }
+
+    /// Which document of the browser's own the page has, if it has one of this window.
+    fn own_of(&self, page: solving::PageId) -> Option<OwnOf> {
         let all = [
-            &self.panel_page.own,
-            &self.title_page.own,
-            &self.history_page.own,
+            (&self.panel_page.own, OwnOf::Panel),
+            (&self.title_page.own, OwnOf::Title),
+            (&self.history_page.own, OwnOf::History),
         ];
-        all.into_iter().find(|own| own.page() == Some(page))
+        let found = all.into_iter().find(|(own, _)| own.page() == Some(page));
+        found.map(|(_, of)| of)
+    }
+
+    /// The person let a button go in a page, or pressed Enter there: what a link of one of the browser's own is followed by.
+    fn is_acted(&mut self, page: solving::PageId) {
+        match self.own_of(page) {
+            Some(OwnOf::Panel) => self.panel_page.own.is_acted(),
+            Some(OwnOf::History) => self.history_page.own.is_acted(),
+            Some(OwnOf::Title) | None => {}
+        }
     }
 
     /// How many pixels of the screen one of the window's own is wide.
@@ -672,7 +700,7 @@ fn stated(attack: &[Step]) -> Value {
 }
 
 /// Of a document in a frame the site of the page, what is around it, how its window is, and the name of that.
-type InFrame<'a> = (&'a str, Within, (Size, Zoom, Owner), Str<LONGEST>);
+type InFrame<'a> = (&'a Site, Within, (Size, Zoom, Owner), Str<LONGEST>);
 
 impl Session {
     pub fn new(
@@ -811,6 +839,7 @@ impl Session {
             address: address.to_owned(),
             is_typed: by == Named::Typed,
             is_attack: by == Named::Attack,
+            by: (by == Named::Attack).then(visit::attackers_page),
             ..Entry::default()
         };
         self.load(
@@ -895,8 +924,10 @@ impl Session {
             whose,
         };
         if kept.is_some() && is_again {
-            if self.views.is_empty() {
-                // Nobody says so.
+            // The page puts no box in the place of one that the person has before them, and none in the way of what they do.
+            let of = &self.tabs[tab];
+            let is_kept = whose != Whose::Person && (of.dialog.is_some() || of.leaving.is_some());
+            if self.views.is_empty() || is_kept {
                 return self.tabs[tab].history.stop();
             }
             self.closes_dialog(tab);
@@ -1226,9 +1257,9 @@ impl Session {
                 self.unload(tab);
                 self.stands(tab, &document);
                 // A redirect leads to an address that the state was not made for.
-                if document.record.url != entry.address {
+                if document.record.url() != entry.address {
                     entry.state.clear();
-                    entry.address.clone_from(&document.record.url);
+                    entry.address = document.record.url().to_owned();
                 }
                 if !is_posted {
                     entry.form = None;
@@ -1263,7 +1294,7 @@ impl Session {
     /// The document begins once the one before it in the tab has heard that it goes, where that is of the same site: what it writes then is there for this
     /// one, as in Chrome, where one renderer has both.
     fn comes_next(&mut self, next: Follows) {
-        let site = site_of_origin(&next.document.record.origin);
+        let site = Site::of_origin(next.document.record.origin());
         let waits = next
             .behind
             .filter(|page| self.solving.is_hiding(Some(*page)));
@@ -1311,7 +1342,7 @@ impl Session {
     /// The tab shows this document from now on: it may leave the tabs that it could reach, and its window its name.
     fn stands(&mut self, tab: TabId, document: &visit::Document) {
         let of = &mut self.tabs[tab];
-        let (policy, origin) = (document.opener_policy, &document.record.origin);
+        let (policy, origin) = (document.opener_policy, document.record.origin());
         let stands = Stands {
             policy,
             origin: origin.clone(),
@@ -1383,7 +1414,7 @@ impl Session {
             return;
         };
         let policy = ReferrerPolicy::named(&to.policy).unwrap_or(document.referrer_policy);
-        let origin = document.origin.clone();
+        let origin = document.origin().clone();
         let by = DocumentRecord {
             referrer_policy: policy,
             ..document
@@ -1545,11 +1576,11 @@ impl Session {
         let essence = document.computed_type.split(';').next().unwrap_or_default();
         let kind = Str::new(essence).filter(|_| Comes::of(essence).is_some());
         let kind = kind.expect("one of another type is a file");
-        let url = document.record.url.clone();
+        let url = document.record.url().to_owned();
         // An address that no message holds is one that no server takes.
         if let Some(opens) = self.opens(tab, &document, (kind, state), None) {
             let page = solving::Page {
-                top_level_site: site_of_origin(&document.record.origin),
+                top_level_site: Site::of_origin(document.record.origin()),
                 document: document.record,
                 opens,
                 from,
@@ -1557,6 +1588,7 @@ impl Session {
                 stream: document.stream,
                 length: document.length,
                 is_anew: self.tabs[tab].is_anew,
+                is_for_own_site: document.is_for_own_site,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
@@ -1585,16 +1617,19 @@ impl Session {
         let essence = framed.document.computed_type.split(';').next();
         let kind = Str::new(essence.unwrap_or_default());
         let (page, request) = (framed.around.page, framed.around.request);
-        let (url, stream) = (framed.document.record.url.clone(), framed.document.stream);
+        let (url, stream) = (
+            framed.document.record.url().to_owned(),
+            framed.document.stream,
+        );
         let opens = kind.and_then(|kind| {
             let tab = self.tab_with(self.solving.tab_at(page, framed.around.window)?)?;
-            let origin = &framed.document.record.origin;
+            let origin = framed.document.record.origin();
             let within = Within {
                 opens_alone: self.opens_alone(tab, origin),
                 ..Within::try_from(&framed).ok()?
             };
             let of = (
-                &framed.top_level_site[..],
+                &framed.top_level_site,
                 within,
                 framed.sized.clone(),
                 Str::new(&framed.around.name[..])?,
@@ -1616,11 +1651,11 @@ impl Session {
 
     /// The key of an origin's storage: Storage Standard §5 "storage key", in which a document within one of another site has the page's too. An
     /// origin that is no one else's has none.
-    fn storage_key(document: &DocumentRecord, top_level_site: &str) -> Option<String> {
-        address_of(&document.origin)?;
-        let origin = serialized_origin(&document.origin);
+    fn storage_key(document: &DocumentRecord, top_level_site: &Site) -> Option<String> {
+        address_of(document.origin())?;
+        let origin = serialized_origin(document.origin());
         Some(match document.is_cross_site {
-            true => format!("{origin}^{top_level_site}"),
+            true => format!("{origin}^{}", top_level_site.key()),
             false => origin,
         })
     }
@@ -1633,16 +1668,17 @@ impl Session {
         (kind, state): (Str<256>, &[u8]),
         of: Option<InFrame<'_>>,
     ) -> Option<Opens> {
-        let own = site_of_origin(&document.record.origin);
+        let own = Site::of_origin(document.record.origin());
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
         let items = |of: &StorageAreas| match &origin {
             Some(origin) => of.items(origin),
             None => List::new(Vec::new()).expect("nothing is no more than there may be"),
         };
-        let cookies = self.zone.document_cookies(&document.record);
+        let site = of.as_ref().map_or(&own, |of| of.0);
+        let cookies = self.zone.document_cookies((&document.record, site));
         let (before, behind) = self.tabs[tab].history.around();
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
-        let zoom = self.zooms.factor(&document.record.url);
+        let zoom = self.zooms.factor(document.record.url());
         let window = self.view(tab).and_then(|view| view.window(zoom));
         let told = self.tabs[tab].told.clone();
         let mut window = window.or(told).unwrap_or(Window::COMMON);
@@ -1691,7 +1727,7 @@ impl Session {
             within: within.map(|(within, _)| within),
             seed: solving::random(),
             secret: std::array::from_fn(|_| solving::random()),
-            ..Opens::at(&document.record.url)?
+            ..Opens::at(document.record.url())?
         })
     }
 
@@ -1704,7 +1740,10 @@ impl Session {
         loop {
             match self.solving.next_act(Instant::now()) {
                 Ok(act) => self.did(act),
-                Err(next) => return next,
+                Err(next) => {
+                    self.tells_cookies();
+                    return next;
+                }
             }
         }
     }
@@ -1770,13 +1809,13 @@ impl Session {
         } = act;
         self.sees_hearer();
         if let Some(at) = self.owner(page) {
-            // The title's has nothing that the person can act on.
-            if self.views[&at].panel_page.own.page() == Some(page) {
-                self.panel_did(at, did);
-            } else if self.views[&at].history_page.own.page() == Some(page) {
-                self.history_did(at, did);
-            }
-            return;
+            return self.own_did(at, page, did);
+        }
+        if matches!(
+            did,
+            Did::Posts { .. } | Did::Ports { .. } | Did::Stored { .. }
+        ) {
+            self.tells_cookies();
         }
         let did = match did {
             Did::Posts { post } => return self.solving.posts(page, post),
@@ -1824,6 +1863,7 @@ impl Session {
                 }
                 return;
             }
+            Did::HadKey { act } => return self.solving.had_key(page, act),
             Did::LeavesKey { act } => {
                 // It had the keys all the time since, so it stands in the window that the person used last.
                 let at = self.tabs.front();
@@ -1860,7 +1900,7 @@ impl Session {
             }
             Did::Captures { is_held } => return self.solving.captures((page, of), is_held),
             Did::Cursor { name } => return self.points((page, of), &name),
-            Did::Copies { text } => return self.copies((page, of), &text),
+            Did::Copies { clip } => return self.copies((page, of), clip),
             Did::Menu { asked } => return self.opens_menu((page, of), asked),
             Did::Found {
                 number,
@@ -1926,18 +1966,27 @@ impl Session {
                 self.ask_icon(tab, due, &document);
             }
             Did::Loaded => {
-                eprintln!("[host] @LOADED {}", json_object!("url": &document.url));
+                eprintln!("[host] @LOADED {}", json_object!("url": document.url()));
                 self.tabs[tab].is_open = false;
                 self.tabs[tab].budget.is_loaded(Instant::now());
                 self.is_changed(tab);
                 let due = self.tabs[tab].icon.loaded();
                 self.ask_icon(tab, due, &document);
             }
-            Did::Cookie { cookie } => self.sets_cookie(page, &document, &cookie),
+            Did::Cookie { cookie } => {
+                let site = Site::of_origin(document.origin());
+                self.sets_cookie(page, (&document, &site), &cookie);
+            }
             Did::Stored { area, key, value } => {
                 // No other site is around it.
-                let origin = Session::storage_key(&document, "");
-                self.stored((Some(tab), page), (area, key, value), origin, &document.url);
+                let site = Site::of_origin(document.origin());
+                let origin = Session::storage_key(&document, &site);
+                self.stored(
+                    (Some(tab), page),
+                    (area, key, value),
+                    origin,
+                    document.url(),
+                );
             }
             Did::Entry {
                 address,
@@ -1989,6 +2038,7 @@ impl Session {
             | Did::Saves { .. }
             | Did::Places { .. }
             | Did::LeavesKey { .. }
+            | Did::HadKey { .. }
             | Did::LeavesWheel { .. }
             | Did::Stops
             | Did::Turns { .. } => unreachable!("they were taken before"),
@@ -2026,7 +2076,8 @@ impl Session {
             return self.solving.answers(page, number, None);
         }
         let top = self.tabs[tab].stands.as_ref().map(|of| of.origin.clone());
-        let title = page_dialog::title(&document.origin, &top.unwrap_or(document.origin.clone()));
+        let title =
+            page_dialog::title(document.origin(), &top.unwrap_or(document.origin().clone()));
         let mut dialog = PageDialog::new(Asker { root, number }, title, shown);
         if !is_front {
             // It is there once the person comes to the tab, and the page does not wait for that.
@@ -2054,7 +2105,7 @@ impl Session {
         };
         let top = self.tabs[tab].stands.as_ref().map(|of| of.origin.clone());
         let title =
-            page_dialog::for_files(&document.origin, &top.unwrap_or(document.origin.clone()));
+            page_dialog::for_files(document.origin(), &top.unwrap_or(document.origin().clone()));
         let dir = self.files_dir.get_or_insert_with(file_chooser::begins);
         let chooser = FileChooser::new((root, number), title, asked, dir, self.pump.waker());
         let shown = chooser.shown();
@@ -2328,16 +2379,16 @@ impl Session {
     fn hidden_did(
         &mut self,
         page: solving::PageId,
-        (tab, site): (Option<WindowId>, &str),
+        (tab, site): (Option<WindowId>, &Site),
         did: Did,
         document: &DocumentRecord,
     ) {
         match did {
-            Did::Cookie { cookie } => self.sets_cookie(page, document, &cookie),
+            Did::Cookie { cookie } => self.sets_cookie(page, (document, site), &cookie),
             Did::Stored { area, key, value } => {
                 let origin = Session::storage_key(document, site);
                 let tab = tab.and_then(|tab| self.tab_with(tab));
-                self.stored((tab, page), (area, key, value), origin, &document.url);
+                self.stored((tab, page), (area, key, value), origin, document.url());
             }
             did => unreachable!("{did:?} is not taken of such a page"),
         }
@@ -2375,19 +2426,18 @@ impl Session {
         }
     }
 
-    fn sets_cookie(&mut self, page: solving::PageId, document: &DocumentRecord, cookie: &str) {
-        self.zone.document_sets_cookie(document, cookie);
+    fn sets_cookie(&mut self, page: solving::PageId, of: (&DocumentRecord, &Site), cookie: &str) {
+        self.zone.document_sets_cookie(of, cookie);
         self.solving.writes(page);
-        self.tells_cookies();
     }
 
-    /// Tells the documents what the zone's cookies are now, where they are others.
+    /// Tells the documents what the zone's cookies are now, where they are others: once behind all that were set, and before anything else
+    /// of who set them comes to another document.
     fn tells_cookies(&mut self) {
         let taken = self.zone.cookies_taken();
         if std::mem::replace(&mut self.cookies_told, taken) != taken {
             let zone = &mut self.zone;
-            self.solving
-                .tells_cookies(|document| zone.document_cookies(document));
+            self.solving.tells_cookies(|of| zone.document_cookies(of));
         }
     }
 
@@ -2431,21 +2481,32 @@ impl Session {
     ) {
         match did {
             Did::Loaded => {
-                eprintln!("[host] @FRAMELOADED {}", json_object!("url": &document.url));
+                eprintln!(
+                    "[host] @FRAMELOADED {}",
+                    json_object!("url": document.url())
+                );
                 self.solving.frame_loads(container, request);
             }
-            Did::Cookie { cookie } => self.sets_cookie(page, document, &cookie),
+            Did::Cookie { cookie } => {
+                let site = self.solving.site((page, of)).expect("it is there");
+                self.sets_cookie(page, (document, &site), &cookie);
+            }
             Did::Stored { area, key, value } => {
-                let site = self.solving.site((page, of));
+                let site = self.solving.site((page, of)).expect("it is there");
                 let origin = Session::storage_key(document, &site);
                 if let Some(tab) = self.tab_of((page, of)) {
-                    self.stored((Some(tab), page), (area, key, value), origin, &document.url);
+                    self.stored(
+                        (Some(tab), page),
+                        (area, key, value),
+                        origin,
+                        document.url(),
+                    );
                 }
             }
             Did::Reloads => {
                 let to = Target {
                     method: Str::new("GET").expect("it is short"),
-                    address: Str::new(&document.url[..]).expect("a renderer said it"),
+                    address: Str::new(document.url()).expect("a renderer said it"),
                     headers: List::new(Vec::new()).expect("none"),
                     body: None,
                     replaces: true,
@@ -2490,64 +2551,57 @@ impl Session {
             }
             solving::Leads::Nowhere => eprintln!(
                 "[host] @STAYS {}",
-                json_object!("url": &document.url, "why": "a window that it may not have go")
+                json_object!("url": document.url(), "why": "a window that it may not have go")
             ),
             solving::Leads::Done => {}
         }
     }
 
-    /// The panel's document did something. A link in it that the person followed is what they ask of the panel, and nothing else that a page
-    /// may do is anything to do here.
-    fn panel_did(&mut self, at: BrowserId, did: Did) {
-        let view = self.views.get_mut(&at).expect("the panel is in a window");
-        match did {
-            Did::Entry { address, .. } => {
-                let Some((intent, seen)) = view.panel_page.asked(&address) else {
-                    let address = address.to_string();
-                    let why = "no state that is kept offered it";
-                    let said = json_object!("address": address, "why": why);
-                    return eprintln!("[host] @PANELREFUSED {said}");
-                };
-                view.copied = None;
-                let done = match view.panel_page.is_persons() {
-                    true => view.panel.act(intent, &seen),
-                    false => Err("the person did nothing in the panel".to_owned()),
-                };
-                if let Err(why) = done {
-                    eprintln!(
-                        "[host] @PANELREFUSED {}",
-                        json_object!("intent": format!("{intent:?}"), "why": why)
-                    );
-                }
-                view.changed = true;
-            }
-            Did::Cursor { name } => {
-                let cursor = solving::cursor(&name).expect("no other was heard");
-                (view.link.point)(pointer::Area::Panel, cursor);
-            }
-            _ => {}
+    /// A document of the browser's own did something. The title's has nothing that the person can act on.
+    fn own_did(&mut self, at: BrowserId, page: solving::PageId, did: Did) {
+        let view = self.views.get_mut(&at).expect("it is in a window");
+        let of = view.own_of(page).expect("it is one of the window's");
+        let (own, area) = match of {
+            OwnOf::Panel => (&mut view.panel_page.own, pointer::Area::Panel),
+            OwnOf::History => (&mut view.history_page.own, pointer::Area::Page),
+            OwnOf::Title => return,
+        };
+        match (own.did(did), of) {
+            (None, _) => {}
+            (Some(Own::Points(cursor)), _) => (view.link.point)(area, cursor),
+            (Some(Own::Asks(words)), OwnOf::Panel) => self.panel_asks(at, &words),
+            (Some(Own::Asks(words)), _) => self.history_asks(at, &words),
         }
     }
 
-    fn history_did(&mut self, at: BrowserId, did: Did) {
+    /// The person followed a link of the panel.
+    fn panel_asks(&mut self, at: BrowserId, words: &str) {
+        let view = self.views.get_mut(&at).expect("the panel is in a window");
+        let Some((intent, seen)) = view.panel_page.asked(words) else {
+            let why = "no state that is kept offered it";
+            return view.panel_page.own.refuses(words, why);
+        };
+        view.copied = None;
+        let now = (view.panel).state(&self.store, &mut self.zone, &self.speakers);
+        if let Err(why) = view.panel.act(intent, &seen, &now) {
+            view.panel_page.own.refuses(&format!("{intent:?}"), &why);
+        }
+        view.changed = true;
+    }
+
+    /// The person followed a link of the list.
+    fn history_asks(&mut self, at: BrowserId, words: &str) {
         let tab = self.tabs.active(at);
         let view = self.views.get_mut(&at).expect("the list is in a window");
-        match did {
-            Did::Entry { address, .. } => match view.history_page.asked(&address) {
-                Some(history_page::Asked::Goes(address)) => return self.navigate(tab, &address),
-                Some(history_page::Asked::Forgets(address)) => self.visited.forgets(&address),
-                Some(history_page::Asked::Turns) => {}
-                Some(history_page::Asked::Clears) => {
-                    self.visited.clears();
-                    self.kept.forgets_last();
-                }
-                None => return,
-            },
-            Did::Cursor { name } => {
-                let cursor = solving::cursor(&name).expect("no other was heard");
-                return (view.link.point)(pointer::Area::Page, cursor);
+        match view.history_page.asked(words) {
+            Some(history_page::Asked::Goes(address)) => return self.navigate(tab, &address),
+            Some(history_page::Asked::Forgets(address)) => self.visited.forgets(&address),
+            Some(history_page::Asked::Turns) => {}
+            Some(history_page::Asked::Clears) => {
+                self.visited.clears();
+                self.kept.forgets_last();
             }
-            _ => return,
+            None => return,
         }
         self.is_changed(tab);
     }
@@ -2589,7 +2643,7 @@ impl Session {
             return;
         };
         let request = tab_icon::request(&address, document);
-        let site = Some(site_of_origin(&document.origin));
+        let site = Some(Site::of_origin(document.origin()));
         let fetch = self.zone.begin(&mut self.net, request, site);
         self.waiting.insert(fetch, Then::Icon(tab, address));
     }
@@ -2609,7 +2663,7 @@ impl Session {
         if let Some(why) = why {
             eprintln!(
                 "[host] @STAYS {}",
-                json_object!("url": &document.url, "address": address, "why": why)
+                json_object!("url": document.url(), "address": address, "why": why)
             );
             return;
         }
@@ -2655,7 +2709,7 @@ impl Session {
             let why = "a new window without an act of the person";
             return eprintln!(
                 "[host] @STAYS {}",
-                json_object!("url": &document.url, "address": to.address.to_string(), "why": why)
+                json_object!("url": document.url(), "address": to.address.to_string(), "why": why)
             );
         };
         let opened = Opened::ByTab {
@@ -2889,7 +2943,7 @@ impl Session {
             },
         };
         let area = [window.page.width, window.page.height];
-        let origin = opened.document.origin.clone();
+        let origin = opened.document.origin().clone();
         // Its renderer was told that it has no hold on such a window.
         let may = !self.opens_alone(opener, &origin);
         let first = page_view::first(area);
@@ -3265,7 +3319,7 @@ impl Session {
         if let Some(units) = heard.done {
             eprintln!(
                 "[host] @SOLVED {}",
-                json_object!("url": &document.url, "units": units)
+                json_object!("url": document.url(), "units": units)
             );
         }
     }
@@ -3282,7 +3336,7 @@ impl Session {
         };
         eprintln!(
             "[host] @{what}GONE {}",
-            json_object!("url": &document.url, "why": &gone.why)
+            json_object!("url": document.url(), "why": &gone.why)
         );
         for view in self.views.values_mut() {
             view.changed = true;
@@ -3305,7 +3359,7 @@ impl Session {
             solving::Said::Found(row) => {
                 eprintln!(
                     "[host] @FOUND {}",
-                    json_object!("url": &document.url, "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
+                    json_object!("url": document.url(), "identity": row.identity.to_string(), "sink": &row.sink, "source": row.sources.join(" and "),
                                  "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty(),
                                  "isApart": row.is_apart, "isSilent": row.is_silent)
                 );
@@ -3314,13 +3368,13 @@ impl Session {
             solving::Said::Record(row) => {
                 eprintln!(
                     "[host] @RECORD {}",
-                    json_object!("url": &document.url, "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
+                    json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
                                        "provenance": format!("{:?}", row.provenance),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
-                    top_level_site: site_of_origin(&document.origin),
+                    top_level_site: Site::of_origin(document.origin()),
                     record: document,
                     place: "the page".to_owned(),
                 };
@@ -3328,26 +3382,26 @@ impl Session {
                 self.store.solved(*row, speaker);
             }
             solving::Said::Gap(construct, on) => {
-                let partition = serialized_origin(&document.origin);
+                let partition = serialized_origin(document.origin());
                 let what = construct.message.clone();
                 let on_visit = matches!(on, On::Visit | On::VisitToo);
                 let is_again = on == On::VisitToo;
                 if self.store.lacks(&partition, construct, on_visit, is_again) {
                     eprintln!(
                         "[host] @GAP {}",
-                        json_object!("url": &document.url, "what": what, "on": format!("{on:?}"))
+                        json_object!("url": document.url(), "what": what, "on": format!("{on:?}"))
                     );
                 }
             }
             solving::Said::Composed(number, of) => {
                 eprintln!(
                     "[host] @COMPOSED {}",
-                    json_object!("url": &document.url, "number": number, "what": format!("{of:?}"))
+                    json_object!("url": document.url(), "number": number, "what": format!("{of:?}"))
                 );
             }
             solving::Said::Threw(what, on) => eprintln!(
                 "[host] @THREW {}",
-                json_object!("url": &document.url, "what": what, "on": format!("{on:?}"))
+                json_object!("url": document.url(), "what": what, "on": format!("{on:?}"))
             ),
         }
     }
@@ -3798,12 +3852,23 @@ impl Session {
             }
             PersonAct::Pastes(to, contents) => {
                 self.pasting = None;
-                match (to, contents.text) {
-                    (Some(to), Some(text)) if self.hearer == Some(to) => {
-                        self.solving.pastes(to, &text);
+                match (to, &contents.text) {
+                    (Some(to), _) if self.hearer == Some(to) => {
+                        // The markup is any program's, and only the renderer that gets it reads it.
+                        let html = contents.html.unwrap_or_default();
+                        let clip = Clip {
+                            text: contents.text.and_then(Str::new),
+                            html: Some(html.text)
+                                .filter(|of| !of.is_empty())
+                                .and_then(Str::new),
+                            part: html.part,
+                        };
+                        if clip.text.is_some() || clip.html.is_some() {
+                            self.solving.pastes(to, &clip);
+                        }
                     }
                     (None, Some(text)) if !self.page_has_keys(at) => {
-                        self.pastes_in_field(at, &text);
+                        self.pastes_in_field(at, text);
                     }
                     _ => {}
                 }
@@ -3999,18 +4064,17 @@ impl Session {
         }
     }
 
-    /// A document says that the person asked for the menu there. It opens where they have that document before them and did something in it just
-    /// now, by the zone's own record.
+    /// A document says that the person asked for the menu there. It opens where they have that document before them and asked for it just now,
+    /// by the zone's own record of what they did.
     fn opens_menu(&mut self, root: solving::Root, asked: Menu) {
         let shown = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
-        let Some(tab) = shown else {
+        let Some(tab) = shown.filter(|tab| self.tabs[*tab].dialog.is_none()) else {
             return;
         };
+        let since = self.solving.takes_menu(root.0, asked.is_by_key);
+        let own = self.solving.outer(root).zip(since);
         let of = &self.tabs[tab];
-        let is_shown = of.dialog.is_none();
-        let is_persons = is_shown && self.solving.is_active(root.0);
-        let own = self.solving.outer(root).filter(|_| is_persons);
-        let Some((top, outer)) = of.solved.zip(own) else {
+        let Some((top, (outer, since))) = of.solved.zip(own) else {
             return;
         };
         let (before, behind) = of.history.around();
@@ -4022,6 +4086,7 @@ impl Session {
             number: self.menus,
             top,
             at,
+            is_late: since > context_menu::LATE,
             rows,
         };
         if let Some(view) = self.view(tab) {
@@ -4079,12 +4144,22 @@ impl Session {
         });
     }
 
-    /// The page that the person has before them puts a text on the clipboard, for what they did in it just now.
-    fn copies(&mut self, root: solving::Root, text: &str) {
+    /// The page that the person has before them puts this on the clipboard, for what they did in it just now.
+    fn copies(&mut self, root: solving::Root, clip: Clip) {
         let tab = self.tab_of(root).filter(|_| !self.views.is_empty());
         let is_shown = tab.is_some_and(|tab| self.tabs.is_active(tab));
         let refused = match is_shown && self.solving.is_active(root.0) {
-            true => clipboard::write(Selection::Clipboard, Contents::of_text(text)).err(),
+            true => {
+                let markup = |html: Str<MARKUP>| Markup {
+                    text: html.to_string(),
+                    part: None,
+                };
+                let contents = Contents {
+                    text: clip.text.map(|text| text.to_string()),
+                    html: clip.html.map(markup),
+                };
+                clipboard::write(Selection::Clipboard, contents).err()
+            }
             false => Some("no act of the person's is behind it".to_owned()),
         };
         if let Some(why) = refused {
@@ -4154,7 +4229,12 @@ impl Session {
             }
         } else if is_in_page {
             let or = command.filter(is_done);
-            let left = match (self.front(at), keyed(key)) {
+            let front = self.front(at);
+            if let Some(root) = front.filter(|_| is_enter(key)) {
+                let view = self.views.get_mut(&at).expect("just seen");
+                view.is_acted(root.0);
+            }
+            let left = match (front, keyed(key)) {
                 (Some(root), Some(key)) => self.solving.key(root, key, or),
                 _ => or,
             };
@@ -4182,9 +4262,9 @@ impl Session {
             .expect("the person acts in a window");
         if is_button && view.panel_page.own.page() == Some(root.0) {
             view.pressed = Some(self.solving.inputs(root.0));
-            if is_released {
-                view.panel_page.is_released();
-            }
+        }
+        if is_released {
+            view.is_acted(root.0);
         }
     }
 
@@ -4212,9 +4292,12 @@ impl Session {
                     view.changed = true;
                     // One that the panel has no use for scrolls its document.
                     if !(key.pressed && view.panel.key(&key))
-                        && let (Some(page), Some(key)) = (page, keyed(&key))
+                        && let (Some(page), Some(given)) = (page, keyed(&key))
                     {
-                        self.solving.key((page, solving::DOCUMENT), key, None);
+                        if is_enter(&key) {
+                            view.is_acted(page);
+                        }
+                        self.solving.key((page, solving::DOCUMENT), given, None);
                     }
                 }
                 InPanel::Pointer(root, pointer) => self.has_pointer(at, root, pointer),
@@ -4689,6 +4772,11 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
     }
 }
 
+/// Whether it is a press by which a link is followed.
+fn is_enter(key: &Key) -> bool {
+    key.pressed && !key.repeat && key.key == "Enter"
+}
+
 /// The key as the page is told it, or none for one whose names are longer than there are any.
 fn keyed(key: &Key) -> Option<OfKey> {
     let Modifiers {
@@ -4777,7 +4865,7 @@ fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
                     requester: w
                         .requester
                         .as_ref()
-                        .map(|d| (d.url.clone(), serialized_origin(&d.origin))),
+                        .map(|d| (d.url().to_owned(), serialized_origin(d.origin()))),
                     signals: w.signals(),
                 })
                 .collect(),

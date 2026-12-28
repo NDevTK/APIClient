@@ -11,7 +11,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostArguments, report } from './host_session.mjs';
+import { hostArguments, killsLate, report } from './host_session.mjs';
 import { ADDRESS as BAR, BACK, IS_MAC, TOP, click, command } from './window_places.mjs';
 
 const args = hostArguments('window_omnibox_native.mjs', ['host'], ' [--log <file>]');
@@ -80,7 +80,7 @@ async function session(profile, seed, steps, killed = false) {
     return;
   }
   host.stdin.write('close\n');
-  const stop = setTimeout(() => host.kill('SIGKILL'), 15000);
+  const stop = killsLate(host, 15000);
   const code = await ended;
   clearTimeout(stop);
   rows.push(['the session ends with status 0', code === '0', `status ${code}`]);
@@ -120,6 +120,7 @@ await session(profile, `http://${own}/`, [
   ['and the others once they are seen', [...before, 'wait 500', ...before, 'wait 500', ...before], /^(?=[^]*q=one\+more)(?=[^]*q=words)(?=[^]*GET \/first)/],
   ['Back goes to where that tab was', [...before, 'wait 1000', ...BACK], /GET \/first\n.*q=foo\.test"/],
   ['the history is there', [...ADDRESS, ...type('another'), DOWN, ENTER], /GET \/second/],
+  ['and its list leads to a page by the keys', [...HISTORY, 'wait 200', 'drawn', 'wait 800', key('Tab', 'Tab', 9), key('Tab', 'Tab', 9), ENTER], /^GET \/second$/],
   ['a second window', control(letter('n')), /@OPENED/],
   ['with a page of its own', ['window 2', ...enter(`${own}/third`)], /GET \/third/],
 ], true);

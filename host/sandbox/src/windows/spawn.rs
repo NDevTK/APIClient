@@ -1,15 +1,14 @@
 //! Starting a sandboxed process on Windows: the spawner's side. The program is created suspended under its
 //! restricted, low-integrity token with the creation mitigation policies, holding exactly the handles its
-//! spec names (the channel as standard input, and for the network role the spawner's stderr), placed in a new
+//! spec names (the channel as standard input, and for the network role an end of `words`), placed in a new
 //! job object, and resumed.
 
 use std::cell::Cell;
-use std::os::windows::io::OwnedHandle;
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, STILL_ACTIVE, SetHandleInformation,
-    WAIT_OBJECT_0, WAIT_TIMEOUT,
+    HANDLE, HANDLE_FLAG_INHERIT, STILL_ACTIVE, SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Globalization::{
     CSTR_EQUAL, CSTR_GREATER_THAN, CSTR_LESS_THAN, CompareStringOrdinal,
@@ -19,7 +18,6 @@ use windows_sys::Win32::Security::{
     TokenImpersonation,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_EXECUTE, FILE_GENERIC_READ};
-use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
     JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -34,7 +32,7 @@ use windows_sys::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
     CreateProcessAsUserW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, NORMAL_PRIORITY_CLASS,
     PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, PROC_THREAD_ATTRIBUTE_COMPONENT_FILTER,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread,
@@ -315,14 +313,8 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
         check(r, what);
         owned(dup, what)
     };
-    // The network role keeps the spawner's stderr, which the zone does not relay.
-    let stderr = if spec.role == Role::Network {
-        // SAFETY: reading a standard handle slot.
-        let h = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
-        (!h.is_null() && h != INVALID_HANDLE_VALUE).then(|| inherited(h, 0, "duplicating stderr"))
-    } else {
-        None
-    };
+    let words = (spec.role == Role::Network).then(crate::words::passes_on);
+    let stderr = words.map(|of| inherited(of.as_raw_handle(), 0, "duplicating the words' end"));
     let region = spec.region.map(|region| {
         let section = region.memory.section();
         inherited(section, super::region::ACCESS, "duplicating the region")
@@ -454,7 +446,8 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
         | CREATE_UNICODE_ENVIRONMENT
         | DETACHED_PROCESS
         | match spec.priority {
-            Priority::UserBlocking => 0,
+            // Without a word for it a process has the class of who starts it, where that is below normal.
+            Priority::UserBlocking => NORMAL_PRIORITY_CLASS,
             // Windows runs a lower class only on a core no higher one wants, so this is enough for the person's work to
             // come first. Chromium's IDLE_PRIORITY_CLASS would put solving behind every other program's too.
             Priority::BestEffort => BELOW_NORMAL_PRIORITY_CLASS,

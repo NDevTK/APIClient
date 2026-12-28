@@ -15,7 +15,7 @@ use crate::request::{Aim, Disposition};
 use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
-use crate::{frames, history, image, keys, page_focus, pointer, tasks, typing, view, window};
+use crate::{frames, history, image, keys, pace, page_focus, pointer, tasks, typing, view, window};
 use renderer_dom::Kind;
 use renderer_dom::Tree;
 use renderer_dom::focus as kept;
@@ -204,14 +204,16 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, choice: Choice) {
         Choice::OpensLink | Choice::OpensLinkApart | Choice::OpensImage
     ) {
         return page_focus::in_focused(interpreter, mem, |interpreter, mem| {
-            tasks::queue(interpreter, mem, machine, given);
+            tasks::queue_of_person(interpreter, mem, machine, given);
+            pace::is_awaited(interpreter, mem);
         });
     }
     let of = mem.get(window::site(interpreter, mem)).menu.some();
     let realm = of.and_then(|of| node::realm_of(mem, mem.get(of).owner()));
     if let Some(realm) = realm {
         frames::within(interpreter, mem, realm, |interpreter, mem| {
-            tasks::queue(interpreter, mem, machine, given);
+            tasks::queue_of_person(interpreter, mem, machine, given);
+            pace::is_awaited(interpreter, mem);
         });
     }
 }

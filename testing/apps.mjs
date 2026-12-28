@@ -6,7 +6,8 @@
  * the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
  *   in scripts   those whose path and method the front end's files spell, the most that a run can come to
  *   named        those that a request of some path goes to, its method and its path
- *   usable       those of them with an example for each unknown of one such request, and with a body where the server takes one
+ *   usable       those of them with an example for each unknown of one such request, and with a body where the server takes one: an empty
+ *                object is none where another request of the endpoint has members, since that is what is left of it without its argument
  *   with an id   those that are, or would be once somebody took a value for each unknown part of the path from a list that is named: a GET of
  *                the path before that part
  *   wrong        requests to the app's API that no endpoint takes, another path or the path with another method, and that the scripts do not
@@ -53,7 +54,10 @@ function spelledAt([method, path], scripts, spells) {
   const pattern = new RegExp(`(?:/|(?<=["'\`]))${spelled.join('/')}(?=["'\`?]|\\$\\{\\w+\\}["'\`])`, 'g');
   const says = /(?:method: ?|\.open\()["'`](\w+)["'`]/;
   const client = /\.(get|post|put|patch|delete)\(["'`][^"'`]{0,60}$/;
-  return scripts.flatMap(({ file, text }) => [...text.matchAll(pattern)].map((of) => of.index).filter((at) => {
+  /* Few files have the longest of its own parts, which is found much sooner than the pattern. */
+  const parts = segments.slice(Math.max(own, 0)).join('/').split(/\{[^}]*\}/);
+  const word = parts.reduce((a, b) => (b.length > a.length ? b : a));
+  return scripts.filter(({ text }) => text.includes(word)).flatMap(({ file, text }) => [...text.matchAll(pattern)].map((of) => of.index).filter((at) => {
     const taken = client.exec(text.slice(Math.max(0, at - 80), at));
     if (text[at] !== '/' && spelled.length === 1 && !taken) return false;
     const beside = taken ?? says.exec(text.slice(at, at + 300)) ?? says.exec(text.slice(Math.max(0, at - 40), at));
@@ -208,7 +212,7 @@ const listed = (of) => Object.entries(of).map(([name, count]) => `${count} ${nam
 /* What a run said until so much work. */
 function read(records, endpoints, app, scripts, most) {
   const [named, usable, wrong, bodies, lacks] = [new Map(), new Set(), new Set(), new Set(), new Map()];
-  const [lists, picked, bestOf, fields] = [new Set(), [], new Map(), new Map()];
+  const [lists, picked, whole, bestOf, fields] = [new Set(), [], [], new Map(), new Map()];
   const takes = new Set(endpoints.filter((of) => of[2]).map((of) => `${of[0]} ${of[1]}`));
   for (const record of records.filter((of) => of.at <= most)) {
     const segments = pathOf(record);
@@ -236,10 +240,11 @@ function read(records, endpoints, app, scripts, most) {
     const now = saysMost({ record, says });
     if (now[0] > was[0] || (now[0] === was[0] && now[1] > was[1])) bestOf.set(best, { record, says });
     if ((record.body ?? !takes.has(best)) && runsOf(record.body).every((of) => !of.from.length || !!of.text)) {
-      if (segments.every((of) => of.isKnown)) usable.add(best);
+      const isEmpty = ['{}', '[]'].includes(says.json);
+      if (segments.every((of) => of.isKnown)) whole.push([best, isEmpty]);
       const parts = path.split('/');
       const from = segments.flatMap((of, i) => (of.isKnown ? [] : [parts.slice(0, i + 1).join('/')]));
-      picked.push([best, from]);
+      picked.push([best, from, isEmpty]);
     }
     const lacked = lacking(record, segments, takes.has(best));
     /* A body whose members have names says more than one that is all unknown, and that more than none. */
@@ -247,7 +252,9 @@ function read(records, endpoints, app, scripts, most) {
     if (!lacks.has(best) || rank(lacks.get(best)) > rank(lacked)) lacks.set(best, lacked);
   }
   const bodiless = [...named.keys()].filter((of) => takes.has(of) && !bodies.has(of)).length;
-  const withId = new Set(picked.filter(([, from]) => from.every((of) => lists.has(of))).map(([best]) => best));
+  const isWhole = (of) => !of.at(-1) || !bestOf.get(of[0]).says.values.length;
+  for (const of of whole) if (isWhole(of)) usable.add(of[0]);
+  const withId = new Set(picked.filter((of) => isWhole(of) && of[1].every((path) => lists.has(path))).map(([best]) => best));
   const isSpelled = (of) => {
     const [method, path] = of.split(' ');
     return /\/[^{/]/.test(path.replace(/^(\/(api|v\d+))+(?=\/)/, '')) && spelledAt([method, path], scripts, app.spells).length > 0;

@@ -546,6 +546,12 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     }
     l.heading("When the page sends it");
     l.field("found", plain_words::provenance(a.provenance));
+    if a.is_cut {
+        l.field(
+            "is cut off",
+            "the record is longer than what is read of one: the rest of it is not here",
+        );
+    }
     if let Some(of) = &a.uncalled {
         let said = format!("a call of {of}, which nothing in the page was seen to do");
         l.field("rests on", &said);
@@ -1096,6 +1102,7 @@ pub fn tests_row() -> ApiRow {
         provenance: Provenance::Observed,
         made_up: vec![],
         uncalled: None,
+        is_cut: false,
         strays: 0,
         asked: Default::default(),
         made: None,
