@@ -5,7 +5,7 @@ use crate::interpret::Interpreter;
 use crate::object::{Class, Object, ObjectValue, tag};
 use crate::operate::{self, Kind};
 use crate::property::{Key, array_elements};
-use crate::store::{Name, PLAIN, Store};
+use crate::store::{ENUMERABLE, Name, PLAIN, Store};
 use crate::text;
 use crate::unknown::{self, Question, Unknown, as_unknown};
 use renderer_content::code::Compare;
@@ -248,7 +248,8 @@ pub fn has_none(
 }
 
 /// Has the path say that an object of the text has no member but those that are `known`, or how many more: the name of each is an unknown
-/// that is none of the others, and its value a member that the text at hand lacks. Gives the names of those that it has.
+/// that is none of the others, and its value a member that the text at hand lacks. Gives the names of those that it has, first of the ones that
+/// the page read by name.
 pub fn further(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -260,13 +261,20 @@ pub fn further(
         .as_handle::<{ tag::STATE }, Spot>()
         .expect("an object of JSON has its place");
     let store = interpreter.store;
-    let mut read: Vec<Value> = Vec::new();
+    let (mut read, mut given): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
     let lacks = *mem.get(place).lacks;
     for at in (0..lacks.len()).step_by(2) {
         let kept = lacks.get(mem, at).expect("a key");
         let key = Key::from_kept(kept);
-        if !read.contains(&kept) && interpreter.own(mem, object, key).is_none() {
+        if read.contains(&kept) {
+            continue;
+        }
+        if interpreter.own(mem, object, key).is_none() {
             has_none(interpreter, mem, object, key)?;
+        }
+        let own = interpreter.own(mem, object, key);
+        if own.is_some_and(|own| own.has(ENUMERABLE)) {
+            given.push(kept);
         }
         read.push(kept);
     }
@@ -298,7 +306,7 @@ pub fn further(
     }
     let of = mem.get(place);
     let names = (0..of.length).filter_map(|i| of.further.get(mem, 2 * i));
-    Ok(names.collect())
+    Ok(given.into_iter().chain(names).collect())
 }
 
 /// An unknown text that is none of these keys. Its example is the first letter, or letters, that none of them is.
