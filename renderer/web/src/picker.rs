@@ -1251,7 +1251,9 @@ fn dresses(s: &mut Step<'_, '_>, colours: Ref<Colours>, document: Ref<Node>) {
             Has::Text(new) => {
                 if states.input_value(r) != *new {
                     let new = text::of_str(s.mem, new);
+                    let was = frame_selection::in_field(store, s.mem, r);
                     control::set_value(s.mem, r, new);
+                    frame_selection::forget(s.interpreter, s.mem, r, was);
                 }
                 continue;
             }
