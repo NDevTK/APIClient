@@ -285,15 +285,23 @@ pub fn to_srgb(color: &Color, grey: bool) -> Vec<Conversion> {
 
 /// The same for a JPEG's or WebP's.
 pub fn of_icc(icc: &[u8], samples: Samples) -> Vec<Conversion> {
-    let fits = |p: &Profile| match samples {
+    icc::parse(icc)
+        .filter(|p| fits(p, samples))
+        .map(|p| conversions(&p))
+        .unwrap_or_default()
+}
+
+fn fits(p: &Profile, samples: Samples) -> bool {
+    match samples {
         Samples::Rgb => p.space == Space::Rgb,
         Samples::Grey => matches!(p.space, Space::Grey | Space::Rgb),
         Samples::Cmyk => p.space == Space::Cmyk,
-    };
-    icc::parse(icc)
-        .filter(fits)
-        .map(|p| conversions(&p))
-        .unwrap_or_default()
+    }
+}
+
+/// Whether bytes are a profile of the samples.
+pub fn is_of(icc: &[u8], samples: Samples) -> bool {
+    icc::parse(icc).is_some_and(|p| fits(&p, samples))
 }
 
 /// The conversions from `p` to sRGB. One that skcms refuses to make is left out, as
