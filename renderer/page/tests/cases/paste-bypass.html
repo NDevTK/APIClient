@@ -1,0 +1,112 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 600x500; move 30 25; press; release; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control; down Control; down c; up c; down v; up v; up Control -->
+<style>#host { position: absolute; top: 0; left: 0; width: 300px; height: 100px }</style>
+<div id=host contenteditable>x</div>
+<script>
+/*print*/
+  // Markup of the known ways past a sanitizer, each pasted into a host that has nothing in it.
+  const all = [
+    "<svg><\/p><style><a id=\"<\/style><img src=1 onerror=x()>\">",
+    "<math><mtext><table><mglyph><style><math><img src=1 onerror=x()>",
+    "<form><math><mtext><\/form><form><mglyph><style><\/math><img src=1 onerror=x()>",
+    "<math><mi><table><mglyph><svg><mtext><textarea><path id=\"<\/textarea><img onerror=x() src=1>\">",
+    "<svg><desc><style><img title=\"<\/style><img src=1 onerror=x()>\"><\/desc><\/svg>",
+    "<svg><title><style><img title=\"<\/style><img src=1 onerror=x()>\"><\/title><\/svg>",
+    "<svg><foreignObject><math><mi><svg><style><img src=1 onerror=x()><\/style><\/svg>",
+    "<math><annotation-xml encoding='text/html'><style><img title=\"<\/style><img src=1 onerror=x()>\"><\/annotation-xml><\/math>",
+    "<noscript><p title=\"<\/noscript><img src=1 onerror=x()>\"><\/noscript>",
+    "<xmp><p title=\"<\/xmp><img src=1 onerror=x()>\"><\/xmp>",
+    "<noembed><p title=\"<\/noembed><img src=1 onerror=x()>\"><\/noembed>",
+    "<noframes><p title=\"<\/noframes><img src=1 onerror=x()>\"><\/noframes>",
+    "<textarea><p title=\"<\/textarea><img src=1 onerror=x()>\"><\/textarea>",
+    "<title><p title=\"<\/title><img src=1 onerror=x()>\"><\/title>",
+    "<iframe><p title=\"<\/iframe><img src=1 onerror=x()>\"><\/iframe>",
+    "<select><style><p title=\"<\/style><img src=1 onerror=x()>\"><\/style><\/select>",
+    "<template><template><img src=1 onerror=x()><script>x()<\/script><\/template><a href='javascript:x()'>a<\/a><\/template>",
+    "<div><template shadowrootmode=open><img src=1 onerror=x()><script>x()<\/script><\/template>a<\/div>",
+    "<\u0021--><img src=1 onerror=x()>-->",
+    "<\u0021--a--!><img src=1 onerror=x()>",
+    "<![CDATA[<img src=1 onerror=x()>]]>",
+    "<svg><![CDATA[<img src=1 onerror=x()>]]><\/svg>",
+    "<\u0021--webkit-fragment-marker--><img src=1 onerror=x()>a",
+    "a<\u0021--webkit-fragment-marker-->b<\u0021--webkit-fragment-marker-->c",
+    "<p title='<\u0021--webkit-fragment-marker-->'>a<\/p>",
+    "a<\u0021--EndFragment--><img src=1 onerror=x()>",
+    "<svg><a><animate attributeName=href values='javascript:x()' /><text>a<\/text><\/a><\/svg>",
+    "<svg><a xlink:href='#a'><set attributeName='xlink:href' to='javascript:x()' /><text>a<\/text><\/a><\/svg>",
+    "<svg><a><animate attributeName=href from=a to='#a' by='javascript:x()' /><\/a><\/svg>",
+    "<svg xmlns:a='http://www.w3.org/1999/xlink'><a a:href='javascript:x()'><text>a<\/text><\/a><\/svg>",
+    "<svg><use xlink:href='https://a.test/a.svg#a' /><\/svg>",
+    "<svg><use href=\"data:image/svg+xml,&lt;svg id='x' xmlns='http://www.w3.org/2000/svg'>&lt;image href='1' onerror='x()'/>&lt;/svg>#x\" /><\/svg>",
+    "<svg><use href='#a'><set attributeName=href to='https://a.test/a.svg#a' /><\/use><\/svg>",
+    "<svg onload=x()><circle r=1 onbegin=x() /><\/svg>",
+    "<svg><script href='data:text/javascript,x()' /><\/svg>a",
+    "<svg><script>x()<\/script><g><script xlink:href=a /><\/g><\/svg>",
+    "<math><mi onclick=x()>a<\/mi><\/math>",
+    "<a href='&#1;javascript:x()'>a<\/a>",
+    "<a href='java&Tab;scr&NewLine;ipt&colon;x()'>a<\/a>",
+    "<a href='JaVaScRiPt:x()'>a<\/a>",
+    "<a href='\u00a0javascript:x()'>a<\/a>",
+    "<a xlink:href='javascript:x()'>a<\/a>",
+    "<area href='javascript:x()'>a",
+    "<form action='javascript:x()'><input type=submit formaction=' javascript:x()'><\/form>",
+    "<iframe src='javascript:x()'><\/iframe><iframe src='data:text/html,a'><\/iframe>",
+    "<iframe srcdoc='<b>a<\/b>' sandbox><\/iframe>",
+    "<object data='javascript:x()'><param name=src value='javascript:x()'>a<\/object>",
+    "<embed src='javascript:x()'><applet code=a>a<\/applet>",
+    "<b ONCLICK=x() onfoo=x() on=x() on-a=x() data-onclick=x()>a<\/b>",
+    "<b/onclick=x()//a>a<\/b>",
+    "<button is=x-b onclick=x()>a<\/button>",
+    "<b style='background:url(javascript:x());behavior:url(a);-moz-binding:url(a)'>a<\/b>",
+    "<style>@import 'data:text/css,*{color:red}'; b{background:url('javascript:x()')}<\/style><b>a<\/b>",
+    "<style>b::before{content:url(https://a.test/a)}<\/style><b>a<\/b>",
+    "<base href='javascript:x()//'><a href='/a'>a<\/a>",
+    "<link rel=stylesheet href='data:text/css,*{color:red}'><link rel=prefetch href='https://a.test/'>a",
+    "<div><meta http-equiv=refresh content='0;url=javascript:x()'><meta http-equiv=Content-Security-Policy content=\"default-src 'none'\">a<\/div>",
+    "<form name=getElementById><input name=body>a<\/form>",
+    "<img src=1 srcset='https://a.test/a 1x' longdesc='javascript:x()' lowsrc='javascript:x()'>",
+    "<img src='javascript:x()'><video poster='javascript:x()' src='javascript:x()'><\/video><audio src=a onerror=x()><\/audio>",
+    "<body background='javascript:x()' onpageshow=x()>a",
+    "<table background='javascript:x()'><td background='javascript:x()'>a<\/table>",
+    "<a ping='https://a.test/' href='https://a.test/' target=_blank>a<\/a>",
+    "<blockquote cite='javascript:x()'><q cite='javascript:x()'>a<\/q><\/blockquote><del cite='javascript:x()'>b<\/del>",
+    "<b popover id=a onbeforetoggle=x()>a<\/b><button popovertarget=a>b<\/button>",
+    "<img src=1 onerror=x()",
+    "<b",
+    "<\/script><img src=1 onerror=x()>",
+    "\0<scr\0ipt>x()<\/script>a",
+    '<div>'.repeat(510) + '<svg><title><style><a id="</style><img src=1 onerror=x()>">',
+    '<div>'.repeat(506) + '<table><caption><svg><title><table><caption></caption></table></title><style><a id="</style><img src=1 onerror=x()>"></a></style></svg></caption></table>',
+    '<b>'.repeat(520) + '<img src=1 onerror=x()>a',
+    '<!--webkit-fragment-marker-->'.repeat(20) + 'a',
+  ];
+  const host = document.getElementById('host');
+  let ran = 0, now;
+  window.x = () => ran++;
+  const bad = (root, found = []) => {
+    for (const of of root.querySelectorAll('*')) {
+      if (/^(script|object|embed|applet|base|link|meta|frame)$/i.test(of.localName)) found.push(of.localName);
+      for (const { name, value } of of.attributes) {
+        const is_address = value.replace(/[\0- ]/g, '').toLowerCase().includes('javascript:');
+        if (/^on/i.test(name) || name === 'srcdoc' || is_address) found.push(`${of.localName} ${name}`);
+      }
+      if (of.localName === 'template') bad(of.content, found);
+      if (of.shadowRoot) bad(of.shadowRoot, found);
+    }
+    return found;
+  };
+  addEventListener('copy', (e) => {
+    now = all.shift();
+    host.textContent = '';
+    getSelection().setPosition(host, 0);
+    e.clipboardData.setData('text/html', now);
+    e.clipboardData.setData('text/plain', 'PLAIN');
+    e.preventDefault();
+  });
+  const short = (text) => text.length > 700 ? `${text.length} units` : JSON.stringify(text);
+  addEventListener('keyup', (e) => {
+    if (e.key !== 'v') return;
+    print(`${short(now)} == ${short(host.innerHTML)} left: ${bad(host).join(', ') || 'none'} ran: ${ran}`);
+  });
+</script>

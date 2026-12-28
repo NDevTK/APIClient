@@ -102,21 +102,24 @@ fn make(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Object> {
     platform::make(interpreter, mem, Home::DataTransfer, state)
 }
 
-/// The one of an act of the person's, with a text of a type if there is one.
+/// The one of an act of the person's, with these texts by their types.
 pub fn with(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    text: Option<(&str, &str)>,
+    texts: &[(&str, &str)],
 ) -> Ref<Object> {
     let object = make(interpreter, mem);
     let r = of(mem, object);
     mem.edit(r).is_of_act = 1;
-    if let Some((kind, data)) = text {
+    let entry = |(kind, data): &(&str, &str)| {
         let kind = Value::name(interpreter.store.name(kind).0);
         let row = [kind, text::of_str(mem, data)];
         let row = List::default().extend(mem, row);
-        let entry = Row::value(Row::of(mem, row));
-        becomes(mem, r, &[entry]);
+        Row::value(Row::of(mem, row))
+    };
+    let entries: Vec<Value> = texts.iter().map(entry).collect();
+    if !entries.is_empty() {
+        becomes(mem, r, &entries);
     }
     object
 }

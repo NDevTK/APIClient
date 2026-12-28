@@ -8,8 +8,8 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Edit, File, Key, Keys, Pages, Pointer, TextPiece, Visit,
-    Window,
+    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Pointer, TextPiece,
+    Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -64,7 +64,7 @@ pub enum Input {
     },
     PickerRefused(u32),
     /// See `Changed::Pastes`.
-    Pastes(String),
+    Pastes(Clip),
     /// See `Changed::Finds`, and the two behind it.
     Finds {
         window: u32,
@@ -190,7 +190,7 @@ impl Input {
                 document: *document,
                 size: *size,
             },
-            Input::Pastes(text) => Changed::Pastes(text),
+            Input::Pastes(clip) => Changed::Pastes(clip),
             Input::Finds {
                 window,
                 number,

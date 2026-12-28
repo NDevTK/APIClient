@@ -71,6 +71,7 @@ pub fn begin(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>
             // §7.5.4: "Set document's mode to "no-quirks"", and no doctype says so; nor does one of a text in an `iframe`.
             keeps_mode: comes != Comes::Html || frames::is_srcdoc(interpreter, mem),
             shadow_roots: true,
+            is_inert: false,
         };
         html = Parser::new(mem, start);
         if comes == Comes::Html {

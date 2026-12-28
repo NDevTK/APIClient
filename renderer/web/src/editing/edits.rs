@@ -18,6 +18,7 @@ use crate::editing::undo;
 use crate::element;
 use crate::event;
 use crate::focus;
+use crate::markup;
 use crate::member::web;
 use crate::state::States;
 use crate::target::OUTSIDE;
@@ -208,7 +209,7 @@ pub fn host_of(states: States<'_>, place: Place) -> Option<Ref<Node>> {
 }
 
 /// Whether only a text is edited in a host, and none of its elements.
-fn is_plain(states: States<'_>, host: Ref<Node>) -> bool {
+pub(super) fn is_plain(states: States<'_>, host: Ref<Node>) -> bool {
     states.keyword(host, "contenteditable") == "plaintext-only"
 }
 
@@ -355,6 +356,8 @@ fn with<R>(
 struct Given {
     text: Vec<u16>,
     nodes: Vec<Ref<Node>>,
+    /// A paste is of the nodes, and not of the text.
+    is_markup: bool,
 }
 
 /// Works a command out in the host.
@@ -409,7 +412,11 @@ impl Command<'_> {
 
     /// Does one, and says whether there was anything to do it at.
     fn does(&mut self, kind: Kind, given: &Given, to: Option<Spot>) -> bool {
-        let Given { text: given, nodes } = given;
+        let Given {
+            text: given,
+            nodes,
+            is_markup,
+        } = given;
         if self.draft.canonical(self.at[0]).is_none() {
             return false;
         }
@@ -432,9 +439,13 @@ impl Command<'_> {
             Kind::Unlink => return self.unlink(),
             Kind::Cut => self.delete_selection(),
             Kind::Paste => {
-                let fragment = self.fragment_of(given);
+                let fragment = match is_markup {
+                    true => self.fragment_from(nodes),
+                    false => self.fragment_of(given),
+                };
+                // Markup has its own look, and a text that of its place.
                 let how = How {
-                    matches: true,
+                    matches: !is_markup,
                     is_paste: true,
                 };
                 self.replaces(fragment, how);
@@ -743,12 +754,21 @@ pub fn applies(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// The `data` and the `dataTransfer` of its events: Input Events Level 2 §4.1.3 and §4.1.4.
-fn carried(s: &mut Step<'_, '_>, kind: Kind, data: Value, is_plain: bool) -> [Value; 2] {
-    if kind != Kind::Paste || is_plain {
+fn carried(
+    s: &mut Step<'_, '_>,
+    data: Value,
+    pasted: Option<[Value; 3]>,
+    is_plain: bool,
+) -> [Value; 2] {
+    let (Some(pasted), false) = (pasted, is_plain) else {
         return [data, Value::NULL];
-    }
-    let text = text::whole(s.interpreter.store, s.mem, data).to_string();
-    let made = data_transfer::with(s.interpreter, s.mem, Some(("text/plain", &text)));
+    };
+    let forms = [("text/plain", pasted[0]), ("text/html", pasted[1])];
+    let forms = forms.into_iter().filter(|of| of.1 != Value::NULL);
+    let whole = |of: Value| text::whole(s.interpreter.store, s.mem, of).to_string();
+    let forms: Vec<_> = forms.map(|(kind, of)| (kind, whole(of))).collect();
+    let forms: Vec<_> = forms.iter().map(|(kind, of)| (*kind, &of[..])).collect();
+    let made = data_transfer::with(s.interpreter, s.mem, &forms);
     [Value::NULL, Value::object(made)]
 }
 
@@ -810,6 +830,12 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
         data => data,
     };
     let mut nodes = Vec::new();
+    // What a paste brings: the text, the markup as it came, and what is left of that, or null for what there is none of.
+    let pasted = (kind == Kind::Paste).then(|| {
+        let cells = *s.mem.get(Row::at(data)).cells;
+        [0, 1, 2].map(|at| cells.get(s.mem, at).expect("three forms"))
+    });
+    let data = pasted.map_or(data, |forms| forms[0]);
     let mut given = match (data, kind) {
         (Value::NULL, _) => Vec::new(),
         (data, Kind::InsertHtml) => {
@@ -842,7 +868,25 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 if by_script => s.to(BEGINS),
         BEGINS if !by_script && s.at(GOT) == Value::FALSE => Next::Return(Value::FALSE),
-        BEGINS => s.give(PART, Value::int(0), PLANS),
+        BEGINS => {
+            s.set(PART, Value::int(0));
+            s.set(NODES, Value::HOLE);
+            match pasted.map_or(Value::NULL, |forms| forms[2]) {
+                Value::NULL => s.to(PLANS),
+                markup => {
+                    let page = window::document(s.interpreter, s.mem);
+                    let context = markup::body_of(s, page);
+                    let given = [
+                        context,
+                        Value::object(page),
+                        markup,
+                        Value::NULL,
+                        Value::FALSE,
+                    ];
+                    s.run(web(store).parse, given, NODES, PLANS)
+                }
+            }
+        }
         PLANS if count > 1 && part % 2 == 0 && given.is_empty() => s.to(DONE),
         0 | PLANS => {
             let Some((host, chosen)) = host(s.interpreter, s.mem).zip(chosen(s)) else {
@@ -855,7 +899,16 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
             if is_plain && kind == Kind::InsertParagraph {
                 kind = Kind::InsertLineBreak;
             }
-            let given = Given { text: given, nodes };
+            let fragment = node::of_value(s.at(NODES)).some();
+            let fragment = fragment.filter(|_| pasted.is_some() && s.stage() == PLANS);
+            if let Some(fragment) = fragment {
+                nodes = node::children(s.mem, fragment).collect();
+            }
+            let given = Given {
+                text: given,
+                nodes,
+                is_markup: fragment.is_some(),
+            };
             let Some(plan) = need!(plan(s, kind, host, chosen, &given)) else {
                 return Next::Return(Value::FALSE);
             };
@@ -877,7 +930,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
                     takes[0] = takes[1];
                 }
                 let cancelable = event::flag::CANCELABLE;
-                let carried = carried(s, kind, data, is_plain);
+                let carried = carried(s, data, pasted, is_plain);
                 let event = event(
                     s,
                     "beforeinput",
@@ -986,7 +1039,7 @@ pub fn does(s: &mut Step<'_, '_>) -> Next {
             let is_plain = is_plain(States { store, mem: s.mem }, host);
             let carried = match kind {
                 Kind::InsertText | Kind::Paste | Kind::CreateLink => {
-                    carried(s, kind, data, is_plain)
+                    carried(s, data, pasted, is_plain)
                 }
                 _ => [Value::NULL; 2],
             };

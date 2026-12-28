@@ -20,18 +20,29 @@ pub enum Selection {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Contents {
     pub text: Option<String>,
+    pub html: Option<Markup>,
+}
+
+/// Markup as the program that put it there wrote it: nobody but a renderer reads what is in it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Markup {
+    pub text: String,
+    /// From which unit of UTF-16 to which it was copied, with what is around that for its looks. None for all of it.
+    pub part: Option<[u32; 2]>,
 }
 
 impl Contents {
     pub fn of_text(text: impl Into<String>) -> Contents {
         Contents {
             text: Some(text.into()),
+            html: None,
         }
     }
 }
 
-/// The most bytes of UTF-8 that a form written or read here has.
+/// The most bytes of UTF-8 that a text written or read here has, and that markup has.
 pub const MOST: usize = 1 << 20;
+pub const MOST_MARKUP: usize = 1 << 22;
 
 /// Which contents a holder had as this was made. None where the system does not say.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,7 +69,9 @@ pub(crate) fn is_apart(is_apart: bool) {
 
 /// Has `on` hold this and nothing else, or says why it could not; what was there stays then.
 pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
-    if contents.text.as_ref().is_some_and(|text| text.len() > MOST) {
+    let longest = |of: Option<usize>, most| of.is_some_and(|length| length > most);
+    let html = contents.html.as_ref().map(|html| html.text.len());
+    if longest(contents.text.as_ref().map(String::len), MOST) || longest(html, MOST_MARKUP) {
         return Err("the text is too long".to_owned());
     }
     let mut own = OWN.lock().unwrap_or_else(PoisonError::into_inner);
@@ -95,6 +108,10 @@ pub fn read(on: Selection, of: Stamp, done: impl FnOnce(Contents) + Send + 'stat
 
 /// Who takes what is read.
 type Done = Box<dyn FnOnce(Contents) + Send>;
+
+#[cfg(any(windows, test))]
+#[path = "cf_html.rs"]
+mod cf_html;
 
 #[cfg(target_os = "linux")]
 #[path = "x11_selection.rs"]

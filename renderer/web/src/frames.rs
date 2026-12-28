@@ -574,6 +574,7 @@ fn start(mem: &Mem, document: Ref<Node>) -> Start {
         scripting: node::runs_scripts(mem, document),
         keeps_mode: false,
         shadow_roots: true,
+        is_inert: false,
     }
 }
 

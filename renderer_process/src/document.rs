@@ -4,7 +4,7 @@ use crate::images::{Asked, Files};
 use crate::records::{Texts, renewed, set};
 use crate::visit::{Found, Told, did, done, filled, posted, stored};
 use apiclient_messages::records::Compose;
-use apiclient_messages::visit::{Content, Input as Given, Opens, Size, Stores};
+use apiclient_messages::visit::{self, Content, Input as Given, Opens, Size, Stores};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use encoding::{Decoder, Encoding};
@@ -13,8 +13,8 @@ use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
 use renderer_solver::record::{Better, Question, Record, Sighting};
 use renderer_solver::{
-    Ask, Came, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds, Input, Load, Present,
-    Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
+    Ask, Came, Clip, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds, Input, Load,
+    Present, Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -438,13 +438,18 @@ impl<'s> Document<'s> {
         }
     }
 
-    /// The next bytes of a text that the person pastes.
+    /// The next bytes of what the person pastes.
     pub fn pasted(&mut self, at: u32, bytes: &[u8], last: bool) {
         self.pasted.extend_from_slice(bytes);
         if last {
             let bytes = std::mem::take(&mut self.pasted);
-            let text = String::from_utf8(bytes).expect("the zone brings a text");
-            self.does(at, Input::Pastes(text));
+            let clip = visit::Clip::of(&bytes).expect("the zone says what it brings");
+            let clip = Clip {
+                text: clip.text.map(|text| text.to_string()),
+                html: clip.html.map(|html| html.to_string()),
+                part: clip.part,
+            };
+            self.does(at, Input::Pastes(clip));
         }
     }
 

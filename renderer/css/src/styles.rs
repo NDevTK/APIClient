@@ -744,7 +744,7 @@ fn flow(mode: &Computed, direction: &Computed) -> cascade::Flow {
 
 /// css-fonts-4 §2.5.1 Absolute Size Keywords, from `xx-small` to `xxx-large`, as Chrome 159 has them for a `medium` of 16 and of 13
 /// pixels.
-const SIZES: [&str; 8] = [
+pub(crate) const SIZES: [&str; 8] = [
     "xx-small",
     "x-small",
     "small",
