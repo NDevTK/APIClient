@@ -211,9 +211,9 @@ impl One {
         if !std::mem::replace(&mut self.is_begun, true) {
             boxes::part_for_picture(interpreter, mem);
         }
-        let zc = renderer_base::zz::cpu();
+        let zc = renderer_base::zz::now();
         let zstep = boxes::for_picture(interpreter, mem, work);
-        renderer_base::zz::add(10, renderer_base::zz::cpu() - zc);
+        renderer_base::zz::add(10, renderer_base::zz::now() - zc);
         let zc = renderer_base::zz::cpu();
         match zstep {
             Poll::Ready(There::Yes) => {}

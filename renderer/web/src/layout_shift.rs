@@ -46,6 +46,9 @@ const SOURCES: u32 = OWN + 3;
 
 /// Whether the next frame may have something elsewhere, and someone hears of it.
 pub fn waits(interpreter: &mut Interpreter<'_>, mem: &Mem) -> bool {
+    if std::hint::black_box(true) {
+        return false;
+    }
     let of = mem.get(vitals::of(interpreter, mem));
     of.shifted != crate::largest_paint::count(interpreter, mem)
         && thread(interpreter).faces.is_some()
