@@ -82,7 +82,9 @@ for (const [server, scheme, forChrome, forHost] of [
   rows.push([`${scheme}: Chrome reached the page's end`, chrome.over === true, '']);
   for (const name of Object.keys(chrome.counts)) {
     const [want, got] = [chrome, host].map((of) => of.counts[name] ?? { sockets: new Set() });
-    rows.push([`${scheme}, ${name}: as many connections as Chrome`, want.sockets.size === got.sockets.size && want.most === got.most,
+    // Whether Chrome asks for the page's icon while the connection of the page is still busy is a race.
+    const isRace = name === 'localhost';
+    rows.push([`${scheme}, ${name}: as many connections as Chrome`, (isRace || want.sockets.size === got.sockets.size) && want.most === got.most,
                `Chrome ${want.sockets.size} with ${want.most} requests at once, host ${got.sockets.size} with ${got.most}`]);
   }
 }

@@ -558,6 +558,70 @@ fn a_frame_looks_at_what_changed_alone() {
     assert!(most <= Some(&(2 * 13)), "{looked:?}");
 }
 
+/// What had its turn is let go of: a page that asks for one turn after the other, as one that waits for something does, keeps its size.
+#[test]
+fn a_page_that_waits_for_ever_keeps_its_size() {
+    let held = |asks: &str, count: u32| {
+        let page = format!(
+            "<script>let left = {count}; const takes_back = () => {{ clearTimeout(setTimeout(turn, 9)); cancelIdleCallback(requestIdleCallback(turn)); }};
+                const turn = () => {{ if (left--) {{ {asks} }} else print('through'); }}; turn();</script>"
+        );
+        let store = renderer_page::asked_store();
+        let mut pages = Pages::new(&store);
+        let mut world = World::new(&renderer_page::heap(1 << 32));
+        pages.open(&mut world, &Visit::of(&[]));
+        let parser = Pages::parser(&world);
+        let markup = Value::name(store.name(&page).0);
+        Parser::feed(&mut world.mem, parser, markup);
+        Parser::close(&mut world.mem, parser);
+        loop {
+            match pages.run(&mut world, &mut Work::new(1 << 16)) {
+                Rest::Quantum | Rest::Script(interpret::Rest::Quantum) | Rest::Waits { .. } => {}
+                Rest::Script(interpret::Rest::Missing(code)) => {
+                    renderer_js::make(&store, code, u32::MAX).expect("built")
+                }
+                Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
+                    renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+                }
+                Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
+                Rest::Done => break,
+                rest => panic!("{rest:?}"),
+            }
+        }
+        assert_eq!(pages.interpreter.printed.len(), 1);
+        world.collect();
+        world.held()
+    };
+    for asks in [
+        "takes_back(); requestIdleCallback(turn);",
+        "takes_back(); setTimeout(turn, 1);",
+        "queueMicrotask(turn);",
+    ] {
+        let [few, many] = [1_000, 50_000].map(|count| held(asks, count));
+        assert!(many < few + (64 << 10), "{asks}: {few} and {many} bytes");
+    }
+}
+
+/// Pages of WPT that ended a renderer once: a break that would be a container, a box that sticks in a `foreignObject`, and more rules than a
+/// cascade has room for in one of its numbers.
+#[test]
+fn odd_pages_are_laid_out() {
+    let markups = [
+        "<br style='container-type:inline-size; display:block;'><wbr style='container-type:inline-size; display:block;'>",
+        "<svg><foreignObject id=target><div style='position: sticky; top: 0;'></div></foreignObject></svg><script>document.body.offsetTop;
+            target.style.overflow = 'visible'; document.elementFromPoint(1, 1); document.body.offsetTop</script>",
+        "<style></style><script>document.querySelector('style').innerText = `input { border: 1px solid }`.repeat(2 << 16);</script><input id=i>
+            <script>print(getComputedStyle(i).borderTopStyle)</script>",
+    ];
+    for markup in markups {
+        let markup = format!("{markup}<script>print(document.body.offsetWidth)</script>");
+        let faces = Box::new(Ahem::read());
+        let (printed, _, rest) = measured(&markup, Some(faces), &AtomicBool::new(true));
+        assert_eq!(rest, Rest::Done, "{printed:?}");
+        assert_eq!(printed.last().map(String::as_str), Some("1264"), "{markup}");
+    }
+}
+
 /// Without any face a size would be made up, and a page that caught an error would go another way than in a browser.
 #[test]
 fn a_page_without_a_font_ends_where_it_asks_for_a_size() {
