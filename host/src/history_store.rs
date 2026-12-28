@@ -1,19 +1,71 @@
 //! The pages that the person visited, which the address bar proposes and the list of them shows: Chromium's HistoryBackend. The profile keeps
-//! them in one file that grows by a line for each visit, and is written anew without what is old as the host opens it. Nothing of it leaves the
-//! machine, and no renderer is told of it.
+//! them in one file that grows by a line for each visit, and is written anew without what is of no use any more. Nothing of it leaves the machine,
+//! and no renderer is told of it. How much a page may have it keep is in `Budget`.
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const MAGIC: &str = "apiclient-history/1";
 
 /// How long a visit is kept: ExpireHistoryBackend's 90 days, in seconds.
 const KEPT: u64 = 90 * 24 * 60 * 60;
 
-/// How long the title of a page is that is kept, in chars: history::kMaxTitleLength.
-const LONGEST_TITLE: usize = 4096;
+/// How long an address is that is kept: content::kMaxURLDisplayChars, all that a person would see of it.
+const LONGEST_ADDRESS: usize = 32 * 1024;
+
+/// How large the file is before it is written anew for the first time, and after that it is so once it is twice as large as then.
+const ROOM: u64 = 256 * 1024;
+
+/// What the history keeps of a tab without an act of the person's, whatever its page or its renderer says. Chrome 159 keeps each visit, and has
+/// a page make two hundred entries in ten seconds and no more (NavigationRateLimiter), which is no bound for a disk. The entries of the tab, by
+/// which the person goes back, are not held by this.
+#[derive(Default)]
+pub struct Budget {
+    /// How many visits since the last act.
+    visits: u32,
+    /// How many titles the page of the last visit had, and since when it is loaded: HistoryTabHelper::TitleWasSet.
+    titles: u32,
+    loaded: Option<Instant>,
+}
+
+impl Budget {
+    const VISITS: u32 = 10;
+    /// history::kMaxTitleChanges, and GetTitleSettingWindow behind the load.
+    const TITLES: u32 = 10;
+    const TITLED: Duration = Duration::from_secs(5);
+
+    /// The person did something in the tab.
+    pub fn acts(&mut self) {
+        self.visits = 0;
+    }
+
+    pub fn is_loaded(&mut self, now: Instant) {
+        self.loaded = Some(now);
+    }
+
+    /// Whether the tab may have one more visit kept.
+    pub fn has_visit(&mut self) -> bool {
+        let is_one = self.visits < Self::VISITS;
+        if is_one {
+            *self = Budget {
+                visits: self.visits + 1,
+                ..Budget::default()
+            };
+        }
+        is_one
+    }
+
+    /// Whether its page may have one more title kept.
+    pub fn has_title(&mut self, now: Instant) -> bool {
+        let is_late = |at| now.saturating_duration_since(at) >= Self::TITLED;
+        let is_one = self.titles < Self::TITLES && !self.loaded.is_some_and(is_late);
+        self.titles += u32::from(is_one);
+        is_one
+    }
+}
 
 /// The time by the clock of the machine, in seconds of 1970.
 pub fn now() -> u64 {
@@ -44,6 +96,9 @@ pub struct HistoryStore {
     all: BTreeMap<String, Page>,
     /// The end of the file, once something was added to it.
     file: Option<File>,
+    /// How many bytes that has, and with how many it is written anew.
+    size: u64,
+    most: u64,
 }
 
 /// A line of the file: a visit with its time and whether the address was typed, the title of an address, or that nothing of it is kept.
@@ -94,6 +149,8 @@ impl HistoryStore {
             path: path.to_owned(),
             all: BTreeMap::new(),
             file: None,
+            size: text.len() as u64,
+            most: ROOM.max(2 * text.len() as u64),
         };
         let whole = text.rsplit_once('\n').map_or("", |(whole, _)| whole);
         let mut lines = whole.lines();
@@ -141,6 +198,8 @@ impl HistoryStore {
             }
             Line::Title(address, &page.title).write(&mut text);
         }
+        self.size = text.len() as u64;
+        self.most = ROOM.max(2 * self.size);
         let new = self.path.with_extension("new");
         std::fs::write(&new, text)
             .and_then(|()| std::fs::rename(&new, &self.path))
@@ -150,11 +209,15 @@ impl HistoryStore {
 
     fn adds(&mut self, line: &Line<'_>) {
         self.takes(line, 0);
+        if self.size > self.most {
+            return self.writes_anew();
+        }
         let mut text = String::new();
         if !self.path.exists() {
             text = format!("{MAGIC}\n");
         }
         line.write(&mut text);
+        self.size += text.len() as u64;
         let path = &self.path;
         let file = self.file.get_or_insert_with(|| {
             let file = OpenOptions::new().append(true).create(true).open(path);
@@ -164,9 +227,11 @@ impl HistoryStore {
             .unwrap_or_else(|e| panic!("{} cannot be written: {e}", path.display()));
     }
 
-    /// The person came to a page. HistoryTabHelper and CanAddURLToHistory: only what they can ask a server for once more is kept.
+    /// The person came to a page. HistoryTabHelper and CanAddURLToHistory: only what they can ask a server for once more is kept, and one that
+    /// is no longer than `LONGEST_ADDRESS`.
     pub fn visits(&mut self, address: &str, is_typed: bool, now: u64) {
-        if address.starts_with("http://") || address.starts_with("https://") {
+        let is_short = address.len() <= LONGEST_ADDRESS;
+        if is_short && (address.starts_with("http://") || address.starts_with("https://")) {
             debug_assert!(!address.contains(['\t', '\n']), "a parsed URL has none");
             self.adds(&Line::Visit(now, is_typed, address));
         }
@@ -177,7 +242,6 @@ impl HistoryStore {
         let title: String = title
             .chars()
             .map(|c| if c.is_control() { ' ' } else { c })
-            .take(LONGEST_TITLE)
             .collect();
         let title = title.trim();
         if self
@@ -210,6 +274,46 @@ impl HistoryStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_has_only_so_much_kept() {
+        let (mut budget, now) = (Budget::default(), Instant::now());
+        assert!(budget.has_visit());
+        let titled = |budget: &mut Budget, at: Duration| {
+            let all = (0..10_000).filter(|_| budget.has_title(now + at));
+            all.count()
+        };
+        assert_eq!(titled(&mut budget, Duration::ZERO), 10);
+        assert_eq!((0..10_000).filter(|_| budget.has_visit()).count(), 9);
+        budget.is_loaded(now);
+        assert_eq!(titled(&mut budget, Duration::from_secs(5)), 0);
+        assert_eq!(titled(&mut budget, Duration::from_secs(4)), 10);
+        budget.acts();
+        assert_eq!(titled(&mut budget, Duration::ZERO), 0);
+        assert!(budget.has_visit());
+        assert_eq!(titled(&mut budget, Duration::from_secs(60)), 10);
+    }
+
+    #[test]
+    fn the_file_is_written_anew_while_it_grows() {
+        let path = std::env::temp_dir().join(format!("history-anew-{}", std::process::id()));
+        let mut store = HistoryStore::at(&path, 0);
+        store.visits("https://a.test/", true, 5);
+        store.visits(
+            &format!("https://a.test/{}", "a".repeat(LONGEST_ADDRESS)),
+            true,
+            5,
+        );
+        for i in 0..2000 {
+            store.is_titled("https://a.test/", &format!("{i}{}", "x".repeat(1000)));
+        }
+        let size = std::fs::metadata(&path).expect("it was written").len();
+        assert!(size <= ROOM + 2000, "{size}");
+        let again = HistoryStore::at(&path, 6);
+        assert!(again.pages().eq(store.pages()));
+        assert_eq!(again.pages().count(), 1);
+        std::fs::remove_file(&path).expect("it was written");
+    }
 
     #[test]
     fn what_was_visited_is_there_again() {
