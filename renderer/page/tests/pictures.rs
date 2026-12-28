@@ -323,6 +323,12 @@ fn the_parts_of_controls_are_drawn_in_both_schemes() {
 }
 
 #[test]
+fn colours_have_their_swatches() {
+    let markup = include_str!("pictures/colours.html");
+    check(markup, include_str!("pictures/colours.txt"), 14);
+}
+
+#[test]
 fn dates_and_times_have_their_fields() {
     let markup = include_str!("pictures/dates.html");
     check(markup, include_str!("pictures/dates.txt"), 14);
@@ -437,4 +443,10 @@ fn the_words_of_a_person_are_found_and_drawn_over() {
     };
     assert_eq!([at(5, 4), at(5, 12), at(35, 8)], [ORANGE, [0; 3], [255; 3]]);
     assert_eq!([at(135, 4), at(135, 1)], [YELLOW, [255; 3]]);
+}
+
+#[test]
+fn a_field_with_suggestions_has_its_arrow() {
+    let markup = include_str!("pictures/listed.html");
+    check(markup, include_str!("pictures/listed.txt"), 14);
 }

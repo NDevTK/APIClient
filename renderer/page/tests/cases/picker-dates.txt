@@ -1,0 +1,202 @@
+# Google Chrome for Testing 159.0.8154.112
+0 date NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; empty NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; near NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; month NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; week NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; time NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; steps NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; fine NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; both NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; text NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; read InvalidStateError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on immutable controls.; off InvalidStateError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on immutable controls.; box NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.; held InvalidStateError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on immutable controls.
+focus date  "2024-02-29" false FocusEvent false true false
+keyup date Tab "2024-02-29" false KeyboardEvent true true true
+keydown date F4 "2024-02-29" false KeyboardEvent true true true
+input date  "2024-02-28" true Event true true false
+input date  "2024-03-06" true Event true true false
+input date  "2024-04-06" true Event true true false
+input date  "2024-05-06" true Event true true false
+input date  "2024-04-06" true Event true true false
+input date  "2024-04-01" true Event true true false
+input date  "2024-03-01" true Event true true false
+input date  "2024-03-31" true Event true true false
+input date  "2024-04-30" true Event true true false
+input date  "2024-04-23" true Event true true false
+input date  "2024-04-24" true Event true true false
+input date  "2024-02-29" true Event true true false
+keyup date Escape "2024-02-29" false KeyboardEvent true true true
+keydown date F4 "2024-02-29" false KeyboardEvent true true true
+input date  "2024-02-22" true Event true true false
+input date  "2024-03-22" true Event true true false
+input date  "2024-04-22" true Event true true false
+input date  "2024-03-22" true Event true true false
+input date  "2024-02-29" true Event true true false
+keyup date Escape "2024-02-29" false KeyboardEvent true true true
+keydown date F4 "2024-02-29" false KeyboardEvent true true true
+input date  "2024-02-22" true Event true true false
+input date  "2024-03-22" true Event true true false
+input date  "2024-03-23" true Event true true false
+change date  "2024-03-23" false Event true false false
+keyup date Enter "2024-03-23" false KeyboardEvent true true true
+keydown date Tab "2024-03-23" false KeyboardEvent true true true
+keyup date Tab "2024-03-23" false KeyboardEvent true true true
+keydown date Tab "2024-03-23" false KeyboardEvent true true true
+keyup date Tab "2024-03-23" false KeyboardEvent true true true
+keydown date Tab "2024-03-23" false KeyboardEvent true true true
+keyup date Tab "2024-03-23" false KeyboardEvent true true true
+keydown date Tab "2024-03-23" false KeyboardEvent true true true
+blur date  "2024-03-23" false FocusEvent false true false
+focus empty  "" false FocusEvent false true false
+keyup empty Tab "" false KeyboardEvent true true true
+keydown empty   "" false KeyboardEvent true true true
+input empty  "" true Event true true false
+keyup empty Enter "" false KeyboardEvent true true true
+keydown empty F4 "" false KeyboardEvent true true true
+input empty  "2123-01-12" true Event true true false
+input empty  "2123-01-19" true Event true true false
+input empty  "2123-01-20" true Event true true false
+input empty  "2123-01-13" true Event true true false
+input empty  "" true Event true true false
+keyup empty Escape "" false KeyboardEvent true true true
+keydown empty Tab "" false KeyboardEvent true true true
+keyup empty Tab "" false KeyboardEvent true true true
+keydown empty Tab "" false KeyboardEvent true true true
+keyup empty Tab "" false KeyboardEvent true true true
+keydown empty Tab "" false KeyboardEvent true true true
+keyup empty Tab "" false KeyboardEvent true true true
+keydown empty Tab "" false KeyboardEvent true true true
+blur empty  "" false FocusEvent false true false
+focus near  "2024-02-06" false FocusEvent false true false
+keyup near Tab "2024-02-06" false KeyboardEvent true true true
+keydown near F4 "2024-02-06" false KeyboardEvent true true true
+input near  "2024-02-03" true Event true true false
+input near  "2024-02-12" true Event true true false
+input near  "2024-02-21" true Event true true false
+input near  "2024-01-31" true Event true true false
+input near  "2024-03-01" true Event true true false
+input near  "2024-02-06" true Event true true false
+keyup near Escape "2024-02-06" false KeyboardEvent true true true
+keydown near F4 "2024-02-06" false KeyboardEvent true true true
+input near  "2024-01-28" true Event true true false
+change near  "2024-01-28" false Event true false false
+keyup near Enter "2024-01-28" false KeyboardEvent true true true
+keydown near Tab "2024-01-28" false KeyboardEvent true true true
+keyup near Tab "2024-01-28" false KeyboardEvent true true true
+keydown near Tab "2024-01-28" false KeyboardEvent true true true
+keyup near Tab "2024-01-28" false KeyboardEvent true true true
+keydown near Tab "2024-01-28" false KeyboardEvent true true true
+keyup near Tab "2024-01-28" false KeyboardEvent true true true
+keydown near Tab "2024-01-28" false KeyboardEvent true true true
+blur near  "2024-01-28" false FocusEvent false true false
+focus month  "2024-02" false FocusEvent false true false
+keyup month Tab "2024-02" false KeyboardEvent true true true
+keydown month F4 "2024-02" false KeyboardEvent true true true
+input month  "2024-06" true Event true true false
+input month  "2024-05" true Event true true false
+input month  "2025-05" true Event true true false
+input month  "2024-05" true Event true true false
+input month  "2024-01" true Event true true false
+input month  "2024-12" true Event true true false
+input month  "2025-01" true Event true true false
+change month  "2025-01" false Event true false false
+keyup month Enter "2025-01" false KeyboardEvent true true true
+keydown month Tab "2025-01" false KeyboardEvent true true true
+keyup month Tab "2025-01" false KeyboardEvent true true true
+keydown month Tab "2025-01" false KeyboardEvent true true true
+keyup month Tab "2025-01" false KeyboardEvent true true true
+keydown month Tab "2025-01" false KeyboardEvent true true true
+blur month  "2025-01" false FocusEvent false true false
+focus week  "2024-W09" false FocusEvent false true false
+keyup week Tab "2024-W09" false KeyboardEvent true true true
+keydown week F4 "2024-W09" false KeyboardEvent true true true
+input week  "2024-W10" true Event true true false
+input week  "2024-W09" true Event true true false
+input week  "2024-W08" true Event true true false
+input week  "2024-W05" true Event true true false
+input week  "2024-W09" true Event true true false
+input week  "2024-W10" true Event true true false
+input week  "2024-W11" true Event true true false
+input week  "2024-W13" true Event true true false
+input week  "2024-W09" true Event true true false
+input week  "2024-W10" true Event true true false
+input week  "2024-W11" true Event true true false
+input week  "2024-W15" true Event true true false
+input week  "2024-W11" true Event true true false
+input week  "2024-W09" true Event true true false
+keyup week Escape "2024-W09" false KeyboardEvent true true true
+keydown week F4 "2024-W09" false KeyboardEvent true true true
+input week  "2024-W08" true Event true true false
+change week  "2024-W08" false Event true false false
+keyup week Enter "2024-W08" false KeyboardEvent true true true
+keydown week Tab "2024-W08" false KeyboardEvent true true true
+keyup week Tab "2024-W08" false KeyboardEvent true true true
+keydown week Tab "2024-W08" false KeyboardEvent true true true
+keyup week Tab "2024-W08" false KeyboardEvent true true true
+keydown week Tab "2024-W08" false KeyboardEvent true true true
+blur week  "2024-W08" false FocusEvent false true false
+focus time  "13:05" false FocusEvent false true false
+keyup time Tab "13:05" false KeyboardEvent true true true
+keydown time F4 "13:05" false KeyboardEvent true true true
+input time  "14:05" true Event true true false
+input time  "14:04" true Event true true false
+input time  "02:04" true Event true true false
+change time  "02:04" false Event true false false
+keyup time Enter "02:04" false KeyboardEvent true true true
+keydown time Tab "02:04" false KeyboardEvent true true true
+keyup time Tab "02:04" false KeyboardEvent true true true
+keydown time Tab "02:04" false KeyboardEvent true true true
+keyup time Tab "02:04" false KeyboardEvent true true true
+keydown time Tab "02:04" false KeyboardEvent true true true
+keyup time Tab "02:04" false KeyboardEvent true true true
+keydown time Tab "02:04" false KeyboardEvent true true true
+blur time  "02:04" false FocusEvent false true false
+focus steps  "09:10" false FocusEvent false true false
+keyup steps Tab "09:10" false KeyboardEvent true true true
+keydown steps F4 "09:10" false KeyboardEvent true true true
+input steps  "10:10" true Event true true false
+input steps  "11:10" true Event true true false
+input steps  "01:10" true Event true true false
+input steps  "00:10" true Event true true false
+input steps  "11:10" true Event true true false
+input steps  "11:25" true Event true true false
+change steps  "11:25" false Event true false false
+keyup steps Enter "11:25" false KeyboardEvent true true true
+keydown steps Tab "11:25" false KeyboardEvent true true true
+keyup steps Tab "11:25" false KeyboardEvent true true true
+keydown steps Tab "11:25" false KeyboardEvent true true true
+keyup steps Tab "11:25" false KeyboardEvent true true true
+keydown steps Tab "11:25" false KeyboardEvent true true true
+keyup steps Tab "11:25" false KeyboardEvent true true true
+keydown steps Tab "11:25" false KeyboardEvent true true true
+blur steps  "11:25" false FocusEvent false true false
+focus fine  "23:59:58.5" false FocusEvent false true false
+keyup fine Tab "23:59:58.5" false KeyboardEvent true true true
+keydown fine F4 "23:59:58.5" false KeyboardEvent true true true
+input fine  "12:59:58.500" true Event true true false
+input fine  "12:59:59.500" true Event true true false
+input fine  "00:59:59.500" true Event true true false
+input fine  "23:59:58.500" true Event true true false
+change fine  "23:59:58.500" false Event true false false
+keyup fine Escape "23:59:58.500" false KeyboardEvent true true true
+keydown fine Tab "23:59:58.500" false KeyboardEvent true true true
+keyup fine Tab "23:59:58.500" false KeyboardEvent true true true
+keydown fine Tab "23:59:58.500" false KeyboardEvent true true true
+keyup fine Tab "23:59:58.500" false KeyboardEvent true true true
+keydown fine Tab "23:59:58.500" false KeyboardEvent true true true
+keyup fine Tab "23:59:58.500" false KeyboardEvent true true true
+keydown fine Tab "23:59:58.500" false KeyboardEvent true true true
+keyup fine Tab "23:59:58.500" false KeyboardEvent true true true
+keydown fine Tab "23:59:58.500" false KeyboardEvent true true true
+keyup fine Tab "23:59:58.500" false KeyboardEvent true true true
+keydown fine Tab "23:59:58.500" false KeyboardEvent true true true
+blur fine  "23:59:58.500" false FocusEvent false true false
+focus both  "2024-02-29T13:05" false FocusEvent false true false
+keyup both Tab "2024-02-29T13:05" false KeyboardEvent true true true
+keydown both F4 "2024-02-29T13:05" false KeyboardEvent true true true
+input both  "2024-02-28T13:05" true Event true true false
+input both  "2024-02-28T12:05" true Event true true false
+input both  "2024-02-28T12:06" true Event true true false
+change both  "2024-02-28T12:06" false Event true false false
+keyup both Enter "2024-02-28T12:06" false KeyboardEvent true true true
+keydown both a "2024-02-28T12:06" false KeyboardEvent true true true
+keypress both a "2024-02-28T12:06" false KeyboardEvent true true true
+keyup both a "2024-02-28T12:06" false KeyboardEvent true true true
+off InvalidStateError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on immutable controls.; held InvalidStateError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on immutable controls.; read InvalidStateError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() cannot be used on immutable controls.; text shown falsefalse
+box NotAllowedError Failed to execute 'showPicker' on 'HTMLInputElement': HTMLInputElement::showPicker() requires user activation.
+keydown both b "2024-02-28T12:06" false KeyboardEvent true true true
+keypress both b "2024-02-28T12:06" false KeyboardEvent true true true
+keyup both b "2024-02-28T12:06" false KeyboardEvent true true true
+date shown truefalse
+true
+keyup both Escape "2024-02-28T12:06" false KeyboardEvent true true true

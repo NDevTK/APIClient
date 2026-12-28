@@ -225,6 +225,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             text: text.to_string(),
         },
         Given::Stands { .. } => unreachable!("the document takes it: `Document::stands`"),
+        Given::Chosen { .. } => unreachable!("the document takes it: `Document::person`"),
         Given::Key { key } => Input::Key(Typed {
             act: key.act,
             is_down: key.is_down,
@@ -623,6 +624,7 @@ fn happened(of: Happened) -> Option<Did> {
             size: [width, height],
             bar,
             is_rtl,
+            is_loose,
         } => Did::Picks {
             picker: told::Picks {
                 number,
@@ -635,7 +637,17 @@ fn happened(of: Happened) -> Option<Did> {
                 size: Size { width, height },
                 bar,
                 is_rtl,
+                is_loose,
             },
+        },
+        Happened::Chooses {
+            number,
+            accept,
+            is_several,
+        } => Did::Chooses {
+            number,
+            accept: Str::cut(&accept),
+            is_several,
         },
         Happened::PickerGone(picker) => Did::PickerGone { picker },
         Happened::ContentLoaded => Did::ContentLoaded,

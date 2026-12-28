@@ -8,6 +8,7 @@
 use crate::editing::frame_selection::{self, Moves};
 use crate::member::web;
 use crate::person;
+use crate::picker::suggestions;
 use crate::select_type::{self, Does, Fires};
 use crate::state::States;
 use crate::target::OUTSIDE;
@@ -243,11 +244,16 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     let is_date = states.temporal(at).is_some();
     let is_choice = is_date || select_type::is_select(states, at) && !states.is_disabled(at);
     match s.stage() {
-        0 if picker::is_own(s.interpreter, s.mem) => match of.is_down {
+        0 if picker::is_own(s.interpreter, s.mem) && !picker::passes(s) => match of.is_down {
             true => picker::types(s, (&of.key, &of.text), of.keys),
             false => Next::Return(Value::UNDEFINED),
         },
         0 => {
+            match picker::hears(s, &of.key, of.keys, of.is_down) {
+                (_, Some(given)) => return s.run(web(store).picker_suggests, given, GOT, 0),
+                (true, _) => return Next::Return(Value::UNDEFINED),
+                (false, None) => {}
+            }
             // §6.4.2 "activation triggering input event".
             if of.is_down && of.key != "Escape" {
                 window::touches(s.interpreter, s.mem);
@@ -339,7 +345,14 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             if is_far && !of.keys.alt && of.key.eq_ignore_ascii_case("a") {
                 return s.run_last(web(store).selects_all, [Value::object(at)]);
             }
-            match need!(frame_selection::key(s, at, &of.key, of.keys)) {
+            let moves = need!(frame_selection::key(s, at, &of.key, of.keys));
+            let is_arrow = matches!(&of.key[..], "ArrowDown" | "ArrowUp");
+            let states = States { store, mem: s.mem };
+            if is_arrow && of.keys == Keys::default() && suggestions::has(states, at) {
+                let given = [Value::object(at), Value::TRUE];
+                tasks::queue(s.interpreter, s.mem, web(store).picker_offers, given);
+            }
+            match moves {
                 Moves::No => {}
                 Moves::Moved => return Next::Return(Value::UNDEFINED),
                 Moves::Selects => return s.run_last(web(store).selected, [Value::object(at)]),
@@ -390,6 +403,10 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             }
             if !write.goes_into(s.interpreter, s.mem, at) {
                 return Next::Return(Value::UNDEFINED);
+            }
+            if suggestions::has(States { store, mem: s.mem }, at) {
+                let given = [Value::object(at), Value::FALSE];
+                tasks::queue(s.interpreter, s.mem, web(store).picker_offers, given);
             }
             let event = write.event(s, "input", 0);
             s.run(

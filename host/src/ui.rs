@@ -389,6 +389,10 @@ impl Ui {
     /// The document at this place of the window.
     fn over(&self, at: (f64, f64)) -> Area {
         let page = self.front.and_then(|of| self.pages.get(&of));
+        let loose = page.and_then(|of| of.picker.as_ref());
+        if loose.is_some_and(|of| of.offer.is_loose && of.holds(at)) {
+            return Area::Picker;
+        }
         // One that asks something hears nothing before it is answered.
         let is_covered = self.has_dialog() || self.is_over_page(at);
         if self.shows_page() && !is_covered && page.is_some_and(|of| of.page.holds(at)) {
@@ -439,6 +443,14 @@ impl Ui {
         }
         if self.confirming.is_none() && self.has_picker() && self.picks(&input) {
             return self.is_other;
+        }
+        if self.is_loose() && self.over(self.pointer) != Area::Picker {
+            // They are gone as the person does something else, which is the page's all the same.
+            if let Input::PointerButton { pressed: true, .. } | Input::Wheel { .. } | Input::Left =
+                input
+            {
+                self.leaves_picker();
+            }
         }
         if self.confirming.is_none() && self.edge().is_none() && self.dragged.is_none() {
             self.point(&input);
@@ -497,8 +509,13 @@ impl Ui {
                 let moved = match over {
                     Area::Page => self.page().is_some_and(|of| of.turn(at, pixels)),
                     Area::Panel => self.panel.turn(at, pixels),
-                    Area::Picker | Area::Browser => false,
+                    Area::Picker => self.picker().is_some_and(|of| of.view().turn(at, pixels)),
+                    Area::Browser => false,
                 };
+                if self.has_dialog() && delta.1 != 0.0 {
+                    let rows = (delta.1 / 40.0).abs().ceil().copysign(delta.1);
+                    self.act(PersonAct::On(Act::DialogTurn(rows as i32)));
+                }
                 let act = self.hand.wheel(at, delta, modifiers, scale);
                 self.tell(over, &act);
                 self.sees();
@@ -648,9 +665,19 @@ impl Ui {
         self.page()?.picker.as_mut()
     }
 
+    /// Whether there is one that has the pointer wherever that is.
     fn has_picker(&self) -> bool {
+        self.offered().is_some_and(|offer| !offer.is_loose)
+    }
+
+    /// Whether there is one that has it only where it is.
+    fn is_loose(&self) -> bool {
+        self.offered().is_some_and(|offer| offer.is_loose)
+    }
+
+    fn offered(&self) -> Option<&Offer> {
         let page = self.front.and_then(|of| self.pages.get(&of));
-        page.is_some_and(|of| of.picker.is_some())
+        page.and_then(|of| Some(&of.picker.as_ref()?.offer))
     }
 
     /// An input while there is one. Whether nobody else hears of it: as in Chrome 159 on Linux the press that closes the picker does nothing
@@ -752,7 +779,7 @@ impl Ui {
         self.is_other = true;
         let of = offer.as_ref().map(|offer| (offer.of.0, offer.number));
         let front = self.front;
-        let had_one = self.has_picker();
+        let had_pointer = self.has_picker() || self.over(self.pointer) == Area::Picker;
         // One that is asked for meanwhile a confirmation is shown would be over that.
         let offer = offer
             .filter(|_| self.confirming.is_none() && self.shows_page())
@@ -761,13 +788,15 @@ impl Ui {
         if let Some((page, number)) = of {
             let act = match size {
                 Some(size) => {
-                    self.picker_hand = self.hand.handed();
+                    if self.has_picker() {
+                        self.picker_hand = self.hand.handed();
+                    }
                     Picked::Shown(page, number, size)
                 }
                 None => Picked::Left(page, number),
             };
             self.act(PersonAct::Picker(act));
-        } else if had_one {
+        } else if had_pointer {
             self.page_has_pointer();
         }
     }

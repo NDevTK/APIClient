@@ -18,6 +18,7 @@ use crate::svg_load;
 use crate::tree::{self, Mode, PIECE};
 use crate::window;
 use crate::xml_markup;
+use renderer_base::Work;
 use renderer_content::store::Name;
 use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
@@ -198,6 +199,36 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         Rest::Input => unreachable!("the input is closed"),
         Rest::Custom => unreachable!("the elements of a fragment are upgraded"),
     }
+}
+
+/// The same of what the browser itself writes into an element of its own document: a short text without scripts, which nobody else is told of.
+pub fn of_browser(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    context: Ref<Node>,
+    text: &str,
+) -> Ref<Node> {
+    let store = interpreter.store;
+    let start = Start {
+        document: mem.get(context).owner(),
+        scripting: false,
+        keeps_mode: true,
+        shadow_roots: false,
+    };
+    let parser = html(interpreter).fragment(store, mem, context, start);
+    let text = text::of_str(mem, text);
+    Parser::feed(mem, parser, text);
+    Parser::close(mem, parser);
+    let work = &mut Work::new(u32::MAX);
+    let rest = html(interpreter).parse(store, mem, parser, work);
+    debug_assert!(
+        matches!(rest, Rest::Done),
+        "the text is short and has no script"
+    );
+    for new in Parser::take_made(mem, parser) {
+        element::made(interpreter, mem, new);
+    }
+    Parser::root(mem, parser)
 }
 
 /// HTML §8.5.1 The DOMParser interface.

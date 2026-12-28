@@ -21,7 +21,7 @@ use renderer_dom::{Node, QName, Tree, attributes};
 use renderer_heap::{Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
-use renderer_layout::fields::PartName;
+use renderer_layout::fields::{self, Held, Part};
 use renderer_layout::flow::{Layouter, Run, Window};
 use renderer_layout::lines::Faces;
 use renderer_layout::place::Laid;
@@ -289,26 +289,32 @@ impl Source for Styled<'_> {
             self.rules,
             of,
             (element, around),
-            (name, 0),
+            (name, 0, None),
         )
     }
 
-    fn part(
-        &mut self,
-        element: Ref<Node>,
-        ((pseudo, name), _): (PartName, u32),
-        around: &Arc<Style>,
-    ) -> Arc<Style> {
+    fn part(&mut self, element: Ref<Node>, part: &Part, around: &Arc<Style>) -> Arc<Style> {
         let none = Selectors::default();
         let of = self.page.matching(&none, self.plain);
-        let name = pseudo.with(self.page.store.name(name).0);
+        let name = part.name.0.with(self.page.store.name(part.name.1).0);
         self.resolver.pseudo_in(
             &mut self.maker,
             self.rules,
             of,
             (element, around),
-            (name, 0),
+            (name, 0, None),
         )
+    }
+
+    fn holds(&mut self, r: Ref<Node>) -> Vec<Held> {
+        let kind = QName::plain(self.page.store.name("type"));
+        let kind = renderer_dom::attributes::get(self.mem(), r, kind);
+        let kind =
+            kind.map(|kind| renderer_js::text::whole(self.store(), self.mem(), kind).to_string());
+        match kind.as_deref() {
+            Some("color") => fields::swatch("#000000"),
+            _ => Vec::new(),
+        }
     }
 
     fn faces(&self) -> &Arc<PageFaces> {
