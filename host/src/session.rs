@@ -724,20 +724,18 @@ impl Session {
         let Some(mut head) = self.heads.remove(&send) else {
             return false;
         };
-        let is_over = match event {
+        let of = &mut head.response;
+        match event {
             FromStream::Bytes(bytes) => {
-                head.response.body.extend_from_slice(bytes);
+                of.body.extend_from_slice(bytes);
                 self.net.stream_taken(send, bytes.len());
-                false
             }
             // What came of one that was cut off is there: Chrome shows as much.
-            FromStream::Ended(_) => true,
-        };
-        if is_over {
-            head.response.stream = None;
+            FromStream::Ended(length) => {
+                (of.stream, of.length) = (None, length.clone().unwrap_or_default());
+            }
         }
-        let of = &mut head.response;
-        if !is_over && of.body.len() < mime_sniff::HEADER {
+        if of.stream.is_some() && of.body.len() < mime_sniff::HEADER {
             self.heads.insert(send, head);
             return true;
         }
@@ -882,7 +880,10 @@ impl Session {
                 next.document.body.extend_from_slice(bytes);
                 self.net.stream_taken(send, bytes.len());
             }
-            FromStream::Ended(_) => next.document.stream = None,
+            FromStream::Ended(length) => {
+                let length = length.clone().unwrap_or_default();
+                (next.document.stream, next.document.length) = (None, length);
+            }
         }
         true
     }
