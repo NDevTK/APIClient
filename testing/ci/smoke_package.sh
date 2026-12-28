@@ -61,7 +61,8 @@ esac
 # What a person needs of a download: it starts, its sandbox holds and it shows a page. The steps behind this are tests of the browser.
 [ "$red" -ne 0 ] || touch "$(dirname "$out")/opens"
 window=("$pkg/apiclient-host$exe" --user-data-dir "$data/two" --window)
-display=()
+# An array without anything in it is unknown to the bash of macOS.
+display=(env)
 [ "${RUNNER_OS:-}" = "Linux" ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
 # The function goes in the command's text: xvfb-run's shell passes no exported function on.
 # The bash of macOS, 3.2, takes an empty list for one that is not set.

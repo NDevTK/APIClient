@@ -24,7 +24,8 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
 fi
 [ "$part" = all ] && step "test" cargo test --locked --workspace --no-fail-fast
 # Two windows in the system's own loop, on Linux of an X server that has no screen.
-display=()
+# An array without anything in it is unknown to the bash of macOS.
+display=(env)
 [ "${RUNNER_OS:-}" = Linux ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
 step "windows" "${display[@]}" cargo test --locked -p apiclient-window --test system
 step "sandbox probe" cargo run --locked -p apiclient-sandbox --features probe --example sandbox_probe
@@ -35,7 +36,8 @@ step "sandbox probe" cargo run --locked -p apiclient-sandbox --features probe --
 # A program in an engine's place that tries what native code could.
 step "hostile engine" cargo run --locked -p apiclient-sandbox --example hostile_engine
 # The Rust renderer in its sandbox on the pages of testing/findings, and stand-ins that break the conversation.
-[ "$part" = all ] || step "renderer process" cargo test --locked -p apiclient-renderer-process
+[ "$part" = all ] || step "renderer process" bash -c 'cargo build --locked -p apiclient-host -p apiclient-net-process \
+  && cargo test --locked -p apiclient-renderer-process'
 # A page and the solver's work on it, each ended while the other goes on, in a window with no screen.
 step "page alone" bash -c 'node tools/host_build.mjs dev && node testing/page_alone_native.mjs --host out/apiclient-host'
 # The network process's wire against the followed Chrome on this OS (testing/wire_native.mjs): Chrome for Testing

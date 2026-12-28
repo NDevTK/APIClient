@@ -11,7 +11,8 @@ use apiclient_messages::picture::{
     Area as Part, Frame, Ground, Layer, MEMORY, Number, TILE, TILES, Tile, Wanted,
 };
 use apiclient_messages::records::{
-    self, Behind, Content, Finding, Held, Long, Record, Runs, Sighting, Step, Text, Words,
+    self, Behind, Compose, ComposeInput, Content, Finding, Held, Long, Record, Runs, Sighting,
+    Step, Text, Words,
 };
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
@@ -223,6 +224,7 @@ struct Said {
     /// Those that its records name, by their numbers.
     texts: Vec<Text>,
     questions: Vec<records::Question>,
+    composed: Vec<(u32, records::Composed)>,
     did: Vec<(u32, Did)>,
 }
 
@@ -258,6 +260,7 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Sighting { .. } | Long::Better { .. } => {}
                 Long::Question { question } => said.questions.push(question),
                 Long::Text { text } => said.texts.push(text.text),
+                Long::Composed { number, end } => said.composed.push((number, end)),
             },
             event if heard.gives_font(&event) => {}
             event if heard.gives_time(&event) => {}
@@ -615,6 +618,62 @@ fn requests_are_asked_and_answered() {
 }
 
 /// A size waits for the font that its text needs, which is asked for once, and is then the size that the font makes.
+/// The page's own code writes what a person set, and the time that it is now, where the record had others.
+fn a_request_is_made_again() {
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::All);
+    let page = b"<script>const q = new URLSearchParams(location.search).get('q');
+        fetch('/pay', { method: 'POST', body: JSON.stringify({ q, sum: btoa(q), at: Date.now() }) });</script>";
+    heard.commit(1, "http://page.test/p?q=one", "", page);
+    let first = solve(&mut heard, 1);
+    let text = |of: &str| Str::new(of).expect("a short text");
+    let compose = |number: u32, record: u32| Compose {
+        number,
+        record,
+        inputs: List::new(vec![ComposeInput {
+            source: text("location.search"),
+            path: None,
+            kind: records::Kind::Text,
+            text: text("?q=two"),
+        }])
+        .expect("one"),
+        time: 4_102_444_800_000,
+        seed: 1,
+        cookies: List::new(Vec::new()).expect("none"),
+    };
+    for (number, record) in [(7, first.records[0].number), (8, 1000)] {
+        heard
+            .renderer
+            .composes(Document(1), &compose(number, record));
+    }
+    heard.renderer.say(&ToRenderer::Solve {
+        document: Document(1),
+        work: WORK,
+        memory: u64::MAX,
+        at: 0,
+    });
+    let said = solve(&mut heard, 1);
+    assert!(said.asked.is_empty(), "it sends nothing: {:?}", said.asked);
+    let [
+        (8, records::Composed::Gone),
+        (7, records::Composed::Same { record, changed }),
+    ] = &said.composed[..]
+    else {
+        panic!("{:?}", said.composed);
+    };
+    let runs = record.runs();
+    let texts = changed
+        .iter()
+        .filter_map(|run| runs[*run as usize].text.as_deref());
+    let texts: Vec<&str> = texts.collect();
+    assert!(
+        texts.contains(&"two") && texts.contains(&"dHdv"),
+        "{texts:?}"
+    );
+    let at = texts.iter().filter_map(|of| of.parse().ok());
+    assert!(at.max() >= Some(4_102_444_800_000_u64), "{texts:?}");
+    heard.end();
+}
+
 fn a_size_waits_for_its_font() {
     let page = b"<body style='font: 20px Ahem'><b id=b>xxx</b><script>
         try { if (b.offsetWidth == 60 && getComputedStyle(b.parentNode).width == '1264px') document.write(name); }
@@ -1466,6 +1525,7 @@ fn main() {
     a_long_document_is_whole();
     a_frame_that_is_given_up_is_nobody_s();
     requests_are_asked_and_answered();
+    a_request_is_made_again();
     each_destination_crosses();
     a_size_waits_for_its_font();
     a_visit_finds_what_another_left();

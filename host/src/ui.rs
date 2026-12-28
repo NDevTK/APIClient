@@ -1015,6 +1015,13 @@ impl Shell for Ui {
     }
 
     fn is_whole(&mut self) -> bool {
+        let Some((shown, _)) = &self.shown else {
+            return false;
+        };
+        if shown.page != Page::Runs {
+            // Words of the browser's, or nothing.
+            return !shown.front_tab().is_loading;
+        }
         let page = self.front.and_then(|of| self.pages.get(&of));
         let page = page.filter(|of| self.shows_page() && of.is_whole());
         let Some(page) = page else {

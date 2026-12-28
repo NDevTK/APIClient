@@ -427,7 +427,10 @@ impl Explorer<'_> {
                         self.drops_gone();
                         self.pictures.iter_mut().for_each(|of| of.begins(number));
                     }
-                    Input::Draws { document, number } => self.draws(document, number),
+                    Input::Draws { document, number } => {
+                        self.pages.waits_again(world);
+                        self.draws(document, number);
+                    }
                     Input::Reads { number, text } => {
                         let text = text.map(|text| Value::name(self.store.name(&text).0));
                         self.pages.feed(world, number, text);

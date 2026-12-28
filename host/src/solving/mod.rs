@@ -6,6 +6,7 @@
 //! that was slow does not make up for the frames it missed.
 
 mod again;
+mod composing;
 mod frames;
 mod pickers;
 mod pointing;
@@ -65,6 +66,7 @@ use crate::page_view::{self, Picture, Sees};
 use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
+pub use composing::Composed;
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use pickers::Picker;
@@ -200,13 +202,15 @@ pub enum Standing {
 }
 
 /// What a page said, as the rows of who keeps the records.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Said {
     Found(Box<FindingRow>),
     Record(Box<ApiRow>),
     Gap(Construct, On),
     /// A script threw this and nothing caught it.
     Threw(String, On),
+    /// What came of the request of this number that was to be made again.
+    Composed(u32, Composed),
 }
 
 /// What came of a page's renderer at once.
@@ -320,6 +324,8 @@ struct Worker {
     news: u64,
     /// What the paths of each document were asked.
     told: HashMap<Document, Told>,
+    /// The requests that it is to make again and said nothing of yet.
+    composes: BTreeSet<u32>,
 }
 
 /// A document that a tab shows, or whose container is in another renderer, by its page and its number there.
@@ -525,6 +531,8 @@ pub struct Solving {
     windows: Windows,
     /// How many navigations of frames it told renderers of.
     goes: u32,
+    /// How many requests it had made again.
+    composes: u32,
     /// The documents that frames showed and show no more, of which the window was not told yet.
     lost: Vec<Root>,
     /// What pages of these numbers had for frames that is a file, and pieces of files that pages have themselves.
@@ -669,6 +677,7 @@ impl Worker {
             crashed: None,
             news: 0,
             told: HashMap::new(),
+            composes: BTreeSet::new(),
         })
     }
 
@@ -828,6 +837,9 @@ impl Worker {
     /// It rests and says for what. Whatever reached it while it ran may have come behind those words, so it is asked once more.
     fn rests(&mut self, waits: Waits) {
         self.state = State::Rests(waits);
+        if !self.composes.is_empty() {
+            self.state = State::Rests(Waits::Paths);
+        }
         if std::mem::take(&mut self.is_told) {
             self.goes_on();
         }
@@ -3290,7 +3302,7 @@ impl Visited {
                     let none = Told::default();
                     let told = told.get(&document).unwrap_or(&none);
                     let row = self.solved(|of| rows::record(of, &record, asked, told));
-                    Said::Record(Box::new(row))
+                    Said::Record(self.said_by(who, document, &record, row))
                 }
                 Long::Better { record, hole } => {
                     let told = worker.told.get_mut(&document);
@@ -3299,8 +3311,12 @@ impl Visited {
                     let worker = if is_visits { &self.visit } else { &self.solver };
                     let told = &worker.as_ref().expect("just seen").told[&document];
                     let row = self.solved(|of| rows::record(of, &record, asked, told));
-                    Said::Record(Box::new(row))
+                    Said::Record(self.said_by(who, document, &record, row))
                 }
+                Long::Composed { number, end } => match self.composed(document, number, &end) {
+                    Some(composed) => Said::Composed(number, composed),
+                    None => return self.breaks(is_visits, "a request that nobody has made again"),
+                },
                 // Residual: another example of a record is not shown. The store is to add it to the row's; it shows as a
                 // parameter with one value where the page compares it with several.
                 Long::Sighting { .. } => return None,
@@ -3340,6 +3356,8 @@ impl Visited {
             Event::Broke(broken) => return self.breaks(is_visits, &format!("{broken:?}")),
             Event::Ended(exit) => {
                 let why = worker.ended(&exit);
+                let left = std::mem::take(&mut worker.composes).into_iter();
+                (heard.said).extend(left.map(|number| Said::Composed(number, Composed::Gone)));
                 *self.worker(is_visits) = None;
                 return why;
             }
