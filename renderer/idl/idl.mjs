@@ -6,7 +6,7 @@
 //   node renderer/idl/idl.mjs --check            # compares, and writes nothing
 //   node renderer/idl/idl.mjs --ask <chrome>     # writes lacks.txt, and names what Chrome has beside the files
 //
-// What a window lacks stands in lacks.txt by its name, and what a dedicated worker does behind `worker `.
+// What a window lacks stands in lacks.txt by its name, what a dedicated worker does behind `worker `, and a shared one behind `shared `.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -277,6 +277,8 @@ const INTERFACES = `
   ScriptProcessorNode
   SecurityPolicyViolationEvent
   Selection
+  SharedWorker
+  SharedWorkerGlobalScope
   ShadowRoot
   SpeechSynthesis
   SpeechSynthesisErrorEvent
@@ -347,6 +349,9 @@ const INTERFACES = `
   XPathExpression
   XPathResult
 `.trim().split(/\s+/);
+
+// What Chrome calls an enumeration that the standard has another name for.
+const ENUMERATIONS = { SameSiteCookiesType: "SharedWorkerSameSiteCookies" };
 
 // HTML §2.3.3 Keywords and enumerated attributes, and which IDL attributes are "limited to only known values": the standard
 // says both in its text alone. [keywords, missing value default, invalid value default, the state of the empty string], where a
@@ -454,15 +459,16 @@ const wanted = new RegExp(`^(${INTERFACES.map(name => name.replace("*", ".*")).j
 const attribute = (of, name) => of.extAttrs.find(attribute => attribute.name === name);
 
 // Web IDL §3.3.7 [Exposed], as the bits of `global` in src/lib.rs: in which kinds of global object something is. A worklet is none yet.
-const GLOBALS = { Window: 1, DedicatedWorker: 2, SharedWorker: 4, ServiceWorker: 8, Worker: 14 }, WORKERS = 14;
+const GLOBALS = { Window: 1, DedicatedWorker: 2, SharedWorker: 4, ServiceWorker: 8, Worker: 14 };
 function exposure(node) {
   const exposed = attribute(node, "Exposed");
   if (!exposed) return 0;
   if (exposed.rhs.type === "*") return 15;
   return [exposed.rhs.value].flat().reduce((bits, value) => bits | (GLOBALS[value.value ?? value] ?? 0), 0);
 }
-// Without what Chrome lacks. What a dedicated worker lacks the others are taken to lack too, as nobody asked them.
-const less = (bits, name) => bits & ~(lacks.has(name) ? 1 : 0) & ~(bits & 2 && lacks.has(`worker ${name}`) ? WORKERS : 0);
+// Without what Chrome lacks. What a dedicated worker lacks a service worker is taken to lack too, as nobody asked one.
+const less = (bits, name) => bits & ~(lacks.has(name) ? 1 : 0) & ~(bits & 2 && lacks.has(`worker ${name}`) ? 10 : 0)
+  & ~(lacks.has(`shared ${name}`) ? 4 : 0);
 const declared = (type, name) => all.filter(node => node.type === type && node.name === name).map(({ node }) => node);
 
 // Interfaces, a parent before what has it.
@@ -565,7 +571,7 @@ function typeOf(of, attributes = []) {
   const { type, node } = found;
   switch (type) {
     case "typedef": return typeOf(node.idlType, attributes);
-    case "enum": return is(`Enumeration(${quote(name)}, ${list("&str", node.values.map(value => quote(value.value)))})`, name);
+    case "enum": return is(`Enumeration(${quote(ENUMERATIONS[name] ?? name)}, ${list("&str", node.values.map(value => quote(value.value)))})`, name);
     case "callback": return attribute(node, "LegacyTreatNonObjectAsNull") ? is("Handler") : is("Callback");
     case "callback interface": {
       const run = node.members.find(member => member.type === "operation").name;
@@ -789,7 +795,7 @@ if (asked >= 0) {
     const names = of => Reflect.ownKeys(of).filter(name => typeof name === "string");
     const answer = ${JSON.stringify(homes.map(home => home.name))}.map(name => {
       if (!(name in self)) return null;
-      const instance = { Window: self, DedicatedWorkerGlobalScope: self, Location: self.location, Document: self.document }[name];
+      const instance = { Window: self, DedicatedWorkerGlobalScope: self, SharedWorkerGlobalScope: self, Location: self.location, Document: self.document }[name];
       const event = self[name].prototype instanceof Event || name === "Event";
       return [self[name].prototype, instance, event && new Event("x")].filter(Boolean).flatMap(names)
         .concat(names(self[name]).filter(name => !["length", "name", "prototype", "arguments", "caller"].includes(name)));
@@ -797,10 +803,11 @@ if (asked >= 0) {
   const missing = [];
   const answers = await ask(process.argv[asked + 1], `
     ${says}
-    const worker = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(`{${says}; postMessage(answer); }`)}])));
-    return [answer, await new Promise(resolve => { worker.onmessage = event => resolve(event.data); })];`);
-  for (const [bit, before] of [[1, ""], [2, "worker "]]) homes.forEach((home, i) => {
-    const all = exposure(home), answer = answers[bit - 1][i];
+    const at = says => URL.createObjectURL(new Blob([\`{${says}; \${says} }\`]));
+    const worker = new Worker(at("postMessage(answer);")), { port } = new SharedWorker(at("onconnect = event => event.source.postMessage(answer);"));
+    return [answer, ...await Promise.all([worker, port].map(of => new Promise(resolve => { of.onmessage = event => resolve(event.data); })))];`);
+  for (const [i, before] of ["", "worker ", "shared "].entries()) homes.forEach((home, at) => {
+    const bit = 1 << i, all = exposure(home), answer = answers[i][at];
     if (!(all & bit)) return answer && console.log(`${before}${home.name} is there`);
     if (!answer) return attribute(home, "LegacyNoInterfaceObject") || missing.push(before + home.name);
     const has = new Set(answer), here = [...declaredOf.get(home.name)];

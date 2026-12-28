@@ -847,6 +847,7 @@ pub fn run(s: &mut Step<'_, '_>) -> Next {
 
 /// The function that reports what a module's evaluation came to.
 pub fn rejects(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    worker::is_thrown(call.interpreter, call.mem);
     let report = web(call.interpreter.store).report;
     Err(Stop::Run(report, operands([call.argument(0)])))
 }

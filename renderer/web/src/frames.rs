@@ -651,7 +651,6 @@ fn begin(
         interpreter.exchange_globals(mem, proxy, old, (new, Some(realm)));
     }
     if let Some(old) = old {
-        drop_requests(interpreter, mem, old);
         worker::is_left(interpreter, mem, old);
     }
     within(interpreter, mem, realm, |interpreter, mem| {
@@ -756,7 +755,7 @@ pub fn sweep(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 fn forget(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     cancel(interpreter, mem, frame);
     if let Some(realm) = mem.get(frame).realm.some() {
-        drop_requests(interpreter, mem, realm);
+        worker::is_left(interpreter, mem, realm);
     }
     // First that the window is gone: who hears that nothing is shown any more takes it for one that waits for its next document.
     others::leaves(interpreter, mem, frame);
@@ -1450,7 +1449,7 @@ pub fn goes_for_good(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Re
     let of = mem.edit(frame);
     of.is_far |= GONE;
     let realm = of.realm;
-    drop_requests(interpreter, mem, realm);
+    worker::is_left(interpreter, mem, realm);
 }
 
 /// The realm for a document of this number that comes into the navigable, whose container is in another renderer, and whether it has a window that
@@ -1546,7 +1545,6 @@ pub fn retires(s: &mut Step<'_, '_>) -> Next {
     let of = s.mem.edit(frame);
     let was = of.is_far;
     of.is_far = was & !(RETIRES | AWAY | LEAVES) | RETIRED;
-    drop_requests(s.interpreter, s.mem, realm);
     worker::is_left(s.interpreter, s.mem, realm);
     if was & AWAY != 0 {
         goes_far(s.interpreter, s.mem, frame);
@@ -1572,7 +1570,6 @@ fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>)
         interpreter.exchange_globals(mem, proxy, old, (new, None));
     }
     if let Some(old) = old {
-        drop_requests(interpreter, mem, old);
         worker::is_left(interpreter, mem, old);
     }
 }
