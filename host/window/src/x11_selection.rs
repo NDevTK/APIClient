@@ -25,7 +25,8 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 use super::{
-    Contents, Done, MOST, MOST_CUSTOM, MOST_MARKUP, MOST_PICTURE, Markup, Picture, Selection, Stamp,
+    Contents, Done, MOST, MOST_CUSTOM, MOST_MARKUP, MOST_PICTURE, Markup, Picture, Selection,
+    Stamp, markup,
 };
 
 x11rb::atom_manager! {
@@ -240,18 +241,6 @@ fn most(target: usize) -> usize {
         CUSTOM => MOST_CUSTOM,
         _ => MOST,
     }
-}
-
-/// Markup of any program, as Chrome reads it from UTF-8, or by the mark of UTF-16 at its beginning, which older programs write.
-fn markup(bytes: &[u8]) -> String {
-    let text = match bytes {
-        [0xFF, 0xFE, units @ ..] => {
-            let units = units.as_chunks().0.iter().map(|of| u16::from_le_bytes(*of));
-            String::from_utf16_lossy(&units.collect::<Vec<_>>())
-        }
-        _ => String::from_utf8_lossy(bytes).into_owned(),
-    };
-    text.trim_end_matches('\0').to_owned()
 }
 
 /// A `Done` answered with nothing where it is dropped unanswered, as when the X server goes.

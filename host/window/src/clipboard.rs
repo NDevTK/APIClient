@@ -1,8 +1,5 @@
 //! The system's clipboard and, on X11, its primary selection: what the person's copy puts on one, and what is read for their paste. What
 //! another program put there is untrusted bytes, so a read checks each form's length and encoding and answers what holds, or nothing.
-//!
-//! Residual. Not covered: a Wayland session with no X server. The next diff builds: wl_data_device's selection. Absence shows as: a
-//! copy that says that no X server is there, and a paste that enters nothing.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
@@ -12,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 pub enum Selection {
     /// What a copy puts there and a paste reads.
     Clipboard,
-    /// X11's text selected last, which a middle click pastes. Other systems have none.
+    /// The text selected last on X11 and Wayland, which a middle click pastes. Other systems have none.
     Primary,
 }
 
@@ -125,6 +122,19 @@ pub fn read(on: Selection, of: Stamp, done: impl FnOnce(Contents) + Send + 'stat
     system::read(on, of, Box::new(done));
 }
 
+/// Markup of any program, as Chrome reads it from UTF-8, or by the mark of UTF-16 at its beginning, which older programs write.
+#[cfg(target_os = "linux")]
+fn markup(bytes: &[u8]) -> String {
+    let text = match bytes {
+        [0xFF, 0xFE, units @ ..] => {
+            let units = units.as_chunks().0.iter().map(|of| u16::from_le_bytes(*of));
+            String::from_utf16_lossy(&units.collect::<Vec<_>>())
+        }
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    };
+    text.trim_end_matches('\0').to_owned()
+}
+
 /// Who takes what is read.
 type Done = Box<dyn FnOnce(Contents) + Send>;
 
@@ -137,8 +147,20 @@ mod cf_html;
 mod dib;
 
 #[cfg(target_os = "linux")]
-#[path = "x11_selection.rs"]
+#[path = "linux_clipboard.rs"]
 mod system;
+
+#[cfg(target_os = "linux")]
+#[path = "wayland_selection.rs"]
+mod wayland_selection;
+
+#[cfg(target_os = "linux")]
+#[path = "x11_selection.rs"]
+mod x11_selection;
+
+/// See `linux_clipboard::follow`.
+#[cfg(target_os = "linux")]
+pub(crate) use system::follow;
 
 #[cfg(target_os = "macos")]
 #[path = "macos_pasteboard.rs"]
