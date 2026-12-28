@@ -926,6 +926,27 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     };
     let is_alike =
         |old: &Arc<Styled>| Arc::ptr_eq(&old.rules, &rules) && !held(&old.resolver).is_full();
+    if let Some(old) = &old {
+        if !(changed.is_some() && is_alike(old)) {
+            let other = changed.as_ref().is_some_and(|changed| {
+                old.has_other_sheets(mem, None, (&old.owners, &old.adopted.sheets), changed)
+            });
+            renderer_base::zz::say(&format!(
+                "S at {:.0} all anew: sizes {} examples {} told {} fonts {} faces {} adopted {} base {} schemes {} sheets {} full {}",
+                renderer_base::zz::now(),
+                old.sizes != sizes,
+                old.boxes.took_examples(),
+                changed.is_none(),
+                old.fonts != fonts,
+                old.faces != faces,
+                old.adopted != adopted,
+                old.base != base,
+                old.schemes != schemes,
+                other,
+                held(&old.resolver).is_full()
+            ));
+        }
+    }
     let old = match old {
         Some(old) if changed.is_some() && is_alike(&old) => Some(old),
         Some(old) => {
