@@ -13,9 +13,9 @@ use apiclient_view::body::{
 use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
-    ApiRow, AttackerPart, AttackerRoots, Body, BodyContent, Construct, Domain, Example, FindingRow,
-    Header, InputClass, LeftRequest, Location, Param, PartKind, Provenance, RecordClass, RequestOf,
-    RequestPart, SentHere, SourceInput, UrlAuthority,
+    ApiRow, Attacked, AttackerPart, AttackerRoots, Body, BodyContent, Construct, Cookies, Domain,
+    Example, FindingRow, Header, InputClass, LeftRequest, Location, Param, PartKind, Provenance,
+    Reached, RecordClass, RequestOf, RequestPart, SentHere, SourceInput, UrlAuthority,
 };
 use apiclient_view::unknown::{Read, Span, Stands, Unknown, Why, spelled};
 use apiclient_zone::egress_policy::method_is_safe;
@@ -27,6 +27,8 @@ use std::collections::BTreeSet;
 
 use super::fit;
 use super::questions::{Told, how};
+use crate::plain_words;
+use crate::site::Site;
 use crate::wire_body;
 
 /// The page that is solved, by the zone's record of it.
@@ -36,6 +38,7 @@ pub struct Solved<'a> {
     pub partition: &'a str,
     /// See `Page::is_for_own_site`.
     pub is_for_own_site: bool,
+    pub reached: Reached,
 }
 
 /// An identity over fields of which none is mistaken for two: each stands behind its length.
@@ -114,15 +117,45 @@ fn step(of: &Step) -> attack::Step {
     }
 }
 
-/// None for one whose attack opens another address than one of the web: the page that plays the attack for a person would run it as its own.
-pub fn finding(page: &Solved<'_>, finding: &Finding) -> Option<FindingRow> {
-    let is_webs = |step: &Step| match step {
+/// Whether each address that it opens is one of the web: the page that plays the attack for a person would run another as its own.
+fn is_webs(steps: &[Step]) -> bool {
+    steps.iter().all(|step| match step {
         Step::Open { address, .. } => {
             url::Url::parse(address, None).is_some_and(|of| matches!(of.scheme(), "http" | "https"))
         }
         _ => true,
+    })
+}
+
+fn attacked(page: &Solved<'_>, run: &records::Attacked) -> Option<Attacked> {
+    is_webs(&run.steps).then(|| Attacked {
+        steps: run.steps.iter().map(step).collect(),
+        method: run.method.to_string(),
+        url: run.address.to_string(),
+        body: run.body.as_ref().map(|body| body.to_string()),
+        length: run.length,
+        cookies: cookies_with(page.address, (&run.address, &run.credentials)),
+        reached: page.reached,
+    })
+}
+
+/// Fetch §4.6 HTTP-network-or-cache fetch, step 8: the credentials mode decides whether there are any.
+fn cookies_with(page: &str, (to, mode): (&str, &Credentials)) -> Cookies {
+    let [from, to] = [page, to].map(|address| url::Url::parse(address, None));
+    let (Some(from), Some(to)) = (from, to) else {
+        return Cookies::None;
     };
-    if !finding.steps.iter().all(is_webs) {
+    match mode {
+        Credentials::Omit => Cookies::None,
+        Credentials::SameOrigin if !from.origin().is_same(&to.origin()) => Cookies::None,
+        _ if Site::of_url(&from) == Site::of_url(&to) => Cookies::All,
+        _ => Cookies::OtherSite,
+    }
+}
+
+/// None for one of which no page is to be made.
+pub fn finding(page: &Solved<'_>, finding: &Finding) -> Option<FindingRow> {
+    if !is_webs(&finding.steps) {
         return None;
     }
     let sink = &*finding.sink;
@@ -131,7 +164,16 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> Option<FindingRow> {
     let attack: Vec<attack::Step> = attack.collect();
     let path = page.address.split(['?', '#']).next().unwrap_or_default();
     let mut fields = vec![path.as_bytes(), sink.as_bytes()];
-    fields.extend(names.iter().map(|name| name.as_bytes()));
+    // The attacker's server is one by whatever scheme the page asks it.
+    let names_of: Vec<String> = (names.iter())
+        .map(|name| {
+            name.replace(
+                &format!("http://{ATTACKER}"),
+                &format!("https://{ATTACKER}"),
+            )
+        })
+        .collect();
+    fields.extend(names_of.iter().map(|name| name.as_bytes()));
     // What of the attack a person looks for in the page's address or its window's name.
     let opened = finding.steps.iter().find_map(|step| match step {
         Step::Open { address, name, .. } => Some(name.as_ref().unwrap_or(address).to_string()),
@@ -182,6 +224,48 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> Option<FindingRow> {
 /// leads the page there, whatever they set.
 fn is_attackers(record: &Record, source: &SourceOf) -> bool {
     record.given == 0 && matches!(source.class, Class::Attacker | Class::Address)
+}
+
+/// Whether an attacker chooses this place of the source, and not the page's address alone, which whoever sends a person there does: the page took all of
+/// its query or its fragment, or who linked here. docs/spec/tool-output.md, "Reachable is not relevant".
+fn is_chosen(record: &Record, place: &Place) -> bool {
+    let Some(source) = record.sources.get(place.source as usize) else {
+        return false;
+    };
+    let length = source.texts.as_ref().map(|of| of.held.length);
+    let is_whole = match &*source.name {
+        "document.referrer" => true,
+        "location.search" => place.from <= 1 && Some(place.to) == length,
+        name => name.starts_with("location.") && place.from == 0 && Some(place.to) == length,
+    };
+    is_attackers(record, source) && !is_whole
+}
+
+/// The shape of a text without the numbers of the messages that its unknowns are read from.
+fn of_any_message(shape: &str) -> String {
+    const BEGINS: &str = "{message ";
+    let mut parts = shape.split(BEGINS);
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        out.push_str(BEGINS);
+        out.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+    }
+    out
+}
+
+/// What the parameter of the page's query is called that the place is in, where the source is the query: `a` and `b` in `?a=1&b=2`.
+fn parameter_at(source: &SourceOf, place: &Place) -> Option<String> {
+    let held = source
+        .texts
+        .as_ref()
+        .filter(|_| &*source.name == "location.search")?;
+    let units: Vec<u16> = held.held.begin.encode_utf16().collect();
+    let before = units.get(..place.from as usize)?;
+    let is_end = |unit: &u16| *unit == u16::from(b'?') || *unit == u16::from(b'&');
+    let begin = before.iter().rposition(is_end)? + 1;
+    let own = String::from_utf16_lossy(&before[begin..]);
+    let (name, _) = own.split_once('=')?;
+    (!name.is_empty()).then(|| plain_words::decoded(name))
 }
 
 /// The names on the way that a JSON pointer (RFC 6901) goes.
@@ -236,10 +320,14 @@ fn unknown(record: &Record, cookies: &[Vec<u16>], run: &Run) -> Option<Unknown> 
         };
         of.add(Read {
             source: source.name.to_string(),
-            is_attackers: is_attackers(record, source),
+            is_attackers: is_chosen(record, place),
             path: match &place.path {
                 Some(path) => way(path),
-                None => cookie_at(&cookies[at], place).into_iter().collect(),
+                None => {
+                    let parameter = parameter_at(source, place);
+                    let own = parameter.or_else(|| cookie_at(&cookies[at], place));
+                    own.into_iter().collect()
+                }
             },
             how: how(&place.kept),
         });
@@ -258,12 +346,18 @@ fn whole(runs: &[Run]) -> String {
 /// The names of the attacker's sources of a text's parts.
 fn attackers<'r>(record: &'r Record, runs: impl IntoIterator<Item = &'r Run>) -> Vec<String> {
     let of = runs.into_iter().flat_map(|run| run.from.iter());
-    let of = of.filter_map(|place| record.sources.get(place.source as usize));
-    let names: BTreeSet<&str> = of
-        .filter(|of| is_attackers(record, of))
-        .map(|of| &*of.name)
+    let name = |place: &Place| {
+        let source = &record.sources[place.source as usize];
+        match parameter_at(source, place) {
+            Some(parameter) => format!("{}?{parameter}", &*source.name),
+            None => source.name.to_string(),
+        }
+    };
+    let names: BTreeSet<String> = of
+        .filter(|place| is_chosen(record, place))
+        .map(name)
         .collect();
-    names.into_iter().map(str::to_owned).collect()
+    names.into_iter().collect()
 }
 
 /// The text as one part: the page's own, or what was read from all that its unknown parts were.
@@ -544,11 +638,13 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         .map(|url| url.origin().to_string() == page.partition);
     let shape = spelled(&whole_address);
     let (spelled_method, body_shape) = (method.spelled(), spelled(&body_spans));
+    // Which message of its path a part came by is no part of what the request is.
+    let [address_shape, body_shape] = [&shape, &body_shape].map(|of| of_any_message(of));
     let mut names: Vec<&[u8]> = record.headers.iter().map(|of| of.name.as_bytes()).collect();
     names.sort_unstable();
     let mut fields: Vec<&[u8]> = vec![
         spelled_method.as_bytes(),
-        shape.as_bytes(),
+        address_shape.as_bytes(),
         body_shape.as_bytes(),
     ];
     fields.extend(names);
@@ -613,6 +709,9 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         body,
         sent_here: SentHere::default(),
         sightings: 1,
+        attacked: told
+            .run_of(record.number)
+            .and_then(|run| attacked(page, run)),
     };
     if row.kind == RequestKind::Call && !groups::is_determined(&row) {
         row.kind = RequestKind::Undetermined;
@@ -833,6 +932,33 @@ mod tests {
     use apiclient_messages::records::{Kept, TextsOf};
     use apiclient_messages::{List, Str};
 
+    /// RFC 6265bis §5.2: whose site a request goes to is asked beside the page's own, and Fetch's credentials mode before that.
+    #[test]
+    fn a_request_says_which_cookies_it_has() {
+        let page = "https://app.a.test/x";
+        for (address, credentials, cookies) in [
+            (
+                "https://app.a.test/y",
+                Credentials::SameOrigin,
+                Cookies::All,
+            ),
+            ("https://app.a.test/y", Credentials::Omit, Cookies::None),
+            (
+                "https://api.a.test/y",
+                Credentials::SameOrigin,
+                Cookies::None,
+            ),
+            ("https://api.a.test/y", Credentials::Include, Cookies::All),
+            ("https://b.test/y", Credentials::Include, Cookies::OtherSite),
+        ] {
+            assert_eq!(
+                cookies_with(page, (address, &credentials)),
+                cookies,
+                "{address}"
+            );
+        }
+    }
+
     #[test]
     fn a_part_of_the_cookies_has_its_cookies_name() {
         let held = "a=1; xsrf=tok=41; b=2";
@@ -917,6 +1043,7 @@ mod tests {
             address: "https://a.test/",
             partition: "https://a.test",
             is_for_own_site: false,
+            reached: Reached::default(),
         };
         let of = |given| {
             let row = record(&page, &record_of(given), None, &Told::default());
@@ -926,6 +1053,14 @@ mod tests {
         };
         assert_eq!(of(0), (RecordClass::SecurityApi, true, 1));
         assert_eq!(of(1), (RecordClass::PlainApi, false, 0));
+    }
+
+    #[test]
+    fn a_request_is_one_whichever_message_it_is_for() {
+        let of = |shape: &str| of_any_message(shape);
+        assert_eq!(of("/users/{message 12.id}"), of("/users/{message 1.id}"));
+        assert_ne!(of("/users/{message 1.id}"), of("/users/{message 1.name}"));
+        assert_eq!(of("/12{reply 1 to GET /a}"), "/12{reply 1 to GET /a}");
     }
 
     fn finding_at(page: &str, address: &str, is_for_own_site: bool) -> Option<FindingRow> {
@@ -946,6 +1081,7 @@ mod tests {
             address: page,
             partition: "https://a.test",
             is_for_own_site,
+            reached: Reached::default(),
         };
         finding(&page, &of)
     }

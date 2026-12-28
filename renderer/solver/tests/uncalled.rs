@@ -555,3 +555,18 @@ fn what_a_caller_gives_leaves_the_address_as_it_is() {
     ];
     assert_eq!(first, expected);
 }
+
+/// A timer that a call left behind and that comes to nothing has fewer and fewer turns, so what a path of the page does for long is soon there.
+#[test]
+fn a_timer_that_comes_to_nothing_holds_up_no_other_lane() {
+    let script = "<!doctype html><script>const ticks = (then) => setInterval(() => then(), 10);
+        if (location.hash === '#go') { let sum = 0; for (let at = 0; at < 300000; at += 1) sum += at % 7; fetch('done'); }</script>";
+    let store = renderer_page::asked_store();
+    let visit = [("location.href", ADDRESS), ("location.hash", "")];
+    let mut explorer = Explorer::new(&store, script, &Visit::of(&visit));
+    while explorer.records.is_empty() {
+        explorer.turn(1000);
+    }
+    let count = explorer.threw.len();
+    assert!(count < 100_000, "{count} throws");
+}

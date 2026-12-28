@@ -8,10 +8,10 @@ use apiclient_view::asked::From;
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
 use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, Domain, FindingRow, InputClass, LeftRequest, Location, Param,
-    Provenance, RecordClass, Row, UrlAuthority,
+    ApiRow, Attacked, Body, BodyContent, Cookies, Domain, FindingRow, InputClass, LeftRequest,
+    Location, Param, Provenance, Reached, RecordClass, Row, UrlAuthority,
 };
-use apiclient_view::unknown::{Unknown, spelled};
+use apiclient_view::unknown::{How, Span, Unknown, spelled};
 
 use crate::person_send::Adds;
 use crate::plain_words;
@@ -544,6 +544,30 @@ fn reach(l: &mut Lines, a: &ApiRow) {
             },
         );
     }
+    if let Some(run) = a
+        .attacked
+        .as_ref()
+        .filter(|_| row_parts::attack(a).is_some())
+    {
+        attacked(l, run);
+        // Those of its parts, or where it has none what the page asked about before it was sent.
+        let roots = a.attacker.iter().flat_map(|of| {
+            let headers = of.headers.iter().flat_map(|(_, names)| names);
+            of.address.iter().chain(headers).chain(&of.body)
+        });
+        let mut sources: Vec<String> = roots.cloned().collect();
+        if sources.is_empty() {
+            let asked = a.input_class.iter().flatten().map(|of| of.source.clone());
+            sources.extend(asked);
+        }
+        let of = Demo {
+            steps: &run.steps,
+            sources: &sources,
+            parts: parts(a),
+            to: ("request", "the page sent", seen(run)),
+        };
+        demo(l, &of, &a.partition);
+    }
     l.heading("When the page sends it");
     l.field("found", plain_words::provenance(a.provenance));
     if a.is_cut {
@@ -575,6 +599,184 @@ fn reach(l: &mut Lines, a: &ApiRow) {
             l.field("input", &said);
         }
     }
+}
+
+/// What an attacker does to come to a place of the page, in the order that it is done, and what of theirs comes there: the same for a sink and for a request.
+struct Demo<'a> {
+    steps: &'a [Step],
+    /// The names of the sources.
+    sources: &'a [String],
+    /// Each part of them with what is said of it.
+    parts: Vec<(String, String)>,
+    /// What the place is, in the heading, and then by itself with what was seen there.
+    to: (&'static str, &'static str, String),
+}
+
+fn demo(l: &mut Lines, of: &Demo<'_>, origin: &str) {
+    let (place, end, seen) = &of.to;
+    l.heading("Steps");
+    steps(l, of.steps);
+    l.heading(&format!("From the attacker to the {place}"));
+    l.toned(
+        "input",
+        &plain_words::sources(of.sources, origin),
+        Tone::Attacker,
+    );
+    for (part, said) in &of.parts {
+        l.toned(part, said, Tone::Attacker);
+    }
+    l.field(end, seen);
+}
+
+/// Each part of an attacker's that the request has, or that the page asks about on the way: what it fills, and what it has to be.
+fn parts(a: &ApiRow) -> Vec<(String, String)> {
+    let sources = a.input_class.iter().flatten().map(|of| &of.source[..]);
+    let sources: HashSet<&str> = sources.collect();
+    let checks = question_words::checks(&a.asked, |source| sources.contains(source));
+    // Of a question about the whole query nothing says which parameter it is about.
+    let query = |(path, check): &(Vec<String>, String)| {
+        let is_querys = path.is_empty() && sources.contains("location.search");
+        is_querys.then(|| format!("the query {check}"))
+    };
+    let query: Vec<String> = checks.iter().filter_map(query).collect();
+    let mut all: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
+    let mut put = |label: String, fills: Option<String>, checks: &[String]| {
+        let at = all.iter().position(|(own, ..)| *own == label);
+        let at = at.unwrap_or_else(|| {
+            all.push((label, Vec::new(), checks.to_vec()));
+            all.len() - 1
+        });
+        all[at].1.extend(fills);
+    };
+    let of_path = |path: &[String]| -> Vec<String> {
+        let own = checks
+            .iter()
+            .filter(|(own, _)| own == path && !path.is_empty());
+        own.map(|(_, check)| check.clone()).collect()
+    };
+    let mut fill = |spans: &[Span], fills: &str| {
+        let unknown = spans.iter().filter_map(|of| of.unknown.as_ref());
+        for read in unknown
+            .flat_map(|of| &of.reads)
+            .filter(|read| read.is_attackers)
+        {
+            let is_query = read.source == "location.search";
+            let label = match &read.path[..] {
+                [parameter] if is_query => format!("?{parameter}="),
+                [] => plain_words::short_source(&read.source, &a.partition),
+                path => path.join("."),
+            };
+            let checks = if is_query {
+                query.clone()
+            } else {
+                of_path(&read.path)
+            };
+            put(label, Some(fills.to_owned()), &checks);
+        }
+    };
+    let is_raw = |of: &Span| {
+        let reads = of.unknown.iter().flat_map(|of| &of.reads);
+        let mut own = reads.filter(|read| read.is_attackers).peekable();
+        own.peek().is_some() && own.all(|read| read.how != How::Made)
+    };
+    for (at, of) in a.address.iter().enumerate() {
+        fill(
+            std::slice::from_ref(of),
+            match (at, is_raw(of)) {
+                (0, _) => "the address from its beginning, so where it goes",
+                (_, true) => "the path as it is, where `../` leads to any other path of that site",
+                (_, false) => "the path, computed",
+            },
+        );
+    }
+    for param in &a.params {
+        let of = Span {
+            unknown: param.unknown.clone(),
+            ..Span::default()
+        };
+        fill(
+            &[of],
+            &format!("`{}` of the query", plain_words::decoded(&param.name)),
+        );
+    }
+    for header in &a.headers {
+        fill(&header.value, &format!("the header {}", header.name));
+    }
+    let nodes = match a.body.as_ref().map(|body| &body.content) {
+        Some(BodyContent::Composed(of)) => &of.nodes[..],
+        _ => &[],
+    };
+    for node in nodes {
+        if let NodeValue::Leaf(leaf) = &node.value {
+            let name = node.name.as_ref().map(|name| name.text.clone());
+            let name = name.or(node.member.clone());
+            let fills = name.map_or("the body".to_owned(), |name| {
+                format!("`{name}` of the body")
+            });
+            fill(&leaf.spans, &fills);
+        }
+    }
+    for (path, _) in checks.iter().filter(|(path, _)| !path.is_empty()) {
+        put(path.join("."), None, &of_path(path));
+    }
+    let said = all.into_iter().map(|(label, mut fills, checks)| {
+        fills.dedup();
+        let fills = match fills.is_empty() {
+            true => "decides whether the page sends it".to_owned(),
+            false => format!("fills {}", fills.join(" and ")),
+        };
+        let checks = match checks.is_empty() {
+            true => "any value, the page does not check it".to_owned(),
+            false => checks.join(", and "),
+        };
+        (label, format!("{fills}: {checks}"))
+    });
+    said.collect()
+}
+
+/// How another site reaches the page, and which cookies go with the request: what decides beside the steps whether an attacker's part in it is a fault.
+fn attacked(l: &mut Lines, run: &Attacked) {
+    let Reached {
+        in_window,
+        in_frame,
+    } = run.reached;
+    l.field(
+        "reached in",
+        match (in_window, in_frame) {
+            (true, true) => "a window that the attacker opens, and a frame of the attacker's page",
+            (true, false) => "a window that the attacker opens; the page refuses to be framed",
+            (false, true) => {
+                "a frame of the attacker's page; its opener policy takes a window from who opened it"
+            }
+            (false, false) => {
+                "a window that takes no message: the page refuses to be framed, and its opener policy takes the window from who opened it"
+            }
+        },
+    );
+    l.field(
+        "cookies",
+        match run.cookies {
+            Cookies::None => "none go with it",
+            Cookies::All if in_frame => {
+                "in a window all that the person has there, those of SameSite=Strict too, since the page itself asks; in a frame those of SameSite=None alone"
+            }
+            Cookies::All => {
+                "all that the person has there, those of SameSite=Strict too, since the page itself asks"
+            }
+            Cookies::OtherSite => "it goes to another site, so those of SameSite=None at the most",
+        },
+    );
+}
+
+/// What a run of the page's code asked for at the end of the steps.
+fn seen(run: &Attacked) -> String {
+    let bytes = || format!("{} bytes that are no text", run.length);
+    let body = (run.length > 0).then(|| run.body.clone().unwrap_or_else(bytes));
+    let with = body.map_or(String::new(), |body| format!(" with {body}"));
+    format!(
+        "{} {}{with}, seen in a run and held back there",
+        run.method, run.url
+    )
 }
 
 /// Each source that a value of the request was read from, with the way to it in that.
@@ -950,21 +1152,20 @@ fn finding(l: &mut Lines, f: &FindingRow) {
         },
     );
     l.toned("payload", &f.poc, Tone::Plain);
-    l.heading("Steps");
-    steps(l, &f.attack);
-    l.heading("From the attacker to the sink");
-    let words = |s: &str| plain_words::source(s, &f.partition);
-    let input = plain_words::sources(&f.sources, &f.partition);
-    l.toned("input", &input, Tone::Attacker);
-    l.field("sink", &f.sink);
     // What the page checks of an attacker's input, whose value the steps hold.
     let checked = f.input_class.iter().filter(|i| i.class != InputClass::Any);
-    for said in checked.map(|i| words(&i.source)).collect::<BTreeSet<_>>() {
-        l.field(
-            "  checked",
-            &format!("{said}: the page checks it, so keep it as the steps have it"),
-        );
-    }
+    let checked = checked.map(|i| plain_words::source(&i.source, &f.partition));
+    let checked = checked.collect::<BTreeSet<_>>().into_iter().map(|said| {
+        let said = format!("{said}: the page checks it, so keep it as the steps have it");
+        ("  checked".to_owned(), said)
+    });
+    let of = Demo {
+        steps: &f.attack,
+        sources: &f.sources,
+        parts: checked.collect(),
+        to: ("sink", "sink", f.sink.clone()),
+    };
+    demo(l, &of, &f.partition);
     if let Some(r) = &f.request {
         left_request(l, r);
     }
@@ -998,6 +1199,20 @@ pub const COPY_FORMS: [(CopyForm, &str); 5] = [
 /// The attacker's page that performs the steps of finding `row` (poc_page.rs), as they fired. None for a record that is none.
 fn attack_page(row: &Row) -> Option<String> {
     match row {
+        Row::Api(a) => {
+            row_parts::attack(a)?;
+            let run = a.attacked.as_ref()?;
+            let page = AttackPage {
+                attack: &run.steps,
+                origin: &a.partition,
+                not_asked: None,
+                look: Look::Request(format!(
+                    "Look for the request {} {} among those of the target's page, in the network panel of its developer tools. It leaves for the server: use an account of your own.",
+                    run.method, run.url
+                )),
+            };
+            Some(page.page())
+        }
         Row::Finding(f) => Some(AttackPage {
             attack: &f.attack,
             origin: &f.partition,
@@ -1099,6 +1314,7 @@ pub fn tests_row() -> ApiRow {
         operations: vec![],
         operations_by_example: false,
         sent_here: Default::default(),
+        attacked: None,
         provenance: Provenance::Observed,
         made_up: vec![],
         uncalled: None,
@@ -1129,7 +1345,8 @@ pub fn tests_row() -> ApiRow {
 mod tests {
     use super::*;
 
-    use apiclient_view::surface::Header;
+    use apiclient_view::asked::Trail;
+    use apiclient_view::surface::{AttackerRoots, Header, SourceInput};
     use apiclient_view::unknown::Span;
 
     /// What the browser has beside the page's own stands in the detail and in each copy, a cookie by its name alone.
@@ -1206,6 +1423,99 @@ mod tests {
             ..adds
         };
         assert!(copied(CopyForm::Fetch, Some(elsewhere)).contains("credentials: \"include\""));
+    }
+
+    /// A person sees which parts of a request are an attacker's, what the page checks of each, and all that they need to try it.
+    #[test]
+    fn an_attackers_part_in_a_request() {
+        use apiclient_view::asked::{Question, What, Words};
+        use apiclient_view::attack::Data;
+        let mut a = tests_row();
+        let read = |path: &str| Span {
+            unknown: Some(tests_unknown(true, "message 1", &[path])),
+            ..Span::default()
+        };
+        a.address = vec![Span::own("/api/users/"), read("id")];
+        let word = Words {
+            begin: "rename".to_owned(),
+            length: 6,
+            behind: None,
+        };
+        a.asked = Trail::default().with(Question {
+            of: vec![From {
+                source: "message 1".to_owned(),
+                path: vec!["kind".to_owned()],
+                how: apiclient_view::unknown::How::Same,
+            }],
+            example: Some(word.clone()),
+            what: What::Equals(word),
+            yes: true,
+            is_given: false,
+        });
+        a.input_class = Some(vec![SourceInput {
+            source: "message 1".to_owned(),
+            class: InputClass::Domain,
+        }]);
+        a.class = RecordClass::SecurityApi;
+        a.attacker = Some(AttackerRoots {
+            address: vec!["message 1".to_owned()],
+            headers: Vec::new(),
+            body: Vec::new(),
+            victim_act: false,
+        });
+        let text = |of: &str| Data::Text(of.to_owned());
+        let data = vec![
+            ("kind".to_owned(), text("rename")),
+            ("id".to_owned(), text("7")),
+        ];
+        a.attacked = Some(Attacked {
+            steps: vec![
+                Step::Open {
+                    address: "https://a.test/".to_owned(),
+                    place: apiclient_view::attack::Place::Window(None),
+                    from: None,
+                },
+                Step::Post {
+                    data: Data::Object(data),
+                    to: None,
+                    from: None,
+                },
+            ],
+            method: "PATCH".to_owned(),
+            url: "https://a.test/api/users/7".to_owned(),
+            body: None,
+            length: 0,
+            cookies: Cookies::All,
+            reached: Reached {
+                in_window: true,
+                in_frame: false,
+            },
+        });
+        a.partition = "https://a.test".to_owned();
+        let row = Row::Api(Box::new(a));
+        let lines = lines(&row, Opened::default(), None);
+        let said = |label: &str| {
+            let mut of = lines
+                .iter()
+                .skip_while(|line| line.label != "What an attacker can do");
+            of.find(|line| line.label == label)
+                .map_or("", |line| &line.value[..])
+        };
+        assert_eq!(
+            said("id"),
+            "fills the path as it is, where `../` leads to any other path of that site: any value, the page does not check it"
+        );
+        let kind = "decides whether the page sends it: is \u{201C}rename\u{201D}";
+        assert_eq!(said("kind"), kind);
+        assert_eq!(said("input"), "a message another site posts");
+        let sent = "PATCH https://a.test/api/users/7, seen in a run and held back there";
+        assert_eq!(said("the page sent"), sent);
+        let posts = r#"The attacker's page posts {"kind":"rename","id":"7"} to it"#;
+        assert_eq!(said("2 attacker"), posts);
+        assert!(said("reached in").ends_with("the page refuses to be framed"));
+        assert!(said("cookies").starts_with("all that the person has there"));
+        let page = copy(&row, CopyForm::Page, None).expect("a page to host");
+        assert!(page.contains("PATCH https://a.test/api/users/7"));
     }
 
     /// An address some sources supplied states each span with the source it came from; a concrete one states no

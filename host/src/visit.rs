@@ -8,9 +8,11 @@ use apiclient_net_stack::json_object;
 use std::sync::Arc;
 use std::time::Instant;
 
+use apiclient_view::surface::Reached;
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, DocRecord, Driven, Pinned, Reach, Role};
 use apiclient_zone::request_referrer::ReferrerPolicy;
+use csp::Stated;
 use csp::permissions::{Inherited, Policy as Permissions};
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
@@ -187,6 +189,7 @@ pub struct Document {
     pub length: u64,
     /// See `Response::is_for_own_site`.
     pub is_for_own_site: bool,
+    pub reached: Reached,
     /// When the navigation began, how it leads here, and what is said of its request.
     pub began: Instant,
     pub how: NavigationType,
@@ -218,6 +221,21 @@ pub fn permissions(headers: &[Header]) -> String {
     isomorphic(&get(headers, "Permissions-Policy").unwrap_or_default())
 }
 
+/// How a page of another site reaches the document of this response, which such a page is not known to be named by.
+pub fn reached(headers: &[Header], url: &Url, policy: opener_policy::Policy) -> Reached {
+    let value = |name| isomorphic(&get(headers, name).unwrap_or_default());
+    let stated = Stated {
+        enforced: &value("Content-Security-Policy"),
+        reported: "",
+        options: &value("X-Frame-Options"),
+    };
+    let other = Url::parse("https://attacker.test/", None);
+    Reached {
+        in_window: policy == opener_policy::Policy::UnsafeNone,
+        in_frame: !stated.framed(Some(url), &[other]).refuses,
+    }
+}
+
 /// The document of a visit of `address`, or none where the page stays that is there: HTML §7.4.5
 /// Populating a session history entry makes none of a 204 or a 205. What is a file does not come here (`is_file`).
 ///
@@ -245,6 +263,8 @@ pub fn document(
     let is_secure = potentially_trustworthy(&origin);
     let embedder = embedder_policy::stated(&response.headers, is_secure);
     let opener_policy = opener_policy::stated(&response.headers, &origin);
+    let own_url = Url::parse(&url, None).expect("the zone asked for it");
+    let reached = reached(&response.headers, &own_url, opener_policy);
     let permissions = permissions(&response.headers);
     let own = address_of(&origin).filter(|_| !sandbox.is_alone());
     let permits = Permissions::new(Inherited::default(), own, &permissions);
@@ -260,6 +280,7 @@ pub fn document(
         how,
         length: response.length,
         is_for_own_site: response.is_for_own_site,
+        reached,
         referrer: response.referrer.unwrap_or_default(),
         refresh: isomorphic(&refresh),
         status: response.status,
@@ -305,6 +326,32 @@ pub fn response(address: &str, outcome: Outcome) -> Result<Response, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HTML §7.1.3 and §7.7, and `frame-ancestors`, which goes before `X-Frame-Options` where it stands.
+    #[test]
+    fn a_page_says_what_another_site_reaches_it_in() {
+        let of = |stated: &[(&str, &str)]| {
+            let headers = stated.iter().map(|(name, value)| Header {
+                name: name.as_bytes().to_vec(),
+                value: value.as_bytes().to_vec(),
+            });
+            let headers: Vec<Header> = headers.collect();
+            let url = Url::parse("https://a.test/", None).unwrap();
+            let origin = origin_of_url(&url);
+            let of = reached(&headers, &url, opener_policy::stated(&headers, &origin));
+            (of.in_window, of.in_frame)
+        };
+        let (options, opener) = ("X-Frame-Options", "Cross-Origin-Opener-Policy");
+        let policy = "Content-Security-Policy";
+        assert_eq!(of(&[]), (true, true));
+        assert_eq!(of(&[(options, "SAMEORIGIN")]), (true, false));
+        assert_eq!(
+            of(&[(options, "DENY"), (policy, "frame-ancestors *")]),
+            (true, true)
+        );
+        assert_eq!(of(&[(policy, "frame-ancestors 'self'")]), (true, false));
+        assert_eq!(of(&[(opener, "same-origin")]), (false, true));
+    }
 
     /// A policy that is enforced gives the page an origin that is no one else's, whose requests are of no site; one that is not does nothing.
     #[test]

@@ -47,6 +47,13 @@ const LOOKS: f64 = 1000.0;
 /// The round of the acts on a page that is loaded: all of them are one.
 const LOADED: u32 = u32::MAX;
 
+impl Way {
+    /// Whether somebody could have done something to the page since it was loaded.
+    pub fn is_loaded(&self) -> bool {
+        self.rounds == LOADED
+    }
+}
+
 /// How a page stands where somebody may do something to it.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Stands {
@@ -408,6 +415,7 @@ impl Explorer<'_> {
             }
         }
         self.has_stood |= here.is_visits();
+        self.tells_attacked();
         let all = self.taken(here);
         here.way.takes(&all);
         self.waits_for(here, all);
