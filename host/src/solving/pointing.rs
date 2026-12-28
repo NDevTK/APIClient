@@ -170,15 +170,20 @@ impl Solving {
         }
     }
 
-    /// The page says that an act of the pointer is for the document in this window, which another renderer has. The act is the one that the
-    /// person did; the place is the container's word, which places the frame as well. Each goes into a window once.
+    /// The page says that an act of the pointer is for the document in this window, which another renderer has, and whose container is in the
+    /// document that says so. The act is the one that the person did; the place is the container's word, which places the frame as well. Each goes
+    /// into a window once.
     pub fn passes(&mut self, (page, of): Root, passed: Passed) {
         let Some(root) = self.pages.get(&page).map(|page| page.outer_of(of)) else {
             return;
         };
         let mut all = self.hand.iter_mut();
         let act = all.find(|own| own.root == (page, root) && own.pointer.number == passed.act);
+        // Those around the document, that which opened it and those that it opened are windows that it knows too, and no act is for them by its word.
+        let own = self.pages[&page].roots.get(&root).map(|of| of.window);
+        let around = self.windows.root_around(page, passed.window);
         let to = self.windows.shows_document(page, passed.window);
+        let to = to.filter(|_| around.is_some() && around == own);
         let (Some(act), Some((shown, window))) = (act, to) else {
             return;
         };
