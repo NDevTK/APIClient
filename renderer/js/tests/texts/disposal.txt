@@ -1,0 +1,38 @@
+length=0001,name=DisposableStack001,prototype=[object DisposableStack]000 
+ constructorDisposableStack0101,useuse1101,disposedispose0101,adoptadopt2101,deferdefer1101,movemove0101,disposed get001,Symbol(Symbol.dispose)dispose0101,Symbol(Symbol.toStringTag)=DisposableStack001 
+ constructorAsyncDisposableStack0101,useuse1101,disposeAsyncdisposeAsync0101,adoptadopt2101,deferdefer1101,movemove0101,disposed get001,Symbol(Symbol.asyncDispose)disposeAsync0101,Symbol(Symbol.toStringTag)=AsyncDisposableStack001 
+ length=3001,name=SuppressedError001,prototype=SuppressedError000 
+ constructorSuppressedError3101,name=SuppressedError101,message=101
+true true true
+stack getset001,message=m101,error=1101,suppressed=2101 | stack getset001,error=undefined101,suppressed=undefined101 | SuppressedError: m SuppressedError 1
+TypeError: An object is expected with `using` declarations | TypeError: An object is expected with `using` declarations
+TypeError: An object is expected with `using` declarations | TypeError: An object is expected with `using` declarations
+TypeError: Symbol(Symbol.dispose) is not a function | TypeError: Symbol(Symbol.dispose) is not a function
+TypeError: Symbol(Symbol.dispose) is not a function | TypeError: Symbol(Symbol.dispose) is not a function
+TypeError: Symbol(Symbol.dispose) is not a function | TypeError: Symbol(Symbol.dispose) is not a function
+"ok" | undefined
+"ok" | null
+TypeError: An object is expected with `using` declarations | TypeError: An object is expected with `using` declarations
+TypeError: Constructor DisposableStack requires 'new' | TypeError: undefined is not a function | TypeError: 1 is not a function | TypeError: Method DisposableStack.prototype.use called on incompatible receiver #<Object> | TypeError: Method get DisposableStack.prototype.disposed called on incompatible receiver #<Object> | ReferenceError: Cannot call DisposableStack.prototype.use on an already-disposed DisposableStack | ,true,ReferenceError: Cannot call DisposableStack.prototype.move on an already-disposed DisposableStack,ReferenceError: Cannot call DisposableStack.prototype.adopt on an already-disposed DisposableStack,ReferenceError: Cannot call DisposableStack.prototype.defer on an already-disposed DisposableStack | TypeError: Method AsyncDisposableStack.prototype.use called on incompatible receiver #<Object>
+undefined body,b,a
+SuppressedError: An error was suppressed during disposal body,b,a
+SuppressedError false a SuppressedError b c b,a stack getset001,message=An error was suppressed during disposal101,error=Error: a101,suppressed=SuppressedError: An error was suppressed during disposal101 SuppressedError: An error was suppressed during disposal
+i,p,i,q
+0,1,i,f
+1 ret,a
+1,g
+k1,e,k2
+true false true undefined d,ad5,1 true
+TypeError: Assignment to using variable. "object" ReferenceError: Cannot access 'z' before initialization t 4
+body,c,b,a,ta
+SuppressedError a b c b,a
+b,j1,after,j2,j3
+b,x,j1,after,j2,j3,j4
+i,1,t1,i,2,t2
+true true d,ad5
+rej 7 2,1,t1
+undefined Receiver is not an AsyncDisposableStack
+TypeError: An object is expected with `using` declarations | An object is expected with `using` declarations
+TypeError: Symbol(Symbol.dispose) is not a function | Symbol(Symbol.dispose) is not a function
+TypeError: Symbol(Symbol.asyncDispose) is not a function | Symbol(Symbol.asyncDispose) is not a function
+end

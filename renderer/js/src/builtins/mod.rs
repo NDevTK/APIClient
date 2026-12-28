@@ -20,11 +20,13 @@ use std::any::Any;
 use std::ops::Range;
 
 pub mod array;
+pub mod array_async;
 pub mod atomics;
 pub mod base64;
 pub mod buffer;
 mod call_site;
 pub mod date;
+pub mod dispose;
 pub mod error;
 pub mod function_;
 pub mod global;
@@ -324,6 +326,7 @@ impl Tables {
             text::NATIVES,
             number::NATIVES,
             map::NATIVES,
+            dispose::NATIVES,
             sets::NATIVES,
             sum::NATIVES,
             reflect::NATIVES,
@@ -348,6 +351,7 @@ impl Tables {
             text::CONSTANTS,
             number::CONSTANTS,
             map::CONSTANTS,
+            dispose::CONSTANTS,
             reflect::CONSTANTS,
             promise::CONSTANTS,
             regexp::CONSTANTS,

@@ -2610,3 +2610,17 @@ fn errors_say_what_chrome_says() {
     let expected: Vec<&str> = include_str!("texts/errors.txt").lines().collect();
     check(include_str!("texts/errors.js"), &expected);
 }
+
+/// `using`, and stacks of what is disposed of; made by Chrome 159, which printed the lines of `texts/disposal.txt`.
+#[test]
+fn resources_are_disposed_of() {
+    let expected: Vec<&str> = include_str!("texts/disposal.txt").lines().collect();
+    check(include_str!("texts/disposal.js"), &expected);
+}
+
+/// `Array.fromAsync`; made by Chrome 159, which printed the lines of `texts/from_async.txt`.
+#[test]
+fn an_array_waits_for_what_it_is_of() {
+    let expected: Vec<&str> = include_str!("texts/from_async.txt").lines().collect();
+    check(include_str!("texts/from_async.js"), &expected);
+}

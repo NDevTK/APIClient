@@ -18,6 +18,34 @@ pub const NATIVES: &[Native] = &[
     now(AsyncIteratorPrototype, "@@asyncIterator", 0, |call| {
         Ok(call.this)
     }),
+    // §27.1.5.1 %AsyncIteratorPrototype% [ %Symbol.asyncDispose% ] ( ).
+    steps(AsyncIteratorPrototype, "@@asyncDispose", 0, 2, |s| {
+        const NOW: usize = OWN + 1;
+        match s.stage() {
+            0 => {
+                let promise = s.interpreter.new_promise(s.mem);
+                s.set(OWN, promise);
+                s.catch_at(4);
+                s.get_name(s.at(THIS), Name::RETURN, NOW, 1)
+            }
+            1 => match need!(s.method(NOW)) {
+                Some(method) => s.call(method, s.at(THIS), &[], NOW, 2),
+                None => s.to(3),
+            },
+            2 => s.wait(NOW, s.at(OWN), 3),
+            3 => {
+                s.catch_no_more();
+                let given = [s.at(OWN), Value::UNDEFINED, Value::FALSE];
+                s.run(Machine::Settle, given, NOW, 5)
+            }
+            4 => {
+                let (thrown, promise) = (s.caught(), s.at(OWN));
+                s.interpreter.reject(s.mem, promise, thrown);
+                s.to(5)
+            }
+            _ => Next::Return(s.at(OWN)),
+        }
+    }),
     steps(ArrayIteratorPrototype, "next", 0, 3, next_of_array).is(ArrayIteratorNext),
     steps(TextIteratorPrototype, "next", 0, 5, next_of_text).is(TextIteratorNext),
 ];
