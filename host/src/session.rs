@@ -43,7 +43,7 @@ use crate::browser_list::{BrowserId, BrowserList};
 use crate::context_menu::{self, Does};
 use crate::data_url;
 use crate::download_name::{self, Asked};
-use crate::downloads::{Downloads, From};
+use crate::downloads::{self, Downloads, From};
 use crate::edit_line::Field;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type, get,
@@ -72,6 +72,8 @@ use crate::poc_steps;
 use crate::pointer;
 use crate::process_singleton::ProcessSingleton;
 use crate::quit_watch::Rests;
+use crate::record_detail::COPY_FORMS;
+use crate::record_list::Copied;
 use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
 use crate::session_store::{self, SessionStore};
@@ -232,6 +234,8 @@ struct View {
     is_popup: bool,
     /// It was shown with something in it that the browser itself asks: `Session::host_asks`.
     is_asking: bool,
+    /// What the person copied of the panel last, until they do something else in it.
+    copied: Option<Copied>,
     panel: PanelView,
     panel_page: PanelPage,
     title_page: TitlePage,
@@ -363,6 +367,7 @@ impl View {
             title: String::new(),
             is_popup: false,
             is_asking: false,
+            copied: None,
             panel: PanelView::new(confirm),
             panel_page: PanelPage::default(),
             title_page: TitlePage::default(),
@@ -481,6 +486,18 @@ const SCREEN: Rect = Rect {
     width: 1920.0,
     height: 1080.0,
 };
+
+/// What the window says of a text that the panel put on the clipboard: the zone wrote it, and whose words it holds is to be seen.
+fn copied(of: &Copied) -> downloads::Line {
+    let forms = COPY_FORMS.iter().find(|(form, _)| *form == of.form);
+    let (_, word) = forms.expect("each form has a word");
+    downloads::Line {
+        number: None,
+        name: format!("Copied: {word}, {} characters", of.units),
+        said: of.of.clone(),
+        is_running: false,
+    }
+}
 
 /// Where a window is to stand with its frame, if that is known, and how large it is to be inside.
 type Stood = (Option<(f64, f64)>, Option<[u32; 2]>);
@@ -2422,8 +2439,12 @@ impl Session {
         match did {
             Did::Entry { address, .. } => {
                 let Some((intent, seen)) = view.panel_page.asked(&address) else {
-                    return;
+                    let address = address.to_string();
+                    let why = "no state that is kept offered it";
+                    let said = json_object!("address": address, "why": why);
+                    return eprintln!("[host] @PANELREFUSED {said}");
                 };
+                view.copied = None;
                 let done = match view.panel_page.is_persons() {
                     true => view.panel.act(intent, &seen),
                     false => Err("the person did nothing in the panel".to_owned()),
@@ -3512,6 +3533,9 @@ impl Session {
             page,
             solver,
         );
+        if let Some(copied) = view.panel.take_copied() {
+            (view.copied, view.changed) = (Some(copied), true);
+        }
         view.changed |= view.news_at().is_some_and(|at| at <= Instant::now());
         for (n, leaving) in view.panel.take_sends() {
             let fetch = match leaving {
@@ -3699,7 +3723,11 @@ impl Session {
             }
             PersonAct::On(Act::DialogOther) => self.chooses(tab, FileChooser::other),
             PersonAct::On(Act::DialogTurn(by)) => self.chooses(tab, |of| of.turns(by)),
-            PersonAct::On(Act::EndsDownload(number)) => {
+            PersonAct::On(Act::EndsLine(None)) => {
+                view.copied = None;
+                view.changed = true;
+            }
+            PersonAct::On(Act::EndsLine(Some(number))) => {
                 let stream = self.downloads.ends(number);
                 self.are_changed();
                 self.lets_go(stream);
@@ -4225,7 +4253,7 @@ impl Session {
             | Act::DialogRow(_)
             | Act::DialogOther
             | Act::DialogTurn(_)
-            | Act::EndsDownload(_) => {
+            | Act::EndsLine(_) => {
                 unreachable!("they were taken before");
             }
         }
@@ -4467,7 +4495,12 @@ impl Session {
             is_panel_gone,
             zoom,
             dialog,
-            downloads: self.downloads.lines(),
+            downloads: view
+                .copied
+                .iter()
+                .map(copied)
+                .chain(self.downloads.lines())
+                .collect(),
             find: of.find.as_ref().map(Find::shown),
             findings,
             requests,

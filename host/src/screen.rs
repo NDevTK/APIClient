@@ -115,8 +115,8 @@ pub enum Act {
     Zoom(Zooms),
     /// Opens or closes the solver panel, as F12 does.
     TogglePanel,
-    /// Ends the download of this number, or takes the line of one that is over away.
-    EndsDownload(u32),
+    /// Ends the download of this number, or takes the line of one that is over away, or that of a text that was copied.
+    EndsLine(Option<u32>),
     /// Acts in the bar that finds words.
     Find(find_bar::Part),
     /// Answers the dialog over the page, by OK or not.
@@ -354,9 +354,7 @@ impl Screen {
         }
         if self.is_over_page((x, y)) {
             let downloads = self.downloads.as_ref();
-            return downloads
-                .and_then(|of| of.at((x, y)))
-                .map(Act::EndsDownload);
+            return downloads.and_then(|of| of.at((x, y))).map(Act::EndsLine);
         }
         match self.dialog.as_ref().and_then(|of| of.at((x, y))) {
             Some(Part::Button(is_ok)) => return Some(Act::Answers(is_ok)),
@@ -544,7 +542,7 @@ mod tests {
             let shown = Shown {
                 editing: Some(TextEdit::of("https://b.test/")),
                 downloads: vec![downloads::Line {
-                    number: 1,
+                    number: Some(1),
                     name: "a.txt".to_owned(),
                     said: "1.0 KB".to_owned(),
                     is_running: false,
