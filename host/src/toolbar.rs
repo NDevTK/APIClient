@@ -3,17 +3,16 @@
 
 use raster::path::{Path, Point, Rect};
 
+use crate::edit_line::{EditLine, Field};
 use crate::lettering::{Sheet, Type, plain};
 use crate::page_view::Place;
 use crate::record_row::counted;
 use crate::screen::{Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
-use crate::text_edit::TextEdit;
 use crate::zoom_levels::Zooms;
 
 const STRIP: u32 = 0x00dd_e3ec;
-/// The ground of the address, and of the text in it that is selected.
+/// The ground of the address.
 const FIELD: u32 = 0x00ed_f1f7;
-const SELECTED: u32 = 0x00b9_d6fb;
 /// The ground of what the solver has, once it proved something.
 const ALARM: u32 = 0x00fc_e8e6;
 
@@ -83,6 +82,7 @@ pub type Places = Vec<(Rect, Act)>;
 struct Bar<'s> {
     sheet: &'s mut Sheet,
     places: Places,
+    line: Option<EditLine>,
     scale: f32,
 }
 
@@ -108,10 +108,16 @@ const PLUS: Sign = &[&[[0.0, -1.0], [0.0, 1.0]], &[[-1.0, 0.0], [1.0, 0.0]]];
 const HEAD: Sign = &[&[[0.95, -0.95], [0.95, -0.3], [0.3, -0.3]]];
 
 /// Lays both out over a window so many pixels wide.
-pub fn lay_out(shown: &Shown, width: u32, scale: f64, sheet: &mut Sheet) -> Places {
+pub fn lay_out(
+    shown: &Shown,
+    width: u32,
+    scale: f64,
+    sheet: &mut Sheet,
+) -> (Places, Option<EditLine>) {
     let mut bar = Bar {
         sheet,
         places: Vec::new(),
+        line: None,
         scale: scale as f32,
     };
     let right = width as f32 / bar.scale;
@@ -124,7 +130,7 @@ pub fn lay_out(shown: &Shown, width: u32, scale: f64, sheet: &mut Sheet) -> Plac
     let left = bar.zoom(shown.zoom, left);
     bar.address(shown, [8.0 + 3.0 * STEP + 4.0, left - 8.0]);
     bar.fill([0.0, bottom - 1.0, right, bottom], STRIP);
-    bar.places
+    (bar.places, bar.line)
 }
 
 impl Bar<'_> {
@@ -359,7 +365,6 @@ impl Bar<'_> {
             right: area.right - 14.0 * self.scale,
             ..area
         };
-        let from = [within.left, own.baseline(area.top, area.bottom)];
         let is_edited = shown.editing.is_some();
         self.sheet
             .fill_round(area, [radius; 2], if is_edited { PAPER } else { FIELD });
@@ -369,51 +374,24 @@ impl Bar<'_> {
         if within.is_empty() {
             return;
         }
-        self.sheet.keep_in(Some(within));
-        match &shown.editing {
-            Some(edit) => edited(self.sheet, self.scale, own, (from, within), edit),
-            None => {
-                let mut x = from[0];
-                for (part, ink) in parts(&shown.front_tab().address) {
-                    x = self.sheet.text(own, [x, from[1]], part, ink);
-                }
-                let why = shown.refused.as_deref().unwrap_or_default();
-                self.sheet
-                    .text(own, [x + 16.0 * self.scale, from[1]], why, RED);
-            }
+        let parts = parts(&shown.front_tab().address);
+        let edit = shown.editing.as_ref().ok_or(&parts[..]);
+        let line = EditLine::draw(Field::Address, (self.sheet, self.scale), own, within, edit);
+        self.line = Some(line);
+        let baseline = own.baseline(area.top, area.bottom);
+        let is_empty = shown.editing.as_ref().is_some_and(|of| of.text.is_empty());
+        if let Some(engine) = shown.search.as_ref().filter(|_| is_empty) {
+            let hint = format!("Search {engine}");
+            let from = [within.left + 6.0 * self.scale, baseline];
+            self.sheet.text(own, from, &hint, MUTED);
         }
-        self.sheet.keep_in(None);
-    }
-}
-
-/// A line as the person edits it, of which the part around the caret is seen.
-pub fn edited(
-    sheet: &mut Sheet,
-    scale: f32,
-    own: Type,
-    ([left, baseline], within): ([f32; 2], Rect),
-    edit: &TextEdit,
-) {
-    let (before, after) = edit.halves();
-    let (caret, whole) = (own.width(before), own.width(&edit.text));
-    let edge = (1.5 * scale).round().max(1.0);
-    let room = within.right - within.left - edge;
-    let left = left - (caret - room).max(0.0);
-    let middle = (within.top + within.bottom) / 2.0;
-    let half = own.size * 0.65;
-    let mark = |left: f32, right: f32| Rect {
-        left: left.round(),
-        top: (middle - half).round(),
-        right: right.round(),
-        bottom: (middle + half).round(),
-    };
-    if edit.all {
-        sheet.fill(mark(left, left + whole), SELECTED);
-    }
-    let x = sheet.text(own, [left, baseline], before, INK);
-    sheet.text(own, [x, baseline], after, INK);
-    if !edit.all {
-        sheet.fill(mark(x, x + edge), BLUE);
+        if let (false, Some(why)) = (is_edited, &shown.refused) {
+            let address: f32 = parts.iter().map(|(part, _)| own.width(part)).sum();
+            let from = [within.left + address + 16.0 * self.scale, baseline];
+            self.sheet.keep_in(Some(within));
+            self.sheet.text(own, from, why, RED);
+            self.sheet.keep_in(None);
+        }
     }
 }
 

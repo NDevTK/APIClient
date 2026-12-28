@@ -6,6 +6,9 @@
 //! The HTTP cache (modules/http_cache) names its move here at its own site. Named residual. Not covered: the cookie jar's
 //! persistent cookies, which live no longer than the session. Next diff builds the jar as a store in the profile directory. Its absence shows as a second session's
 //! request carrying none of the persistent cookies Chrome would send.
+//!
+//! Residual. Not covered: a private window, of whose pages nothing is kept. The next diff builds: a profile that lives in memory alone, for a
+//! window of its own. Absence shows as: every page that the person opens stands in the history.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -62,6 +65,21 @@ impl Profile {
     /// The zoom that the person gave each site (zoom_levels.rs).
     pub fn zoom_levels(&self) -> PathBuf {
         self.dir.join("Zoom Levels")
+    }
+
+    /// The search engine that the person chose (search_engine.rs).
+    pub fn search_engine(&self) -> PathBuf {
+        self.dir.join("Search Engine")
+    }
+
+    /// The tabs of the window, of this session and of the last one (session_store.rs).
+    pub fn session(&self) -> PathBuf {
+        self.dir.join("Session")
+    }
+
+    /// The pages that the person visited (history_store.rs).
+    pub fn history(&self) -> PathBuf {
+        self.dir.join("History")
     }
 
     /// What is in the machine's font files, as they were last read (apiclient_fonts).

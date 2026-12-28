@@ -32,6 +32,10 @@ pub enum Command {
     ReloadAnew,
     Stop,
     Location,
+    /// The address bar, for words that are looked for: IDC_FOCUS_SEARCH.
+    Search,
+    /// The list of the pages that were visited.
+    History,
     /// The text of the clipboard into what has the keys: the browser's part of an editing command, since no page reads that.
     Paste,
     /// The bar that finds words in the page, and its next place, or the one before.
@@ -73,6 +77,8 @@ impl Command {
             | (true, false, false, true, "BracketRight") => Command::Beside(1),
             (true, true, false, false, "KeyF") => Command::FullScreen,
             (true, false, true, false, "KeyI") => Command::Panel,
+            (true, false, true, false, "KeyF") => Command::Search,
+            (true, false, false, false, "KeyY") => Command::History,
             // Option writes signs, and Command goes with no key of a table where Ctrl does not stand for it.
             (_, _, true, _, _) | (true, true, ..) | (true, _, _, _, "Tab" | "F4" | "F5") => {
                 return None;
@@ -82,7 +88,9 @@ impl Command {
                 let mut key = key.clone();
                 key.modifiers.control = meta || control;
                 key.modifiers.meta = false;
-                return Command::by_table(&key);
+                // Those with a letter of their own there, whose letters here are the system's and the menu bar's.
+                let own = |of: &Command| !matches!(of, Command::Search | Command::History);
+                return Command::by_table(&key).filter(own);
             }
         };
         Some(own)
@@ -116,6 +124,8 @@ impl Command {
                 ("w", _) | (_, "F4") => Command::CloseTab,
                 ("r", _) => Command::Reload,
                 ("l", _) => Command::Location,
+                ("e" | "k", _) => Command::Search,
+                ("h", _) => Command::History,
                 ("v", _) => Command::Paste,
                 ("f", _) => Command::Find,
                 ("g", _) => Command::FindNext(true),
@@ -231,6 +241,10 @@ mod tests {
             ("Alt+ArrowLeft", None),
             ("Cmd+Alt+ArrowRight", Some(Command::Beside(1))),
             ("Cmd+Alt+KeyI", Some(Command::Panel)),
+            ("Cmd+Alt+KeyF", Some(Command::Search)),
+            ("Cmd+KeyY", Some(Command::History)),
+            ("Cmd+KeyH", None),
+            ("Cmd+KeyK", None),
             ("Escape", Some(Command::Stop)),
             ("F5", None),
         ];
@@ -264,6 +278,9 @@ mod tests {
             ("ArrowLeft", None),
             ("Ctrl+Alt+KeyT", None),
             ("Shift+F11", None),
+            ("Ctrl+KeyK", Some(Command::Search)),
+            ("Ctrl+KeyE", Some(Command::Search)),
+            ("Ctrl+KeyH", Some(Command::History)),
             ("KeyT", None),
         ];
         for (chord, does) in all {
