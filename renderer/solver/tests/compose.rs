@@ -5,7 +5,9 @@ mod ahem;
 
 use renderer_js::store::Store;
 use renderer_solver::record::{Kind, Record, Run, json};
-use renderer_solver::{Answer, Came, ComposeInput, Composed, Explorer, Present, Reply, Visit};
+use renderer_solver::{
+    Answer, Came, ComposeInput, Composed, Explorer, Present, Renewed, Reply, Visit,
+};
 
 const ADDRESS: &str = "https://a.test/";
 const THEN: f64 = 1_700_000_000_000.0;
@@ -83,7 +85,11 @@ fn input(source: &str, path: Option<&str>, text: &str) -> ComposeInput {
 
 /// It goes on before all else, asks nobody and is no record.
 fn compose(explorer: &mut Explorer<'_>, record: u32, inputs: &[ComposeInput]) -> Composed {
-    explorer.compose(1, record, inputs, &NOW);
+    explorer.compose(1, record, (inputs, &[]), &NOW);
+    composed(explorer)
+}
+
+fn composed(explorer: &mut Explorer<'_>) -> Composed {
     let sent = explorer.records.len();
     while explorer.composed.is_empty() {
         explorer.turn(1000);
@@ -231,7 +237,8 @@ fn a_path_without_an_end_is_stopped() {
     let store = renderer_page::asked_store();
     let mut explorer = explored(&store, script);
     let record = of(&explorer, "/go");
-    explorer.compose(1, record, &[input("location.search", None, "?on")], &NOW);
+    let inputs = [input("location.search", None, "?on")];
+    explorer.compose(1, record, (&inputs, &[]), &NOW);
     turns(&mut explorer, 5000);
     assert!(explorer.composed.is_empty(), "{:?}", explorer.composed);
     explorer.stops_composing(1);
@@ -240,4 +247,40 @@ fn a_path_without_an_end_is_stopped() {
     };
     explorer.stops_composing(1);
     assert_eq!(explorer.composed.len(), 1);
+}
+
+/// A token that the server takes once is of its reply to another request, which the record names: what it answers to that now stands in its place.
+#[test]
+fn a_reply_is_renewed() {
+    let script = "fetch('/token').then(async r => { const { key } = await r.json();
+        fetch('/pay', { method: 'POST', headers: { twice: btoa(key), again: r.headers.get('x-again') || 'none', key } }) })";
+    let store = renderer_page::asked_store();
+    let mut explorer = explored(&store, script);
+    let (token, record) = (of(&explorer, "/token"), of(&explorer, "/pay"));
+    let pay = explorer.records.iter().find(|of| of.number == record);
+    let to =
+        |of: &renderer_solver::record::Source| (of.name.starts_with("reply 1 to"), of.reply_to);
+    let sources = &pay.expect("just found").sources;
+    assert!(sources.iter().map(to).any(|of| of == (true, Some(token))));
+    let reply = Reply {
+        url: format!("{ADDRESS}token"),
+        status: 200,
+        headers: vec![("X-Again".to_owned(), "h2".to_owned())],
+        body: br#"{"key":"k2"}"#.to_vec(),
+        ..Reply::default()
+    };
+    let renewed = Renewed {
+        record: token,
+        reply,
+    };
+    explorer.compose(1, record, (&[], &[renewed]), &NOW);
+    let Composed::Same { record, .. } = composed(&mut explorer) else {
+        panic!("it comes there")
+    };
+    let said = whole(&record);
+    assert!(
+        said.contains("twice: azI=") && said.contains("again: h2") && said.contains("key: k2"),
+        "{said}"
+    );
+    assert!(!said.contains("k1"), "{said}");
 }

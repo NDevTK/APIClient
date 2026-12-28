@@ -973,7 +973,16 @@ impl Explorer<'_> {
         }
         let entry = &self.network.entries[given.open.entry as usize];
         let is_unsent = matches!(entry.came, Some(Came::Unsent));
+        let renewed = way.composing.renewed(given.open.id).cloned();
         let answer = match &entry.came {
+            _ if renewed.is_some() => {
+                let reply = renewed.expect("just seen");
+                let is_own = self.is_own(&reply.url);
+                Answer::Reply(Reply {
+                    kind: if is_own { Filter::Basic } else { Filter::Cors },
+                    ..reply
+                })
+            }
             Some(Came::Answer { answer, .. }) if !given.is_made => answer.clone(),
             Some(Came::Unsent) if given.open.behind == Behind::File => Answer::Failed,
             Some(Came::Unsent) if given.open.behind == Behind::Sheet => {
@@ -996,13 +1005,18 @@ impl Explorer<'_> {
             .answer_with(&mut self.world, which, answer, Some(load));
     }
 
-    fn made_up(&self, entry: u32, kind: &str, body: &str) -> Reply {
-        let sent = &self.network.entries[entry as usize].sent;
+    /// Whether the address is of the page's origin.
+    fn is_own(&self, address: &str) -> bool {
         let origin = |address: &str| {
             let url = url::Url::parse(address, None);
             url.map(|url| url.origin().to_string())
         };
-        let is_own = origin(&sent.address) == origin(&self.address);
+        origin(address) == origin(&self.address)
+    }
+
+    fn made_up(&self, entry: u32, kind: &str, body: &str) -> Reply {
+        let sent = &self.network.entries[entry as usize].sent;
+        let is_own = self.is_own(&sent.address);
         Reply {
             url: sent.address.clone(),
             status: 200,
