@@ -174,7 +174,7 @@ pub mod url;
 pub mod url_record;
 pub mod validity;
 pub mod view;
-mod visibility;
+pub mod visibility;
 pub mod visit;
 pub mod vitals;
 pub mod wasm;
