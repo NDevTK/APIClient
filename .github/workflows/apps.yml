@@ -1,0 +1,87 @@
+# How much of a published app's API the solver learns logged out (testing/apps.mjs), one app each day in turn and for much longer than anybody
+# waits for by hand: what grows over minutes, a list, a heap, a path that is made again, is seen nowhere else. Red where the program ended early.
+# The table is ci/<sha>/apps-<app>.md on the ci-results branch.
+name: apps
+
+on:
+  schedule:
+    - cron: "19 2 * * *"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision to test (branch, tag or SHA)"
+        default: main
+      app:
+        description: "One of testing/published_apps.mjs, or that of the day"
+        default: ""
+      millions:
+        description: "Units of work, in millions"
+        default: "500"
+
+concurrency:
+  group: apps
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # publish_results.sh commits the table
+
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      REF: ${{ inputs.ref || github.sha }}
+      APP: ${{ inputs.app }}
+      MILLIONS: ${{ inputs.millions || '500' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - name: Build
+        shell: bash
+        run: |
+          rustup toolchain install
+          cargo build --locked --profile corpus -p renderer-solver --example explore
+      - name: App of the day
+        shell: bash
+        run: |
+          if [ -z "$APP" ]; then
+            APP=$(node -e "import('./testing/published_apps.mjs').then(({ APPS }) => {
+              const all = Object.keys(APPS); console.log(all[Math.floor(Date.now() / 864e5) % all.length]); })")
+          fi
+          echo "APP=$APP" >> "$GITHUB_ENV"
+      # Once as it goes, and a shorter time with its worlds made again.
+      - name: Run
+        id: run
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/result" "$RUNNER_TEMP/apps"; rc=0
+          run() {
+            node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory 10000 "$@" "$APP" 2>&1 | sed "s,$RUNNER_TEMP/,,g"
+            return "${PIPESTATUS[0]}"
+          }
+          said="$RUNNER_TEMP/apps/$APP/said.txt"
+          { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
+          run --at "40,100,250,$MILLIONS" >> "$RUNNER_TEMP/table" || rc=$?
+          grep -a -m1 -A2 panicked "$said" >> "$RUNNER_TEMP/table" || true
+          gzip -c "$said" > "$RUNNER_TEMP/said.txt.gz"
+          echo "With its worlds made again:" >> "$RUNNER_TEMP/table"
+          run --at 100 --gone 27 >> "$RUNNER_TEMP/table" || rc=$?
+          grep -a -m1 -A2 panicked "$said" >> "$RUNNER_TEMP/table" || true
+          echo '```' >> "$RUNNER_TEMP/table"
+          mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+      - name: Table
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          bash testing/ci/publish_results.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/result"
+          exit ${{ steps.run.outputs.rc }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apps-said
+          path: ${{ runner.temp }}/said.txt.gz
+          retention-days: 7

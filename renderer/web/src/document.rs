@@ -255,7 +255,7 @@ pub const COLLECTIONS: &[Built] = &[
         of_document(call, "embeds", [Name::EMBED; 2], None)
     }),
     does("links", |call| {
-        let href = call.store().name("href");
+        let href = Name::HREF;
         of_document(call, "links", [Name::A, Name::AREA], Some(href))
     }),
     does("forms", |call| {

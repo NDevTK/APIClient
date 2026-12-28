@@ -17,6 +17,7 @@ use crate::{event, exception, platform, sheets, target, tasks, window, worker};
 use crypto::digest::EvpMd;
 use encoding::Encoding;
 use renderer_base::Text;
+use renderer_base::hash::Seeded;
 use renderer_css::block::Of;
 use renderer_css::rules::Rules;
 use renderer_css::serialize;
@@ -31,9 +32,10 @@ use renderer_js::bytes::{Bytes, Window};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
-use renderer_js::store::Store;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_layout::style::{Float, PageFace, PageFaces};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 record! {
@@ -579,7 +581,7 @@ fn has_bytes(mem: &mut Mem, r: Ref<Face>, bytes: &[u8]) {
 /// What a rule says, for a face.
 struct Said {
     /// What tells it from others: all of its text, with how many equal ones stand before it.
-    key: String,
+    key: Name,
     /// By the places of `NAMES`.
     texts: [Option<String>; 14],
     source: String,
@@ -588,8 +590,17 @@ struct Said {
     encoding: Encoding,
 }
 
-fn said(store: &Store, rules: &Rules) -> Vec<Said> {
+fn said(store: &Store, rules: &Rules) -> Arc<Vec<Said>> {
+    let derived = rules
+        .derived
+        .get_or_init(|| Arc::new(read_rules(store, rules)));
+    let derived = derived.clone().downcast();
+    derived.expect("nobody else derives something of them")
+}
+
+fn read_rules(store: &Store, rules: &Rules) -> Vec<Said> {
     let mut all: Vec<Said> = Vec::new();
+    let mut seen: HashMap<String, u32, Seeded> = HashMap::default();
     for (sheet, nth) in &rules.faces {
         let used = &rules.sheets()[*sheet as usize];
         let base = used.base.as_deref().map(|base| base.url.to_string());
@@ -610,11 +621,12 @@ fn said(store: &Store, rules: &Rules) -> Vec<Said> {
         let (Some(source), Some(_)) = (source, &texts[0]) else {
             continue;
         };
-        let before = all.iter().filter(|of| of.key.starts_with(&key)).count();
+        let before = seen.entry(key.clone()).or_default();
         key += &format!("#{before}");
+        *before += 1;
         let from = used.from;
         all.push(Said {
-            key,
+            key: store.name(&key),
             texts,
             source,
             from,
@@ -638,7 +650,7 @@ pub fn follow(interpreter: &mut Interpreter<'_>, mem: &mut Mem, rules: &Rules) -
     let (old, scripts): (Vec<_>, Vec<_>) = all
         .into_iter()
         .partition(|r| mem.get(*r).rule != Value::HOLE);
-    let key = |said: &Said| Value::name(store.name(&said.key).0);
+    let key = |said: &Said| Value::name(said.key.0);
     let keys: Vec<Value> = said.iter().map(key).collect();
     if old
         .iter()

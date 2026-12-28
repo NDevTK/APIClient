@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::Event;
+use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ConnectionExt, CreateWindowAux, EventMask, PropMode, Property,
     PropertyNotifyEvent, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent,
@@ -23,7 +24,7 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::{Done, MAX_TEXT, Selection};
+use super::{Contents, Done, MOST, Selection, Stamp};
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -44,8 +45,8 @@ const REQUEST_HEAD: usize = 64;
 const SILENCE: Duration = Duration::from_secs(5);
 
 enum Command {
-    Write(Selection, String, Sender<Result<(), String>>),
-    Read(Selection, Done),
+    Write(Selection, Contents, Sender<Result<(), String>>),
+    Read(Selection, Stamp, Done),
     /// Read `0` has heard nothing for SILENCE.
     Silent(u64),
 }
@@ -56,6 +57,24 @@ struct Link {
     window: Window,
     atoms: Atoms,
     commands: Arc<Mutex<Sender<Command>>>,
+    /// Whether the server tells of each change of owner, by the XFixes extension.
+    counts: bool,
+}
+
+/// How often each selection changed its owner, or a connection was made that did not see those before it.
+static CHANGES: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
+
+/// XFixes §6 "Selection Tracking", from version 1 on.
+fn counts(c: &RustConnection, window: Window, atoms: Atoms) -> Result<(), Failed> {
+    c.xfixes_query_version(1, 0)?.reply()?;
+    for selection in [atoms.CLIPBOARD, AtomEnum::PRIMARY.into()] {
+        let all = SelectionEventMask::SET_SELECTION_OWNER
+            | SelectionEventMask::SELECTION_WINDOW_DESTROY
+            | SelectionEventMask::SELECTION_CLIENT_CLOSE;
+        c.xfixes_select_selection_input(window, selection, all)?
+            .check()?;
+    }
+    Ok(())
 }
 
 static LINK: Mutex<Option<Link>> = Mutex::new(None);
@@ -114,6 +133,10 @@ fn open() -> Result<Link, Failed> {
         0,
         &aux,
     )?;
+    let counts = counts(&connection, window, atoms).is_ok();
+    for changes in &CHANGES {
+        changes.fetch_add(1, Ordering::Relaxed);
+    }
     let connection = Arc::new(connection);
     let (commands, taken) = channel();
     let commands = Arc::new(Mutex::new(commands));
@@ -126,6 +149,7 @@ fn open() -> Result<Link, Failed> {
         held: [None, None],
         reads: VecDeque::new(),
         asked: 0,
+        counts,
     };
     std::thread::Builder::new()
         .name("clipboard".to_owned())
@@ -141,6 +165,7 @@ fn open() -> Result<Link, Failed> {
         window,
         atoms,
         commands,
+        counts,
     })
 }
 
@@ -157,27 +182,41 @@ fn send(command: Command) -> Result<(), String> {
     Ok(())
 }
 
-pub fn write_text(on: Selection, text: &str) -> Result<(), String> {
+pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
     let (to, answer) = channel();
-    send(Command::Write(on, text.to_owned(), to))?;
+    send(Command::Write(on, contents, to))?;
     answer
         .recv()
         .unwrap_or_else(|_| Err("the X server is gone".to_owned()))
 }
 
-pub fn read_text(on: Selection, done: Done) {
-    // One that cannot be sent is dropped with its asker, which the drop answers.
-    let _ = send(Command::Read(on, Box::new(Once(Some(done)).into_done())));
+/// The count of the owner's changes that this process heard of, which begins where a first connection is made.
+pub fn stamp(on: Selection) -> Option<u64> {
+    let mut link = LINK.lock().unwrap_or_else(PoisonError::into_inner);
+    if link.is_none() {
+        *link = Some(open().ok()?);
+    }
+    let counts = link.as_ref().is_some_and(|link| link.counts);
+    counts.then(|| CHANGES[on as usize].load(Ordering::Relaxed))
 }
 
-/// A `Done` answered None where it is dropped unanswered, as when the X server goes.
+pub fn read(on: Selection, of: Stamp, done: Done) {
+    // One that cannot be sent is dropped with its asker, which the drop answers.
+    let _ = send(Command::Read(
+        on,
+        of,
+        Box::new(Once(Some(done)).into_done()),
+    ));
+}
+
+/// A `Done` answered with nothing where it is dropped unanswered, as when the X server goes.
 struct Once(Option<Done>);
 
 impl Once {
-    fn into_done(mut self) -> impl FnOnce(Option<String>) + Send {
-        move |text| {
+    fn into_done(mut self) -> impl FnOnce(Contents) + Send {
+        move |contents| {
             let done = self.0.take().expect("a read is answered once");
-            done(text);
+            done(contents);
         }
     }
 }
@@ -185,14 +224,14 @@ impl Once {
 impl Drop for Once {
     fn drop(&mut self) {
         if let Some(done) = self.0.take() {
-            done(None);
+            done(Contents::default());
         }
     }
 }
 
-/// A text owned, and the time it was from.
+/// What is owned, and the time it was from.
 struct Held {
-    text: String,
+    contents: Contents,
     since: Timestamp,
 }
 
@@ -220,6 +259,8 @@ struct Selections {
     /// The first is asked; the others wait for it, since each is answered in the one property.
     reads: VecDeque<Read>,
     asked: u64,
+    /// `Link::counts`.
+    counts: bool,
 }
 
 impl Selections {
@@ -234,6 +275,13 @@ impl Selections {
         [Selection::Clipboard, Selection::Primary]
             .into_iter()
             .find(|s| self.atom(*s) == atom)
+    }
+
+    fn stamp(&self, on: Selection) -> Stamp {
+        Stamp(
+            self.counts
+                .then(|| CHANGES[on as usize].load(Ordering::Relaxed)),
+        )
     }
 
     /// The conversions a text is asked for in, the best first.
@@ -255,6 +303,12 @@ impl Selections {
                 }
                 Ok(())
             }
+            Event::XfixesSelectionNotify(e) => {
+                if let Some(s) = self.of(e.selection) {
+                    CHANGES[s as usize].fetch_add(1, Ordering::Relaxed);
+                }
+                Ok(())
+            }
             Event::SelectionNotify(e) if e.requestor == self.window => self.converted(e),
             _ => Ok(()),
         }
@@ -270,12 +324,14 @@ impl Selections {
                 return Ok(());
             };
             match command {
-                Command::Write(on, text, to) => {
-                    let owned = self.own(on, text, e.time).map_err(|e| e.to_string());
+                Command::Write(on, contents, to) => {
+                    let owned = self.own(on, contents, e.time).map_err(|e| e.to_string());
                     // An asker that has gone takes nothing.
                     let _ = to.send(owned);
                 }
-                Command::Read(on, done) => self.read(on, done, e.time)?,
+                // What the server told of before this command was counted by now.
+                Command::Read(on, of, _) if !of.stands(self.stamp(on)) => {}
+                Command::Read(on, _, done) => self.read(on, done, e.time)?,
                 Command::Silent(n) => {
                     if self.reads.front().is_some_and(|r| r.n == n) {
                         self.end(None, e.time)?;
@@ -291,8 +347,9 @@ impl Selections {
         Ok(())
     }
 
-    fn own(&mut self, on: Selection, text: String, time: Timestamp) -> Result<(), Failed> {
-        if text.len() + REQUEST_HEAD > self.c.maximum_request_bytes() {
+    fn own(&mut self, on: Selection, contents: Contents, time: Timestamp) -> Result<(), Failed> {
+        let longest = contents.text.as_ref().map_or(0, String::len);
+        if longest + REQUEST_HEAD > self.c.maximum_request_bytes() {
             return Err("the text is longer than one request to the X server holds".into());
         }
         let selection = self.atom(on);
@@ -300,7 +357,10 @@ impl Selections {
         if self.c.get_selection_owner(selection)?.reply()?.owner != self.window {
             return Err("another program holds the clipboard".into());
         }
-        self.held[on as usize] = Some(Held { text, since: time });
+        self.held[on as usize] = Some(Held {
+            contents,
+            since: time,
+        });
         Ok(())
     }
 
@@ -318,15 +378,21 @@ impl Selections {
         } else {
             ask.property
         };
-        let latin: Option<Vec<u8>> = held.and_then(|h| {
-            let bytes = h.text.chars().map(|c| u8::try_from(c).ok());
+        let text = held.and_then(|h| h.contents.text.as_ref());
+        let latin: Option<Vec<u8>> = text.and_then(|text| {
+            let bytes = text.chars().map(|c| u8::try_from(c).ok());
             bytes.collect()
         });
         let made = match held {
             Some(_) if ask.target == self.atoms.TARGETS => {
                 let mut targets = vec![self.atoms.TARGETS, self.atoms.TIMESTAMP];
                 let texts = self.targets();
-                targets.extend(&texts[..if latin.is_some() { 3 } else { 2 }]);
+                let count = match (text, &latin) {
+                    (None, _) => 0,
+                    (_, None) => 2,
+                    _ => 3,
+                };
+                targets.extend(&texts[..count]);
                 self.atoms_property(ask.requestor, property, AtomEnum::ATOM, &targets)?;
                 property
             }
@@ -334,12 +400,12 @@ impl Selections {
                 self.atoms_property(ask.requestor, property, AtomEnum::INTEGER, &[h.since])?;
                 property
             }
-            Some(h) if self.targets().contains(&ask.target) => {
+            Some(_) if self.targets().contains(&ask.target) => {
                 let latin_asked = ask.target == Atom::from(AtomEnum::STRING);
                 match if latin_asked {
                     latin.as_deref()
                 } else {
-                    Some(h.text.as_bytes())
+                    text.map(String::as_bytes)
                 } {
                     Some(bytes) => {
                         self.c.change_property8(
@@ -386,7 +452,7 @@ impl Selections {
     /// The text on `on` asked for, or answered where it is held here.
     fn read(&mut self, on: Selection, done: Done, time: Timestamp) -> Result<(), Failed> {
         if let Some(h) = &self.held[on as usize] {
-            done(Some(h.text.clone()));
+            done(h.contents.clone());
             return Ok(());
         }
         self.asked += 1;
@@ -471,7 +537,7 @@ impl Selections {
     /// The transfer's property, which reading it deletes: of a text in parts, the word for the next.
     fn taken(&self) -> Result<(Atom, Vec<u8>), Failed> {
         // One word past the most, so a longer text is known to be.
-        let most = u32::try_from(MAX_TEXT / 4 + 1).expect("a bound of 32 bits");
+        let most = u32::try_from(MOST / 4 + 1).expect("a bound of 32 bits");
         let property = self.atoms.TRANSFER;
         let p = self
             .c
@@ -489,7 +555,7 @@ impl Selections {
         let r = self.reads.front_mut().expect("a part is of the first read");
         r.heard.fetch_add(1, Ordering::Relaxed);
         let parts = r.parts.as_mut().expect("a text in parts");
-        if !bytes.is_empty() && parts.len() + bytes.len() <= MAX_TEXT {
+        if !bytes.is_empty() && parts.len() + bytes.len() <= MOST {
             parts.extend(bytes);
             return Ok(());
         }
@@ -503,7 +569,7 @@ impl Selections {
         let latin = self.targets().len() - 1;
         let r = self.reads.pop_front().expect("a read that ends was asked");
         r.heard.store(u64::MAX, Ordering::Relaxed);
-        let text = bytes.filter(|b| b.len() <= MAX_TEXT).and_then(|b| {
+        let text = bytes.filter(|b| b.len() <= MOST).and_then(|b| {
             if r.target == latin {
                 Some(b.into_iter().map(char::from).collect())
             } else {
@@ -511,7 +577,9 @@ impl Selections {
             }
         });
         // Latin-1 can grow past the bound as UTF-8.
-        (r.done)(text.filter(|t: &String| t.len() <= MAX_TEXT));
+        (r.done)(Contents {
+            text: text.filter(|t: &String| t.len() <= MOST),
+        });
         self.ask(time)
     }
 }
@@ -526,15 +594,16 @@ mod tests {
 
     fn write(l: &Link, on: Selection, text: &str) {
         let (to, answer) = channel();
-        l.send(Command::Write(on, text.to_owned(), to))
+        l.send(Command::Write(on, Contents::of_text(text), to))
             .expect("sent");
         answer.recv().expect("answered").expect("owned");
     }
 
     fn read(l: &Link, on: Selection) -> Option<String> {
         let (to, answer) = channel();
-        let done = move |t| to.send(t).expect("the reader waits");
-        l.send(Command::Read(on, Box::new(done))).expect("sent");
+        let done = move |c: Contents| to.send(c.text).expect("the reader waits");
+        l.send(Command::Read(on, Stamp::default(), Box::new(done)))
+            .expect("sent");
         answer.recv().expect("answered")
     }
 
@@ -543,7 +612,7 @@ mod tests {
     fn a_text_reaches_another_program() {
         let _held = SERVER.lock().unwrap_or_else(PoisonError::into_inner);
         let (a, b) = (open().expect("a client"), open().expect("another"));
-        let long = "0123456789abcdé\n".repeat(MAX_TEXT / 17);
+        let long = "0123456789abcdé\n".repeat(MOST / 17);
         for text in ["one\ttwo\r\n", "漢 é", "", &long] {
             write(&a, Selection::Clipboard, text);
             assert_eq!(read(&b, Selection::Clipboard).as_deref(), Some(text));
@@ -557,6 +626,31 @@ mod tests {
             Some("taken over")
         );
         assert_eq!(read(&b, Selection::Primary).as_deref(), Some("selected"));
+    }
+
+    #[test]
+    #[ignore = "needs an X server"]
+    fn a_read_is_of_the_text_that_was_there() {
+        let _held = SERVER.lock().unwrap_or_else(PoisonError::into_inner);
+        let another = open().expect("a client");
+        write(&another, Selection::Clipboard, "first");
+        let gets = |of| {
+            let (to, answer) = channel();
+            super::read(
+                Selection::Clipboard,
+                of,
+                Box::new(move |c: Contents| to.send(c.text).expect("the reader waits")),
+            );
+            answer.recv().expect("answered")
+        };
+        stamp(Selection::Clipboard).expect("the server has XFixes");
+        // What was heard of by now is counted.
+        gets(Stamp::default());
+        let first = Stamp(stamp(Selection::Clipboard));
+        assert_eq!(gets(first).as_deref(), Some("first"));
+        write(&another, Selection::Clipboard, "second");
+        assert_eq!(gets(first), None, "another text is there");
+        assert_eq!(gets(Stamp::default()).as_deref(), Some("second"));
     }
 
     /// An owner that speaks only Latin-1, or sends its text in parts (ICCCM §2.7.2 INCR Properties), or answers nothing.

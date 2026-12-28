@@ -16,7 +16,7 @@ use crate::tree::or_null;
 use renderer_content::store::Name;
 use renderer_css::numeric::Unit as Relative;
 use renderer_dom::node::Node;
-use renderer_dom::{QName, Space, Tree, attributes};
+use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -494,10 +494,8 @@ pub fn get(call: &mut Call<'_, '_>, member: &str, of: Home) -> Result<Value, Sto
 fn text_of(store: &Store, mem: &Mem, element: Ref<Node>, name: Name) -> Option<Value> {
     attributes::get(mem, element, QName::plain(name)).or_else(|| {
         let is_link = name == store.name("href");
-        let name = QName::new(Space::XLink, name);
-        is_link
-            .then(|| attributes::get(mem, element, name))
-            .flatten()
+        let old = is_link.then(|| attributes::linked(store, mem, element));
+        Some(old.flatten()?.1)
     })
 }
 
@@ -656,12 +654,12 @@ fn set_value(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let written = match what {
         What::Text => {
             // One that has XLink's alone keeps it. In Chrome 159 only `baseVal` says the new text then, which markup does not show.
-            let (plain, link) = (QName::plain(content), QName::new(Space::XLink, content));
-            let has = |name| attributes::get(call.mem, element, name).is_some();
-            let name = if !has(plain) && has(link) {
-                link
-            } else {
-                plain
+            let plain = QName::plain(content);
+            let old = attributes::linked(store, call.mem, element);
+            let old = old.filter(|_| content == store.name("href"));
+            let name = match attributes::get(call.mem, element, plain) {
+                Some(_) => plain,
+                None => old.map_or(plain, |old| old.0),
             };
             crate::element::change(call, element, name, Some(given));
             return Ok(Value::UNDEFINED);

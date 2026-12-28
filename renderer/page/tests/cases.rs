@@ -1850,6 +1850,11 @@ fn a_use_shows_what_another_file_has_as_in_chrome() {
 }
 
 #[test]
+fn a_reference_of_svg_to_the_page_by_its_address_is_its_own_as_in_chrome() {
+    check("svg-own-address");
+}
+
+#[test]
 fn animations_of_svg_are_as_in_chrome() {
     check("svg-smil");
 }
@@ -1867,6 +1872,11 @@ fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
 #[test]
 fn documents_without_a_window_are_as_in_chrome() {
     check("unshown-documents");
+}
+
+#[test]
+fn live_collections_follow_the_changes_as_in_chrome() {
+    check("collection-changes");
 }
 
 #[test]
@@ -2330,6 +2340,7 @@ fn a_person_edits_around_controls_as_in_chrome() {
     check("editing-within");
     check("editing-buttons");
     check("editing-beside");
+    check("editing-outside");
     const APART: Apart = &[(
         "the range moves field DIV0 ",
         "a range that a script had of the selection moves it while a field has the focus: Chrome goes by that range still",
@@ -2383,4 +2394,9 @@ fn commands_write_in_a_field_as_in_chrome() {
         ),
     ];
     check_apart("commands-fields", &MODES, APART);
+}
+
+#[test]
+fn a_line_of_a_field_is_deleted_as_in_chrome() {
+    check("field-lines");
 }

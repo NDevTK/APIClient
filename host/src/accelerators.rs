@@ -1,7 +1,10 @@
 //! The browser's own keys: chrome/browser/ui/accelerator_table.cc of 159.0.8154.112, for Windows and Linux, and what a page may hold back of them
 //! (BrowserCommandController::IsReservedCommandOrKey).
 //!
-//! Residual. Not covered: Command in the place of Ctrl on macOS, a second window, and the commands of what this browser does not have: bookmarks,
+//! On macOS (chrome/browser/global_keyboard_shortcuts_mac.mm and the menu bar's keys) Command goes with the letters and digits of that table,
+//! and Ctrl with Tab, Page Up and Page Down alone. The page hears of each as it is.
+//!
+//! Residual. Not covered: Command with a comma, H, M and Q, which are the menu bar's, a second window, and the commands of what this browser does not have: bookmarks,
 //! printing, saving a page, its source, the list of downloads. The next diff builds: each with the thing itself. Absence shows as: a key that does what
 //! the page does with it and nothing more.
 
@@ -43,6 +46,49 @@ pub enum Command {
 impl Command {
     /// What this key is for.
     pub fn of(key: &Key) -> Option<Command> {
+        match cfg!(target_os = "macos") {
+            true => Command::on_macos(key),
+            false => Command::by_table(key),
+        }
+    }
+
+    fn on_macos(key: &Key) -> Option<Command> {
+        let Modifiers {
+            alt,
+            control,
+            meta,
+            shift,
+            ..
+        } = key.modifiers;
+        let code = &key.code[..];
+        let is_of_tabs = matches!(code, "Tab" | "PageUp" | "PageDown");
+        let own = match (meta, control, alt, shift, code) {
+            (false, false, false, _, "F5") => return None,
+            (true, false, false, false, "ArrowLeft" | "BracketLeft") => Command::Back,
+            (true, false, false, false, "ArrowRight" | "BracketRight") => Command::Forward,
+            (true, false, true, false, "ArrowLeft") | (true, false, false, true, "BracketLeft") => {
+                Command::Beside(-1)
+            }
+            (true, false, true, false, "ArrowRight")
+            | (true, false, false, true, "BracketRight") => Command::Beside(1),
+            (true, true, false, false, "KeyF") => Command::FullScreen,
+            (true, false, true, false, "KeyI") => Command::Panel,
+            // Option writes signs, and Command goes with no key of a table where Ctrl does not stand for it.
+            (_, _, true, _, _) | (true, true, ..) | (true, _, _, _, "Tab" | "F4" | "F5") => {
+                return None;
+            }
+            (false, true, ..) if !is_of_tabs => return None,
+            _ => {
+                let mut key = key.clone();
+                key.modifiers.control = meta || control;
+                key.modifiers.meta = false;
+                return Command::by_table(&key);
+            }
+        };
+        Some(own)
+    }
+
+    fn by_table(key: &Key) -> Option<Command> {
         let Modifiers {
             alt,
             control,
@@ -162,12 +208,34 @@ mod tests {
             repeat: false,
             modifiers: Modifiers {
                 control: has("Ctrl"),
+                meta: has("Cmd"),
                 shift: has("Shift"),
                 alt: has("Alt"),
                 ..Modifiers::default()
             },
             key_code: 0,
             text: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_key_does_what_it_does_in_chrome_for_mac() {
+        let all = [
+            ("Cmd+KeyT", Some(Command::NewTab)),
+            ("Ctrl+KeyT", None),
+            ("Cmd+KeyV", Some(Command::Paste)),
+            ("Cmd+Shift+KeyG", Some(Command::FindNext(false))),
+            ("Ctrl+Tab", Some(Command::Beside(1))),
+            ("Cmd+Tab", None),
+            ("Cmd+ArrowLeft", Some(Command::Back)),
+            ("Alt+ArrowLeft", None),
+            ("Cmd+Alt+ArrowRight", Some(Command::Beside(1))),
+            ("Cmd+Alt+KeyI", Some(Command::Panel)),
+            ("Escape", Some(Command::Stop)),
+            ("F5", None),
+        ];
+        for (chord, command) in all {
+            assert_eq!(Command::on_macos(&key(chord)), command, "{chord}");
         }
     }
 
@@ -199,13 +267,14 @@ mod tests {
             ("KeyT", None),
         ];
         for (chord, does) in all {
-            assert_eq!(Command::of(&key(chord)), does, "{chord}");
+            assert_eq!(Command::by_table(&key(chord)), does, "{chord}");
         }
     }
 
     #[test]
     fn a_page_may_hold_back_what_it_may_in_chrome() {
-        let is = |chord: &str, is_full| Command::of(&key(chord)).map(|of| of.is_reserved(is_full));
+        let is =
+            |chord: &str, is_full| Command::by_table(&key(chord)).map(|of| of.is_reserved(is_full));
         for chord in [
             "Ctrl+KeyT",
             "Ctrl+KeyW",

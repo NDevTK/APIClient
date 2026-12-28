@@ -511,7 +511,7 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
                 ..whole
             }
         }
-        "opaque" if !shapes::uses_opaque(&asked.destination) => Reply {
+        "opaque" if asked.destination == Destination::None => Reply {
             violates: whole.violates,
             ..nothing()
         },
@@ -523,13 +523,18 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
             },
             redirected: false,
             filter: Filter::Opaque,
-            // Whether a text is a script or a style sheet, and in what encoding.
+            // Whether a text is a script or a style sheet, and in what encoding, and whether an image is a drawing.
             headers: match asked.destination {
-                Destination::Script | Destination::Style => all
+                Destination::Script | Destination::Style | Destination::Image => all
                     .filter(|of| of.name.eq_ignore_ascii_case(b"content-type"))
                     .map(|of| (text(&of.name), of.value.clone()))
                     .collect(),
                 _ => Vec::new(),
+            },
+            // What is only asked for ahead is there or not, and a report has no answer.
+            body: match shapes::uses_opaque(&asked.destination) {
+                true => whole.body,
+                false => Vec::new(),
             },
             ..whole
         },
@@ -683,6 +688,7 @@ pub mod tests {
             let named = Asked {
                 destination,
                 body: None,
+                headers: Vec::new(),
                 method: "GET".to_owned(),
                 ..asked()
             };

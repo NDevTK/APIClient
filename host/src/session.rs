@@ -25,7 +25,7 @@ use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
-use apiclient_window::clipboard::{self, Selection};
+use apiclient_window::clipboard::{self, Contents, Selection, Stamp};
 use apiclient_window::{Display, Key, Modifiers, Rect};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
@@ -68,7 +68,7 @@ use crate::poc_steps;
 use crate::pointer;
 use crate::process_singleton::ProcessSingleton;
 use crate::screen::{Act, Page, Shown, TabShown};
-use crate::solving::{self, Framed, Root, Solving, WindowId};
+use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
 use crate::tab_icon::{self, TabIcon};
 use crate::tab_strip_model::{Opened, TabId, TabStripModel};
 use crate::text_edit::TextEdit;
@@ -279,6 +279,8 @@ pub struct Session {
     /// `ZoneFetch::cookies_taken` as the documents were told of them last.
     cookies_told: u64,
     view: Option<View>,
+    /// What of a page had the keys of the person when that was last seen: see `sees_hearer`.
+    hearer: Option<Hearer>,
     downloads: Downloads,
     /// Where the person chose files last, and those that are on their way to pages.
     files_dir: Option<PathBuf>,
@@ -473,6 +475,7 @@ impl Session {
             refused_seen: 0,
             cookies_told: 0,
             view: None,
+            hearer: None,
             sign_ins: Vec::new(),
             next: Vec::new(),
             room: None,
@@ -1423,6 +1426,7 @@ impl Session {
             did,
             document,
         } = act;
+        self.sees_hearer();
         if let Some(view) = &self.view
             && view.own(page).is_some()
         {
@@ -1471,10 +1475,10 @@ impl Session {
                 return;
             }
             Did::LeavesKey { act } => {
-                // What came to stand before the person meanwhile has the keys now.
-                let command = self.solving.leaves_key(page, act);
-                if let Some(command) = command.filter(|_| self.page_has_keys()) {
-                    self.does(command);
+                match self.solving.leaves_key(page, act) {
+                    Some((Command::Paste, of)) => self.asks_clipboard(of),
+                    Some((command, _)) => self.does(command),
+                    None => {}
                 }
                 return;
             }
@@ -2142,7 +2146,11 @@ impl Session {
                 let Some((intent, seen)) = view.panel_page.asked(&address) else {
                     return;
                 };
-                if let Err(why) = view.panel.act(intent, &seen) {
+                let done = match view.panel_page.is_persons() {
+                    true => view.panel.act(intent, &seen),
+                    false => Err("the person did nothing in the panel".to_owned()),
+                };
+                if let Err(why) = done {
                     eprintln!(
                         "[host] @PANELREFUSED {}",
                         json_object!("intent": format!("{intent:?}"), "why": why)
@@ -2859,6 +2867,7 @@ impl Session {
     }
 
     fn act(&mut self, act: PersonAct) {
+        self.sees_hearer();
         let view = self.view.as_mut().expect("the person acts in a window");
         // What they do to the page is seen in its next picture.
         view.changed |= !matches!(
@@ -2905,9 +2914,9 @@ impl Session {
                     self.menu_does(root, asked, does);
                 }
             }
-            PersonAct::Pastes(Some(root), text) => {
-                if self.tabs[self.tabs.active()].solved == Some(root) {
-                    self.solving.pastes(root, &text);
+            PersonAct::Pastes(Some(to), text) => {
+                if self.hearer == Some(to) {
+                    self.solving.pastes(to, &text);
                 }
             }
             // A field of the window's own is one line.
@@ -2965,6 +2974,17 @@ impl Session {
                 view.panel.leave_field();
                 self.toolbar(act);
             }
+        }
+    }
+
+    /// Sees what has the keys of the person, before anything that may change it: a key that a page was given is no more to be answered once
+    /// something else had them, be it for a moment.
+    fn sees_hearer(&mut self) {
+        let tab = &self.tabs[self.tabs.active()];
+        let now = tab.solved.filter(|_| self.page_has_keys());
+        let now = now.map(|root| self.solving.hearer(root));
+        if std::mem::replace(&mut self.hearer, now) != now {
+            self.solving.forgets_keys();
         }
     }
 
@@ -3118,7 +3138,7 @@ impl Session {
     fn menu_does(&mut self, root: solving::Root, asked: Menu, does: Does) {
         let copies = |address: Option<Str<_>>| {
             let address = address.expect("the row is there with it");
-            if let Err(why) = clipboard::write_text(Selection::Clipboard, &address) {
+            if let Err(why) = clipboard::write(Selection::Clipboard, Contents::of_text(&*address)) {
                 eprintln!("[host] @COPYREFUSED {}", json_object!("why": why));
             }
         };
@@ -3130,13 +3150,18 @@ impl Session {
         }
     }
 
-    /// Has the text of the clipboard come as `PersonAct::Pastes`, for a paste of the person's.
-    fn asks_clipboard(&self, to: Option<solving::Root>) {
+    /// Has the text of the clipboard come as `PersonAct::Pastes`, for a paste of the person's into what has the keys, if that is there still which
+    /// they had before them as they asked.
+    fn asks_clipboard(&self, of: Stamp) {
+        let to = self.hearer;
         let view = self.view.as_ref().expect("the person acts in a window");
         let (later, waker) = (view.link.later.clone(), self.pump.waker());
-        clipboard::read_text(Selection::Clipboard, move |text| {
+        clipboard::read(Selection::Clipboard, of, move |contents| {
             // A session that has ended takes nothing.
-            if text.is_some_and(|text| later.send(PersonAct::Pastes(to, text)).is_ok()) {
+            if contents
+                .text
+                .is_some_and(|text| later.send(PersonAct::Pastes(to, text)).is_ok())
+            {
                 waker.wake();
             }
         });
@@ -3147,7 +3172,7 @@ impl Session {
         let shown = self.tabs[self.tabs.active()].window;
         let is_shown = self.view.is_some() && self.solving.tab_of(root) == Some(shown);
         let refused = match is_shown && self.solving.is_active(root.0) {
-            true => clipboard::write_text(Selection::Clipboard, text).err(),
+            true => clipboard::write(Selection::Clipboard, Contents::of_text(text)).err(),
             false => Some("no act of the person's is behind it".to_owned()),
         };
         if let Some(why) = refused {
@@ -3211,10 +3236,14 @@ impl Session {
             pointer.act,
             OfPointer::Press { .. } | OfPointer::Release { .. }
         );
+        let is_released = matches!(pointer.act, OfPointer::Release { button: 0, .. });
         self.solving.person(root, Input::Pointer { pointer });
         let view = self.view.as_mut().expect("the person acts in a window");
         if is_button && view.panel_page.own.page() == Some(root.0) {
             view.pressed = Some(self.solving.inputs(root.0));
+            if is_released {
+                view.panel_page.is_released();
+            }
         }
     }
 
@@ -3280,8 +3309,8 @@ impl Session {
             }
             // To the page, or to the field of the window's own that has the keys.
             Command::Paste => {
-                let page = self.tabs[tab].solved.filter(|_| self.page_has_keys());
-                return self.asks_clipboard(page);
+                self.sees_hearer();
+                return self.asks_clipboard(clipboard::stamp(Selection::Clipboard));
             }
             Command::Back => return self.toolbar(Act::Back),
             Command::Forward => return self.toolbar(Act::Forward),

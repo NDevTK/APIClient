@@ -16,6 +16,7 @@ pub mod groups;
 pub mod observed;
 pub mod omnibox;
 pub mod operation;
+pub mod orb;
 pub mod record_store;
 pub mod request_referrer;
 pub mod sent_body;
