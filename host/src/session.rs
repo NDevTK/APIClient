@@ -1949,8 +1949,8 @@ impl Session {
                 };
                 let address = address.to_string();
                 let history = &mut self.tabs[tab].history;
-                history.stands(address.clone(), state.to_vec(), how);
-                if how == Goes::Pushed && !self.tabs[tab].history.is_attack() {
+                let is_there = history.stands(address.clone(), state.to_vec(), how);
+                if is_there && how == Goes::Pushed && !self.tabs[tab].history.is_attack() {
                     self.visits(tab, &address, false);
                 }
                 self.is_changed(tab);
