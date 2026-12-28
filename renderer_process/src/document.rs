@@ -18,6 +18,7 @@ use renderer_solver::{
 };
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 /// A document on its way.
 enum Coming {
@@ -157,6 +158,8 @@ pub struct Document<'s> {
     moves: Option<u32>,
     /// How much work it did.
     pub done: u64,
+    /// The moment that the zone said last, and when it did.
+    told: Option<(u32, Instant)>,
 }
 
 /// What is said of a document, before its number.
@@ -222,6 +225,7 @@ impl<'s> Document<'s> {
             runs: false,
             moves: None,
             done: 0,
+            told: None,
         }
     }
 
@@ -396,6 +400,7 @@ impl<'s> Document<'s> {
             self.solver().limit(memory);
         }
         self.solver().clock(at.into());
+        self.told = Some((at, Instant::now()));
         self.work = work;
         self.runs = true;
     }
@@ -651,8 +656,13 @@ impl<'s> Document<'s> {
 
     /// Goes on for as much work and says what came of it. What waits behind that.
     pub fn turn(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Waits {
+        let told = self.told.filter(|_| self.is_visits());
         let explorer = self.explorer.as_mut();
         let explorer = explorer.expect("a document runs once enough of it came");
+        // The person's clock goes on while the page works.
+        if let Some((at, since)) = told {
+            explorer.clock(f64::from(at) + since.elapsed().as_secs_f64() * 1000.0);
+        }
         let waits = explorer.turn(quantum);
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
         let ended = explorer.ended.drain(..);
