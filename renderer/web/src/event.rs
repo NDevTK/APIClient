@@ -53,7 +53,7 @@ record! {
         fields: Ref<Row>,
         pub path: List<Value>,
         /// Milliseconds since the page's time began.
-        time: f64,
+        pub time: f64,
     }
 }
 
@@ -288,7 +288,7 @@ fn make(
     kind: Value,
     fields: Value,
 ) -> Ref<Object> {
-    let time = interpreter.now(mem) - crate::tasks::origin(interpreter, mem);
+    let time = crate::performance::now(interpreter, mem);
     let fields = Row::at(fields);
     let mut flags = 0;
     let of = made_of(home);
@@ -381,6 +381,13 @@ pub fn create(
     let r = make(interpreter, mem, home, kind, fields);
     let state = of(mem, r);
     mem.edit(state).flags |= flags | flag::TRUSTED;
+    let acted = mem.get(crate::vitals::of(interpreter, mem)).acted;
+    let is_of_hand = [Home::MouseEvent, Home::KeyboardEvent, Home::TouchEvent]
+        .iter()
+        .any(|of| home.is(*of));
+    if acted != 0.0 && is_of_hand {
+        mem.edit(state).time = acted;
+    }
     r
 }
 

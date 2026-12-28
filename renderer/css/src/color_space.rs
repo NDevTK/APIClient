@@ -7,7 +7,7 @@ use crate::color::{hsl_to_rgb, hwb_to_rgb};
 use crate::keywords::{Keyword, kw};
 use crate::numeric::Unit;
 use crate::value::{Item, Values};
-use crate::value_text::behind;
+use crate::value_text::{behind, between_commas};
 
 /// A function that names a space, or `color()` with the space's name.
 type Space = Keyword;
@@ -497,20 +497,6 @@ pub fn resolved(
         }
         _ => None,
     }
-}
-
-/// The arguments of a function, each of which may be a function with commas of its own.
-fn between_commas(items: &[Item]) -> Vec<&[Item]> {
-    let (mut all, mut start, mut at) = (Vec::new(), 0, 0);
-    while at < items.len() {
-        if items[at] == Item::Comma {
-            all.push(&items[start..at]);
-            start = at + 1;
-        }
-        at = behind(items, at);
-    }
-    all.push(&items[start..]);
-    all
 }
 
 /// css-color-5 §3 Mixing Colors.

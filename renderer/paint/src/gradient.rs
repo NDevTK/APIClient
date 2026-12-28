@@ -13,24 +13,10 @@ use renderer_css::grammar::Grammar;
 use renderer_css::keywords::{Keyword, kw};
 use renderer_css::style::Computed;
 use renderer_css::value::{Item, Values};
-use renderer_css::value_text::behind;
+use renderer_css::value_text::{behind, between_commas};
 
 fn name(keyword: Keyword) -> &'static str {
     Grammar::get().keywords.name(keyword)
-}
-
-/// The values of a list that stand between its commas.
-pub fn between_commas(items: &[Item]) -> Vec<&[Item]> {
-    let (mut all, mut start, mut at) = (Vec::new(), 0, 0);
-    while at < items.len() {
-        if items[at] == Item::Comma {
-            all.push(&items[start..at]);
-            start = at + 1;
-        }
-        at = behind(items, at);
-    }
-    all.push(&items[start..]);
-    all
 }
 
 fn length(x: f32, y: f32) -> f32 {

@@ -60,8 +60,9 @@ pub use renderer_web::visit::{
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
-    body, custom_elements, document, element, exchange, frames, history, javascript, links, markup,
-    person, rendering, reopen, scan, svg_load, target, visit, window, xml_markup,
+    body, custom_elements, document, element, event_timing, exchange, frames, history, javascript,
+    links, long_task, markup, person, rendering, reopen, scan, svg_load, target, visit, window,
+    xml_markup,
 };
 use renderer_xml::Parser as Xml;
 use std::sync::Arc;
@@ -109,7 +110,9 @@ record! {
         until: f64,
         /// 1 once who runs the page was told of the turn that is about to begin.
         turned: u32,
-        gap2: u32,
+        /// 1 while a task runs or its end was not looked at, which began at this time of the page's clock.
+        is_timed: u32,
+        since: f64,
     }
 }
 
@@ -905,7 +908,10 @@ impl<'s> Pages<'s> {
                 reply
             }
             Answer::Failed | Answer::Forbidden(_) => Value::NULL,
-            Answer::Image(file) => request::image(mem, &file),
+            Answer::Image(file) => {
+                let now = mem.get(path).time;
+                request::image(mem, &file, now)
+            }
             Answer::Media(facts) => request::media(mem, facts),
             Answer::Elsewhere => Value::TRUE,
         };
@@ -1142,6 +1148,11 @@ impl<'s> Pages<'s> {
         (of.runs, of.waited, of.running) = (runs as u16, 0, running);
         of.begun += 1;
         let path = of.path;
+        if of.is_timed == 0 {
+            let now = world.mem.get(path).time;
+            let of = world.mem.edit(page);
+            (of.is_timed, of.since) = (1, now);
+        }
         self.interpreter
             .begin(&mut world.mem, &mut world.stack, path, machine, given);
     }
@@ -1180,6 +1191,32 @@ impl<'s> Pages<'s> {
         }
     }
 
+    /// The task of this frame's window is over, which who watches the page hears of.
+    fn task_over(&mut self, world: &mut World, frame: Ref<Frame>) {
+        if world.mem.get(frame).realm.is_none() {
+            return;
+        }
+        let page = world.mem.get(world.anchor::<Page>());
+        let (since, path) = (page.since, page.path);
+        let took = world.mem.get(path).time - since;
+        let (interpreter, mem) = (&mut self.interpreter, &mut world.mem);
+        let of = |mem: &Mem, frame: Ref<Frame>| mem.get(frame).realm;
+        let realm = of(mem, frame);
+        frames::within(interpreter, mem, realm, event_timing::task_over);
+        if took < long_task::LONG {
+            return;
+        }
+        let mut all = frames::roots(interpreter, mem);
+        all.extend(frames::all(interpreter, mem));
+        all.retain(|other| !of(mem, *other).is_none());
+        for other in all {
+            let realm = of(mem, other);
+            frames::within(interpreter, mem, realm, |interpreter, mem| {
+                long_task::tells(interpreter, mem, (since, took), [frame, other]);
+            });
+        }
+    }
+
     /// Takes up what comes next, with nothing on the stack.
     fn next(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
         if std::mem::take(&mut self.frame) {
@@ -1191,6 +1228,9 @@ impl<'s> Pages<'s> {
         }
         let page = world.anchor::<Page>();
         let here = world.mem.get(page).here;
+        if std::mem::take(&mut world.mem.edit(page).is_timed) != 0 {
+            self.task_over(world, here);
+        }
         if let Some(ended) = world.mem.get(here).ended.some() {
             world.mem.edit(here).ended = Ref::NONE;
             self.enter(world, here);

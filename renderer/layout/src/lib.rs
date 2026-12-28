@@ -27,6 +27,7 @@ pub mod lines;
 pub mod lists;
 pub mod order;
 pub mod outline;
+pub mod pictures;
 pub mod place;
 pub mod scrolls;
 pub mod shape;
