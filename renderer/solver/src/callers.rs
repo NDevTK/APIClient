@@ -34,35 +34,24 @@ pub(crate) struct Callers {
     held: HashMap<Name, u32>,
 }
 
-/// The name that a value is called by.
-fn name(tree: &Tree, at: At) -> Option<Name> {
-    match tree.node(tree.bare(at)) {
-        Node::Member { name, .. } | Node::Text(name) => Some(name),
-        Node::Optional(of) | Node::Chain(of) => name_of(tree, of),
-        _ => None,
-    }
-}
-
-fn name_of(tree: &Tree, at: At) -> Option<Name> {
-    match tree.node(tree.bare(at)) {
-        Node::Member { name, .. } => Some(name),
-        Node::Optional(of) => name(tree, of),
-        _ => None,
-    }
-}
-
-/// The member that is called.
-fn called(tree: &Tree, mut at: At) -> Option<Member> {
+/// The node without what an optional chain has around it.
+fn bare(tree: &Tree, mut at: At) -> Node {
     while let Node::Optional(of) | Node::Chain(of) = tree.node(tree.bare(at)) {
         at = of;
     }
-    match tree.node(tree.bare(at)) {
-        Node::Member { object, name: own } => Some(Member {
-            name: own,
-            of: name(tree, object),
-        }),
+    tree.node(tree.bare(at))
+}
+
+/// The member that is called.
+fn called(tree: &Tree, at: At) -> Option<Member> {
+    let Node::Member { object, name } = bare(tree, at) else {
+        return None;
+    };
+    let of = match bare(tree, object) {
+        Node::Member { name, .. } => Some(name),
         _ => None,
-    }
+    };
+    Some(Member { name, of })
 }
 
 fn read(tree: &Tree) -> Read {
