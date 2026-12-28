@@ -257,6 +257,8 @@ pub struct Web {
     pub picker_draws: Machine,
     pub files_chosen: Machine,
     pub clipboard_settles: Machine,
+    pub clipboard_writes: Machine,
+    pub clipboard_type: Machine,
     pub picker_offers: Machine,
     pub picker_suggests: Machine,
     pub picker_reads: Machine,
@@ -1241,8 +1243,20 @@ pub fn tables(is_asked: bool) -> Tables {
     let clipboard_settles = machine(
         &mut tables,
         "clipboard_settles",
-        0,
+        1,
         crate::editing::clipboard_promise::settles,
+    );
+    let clipboard_writes = machine(
+        &mut tables,
+        "clipboard_writes",
+        3,
+        crate::editing::clipboard_promise::has_form,
+    );
+    let clipboard_type = machine(
+        &mut tables,
+        "clipboard_type",
+        1,
+        crate::editing::clipboard_item::has_type,
     );
     let picker_reads = machine(&mut tables, "picker_reads", 0, picker::reads);
     let picker_sets = machine(&mut tables, "picker_sets", 1, picker::sets);
@@ -1577,6 +1591,8 @@ pub fn tables(is_asked: bool) -> Tables {
         picker_chose,
         picker_draws,
         clipboard_settles,
+        clipboard_writes,
+        clipboard_type,
         files_chosen,
         picker_offers,
         picker_suggests,

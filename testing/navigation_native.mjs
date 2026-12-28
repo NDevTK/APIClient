@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hostArguments, report } from './host_session.mjs';
+import { hostArguments, killsLate, report } from './host_session.mjs';
 import { BACK, RELOAD, go } from './window_places.mjs';
 
 const args = hostArguments('navigation_native.mjs', ['host'], ' [--log <file>]');
@@ -111,7 +111,7 @@ let text = '';
 host.stdout.on('data', (d) => { text += d; });
 host.stderr.on('data', (d) => { text += d; });
 // A backstop: a session that has not ended by then is stopped, and its status says so.
-const stop = setTimeout(() => host.kill('SIGKILL'), 240000);
+const stop = killsLate(host, 240000);
 const code = await new Promise((r) => host.on('close', (c, signal) => r(signal ?? String(c))));
 clearTimeout(stop);
 server.close();

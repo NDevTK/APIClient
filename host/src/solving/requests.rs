@@ -70,6 +70,7 @@ pub fn request(
     (document, namer): (&DocumentRecord, Option<&Namer>),
     is_visits: bool,
     not_before: Instant,
+    opaque: u64,
 ) -> Result<FetchRequest, String> {
     let mut forbidden = ["CONNECT", "TRACE", "TRACK"].iter();
     if !is_token(asked.method.as_bytes())
@@ -141,7 +142,7 @@ pub fn request(
         place: match asked.client {
             Client::Itself | Client::Blob => document.place.clone(),
             Client::Data => {
-                let alone = Origin::Opaque(asked.request.0.into());
+                let alone = Origin::Opaque(opaque);
                 DocumentPlace::new(document.url().to_owned(), alone)
             }
         },
@@ -651,7 +652,7 @@ pub mod tests {
     #[test]
     fn a_request_is_judged_by_its_way() {
         let now = Instant::now();
-        let own = request(&asked(), (&document(), None), true, now).expect("a request");
+        let own = request(&asked(), (&document(), None), true, now, 7).expect("a request");
         assert_eq!(
             (own.provenance, own.pinned),
             (Reach::Derived, Pinned::Unpinned)
@@ -666,14 +667,20 @@ pub mod tests {
             forced: true,
             pinned: true,
         };
-        let other =
-            request(&Asked { way, ..asked() }, (&document(), None), false, now).expect("a request");
+        let other = request(
+            &Asked { way, ..asked() },
+            (&document(), None),
+            false,
+            now,
+            7,
+        )
+        .expect("a request");
         assert_eq!(
             (other.provenance, other.pinned),
             (Reach::Forced, Pinned::Pinned)
         );
         assert_eq!(other.asker, Role::Solving.into());
-        let left = request(&asked(), (&document(), None), false, now).expect("a request");
+        let left = request(&asked(), (&document(), None), false, now, 7).expect("a request");
         assert_eq!(left.asker, Role::Solving.into());
         assert_eq!(
             (other.address, other.body_class),
@@ -701,7 +708,7 @@ pub mod tests {
                 referrer_policy: ReferrerPolicy::Origin,
                 ..document()
             };
-            let own = request(&named, (&page, Some(&sheet)), true, now).expect("a request");
+            let own = request(&named, (&page, Some(&sheet)), true, now, 7).expect("a request");
             assert_eq!(own.referrer.as_deref(), Some(&sheet.address[..]));
             own.referrer_policy
         };
@@ -743,7 +750,7 @@ pub mod tests {
     fn a_worker_without_an_address_has_no_more_than_its_page() {
         let of = |client| {
             let asked = Asked { client, ..asked() };
-            let own = request(&asked, (&document(), None), true, Instant::now());
+            let own = request(&asked, (&document(), None), true, Instant::now(), 7);
             let own = own.expect("a request");
             let client = own.client.expect("its document");
             (
@@ -755,7 +762,7 @@ pub mod tests {
         let origin = document().origin().clone();
         assert_eq!(of(Client::Itself), (true, origin.clone(), false));
         assert_eq!(of(Client::Blob), (false, origin, true));
-        assert_eq!(of(Client::Data), (false, Origin::Opaque(1), true));
+        assert_eq!(of(Client::Data), (false, Origin::Opaque(7), true));
     }
 
     /// A redirect that names no address is opaque for who follows none, and for who takes none it is a response as any.
@@ -811,7 +818,7 @@ pub mod tests {
             method("GET"),
         ] {
             assert!(
-                request(&wrong, (&document(), None), true, Instant::now()).is_err(),
+                request(&wrong, (&document(), None), true, Instant::now(), 7).is_err(),
                 "{wrong:?}"
             );
         }

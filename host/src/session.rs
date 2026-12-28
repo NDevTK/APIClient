@@ -49,7 +49,7 @@ use crate::downloads::{self, Downloads, From};
 use crate::edit_line::Field;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, address_of, computed_type, get,
-    origin_of_url, serialized_origin, site_of_origin, type_is_inside,
+    origin_of_url, serialized_origin, type_is_inside,
 };
 use crate::file_chooser::{self, Accept, FileChooser, Giving};
 use crate::find_bar::{self, Find, ToNext};
@@ -67,7 +67,7 @@ use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_page::PanelPage;
 use crate::panel_state::Solver;
 use crate::panel_width::PanelWidth;
-use crate::permission_store::{Ended, PermissionStore};
+use crate::permission_store::{Ended, PermissionStore, PermittedOrigin};
 use crate::person_send::Speaker;
 use crate::picker::Picked;
 use crate::poc_page;
@@ -80,6 +80,7 @@ use crate::record_list::Copied;
 use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
 use crate::session_store::{self, SessionStore};
+use crate::site::Site;
 use crate::solving::{self, Framed, Hearer, Root, Solving, WindowId};
 use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
@@ -703,14 +704,8 @@ fn stated(attack: &[Step]) -> Value {
     Value::List(all.collect())
 }
 
-/// The origin by which `permission_store` has what the person says, or none for one that is no one else's.
-fn permission_origin(origin: &Origin) -> Option<String> {
-    address_of(origin)?;
-    Some(serialized_origin(origin))
-}
-
 /// Of a document in a frame the site of the page, what is around it, how its window is, and the name of that.
-type InFrame<'a> = (&'a str, Within, (Size, Zoom, Owner), Str<LONGEST>);
+type InFrame<'a> = (&'a Site, Within, (Size, Zoom, Owner), Str<LONGEST>);
 
 impl Session {
     pub fn new(
@@ -1312,7 +1307,7 @@ impl Session {
     /// The document begins once the one before it in the tab has heard that it goes, where that is of the same site: what it writes then is there for this
     /// one, as in Chrome, where one renderer has both.
     fn comes_next(&mut self, next: Follows) {
-        let site = site_of_origin(next.document.record.origin());
+        let site = Site::of_origin(next.document.record.origin());
         let waits = next
             .behind
             .filter(|page| self.solving.is_hiding(Some(*page)));
@@ -1598,7 +1593,7 @@ impl Session {
         // An address that no message holds is one that no server takes.
         if let Some(opens) = self.opens(tab, &document, (kind, state), None) {
             let page = solving::Page {
-                top_level_site: site_of_origin(document.record.origin()),
+                top_level_site: Site::of_origin(document.record.origin()),
                 document: document.record,
                 opens,
                 from,
@@ -1647,7 +1642,7 @@ impl Session {
                 ..Within::try_from(&framed).ok()?
             };
             let of = (
-                &framed.top_level_site[..],
+                &framed.top_level_site,
                 within,
                 framed.sized.clone(),
                 Str::new(&framed.around.name[..])?,
@@ -1669,11 +1664,11 @@ impl Session {
 
     /// The key of an origin's storage: Storage Standard §5 "storage key", in which a document within one of another site has the page's too. An
     /// origin that is no one else's has none.
-    fn storage_key(document: &DocumentRecord, top_level_site: &str) -> Option<String> {
+    fn storage_key(document: &DocumentRecord, top_level_site: &Site) -> Option<String> {
         address_of(document.origin())?;
         let origin = serialized_origin(document.origin());
         Some(match document.is_cross_site {
-            true => format!("{origin}^{top_level_site}"),
+            true => format!("{origin}^{}", top_level_site.key()),
             false => origin,
         })
     }
@@ -1686,13 +1681,14 @@ impl Session {
         (kind, state): (Str<256>, &[u8]),
         of: Option<InFrame<'_>>,
     ) -> Option<Opens> {
-        let own = site_of_origin(document.record.origin());
+        let own = Site::of_origin(document.record.origin());
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
         let items = |of: &StorageAreas| match &origin {
             Some(origin) => of.items(origin),
             None => List::new(Vec::new()).expect("nothing is no more than there may be"),
         };
-        let cookies = self.zone.document_cookies(&document.record);
+        let site = of.as_ref().map_or(&own, |of| of.0);
+        let cookies = self.zone.document_cookies((&document.record, site));
         let (before, behind) = self.tabs[tab].history.around();
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
         let zoom = self.zooms.factor(document.record.url());
@@ -1702,7 +1698,7 @@ impl Session {
         // What a frame asks for the person allows the page.
         let top = match &of {
             Some(_) => self.site_of(tab),
-            None => permission_origin(document.record.origin()),
+            None => PermittedOrigin::of(document.record.origin()),
         };
         let (within, name) = match of {
             Some((_, within, size, name)) => (Some((within, size)), name),
@@ -1741,7 +1737,7 @@ impl Session {
             status: document.status.into(),
             policies: List::new(policies.collect::<Option<_>>()?)?,
             permissions: Str::new(&document.permissions[..])?,
-            permits: self.permits(top.as_deref()),
+            permits: self.permits(top.as_ref()),
             charset: charset(&document.computed_type),
             apart: document.opener_policy != opener_policy::Policy::UnsafeNone,
             isolated: document.is_isolated,
@@ -2003,10 +1999,14 @@ impl Session {
                 let due = self.tabs[tab].icon.loaded();
                 self.ask_icon(tab, due, &document);
             }
-            Did::Cookie { cookie } => self.sets_cookie(page, &document, &cookie),
+            Did::Cookie { cookie } => {
+                let site = Site::of_origin(document.origin());
+                self.sets_cookie(page, (&document, &site), &cookie);
+            }
             Did::Stored { area, key, value } => {
                 // No other site is around it.
-                let origin = Session::storage_key(&document, "");
+                let site = Site::of_origin(document.origin());
+                let origin = Session::storage_key(&document, &site);
                 self.stored(
                     (Some(tab), page),
                     (area, key, value),
@@ -2316,12 +2316,12 @@ impl Session {
     }
 
     /// Whose the permissions in a tab are: the origin of its page, or none of one that is no one else's.
-    fn site_of(&self, tab: TabId) -> Option<String> {
+    fn site_of(&self, tab: TabId) -> Option<PermittedOrigin> {
         let stands = self.tabs[tab].stands.as_ref()?;
-        permission_origin(&stands.origin)
+        PermittedOrigin::of(&stands.origin)
     }
 
-    fn permits(&self, site: Option<&str>) -> Permits {
+    fn permits(&self, site: Option<&PermittedOrigin>) -> Permits {
         let of = |what| match site {
             Some(site) => self.permissions.of(site, what, history_store::now()),
             None => Permitted::Blocked,
@@ -2332,16 +2332,21 @@ impl Session {
     }
 
     /// What the person says of a site has another answer now: its pages hear of it.
-    fn is_permitted_anew(&mut self, site: &str) {
+    fn is_permitted_anew(&mut self, site: &PermittedOrigin) {
         let tabs = self.tabs.tabs().into_iter();
-        let its = tabs.filter(|tab| self.site_of(*tab).as_deref() == Some(site));
+        let its = tabs.filter(|tab| self.site_of(*tab).as_ref() == Some(site));
         let its: Vec<_> = its.map(|tab| self.tabs[tab].window).collect();
         let now = self.permits(Some(site));
         self.solving.permits(&its, now);
     }
 
     /// The question about a site ended, for which this document waits.
-    fn permission_ended(&mut self, (of, what): (Asker, Permission), site: &str, how: Ended) {
+    fn permission_ended(
+        &mut self,
+        (of, what): (Asker, Permission),
+        site: &PermittedOrigin,
+        how: Ended,
+    ) {
         self.permissions
             .ended(site, what, how, history_store::now());
         self.is_permitted_anew(site);
@@ -2364,7 +2369,7 @@ impl Session {
             self.tabs.is_active(*tab) && has_keys
         });
         let is_able = document.is_secure
-            && permission_origin(document.origin()).is_some()
+            && PermittedOrigin::of(document.origin()).is_some()
             && document.permissions.has("clipboard-read");
         let site = tab.and_then(|tab| Some((tab, self.site_of(tab)?)));
         let Some((tab, site)) = site.filter(|_| is_able) else {
@@ -2420,13 +2425,11 @@ impl Session {
             let site = tab.and_then(|tab| self.site_of(tab));
             site.is_some_and(|site| self.permits(Some(&site)).clipboard_read == Permitted::Allowed)
         });
-        let clip = contents.map(|contents| Clip {
-            text: contents.text.and_then(Str::new),
-            html: None,
-            part: None,
+        let clip = contents.map(clip_of);
+        let bytes = clip.as_ref().map_or(0, |clip| {
+            clip.text.as_ref().map_or(0, |text| text.len())
+                + clip.html.as_ref().map_or(0, |html| html.len())
         });
-        let bytes = clip.as_ref().and_then(|clip| clip.text.as_ref());
-        let bytes = bytes.map_or(0, |text| text.len());
         if let Some(number) = self.clipboard_reads.is_there(root, bytes, Instant::now()) {
             self.solving.has_clipboard(root, number, clip.as_ref());
         }
@@ -2575,12 +2578,12 @@ impl Session {
     fn hidden_did(
         &mut self,
         page: solving::PageId,
-        (tab, site): (Option<WindowId>, &str),
+        (tab, site): (Option<WindowId>, &Site),
         did: Did,
         document: &DocumentRecord,
     ) {
         match did {
-            Did::Cookie { cookie } => self.sets_cookie(page, document, &cookie),
+            Did::Cookie { cookie } => self.sets_cookie(page, (document, site), &cookie),
             Did::Stored { area, key, value } => {
                 let origin = Session::storage_key(document, site);
                 let tab = tab.and_then(|tab| self.tab_with(tab));
@@ -2622,8 +2625,8 @@ impl Session {
         }
     }
 
-    fn sets_cookie(&mut self, page: solving::PageId, document: &DocumentRecord, cookie: &str) {
-        self.zone.document_sets_cookie(document, cookie);
+    fn sets_cookie(&mut self, page: solving::PageId, of: (&DocumentRecord, &Site), cookie: &str) {
+        self.zone.document_sets_cookie(of, cookie);
         self.solving.writes(page);
     }
 
@@ -2633,8 +2636,7 @@ impl Session {
         let taken = self.zone.cookies_taken();
         if std::mem::replace(&mut self.cookies_told, taken) != taken {
             let zone = &mut self.zone;
-            self.solving
-                .tells_cookies(|document| zone.document_cookies(document));
+            self.solving.tells_cookies(|of| zone.document_cookies(of));
         }
     }
 
@@ -2684,9 +2686,12 @@ impl Session {
                 );
                 self.solving.frame_loads(container, request);
             }
-            Did::Cookie { cookie } => self.sets_cookie(page, document, &cookie),
+            Did::Cookie { cookie } => {
+                let site = self.solving.site((page, of)).expect("it is there");
+                self.sets_cookie(page, (document, &site), &cookie);
+            }
             Did::Stored { area, key, value } => {
-                let site = self.solving.site((page, of));
+                let site = self.solving.site((page, of)).expect("it is there");
                 let origin = Session::storage_key(document, &site);
                 if let Some(tab) = self.tab_of((page, of)) {
                     self.stored(
@@ -2837,7 +2842,7 @@ impl Session {
             return;
         };
         let request = tab_icon::request(&address, document);
-        let site = Some(site_of_origin(document.origin()));
+        let site = Some(Site::of_origin(document.origin()));
         let fetch = self.zone.begin(&mut self.net, request, site);
         self.waiting.insert(fetch, Then::Icon(tab, address));
     }
@@ -3571,7 +3576,7 @@ impl Session {
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
-                    top_level_site: site_of_origin(document.origin()),
+                    top_level_site: Site::of_origin(document.origin()),
                     record: document,
                     place: "the page".to_owned(),
                 };
@@ -4053,15 +4058,7 @@ impl Session {
                 self.pasting = None;
                 match (to, &contents.text) {
                     (Some(to), _) if self.hearer == Some(to) => {
-                        // The markup is any program's, and only the renderer that gets it reads it.
-                        let html = contents.html.unwrap_or_default();
-                        let clip = Clip {
-                            text: contents.text.and_then(Str::new),
-                            html: Some(html.text)
-                                .filter(|of| !of.is_empty())
-                                .and_then(Str::new),
-                            part: html.part,
-                        };
+                        let clip = clip_of(contents);
                         if clip.text.is_some() || clip.html.is_some() {
                             self.solving.pastes(to, &clip);
                         }
@@ -4968,6 +4965,18 @@ fn seen_as(address: &str) -> Option<Url> {
     url.set_username("");
     url.set_password("");
     Some(url)
+}
+
+/// The system's clipboard for a renderer. The markup is any program's, and only the renderer that gets it reads it.
+fn clip_of(contents: Contents) -> Clip {
+    let html = contents.html.unwrap_or_default();
+    Clip {
+        text: contents.text.and_then(Str::new),
+        html: Some(html.text)
+            .filter(|of| !of.is_empty())
+            .and_then(Str::new),
+        part: html.part,
+    }
 }
 
 /// What the system calls a window with this page, of whose title a line is enough.

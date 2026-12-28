@@ -142,9 +142,11 @@ impl TlsSessions {
             })
     }
 
-    /// The process that had the connections is gone. Their sessions stay for the next one's.
-    pub fn forget_connections(&mut self) {
+    /// The process that had the connections is gone, and what it stated with it: who had it do as they like knows the secrets of the sessions that
+    /// it made up, and would be the server of one that the next process offers.
+    pub fn process_ended(&mut self) {
         self.connections.clear();
+        self.cache.flush();
     }
 
     /// How many handed connections are kept, for the tests of the process's statements.
@@ -219,6 +221,17 @@ mod tests {
         assert_eq!(s.connections(), 4);
         s.release(first).unwrap();
         assert_eq!(s.connections(), 3);
+    }
+
+    #[test]
+    fn no_session_outlives_the_process_that_stated_it() {
+        let mut s = sessions();
+        let (first, _) = offer(&mut s, PrivacyMode::Disabled);
+        let ticket = session(TLS1_2_VERSION, b"ticket");
+        s.learn(first, std::slice::from_ref(&ticket)).unwrap();
+        s.process_ended();
+        assert_eq!(offer(&mut s, PrivacyMode::Disabled).1, None);
+        assert_eq!(s.connections(), 1);
     }
 
     /// What the process states is input: an unknown or released connection, a session that does not decode, and

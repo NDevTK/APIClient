@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchChrome } from './chrome_launch.mjs';
-import { hostArguments, hostSession, report } from './host_session.mjs';
+import { hostArguments, hostSession, killsLate, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
 const args = hostArguments('window_openers_native.mjs', ['chrome'], ' [--host <apiclient-host>] [--only <step>]');
@@ -162,7 +162,7 @@ host.stdin.on('error', () => { /* it ended, which `close` reads */ });
 const ended = new Promise((r) => host.on('close', (code, signal) => r(signal ?? String(code))));
 await goes(async (x, y) => { host.stdin.write(`move ${x} ${TOP + y}\npress\nrelease\n`); });
 host.kill('SIGTERM');
-const kill = setTimeout(() => host.kill('SIGKILL'), 20000);
+const kill = killsLate(host, 20000);
 const code = await ended;
 clearTimeout(kill);
 server.close();

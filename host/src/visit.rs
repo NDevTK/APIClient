@@ -248,9 +248,9 @@ pub fn document(
     let permissions = permissions(&response.headers);
     let own = address_of(&origin).filter(|_| !sandbox.is_alone());
     let permits = Permissions::new(Inherited::default(), own, &permissions);
-    let origin = match sandbox.is_alone() {
-        true => Origin::Opaque(opaque),
-        false => origin,
+    let origin = match origin {
+        origin @ Origin::Tuple { .. } if !sandbox.is_alone() => origin,
+        _ => Origin::Opaque(opaque),
     };
     Some(Document {
         timing: response

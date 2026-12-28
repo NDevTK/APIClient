@@ -7,6 +7,7 @@
 //! end is not seen. The next diff builds: the text as a document of its own as titles are (title_page.rs), which turns. Absence shows as: an alert in
 //! Chinese that is a row of boxes.
 
+use crate::permission_store::PermittedOrigin;
 use std::time::{Duration, Instant};
 
 use apiclient_messages::visit::{Dialog, Permission, Permitted};
@@ -134,7 +135,7 @@ pub const CANCEL: &str = "Cancel";
 
 /// Asks the person whether a site may have something. `origin`: that of the page before them, whose the answer is, whatever frame of it asks. It
 /// stands in the text, which turns, so that all of it is seen however long it is.
-pub fn asks_for(what: Permission, origin: &str) -> Shown {
+pub fn asks_for(what: Permission, origin: &PermittedOrigin) -> Shown {
     Shown {
         title: match what {
             Permission::ClipboardRead => "Share the clipboard?".to_owned(),
@@ -155,7 +156,7 @@ pub fn asks_for(what: Permission, origin: &str) -> Shown {
 }
 
 /// What a site may have by the person's word, which they can take back.
-pub fn of_site(origin: &str, may_read: Permitted) -> Shown {
+pub fn of_site(origin: &PermittedOrigin, may_read: Permitted) -> Shown {
     let (said, ok, cancel) = match may_read {
         Permitted::Allowed => (
             "It may see the text that you copied.",
@@ -242,8 +243,8 @@ pub struct PageDialog {
     pub by: By,
     /// The script behind it goes on already.
     pub is_answered: bool,
-    /// Whose the answer is, in the form of `serialized_origin`, where it is kept.
-    pub origin: Option<String>,
+    /// Whose the answer is, where it is kept.
+    pub origin: Option<PermittedOrigin>,
     /// Since when it stands before the person.
     since: Option<Instant>,
 }

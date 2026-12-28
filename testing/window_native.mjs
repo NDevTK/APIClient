@@ -12,7 +12,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
-import { hostArguments, report } from './host_session.mjs';
+import { hostArguments, killsLate, report } from './host_session.mjs';
 import { BACK, RELOAD, TOP, go, panel } from './window_places.mjs';
 
 const args = hostArguments('window_native.mjs', ['host'], ' [--pictures <dir>] [--log <file>]');
@@ -96,7 +96,7 @@ async function session(acts) {
   host.stdout.on('data', (d) => { text += d; });
   host.stderr.on('data', (d) => { text += d; });
   // A backstop: a session that has not ended by then is stopped, and its status says so.
-  const stop = setTimeout(() => host.kill('SIGKILL'), 120000);
+  const stop = killsLate(host, 120000);
   const code = await new Promise((r) => host.on('close', (c, signal) => r(signal ?? c)));
   clearTimeout(stop);
   return { code, text, asked: asked.map((r) => r.what), caches: asked.map((r) => r.cache) };

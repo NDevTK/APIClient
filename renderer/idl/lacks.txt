@@ -14,6 +14,7 @@ AudioContext.createMediaStreamTrackSource
 CSSFontFeatureValuesRule.historicalForms
 CSSMediaRule.matches
 CSSSupportsRule.matches
+ClipboardItem.presentationStyle
 Document.convertPointFromNode
 Document.convertQuadFromNode
 Document.convertRectFromNode

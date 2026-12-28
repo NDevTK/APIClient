@@ -7,6 +7,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use apiclient_messages::visit::{Permission, Permitted};
+use fetch_metadata::Origin;
+use std::fmt;
+use url::Url;
+
+use crate::fetch::{origin_of_url, serialized_origin};
 
 const MAGIC: &str = "apiclient-permissions/1";
 
@@ -16,6 +21,33 @@ const IGNORES: u32 = 4;
 const EMBARGO: u64 = 7 * 24 * 60 * 60;
 
 const NAMES: [(Permission, &str); 1] = [(Permission::ClipboardRead, "clipboard-read")];
+
+/// A page's origin that the person can say something about: a tuple origin of the zone's record. An opaque one has none, since no other document
+/// is of it and no name says whose it is.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct PermittedOrigin(String);
+
+impl PermittedOrigin {
+    pub fn of(origin: &Origin) -> Option<PermittedOrigin> {
+        match origin {
+            Origin::Tuple { .. } => Some(PermittedOrigin(serialized_origin(origin))),
+            Origin::Opaque(_) => None,
+        }
+    }
+
+    /// As `Display` wrote it.
+    fn read(text: &str) -> Option<PermittedOrigin> {
+        let of = PermittedOrigin::of(&origin_of_url(&Url::parse(text, None)?));
+        of.filter(|of| of.0 == text)
+    }
+}
+
+/// HTML §7.1.1 "Origins", its serialization.
+impl fmt::Display for PermittedOrigin {
+    fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
+        to.write_str(&self.0)
+    }
+}
 
 /// What the person said for one permission of one site.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -42,7 +74,7 @@ pub enum Ended {
 
 pub struct PermissionStore {
     path: PathBuf,
-    all: BTreeMap<(String, &'static str), Said>,
+    all: BTreeMap<(PermittedOrigin, &'static str), Said>,
 }
 
 fn name(of: Permission) -> &'static str {
@@ -94,7 +126,7 @@ impl PermissionStore {
                 return None;
             };
             let (_, what) = NAMES.iter().find(|(_, name)| *name == what)?;
-            Some(((origin.to_owned(), *what), Said::read(said)?))
+            Some(((PermittedOrigin::read(origin)?, *what), Said::read(said)?))
         };
         let is_own = lines.next() == Some(MAGIC);
         let all: Option<BTreeMap<_, _>> = lines.map(one).collect();
@@ -106,9 +138,9 @@ impl PermissionStore {
         }
     }
 
-    /// What holds for a site of this origin, in the form that `serialized_origin` gives it, at a time in seconds since 1970.
-    pub fn of(&self, origin: &str, what: Permission, now: u64) -> Permitted {
-        match self.all.get(&(origin.to_owned(), name(what))) {
+    /// What holds for a site of this origin at a time in seconds since 1970.
+    pub fn of(&self, origin: &PermittedOrigin, what: Permission, now: u64) -> Permitted {
+        match self.all.get(&(origin.clone(), name(what))) {
             Some(Said::Allowed) => Permitted::Allowed,
             Some(Said::Blocked) => Permitted::Blocked,
             Some(Said::Nothing { until, .. }) if now < *until => Permitted::Blocked,
@@ -117,8 +149,8 @@ impl PermissionStore {
     }
 
     /// The question of a site ended so.
-    pub fn ended(&mut self, origin: &str, what: Permission, how: Ended, now: u64) {
-        let key = (origin.to_owned(), name(what));
+    pub fn ended(&mut self, origin: &PermittedOrigin, what: Permission, how: Ended, now: u64) {
+        let key = (origin.clone(), name(what));
         let said = match how {
             Ended::Allowed => Said::Allowed,
             Ended::Blocked => Said::Blocked,
@@ -151,8 +183,8 @@ impl PermissionStore {
     }
 
     /// The site is one that nobody answered yet.
-    pub fn forgets(&mut self, origin: &str, what: Permission) {
-        self.all.remove(&(origin.to_owned(), name(what)));
+    pub fn forgets(&mut self, origin: &PermittedOrigin, what: Permission) {
+        self.all.remove(&(origin.clone(), name(what)));
         self.keep();
     }
 
@@ -174,33 +206,61 @@ mod tests {
 
     const WHAT: Permission = Permission::ClipboardRead;
 
+    fn site(of: &str) -> PermittedOrigin {
+        PermittedOrigin::read(of).expect("an origin")
+    }
+
+    #[test]
+    fn an_origin_of_no_one_else_is_none_to_the_person() {
+        assert_eq!(PermittedOrigin::of(&Origin::Opaque(7)), None);
+        let is_read = |text| PermittedOrigin::read(text).is_some();
+        assert!(is_read("https://a.test:8443"));
+        for text in [
+            "null",
+            "opaque:7",
+            "https://a.test/",
+            "https://a.test:443",
+            "file:///",
+        ] {
+            assert!(!is_read(text), "{text}");
+        }
+    }
+
     #[test]
     fn a_site_keeps_what_the_person_said_until_they_take_it_back() {
         let path = std::env::temp_dir().join(format!("permissions-{}", std::process::id()));
         let mut all = PermissionStore::at(&path);
-        all.ended("https://a.test", WHAT, Ended::Allowed, 10);
-        all.ended("https://b.test", WHAT, Ended::Blocked, 10);
+        all.ended(&site("https://a.test"), WHAT, Ended::Allowed, 10);
+        all.ended(&site("https://b.test"), WHAT, Ended::Blocked, 10);
         for at in 0..3 {
-            assert_eq!(all.of("https://c.test", WHAT, 10 + at), Permitted::Asks);
-            all.ended("https://c.test", WHAT, Ended::Dismissed, 10 + at);
+            assert_eq!(
+                all.of(&site("https://c.test"), WHAT, 10 + at),
+                Permitted::Asks
+            );
+            all.ended(&site("https://c.test"), WHAT, Ended::Dismissed, 10 + at);
         }
         for _ in 0..3 {
-            all.ended("https://d.test", WHAT, Ended::Ignored, 10);
+            all.ended(&site("https://d.test"), WHAT, Ended::Ignored, 10);
         }
         let mut again = PermissionStore::at(&path);
         let of = |all: &PermissionStore, now| {
-            ["a", "b", "c", "d", "e"].map(|name| all.of(&format!("https://{name}.test"), WHAT, now))
+            ["a", "b", "c", "d", "e"]
+                .map(|name| all.of(&site(&format!("https://{name}.test")), WHAT, now))
         };
         use Permitted::{Allowed, Asks, Blocked};
         assert_eq!(of(&again, 20), [Allowed, Blocked, Blocked, Asks, Asks]);
-        assert_eq!(again.of("http://a.test", WHAT, 20), Asks, "another origin");
+        assert_eq!(
+            again.of(&site("http://a.test"), WHAT, 20),
+            Asks,
+            "another origin"
+        );
         assert_eq!(
             of(&again, 12 + EMBARGO),
             [Allowed, Blocked, Asks, Asks, Asks]
         );
-        again.ended("https://d.test", WHAT, Ended::Ignored, 20);
+        again.ended(&site("https://d.test"), WHAT, Ended::Ignored, 20);
         for name in ["a", "b", "c"] {
-            again.forgets(&format!("https://{name}.test"), WHAT);
+            again.forgets(&site(&format!("https://{name}.test")), WHAT);
         }
         assert_eq!(
             of(&PermissionStore::at(&path), 20),
