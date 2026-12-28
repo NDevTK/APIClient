@@ -2037,7 +2037,7 @@ fn pastes_as_pressed(programs: &Programs, place: usize, is_pasted: bool) -> Resu
     host.stop()?;
     match found == is_pasted {
         true => Ok(()),
-        false => Err(format!("a text is pasted: {found}")),
+        false => Err(host.states(format!("a text is pasted: {found}"))),
     }
 }
 
