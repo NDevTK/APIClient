@@ -455,6 +455,10 @@ impl Source for Sized<'_> {
         self.styled.has_letter(element)
     }
 
+    fn has_line(&self, element: Ref<Node>) -> bool {
+        self.answers.states.is_host_of_edits(element)
+    }
+
     fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style> {
         self.styled.letter(self.answers, element, around)
     }

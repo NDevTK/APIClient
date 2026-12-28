@@ -412,10 +412,8 @@ fn bytes_say_what_of_them_is_unknown() {
         }
     }
     assert_eq!(pages.threw(), [""; 0]);
-    let mut expected = vec!["/x?held from 3"; 5];
-    // Who writes one byte has bytes of its own.
-    expected.push("nothing");
-    assert_eq!(told, expected);
+    // The last wrote over one byte, and the others are still what they were.
+    assert_eq!(told, ["/x?held from 3"; 6]);
 }
 
 /// Faces that nobody has at first.

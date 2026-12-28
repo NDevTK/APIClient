@@ -221,6 +221,20 @@ fn a_scroll_moves_without_another_painting() {
     }
 }
 
+/// The caret of a field comes and goes twice in a second, and the page is as it was painted: css-ui-4 §5.2.
+#[test]
+fn a_caret_blinks_without_another_painting() {
+    for field in [
+        "<input autofocus>",
+        "<div contenteditable autofocus>text</div>",
+    ] {
+        let run = run(field, true, FAST);
+        let shown = run.lists.iter().filter(|(at, _)| *at > 1000.0).count();
+        assert!(run.painted < 6, "{field}: painted {} times", run.painted);
+        assert!((2..9).contains(&shown), "{field}: {shown} in two seconds");
+    }
+}
+
 /// While the first picture is made the page has further frames of its own.
 /// What is far from the window is painted as that comes near, and something that reaches far or shows another document always.
 #[test]

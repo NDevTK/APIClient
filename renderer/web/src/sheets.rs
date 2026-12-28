@@ -785,6 +785,10 @@ pub fn forget(mem: &mut Mem) {
 }
 
 /// What a park of the world has beside it: for each document that has styles how they stand to those of the last style change event.
+///
+/// Residual. Not covered: boxes that are not all made yet, which are let go, so that their making begins anew. The next diff parks between two
+/// pieces with what is finished. Absence shows as: a page whose layout is more than one piece that never gets on where it is parked at
+/// each rest.
 #[derive(Clone, Default, Debug)]
 pub struct Beside(pub Vec<(Ref<Node>, Stands)>);
 

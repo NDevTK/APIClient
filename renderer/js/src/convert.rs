@@ -590,7 +590,9 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
                 }
                 Put::Element(r, key) => {
                     let how = crate::builtins::typed_array::conversion(s.mem, r);
+                    let was = s.at(C);
                     s.set(OWN, Value::object(r));
+                    s.set(OWN + 1, was);
                     s.set(B, key.kept());
                     s.convert(how, C, 4)
                 }
@@ -618,6 +620,8 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
                 key,
                 s.frame[C],
             );
+            let store: &Store = s.interpreter.store;
+            crate::builtins::typed_array::say_element(store, s.mem, r, key, s.at(OWN + 1));
             Next::Return(Value::TRUE)
         }
         // What a proxy's [[Set]] returned.

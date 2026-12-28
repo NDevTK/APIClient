@@ -1009,6 +1009,7 @@ impl Solving {
     pub fn opens_tab(
         &mut self,
         opened: Opened,
+        may: bool,
         sizes: Window,
         wants: Wanted,
     ) -> Option<(WindowId, Root)> {
@@ -1020,7 +1021,7 @@ impl Solving {
             document,
             then: _,
         } = opened;
-        let may = self.opens_window((id, of));
+        let may = may && self.opens_window((id, of));
         let tab = may.then(|| self.windows.opened(id, (window, opener, name)));
         let Some(tab) = tab.flatten() else {
             let change = Change::Leaves { window };
@@ -1755,7 +1756,16 @@ impl Solving {
 
     /// Whether something that was done to a page may still lead to what the zone has not heard of.
     pub fn is_behind(&self, id: PageId) -> bool {
-        let is_open = |page: &Visited| page.visit.is_some() && !page.acts.is_empty();
+        /// What is due so soon, in milliseconds, belongs to what was done: a click goes on in tasks and in the next frame.
+        const SOON: u32 = 50;
+        let is_open = |page: &Visited| {
+            let works = page.visit.as_ref().is_some_and(|visit| match visit.state {
+                State::Runs | State::Rests(Waits::Paths) => true,
+                State::Rests(Waits::Time { at }) => at <= page.at(Instant::now()) + SOON,
+                _ => false,
+            });
+            works || page.visit.is_some() && !page.acts.is_empty()
+        };
         !self.has_taken(id) || self.pages.get(&id).is_some_and(is_open)
     }
 

@@ -5,7 +5,7 @@
 use crate::fact::{Asks, Fact, Step};
 use crate::literals::{Literals, Spelled};
 use crate::record::{
-    self, Better, Body, Entry, Hole, Kind, Node, Record, Run, Runs, Stands, Value, Why,
+    self, Better, Body, Entry, Hole, Kind, Node, Record, Run, Runs, Stands, Value, Why, Wired,
 };
 use crate::structure;
 use crate::way::Way;
@@ -409,6 +409,14 @@ fn places(record: &Record) -> Vec<At> {
             }
         }
         Some(Body::Text { runs, .. }) => all.extend(runs.iter().map(|_| At::Beside)),
+        Some(Body::Wire { fields, .. }) => {
+            for field in fields {
+                if let Wired::Leaf { runs, .. } | Wired::Bytes(runs) = &field.value {
+                    let at = field.name.clone().map_or(At::Beside, At::Member);
+                    all.extend(runs.iter().map(|_| at.clone()));
+                }
+            }
+        }
         Some(Body::Bytes { .. }) | None => {}
     }
     all
@@ -648,7 +656,7 @@ impl Examples {
             }]
         };
         let mut better = Vec::new();
-        let body = structure::read("application/json".to_owned(), own(text));
+        let body = structure::read("application/json".to_owned(), own(text), None);
         let (Body::Json { nodes, .. }, Some((path, _))) = (body, path_of(&own(address))) else {
             return better;
         };

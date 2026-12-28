@@ -24,7 +24,7 @@ Below stand back, forward, reload or stop, and the address, which you can type i
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
 Ctrl+F, the menu of the second button, downloads, and the shortcuts of Chrome. Of images it draws PNG, JPEG, GIF,
-WebP, AVIF and SVG, the first picture of an animation alone.
+WebP, AVIF, BMP, ICO and SVG, the first picture of an animation alone.
 
 | Tab | What it lists |
 |---|---|

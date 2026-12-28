@@ -16,10 +16,10 @@ use crate::glyphs::{self, Glyphs};
 use crate::image;
 use crate::marks;
 use crate::outline::Tracing;
-use crate::parts::{Key, Parts, Recording, caret_in};
+use crate::parts::{Key, Parts, Recording};
 use crate::reach::Reach;
 use crate::scrolls::{self, Area, Scrolls};
-use crate::selected::{Chosen, Compared, InLines, Marks, Selected};
+use crate::selected::{Chosen, Compared, InLines, Marks, Place, Selected};
 use crate::shadow;
 use crate::style::{Color, color, has, inks, unpainted, word};
 use crate::svg::{self, Aside, Canvas};
@@ -40,6 +40,7 @@ use renderer_faces::FaceTable;
 use renderer_heap::Ref;
 use renderer_layout::ellipsis;
 use renderer_layout::fields::{Drawn, Look};
+use renderer_layout::fragment;
 use renderer_layout::fragment::{Fragment, Line, Piece, Point, Shows};
 use renderer_layout::lines::{Faces, Units};
 use renderer_layout::lists;
@@ -78,9 +79,10 @@ pub struct Page<'a> {
     pub body: Option<Ref<Node>>,
     /// The area that the page's background fills.
     pub canvas: Rect,
-    pub caret: Option<Caret>,
-    /// What of it is selected, if anything is.
+    /// What of it is selected, and where the caret is, if there is any of that.
     pub selected: Option<&'a Arc<Selected>>,
+    /// Whether the caret is seen just now, which blinks.
+    pub is_lit: bool,
     /// The number and the size of an image that a style names, once it is there.
     pub image: Images<'a>,
     /// How many of these came: another number, other answers.
@@ -106,16 +108,6 @@ pub struct Changing {
 /// another picture.
 pub const NEAR: f64 = 4000.0;
 
-/// css-ui-4 §5.2 "insertion caret", in front of this unit of the text of a field.
-///
-/// Residual. Not covered: that it blinks. The next diff builds: the caret as an animation of its own part of the picture, as those of CSS
-/// have theirs. Absence shows as: a caret that stands still.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Caret {
-    pub of: Ref<Node>,
-    pub at: u32,
-}
-
 /// The pixels of each canvas element, none for one on which nothing was drawn.
 pub type Canvases = HashMap<Ref<Node>, Option<Arc<Pixels>>>;
 
@@ -130,6 +122,8 @@ pub struct Painted {
     pub holes: Vec<Hole>,
     /// The boxes that `Page::moves` says something of, by which the list is the next one without another painting.
     pub moving: Vec<Moving>,
+    /// The group of the caret, whose opacity is one while that is seen and nothing else.
+    pub caret: Option<u32>,
     /// The transform that all is in which stands still as the page goes by in the window, at whose corner it is.
     pub still: Option<u32>,
     pub scrolls: Scrolls,
@@ -578,6 +572,27 @@ fn background(style: &Style) -> Option<[u8; 4]> {
 }
 
 /// Whether nothing of a box itself is painted, as it is with most.
+/// By how much the page's transforms make what is in a space wider, where they do no more than that.
+fn across(found: &Found, space: Space) -> Option<f32> {
+    let number = |at: u32| {
+        (at & OWN == 0)
+            .then(|| found.transforms.get(at as usize))
+            .flatten()
+    };
+    let all = std::iter::successors(space.transform.map(number), |of| {
+        of.and_then(|of| of.parent).map(number)
+    });
+    let mut scale = 1.0;
+    for of in all {
+        let [x, y, _] = of?.map.0;
+        if [x[1], x[2], y[0], y[2]] != [0.0; 4] {
+            return None;
+        }
+        scale *= x[0].abs();
+    }
+    Some(scale as f32).filter(|scale| scale.is_finite() && *scale > 0.0)
+}
+
 fn is_bare(laid: Laid<'_>, unit: Unit) -> bool {
     const NONE: [&str; 4] = [
         "background-image",
@@ -880,6 +895,7 @@ impl Painter {
                 (taken.transform(space.transform), taken.group(space.group));
         }
         painted.still = taken.transform(painted.still);
+        painted.caret = taken.group(painted.caret);
         painted.scrolls.numbered(|of| taken.transform(of));
         for of in &mut painted.areas {
             of.transform = taken.transform(Some(of.transform)).expect("it stays");
@@ -889,6 +905,23 @@ impl Painter {
             (of.transform, of.group) = (taken.transform(of.transform), taken.group(of.group));
         }
         Poll::Ready(std::mem::take(&mut drawing.painted))
+    }
+}
+
+impl Hand<'_> {
+    fn paint_block(&mut self, found: &Found, unit: Unit) {
+        let (page, drawing) = (self.page, &mut *self.drawing);
+        if is_bare(page.laid, unit) {
+            return;
+        }
+        let is_canvas = drawing.canvas == Some(Some(unit.shown(page.laid).of));
+        let Some(key) = Key::block(page, unit, is_canvas) else {
+            return;
+        };
+        if !drawing.has_part(page, (unit.space, unit.clip), key) {
+            drawing.paint_block(page, found, unit);
+            drawing.ends_part();
+        }
     }
 }
 
@@ -910,25 +943,26 @@ impl Eye for Hand<'_> {
         unit
     }
 
-    fn block(&mut self, _: Laid<'_>, found: &Found, unit: Unit) {
-        let (page, drawing) = (self.page, &mut *self.drawing);
-        drawing.meets(page, found, unit);
-        if is_bare(page.laid, unit) {
-            return;
-        }
-        let is_canvas = drawing.canvas == Some(Some(unit.shown(page.laid).of));
-        let Some(key) = Key::block(page, unit, is_canvas) else {
-            return;
-        };
-        if !drawing.has_part(page, (unit.space, unit.clip), key) {
-            drawing.paint_block(page, found, unit);
-            drawing.ends_part();
+    fn block(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) {
+        self.drawing.meets(self.page, found, unit);
+        self.paint_block(found, unit);
+        // What stands beside a box or in one with no lines.
+        let shown = unit.shown(laid);
+        let has_lines =
+            matches!(&unit.fragment(laid).parts, fragment::Parts::Lines(all) if !all.is_empty());
+        if shown.style.is_some() && !has_lines {
+            let marks = Marks::element(shown.of);
+            self.drawing.part_goes_by(|beside| beside.marks.add(marks));
+            let place = Place::Box(shown.of);
+            self.drawing.paint_caret(self.page, found, unit, place);
         }
     }
 
     fn whole(&mut self, _: Laid<'_>, found: &Found, unit: Unit) {
         self.drawing.meets(self.page, found, unit);
         self.drawing.paint_whole(self.page, unit);
+        let place = Place::Box(unit.shown(self.page.laid).of);
+        self.drawing.paint_caret(self.page, found, unit, place);
     }
 
     fn rules(&mut self, laid: Laid<'_>, unit: Unit) {
@@ -988,6 +1022,22 @@ impl Eye for Hand<'_> {
         self.drawing.ends_part();
     }
 
+    fn lines_end(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) {
+        let inline = unit.inline(laid);
+        let marks = Marks::lines(inline);
+        self.drawing.part_goes_by(|beside| beside.marks.add(marks));
+        let fragment::Parts::Lines(lines) = &unit.fragment(laid).parts else {
+            unreachable!("they were gone through");
+        };
+        let shown = unit.shown(laid);
+        let own = shown.style.is_some().then_some(Place::Box(shown.of));
+        let marks = Marks::element(shown.of);
+        self.drawing.part_goes_by(|beside| beside.marks.add(marks));
+        for place in Place::lines(inline, lines).into_iter().chain(own) {
+            self.drawing.paint_caret(self.page, found, unit, place);
+        }
+    }
+
     fn piece(&mut self, _: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
         self.drawing
             .paint_piece(self.page, found, of, self.faces, work);
@@ -1016,6 +1066,37 @@ impl Eye for Hand<'_> {
 }
 
 impl Drawing {
+    /// css-ui-4 §5.2 "insertion caret", if it is there: above what the box that it is in has painted by itself. It is as wide on the screen
+    /// whatever the scale is: AdjustBarCaretRectForTransform.
+    fn paint_caret(&mut self, page: Page<'_>, found: &Found, unit: Unit, place: Place) {
+        let caret = page.selected.and_then(|selected| selected.caret);
+        let Some(caret) = caret.filter(|caret| caret.place == place) else {
+            return;
+        };
+        let style = page.laid.boxes.around(unit.shown).style.as_deref();
+        if !style.is_some_and(is_visible) {
+            return;
+        }
+        let [at, size] = caret.area;
+        let at = [unit.at[0] + at[0], unit.at[1] + at[1]];
+        let scale = across(found, unit.space);
+        let rect = match scale {
+            Some(scale) if scale != 1.0 => {
+                let width = LayoutUnit::of(size[0].float() / scale);
+                let left = at[0] + (size[0] - width).half();
+                let [left, top] = [left, at[1]].map(LayoutUnit::float);
+                Rect::new(left, top, left + width.float(), top + size[1].float())
+            }
+            _ => pixels(at, size),
+        };
+        self.part_is_not_kept();
+        let opacity = if page.is_lit { 1.0 } else { 0.0 };
+        let space = self.faded(unit.space, unit.clip, opacity);
+        self.isolate(space.group);
+        self.painted.caret = space.group;
+        self.put((space, unit.clip), Shape::Rect(rect), caret.color);
+    }
+
     /// What the browser draws for a control or a part of one, where the page leaves it its look.
     fn look(&mut self, page: Page<'_>, shown: &Shown, style: &Style) -> Option<Look> {
         // Chrome has the signs of these as images, which `appearance` does not take away.
@@ -2143,7 +2224,7 @@ impl Drawing {
         faces: &mut FaceTable,
         work: &mut Work,
     ) {
-        let (laid, caret) = (page.laid, page.caret);
+        let laid = page.laid;
         let PieceOf {
             own,
             lines,
@@ -2154,11 +2235,6 @@ impl Drawing {
         let at = [unit.at[0] + piece.at[0], unit.at[1] + piece.at[1]];
         self.reaches(found, unit, pixels(at, piece.size), None);
         let place_in = (unit.space, unit.clip);
-        let element = unit.shown(laid).of;
-        // One that comes to a field changes it.
-        if let Some(at) = caret_in(page, element) {
-            self.part_goes_by(|beside| beside.caret = Some((element, at)));
-        }
         let kids = &unit.shown(laid).kids;
         let shown = kids[piece.item as usize].expect("what is seen says how");
         let Some(style) = laid.boxes.shown(shown).style.as_deref() else {
@@ -2169,36 +2245,6 @@ impl Drawing {
         }
         let at = [unit.at[0] + piece.at[0], unit.at[1] + piece.at[1]];
         let inline = unit.inline(laid);
-        // The arrow of a field with suggestions is one of its items too, and nobody writes there.
-        let is_mark = matches!(inline.items[piece.item as usize], OfText::Mark(..));
-        if let Shows::Text(from, to) = piece.shows
-            && !is_mark
-            && let Some(caret) = caret.filter(|caret| caret.of == laid.boxes.shown(shown).of)
-            && (from..to).contains(&caret.at)
-        {
-            let text = match &inline.items[piece.item as usize] {
-                OfText::Text(.., text) => text,
-                _ => &laid.contents.get(unit.of).text,
-            };
-            let mut all = Vec::new();
-            faces.advances(text, &inline.units, piece.units(), &mut all);
-            if let Some(spread) = &lines[line].spread {
-                spread.widen(from, &mut all);
-            }
-            let own = faces.metrics(text);
-            let before = &all[..(caret.at - from) as usize];
-            let before = LayoutUnit::of(before.iter().sum::<f32>());
-            let across = match piece.is_rtl() {
-                true => piece.size[0] - before,
-                false => before,
-            };
-            let size = [LayoutUnit::whole(1), own.ascent + own.descent];
-            let color = color(style, "caret-color").or_else(|| color(style, "color"));
-            if let Some(color) = color {
-                let rect = pixels([at[0] + across, at[1]], size);
-                self.put(place_in, Shape::Rect(rect), color);
-            }
-        }
         match (piece.shows, &inline.items[piece.item as usize]) {
             (Shows::Text(from, to), OfText::Text(.., text)) => {
                 work.charge(u64::from(to - from));

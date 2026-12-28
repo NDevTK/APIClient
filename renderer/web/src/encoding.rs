@@ -16,6 +16,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
+use renderer_js::said;
 use renderer_js::store::{PLAIN, Store};
 use renderer_js::text;
 
@@ -42,6 +43,7 @@ pub const ENCODER: &[Built] = &[
         Ok(Value::object(r))
     }),
     does("encodeInto", |call| {
+        let source = call.given(0);
         let given = call.text_of(0).expect("a USVString").to_string();
         let into = call.given(1).as_object().expect("a Uint8Array");
         let into = Window::of(call.mem, into);
@@ -53,6 +55,12 @@ pub const ENCODER: &[Built] = &[
         let written = &given[..end];
         write(call.mem, into, written.as_bytes());
         let read = written.encode_utf16().count();
+        let store: &Store = call.interpreter.store;
+        if text::has_parts(store, call.mem, source) && written.is_ascii() {
+            let units = text::cut(store, call.mem, source, 0, read as u32);
+            let bytes = Bytes::at(call.mem, into.buffer);
+            said::say(call.mem, bytes, into.offset, read as u32, units);
+        }
         let above = call
             .interpreter
             .intrinsic(call.mem, Intrinsic::ObjectPrototype);
@@ -124,8 +132,8 @@ pub fn buffer_of_text(interpreter: &Interpreter<'_>, mem: &mut Mem, given: Value
         .collect();
     let r = buffer(interpreter, mem, &bytes);
     if text::has_parts(store, mem, given) {
-        let bytes = Bytes::at(mem, r);
-        mem.edit(bytes).said = given;
+        let count = text::len(store, mem, given);
+        said::say(mem, Bytes::at(mem, r), 0, count, given);
     }
     r
 }
@@ -146,7 +154,7 @@ pub fn array_of_text(
     interpreter.typed_array(mem, window)
 }
 
-/// The bytes of a buffer or a view of one as the units of a text: that which they were made of where something of it is unknown.
+/// The bytes of a buffer or a view of one as the units of a text, in which those that they were made of stand where something of them is unknown.
 pub fn units_of(store: &Store, mem: &mut Mem, given: Value) -> Value {
     if let Some(said) = said(store, mem, given) {
         return said;
@@ -167,11 +175,7 @@ fn said(store: &Store, mem: &mut Mem, given: Value) -> Option<Value> {
             )
         }
     };
-    let said = mem.get(Bytes::at(mem, buffer)).said;
-    if said == Value::HOLE {
-        return None;
-    }
-    Some(text::cut(store, mem, said, start, count))
+    said::read(store, mem, Bytes::at(mem, buffer), start, count)
 }
 
 /// What a decoder makes of bytes that say it themselves, if it holds nothing back: see `said`.

@@ -15,6 +15,7 @@ mod person;
 mod pictures;
 mod plan;
 mod program;
+mod protobuf;
 mod queue;
 pub mod record;
 mod recorder;

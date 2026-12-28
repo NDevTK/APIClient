@@ -2113,3 +2113,8 @@ fn empty_lines_are_edited_as_in_chrome() {
     const MANY: Apart = &[("3000 1 insertLineBreak true 3001 h 3001", WHY)];
     check_apart("editing-many-lines", &MODES[..1], MANY);
 }
+
+#[test]
+fn a_host_without_a_line_is_as_high_as_one() {
+    check("empty-hosts");
+}

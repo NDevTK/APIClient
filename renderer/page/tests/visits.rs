@@ -661,6 +661,7 @@ fn a_framed_page_finds_what_is_around_it() {
         base: "",
         own: "",
         is_cross_site: true,
+        opens_alone: false,
         site: "https://top.test",
     };
     let sources = [("location.href", ADDRESS)];
@@ -753,6 +754,7 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
         base: "",
         own: "",
         is_cross_site: true,
+        opens_alone: false,
         site: "https://top.test",
     };
     let sources = [("location.href", ADDRESS)];
@@ -818,6 +820,7 @@ fn a_port_goes_to_another_renderer() {
         base: "",
         own: "",
         is_cross_site: true,
+        opens_alone: false,
         site: "https://top.test",
     };
     let sources = [("location.href", ADDRESS)];
@@ -887,6 +890,7 @@ fn documents_beside_each_other_are_in_one_world() {
         base: "",
         own: "",
         is_cross_site: true,
+        opens_alone: false,
         site: "https://b.test",
     };
     let sources = [("location.href", ADDRESS)];

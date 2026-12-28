@@ -364,8 +364,12 @@ fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) 
             Some(Encoding::Form) => "Body, form fields",
             Some(Encoding::Multipart) => "Body, multipart form",
             Some(Encoding::Text) => "Body, text",
-            Some(Encoding::Protobuf) => "Body, Protocol Buffers message",
-            Some(Encoding::Grpc | Encoding::GrpcText) => "Body, gRPC messages",
+            Some(Encoding::Protobuf) => {
+                "Body, Protocol Buffers message, texts and messages in it as its bytes read"
+            }
+            Some(Encoding::Grpc | Encoding::GrpcText) => {
+                "Body, gRPC messages, texts and messages in them as their bytes read"
+            }
             Some(Encoding::Bytes) | None => "Body, bytes",
         });
         for of in &r.members {
@@ -626,9 +630,9 @@ fn needs(l: &mut Lines, r: &RequestText, params: &[Param]) {
             (_, false) => {}
             ([], true) => put(
                 "cookies",
-                "sent with it; there are none now",
+                "it is sent with those of the browser, which has none for it now",
                 r.known(),
-                host(),
+                String::new(),
             ),
             (names, true) => put("cookies", &names.join(", "), r.known(), host()),
         }

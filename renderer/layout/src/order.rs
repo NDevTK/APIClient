@@ -1369,6 +1369,9 @@ pub trait Eye {
 
     fn text_ends(&mut self) {}
 
+    /// All that a box with lines paints of these by itself was shown.
+    fn lines_end(&mut self, _laid: Laid<'_>, _found: &Found, _unit: Unit) {}
+
     /// The boxes of a span come, each with `block`, or its lines and what is replaced in it, and then `span_ends`: unless it answers that it
     /// needs none of them.
     fn span(&mut self, _: Laid<'_>, _: &Found, _: &Rc<Span>, _is_contents: bool) -> bool {
@@ -1680,6 +1683,9 @@ impl Order {
                         }
                     }
                     _ => {}
+                }
+                if next == Next::End && own.unit.part.is_none() {
+                    eye.lines_end(laid, &self.found, own.unit);
                 }
                 let is_open = next == Next::Some;
                 if let Some((apart, number)) = &own.of {

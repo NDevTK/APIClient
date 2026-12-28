@@ -127,6 +127,31 @@ pub fn is_made(of: &Stands) -> bool {
     matches!(of.why, Why::Made | Why::Server(_))
 }
 
+/// What a stretch of bytes is, and what stands in it: the text or the numbers that it may be, or the first of its bytes.
+fn bytes_read(n: &Node, spans: &[ByteSpan]) -> (&'static str, String) {
+    const SHOWN: usize = 24;
+    if let Some(text) = &n.may_be_text {
+        return ("bytes that read as text", text.clone());
+    }
+    if !n.packed.is_empty() {
+        return ("bytes that read as numbers", n.packed.join(", "));
+    }
+    let length: u64 = spans.iter().map(|of| of.length).sum();
+    let Some(all) = wire_body::bytes_of(spans).filter(|all| !all.is_empty()) else {
+        return ("bytes", format!("{length} of them"));
+    };
+    let first: Vec<String> = all
+        .iter()
+        .take(SHOWN)
+        .map(|of| format!("{of:02x}"))
+        .collect();
+    let more = match all.len() > SHOWN {
+        true => format!(" \u{2026}, {length} of them"),
+        false => String::new(),
+    };
+    ("bytes", format!("{}{more}", first.join(" ")))
+}
+
 /// Whether nothing but that it is an object is known of what stands there.
 pub fn is_open(leaf: &Leaf) -> bool {
     let of = leaf.spans.iter().filter_map(|of| of.stands.as_ref());
@@ -362,8 +387,18 @@ impl RequestText {
                 | NodeValue::Frames(k) => (one.kind, one.value) = ("object", count(*k)),
                 NodeValue::Array(k) => (one.kind, one.value) = ("list", count(*k)),
                 NodeValue::Bytes(spans) => {
-                    let length: u64 = spans.iter().map(|of| of.length).sum();
-                    (one.kind, one.value) = ("bytes", format!("{length} of them"));
+                    (one.kind, one.value) = bytes_read(n, spans);
+                    let unknowns = || spans.iter().filter_map(|of| of.unknown.as_ref());
+                    let is_whole = spans.iter().all(|of| of.bytes.is_some());
+                    one.mark = Some(match (is_whole, unknowns().next()) {
+                        (false, _) => Mark::Unknown,
+                        (true, Some(_)) => Mark::Example,
+                        (true, None) => self.known,
+                    });
+                    if unknowns().next().is_some() {
+                        one.from = plain_words::unknown(&Unknown::of(unknowns()), &self.origin);
+                        one.is_attackers = unknowns().any(Unknown::is_attackers);
+                    }
                 }
                 NodeValue::Leaf(leaf) => {
                     let (value, mark) = self.spans(&leaf.spans, &wanted, Some(leaf), as_it_is);
@@ -766,7 +801,7 @@ impl RequestText {
         // What was before the parameter that was left out last.
         let mut cut: Option<char> = None;
         for (k, s) in a.address.iter().enumerate() {
-            let Some(unknown) = &s.unknown else {
+            if s.unknown.is_none() {
                 let own = s.text.as_deref().expect("the page's own part has a text");
                 let (sign, own) = match (cut.take(), own.strip_prefix('&')) {
                     (Some(sign), Some(rest)) => (Some(sign), rest),
@@ -779,10 +814,9 @@ impl RequestText {
                 let named = |p: &&str| p.contains(char::is_alphanumeric);
                 part = own.rsplit('/').find(named).unwrap_or(part);
                 continue;
-            };
-            // It is called by the member it was read from, or else after the part of the path before it.
-            let member = unknown.member().map(str::to_owned);
-            let member = member.or_else(|| s.called.clone());
+            }
+            // Where nothing names it, it is called after the part of the path before it.
+            let member = s.name().map(str::to_owned);
             let label = member.clone().unwrap_or_else(|| unnamed_part(part));
             let wanted = member.unwrap_or_else(|| format!("{part}-value"));
             let next = a.address.get(k + 1).and_then(|next| next.text.as_deref());

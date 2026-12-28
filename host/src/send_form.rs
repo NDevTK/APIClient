@@ -10,7 +10,7 @@
 
 use apiclient_net_stack::base::json::json_reader;
 use apiclient_net_stack::base::values::Value;
-use apiclient_view::body::{Encoding, Leaf, LeafKind, NodeValue};
+use apiclient_view::body::{ByteSpan, Encoding, Leaf, LeafKind, Node, NodeValue};
 use apiclient_view::endpoint::ObservedRequest;
 use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Example, Location, Param};
 use apiclient_view::unknown::{Span, Stands, Unknown, Why};
@@ -230,6 +230,14 @@ struct Leaves {
     is_whole: bool,
 }
 
+/// The text that a field of a message is, where its bytes are known and read as one.
+fn text_of(n: &Node, spans: &[ByteSpan]) -> Option<String> {
+    let is_known = spans.iter().all(|of| of.bytes.is_some());
+    n.may_be_text
+        .clone()
+        .filter(|_| is_known && n.wire.is_some())
+}
+
 /// The leaves of a body, a value that no source chose from `fixed`.
 fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
     let mut all = Leaves {
@@ -262,6 +270,22 @@ fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
                     continue;
                 }
                 NodeValue::Leaf(leaf) => leaf,
+                NodeValue::Bytes(spans) if text_of(n, spans).is_some() => {
+                    let unknowns = || spans.iter().filter_map(|of| of.unknown.as_ref());
+                    let from = unknowns().next().map(|_| Unknown::of(unknowns()));
+                    all.fields.push(Field {
+                        place: Place::Body(k),
+                        part: "body",
+                        name,
+                        value: text_of(n, spans),
+                        from: from.map_or(fixed.to_owned(), |of| plain_words::unknown(&of, origin)),
+                        attacker: unknowns().any(Unknown::is_attackers),
+                        depth: n.depth.saturating_sub(1),
+                        kind: "text",
+                        ..Field::default()
+                    });
+                    continue;
+                }
                 NodeValue::Bytes(spans) => {
                     all.is_whole &= spans.iter().all(|s| s.bytes.is_some());
                     all.fixed.push(name);
@@ -533,7 +557,19 @@ impl SendForm {
                             "a field of a body's node stands in a record with no structure"
                         )
                     };
-                    let of = &mut c.nodes[k].value;
+                    let node = &mut c.nodes[k];
+                    let of = &mut node.value;
+                    if let NodeValue::Bytes(spans) = of {
+                        let bytes = value.clone().into_bytes();
+                        *spans = vec![ByteSpan {
+                            length: bytes.len() as u64,
+                            bytes: Some(bytes),
+                            unknown: None,
+                            domain: Domain::default(),
+                        }];
+                        node.may_be_text = Some(value);
+                        continue;
+                    }
                     if matches!(of, NodeValue::Object(0)) {
                         *of = NodeValue::Leaf(Box::new(Leaf {
                             kind: LeafKind::Json,
@@ -1047,7 +1083,7 @@ fn body_lines(l: &mut Lines, bytes: &[u8]) {
 mod tests {
     use super::*;
     use crate::record_detail::tests_unknown;
-    use apiclient_view::body::{Composed, Name, Node};
+    use apiclient_view::body::{Composed, Name, Wire, WireKind};
     use apiclient_view::endpoint::{Outcome, RequestKind};
     use apiclient_view::surface::{Header, Provenance};
     use apiclient_view::unknown::Stands;
@@ -1489,6 +1525,40 @@ mod tests {
             address.ends_with("/folder-id/list?sort=name&limit=5"),
             "{address}"
         );
+    }
+
+    /// The bytes of a message's field that read as a text are a field of the form, and go out as the text that the person writes there.
+    #[test]
+    fn a_text_of_a_message_is_a_field() {
+        let mut a = record();
+        let body = a.body.as_mut().expect("a body");
+        body.mime = Some("application/x-protobuf".to_owned());
+        let BodyContent::Composed(c) = &mut body.content else {
+            unreachable!("record() has a composed body");
+        };
+        c.encoding = Encoding::Protobuf;
+        c.nodes.truncate(2);
+        c.nodes[0].value = NodeValue::Message(1);
+        c.nodes[1].name = None;
+        c.nodes[1].wire = Some(Wire::Field {
+            number: 1,
+            kind: WireKind::Len,
+        });
+        c.nodes[1].may_be_text = Some("ann".to_owned());
+        c.nodes[1].value = NodeValue::Bytes(vec![ByteSpan {
+            length: 3,
+            bytes: Some(b"ann".to_vec()),
+            unknown: None,
+            domain: Domain::default(),
+        }]);
+        let members = RequestText::new(&a).members;
+        assert_eq!((&members[0].value[..], members.len()), ("ann", 1));
+        let mut v = SendView::new(SendForm::new(&a).expect("a form"), vec![]);
+        let at = v.form.fields.iter().position(|of| of.part == "body");
+        typed(&mut v, 0, "7");
+        typed(&mut v, at.expect("it is a field"), "bob!");
+        let r = v.form.filled().expect("every field holds a value");
+        assert_eq!(r.body.as_deref(), Some(&b"\x0a\x04bob!"[..]));
     }
 
     /// A reply's JSON is laid out with its tokens untouched, and any other text stands as it came.

@@ -1,4 +1,4 @@
-//! What of a page is drawn as selected, from its selection and its boxes: css-pseudo-4 §3 Highlight Pseudo-elements.
+//! What of a page is drawn as selected, from its selection and its boxes: css-pseudo-4 §3 Highlight Pseudo-elements; and its caret.
 
 use renderer_base::hash::Seeded;
 use renderer_dom::focus;
@@ -6,10 +6,14 @@ use renderer_dom::{Kind, Node, Tree, shadow};
 use renderer_heap::{Mem, Ref};
 use renderer_js::interpret::Interpreter;
 use renderer_js::store::Store;
-use renderer_layout::caret_flow::{Place, Walk};
+use renderer_layout::caret_flow::{Place, Walk, Within};
+use renderer_layout::lines::{Faces, There};
 use renderer_layout::place::Laid;
-use renderer_paint::{Chosen, Highlight, Selected, color};
+use renderer_layout::style::word;
+use renderer_paint::{Caret, Chosen, Highlight, Selected, color};
+use renderer_web::boxes::View;
 use renderer_web::editing::frame_selection;
+use renderer_web::editing::steps;
 use renderer_web::editing::text_finder::Part;
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
@@ -64,6 +68,29 @@ pub fn ends(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Op
         Ordering::Less => Some([anchor, focus]),
         Ordering::Greater => Some([focus, anchor]),
     }
+}
+
+/// The caret at a place, by the boxes and the faces, if one is drawn there.
+pub fn caret(view: &View<'_>, place: Place, faces: &mut dyn Faces) -> Result<Option<Caret>, There> {
+    let laid = view.laid();
+    let mut walk = steps::walk(laid, laid.document(), Some(place));
+    let Some(shape) = walk.shape(place, faces)? else {
+        return Ok(None);
+    };
+    let style = view.style(shape.of);
+    let place = match shape.within {
+        Within::Lines(lined) => renderer_paint::Place::lines(lined.inline, lined.lines),
+        Within::Box(r) => Some(renderer_paint::Place::Box(r)),
+    };
+    let own = color(&style, "caret-color");
+    let is_auto = word(&style, "caret-color") == "auto";
+    let ink = if is_auto { color(&style, "color") } else { own };
+    Ok(place.zip(ink).map(|(place, color)| Caret {
+        place,
+        area: shape.area,
+        color,
+        blinks: word(&style, "caret-animation") != "manual",
+    }))
 }
 
 /// What the person looks for, in the order of the document.

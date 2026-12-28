@@ -134,6 +134,7 @@ impl<'a> Found<'a> {
                 base: &of.base,
                 own: &of.own,
                 is_cross_site: of.is_cross_site,
+                opens_alone: of.opens_alone,
                 site: &of.site,
             }),
         }

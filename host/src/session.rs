@@ -1200,14 +1200,18 @@ impl Session {
         let (page, request) = (framed.around.page, framed.around.request);
         let (url, stream) = (framed.document.record.url.clone(), framed.document.stream);
         let opens = kind.and_then(|kind| {
-            let within = Within::try_from(&framed).ok()?;
+            let tab = self.tab_with(self.solving.tab_at(page, framed.around.window)?)?;
+            let origin = &framed.document.record.origin;
+            let within = Within {
+                opens_alone: self.opens_alone(tab, origin),
+                ..Within::try_from(&framed).ok()?
+            };
             let of = (
                 &framed.top_level_site[..],
                 within,
                 framed.sized.clone(),
                 Str::new(&framed.around.name[..])?,
             );
-            let tab = self.tab_with(self.solving.tab_at(page, framed.around.window)?)?;
             self.opens(tab, &framed.document, (kind, &[]), Some(of))
         });
         let room = platform::commit_room().saturating_sub(RESERVE);
@@ -2170,6 +2174,12 @@ impl Session {
         }
     }
 
+    /// See `opener_policy::opens_alone`. So does what is in a tab of which nothing is known.
+    fn opens_alone(&self, tab: TabId, origin: &Origin) -> bool {
+        let page = self.tabs[tab].stands.as_ref();
+        page.is_none_or(|page| opener_policy::opens_alone(page, origin))
+    }
+
     /// A document opened a window that a script of it has, which is a tab where it may be one.
     fn is_opened(&mut self, opened: solving::Opened) {
         let Some(opener) = self.tab_of(opened.by) else {
@@ -2179,9 +2189,10 @@ impl Session {
         let window = window.unwrap_or(Window::COMMON);
         let area = self.view.as_ref().map_or([0; 2], |view| view.areas[0]);
         let origin = opened.document.origin.clone();
-        let opens = self
-            .solving
-            .opens_tab(opened, window.clone(), page_view::first(area));
+        // Its renderer was told that it has no hold on such a window.
+        let may = !self.opens_alone(opener, &origin);
+        let first = page_view::first(area);
+        let opens = self.solving.opens_tab(opened, may, window.clone(), first);
         let Some((id, root)) = opens else {
             return;
         };

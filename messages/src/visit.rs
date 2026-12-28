@@ -101,6 +101,9 @@ record! {
         pub sandbox: u32,
         /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
         pub is_cross_site: bool,
+        /// HTML §7.3.1.7 "The rules for choosing a navigable": the windows that it opens are as if by `noopener`, since its origin is another than
+        /// that of the page, whose opener policy is "same-origin".
+        pub opens_alone: bool,
         /// The site of the page, as a scheme and a host.
         pub site: Str<1024>,
         /// "Fallback base URL", for a document whose address is none that others are resolved by, or empty.
