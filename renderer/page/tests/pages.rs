@@ -602,6 +602,26 @@ fn a_page_that_waits_for_ever_keeps_its_size() {
     }
 }
 
+/// Pages of WPT that ended a renderer once: a break that would be a container, a box that sticks in a `foreignObject`, and more rules than a
+/// cascade has room for in one of its numbers.
+#[test]
+fn odd_pages_are_laid_out() {
+    let markups = [
+        "<br style='container-type:inline-size; display:block;'><wbr style='container-type:inline-size; display:block;'>",
+        "<svg><foreignObject id=target><div style='position: sticky; top: 0;'></div></foreignObject></svg><script>document.body.offsetTop;
+            target.style.overflow = 'visible'; document.elementFromPoint(1, 1); document.body.offsetTop</script>",
+        "<style></style><script>document.querySelector('style').innerText = `input { border: 1px solid }`.repeat(2 << 16);</script><input id=i>
+            <script>print(getComputedStyle(i).borderTopStyle)</script>",
+    ];
+    for markup in markups {
+        let markup = format!("{markup}<script>print(document.body.offsetWidth)</script>");
+        let faces = Box::new(Ahem::read());
+        let (printed, _, rest) = measured(&markup, Some(faces), &AtomicBool::new(true));
+        assert_eq!(rest, Rest::Done, "{printed:?}");
+        assert_eq!(printed.last().map(String::as_str), Some("1264"), "{markup}");
+    }
+}
+
 /// Without any face a size would be made up, and a page that caught an error would go another way than in a browser.
 #[test]
 fn a_page_without_a_font_ends_where_it_asks_for_a_size() {
