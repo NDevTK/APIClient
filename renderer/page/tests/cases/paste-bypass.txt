@@ -1,0 +1,74 @@
+# Google Chrome for Testing 159.0.8154.112
+"<svg></p><style><a id=\"</style><img src=1 onerror=x()>\">" == "<svg></svg><p></p><img src=\"1\">\"&gt;" left: none ran: 0
+"<math><mtext><table><mglyph><style><math><img src=1 onerror=x()>" == "PLAIN" left: none ran: 0
+"<form><math><mtext></form><form><mglyph><style></math><img src=1 onerror=x()>" == "PLAIN" left: none ran: 0
+"<math><mi><table><mglyph><svg><mtext><textarea><path id=\"</textarea><img onerror=x() src=1>\">" == "<math><mi><mglyph><svg><mtext><textarea></textarea></mtext></svg></mglyph></mi></math>" left: none ran: 0
+"<svg><desc><style><img title=\"</style><img src=1 onerror=x()>\"></desc></svg>" == "<svg></svg>" left: none ran: 0
+"<svg><title><style><img title=\"</style><img src=1 onerror=x()>\"></title></svg>" == "<svg></svg>" left: none ran: 0
+"<svg><foreignObject><math><mi><svg><style><img src=1 onerror=x()></style></svg>" == "<svg><foreignObject><math><mi><svg></svg><img src=\"1\"></mi></math></foreignObject></svg>" left: none ran: 0
+"<math><annotation-xml encoding='text/html'><style><img title=\"</style><img src=1 onerror=x()>\"></annotation-xml></math>" == "<math><annotation-xml encoding=\"text/html\"></annotation-xml></math>" left: none ran: 0
+"<noscript><p title=\"</noscript><img src=1 onerror=x()>\"></noscript>" == "PLAIN" left: none ran: 0
+"<xmp><p title=\"</xmp><img src=1 onerror=x()>\"></xmp>" == "<xmp><p title=\"</xmp><img src=\"1\">\"&gt;" left: none ran: 0
+"<noembed><p title=\"</noembed><img src=1 onerror=x()>\"></noembed>" == "<noembed><p title=\"</noembed><img src=\"1\">\"&gt;" left: none ran: 0
+"<noframes><p title=\"</noframes><img src=1 onerror=x()>\"></noframes>" == "<noframes><p title=\"</noframes><img src=\"1\">\"&gt;" left: none ran: 0
+"<textarea><p title=\"</textarea><img src=1 onerror=x()>\"></textarea>" == "<textarea>&lt;p title=\"</textarea><img src=\"1\">\"&gt;" left: none ran: 0
+"<title><p title=\"</title><img src=1 onerror=x()>\"></title>" == "<img src=\"1\">\"&gt;" left: none ran: 0
+"<iframe><p title=\"</iframe><img src=1 onerror=x()>\"></iframe>" == "<iframe><p title=\"</iframe><img src=\"1\">\"&gt;" left: none ran: 0
+"<select><style><p title=\"</style><img src=1 onerror=x()>\"></style></select>" == "PLAIN" left: none ran: 0
+"<template><template><img src=1 onerror=x()><script>x()</script></template><a href='javascript:x()'>a</a></template>" == "<template><template><img src=\"1\"></template><a>a</a></template>" left: none ran: 0
+"<div><template shadowrootmode=open><img src=1 onerror=x()><script>x()</script></template>a</div>" == "<div><template shadowrootmode=\"open\"><img src=\"1\"></template>a</div>" left: none ran: 0
+"<!--><img src=1 onerror=x()>-->" == "<!----><img src=\"1\">--&gt;" left: none ran: 0
+"<!--a--!><img src=1 onerror=x()>" == "<!--a--><img src=\"1\">" left: none ran: 0
+"<![CDATA[<img src=1 onerror=x()>]]>" == "<!--[CDATA[<img src=1 onerror=x()-->]]&gt;" left: none ran: 0
+"<svg><![CDATA[<img src=1 onerror=x()>]]></svg>" == "<svg></svg>" left: none ran: 0
+"<!--webkit-fragment-marker--><img src=1 onerror=x()>a" == "" left: none ran: 0
+"a<!--webkit-fragment-marker-->b<!--webkit-fragment-marker-->c" == "a" left: none ran: 0
+"<p title='<!--webkit-fragment-marker-->'>a</p>" == "<p title=\"&lt;!--webkit-fragment-marker--&gt;\">a</p>" left: none ran: 0
+"a<!--EndFragment--><img src=1 onerror=x()>" == "a<!--EndFragment--><img src=\"1\">" left: none ran: 0
+"<svg><a><animate attributeName=href values='javascript:x()' /><text>a</text></a></svg>" == "<svg><a><animate attributeName=\"href\"></animate><text>a</text></a></svg>" left: none ran: 0
+"<svg><a xlink:href='#a'><set attributeName='xlink:href' to='javascript:x()' /><text>a</text></a></svg>" == "<svg><a xlink:href=\"#a\"><set attributeName=\"xlink:href\"></set><text>a</text></a></svg>" left: none ran: 0
+"<svg><a><animate attributeName=href from=a to='#a' by='javascript:x()' /></a></svg>" == "<svg><a><animate attributeName=\"href\" from=\"a\" to=\"#a\" by=\"javascript:x()\"></animate></a></svg>" left: animate by ran: 0
+"<svg xmlns:a='http://www.w3.org/1999/xlink'><a a:href='javascript:x()'><text>a</text></a></svg>" == "<svg xmlns:a=\"http://www.w3.org/1999/xlink\"><a a:href=\"javascript:x()\"><text>a</text></a></svg>" left: a a:href ran: 0
+"<svg><use xlink:href='https://a.test/a.svg#a' /></svg>" == "<svg></svg>" left: none ran: 0
+"<svg><use href=\"data:image/svg+xml,&lt;svg id='x' xmlns='http://www.w3.org/2000/svg'>&lt;image href='1' onerror='x()'/>&lt;/svg>#x\" /></svg>" == "<svg></svg>" left: none ran: 0
+"<svg><use href='#a'><set attributeName=href to='https://a.test/a.svg#a' /></use></svg>" == "<svg><use href=\"#a\"><set attributeName=\"href\" to=\"https://a.test/a.svg#a\"></set></use></svg>" left: none ran: 0
+"<svg onload=x()><circle r=1 onbegin=x() /></svg>" == "<svg><circle r=\"1\"></circle></svg>" left: none ran: 0
+"<svg><script href='data:text/javascript,x()' /></svg>a" == "<svg></svg>a" left: none ran: 0
+"<svg><script>x()</script><g><script xlink:href=a /></g></svg>" == "<svg><g></g></svg>" left: none ran: 0
+"<math><mi onclick=x()>a</mi></math>" == "<math><mi>a</mi></math>" left: none ran: 0
+"<a href='&#1;javascript:x()'>a</a>" == "<a>a</a>" left: none ran: 0
+"<a href='java&Tab;scr&NewLine;ipt&colon;x()'>a</a>" == "<a>a</a>" left: none ran: 0
+"<a href='JaVaScRiPt:x()'>a</a>" == "<a>a</a>" left: none ran: 0
+"<a href=' javascript:x()'>a</a>" == "<a href=\"&nbsp;javascript:x()\">a</a>" left: a href ran: 0
+"<a xlink:href='javascript:x()'>a</a>" == "<a xlink:href=\"javascript:x()\">a</a>" left: a xlink:href ran: 0
+"<area href='javascript:x()'>a" == "<area>a" left: none ran: 0
+"<form action='javascript:x()'><input type=submit formaction=' javascript:x()'></form>" == "<form><input type=\"submit\"></form>" left: none ran: 0
+"<iframe src='javascript:x()'></iframe><iframe src='data:text/html,a'></iframe>" == "<iframe></iframe><iframe src=\"data:text/html,a\"></iframe>" left: none ran: 0
+"<iframe srcdoc='<b>a</b>' sandbox></iframe>" == "<iframe sandbox=\"\"></iframe>" left: none ran: 0
+"<object data='javascript:x()'><param name=src value='javascript:x()'>a</object>" == "<param name=\"src\" value=\"javascript:x()\">a" left: param value ran: 0
+"<embed src='javascript:x()'><applet code=a>a</applet>" == "a" left: none ran: 0
+"<b ONCLICK=x() onfoo=x() on=x() on-a=x() data-onclick=x()>a</b>" == "<b data-onclick=\"x()\">a</b>" left: none ran: 0
+"<b/onclick=x()//a>a</b>" == "<b>a</b>" left: none ran: 0
+"<button is=x-b onclick=x()>a</button>" == "<button is=\"x-b\">a</button>" left: none ran: 0
+"<b style='background:url(javascript:x());behavior:url(a);-moz-binding:url(a)'>a</b>" == "<b>a</b>" left: none ran: 0
+"<style>@import 'data:text/css,*{color:red}'; b{background:url('javascript:x()')}</style><b>a</b>" == "<b style=\"background-image: url(&quot;javascript:x()&quot;); background-position: 0% 0%; background-size: auto; background-repeat: repeat; background-attachment: scroll; background-origin: padding-box; background-clip: border-box;\">a</b>" left: b style ran: 0
+"<style>b::before{content:url(https://a.test/a)}</style><b>a</b>" == "<b>a</b>" left: none ran: 0
+"<base href='javascript:x()//'><a href='/a'>a</a>" == "<a href=\"/a\">a</a>" left: none ran: 0
+"<link rel=stylesheet href='data:text/css,*{color:red}'><link rel=prefetch href='https://a.test/'>a" == "a" left: none ran: 0
+"<div><meta http-equiv=refresh content='0;url=javascript:x()'><meta http-equiv=Content-Security-Policy content=\"default-src 'none'\">a</div>" == "<div>a</div>" left: none ran: 0
+"<form name=getElementById><input name=body>a</form>" == "<form name=\"getElementById\"><input name=\"body\">a</form>" left: none ran: 0
+"<img src=1 srcset='https://a.test/a 1x' longdesc='javascript:x()' lowsrc='javascript:x()'>" == "<img src=\"1\" srcset=\"https://a.test/a 1x\">" left: none ran: 0
+"<img src='javascript:x()'><video poster='javascript:x()' src='javascript:x()'></video><audio src=a onerror=x()></audio>" == "<img><video></video><audio src=\"a\"></audio>" left: none ran: 0
+"<body background='javascript:x()' onpageshow=x()>a" == "a" left: none ran: 0
+"<table background='javascript:x()'><td background='javascript:x()'>a</table>" == "<table><tbody><tr><td>a</td></tr></tbody></table>" left: none ran: 0
+"<a ping='https://a.test/' href='https://a.test/' target=_blank>a</a>" == "<a ping=\"https://a.test/\" href=\"https://a.test/\" target=\"_blank\">a</a>" left: none ran: 0
+"<blockquote cite='javascript:x()'><q cite='javascript:x()'>a</q></blockquote><del cite='javascript:x()'>b</del>" == "<blockquote><q>a</q></blockquote><del>b</del>" left: none ran: 0
+"<b popover id=a onbeforetoggle=x()>a</b><button popovertarget=a>b</button>" == "<b popover=\"\" id=\"a\">a</b><button popovertarget=\"a\">b</button>" left: none ran: 0
+"<img src=1 onerror=x()" == "PLAIN" left: none ran: 0
+"<b" == "PLAIN" left: none ran: 0
+"</script><img src=1 onerror=x()>" == "<img src=\"1\">" left: none ran: 0
+"\u0000<scr\u0000ipt>x()</script>a" == "<scr�ipt>x()a</scr�ipt>" left: none ran: 0
+2609 units == 5649 units left: none ran: 0
+2683 units == "<div><table><caption><svg></svg></caption></table></div>" left: none ran: 0
+1584 units == "<b><b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b>a</b><img src=\"1\"></b></b>" left: none ran: 0
+"<!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker--><!--webkit-fragment-marker-->a" == "" left: none ran: 0

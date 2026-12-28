@@ -31,6 +31,7 @@ impl Page {
             scripting: false,
             keeps_mode: false,
             shadow_roots: false,
+            is_inert: false,
         };
         let parser = Parser::new(mem, start);
         let input = text::of_str(mem, html);

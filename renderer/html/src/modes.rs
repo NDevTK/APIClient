@@ -198,7 +198,7 @@ impl Step<'_> {
         let attributes = if bare {
             Ref::NONE
         } else {
-            self.html_attributes()
+            self.html_attributes(Name::HTML)
         };
         let html = QName::html(Name::HTML);
         let node = self.create(html, attributes, self.document);
@@ -389,7 +389,7 @@ impl Step<'_> {
             flags |= shadow::flag::INTERNALS;
         }
         let place = self.place(self.current);
-        let attributes = self.html_attributes();
+        let attributes = self.html_attributes(Name::TEMPLATE);
         let template = self.create(TEMPLATE, attributes, place.parent);
         self.push(template, TEMPLATE);
         let shadow = node::shadow_root(self.mem, host, flags);
@@ -1084,20 +1084,23 @@ impl Step<'_> {
         if !self.mem.get(node).is_a(Kind::Element) {
             return;
         }
-        let pairs: Vec<Value> = self.token_values().collect();
-        for pair in pairs.as_chunks::<2>().0 {
-            let name = QName::of_value(pair[0]).expect("a name stands before its value");
+        let tag = self.mem.get(node).name().local();
+        let new = self.html_attributes(tag);
+        let new: Vec<_> = renderer_dom::Attributes::all(self.mem, new).collect();
+        for (name, value) in new {
             let old = node::attributes(self.mem, node);
             // Chrome 159 leaves out a nonce, which markup that hangs open would have taken from the element behind it.
             let is_nonce = self.store.name("nonce") == name.local();
             if !is_nonce && renderer_dom::Attributes::find(self.mem, old, name).is_none() {
-                renderer_dom::attributes::set(self.store, self.mem, node, name, pair[1]);
+                renderer_dom::attributes::set(self.store, self.mem, node, name, value);
             }
         }
     }
 
-    fn html_attributes(&mut self) -> Ref<renderer_dom::Attributes> {
-        renderer_dom::Attributes::of(self.mem, &self.attributes, *self.more_attributes, false)
+    fn html_attributes(&mut self, tag: Name) -> Ref<renderer_dom::Attributes> {
+        let all =
+            renderer_dom::Attributes::of(self.mem, &self.attributes, *self.more_attributes, false);
+        self.allowed(QName::html(tag), all, false)
     }
 
     /// Inserts a marker at the end of the list of active formatting elements.

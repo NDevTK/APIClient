@@ -159,6 +159,31 @@ impl Block {
         changed
     }
 
+    /// MutableCSSPropertyValueSet::MergeAndOverrideOnConflict: each of these takes the place of the one of its property, or comes last.
+    pub fn merge(&mut self, values: &Values, declarations: &[Declaration]) {
+        for Declaration {
+            of,
+            value,
+            important,
+        } in declarations
+        {
+            let items = self.values.copy(values, values.get(*value));
+            let new = Declaration {
+                of: *of,
+                value: self.values.put(&items),
+                important: *important,
+            };
+            match self.declarations.iter_mut().find(|own| own.of == *of) {
+                Some(own) => *own = new,
+                None => self.declarations.push(new),
+            }
+        }
+    }
+
+    pub fn takes(&mut self, other: &Block) {
+        self.merge(&other.values, &other.declarations);
+    }
+
     /// Whether something was there.
     pub fn remove(&mut self, of: Of) -> bool {
         let each = of.each();
