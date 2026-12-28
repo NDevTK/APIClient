@@ -362,8 +362,9 @@ pub fn enumerate(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// An object that a text of JSON spells is copied over another. What the text lacks stays as the target has it, and another text has it: the
-/// plain values that the target has, such as the settings that a page begins with, are those of its members from now on.
+/// An object that a text of JSON spells is copied over another. What the text lacks stays as the target has it, and another text has it: what the
+/// target has as nothing yet or as a true or false, such as the settings that a page begins with, is that member's from now on. Any other value
+/// is what the page has to say, as the address of a request that it copies a caller's options over, and is taken not to be covered.
 ///
 /// Residual. Not covered: an object or an array of the target, and a target that is a dictionary. The next diff builds: the same for an object,
 /// whose members are then those of the text's. Absence shows as: a page that keeps its settings in groups, of which no path has another.
@@ -378,9 +379,8 @@ pub fn covers(s: &mut Step<'_, '_>, target: Ref<Object>, from: Ref<Object>) {
         let Some(own) = own.filter(|own| own.has(WRITABLE) && !own.is_accessor()) else {
             continue;
         };
-        if as_unknown(own.value).is_none()
-            && Sort::of(s.mem, own.value).is_some_and(|sort| sort.least().is_some())
-            && own.value.as_object().is_none()
+        let is_open = [Value::NULL, Value::UNDEFINED, Value::TRUE, Value::FALSE];
+        if is_open.contains(&own.value)
             && s.interpreter.own(s.mem, from, key).is_none()
             && let Some(v) = Spot::covers(s.mem, from, key, own.value)
         {

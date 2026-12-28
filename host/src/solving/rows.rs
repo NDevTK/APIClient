@@ -158,8 +158,10 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
     }
 }
 
-fn is_attackers(source: &SourceOf) -> bool {
-    matches!(source.class, Class::Attacker | Class::Address)
+/// Whether an attacker sets the source on the path of the record. Of one that was given an answer, a reply or an item nobody has, no attacker
+/// leads the page there, whatever they set.
+fn is_attackers(record: &Record, source: &SourceOf) -> bool {
+    record.given == 0 && matches!(source.class, Class::Attacker | Class::Address)
 }
 
 /// The names on the way that a JSON pointer (RFC 6901) goes.
@@ -201,7 +203,7 @@ fn unknown(record: &Record, run: &Run) -> Option<Unknown> {
         };
         of.add(Read {
             source: source.name.to_string(),
-            is_attackers: is_attackers(source),
+            is_attackers: is_attackers(record, source),
             path: match &place.path {
                 Some(path) => way(path),
                 None => cookie_at(source, place).into_iter().collect(),
@@ -225,7 +227,7 @@ fn attackers<'r>(record: &'r Record, runs: impl IntoIterator<Item = &'r Run>) ->
     let of = runs.into_iter().flat_map(|run| run.from.iter());
     let of = of.filter_map(|place| record.sources.get(place.source as usize));
     let names: BTreeSet<&str> = of
-        .filter(|of| is_attackers(of))
+        .filter(|of| is_attackers(record, of))
         .map(|of| &*of.name)
         .collect();
     names.into_iter().map(str::to_owned).collect()
@@ -480,16 +482,13 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
     let is_shaped =
         !(roots.address.is_empty() && roots.headers.is_empty() && roots.body.is_empty());
     // It is sent only where an attacker's source holds another text than on the visit, and nothing else had to be given.
-    let of_attacker = |of: &SourceOf| is_attackers(of) && !of.is_visits;
+    let of_attacker = |of: &SourceOf| is_attackers(record, of) && !of.is_visits;
     let is_attackers_alone = record
         .sources
         .iter()
-        .all(|of| of.is_visits || is_attackers(of));
-    let is_triggered = !is_shaped
-        && !is_forced
-        && is_attackers_alone
-        && !is_safe
-        && record.sources.iter().any(of_attacker);
+        .all(|of| of.is_visits || is_attackers(record, of));
+    let is_triggered =
+        !is_shaped && is_attackers_alone && !is_safe && record.sources.iter().any(of_attacker);
     let part = match (is_shaped, is_triggered, is_own && !is_forced) {
         (true, ..) => PartKind::Shaped,
         (_, true, _) => PartKind::Triggered,
@@ -567,7 +566,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         },
         safe_method: is_safe,
         input_class: Some(
-            (record.sources.iter().filter(|of| is_attackers(of)))
+            (record.sources.iter().filter(|of| is_attackers(record, of)))
                 .map(|of| SourceInput {
                     source: of.name.to_string(),
                     class: input_class(&of.bound),
@@ -795,8 +794,8 @@ fn operations(body: Option<&apiclient_view::surface::Body>, params: &[Param]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::Str;
     use apiclient_messages::records::{Kept, TextsOf, Words};
+    use apiclient_messages::{List, Str};
 
     #[test]
     fn a_part_of_the_cookies_has_its_cookies_name() {
@@ -832,6 +831,64 @@ mod tests {
         assert_eq!(of("1").as_deref(), Some("a"));
         assert_eq!(of("41; b=2"), None);
         assert_eq!(of(held), None);
+    }
+
+    /// docs/spec/tool-output.md: what only a forced path sends is no security fact, as what stands behind an item that was made up.
+    #[test]
+    fn nobody_shapes_what_a_forced_path_sends() {
+        let run = |text: &str, from: Vec<Place>| Run {
+            text: Some(Str::new(text).unwrap()),
+            from: List::new(from).unwrap(),
+        };
+        let place = Place {
+            source: 0,
+            from: 0,
+            to: 3,
+            kept: Kept::Same,
+            path: None,
+        };
+        let one = |run: Run| List::new(vec![run]).unwrap();
+        let record_of = |given: u32| Record {
+            number: 0,
+            asked: None,
+            sources: List::new(vec![SourceOf {
+                name: Str::new("location.hash").unwrap(),
+                class: Class::Attacker,
+                is_visits: false,
+                texts: None,
+                bound: Bound::Nothing,
+                reply_to: None,
+            }])
+            .unwrap(),
+            method: one(run("POST", vec![])),
+            address: List::new(vec![
+                run("https://a.test/", vec![]),
+                run("#ab", vec![place.clone()]),
+            ])
+            .unwrap(),
+            headers: List::new(vec![]).unwrap(),
+            body: None,
+            holes: List::new(vec![]).unwrap(),
+            at: None,
+            needs: None,
+            given,
+            unexplained: given,
+            assumed: List::new(vec![]).unwrap(),
+            made_up: List::new(vec![]).unwrap(),
+            uncalled: None,
+        };
+        let page = Solved {
+            address: "https://a.test/",
+            partition: "https://a.test",
+        };
+        let of = |given| {
+            let row = record(&page, &record_of(given), None, &Told::default());
+            let part = row.address.last().and_then(|part| part.unknown.clone());
+            let is_marked = part.expect("it was read").is_attackers();
+            (row.class, is_marked, row.input_class.unwrap().len())
+        };
+        assert_eq!(of(0), (RecordClass::SecurityApi, true, 1));
+        assert_eq!(of(1), (RecordClass::PlainApi, false, 0));
     }
 
     #[test]
