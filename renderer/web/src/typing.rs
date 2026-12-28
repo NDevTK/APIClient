@@ -1,7 +1,7 @@
 //! What a key writes in a field, and where it leaves the caret: Input Events 2 §4.1.2 "inputType values" for `input` and `textarea`.
 
 use crate::control;
-use crate::editing::frame_selection;
+use crate::editing::{edits, frame_selection};
 use crate::event;
 use crate::state::States;
 use crate::visit::Keys;
@@ -214,7 +214,12 @@ impl Write {
     }
 
     /// Writes it. Whether it changes anything.
-    pub fn goes_into(&self, interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> bool {
+    pub fn goes_into(
+        &self,
+        interpreter: &mut Interpreter<'_>,
+        mem: &mut Mem,
+        r: Ref<Node>,
+    ) -> bool {
         let store: &Store = interpreter.store;
         if self.from == self.to && self.new.is_empty() {
             return false;
@@ -222,12 +227,17 @@ impl Write {
         let page = mem.get(r).owner();
         let before = control::value(store, mem, r);
         kept::note_before(mem, page, Some(before));
+        let ([from, to], is_back) = frame_selection::in_field(store, mem, r);
+        let was = if is_back { [to, from] } else { [from, to] };
         let mut units = States { store, mem }.written_in(r);
-        units.splice(self.from..self.to, self.new.iter().copied());
+        let new = self.new.iter().copied();
+        let old: Vec<u16> = units.splice(self.from..self.to, new).collect();
         let value = text::of_units(mem, &units);
         control::set_value(mem, r, value);
         let at = (self.from + self.new.len()) as u32;
         frame_selection::choose(interpreter, mem, r, (at, at), false);
+        let change = (self.from, &old[..], &self.new[..]);
+        edits::note_field(interpreter, mem, (r, self.kind), change, [was, [at; 2]]);
         true
     }
 }

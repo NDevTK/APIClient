@@ -1,10 +1,15 @@
 //! Where a caret comes to from any place, by a character, a word, a line of the layout and so on. It moves nothing.
 
+use crate::editing::edits;
+use crate::state::States;
 use crate::view::{asked, asked_with_faces};
 use crate::window;
+use renderer_dom::node::Node;
+use renderer_heap::Ref;
 use renderer_js::machine::{Early, Step};
 use renderer_layout::caret_flow::Walk;
 use renderer_layout::caret_steps::{self, Steps};
+use renderer_layout::place::Laid;
 
 pub use renderer_layout::caret_flow::Place;
 pub use renderer_layout::caret_steps::By;
@@ -16,6 +21,22 @@ pub enum Way {
     Forward,
     Left,
     Right,
+}
+
+/// Goes over the document, or over the host of edits that the place is in, in which what is not edited is one thing.
+pub fn walk<'a>(laid: Laid<'a>, document: Ref<Node>, place: Option<Place>) -> Walk<'a> {
+    let states = States {
+        store: laid.store,
+        mem: laid.mem,
+    };
+    let is_shut = |laid: Laid<'_>, r| {
+        let (store, mem) = (laid.store, laid.mem);
+        States { store, mem }.says_edited(r) == Some(false)
+    };
+    match place.and_then(|place| edits::host_of(states, place)) {
+        Some(host) => Walk::within(laid, host, is_shut),
+        None => Walk::new(laid, document),
+    }
 }
 
 /// The ends of what is selected between two places, the first in the tree's order, as Blink's SelectionAdjuster gives them to scripts.
@@ -38,7 +59,7 @@ pub fn ends(s: &mut Step<'_, '_>, [start, end]: [Place; 2]) -> Early<[Place; 2]>
 pub fn unit(s: &mut Step<'_, '_>, place: Place, by: By) -> Early<Option<[Place; 2]>> {
     let document = window::document(s.interpreter, s.mem);
     let found = asked(s, document, |view| {
-        caret_steps::unit(&mut Walk::new(view.laid(), document), place, by)
+        caret_steps::unit(&mut walk(view.laid(), document, Some(place)), place, by)
     })?;
     Ok(found.flatten())
 }
@@ -47,7 +68,7 @@ pub fn unit(s: &mut Step<'_, '_>, place: Place, by: By) -> Early<Option<[Place; 
 pub fn canonical(s: &mut Step<'_, '_>, place: Place) -> Early<Place> {
     let document = window::document(s.interpreter, s.mem);
     let found = asked(s, document, |view| {
-        caret_steps::flow_place(&mut Walk::new(view.laid(), document), place)
+        caret_steps::flow_place(&mut walk(view.laid(), document, Some(place)), place)
     })?;
     Ok(found.flatten().unwrap_or(place))
 }
@@ -56,7 +77,7 @@ pub fn canonical(s: &mut Step<'_, '_>, place: Place) -> Early<Place> {
 pub fn corner(s: &mut Step<'_, '_>, place: Place) -> Early<Option<[f64; 2]>> {
     let document = window::document(s.interpreter, s.mem);
     let found = asked_with_faces(s, document, |view, advances| {
-        let mut walk = Walk::new(view.laid(), document);
+        let mut walk = walk(view.laid(), document, Some(place));
         let (flow, stop) = walk.around(place)?;
         let at = walk.corner(&flow, stop, advances)?;
         let port = view.window();
@@ -66,11 +87,11 @@ pub fn corner(s: &mut Step<'_, '_>, place: Place) -> Early<Option<[f64; 2]>> {
     Ok(found.flatten())
 }
 
-/// From the first place of the document to the last.
-pub fn all(s: &mut Step<'_, '_>) -> Early<Option<[Place; 2]>> {
+/// From the first place of the document to the last, or of the host that this place is in.
+pub fn all(s: &mut Step<'_, '_>, at: Option<Place>) -> Early<Option<[Place; 2]>> {
     let document = window::document(s.interpreter, s.mem);
     let found = asked(s, document, |view| {
-        let mut walk = Walk::new(view.laid(), document);
+        let mut walk = walk(view.laid(), document, at);
         let (first, last) = (walk.end(false)?, walk.end(true)?);
         let start = walk.as_start(&first, 0);
         let end = walk.as_end(&last, last.stops.len() - 1);
@@ -91,7 +112,7 @@ pub fn next(
     let document = window::document(s.interpreter, s.mem);
     let mut work = 0;
     let found = asked_with_faces(s, document, |view, advances| {
-        let mut walk = Walk::new(view.laid(), document);
+        let mut walk = walk(view.laid(), document, Some(place));
         let is_on = match way {
             Way::Back => false,
             Way::Forward => true,

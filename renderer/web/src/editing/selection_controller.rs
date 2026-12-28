@@ -10,6 +10,7 @@ use crate::activation;
 use crate::boxes::Port;
 use crate::editing::frame_selection::{self, State, adjusted, order};
 use crate::editing::steps::{self, By, Place};
+use crate::editing::{edits, undo};
 use crate::event;
 use crate::member::web;
 use crate::state::States;
@@ -25,6 +26,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, Early, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
+use renderer_layout::caret::Caret;
 use renderer_layout::style::{Outer, word};
 
 /// What a press that goes on does: nothing, or it waits for a release where something is selected, or selects, which a listener may have
@@ -164,6 +166,15 @@ fn hit(s: &mut Step<'_, '_>, act: &Act, base: Option<Place>) -> Early<Option<Hit
             });
         }
         let place = view.caret(act.point, &mut advances, &mut looked)?;
+        let is_far = |r| {
+            let ([left, top, width, height], [x, y]) = (view.rect(r), act.point);
+            y >= top + height || y >= top && x >= left + width / 2.0
+        };
+        let is_lined = |r| {
+            let own = laid.own(r);
+            own.is_none_or(|own| own.style.outer == Outer::Inline)
+        };
+        let place = in_host(states, act.at, place, is_far, is_lined);
         let around =
             std::iter::successors(Some(act.at), |r| shadow::flat_parent(laid.store, mem, *r));
         let whole = around
@@ -182,6 +193,54 @@ fn hit(s: &mut Step<'_, '_>, act: &Act, base: Option<Place>) -> Early<Option<Hit
     })?;
     s.work.charge(looked.charged());
     Ok(found.flatten())
+}
+
+/// The place next to the pointer in a host of edits: it stays in that where the pointer is on what is edited, and is beside what is not
+/// edited there, as Blink's PositionForPointRespectingEditingBoundaries has it. On what is not edited, its two ends are places beside it:
+/// AdjustForEditingBoundary. `is_far`: whether the pointer is below a box or in its second half; `is_lined`: whether that is in a line.
+fn in_host(
+    states: States<'_>,
+    at: Ref<Node>,
+    place: Caret,
+    is_far: impl Fn(Ref<Node>) -> bool,
+    is_lined: impl Fn(Ref<Node>) -> bool,
+) -> Caret {
+    let mem = states.mem;
+    let host = |r| edits::host_of(states, Place::Tree((r, 0)));
+    let own = host(at);
+    let mut path = std::iter::successors(Some(place.0), |r| states.parent(*r));
+    let shut = match host(place.0) {
+        None => path.find_map(|r| states.parent(r).and_then(host).map(|host| (r, host))),
+        of if own.is_none() || own == of => return place,
+        Some(_) => None,
+    };
+    let (shut, is_behind) = match (shut, own) {
+        (Some((shut, of)), Some(own)) if of == own => (shut, is_far(shut)),
+        // It is in none of the host.
+        (_, Some(own)) => return (own, 0),
+        (None, None) => return place,
+        (Some((shut, _)), None) => {
+            let ends = |is_last: bool| {
+                let (r, offset) = place;
+                let count = renderer_dom::ranges::length(states.store, mem, r);
+                let mut path = std::iter::successors(Some(r), |r| states.parent(*r));
+                let is_at = |r: Ref<Node>| match is_last {
+                    true => mem.get(r).next().some().is_none(),
+                    false => mem.get(r).previous().some().is_none(),
+                };
+                offset == if is_last { count } else { 0 }
+                    && path.by_ref().take_while(|r| *r != shut).all(is_at)
+            };
+            match () {
+                () if !is_lined(shut) => return place,
+                () if ends(true) => (shut, true),
+                () if ends(false) => (shut, false),
+                () => return place,
+            }
+        }
+    };
+    let around = states.parent(shut).expect("it is in the host");
+    (around, index(mem, shut) + u32::from(is_behind))
 }
 
 /// The selection that goes from the first that was chosen to another beside it, both as wholes.
@@ -302,6 +361,7 @@ pub fn selects(s: &mut Step<'_, '_>) -> Next {
     let done = Next::Return(Value::UNDEFINED);
     match (s.stage(), act.kind) {
         (0, Kind::Press) => {
+            undo::closes(s.interpreter, s.mem);
             frame_selection::set_press(s.mem, state, NOTHING);
             if !begins(s, act.at) {
                 return done;
@@ -337,7 +397,14 @@ pub fn selects(s: &mut Step<'_, '_>) -> Next {
         (0, Kind::Release) => {
             if press == WAITS && act.clicks == 1 {
                 let found = need!(hit(s, &act, None)).map(|hit| hit.place);
-                let caret = found.filter(|place| matches!(place, Place::Field(..)));
+                let states = States {
+                    store: s.interpreter.store,
+                    mem: s.mem,
+                };
+                let is_open = |place: &Place| {
+                    matches!(place, Place::Field(..)) || edits::host_of(states, *place).is_some()
+                };
+                let caret = found.filter(is_open);
                 match caret {
                     Some(caret) => frame_selection::put(s.interpreter, s.mem, state, [caret; 2]),
                     // What nobody writes in has no caret there.

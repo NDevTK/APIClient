@@ -176,7 +176,7 @@ pub fn scrolls_to(area: Extent, start: Point, size: Point) -> [Point; 2] {
 }
 
 /// The content box of a box, from the corner of its border.
-fn inner(style: &BoxStyle, own: &Fragment) -> Area {
+pub(crate) fn inner(style: &BoxStyle, own: &Fragment) -> Area {
     let [corner, port] = own.port(style);
     let [start, end] = [[LEFT, TOP], [RIGHT, BOTTOM]].map(|of| of.map(|side| own.padding[side]));
     let size = |axis: usize| (port[axis] - start[axis] - end[axis]).or_zero();
@@ -241,8 +241,9 @@ enum Asks {
 pub struct Lined<'a> {
     pub inline: &'a Inline,
     pub lines: &'a [Line],
-    /// From where on the page the lines are.
+    /// From where on the page the lines are, and the box that has them with how wide it is.
     pub origin: Point,
+    pub within: (BoxId, LayoutUnit),
 }
 
 /// What is in an inline box: a child, or items of what it generates itself, where only the first counts if that has a box.
@@ -257,6 +258,7 @@ struct Texts<'a> {
     items: (u32, u32),
     pieces: Vec<&'a Piece>,
     lines: &'a [Line],
+    within: (BoxId, LayoutUnit),
 }
 
 /// A text with its areas and what moves them, and its `text_places`.
@@ -269,12 +271,13 @@ pub fn text_places(
     inline: &Inline,
     items: Range<u32>,
 ) -> Option<Vec<u32>> {
-    let items = &inline.items[items.start as usize..items.end as usize];
+    let start = items.start as usize;
+    let items = &inline.items[start..items.end as usize];
+    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
     let is_text = |item: &&Item| matches!(item, Item::Text(..));
     let Some(Item::Text(.., style)) = items.iter().find(is_text) else {
-        return None;
+        return feeds(&inline.items[..start], items, &units);
     };
-    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
     let count = letter::count(items, &units, style);
     let (letter, rest) = match count {
         0 => (&[][..], items),
@@ -298,6 +301,35 @@ pub fn text_places(
         None => own.extend(vec![own[count]; units.len() - count]),
     }
     Some(own)
+}
+
+/// The same of a text that has nothing but line feeds, by the items before its own.
+fn feeds(before: &[Item], items: &[Item], units: &[u16]) -> Option<Vec<u32>> {
+    const LINE_FEED: u16 = 0x0A;
+    let is_break = |item: &&Item| matches!(item, Item::Break(_));
+    let mut left = items.iter().filter(is_break).count() as u32;
+    if left == 0 {
+        return None;
+    }
+    let mut at = 0;
+    for item in before.iter().rev() {
+        match item {
+            Item::Text(_, end, _) => {
+                at += end;
+                break;
+            }
+            Item::Open(..) | Item::Close | Item::Aside(_) => {}
+            Item::Atomic(_) | Item::Block(_) | Item::Break(_) | Item::Mark(..) => at += 1,
+        }
+    }
+    let mut places = vec![at];
+    for unit in units {
+        if *unit == LINE_FEED && left > 0 {
+            (at, left) = (at + 1, left - 1);
+        }
+        places.push(at);
+    }
+    Some(places)
 }
 
 /// The same of a part of the text whose items are these.
@@ -457,6 +489,7 @@ impl<'a> Laid<'a> {
                 inline: texts.of,
                 lines: texts.lines,
                 origin: [0, 1].map(|axis: usize| corner[axis] - piece.at[axis]),
+                within: texts.within,
             })
         });
         finds.collect()
@@ -492,6 +525,7 @@ impl<'a> Laid<'a> {
                     inline,
                     lines,
                     origin: at,
+                    within: (id, fragment.size[0]),
                 });
             }
             let mut kids = fragment.numbered();
@@ -635,6 +669,7 @@ impl<'a> Laid<'a> {
             items: (0, of.items.len() as u32),
             pieces: pieces.clone(),
             lines,
+            within: (own.id, own.fragment.size[0]),
         };
         Some((
             areas.collect(),
@@ -918,6 +953,7 @@ impl<'a> Laid<'a> {
                 items: (first, last),
                 pieces: pieces.clone(),
                 lines,
+                within: (stand.id, stand.fragment.size[0]),
             };
             return Some(Found::Inline(areas.collect(), stages, texts));
         }

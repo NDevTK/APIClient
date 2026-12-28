@@ -1,4 +1,4 @@
-//! css-pseudo-4 §3 Highlight Pseudo-elements: what of a page is selected, and in which colours that is drawn.
+//! css-pseudo-4 §3 Highlight Pseudo-elements: what of a page is selected, and in which colours that is drawn; and its caret.
 //!
 //! Residual. Not covered: what is selected in a page that has not the focus of the person, which Chrome has in grey. The next diff builds:
 //! whether the window has the focus. Absence shows as: a selection that stays blue as the person goes to the address bar.
@@ -7,6 +7,8 @@ use crate::style::Color;
 use renderer_base::hash::Seeded;
 use renderer_dom::Node;
 use renderer_heap::Ref;
+use renderer_layout::fragment::Line;
+use renderer_layout::place::Area;
 use renderer_layout::tree::Inline;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -54,6 +56,37 @@ pub struct Chosen {
 /// Those of some lines, in their order.
 pub type InLines = Arc<Vec<Chosen>>;
 
+/// In which box a caret is drawn: one with lines, by those and the first of their units that it has, or that of an element.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    Lines(usize, u32),
+    Box(Ref<Node>),
+}
+
+impl Place {
+    /// None for a box without lines.
+    pub fn lines(inline: &Inline, lines: &[Line]) -> Option<Place> {
+        Some(Place::Lines(number(inline), lines.first()?.unit))
+    }
+
+    fn marks(self) -> Marks {
+        match self {
+            Place::Lines(number, _) => Marks::of(number as u64),
+            Place::Box(r) => Marks::element(r),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Caret {
+    pub place: Place,
+    /// From the corner of that box.
+    pub area: Area,
+    pub color: Color,
+    /// `caret-animation` leaves it that.
+    pub blinks: bool,
+}
+
 /// What of a page is selected, or found: what is drawn over with the colours of a highlight.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Selected {
@@ -62,6 +95,7 @@ pub struct Selected {
     found: HashMap<usize, InLines, Seeded>,
     /// The elements that show something of their own.
     boxes: HashMap<Ref<Node>, Highlight, Seeded>,
+    pub caret: Option<Caret>,
 }
 
 /// Some lines or elements, each a bit of these that others may have too.
@@ -119,7 +153,10 @@ impl Selected {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.texts.is_empty() && self.boxes.is_empty() && self.found.is_empty()
+        self.texts.is_empty()
+            && self.boxes.is_empty()
+            && self.found.is_empty()
+            && self.caret.is_none()
     }
 
     /// What is found in some lines, and then what is selected there.
@@ -134,6 +171,10 @@ impl Selected {
     /// Which lines and elements are not selected as they are in the other.
     fn differs(&self, other: &Selected) -> Marks {
         let mut marks = Marks::default();
+        if self.caret != other.caret {
+            let carets = self.caret.iter().chain(&other.caret);
+            carets.for_each(|caret| marks.add(caret.place.marks()));
+        }
         for (one, two) in [(self, other), (other, self)] {
             for (own, other) in [(&one.texts, &two.texts), (&one.found, &two.found)] {
                 for (number, _) in own.iter().filter(|(of, own)| other.get(of) != Some(own)) {

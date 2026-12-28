@@ -10,8 +10,9 @@
 //
 //   node renderer/paint/tests/pictures.mjs <chrome> --cases [<name>]...
 //
-// With --in renderer/page/tests/pictures it does so for the pages there, whose frames and canvases are drawn as well, and with --zoom 1.25 in the
-// file `<name>@1.25.txt` for a page that a person has so many times as large.
+// With --in renderer/page/tests/pictures it does so for the pages there, whose frames and canvases are drawn as well,
+// and with --carets instead of --cases it writes where the caret is in each case of the page that is named. With --zoom 1.25 it goes to the
+// file `<name>@1.25.txt`, for a page that a person has so many times as large.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -163,6 +164,39 @@ async function writeCases(page, names) {
   }
 }
 
+// Where a caret is drawn in each of the cases that a page of --in has, which its script tells apart by `which`: what differs from the same
+// page with `hides`, by its left and upper edge, its size and the colour of its first pixel, or nothing.
+async function writeCarets(page, name) {
+  const file = join(folder, `${name}.html`), markup = readFileSync(file, "utf8");
+  const ahem = readFileSync(fileURLToPath(new URL("../../layout/tests/Ahem.ttf", import.meta.url))).toString("base64");
+  const version = execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim();
+  await page("Emulation.setFocusEmulationEnabled", { enabled: true });
+  const lines = [];
+  for (let which = 0, count = 1; which < count; which++) {
+    const drawn = async hides => {
+      const html = markup.replace("which = 0, hides = false", `which = ${which}, hides = ${hides}`);
+      const given = [html, /<style>(.*?)<\/style>/s.exec(html)[1], ahem].map(v => JSON.stringify(v)).join();
+      const { exceptionDetails } = await page("Runtime.evaluate", { expression: `(${show})(${given})`, awaitPromise: true });
+      if (exceptionDetails) throw new Error(JSON.stringify(exceptionDetails));
+      count = Number((await page("Runtime.evaluate", { expression: "document.title" })).result.value);
+      return decode(Buffer.from((await page("Page.captureScreenshot", { format: "png" })).data, "base64"));
+    };
+    const without = await drawn(true);
+    let found;
+    // It may be out of sight by its blinking.
+    for (let i = 0; i < 4 && !found; i++) {
+      const pixels = await drawn(false), all = [];
+      for (let i = 0; i < pixels.length; i += 4) if (pixels.readUInt32BE(i) !== without.readUInt32BE(i)) all.push([i / 4 % WIDTH, Math.floor(i / 4 / WIDTH), pixels.readUInt32BE(i) >>> 8]);
+      if (!all.length) continue;
+      const [xs, ys] = [0, 1].map(axis => all.map(of => of[axis]));
+      const [left, top] = [Math.min(...xs), ys[0]], size = [Math.max(...xs) - left + 1, ys.at(-1) - top + 1];
+      found = [left, top, ...size, all[0][2].toString(16).padStart(6, "0")].join(" ") + (size[0] * size[1] === all.length ? "" : " in parts");
+    }
+    lines.push(found ?? "none");
+  }
+  writeFileSync(join(folder, `${name}.txt`), [`# ${version}, drawn in software`, ...lines, ""].join("\n"));
+}
+
 // The colour that most pixels have, which is the page's background.
 function ground(pixels) {
   const counts = new Map();
@@ -177,6 +211,7 @@ const work = mkdtempSync(join(tmpdir(), "pictures-"));
 const { page, end } = await browser();
 try {
   if (program === "--cases") await writeCases(page, pages);
+  else if (program === "--carets") await writeCarets(page, pages[0]);
   else for (const pair of pages) {
     const [name, sheet] = pair.split(",");
     const { css, pixels: theirs } = await draw(page, name, sheet && readFileSync(sheet, "utf8"), font);
