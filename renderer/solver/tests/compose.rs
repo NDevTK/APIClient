@@ -223,3 +223,21 @@ fn a_path_that_leaves_says_where() {
     );
     assert!(matches!(compose(&mut explorer, 9999, &[]), Composed::Gone));
 }
+
+/// One whose page goes on for ever runs until somebody stops it, and the other paths have turns beside it.
+#[test]
+fn a_path_without_an_end_is_stopped() {
+    let script = "const q = location.search; if (q === '?go') fetch('/go' + q); else if (q === '?on') setInterval(() => { for (let i = 0; i < 1000; i++); }, 1)";
+    let store = renderer_page::asked_store();
+    let mut explorer = explored(&store, script);
+    let record = of(&explorer, "/go");
+    explorer.compose(1, record, &[input("location.search", None, "?on")], &NOW);
+    turns(&mut explorer, 5000);
+    assert!(explorer.composed.is_empty(), "{:?}", explorer.composed);
+    explorer.stops_composing(1);
+    let [(1, Composed::Left { question: Some(_) })] = explorer.composed[..] else {
+        panic!("{:?}", explorer.composed)
+    };
+    explorer.stops_composing(1);
+    assert_eq!(explorer.composed.len(), 1);
+}

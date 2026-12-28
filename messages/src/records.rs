@@ -64,9 +64,9 @@ choice! {
         Same { record: Record, changed: List<u32, { LONGEST / 5 }>, } = 1,
         /// The page asked for something else there.
         Other { record: Record, } = 2,
-        /// The path never came there, and this is the question that it answered otherwise than that of the record did.
+        /// The path ended, or was stopped, before it came there, and this is the question that it answered otherwise than that of the record did.
         Left { question: Option<u32>, } = 3,
-        /// It never came there though it answered alike. The record whose reply it waited for, if it did.
+        /// The same, though it answered alike. The record whose reply it waited for, if it did.
         Ended { needs: Option<u32>, } = 4,
         /// What the record was made of is not here, or the request is longer than a message lets it be.
         Gone = 5,

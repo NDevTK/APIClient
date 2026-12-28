@@ -2,14 +2,14 @@
 //! record and can send nothing: what goes out is the person's act, with what the zone has for the document that it speaks as.
 
 use apiclient_messages::records::{Compose, ComposeInput, Kind, Record};
-use apiclient_messages::{Document, List, Str, Waits};
+use apiclient_messages::{Document, List, Str, ToRenderer, Waits};
 use apiclient_view::asked::Question;
 use apiclient_view::identity::Identity;
 use apiclient_view::surface::{ApiRow, MadeBy};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::questions::Told;
-use super::{PageId, Solving, State, Visited, Who, random, rows};
+use super::{PageId, Solving, State, Visited, Who, Worker, random, rows};
 use crate::fetch::DocumentRecord;
 
 /// What a person sets.
@@ -34,9 +34,9 @@ pub enum Composed {
     Same(Box<ApiRow>, Vec<u32>),
     /// The page asked for this in its place.
     Other(Box<ApiRow>),
-    /// It never came there: it answered this question otherwise than the path of the record did.
+    /// The path ended, or was stopped, before it came there: it answered this question otherwise than the path of the record did.
     Left(Option<Question>),
-    /// It never came there and left at no question. The record whose reply it needs anew, if it waited for one: that request is to be sent first.
+    /// The same, and it left at no question. The record whose reply it needs anew, if it waited for one: that request is to be sent first.
     Ended(Option<Identity>),
     /// The solver of the page is not there any more, or not what the record was made of.
     Gone,
@@ -109,6 +109,24 @@ impl Solving {
             solver.state = State::Rests(Waits::Paths);
         }
         Some(number)
+    }
+
+    /// The person waits no more for the request of this number. It comes with what is known by then, as one that ended does.
+    #[expect(
+        dead_code,
+        reason = "the Send form asks for it, whose next diff has the fields"
+    )]
+    pub fn stops_composing(&mut self, of: &MadeBy, number: u32) {
+        let page = self.pages.get_mut(&PageId(of.page));
+        let solver = page.and_then(|page| page.solver.as_mut());
+        let is_its =
+            |solver: &&mut Worker| solver.state != State::Ends && solver.composes.contains(&number);
+        if let Some(solver) = solver.filter(is_its) {
+            solver.renderer.say(&ToRenderer::ComposeStops {
+                document: Document(of.document),
+                number,
+            });
+        }
     }
 }
 

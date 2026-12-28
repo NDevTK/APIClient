@@ -8,7 +8,7 @@
 //! the person's visit or a send had since. Absence shows as: a request composed with a token out of a reply that the server takes once.
 
 use crate::act::Act;
-use crate::explorer::{Explorer, Here};
+use crate::explorer::{Explorer, Here, Waiting};
 use crate::fact::Learned;
 use crate::network::{Given, Requests};
 use crate::record::{Kind, Record};
@@ -364,13 +364,48 @@ impl Explorer<'_> {
         self.composed.push((of.number, composed));
     }
 
-    /// Whether the path did so much more than the one of the record that it does not come there any more: a page may go on for ever.
-    pub(crate) fn is_past(here: &Here) -> bool {
-        /// What a page does by the way, so that a short path is not cut off for a little more.
-        const BESIDE: u64 = 1_000_000;
-        let of = here.way.composing.of.as_ref();
-        of.is_some_and(|of| here.way.work > 2 * of.recipe.work + BESIDE)
+    /// The path of these that goes on now: before all others, until it did far more than the one of the record. A page may go on for ever, so
+    /// from then on every other turn is theirs.
+    pub(crate) fn next_composing(&mut self) -> Option<Box<Waiting>> {
+        let had = std::mem::take(&mut self.had_composing);
+        let next = self.composing.pop_front_if(|of| !had || !is_long(of));
+        self.had_composing = next.is_some();
+        next
     }
+
+    /// It goes on after its turn, a long one behind the others.
+    pub(crate) fn composes_on(&mut self, path: Box<Waiting>) {
+        match is_long(&path) {
+            true => self.composing.push_back(path),
+            false => self.composing.push_front(path),
+        }
+    }
+
+    /// Nobody waits any more for the request of this number, if it is not made by now. How far it came is told as if the path had ended there.
+    pub fn stops_composing(&mut self, number: u32) {
+        let numbers = self.composing.iter().map(|path| {
+            let of = path.stand.way.composing.of.as_ref();
+            of.map(|of| of.number)
+        });
+        let path = numbers.into_iter().position(|of| of == Some(number));
+        let Some(path) = path.and_then(|at| self.composing.remove(at)) else {
+            return;
+        };
+        let composed = match path.stand.way.composing.left {
+            Some(question) => Composed::Left { question },
+            None => Composed::Ended { needs: None },
+        };
+        self.composed.push((number, composed));
+    }
+}
+
+/// Whether it did more than twice the work that the path of the record had, and a little: what a page does by the way.
+fn is_long(of: &Waiting) -> bool {
+    /// A placeholder, as twice is: no page was measured with it.
+    const BESIDE: u64 = 1_000_000;
+    let way = &of.stand.way;
+    let recipe = way.composing.of.as_ref().map(|of| &of.recipe);
+    recipe.is_some_and(|recipe| way.work > 2 * recipe.work + BESIDE)
 }
 
 /// The method and the path of the address, but for what is not the page's own there.
