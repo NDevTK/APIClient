@@ -936,15 +936,12 @@ impl Worker {
         }
     }
 
-    /// It rests and says for what. Whatever reached it while it ran may have come behind those words, so it is asked once more.
+    /// It rests and says for what. Whatever reached it while it ran may have come behind those words, so it is asked once more: one that has nothing
+    /// left may have another document by then.
     fn rests(&mut self, waits: Waits) {
-        self.state = State::Rests(waits);
-        if !self.composes.is_empty() {
-            self.state = State::Rests(Waits::Paths);
-        }
-        if std::mem::take(&mut self.is_told) {
-            self.goes_on();
-        }
+        let is_told = std::mem::take(&mut self.is_told);
+        let is_asked = is_told || !self.composes.is_empty();
+        self.state = State::Rests(if is_asked { Waits::Paths } else { waits });
     }
 
     /// The moment that it rests until, in milliseconds since its page began.
