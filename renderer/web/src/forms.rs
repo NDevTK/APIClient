@@ -8,6 +8,7 @@ use crate::editing::frame_selection;
 use crate::element;
 use crate::exception;
 use crate::file_chooser;
+use crate::focus;
 use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, FACTORY, attribute, does, steps, type_error, web};
@@ -26,7 +27,7 @@ use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{B, Next, OWN, Step};
+use renderer_js::machine::{B, Next, OWN, Step, operands};
 use renderer_js::need;
 use renderer_js::object::{Class, Object, ObjectValue};
 use renderer_js::realm::Intrinsic;
@@ -319,10 +320,11 @@ pub const INPUT: &[Built] = &[
         Ok(or_null(found.unwrap_or(Ref::NONE)))
     }),
     does("select", |call| {
-        if units(call).is_some() {
-            choose_all(call);
+        let states = states(call);
+        match states.is_input(call.this_node(), &["hidden"]) {
+            true => Ok(Value::UNDEFINED),
+            false => choose_all(call),
         }
-        Ok(Value::UNDEFINED)
     }),
     selection(
         "selectionStart",
@@ -377,10 +379,27 @@ fn choose_range(call: &mut Call<'_, '_>, field: Ref<Node>, at: (u32, u32), way: 
     }
 }
 
-fn choose_all(call: &mut Call<'_, '_>) {
-    let length = units(call).map_or(0, |units| units.len() as u32);
+/// select(), by which the control has the focus too, whatever its type: Blink's TextControlElement::select.
+fn choose_all(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let this = call.this_node();
-    choose_range(call, this, (0, length), 0);
+    let has_text = frame_selection::takes(states(call), this);
+    if has_text {
+        let length = states(call).written_in(this).len() as u32;
+        choose_range(call, this, (0, length), 0);
+    }
+    let page = window::document(call.interpreter, call.mem);
+    if renderer_dom::focus::focused(call.mem, page) == Some(this) {
+        if has_text {
+            frame_selection::enters(call.interpreter, call.mem, this);
+        }
+        return Ok(Value::UNDEFINED);
+    }
+    let given = [
+        Value::object(this),
+        Value::int(focus::SCRIPTED | focus::SCROLLS),
+    ];
+    let machine = web(call.interpreter.store).refocus;
+    Err(Stop::Run(machine, operands(given)))
 }
 
 const NO_SELECTION: &str = "does not support selection.";
@@ -524,10 +543,7 @@ pub const TEXT_AREA: &[Built] = &[
         let length = units(call).map_or(0, |units| units.len());
         Ok(Value::number(length as f64))
     }),
-    does("select", |call| {
-        choose_all(call);
-        Ok(Value::UNDEFINED)
-    }),
+    does("select", choose_all),
     selection(
         "selectionStart",
         |call| Ok(number(selected(call).map(|of| of.0))),

@@ -14,7 +14,7 @@ use crate::platform;
 use crate::range::{self, ends};
 use crate::state::States;
 use crate::target::OUTSIDE;
-use crate::{boxes, event, focus, inner_text, page_focus, tasks, window};
+use crate::{boxes, document, event, focus, inner_text, page_focus, tasks, window};
 use renderer_dom::Tree;
 use renderer_dom::control::flag;
 use renderer_dom::focus as kept;
@@ -653,11 +653,11 @@ pub fn adjusted(s: &mut Step<'_, '_>, [anchor, focus]: [Place; 2]) -> Early<[Pla
     }
 }
 
-/// Selects all of a field, or of the host that the selection is in or else the element with the focus, or of the document.
+/// Selects all of a field, or of the host that this element is in, or of the document. What is selected in a host elsewhere is hidden.
 fn select_all(
     s: &mut Step<'_, '_>,
     state: State,
-    focused: Ref<Node>,
+    at: Ref<Node>,
     field: Option<Ref<Node>>,
 ) -> Early<()> {
     let all = match field {
@@ -674,10 +674,10 @@ fn select_all(
                 store: s.interpreter.store,
                 mem: s.mem,
             };
-            let own = Place::Tree((focused, 0));
-            let is_other = |of: &Ref<Node>| Some(*of) != edits::host(s.interpreter, s.mem);
-            let at = match edits::host_of(states, own).filter(is_other) {
+            let own = Place::Tree((at, 0));
+            let at = match edits::host_of(states, own) {
                 Some(_) => Some(own),
+                None if edits::host(s.interpreter, s.mem).is_some() => None,
                 None => places(s.interpreter, s.mem, state).map(|places| places[0]),
             };
             steps::all(s, at)?
@@ -698,6 +698,10 @@ pub fn selects_all(s: &mut Step<'_, '_>) -> Next {
         mem: s.mem,
     };
     let field = Some(at).filter(|at| takes(states, *at));
+    let page = window::document(s.interpreter, s.mem);
+    let host = || edits::host_of(states, Place::Tree((at, 0)));
+    let body = || document::body(s.mem, page).some();
+    let at = field.or_else(host).or_else(body).unwrap_or(at);
     let state = of_page(s.interpreter, s.mem);
     match s.stage() {
         0 => {
