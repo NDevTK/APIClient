@@ -211,7 +211,11 @@ impl One {
         if !std::mem::replace(&mut self.is_begun, true) {
             boxes::part_for_picture(interpreter, mem);
         }
-        match boxes::for_picture(interpreter, mem, work) {
+        let zc = renderer_base::zz::cpu();
+        let zstep = boxes::for_picture(interpreter, mem, work);
+        renderer_base::zz::add(10, renderer_base::zz::cpu() - zc);
+        let zc = renderer_base::zz::cpu();
+        match zstep {
             Poll::Ready(There::Yes) => {}
             step => return step,
         }
@@ -345,6 +349,8 @@ impl One {
                 })
         });
         member::thread(interpreter).images = reads;
+        renderer_base::zz::add(11, renderer_base::zz::cpu() - zc);
+        let zc = renderer_base::zz::cpu();
         if let Some(shows) = self.shows.as_mut().filter(|_| step.is_ready()) {
             let next = moving::next(interpreter, mem, &styled, &mut faces.clone());
             let (next, seen) = next.unzip();
@@ -369,6 +375,18 @@ impl One {
                 count: 0,
                 scrolled: 0,
             });
+        }
+        renderer_base::zz::add(12, renderer_base::zz::cpu() - zc);
+        if step.is_ready() {
+            use renderer_base::zz;
+            zz::say(&format!(
+                "P at {:.0} doc {:?} boxes {:.2} paint {:.2} moving {:.2}",
+                zz::now(),
+                self.document,
+                zz::take(10),
+                zz::take(11),
+                zz::take(12)
+            ));
         }
         step
     }
