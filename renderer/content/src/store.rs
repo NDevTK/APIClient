@@ -80,6 +80,18 @@ symbols! {
     own TRACE = "trace",
     // An error that nothing of WebAssembly catches: a trap, or a stack that is too deep.
     own UNCAUGHT = "uncaught",
+    // The object that an element's `style` gives, and the names that it has of a realm.
+    own OWN_STYLE = "style",
+    own STYLE_ATTRIBUTES = "attributes",
+    // What an element or a document keeps for its animations, which each picture asks every element for.
+    own ANIMATIONS = "animations",
+    own CSS_ANIMATIONS = "css animations",
+    own CSS_TRANSITIONS = "css transitions",
+    own LEFT_ANIMATIONS = "left behind",
+    own ANIMATION_LISTENER = "animation listener",
+    own TIMED = "timed",
+    own SVG_CLOCK = "clock",
+    own ANIMATED_PROPERTIES = "animated properties",
 }
 
 macro_rules! known {
