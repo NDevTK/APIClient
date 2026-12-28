@@ -1818,13 +1818,20 @@ impl ZoneFetch {
         (1 << 32) + self.opaque
     }
 
-    /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them.
-    pub fn withdraw(&mut self, net: &mut NetProcess, fetches: &BTreeSet<FetchId>) {
+    /// Whether a request of this fetch is on its way.
+    pub fn is_out(&self, id: FetchId) -> bool {
+        self.sends.values().any(|of| of.fetch == id)
+    }
+
+    /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them. The others stay
+    /// in the set.
+    pub fn withdraw(&mut self, net: &mut NetProcess, fetches: &mut BTreeSet<FetchId>) {
         let is_gone = |p: &Parked| p.x.answerer == Answerer::Person && fetches.contains(&p.fetch);
         let gone: Vec<_> = self.early.extract_if(.., |_, p| is_gone(p)).collect();
         for (_, p) in gone {
             self.release_behind(net, &p.x.act);
             let why = "its page was left before its moment came".to_owned();
+            fetches.remove(&p.fetch);
             self.answered(net, p.fetch, p.leg, Err(Stop::Declined(why)));
         }
     }
