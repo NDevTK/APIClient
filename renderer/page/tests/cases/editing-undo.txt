@@ -1,0 +1,103 @@
+# Google Chrome for Testing 159.0.8154.112
+    undo false redo false
+a|b
+  insertText x true "axb" 0:2 input insertText "x"  false
+  insertText y true "axyb" 0:3 input insertText "y"  false
+  undo  true "ab" 0:1 input historyUndo null  false
+  undo  false "ab" 0:1 
+  redo  true "axyb" 0:3 input historyRedo null  false
+  redo  false "axyb" 0:3 
+    undo true redo false
+ab|
+  insertText x true "abx" 0:3 input insertText "x"  false
+  delete  true "ab" 0:2 input deleteContentBackward null  false
+  delete  true "a" 0:1 input deleteContentBackward null  false
+  undo  true "abx" 0:3 input historyUndo null  false
+  redo  true "a" 0:1 input historyRedo null  false
+    undo true redo false
+<p>a</p><p>b|</p>
+  delete  true "<p>a</p><p><br></p>" 1:0 input deleteContentBackward null  false
+  delete  true "<p>a</p>" 0.0:1 input deleteContentBackward null  false
+  undo  true "<p>a</p><p>b</p>" 1.0:1 input historyUndo null  false
+  undo  true "<p>a</p><p>b</p>" 1.0:1 input historyUndo null  false
+  redo  true "<p>a</p><p>b</p>" 1.0:1 input historyRedo null  false
+<p>ab|</p>
+  delete  true "<p>a</p>" 0.0:1 input deleteContentBackward null  false
+  delete  true "<p><br></p>" 0:0 input deleteContentBackward null  false
+  undo  true "<p>ab</p>" 0.0:2 input historyUndo null  false
+  undo  true "<p>ab</p>" 0.0:2 input historyUndo null  false
+  redo  true "<p>ab</p>" 0.0:2 input historyRedo null  false
+<p>a[b]c</p>
+  delete  true "<p>ac</p>" 0.0:1 input deleteContentBackward null  false
+  delete  true "<p>c</p>" 0.0:0 input deleteContentBackward null  false
+  undo  true "<p>abc</p>" 0.0:1 0.0:2 input historyUndo null  false
+  undo  true "<p>abc</p>" 0.0:1 0.0:2 input historyUndo null  false
+  redo  true "<p>abc</p>" 0.0:1 0.0:2 input historyRedo null  false
+|abc
+  forwardDelete  true "bc" 0:0 input deleteContentForward null  false
+  forwardDelete  true "c" 0:0 input deleteContentForward null  false
+  undo  true "abc" 0:0 input historyUndo null  false
+  redo  true "c" 0:0 input historyRedo null  false
+<p>a|</p><p>b</p>
+  forwardDelete  true "<p>ab</p>" 0.0:1 input deleteContentForward null  false
+  forwardDelete  true "<p>a</p>" 0.0:1 input deleteContentForward null  false
+  undo  true "<p>a</p><p>b</p>" 0.0:1 input historyUndo null  false
+  redo  true "<p>a</p>" 0.0:1 input historyRedo null  false
+<p>a|b</p>
+  insertParagraph  true "<p>a</p><p>b</p>" 1.0:0 input insertParagraph null  false
+  insertText x true "<p>a</p><p>xb</p>" 1.0:1 input insertText "x"  false
+  undo  true "<p>ab</p>" 0.0:1 input historyUndo null  false
+  redo  true "<p>a</p><p>xb</p>" 1.0:1 input historyRedo null  false
+|
+  insertParagraph  true "<div><br></div><div><br></div>" 1:0 input insertParagraph null  false
+  insertText x true "<div><br></div><div>x</div>" 1.0:1 input insertText "x"  false
+  undo  true "" :0 input historyUndo null  false
+  redo  true "<div><br></div><div>x</div>" 1.0:1 input historyRedo null  false
+<ul><li>a|b</ul>
+  insertParagraph  true "<ul><li>a</li><li>b</li></ul>" 0.1.0:0 input insertParagraph null  false
+  insertText x true "<ul><li>a</li><li>xb</li></ul>" 0.1.0:1 input insertText "x"  false
+  undo  true "<ul><li>ab</li></ul>" 0.0.0:1 input historyUndo null  false
+  redo  true "<ul><li>a</li><li>xb</li></ul>" 0.1.0:1 input historyRedo null  false
+<p>a|b</p>
+  insertLineBreak  true "<p>a<br>b</p>" 0.2:0 input insertLineBreak null  false
+  insertText x true "<p>a<br>xb</p>" 0.2:1 input insertText "x"  false
+  undo  true "<p>ab</p>" 0.0:1 input historyUndo null  false
+  redo  true "<p>a<br>xb</p>" 0.2:1 input historyRedo null  false
+<p>ab|</p>
+  insertText x true "<p>abx</p>" 0.0:3 input insertText "x"  false
+  insertParagraph  true "<p>abx</p><p><br></p>" 1:0 input insertParagraph null  false
+  insertText y true "<p>abx</p><p>y</p>" 1.0:1 input insertText "y"  false
+  delete  true "<p>abx</p><p><br></p>" 1:0 input deleteContentBackward null  false
+  delete  true "<p>abx</p>" 0.0:3 input deleteContentBackward null  false
+  delete  true "<p>ab</p>" 0.0:2 input deleteContentBackward null  false
+  undo  true "<p>abx</p><p>y</p>" 1.0:1 input historyUndo null  false
+  redo  true "<p>ab</p>" 0.0:2 input historyRedo null  false
+a|b
+  insertText x true "axb" 0:2 input insertText "x"  false
+  undo  true "ab" 0:1 input historyUndo null  false
+  insertText y true "ayb" 0:2 input insertText "y"  false
+  redo  false "ayb" 0:2 
+  undo  true "ab" 0:1 input historyUndo null  false
+<p>a[b</p><p>c]d</p>
+  delete  true "<p>ad</p>" 0.0:1 input deleteContentBackward null  false
+  undo  true "<p>ab</p><p>cd</p>" 0.0:1 1.0:1 input historyUndo null  false
+  redo  true "<p>ad</p>" 0.0:1 input historyRedo null  false
+  undo  true "<p>ab</p><p>cd</p>" 0.0:1 1.0:1 input historyUndo null  false
+<p>[ab]</p>
+  delete  true "<p><br></p>" 0:0 input deleteContentBackward null  false
+  undo  true "<p>ab</p>" 0.0:0 0.0:2 input historyUndo null  false
+  redo  true "<p><br></p>" 0:0 input historyRedo null  false
+  undo  true "<p>ab</p>" 0.0:0 0.0:2 input historyUndo null  false
+a<b>[b]</b>c
+  delete  true "ac" 0:1 input deleteContentBackward null  false
+  undo  true "a<b>b</b>c" 1.0:0 1.0:1 input historyUndo null  false
+  redo  true "ac" 0:1 input historyRedo null  false
+  undo  true "a<b>b</b>c" 1.0:0 1.0:1 input historyUndo null  false
+"ayxb" 0:2
+"axb" 0:1
+"ab" 0:1
+    undo true redo true
+"oher" 0:1
+    undo true redo true
+"" :0
+    undo true redo true

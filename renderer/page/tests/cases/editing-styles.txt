@@ -1,0 +1,544 @@
+# Google Chrome for Testing 159.0.8154.112
+a[b]c
+  bold  true "a<b>b</b>c" 1.0:0 1.0:1 input formatBold null  false
+    false false false / true true false
+[abc]
+  bold  true "<b>abc</b>" 0.0:0 0.0:3 input formatBold null  false
+    false false false / true true false
+a|b
+  bold  true "ab" 0:1 
+    false false false / true true false
+|
+  bold  true "" :0 
+    false false false / true true false
+<p>a[b</p><p>c]d</p>
+  bold  true "<p>a<b>b</b></p><p><b>c</b>d</p>" 0.1.0:0 1.0.0:1 input formatBold null  false
+    false false false / true true false
+a<b>[b]</b>c
+  bold  true "abc" 1:0 1:1 input formatBold null  false
+    true true false / false false false
+a<b>b[c]d</b>e
+  bold  true "a<b>b</b>c<b>d</b>e" 2:0 2:1 input formatBold null  false
+    true true false / false false false
+<b>a[b</b>c]d
+  bold  true "<b>abc</b>d" 0.1:0 0.2:1 input formatBold null  false
+    false false true / true true false
+a[b<b>c]d</b>
+  bold  true "a<b>bcd</b>" 1.0:0 1.1:1 input formatBold null  false
+    false false true / true true false
+a[<b>b</b>]c
+  bold  true "abc" 1:0 1:1 input formatBold null  false
+    true true false / false false false
+a<strong>[b]</strong>c
+  bold  true "abc" 1:0 1:1 input formatBold null  false
+    true true false / false false false
+<b>ab|</b>
+  bold  true "<b>ab</b>" 0.0:2 
+    true true false / false false false
+a<i>[b]</i>c
+  bold  true "a<i><b>b</b></i>c" 1.0.0:0 1.0.0:1 input formatBold null  false
+    false false false / true true false
+a<i>b[c]d</i>e
+  bold  true "a<i>b<b>c</b>d</i>e" 1.1.0:0 1.1.0:1 input formatBold null  false
+    false false false / true true false
+<b><i>[a]</i></b>
+  bold  true "<i style=\"\">a</i>" 0.0:0 0.0:1 input formatBold null  false
+    true true false / false false false
+<b>a<i>[b]</i></b>
+  bold  true "<b>a</b><i style=\"\">b</i>" 1.0:0 1.0:1 input formatBold null  false
+    true true false / false false false
+<span style="font-weight:bold">a[b]c</span>
+  bold  true "<span style=\"font-weight:bold\">a</span>b<span style=\"font-weight:bold\">c</span>" 1:0 1:1 input formatBold null  false
+    true true false / false false false
+<p style="font-weight:bold">a[b]c</p>
+  bold  true "<p style=\"\"><span style=\"font-weight: bold;\">a</span>b<b>c</b></p>" 0.1:0 0.1:1 input formatBold null  false
+    true true false / false false false
+<h1>a[b]c</h1>
+  bold  true "<h1>a<span style=\"font-weight: normal;\">b</span>c</h1>" 0.1.0:0 0.1.0:1 input formatBold null  false
+    true true false / false false false
+<ul><li>[a<li>b]</ul>
+  bold  true "<ul><li><b>a</b></li><li><b>b</b></li></ul>" 0.0.0.0:0 0.1.0.0:1 input formatBold null  false
+    false false false / true true false
+<a href=x>a[b]c</a>
+  bold  true "<a href=\"x\">a<b>b</b>c</a>" 0.1.0:0 0.1.0:1 input formatBold null  false
+    false false false / true true false
+a[ b ]c
+  bold  true "a<b> b </b>c" 1.0:0 1.0:3 input formatBold null  false
+    false false false / true true false
+<p>[a<br>b]</p>
+  bold  true "<p><b>a<br>b</b></p>" 0.0.0:0 0.0.2:1 input formatBold null  false
+    false false false / true true false
+<p>[a</p><p><br></p><p>b]</p>
+  bold  true "<p><b>a</b></p><p><b><br></b></p><p><b>b</b></p>" 0.0.0:0 2.0.0:1 input formatBold null  false
+    false false false / true true false
+<u>a[b]c</u>
+  bold  true "<u>a<b>b</b>c</u>" 0.1.0:0 0.1.0:1 input formatBold null  false
+    false false false / true true false
+<u>[abc]</u>
+  bold  true "<u><b>abc</b></u>" 0.0.0:0 0.0.0:3 input formatBold null  false
+    false false false / true true false
+<s>a[b]c</s>
+  bold  true "<s>a<b>b</b>c</s>" 0.1.0:0 0.1.0:1 input formatBold null  false
+    false false false / true true false
+<b>a</b>[b]<b>c</b>
+  bold  true "<b>abc</b>" 0.1:0 0.1:1 input formatBold null  false
+    false false false / true true false
+<b>a</b>[b]
+  bold  true "<b>ab</b>" 0.1:0 0.1:1 input formatBold null  false
+    false false false / true true false
+<table><tr><td>[a<td>b]</table>
+  bold  true "<table><tbody><tr><td><b>a</b></td><td><b>b</b></td></tr></tbody></table>" 0.0.0.0.0.0:0 0.0.0.1.0.0:1 input formatBold null  false
+    false false false / true true false
+a[<img>]b
+  bold  true "a<b><img></b>b" 1:0 1:1 input formatBold null  false
+    false false false / true true false
+a[b]c
+  italic  true "a<i>b</i>c" 1.0:0 1.0:1 input formatItalic null  false
+    false false false / true true false
+[abc]
+  italic  true "<i>abc</i>" 0.0:0 0.0:3 input formatItalic null  false
+    false false false / true true false
+a|b
+  italic  true "ab" 0:1 
+    false false false / true true false
+|
+  italic  true "" :0 
+    false false false / true true false
+<p>a[b</p><p>c]d</p>
+  italic  true "<p>a<i>b</i></p><p><i>c</i>d</p>" 0.1.0:0 1.0.0:1 input formatItalic null  false
+    false false false / true true false
+a<b>[b]</b>c
+  italic  true "a<b><i>b</i></b>c" 1.0.0:0 1.0.0:1 input formatItalic null  false
+    false false false / true true false
+a<b>b[c]d</b>e
+  italic  true "a<b>b<i>c</i>d</b>e" 1.1.0:0 1.1.0:1 input formatItalic null  false
+    false false false / true true false
+<b>a[b</b>c]d
+  italic  true "<b>a<i>b</i></b><i>c</i>d" 0.1.0:0 1.0:1 input formatItalic null  false
+    false false false / true true false
+a[b<b>c]d</b>
+  italic  true "a<i>b</i><b><i>c</i>d</b>" 1.0:0 2.0.0:1 input formatItalic null  false
+    false false false / true true false
+a[<b>b</b>]c
+  italic  true "a<b><i>b</i></b>c" 1.0.0:0 1.0.0:1 input formatItalic null  false
+    false false false / true true false
+a<strong>[b]</strong>c
+  italic  true "a<strong><i>b</i></strong>c" 1.0.0:0 1.0.0:1 input formatItalic null  false
+    false false false / true true false
+<b>ab|</b>
+  italic  true "<b>ab</b>" 0.0:2 
+    false false false / true true false
+a<i>[b]</i>c
+  italic  true "abc" 1:0 1:1 input formatItalic null  false
+    true true false / false false false
+a<i>b[c]d</i>e
+  italic  true "a<i>b</i>c<i>d</i>e" 2:0 2:1 input formatItalic null  false
+    true true false / false false false
+<b><i>[a]</i></b>
+  italic  true "<b>a</b>" 0.0:0 0.0:1 input formatItalic null  false
+    true true false / false false false
+<b>a<i>[b]</i></b>
+  italic  true "<b>ab</b>" 0.1:0 0.1:1 input formatItalic null  false
+    true true false / false false false
+<span style="font-weight:bold">a[b]c</span>
+  italic  true "<span style=\"font-weight:bold\">a<i>b</i>c</span>" 0.1.0:0 0.1.0:1 input formatItalic null  false
+    false false false / true true false
+<p style="font-weight:bold">a[b]c</p>
+  italic  true "<p style=\"font-weight:bold\">a<i>b</i>c</p>" 0.1.0:0 0.1.0:1 input formatItalic null  false
+    false false false / true true false
+<h1>a[b]c</h1>
+  italic  true "<h1>a<i>b</i>c</h1>" 0.1.0:0 0.1.0:1 input formatItalic null  false
+    false false false / true true false
+<ul><li>[a<li>b]</ul>
+  italic  true "<ul><li><i>a</i></li><li><i>b</i></li></ul>" 0.0.0.0:0 0.1.0.0:1 input formatItalic null  false
+    false false false / true true false
+<a href=x>a[b]c</a>
+  italic  true "<a href=\"x\">a<i>b</i>c</a>" 0.1.0:0 0.1.0:1 input formatItalic null  false
+    false false false / true true false
+a[ b ]c
+  italic  true "a<i> b </i>c" 1.0:0 1.0:3 input formatItalic null  false
+    false false false / true true false
+<p>[a<br>b]</p>
+  italic  true "<p><i>a<br>b</i></p>" 0.0.0:0 0.0.2:1 input formatItalic null  false
+    false false false / true true false
+<p>[a</p><p><br></p><p>b]</p>
+  italic  true "<p><i>a</i></p><p><i><br></i></p><p><i>b</i></p>" 0.0.0:0 2.0.0:1 input formatItalic null  false
+    false false false / true true false
+<u>a[b]c</u>
+  italic  true "<u>a<i>b</i>c</u>" 0.1.0:0 0.1.0:1 input formatItalic null  false
+    false false false / true true false
+<u>[abc]</u>
+  italic  true "<u><i>abc</i></u>" 0.0.0:0 0.0.0:3 input formatItalic null  false
+    false false false / true true false
+<s>a[b]c</s>
+  italic  true "<s>a<i>b</i>c</s>" 0.1.0:0 0.1.0:1 input formatItalic null  false
+    false false false / true true false
+<b>a</b>[b]<b>c</b>
+  italic  true "<b>a</b><i>b</i><b>c</b>" 1.0:0 1.0:1 input formatItalic null  false
+    false false false / true true false
+<b>a</b>[b]
+  italic  true "<b>a</b><i>b</i>" 1.0:0 1.0:1 input formatItalic null  false
+    false false false / true true false
+<table><tr><td>[a<td>b]</table>
+  italic  true "<table><tbody><tr><td><i>a</i></td><td><i>b</i></td></tr></tbody></table>" 0.0.0.0.0.0:0 0.0.0.1.0.0:1 input formatItalic null  false
+    false false false / true true false
+a[<img>]b
+  italic  true "a<i><img></i>b" 1:0 1:1 input formatItalic null  false
+    false false false / true true false
+a[b]c
+  underline  true "a<u>b</u>c" 1.0:0 1.0:1 input formatUnderline null  false
+    false false false / true true false
+[abc]
+  underline  true "<u>abc</u>" 0.0:0 0.0:3 input formatUnderline null  false
+    false false false / true true false
+a|b
+  underline  true "ab" 0:1 
+    false false false / true true false
+|
+  underline  true "" :0 
+    false false false / true true false
+<p>a[b</p><p>c]d</p>
+  underline  true "<p>a<u>b</u></p><p><u>c</u>d</p>" 0.1.0:0 1.0.0:1 input formatUnderline null  false
+    false false false / true true false
+a<b>[b]</b>c
+  underline  true "a<b><u>b</u></b>c" 1.0.0:0 1.0.0:1 input formatUnderline null  false
+    false false false / true true false
+a<b>b[c]d</b>e
+  underline  true "a<b>b<u>c</u>d</b>e" 1.1.0:0 1.1.0:1 input formatUnderline null  false
+    false false false / true true false
+<b>a[b</b>c]d
+  underline  true "<b>a<u>b</u></b><u>c</u>d" 0.1.0:0 1.0:1 input formatUnderline null  false
+    false false false / true true false
+a[b<b>c]d</b>
+  underline  true "a<u>b</u><b><u>c</u>d</b>" 1.0:0 2.0.0:1 input formatUnderline null  false
+    false false false / true true false
+a[<b>b</b>]c
+  underline  true "a<b><u>b</u></b>c" 1.0.0:0 1.0.0:1 input formatUnderline null  false
+    false false false / true true false
+a<strong>[b]</strong>c
+  underline  true "a<strong><u>b</u></strong>c" 1.0.0:0 1.0.0:1 input formatUnderline null  false
+    false false false / true true false
+<b>ab|</b>
+  underline  true "<b>ab</b>" 0.0:2 
+    false false false / true true false
+a<i>[b]</i>c
+  underline  true "a<i><u>b</u></i>c" 1.0.0:0 1.0.0:1 input formatUnderline null  false
+    false false false / true true false
+a<i>b[c]d</i>e
+  underline  true "a<i>b<u>c</u>d</i>e" 1.1.0:0 1.1.0:1 input formatUnderline null  false
+    false false false / true true false
+<b><i>[a]</i></b>
+  underline  true "<b><i><u>a</u></i></b>" 0.0.0.0:0 0.0.0.0:1 input formatUnderline null  false
+    false false false / true true false
+<b>a<i>[b]</i></b>
+  underline  true "<b>a<i><u>b</u></i></b>" 0.1.0.0:0 0.1.0.0:1 input formatUnderline null  false
+    false false false / true true false
+<span style="font-weight:bold">a[b]c</span>
+  underline  true "<span style=\"font-weight:bold\">a<u>b</u>c</span>" 0.1.0:0 0.1.0:1 input formatUnderline null  false
+    false false false / true true false
+<p style="font-weight:bold">a[b]c</p>
+  underline  true "<p style=\"font-weight:bold\">a<u>b</u>c</p>" 0.1.0:0 0.1.0:1 input formatUnderline null  false
+    false false false / true true false
+<h1>a[b]c</h1>
+  underline  true "<h1>a<u>b</u>c</h1>" 0.1.0:0 0.1.0:1 input formatUnderline null  false
+    false false false / true true false
+<ul><li>[a<li>b]</ul>
+  underline  true "<ul><li><u>a</u></li><li><u>b</u></li></ul>" 0.0.0.0:0 0.1.0.0:1 input formatUnderline null  false
+    false false false / true true false
+<a href=x>a[b]c</a>
+  underline  true "<a href=\"x\">abc</a>" 0.1:0 0.1:1 input formatUnderline null  false
+    true true false / true true false
+a[ b ]c
+  underline  true "a<u> b </u>c" 1.0:0 1.0:3 input formatUnderline null  false
+    false false false / true true false
+<p>[a<br>b]</p>
+  underline  true "<p><u>a<br>b</u></p>" 0.0.0:0 0.0.2:1 input formatUnderline null  false
+    false false false / true true false
+<p>[a</p><p><br></p><p>b]</p>
+  underline  true "<p><u>a</u></p><p><u><br></u></p><p><u>b</u></p>" 0.0.0:0 2.0.0:1 input formatUnderline null  false
+    false false false / true true false
+<u>a[b]c</u>
+  underline  true "<u>a</u>b<u>c</u>" 1:0 1:1 input formatUnderline null  false
+    true true false / false false false
+<u>[abc]</u>
+  underline  true "abc" 0:0 0:3 input formatUnderline null  false
+    true true false / false false false
+<s>a[b]c</s>
+  underline  true "<s>a<u>b</u>c</s>" 0.1.0:0 0.1.0:1 input formatUnderline null  false
+    false false false / true true false
+<b>a</b>[b]<b>c</b>
+  underline  true "<b>a</b><u>b</u><b>c</b>" 1.0:0 1.0:1 input formatUnderline null  false
+    false false false / true true false
+<b>a</b>[b]
+  underline  true "<b>a</b><u>b</u>" 1.0:0 1.0:1 input formatUnderline null  false
+    false false false / true true false
+<table><tr><td>[a<td>b]</table>
+  underline  true "<table><tbody><tr><td><u>a</u></td><td><u>b</u></td></tr></tbody></table>" 0.0.0.0.0.0:0 0.0.0.1.0.0:1 input formatUnderline null  false
+    false false false / true true false
+a[<img>]b
+  underline  true "a<u><img></u>b" 1:0 1:1 input formatUnderline null  false
+    false false false / true true false
+a[b]c
+  strikeThrough  true "a<strike>b</strike>c" 1.0:0 1.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+[abc]
+  strikeThrough  true "<strike>abc</strike>" 0.0:0 0.0:3 input formatStrikeThrough null  false
+    false false false / true true false
+a|b
+  strikeThrough  true "ab" 0:1 
+    false false false / true true false
+|
+  strikeThrough  true "" :0 
+    false false false / true true false
+<p>a[b</p><p>c]d</p>
+  strikeThrough  true "<p>a<strike>b</strike></p><p><strike>c</strike>d</p>" 0.1.0:0 1.0.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+a<b>[b]</b>c
+  strikeThrough  true "a<b><strike>b</strike></b>c" 1.0.0:0 1.0.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+a<b>b[c]d</b>e
+  strikeThrough  true "a<b>b<strike>c</strike>d</b>e" 1.1.0:0 1.1.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<b>a[b</b>c]d
+  strikeThrough  true "<b>a<strike>b</strike></b><strike>c</strike>d" 0.1.0:0 1.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+a[b<b>c]d</b>
+  strikeThrough  true "a<strike>b</strike><b><strike>c</strike>d</b>" 1.0:0 2.0.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+a[<b>b</b>]c
+  strikeThrough  true "a<b><strike>b</strike></b>c" 1.0.0:0 1.0.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+a<strong>[b]</strong>c
+  strikeThrough  true "a<strong><strike>b</strike></strong>c" 1.0.0:0 1.0.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<b>ab|</b>
+  strikeThrough  true "<b>ab</b>" 0.0:2 
+    false false false / true true false
+a<i>[b]</i>c
+  strikeThrough  true "a<i><strike>b</strike></i>c" 1.0.0:0 1.0.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+a<i>b[c]d</i>e
+  strikeThrough  true "a<i>b<strike>c</strike>d</i>e" 1.1.0:0 1.1.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<b><i>[a]</i></b>
+  strikeThrough  true "<b><i><strike>a</strike></i></b>" 0.0.0.0:0 0.0.0.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<b>a<i>[b]</i></b>
+  strikeThrough  true "<b>a<i><strike>b</strike></i></b>" 0.1.0.0:0 0.1.0.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<span style="font-weight:bold">a[b]c</span>
+  strikeThrough  true "<span style=\"font-weight:bold\">a<strike>b</strike>c</span>" 0.1.0:0 0.1.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<p style="font-weight:bold">a[b]c</p>
+  strikeThrough  true "<p style=\"font-weight:bold\">a<strike>b</strike>c</p>" 0.1.0:0 0.1.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<h1>a[b]c</h1>
+  strikeThrough  true "<h1>a<strike>b</strike>c</h1>" 0.1.0:0 0.1.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<ul><li>[a<li>b]</ul>
+  strikeThrough  true "<ul><li><strike>a</strike></li><li><strike>b</strike></li></ul>" 0.0.0.0:0 0.1.0.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<a href=x>a[b]c</a>
+  strikeThrough  true "<a href=\"x\">a<strike>b</strike>c</a>" 0.1.0:0 0.1.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+a[ b ]c
+  strikeThrough  true "a<strike> b </strike>c" 1.0:0 1.0:3 input formatStrikeThrough null  false
+    false false false / true true false
+<p>[a<br>b]</p>
+  strikeThrough  true "<p><strike>a<br>b</strike></p>" 0.0.0:0 0.0.2:1 input formatStrikeThrough null  false
+    false false false / true true false
+<p>[a</p><p><br></p><p>b]</p>
+  strikeThrough  true "<p><strike>a</strike></p><p><strike><br></strike></p><p><strike>b</strike></p>" 0.0.0:0 2.0.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<u>a[b]c</u>
+  strikeThrough  true "<u>a<strike>b</strike>c</u>" 0.1.0:0 0.1.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<u>[abc]</u>
+  strikeThrough  true "<u><strike>abc</strike></u>" 0.0.0:0 0.0.0:3 input formatStrikeThrough null  false
+    false false false / true true false
+<s>a[b]c</s>
+  strikeThrough  true "<s>a</s>b<s>c</s>" 1:0 1:1 input formatStrikeThrough null  false
+    true true false / false false false
+<b>a</b>[b]<b>c</b>
+  strikeThrough  true "<b>a</b><strike>b</strike><b>c</b>" 1.0:0 1.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<b>a</b>[b]
+  strikeThrough  true "<b>a</b><strike>b</strike>" 1.0:0 1.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+<table><tr><td>[a<td>b]</table>
+  strikeThrough  true "<table><tbody><tr><td><strike>a</strike></td><td><strike>b</strike></td></tr></tbody></table>" 0.0.0.0.0.0:0 0.0.0.1.0.0:1 input formatStrikeThrough null  false
+    false false false / true true false
+a[<img>]b
+  strikeThrough  true "a<strike><img></strike>b" 1:0 1:1 input formatStrikeThrough null  false
+    false false false / true true false
+a|b
+  bold  true "ab" 0:1 
+  insertText x true "a<b>x</b>b" 1.0:1 input insertText "x"  false
+  bold  true "a<b>x</b>b" 1.0:1 
+  insertText y true "a<b>x</b>yb" 2:1 input insertText "y"  false
+|
+  bold  true "" :0 
+  insertText x true "<b>x</b>" 0.0:1 input insertText "x"  false
+  bold  true "<b>x</b>" 0.0:1 
+  insertText y true "<b>x</b>y" 1:1 input insertText "y"  false
+<b>a|b</b>
+  bold  true "<b>ab</b>" 0.0:1 
+  insertText x true "<b>a</b>x<b>b</b>" 1:1 input insertText "x"  false
+  bold  true "<b>a</b>x<b>b</b>" 1:1 
+  insertText y true "<b>a</b>x<b>yb</b>" 2.0:1 input insertText "y"  false
+<p>a|</p>
+  bold  true "<p>a</p>" 0.0:1 
+  insertText x true "<p>a<b>x</b></p>" 0.1.0:1 input insertText "x"  false
+  bold  true "<p>a<b>x</b></p>" 0.1.0:1 
+  insertText y true "<p>a<b>x</b>y</p>" 0.2:1 input insertText "y"  false
+a[b]c
+  bold  true "a<b>b</b>c" 1.0:0 1.0:1 input formatBold null  false
+  insertText x true "a<b>x</b>c" 1.0:1 input insertText "x"  false
+  bold  true "a<b>x</b>c" 1.0:1 
+  insertText y true "a<b>x</b>yc" 2:1 input insertText "y"  false
+a|b
+  bold  true "ab" 0:1 
+  italic  true "ab" 0:1 
+  insertText x true "a<b><i>x</i></b>b" 1.0.0:1 input insertText "x"  false
+<b>a|</b>
+  bold  true "<b>a</b>" 0.0:1 
+  italic  true "<b>a</b>" 0.0:1 
+  insertText x true "<b>a</b><i>x</i>" 1.0:1 input insertText "x"  false
+a[b]c
+  subscript  true "a<sub>b</sub>c" 1.0:0 1.0:1 input formatSubscript null  false
+a<sub>[b]</sub>c
+  subscript  true "abc" 1:0 1:1 input formatSubscript null  false
+a<sup>[b]</sup>c
+  subscript  true "a<sub>b</sub>c" 1.0:0 1.0:1 input formatSubscript null  false
+a|b
+  subscript  true "ab" 0:1 
+a[b]c
+  superscript  true "a<sup>b</sup>c" 1.0:0 1.0:1 input formatSuperscript null  false
+a<sub>[b]</sub>c
+  superscript  true "a<sup>b</sup>c" 1.0:0 1.0:1 input formatSuperscript null  false
+a<sup>[b]</sup>c
+  superscript  true "abc" 1:0 1:1 input formatSuperscript null  false
+a[b]c
+  foreColor #ff0000 true "a<font color=\"#ff0000\">b</font>c" 1.0:0 1.0:1 input  null  false
+<font color="#0000ff">a[b]c</font>
+  foreColor #ff0000 true "<font color=\"#0000ff\">a</font><font color=\"#ff0000\">b</font><font color=\"#0000ff\">c</font>" 1.0:0 1.0:1 input  null  false
+<span style="color:blue">[a]</span>
+  foreColor #ff0000 true "<font color=\"#ff0000\">a</font>" 0.0:0 0.0:1 input  null  false
+<p>a[b</p><p>c]d</p>
+  foreColor #ff0000 true "<p>a<font color=\"#ff0000\">b</font></p><p><font color=\"#ff0000\">c</font>d</p>" 0.1.0:0 1.0.0:1 input  null  false
+<b>a[b]c</b>
+  foreColor #ff0000 true "<b>a<font color=\"#ff0000\">b</font>c</b>" 0.1.0:0 0.1.0:1 input  null  false
+a[b]c
+  foreColor red true "a<font color=\"#ff0000\">b</font>c" 1.0:0 1.0:1 input  null  false
+a[b]c
+  backColor red true "a<span style=\"background-color: red;\">b</span>c" 1.0:0 1.0:1 input  null  false
+<p>[a]</p>
+  backColor red true "<p><span style=\"background-color: red;\">a</span></p>" 0.0.0:0 0.0.0:1 input  null  false
+a[b]c
+  hiliteColor #ffff00 true "a<span style=\"background-color: rgb(255, 255, 0);\">b</span>c" 1.0:0 1.0:1 input  null  false
+a[b]c
+  fontName Arial true "a<font face=\"Arial\">b</font>c" 1.0:0 1.0:1 input  null  false
+a[b]c
+  fontSize 5 true "a<font size=\"5\">b</font>c" 1.0:0 1.0:1 input  null  false
+<font size=2>a[b]c</font>
+  fontSize 5 true "<font size=\"2\">a</font><font size=\"5\">b</font><font size=\"2\">c</font>" 1.0:0 1.0:1 input  null  false
+<font size=5>[a]</font>
+  fontSize 5 true "<font size=\"5\">a</font>" 0.0:0 0.0:1 input  null  false
+a[b]c
+  fontSize +1 true "a<font size=\"4\">b</font>c" 1.0:0 1.0:1 input  null  false
+a<b>[b]</b>c
+  removeFormat  true "abc" 1:0 1:1 input formatRemove null  false
+<b>a[b]c</b>
+  removeFormat  true "<b>a</b>b<b>c</b>" 1:0 1:1 input formatRemove null  false
+<span style="color:red">[a]</span>
+  removeFormat  true "a" 0:0 0:1 input formatRemove null  false
+<span style="color:red">a[b]c</span>
+  removeFormat  true "<span style=\"color:red\">a</span>b<span style=\"color:red\">c</span>" 1:0 1:1 input formatRemove null  false
+<p style="color:red">[a]</p>
+  removeFormat  true "<p style=\"\">a</p>" 0.0:0 0.0:1 input formatRemove null  false
+<font color=red>[a<i>b</i>]</font>
+  removeFormat  true "ab" 0:0 1:1 input formatRemove null  false
+<a href=x>[ab]</a>
+  removeFormat  true "<a href=\"x\">ab</a>" 0.0:0 0.0:2 input formatRemove null  false
+<b class=x>[a]</b>
+  removeFormat  true "a" 0:0 0:1 input formatRemove null  false
+<h1>[a]</h1>
+  removeFormat  true "<h1>a</h1>" 0.0:0 0.0:1 input formatRemove null  false
+a[b]c
+  createLink http://a.test/ true "a<a href=\"http://a.test/\">b</a>c" 1.0:0 1.0:1 input insertLink "http://a.test/"  false
+a|b
+  createLink http://a.test/ true "a<a href=\"http://a.test/\">http://a.test/</a>b" 1.0:0 1.0:14 input insertLink "http://a.test/"  false
+<a href=x>a[b]c</a>
+  createLink http://a.test/ true "<a href=\"x\">a</a><a href=\"http://a.test/\">b</a><a href=\"x\">c</a>" 1.0:0 1.0:1 input insertLink "http://a.test/"  false
+<b>a[b]c</b>
+  createLink http://a.test/ true "<b>a<a href=\"http://a.test/\">b</a>c</b>" 0.1.0:0 0.1.0:1 input insertLink "http://a.test/"  false
+<p>a[b</p><p>c]d</p>
+  createLink http://a.test/ true "<p>a<a href=\"http://a.test/\">b</a></p><p><a href=\"http://a.test/\">c</a>d</p>" 0.1.0:0 1.0.0:1 input insertLink "http://a.test/"  false
+a<b>[b]</b>c
+  createLink http://a.test/ true "a<b><a href=\"http://a.test/\">b</a></b>c" 1.0.0:0 1.0.0:1 input insertLink "http://a.test/"  false
+<a href=x>a[b]c</a>
+  unlink  true "<a href=\"x\">a</a>b<a href=\"x\">c</a>" 1:0 1:1 input  null  false
+<a href=x>[abc]</a>
+  unlink  true "abc" 0:0 0:3 input  null  false
+<a href=x>a|b</a>
+  unlink  false "<a href=\"x\">ab</a>" 0.0:1 
+a[b<a href=x>c]d</a>
+  unlink  true "abc<a href=\"x\">d</a>" 1:0 2:1 input  null  false
+<a href=x><b>[a]</b></a>
+  unlink  true "<b>a</b>" 0.0:0 0.0:1 input  null  false
+a[b]c
+  bold  true "a<span style=\"font-weight: bold;\">b</span>c" 1.0:0 1.0:1 input formatBold null  false
+  bold  true "abc" 1:0 1:1 input formatBold null  false
+<b>a[b]c</b>
+  bold  true "<b>a</b>b<b>c</b>" 1:0 1:1 input formatBold null  false
+  bold  true "<b>a</b><span style=\"font-weight: bold;\">b</span><b>c</b>" 1.0:0 1.0:1 input formatBold null  false
+<p>[a]</p>
+  bold  true "<p><span style=\"font-weight: bold;\">a</span></p>" 0.0.0:0 0.0.0:1 input formatBold null  false
+  bold  true "<p>a</p>" 0.0:0 0.0:1 input formatBold null  false
+<u>a[b]c</u>
+  bold  true "<u>a<span style=\"font-weight: bold;\">b</span>c</u>" 0.1.0:0 0.1.0:1 input formatBold null  false
+  bold  true "<u>abc</u>" 0.1:0 0.1:1 input formatBold null  false
+a[b]c
+  italic  true "a<span style=\"font-style: italic;\">b</span>c" 1.0:0 1.0:1 input formatItalic null  false
+  italic  true "abc" 1:0 1:1 input formatItalic null  false
+<b>a[b]c</b>
+  italic  true "<b>a<span style=\"font-style: italic;\">b</span>c</b>" 0.1.0:0 0.1.0:1 input formatItalic null  false
+  italic  true "<b>abc</b>" 0.1:0 0.1:1 input formatItalic null  false
+<p>[a]</p>
+  italic  true "<p><span style=\"font-style: italic;\">a</span></p>" 0.0.0:0 0.0.0:1 input formatItalic null  false
+  italic  true "<p>a</p>" 0.0:0 0.0:1 input formatItalic null  false
+<u>a[b]c</u>
+  italic  true "<u>a<span style=\"font-style: italic;\">b</span>c</u>" 0.1.0:0 0.1.0:1 input formatItalic null  false
+  italic  true "<u>abc</u>" 0.1:0 0.1:1 input formatItalic null  false
+a[b]c
+  underline  true "a<span style=\"text-decoration-line: underline;\">b</span>c" 1.0:0 1.0:1 input formatUnderline null  false
+  underline  true "abc" 1:0 1:1 input formatUnderline null  false
+<b>a[b]c</b>
+  underline  true "<b>a<span style=\"text-decoration-line: underline;\">b</span>c</b>" 0.1.0:0 0.1.0:1 input formatUnderline null  false
+  underline  true "<b>abc</b>" 0.1:0 0.1:1 input formatUnderline null  false
+<p>[a]</p>
+  underline  true "<p><span style=\"text-decoration-line: underline;\">a</span></p>" 0.0.0:0 0.0.0:1 input formatUnderline null  false
+  underline  true "<p>a</p>" 0.0:0 0.0:1 input formatUnderline null  false
+<u>a[b]c</u>
+  underline  true "<u>a</u>b<u>c</u>" 1:0 1:1 input formatUnderline null  false
+  underline  true "<u>a</u><span style=\"text-decoration-line: underline;\">b</span><u>c</u>" 1.0:0 1.0:1 input formatUnderline null  false
+a[b]c
+  strikeThrough  true "a<span style=\"text-decoration-line: line-through;\">b</span>c" 1.0:0 1.0:1 input formatStrikeThrough null  false
+  strikeThrough  true "abc" 1:0 1:1 input formatStrikeThrough null  false
+<b>a[b]c</b>
+  strikeThrough  true "<b>a<span style=\"text-decoration-line: line-through;\">b</span>c</b>" 0.1.0:0 0.1.0:1 input formatStrikeThrough null  false
+  strikeThrough  true "<b>abc</b>" 0.1:0 0.1:1 input formatStrikeThrough null  false
+<p>[a]</p>
+  strikeThrough  true "<p><span style=\"text-decoration-line: line-through;\">a</span></p>" 0.0.0:0 0.0.0:1 input formatStrikeThrough null  false
+  strikeThrough  true "<p>a</p>" 0.0:0 0.0:1 input formatStrikeThrough null  false
+<u>a[b]c</u>
+  strikeThrough  true "<u>a<span style=\"text-decoration-line: line-through;\">b</span>c</u>" 0.1.0:0 0.1.0:1 input formatStrikeThrough null  false
+  strikeThrough  true "<u>abc</u>" 0.1:0 0.1:1 input formatStrikeThrough null  false
+a[b]c
+  foreColor #ff0000 true "a<span style=\"color: rgb(255, 0, 0);\">b</span>c" 1.0:0 1.0:1 input  null  false
+a[b]c
+  fontSize 5 true "a<span style=\"font-size: x-large;\">b</span>c" 1.0:0 1.0:1 input  null  false
+a[b]c
+  fontName Arial true "a<span style=\"font-family: Arial;\">b</span>c" 1.0:0 1.0:1 input  null  false
+a[b]c
+  subscript  true "a<span style=\"vertical-align: sub;\">b</span>c" 1.0:0 1.0:1 input formatSubscript null  false
