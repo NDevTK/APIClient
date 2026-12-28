@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id=host contenteditable></div>
+<script>
+/*print*/
+  // `[` and `]` are the anchor and the focus, in texts or between nodes; `|` is both.
+  const put = (html) => {
+    host.innerHTML = html.replaceAll('|', '[]').replace('[', '<!--[-->').replace(']', '<!--]-->');
+    const ends = {}, walk = document.createTreeWalker(host, NodeFilter.SHOW_COMMENT), all = [];
+    while (walk.nextNode()) all.push(walk.currentNode);
+    for (const of of all) {
+      const before = of.previousSibling, behind = of.nextSibling;
+      let at;
+      if (before?.nodeType === 3 && behind?.nodeType === 3) { at = [before, before.length]; for (const k in ends) if (ends[k][0] === behind) ends[k] = [before, ends[k][1] + before.length]; before.data += behind.data; behind.remove(); }
+      else if (before?.nodeType === 3) at = [before, before.length];
+      else if (behind?.nodeType === 3) at = [behind, 0];
+      else at = [of.parentNode, [...of.parentNode.childNodes].indexOf(of)];
+      ends[of.data] = at;
+      of.remove();
+    }
+    getSelection().setBaseAndExtent(...ends['['], ...ends[']']);
+  };
+  const place = (node, at) => {
+    const path = [];
+    for (let r = node; r !== host; r = r.parentNode) { if (!r) return 'away'; path.unshift([...r.parentNode.childNodes].indexOf(r)); }
+    return `${path.join('.')}:${at}`;
+  };
+  const chosen = () => { const of = getSelection(); return of.rangeCount ? place(of.anchorNode, of.anchorOffset) + (of.isCollapsed ? '' : ' ' + place(of.focusNode, of.focusOffset)) : 'none'; };
+  const shown = () => JSON.stringify(host.innerHTML.replaceAll('\u00a0', '&nbsp;').replaceAll('&amp;nbsp;', '&nbsp;')) + ' ' + chosen();
+  const says = [];
+  for (const kind of ['beforeinput', 'input']) host.addEventListener(kind, (e) => says.push(`${kind} ${e.inputType} ${JSON.stringify(e.data)} ${e.getTargetRanges().map((of) => place(of.startContainer, of.startOffset) + ' ' + place(of.endContainer, of.endOffset)).join()} ${e.cancelable}`));
+  const does = (html, ...commands) => {
+    put(html);
+    print(html.replaceAll('\n', '\\n'));
+    for (const [name, value] of commands.map((of) => [].concat(of))) {
+      says.length = 0;
+      print(`  ${name} ${value ?? ''} ${document.execCommand(name, false, value)} ${shown()} ${says.join('; ')}`.replaceAll('\n', '\\n'));
+    }
+  };
+  const all = (command, ...pages) => pages.forEach((html) => does(html, ...command));
+  const asked = (name) => `${document.queryCommandState(name)} ${document.queryCommandValue(name)} ${document.queryCommandIndeterm(name)}`;
+  const HTML = ['a[b]c', '[abc]', 'a|b', '|', '<p>a[b</p><p>c]d</p>', 'a<b>[b]</b>c', 'a<b>b[c]d</b>e', '<b>a[b</b>c]d', 'a[b<b>c]d</b>', 'a[<b>b</b>]c', 'a<strong>[b]</strong>c', '<b>ab|</b>', 'a<i>[b]</i>c', 'a<i>b[c]d</i>e', '<b><i>[a]</i></b>', '<b>a<i>[b]</i></b>', '<span style="font-weight:bold">a[b]c</span>', '<p style="font-weight:bold">a[b]c</p>', '<h1>a[b]c</h1>',
+    '<ul><li>[a<li>b]</ul>', '<a href=x>a[b]c</a>', 'a[ b ]c', '<p>[a<br>b]</p>', '<p>[a</p><p><br></p><p>b]</p>', '<u>a[b]c</u>', '<u>[abc]</u>', '<s>a[b]c</s>', '<b>a</b>[b]<b>c</b>', '<b>a</b>[b]', '<table><tr><td>[a<td>b]</table>', 'a[<img>]b'];
+  for (const name of ['bold', 'italic', 'underline', 'strikeThrough']) for (const html of HTML) {
+    put(html); const before = asked(name); does(html, name); print(`    ${before} / ${asked(name)}`);
+  }
+  all(['bold', ['insertText', 'x'], 'bold', ['insertText', 'y']], 'a|b', '|', '<b>a|b</b>', '<p>a|</p>', 'a[b]c');
+  all(['bold', 'italic', ['insertText', 'x']], 'a|b', '<b>a|</b>');
+  all(['subscript'], 'a[b]c', 'a<sub>[b]</sub>c', 'a<sup>[b]</sup>c', 'a|b');
+  all(['superscript'], 'a[b]c', 'a<sub>[b]</sub>c', 'a<sup>[b]</sup>c');
+  all([['foreColor', '#ff0000']], 'a[b]c', '<font color="#0000ff">a[b]c</font>', '<span style="color:blue">[a]</span>', '<p>a[b</p><p>c]d</p>', '<b>a[b]c</b>');
+  all([['foreColor', 'red']], 'a[b]c'); all([['backColor', 'red']], 'a[b]c', '<p>[a]</p>'); all([['hiliteColor', '#ffff00']], 'a[b]c');
+  all([['fontName', 'Arial']], 'a[b]c'); all([['fontSize', '5']], 'a[b]c', '<font size=2>a[b]c</font>', '<font size=5>[a]</font>'); all([['fontSize', '+1']], 'a[b]c');
+  all(['removeFormat'], 'a<b>[b]</b>c', '<b>a[b]c</b>', '<span style="color:red">[a]</span>', '<span style="color:red">a[b]c</span>', '<p style="color:red">[a]</p>', '<font color=red>[a<i>b</i>]</font>', '<a href=x>[ab]</a>', '<b class=x>[a]</b>', '<h1>[a]</h1>');
+  all([['createLink', 'http://a.test/']], 'a[b]c', 'a|b', '<a href=x>a[b]c</a>', '<b>a[b]c</b>', '<p>a[b</p><p>c]d</p>', 'a<b>[b]</b>c');
+  all(['unlink'], '<a href=x>a[b]c</a>', '<a href=x>[abc]</a>', '<a href=x>a|b</a>', 'a[b<a href=x>c]d</a>', '<a href=x><b>[a]</b></a>');
+  document.execCommand('styleWithCSS', false, true);
+  for (const name of ['bold', 'italic', 'underline', 'strikeThrough']) all([name, name], 'a[b]c', '<b>a[b]c</b>', '<p>[a]</p>', '<u>a[b]c</u>');
+  all([['foreColor', '#ff0000']], 'a[b]c'); all([['fontSize', '5']], 'a[b]c'); all([['fontName', 'Arial']], 'a[b]c'); all(['subscript'], 'a[b]c');
+</script>

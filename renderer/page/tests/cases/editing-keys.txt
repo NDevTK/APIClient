@@ -1,0 +1,281 @@
+# Google Chrome for Testing 159.0.8154.112
+focus one "one two three" none false
+selectionchange one 0:13
+keydown one End "one two three" one 0:13 false
+keyup one End "one two three" one 0:13 false
+keydown one x "one two three" one 0:13 false
+keypress one x "one two three" one 0:13 false
+beforeinput one insertText "x" one 0:13 one 0:13 true false "one two three" one 0:13 false
+input one insertText "x"  false false "one two threex" one 0:14 false
+selectionchange one 0:14
+keyup one x "one two threex" one 0:14 false
+keydown one   "one two threex" one 0:14 false
+keypress one   "one two threex" one 0:14 false
+beforeinput one insertText " " one 0:14 one 0:14 true false "one two threex" one 0:14 false
+input one insertText " "  false false "one two threex&nbsp;" one 0:15 false
+selectionchange one 0:15
+keyup one   "one two threex&nbsp;" one 0:15 false
+keydown one y "one two threex&nbsp;" one 0:15 false
+keypress one y "one two threex&nbsp;" one 0:15 false
+beforeinput one insertText "y" one 0:15 one 0:15 true false "one two threex&nbsp;" one 0:15 false
+input one insertText "y"  false false "one two threex y" one 0:16 false
+selectionchange one 0:16
+keyup one y "one two threex y" one 0:16 false
+keydown one Backspace "one two threex y" one 0:16 false
+beforeinput one deleteContentBackward null one 0:15 one 0:16 true false "one two threex y" one 0:16 false
+input one deleteContentBackward null  false false "one two threex&nbsp;" one 0:15 false
+selectionchange one 0:15
+keyup one Backspace "one two threex&nbsp;" one 0:15 false
+keydown one ArrowLeft "one two threex&nbsp;" one 0:15 false
+selectionchange one 0:14
+keyup one ArrowLeft "one two threex&nbsp;" one 0:14 false
+keydown one ArrowLeft "one two threex&nbsp;" one 0:14 false
+selectionchange one 0:13
+keyup one ArrowLeft "one two threex&nbsp;" one 0:13 false
+keydown one z "one two threex&nbsp;" one 0:13 false
+keypress one z "one two threex&nbsp;" one 0:13 false
+beforeinput one insertText "z" one 0:13 one 0:13 true false "one two threex&nbsp;" one 0:13 false
+input one insertText "z"  false false "one two threezx&nbsp;" one 0:14 false
+selectionchange one 0:14
+keyup one z "one two threezx&nbsp;" one 0:14 false
+keydown one Control "one two threezx&nbsp;" one 0:14 false
+keydown one Backspace "one two threezx&nbsp;" one 0:14 false
+beforeinput one deleteWordBackward null one 0:8 one 0:14 true false "one two threezx&nbsp;" one 0:14 false
+input one deleteWordBackward null  false false "one two x&nbsp;" one 0:8 false
+selectionchange one 0:8
+keyup one Backspace "one two x&nbsp;" one 0:8 false
+keyup one Control "one two x&nbsp;" one 0:8 false
+keydown one Delete "one two x&nbsp;" one 0:8 false
+beforeinput one deleteContentForward null one 0:8 one 0:9 true false "one two x&nbsp;" one 0:8 false
+input one deleteWordForward null  false false "one two&nbsp;&nbsp;" one 0:8 false
+selectionchange one 0:8
+keyup one Delete "one two&nbsp;&nbsp;" one 0:8 false
+keydown one Shift "one two&nbsp;&nbsp;" one 0:8 false
+keydown one Enter "one two&nbsp;&nbsp;" one 0:8 false
+keypress one Enter "one two&nbsp;&nbsp;" one 0:8 false
+beforeinput one insertLineBreak null one 0:8 one 0:8 true false "one two&nbsp;&nbsp;" one 0:8 false
+input one insertLineBreak null  false false "one two&nbsp;<br>&nbsp;" one 2:0 false
+selectionchange one 2:0
+keyup one Enter "one two&nbsp;<br>&nbsp;" one 2:0 false
+keyup one Shift "one two&nbsp;<br>&nbsp;" one 2:0 false
+keydown one a "one two&nbsp;<br>&nbsp;" one 2:0 false
+keypress one a "one two&nbsp;<br>&nbsp;" one 2:0 false
+beforeinput one insertText "a" one 2:0 one 2:0 true false "one two&nbsp;<br>&nbsp;" one 2:0 false
+input one insertText "a"  false false "one two&nbsp;<br>a&nbsp;" one 2:1 false
+selectionchange one 2:1
+keyup one a "one two&nbsp;<br>a&nbsp;" one 2:1 false
+keydown one Enter "one two&nbsp;<br>a&nbsp;" one 2:1 false
+keypress one Enter "one two&nbsp;<br>a&nbsp;" one 2:1 false
+beforeinput one insertParagraph null one 2:1 one 2:1 true false "one two&nbsp;<br>a&nbsp;" one 2:1 false
+input one insertParagraph null  false false "one two&nbsp;<br>a<div>&nbsp;</div>" one 3.0:0 false
+selectionchange one 3.0:0
+keyup one Enter "one two&nbsp;<br>a<div>&nbsp;</div>" one 3.0:0 false
+keydown one b "one two&nbsp;<br>a<div>&nbsp;</div>" one 3.0:0 false
+keypress one b "one two&nbsp;<br>a<div>&nbsp;</div>" one 3.0:0 false
+beforeinput one insertText "b" one 3.0:0 one 3.0:0 true false "one two&nbsp;<br>a<div>&nbsp;</div>" one 3.0:0 false
+input one insertText "b"  false false "one two&nbsp;<br>a<div>b&nbsp;</div>" one 3.0:1 false
+selectionchange one 3.0:1
+keyup one b "one two&nbsp;<br>a<div>b&nbsp;</div>" one 3.0:1 false
+keydown one Backspace "one two&nbsp;<br>a<div>b&nbsp;</div>" one 3.0:1 false
+beforeinput one deleteContentBackward null one 3.0:0 one 3.0:1 true false "one two&nbsp;<br>a<div>b&nbsp;</div>" one 3.0:1 false
+input one deleteContentBackward null  false false "one two&nbsp;<br>a<div>&nbsp;</div>" one 3.0:0 false
+selectionchange one 3.0:0
+keyup one Backspace "one two&nbsp;<br>a<div>&nbsp;</div>" one 3.0:0 false
+keydown one Backspace "one two&nbsp;<br>a<div>&nbsp;</div>" one 3.0:0 false
+beforeinput one deleteContentBackward null one 2:1 one 3:0 true false "one two&nbsp;<br>a<div>&nbsp;</div>" one 3.0:0 false
+input one deleteContentBackward null  false false "one two&nbsp;<br>a&nbsp;" one 2:1 false
+selectionchange one 2:1
+keyup one Backspace "one two&nbsp;<br>a&nbsp;" one 2:1 false
+keydown one Backspace "one two&nbsp;<br>a&nbsp;" one 2:1 false
+beforeinput one deleteContentBackward null one 2:0 one 2:1 true false "one two&nbsp;<br>a&nbsp;" one 2:1 false
+input one deleteContentBackward null  false false "one two&nbsp;<br>&nbsp;" one 2:0 false
+selectionchange one 2:0
+keyup one Backspace "one two&nbsp;<br>&nbsp;" one 2:0 false
+keydown one Shift "one two&nbsp;<br>&nbsp;" one 2:0 false
+keydown one ArrowLeft "one two&nbsp;<br>&nbsp;" one 2:0 false
+selectionchange one :2 one :1
+keyup one ArrowLeft "one two&nbsp;<br>&nbsp;" one :2 one :1 false
+keydown one ArrowLeft "one two&nbsp;<br>&nbsp;" one :2 one :1 false
+selectionchange one :2 one 0:7
+keyup one ArrowLeft "one two&nbsp;<br>&nbsp;" one :2 one 0:7 false
+keyup one Shift "one two&nbsp;<br>&nbsp;" one :2 one 0:7 false
+keydown one c "one two&nbsp;<br>&nbsp;" one :2 one 0:7 false
+keypress one c "one two&nbsp;<br>&nbsp;" one :2 one 0:7 false
+beforeinput one insertText "c" one 0:7 one :2 true false "one two&nbsp;<br>&nbsp;" one :2 one 0:7 false
+input one insertText "c"  false false "one twoc&nbsp;" one 0:8 false
+selectionchange one 0:8
+keyup one c "one twoc&nbsp;" one 0:8 false
+keydown one Control "one twoc&nbsp;" one 0:8 false
+keydown one a "one twoc&nbsp;" one 0:8 false
+selectionchange one 0:0 one 1:1
+keyup one a "one twoc&nbsp;" one 0:0 one 1:1 false
+keyup one Control "one twoc&nbsp;" one 0:0 one 1:1 false
+keydown one d "one twoc&nbsp;" one 0:0 one 1:1 false
+keypress one d "one twoc&nbsp;" one 0:0 one 1:1 false
+beforeinput one insertText "d" one 0:0 one 1:1 true false "one twoc&nbsp;" one 0:0 one 1:1 false
+input one insertText "d"  false false "d" one 0:1 false
+selectionchange one 0:1
+keyup one d "d" one 0:1 false
+keydown one Control "d" one 0:1 false
+keydown one ArrowLeft "d" one 0:1 false
+selectionchange one 0:0
+keyup one ArrowLeft "d" one 0:0 false
+keydown one Delete "d" one 0:0 false
+beforeinput one deleteWordForward null one 0:0 one 0:1 true false "d" one 0:0 false
+input one deleteWordForward null  false false "<br>" one :0 false
+selectionchange one :0
+keyup one Delete "<br>" one :0 false
+keyup one Control "<br>" one :0 false
+keydown one q "<br>" one :0 false
+keypress one q "<br>" one :0 false
+beforeinput one insertText "q" one :0 one :0 true false "<br>" one :0 false
+input one insertText "q"  false false "q" one 0:1 false
+selectionchange one 0:1
+keyup one q "q" one 0:1 false
+keydown one r "q" one 0:1 false
+keypress one r "q" one 0:1 false
+beforeinput one insertText "r" one 0:1 one 0:1 true false "q" one 0:1 false
+input one insertText "r"  false false "qr" one 0:2 false
+selectionchange one 0:2
+keyup one r "qr" one 0:2 false
+blur one "qr" one 0:2 false
+focus two "<p style=\"margin:0\">four five</p>" one 0:2 false
+selectionchange two 0.0:9
+keydown two Home "<p style=\"margin:0\">four five</p>" two 0.0:9 false
+selectionchange two 0.0:0
+keyup two Home "<p style=\"margin:0\">four five</p>" two 0.0:0 false
+keydown two x "<p style=\"margin:0\">four five</p>" two 0.0:0 false
+keypress two x "<p style=\"margin:0\">four five</p>" two 0.0:0 false
+beforeinput two insertText "x" two 0.0:0 two 0.0:0 true false "<p style=\"margin:0\">four five</p>" two 0.0:0 false
+input two insertText "x"  false false "<p style=\"margin:0\">xfour five</p>" two 0.0:1 false
+selectionchange two 0.0:1
+keyup two x "<p style=\"margin:0\">xfour five</p>" two 0.0:1 false
+keydown two Tab "<p style=\"margin:0\">xfour five</p>" two 0.0:1 false
+blur two "<p style=\"margin:0\">xfour five</p>" two 0.0:1 false
+focus three "six" three 0:0 false
+selectionchange three 0:0
+keyup three Tab "six" three 0:0 false
+keydown three m "six" three 0:0 false
+keypress three m "six" three 0:0 false
+beforeinput three insertText "m"  true false "six" three 0:0 false
+input three insertText "m"  false false "msix" three 0:1 false
+selectionchange three 0:1
+keyup three m "msix" three 0:1 false
+keydown three Control "msix" three 0:1 false
+keydown three ArrowRight "msix" three 0:1 false
+selectionchange three 0:4
+keyup three ArrowRight "msix" three 0:4 false
+keyup three Control "msix" three 0:4 false
+keydown three n "msix" three 0:4 false
+keypress three n "msix" three 0:4 false
+beforeinput three insertText "n"  true false "msix" three 0:4 false
+input three insertText "n"  false false "msixn" three 0:5 false
+selectionchange three 0:5
+keyup three n "msixn" three 0:5 false
+keydown three Enter "msixn" three 0:5 false
+keypress three Enter "msixn" three 0:5 false
+beforeinput three insertLineBreak null  true false "msixn" three 0:5 false
+input three insertLineBreak null  false false "msixn\n\n" three 2:0 false
+selectionchange three 2:0
+keyup three Enter "msixn\n\n" three 2:0 false
+keydown three o "msixn\n\n" three 2:0 false
+keypress three o "msixn\n\n" three 2:0 false
+beforeinput three insertText "o"  true false "msixn\n\n" three 2:0 false
+input three insertText "o"  false false "msixn\no" three 2:1 false
+selectionchange three 2:1
+keyup three o "msixn\no" three 2:1 false
+keydown three Home "msixn\no" three 2:1 false
+selectionchange three 2:0
+keyup three Home "msixn\no" three 2:0 false
+keydown three x "msixn\no" three 2:0 false
+keypress three x "msixn\no" three 2:0 false
+beforeinput three insertText "x"  true false "msixn\no" three 2:0 false
+input three insertText "x"  false false "msixn\nxo" three 2:1 false
+selectionchange three 2:1
+keyup three x "msixn\nxo" three 2:1 false
+keydown three Enter "msixn\nxo" three 2:1 false
+keypress three Enter "msixn\nxo" three 2:1 false
+beforeinput three insertLineBreak null  true false "msixn\nxo" three 2:1 false
+input three insertLineBreak null  false false "msixn\nx\no" three 4:0 false
+selectionchange three 4:0
+keyup three Enter "msixn\nx\no" three 4:0 false
+keydown three y "msixn\nx\no" three 4:0 false
+keypress three y "msixn\nx\no" three 4:0 false
+beforeinput three insertText "y"  true false "msixn\nx\no" three 4:0 false
+input three insertText "y"  false false "msixn\nx\nyo" three 4:1 false
+selectionchange three 4:1
+keyup three y "msixn\nx\nyo" three 4:1 false
+keydown three Backspace "msixn\nx\nyo" three 4:1 false
+beforeinput three deleteContentBackward null  true false "msixn\nx\nyo" three 4:1 false
+input three deleteContentBackward null  false false "msixn\nx\no" three 4:0 false
+selectionchange three 4:0
+keyup three Backspace "msixn\nx\no" three 4:0 false
+blur three "msixn\nx\no" three 4:0 false
+focus four "<span contenteditable=\"false\">off</span>" three 4:0 false
+selectionchange four :1
+keydown four p "<span contenteditable=\"false\">off</span>" four :1 false
+keypress four p "<span contenteditable=\"false\">off</span>" four :1 false
+beforeinput four insertText "p" four :1 four :1 true false "<span contenteditable=\"false\">off</span>" four :1 false
+input four insertText "p"  false false "<span contenteditable=\"false\">off</span>p" four 1:1 false
+selectionchange four 1:1
+keyup four p "<span contenteditable=\"false\">off</span>p" four 1:1 false
+blur four "<span contenteditable=\"false\">off</span>p" four 1:1 false
+focus five "" four 1:1 false
+selectionchange five :0
+keydown five p "" five :0 false
+keypress five p "" five :0 false
+beforeinput five insertText "p" five :0 five :0 true false "" five :0 false
+input five insertText "p"  false false "p" five 0:1 false
+selectionchange five 0:1
+keyup five p "p" five 0:1 false
+keydown five Enter "p" five 0:1 false
+keypress five Enter "p" five 0:1 false
+beforeinput five insertParagraph null five 0:1 five 0:1 true false "p" five 0:1 false
+input five insertParagraph null  false false "p<div><br></div>" five 1:0 false
+selectionchange five 1:0
+keyup five Enter "p<div><br></div>" five 1:0 false
+keydown five Backspace "p<div><br></div>" five 1:0 false
+beforeinput five deleteContentBackward null five 0:1 five 1:0 true false "p<div><br></div>" five 1:0 false
+input five deleteContentBackward null  false false "p" five 0:1 false
+selectionchange five 0:1
+keyup five Backspace "p" five 0:1 false
+keydown five Control "p" five 0:1 false
+keydown five b "p" five 0:1 false
+beforeinput five formatBold null five 0:1 five 0:1 true false "p" five 0:1 false
+keyup five b "p" five 0:1 false
+keyup five Control "p" five 0:1 false
+keydown five s "p" five 0:1 false
+keypress five s "p" five 0:1 false
+beforeinput five insertText "s" five 0:1 five 0:1 true false "p" five 0:1 false
+input five insertText "s"  false false "p<b>s</b>" five 1.0:1 false
+selectionchange five 1.0:1
+keyup five s "p<b>s</b>" five 1.0:1 false
+keydown five Control "p<b>s</b>" five 1.0:1 false
+keydown five b "p<b>s</b>" five 1.0:1 false
+beforeinput five formatBold null five 1.0:1 five 1.0:1 true false "p<b>s</b>" five 1.0:1 false
+keyup five b "p<b>s</b>" five 1.0:1 false
+keydown five i "p<b>s</b>" five 1.0:1 false
+beforeinput five formatItalic null five 1.0:1 five 1.0:1 true false "p<b>s</b>" five 1.0:1 false
+keyup five i "p<b>s</b>" five 1.0:1 false
+keyup five Control "p<b>s</b>" five 1.0:1 false
+keydown five t "p<b>s</b>" five 1.0:1 false
+keypress five t "p<b>s</b>" five 1.0:1 false
+beforeinput five insertText "t" five 1.0:1 five 1.0:1 true false "p<b>s</b>" five 1.0:1 false
+input five insertText "t"  false false "p<b>s</b><i>t</i>" five 2.0:1 false
+selectionchange five 2.0:1
+keyup five t "p<b>s</b><i>t</i>" five 2.0:1 false
+keydown five Shift "p<b>s</b><i>t</i>" five 2.0:1 false
+keydown five ArrowLeft "p<b>s</b><i>t</i>" five 2.0:1 false
+selectionchange five 2.0:1 five 2.0:0
+keyup five ArrowLeft "p<b>s</b><i>t</i>" five 2.0:1 five 2.0:0 false
+keydown five ArrowLeft "p<b>s</b><i>t</i>" five 2.0:1 five 2.0:0 false
+selectionchange five 2.0:1 five 1.0:0
+keyup five ArrowLeft "p<b>s</b><i>t</i>" five 2.0:1 five 1.0:0 false
+keyup five Shift "p<b>s</b><i>t</i>" five 2.0:1 five 1.0:0 false
+keydown five Control "p<b>s</b><i>t</i>" five 2.0:1 five 1.0:0 false
+keydown five u "p<b>s</b><i>t</i>" five 2.0:1 five 1.0:0 false
+beforeinput five formatUnderline null five 1.0:0 five 2.0:1 true false "p<b>s</b><i>t</i>" five 2.0:1 five 1.0:0 false
+input five formatUnderline null  false false "p<u><b>s</b><i>t</i></u>" five 1.1.0:1 five 1.0.0:0 false
+selectionchange five 1.1.0:1 five 1.0.0:0
+keyup five u "p<u><b>s</b><i>t</i></u>" five 1.1.0:1 five 1.0.0:0 false
+keyup five Control "p<u><b>s</b><i>t</i></u>" five 1.1.0:1 five 1.0.0:0 false
