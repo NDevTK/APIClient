@@ -48,12 +48,14 @@ use apiclient_sandbox::{Exit, Refused, platform};
 use apiclient_view::surface::{ApiRow, Construct, FindingRow};
 use apiclient_window::Cursor;
 use csp::sandbox::Flags;
-use fetch_metadata::Origin;
+use fetch_metadata::{Origin, potentially_trustworthy};
 use url::Url;
 
 use crate::accelerators::Command;
+use crate::embedder_policy;
 use crate::fetch::{
-    DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin, stated_policy,
+    DocumentRecord, FetchId, Outcome, Response, ZoneFetch, origin_of_url, serialized_origin,
+    stated_policy,
 };
 use crate::file_chooser;
 use crate::find_bar::ToNext;
@@ -647,14 +649,28 @@ impl Worker {
             return None;
         }
         // HTML §7.1.6 Policy containers: one of its own, from its response.
-        let (address, policy, stated) = match &answer {
+        let is_secure = self.record(root, page).is_secure;
+        let (address, policy, stated, embedder, is_secure) = match &answer {
             Answer::Reply(reply) => {
                 let headers = requests::headers_of(reply);
                 let policy = stated_policy(&headers).unwrap_or_default();
                 let stated = visit::sandbox(&visit::policies(&headers));
-                (reply.address.clone(), policy, stated)
+                let url = Url::parse(&reply.address, None);
+                let origin = url.map(|url| origin_of_url(&url));
+                // One that no server sent is as its container is.
+                let is_its = !requests::is_served(&reply.address);
+                let is_trusted = |origin| is_its || potentially_trustworthy(origin);
+                let is_secure = is_secure && origin.as_ref().is_none_or(is_trusted);
+                let embedder = origin.map(|_| embedder_policy::stated(&headers, is_secure));
+                (reply.address.clone(), policy, stated, embedder, is_secure)
             }
-            _ => Default::default(),
+            _ => (
+                String::new(),
+                Default::default(),
+                Flags::NONE,
+                None,
+                is_secure,
+            ),
         };
         let document = self.renderer.answer(asked, answer, took);
         if let Some(document) = document {
@@ -672,6 +688,8 @@ impl Worker {
                 referrer_policy: policy,
                 is_worker: asked.destination == Destination::Worker,
                 sandbox: sandbox.with(stated),
+                embedder: embedder.unwrap_or(by.embedder),
+                is_secure,
                 ..by.clone()
             };
             self.frames.insert(document, record);
