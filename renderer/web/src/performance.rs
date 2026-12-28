@@ -48,7 +48,8 @@ pub const PERFORMANCE: &[Built] = &[
         Ok(Value::number(now(call.interpreter, call.mem)))
     }),
     does("timeOrigin", |call| {
-        Ok(Value::number(tasks::origin(call.interpreter, call.mem)))
+        let origin = tasks::origin(call.interpreter, call.mem);
+        Ok(Value::number(origin + call.interpreter.skew))
     }),
     does("timing", |call| {
         platform::same(call, "timing", Home::PerformanceTiming)

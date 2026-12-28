@@ -5833,7 +5833,7 @@ Interface {
         Member { name: "defaultView", flags: 0, what: Attribute(&[(T::WindowProxyOrNull as _, Required)], Never, None) },
         Member { name: "hasFocus", flags: 0, what: Operation(&[Signature { takes: &[], gives: T::Boolean as _ }]) },
         Member { name: "designMode", flags: flag::REACTIONS, what: Attribute(&[(T::DOMString as _, Required)], Yes, None) },
-        Member { name: "execCommand", flags: flag::REACTIONS, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required), (T::Boolean as _, Default(Literal::Boolean(false))), (T::DOMString as _, Default(Literal::Text("")))], gives: T::Boolean as _ }]) },
+        Member { name: "execCommand", flags: flag::REACTIONS, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required), (T::Boolean as _, Default(Literal::Boolean(false))), (T::DOMString as _, Default(Literal::Text("")))], gives: T::Boolean as _ }, Signature { takes: &[(T::DOMString as _, Required), (T::Boolean as _, Default(Literal::Boolean(false))), (T::TrustedHTMLOrDOMString as _, Default(Literal::Text("")))], gives: T::Boolean as _ }]) },
         Member { name: "queryCommandEnabled", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::Boolean as _ }]) },
         Member { name: "queryCommandIndeterm", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::Boolean as _ }]) },
         Member { name: "queryCommandState", flags: 0, what: Operation(&[Signature { takes: &[(T::DOMString as _, Required)], gives: T::Boolean as _ }]) },

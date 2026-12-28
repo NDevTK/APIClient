@@ -4,6 +4,7 @@
 use crate::editing::frame_selection::{self, State, state};
 use crate::editing::steps::{By, Place, Way};
 use crate::exception;
+use crate::focus;
 use crate::given::Given;
 use crate::member::{Built, does, steps, web};
 use crate::platform;
@@ -14,7 +15,7 @@ use renderer_dom::{Kind, Tree};
 use renderer_heap::{List, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
-use renderer_js::machine::{B, Next, Step};
+use renderer_js::machine::{B, Next, Step, operands};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
@@ -46,21 +47,33 @@ fn poles(call: &Call<'_, '_>) -> Option<[Point; 2]> {
     frame_selection::poles(call.interpreter, call.mem, state)
 }
 
-fn select(call: &mut Call<'_, '_>, range: Value) {
+fn select(call: &mut Call<'_, '_>, range: Value) -> Result<Value, Stop> {
     let state = state(call.mem, call.this_node());
+    let was = frame_selection::places(call.interpreter, call.mem, state);
     frame_selection::set_range(call.interpreter, call.mem, state, range);
+    chose(call, was)
+}
+
+/// The focus goes after the selection, unless that is where it was.
+fn chose(call: &mut Call<'_, '_>, was: Option<[Place; 2]>) -> Result<Value, Stop> {
+    let state = state(call.mem, call.this_node());
+    let is_other = frame_selection::places(call.interpreter, call.mem, state) != was;
+    match focus::follows(call.interpreter, call.mem).filter(|_| is_other) {
+        Some(given) => {
+            let machine = web(call.interpreter.store).refocus;
+            Err(Stop::Run(machine, operands(given)))
+        }
+        None => Ok(Value::UNDEFINED),
+    }
 }
 
 /// Selects from the anchor to the focus, which is a new range.
 fn select_from(call: &mut Call<'_, '_>, anchor: Point, focus: Point) -> Result<Value, Stop> {
     let state = state(call.mem, call.this_node());
-    frame_selection::put(
-        call.interpreter,
-        call.mem,
-        state,
-        [anchor, focus].map(Place::Tree),
-    );
-    Ok(Value::UNDEFINED)
+    let was = frame_selection::places(call.interpreter, call.mem, state);
+    let poles = [anchor, focus].map(Place::Tree);
+    frame_selection::put(call.interpreter, call.mem, state, poles);
+    chose(call, was)
 }
 
 fn ends_of(mem: &renderer_heap::Mem, range: Value) -> [Point; 2] {
@@ -84,8 +97,7 @@ fn none(call: &mut Call<'_, '_>, why: &str) -> Stop {
 fn collapse(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let r = call.given_node(0);
     if r.is_none() {
-        select(call, Value::NULL);
-        return Ok(Value::UNDEFINED);
+        return select(call, Value::NULL);
     }
     let at = point_of(call, (r, call.number(1)))?;
     if !is_ours(call, r) {
@@ -103,8 +115,7 @@ fn collapse_to(call: &mut Call<'_, '_>, end: usize) -> Result<Value, Stop> {
 }
 
 fn clear(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    select(call, Value::NULL);
-    Ok(Value::UNDEFINED)
+    select(call, Value::NULL)
 }
 
 fn pole_node(call: &Call<'_, '_>, i: usize) -> Result<Value, Stop> {
@@ -168,7 +179,7 @@ pub const MEMBERS: &[Built] = &[
         let range = call.given(0);
         let [start, _] = ends_of(call.mem, range);
         if is_ours(call, start.0) && poles(call).is_none() {
-            select(call, range);
+            return select(call, range);
         }
         Ok(Value::UNDEFINED)
     }),
@@ -293,8 +304,13 @@ pub const MEMBERS: &[Built] = &[
             _ => return Next::Return(Value::UNDEFINED),
         };
         let of = state(s.mem, s.object(B));
+        let was = frame_selection::places(s.interpreter, s.mem, of);
         need!(frame_selection::modify(s, of, extends, by, way));
-        Next::Return(Value::UNDEFINED)
+        let is_other = frame_selection::places(s.interpreter, s.mem, of) != was;
+        match focus::follows(s.interpreter, s.mem).filter(|_| is_other) {
+            Some(given) => s.run_last(web(s.interpreter.store).refocus, given),
+            None => Next::Return(Value::UNDEFINED),
+        }
     }),
     steps("toString", 0, |s| {
         let of = state(s.mem, s.object(B));

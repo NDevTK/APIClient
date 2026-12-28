@@ -27,6 +27,71 @@ choice! {
         Question { question: Question, } = 6,
         /// What may stand better in a hole of a record that was said before.
         Better { record: u32, hole: Hole, } = 7,
+        /// What came of the `Compose` of this number.
+        Composed { number: u32, end: Composed, } = 8,
+    }
+}
+
+record! {
+    /// A request of a record is to be made again by the page's own code.
+    pub struct Compose {
+        pub number: u32,
+        pub record: u32,
+        pub inputs: List<ComposeInput, 4096>,
+        /// The time now, in milliseconds since 1970, and what the page draws its random numbers of.
+        pub time: u64,
+        pub seed: u64,
+        /// The cookies that a script of the document may see now.
+        pub cookies: List<Text, 4096>,
+    }
+}
+
+record! {
+    /// What a person sets for it.
+    pub struct ComposeInput {
+        /// The name of a source of the record.
+        pub source: Text,
+        /// The place in it, as `Place::path` has it. Without one the text is all that the source holds.
+        pub path: Option<Text>,
+        pub kind: Kind,
+        pub text: Text,
+    }
+}
+
+choice! {
+    pub enum Composed {
+        /// The request, and which of its runs are others than those of the record, by their numbers.
+        Same { record: Record, changed: List<u32, { LONGEST / 5 }>, } = 1,
+        /// The page asked for something else there.
+        Other { record: Record, } = 2,
+        /// The path never came there, and this is the question that it answered otherwise than that of the record did.
+        Left { question: Option<u32>, } = 3,
+        /// It never came there though it answered alike. The record whose reply it waited for, if it did.
+        Ended { needs: Option<u32>, } = 4,
+        /// What the record was made of is not here, or the request is longer than a message lets it be.
+        Gone = 5,
+    }
+}
+
+impl Compose {
+    /// The bytes that its parts carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Compose, Wrong> {
+        Piece::whole(bytes)
+    }
+}
+
+impl Composed {
+    fn record(&self) -> Option<&Record> {
+        match self {
+            Composed::Same { record, .. } | Composed::Other { record } => Some(record),
+            _ => None,
+        }
     }
 }
 
@@ -608,20 +673,26 @@ impl What {
 impl Long {
     /// Those of its texts that may be a part of a named one.
     pub fn words(&self) -> Vec<&Words> {
+        if let Some(record) = self.record() {
+            let texts = record.sources.iter().filter_map(|of| of.texts.as_ref());
+            return texts.flat_map(|of| [&of.visit, &of.held]).collect();
+        }
         match self {
-            Long::Record { record } => {
-                let texts = record.sources.iter().filter_map(|of| of.texts.as_ref());
-                let sources = texts.flat_map(|of| [&of.visit, &of.held]);
-                sources.collect()
-            }
             Long::Question { question } => {
                 let of = question.of.iter().filter_map(|part| part.text.as_ref());
                 of.chain(question.what.words()).collect()
             }
             Long::Sighting { sighting } => sighting.held.iter().map(|of| &of.text).collect(),
-            Long::Did { .. } | Long::Finding { .. } | Long::Text { .. } | Long::Better { .. } => {
-                Vec::new()
-            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The record that it states.
+    pub fn record(&self) -> Option<&Record> {
+        match self {
+            Long::Record { record } => Some(record),
+            Long::Composed { end, .. } => end.record(),
+            _ => None,
         }
     }
 

@@ -12,6 +12,7 @@ use crate::editing::frame_selection::{self, State, adjusted, order};
 use crate::editing::steps::{self, By, Place};
 use crate::editing::{edits, undo};
 use crate::event;
+use crate::focus;
 use crate::member::web;
 use crate::state::States;
 use crate::tasks;
@@ -143,7 +144,10 @@ fn hit(s: &mut Step<'_, '_>, act: &Act, base: Option<Place>) -> Early<Option<Hit
             });
         }
         let word = |r: Ref<Node>| self::word(&view.style(r), "user-select").to_owned();
-        let is_control = states.is_one(act.at, &["button", "select", "input", "option"]);
+        // One in a host is written in.
+        let is_control = states.is_one(act.at, &["select", "input", "option"])
+            || states.is_one(act.at, &["button"])
+                && edits::host_of(states, Place::Tree((act.at, 0))).is_none();
         // Nothing begins on what cannot be selected, and a drag goes by it in a block that can be.
         let is_block = |r: &Ref<Node>| {
             laid.own(*r)
@@ -369,6 +373,17 @@ pub fn selects(s: &mut Step<'_, '_>) -> Next {
             let Some(hit) = need!(hit(s, &act, None)) else {
                 return done;
             };
+            // Beside the text of a button that is written in, what is selected stays.
+            let states = States {
+                store: s.interpreter.store,
+                mem: s.mem,
+            };
+            if states.is_one(act.at, &["button"])
+                && frame_selection::places(s.interpreter, s.mem, state).is_some()
+                && hit.on == act.at
+            {
+                return done;
+            }
             if act.clicks == 1 && !act.shift && is_selected(s, state, hit.place) {
                 frame_selection::set_press(s.mem, state, WAITS);
                 return done;
@@ -430,18 +445,38 @@ pub fn selects(s: &mut Step<'_, '_>) -> Next {
                 return done;
             };
             let chosen = need!(chosen(s, state, &act, &hit));
-            frame_selection::put(s.interpreter, s.mem, state, chosen.poles);
-            frame_selection::set_first(s.mem, state, chosen.first, chosen.by);
-            frame_selection::set_press(s.mem, state, SELECTS);
             let of = match frame_selection::dragged(s.mem, state) {
                 Some((of, _)) if act.kind == Kind::Drag => of,
                 _ => need!(scrolls(s, act.at)),
             };
+            let was = frame_selection::places(s.interpreter, s.mem, state);
+            let states = States {
+                store: s.interpreter.store,
+                mem: s.mem,
+            };
+            let host = |place: Place| edits::host_of(states, place);
+            // CanonicalPosition: what is not edited has no place in a host, and where that is all there is nothing is selected.
+            let is_away = act.kind == Kind::Press
+                && matches!(hit.place, Place::Tree(_))
+                && host(hit.place).is_none()
+                && chosen.poles[0] == chosen.poles[1]
+                && host(chosen.poles[0]).is_some();
+            if is_away {
+                frame_selection::clear(s.interpreter, s.mem, state);
+                return done;
+            }
+            frame_selection::put(s.interpreter, s.mem, state, chosen.poles);
+            frame_selection::set_first(s.mem, state, chosen.first, chosen.by);
+            frame_selection::set_press(s.mem, state, SELECTS);
             frame_selection::set_dragged(s.mem, state, of, act.point);
             if act.kind == Kind::Drag && !frame_selection::turns(s.mem, state, true) {
                 turns_later(s);
             }
-            done
+            let is_other = frame_selection::places(s.interpreter, s.mem, state) != was;
+            match focus::follows(s.interpreter, s.mem).filter(|_| is_other) {
+                Some(given) => s.run_last(web(s.interpreter.store).refocus, given),
+                None => done,
+            }
         }
     }
 }

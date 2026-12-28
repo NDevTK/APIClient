@@ -240,6 +240,13 @@ pub fn has_moved(interpreter: &Interpreter<'_>, mem: &mut Mem, before: u32) {
     of.moved = count;
 }
 
+/// How many changes the document had before the last ones, if animations made those.
+pub fn changes_of_page(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
+    let count = Changes::count(mem, window::document(interpreter, mem));
+    let of = mem.get(of(interpreter, mem));
+    if of.moved == count { of.still } else { count }
+}
+
 /// The elements that are others since a document had so many changes, if animations alone made all of these.
 pub fn moved_since(interpreter: &Interpreter<'_>, mem: &Mem, seen: u32) -> Option<Vec<Ref<Node>>> {
     let document = window::document(interpreter, mem);

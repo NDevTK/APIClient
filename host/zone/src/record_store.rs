@@ -366,6 +366,7 @@ mod tests {
             uncalled: None,
             strays: 0,
             asked: Default::default(),
+            made: None,
             door: "fetch".to_owned(),
             attacker: None,
             credentials: Vec::new(),

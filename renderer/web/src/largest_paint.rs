@@ -17,7 +17,7 @@ use crate::vitals::{self, Kind, OWN};
 use crate::window;
 use renderer_css::style::Style;
 use renderer_css::value::Item;
-use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind as Node_, QName, Tree, attributes, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -45,11 +45,11 @@ const URL: u32 = OWN + 3;
 const ELEMENT: u32 = OWN + 4;
 const PAINTED: u32 = OWN + 5;
 
-/// One more than how many changes the document and its pictures had, and never 0.
+/// One more than how many changes the document and its pictures had, and never 0. What an animation made as the time went on is none, so that
+/// a page whose animations are all that happens has no frame for this.
 pub fn count(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
-    let document = window::document(interpreter, mem);
     let pictures = mem.get(rendering::of(interpreter, mem)).pictured;
-    let count = Changes::count(mem, document).wrapping_add(pictures);
+    let count = rendering::changes_of_page(interpreter, mem).wrapping_add(pictures);
     count.wrapping_add(1).max(1)
 }
 

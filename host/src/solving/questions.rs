@@ -4,6 +4,7 @@
 use apiclient_messages::List;
 use apiclient_messages::records::{self, Hole, Kept, Named, Record, Why};
 use apiclient_view::asked::{At, From, Question, Trail, What, Words};
+use apiclient_view::identity::Identity;
 use apiclient_view::unknown::How;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,6 +21,8 @@ pub struct Told {
     trails: Vec<Trail>,
     /// The records in which something better may come to stand, by their numbers.
     records: HashMap<u32, Record>,
+    /// What each record is known as.
+    rows: HashMap<u32, Identity>,
 }
 
 impl Told {
@@ -31,6 +34,14 @@ impl Told {
         {
             self.records.insert(of.number, of.clone());
         }
+    }
+
+    pub fn row(&mut self, record: u32, is: Identity) {
+        self.rows.insert(record, is);
+    }
+
+    pub fn row_of(&self, record: u32) -> Option<Identity> {
+        self.rows.get(&record).copied()
     }
 
     /// The record with this in the hole.

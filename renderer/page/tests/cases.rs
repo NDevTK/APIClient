@@ -422,7 +422,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
     let is_served = name.starts_with("picker") || name.starts_with("file");
-    pages.notes = is_served || name == "clipboard";
+    pages.notes = is_served || ["clipboard", "editing-cuts", "editing-paste"].contains(&name);
     let mut clipboard = String::new();
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
@@ -1643,6 +1643,11 @@ fn a_page_hears_which_picture_is_the_largest() {
 }
 
 #[test]
+fn a_page_hears_which_boxes_moved() {
+    check("layout-shifts");
+}
+
+#[test]
 fn a_page_hears_how_long_the_person_waited() {
     check("event-timing");
 }
@@ -2180,4 +2185,129 @@ fn empty_lines_are_edited_as_in_chrome() {
 #[test]
 fn a_host_without_a_line_is_as_high_as_one() {
     check("empty-hosts");
+}
+
+#[test]
+fn a_text_is_pasted_into_what_is_edited_as_in_chrome() {
+    const CARET: &str = "the caret in a `b`: Chrome counts it in texts that it has parted since, and shows it beside another letter than the one typed last";
+    const PART: &str = "the same text, which stays two nodes in Chrome";
+    const RED: &str = "two texts that were red by their paragraph: Chrome gives one a `span` and the other a `font`, and why is not found";
+    const LINK: &str = "blocks that come into a link: Chrome shuts them in more links, one in another, which no parser of HTML gives back";
+    const EMPTY: &str = "the caret in a `b`, and a `style` with nothing in it that Chrome leaves";
+    const KEPT: &str = "the caret in a `b`, and a space that was kept before two texts were one";
+    const TAB: &str = "the caret in a `b`, and a `style` that Chrome writes anew";
+    const APART: Apart = &[
+        (
+            r#"host <b>a|b</b> "x" "<b>axb</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false"#,
+            CARET,
+        ),
+        (
+            r#"host <p>a[b</p><p>c]d</p> "x" "<p>axd</p>" 0.1:1 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 1.0:1 true; input insertFromPaste null ["text/plain"]"x"  false"#,
+            PART,
+        ),
+        (
+            r#"host <b>a|b</b> "x\ny" "<b>ax<br>yb</b>" 0.0:0 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false"#,
+            CARET,
+        ),
+        (
+            r##"host <p style="color:red">a|b</p> "x\ny" "<p style=\"\"><span style=\"color: red;\">a</span><font color=\"#ff0000\">x</font></p><p style=\"\"><font color=\"#ff0000\">y</font><span style=\"color: red;\">b</span></p>" 1.0.0:0 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false"##,
+            RED,
+        ),
+        (
+            r#"host <a href=x>a|b</a> "x\ny" "<a href=\"x\">a<a href=\"x\"><div style=\"display: inline !important;\">x<br></div></a><a href=\"x\"><div style=\"display: inline !important;\">y</div></a>b</a>" 0.2.0.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false"#,
+            LINK,
+        ),
+        (
+            r#"host <b>a|b</b> "x y" "<b>ax yb</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x y" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x y"  false"#,
+            CARET,
+        ),
+        (
+            r#"host <b>a|b</b> "\nx" "<b>a</b><div style=\"\"><b><br></b></div><b>xb</b>" 2.0:0 beforeinput insertFromPaste null ["text/plain"]"\nx" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"\nx"  false"#,
+            EMPTY,
+        ),
+        (
+            r#"host <b>a|b</b> "x\n\ny" "<b>ax</b><div><b><br></b></div><b>yb</b>" 2.0:0 beforeinput insertFromPaste null ["text/plain"]"x\n\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\n\ny"  false"#,
+            CARET,
+        ),
+        (
+            r#"host <b>a|b</b> " x " "<b>a&nbsp;x b</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]" x " 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]" x "  false"#,
+            KEPT,
+        ),
+        (
+            r#"host <b>a|b</b> "x  y" "<b>ax&nbsp; yb</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x  y" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x  y"  false"#,
+            CARET,
+        ),
+        (
+            r#"host <b>a|b</b> "x\ty" "<b>ax<span style=\"white-space: pre;\">\t</span>yb</b>" 0.4:1 beforeinput insertFromPaste null ["text/plain"]"x\ty" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ty"  false"#,
+            TAB,
+        ),
+        (
+            r#"host <b>a|b</b> "x\r\ny\r\nz" "<b>ax</b><div><b>y</b></div><b>zb</b>" 2.0:0 beforeinput insertFromPaste null ["text/plain"]"x\r\ny\r\nz" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\r\ny\r\nz"  false"#,
+            CARET,
+        ),
+        (
+            r#"host <b>a|b</b> "<b>x</b>" "<b>a&lt;b&gt;x&lt;/b&gt;b</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"<b>x</b>" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"<b>x</b>"  false"#,
+            CARET,
+        ),
+    ];
+    check_apart("editing-paste", &MODES, APART);
+}
+
+#[test]
+fn markup_goes_into_what_is_edited_as_in_chrome() {
+    const LINK: &str = "blocks that come into a link: Chrome shuts them in more links, one in another, which no parser of HTML gives back";
+    const CELL: &str =
+        "an empty `p` behind the last text of all: the caret of Chrome leaves the table";
+    const APART: Apart = &[
+        (
+            r#"  insertHTML <p>x</p> true "<a href=\"x\">a<a href=\"x\"><p style=\"display: inline !important;\">x</p></a><a href=\"x\">b</a><br></a>" 0.1.0.0:1 input  null  false"#,
+            LINK,
+        ),
+        (
+            r#"  insertHTML <p>x</p><p>y</p> true "<a href=\"x\">a<a href=\"x\"><p style=\"display: inline !important;\">x<br></p></a><a href=\"x\"><p style=\"display: inline !important;\">y</p></a>b</a>" 0.2.0.0:1 input  null  false"#,
+            LINK,
+        ),
+        (
+            r#"  insertHTML <div>x</div> true "<a href=\"x\">a<a href=\"x\"><div style=\"display: inline !important;\">x</div></a><a href=\"x\">b</a><br></a>" 0.1.0.0:1 input  null  false"#,
+            LINK,
+        ),
+        (
+            r#"  insertHTML <p></p> true "<table><tbody><tr><td>a<p></p></td></tr></tbody></table>" :1 input  null  false"#,
+            CELL,
+        ),
+        (
+            r#"  insertHTML <p></p> true "<a href=\"x\">a<a href=\"x\">b</a><p></p><br></a>" 0:3 input  null  false"#,
+            LINK,
+        ),
+    ];
+    check_apart("editing-markup", &MODES, APART);
+}
+
+#[test]
+fn a_person_cuts_what_is_edited_as_in_chrome() {
+    check("editing-cuts");
+}
+
+/// Controls that stand in a host, and all that is in one.
+#[test]
+fn a_person_edits_around_controls_as_in_chrome() {
+    check("editing-within");
+    check("editing-buttons");
+    check("editing-beside");
+    const APART: Apart = &[(
+        "the range moves field DIV0 ",
+        "a range that a script had of the selection moves it while a field has the focus: Chrome goes by that range still",
+    )];
+    check_apart("editing-focus", &MODES, APART);
+    check("editing-order");
+}
+
+#[test]
+fn markup_for_what_is_edited_is_trusted_as_in_chrome() {
+    check("trusted-editing");
+}
+
+#[test]
+fn what_is_selected_has_the_lines_that_chrome_gives_it() {
+    check("range-lines");
 }

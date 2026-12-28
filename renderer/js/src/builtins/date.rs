@@ -232,7 +232,7 @@ impl Interpreter<'_> {
     /// Residual: it moves with each time it is asked for, and by what the event loop adds, and not by the work between. The
     /// diff that gives the path its count of work adds that; until then two times around a long computation are nearly one.
     pub fn now(&self, mem: &mut Mem) -> f64 {
-        self.clock(mem).floor()
+        (self.clock(mem) + self.skew).floor()
     }
 
     /// The same with what is below a millisecond.
