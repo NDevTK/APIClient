@@ -1752,7 +1752,7 @@ impl<'s> Explorer<'s> {
             }
             here.replay = None;
         }
-        let answer = self.is_given(question).or(likely);
+        let answer = self.is_given(&here.way, question).or(likely);
         let answer = answer.unwrap_or_else(|| here.way.goes_round(question, yes));
         let (mine, other) = (fact(answer), fact(!answer));
         if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {
