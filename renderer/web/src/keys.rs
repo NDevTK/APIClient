@@ -2,8 +2,8 @@
 //! browser does with a key that no listener took: writes in a field (`typing`), goes on to the next stop, clicks, or scrolls. The orders
 //! are Chrome 159's.
 //!
-//! Residual. Not covered: typing into what is `contenteditable`, the arrows on a radio button, composition, and undoing. The next diff
-//! builds: editing commands on ranges of the document. Absence shows as: an editor whose keys are heard and write nothing.
+//! Residual. Not covered: the arrows on a radio button. The next diff builds: the group's next button. Absence shows as: a group of which the
+//! arrows choose nothing.
 
 use crate::editing::edits;
 use crate::editing::frame_selection::{self, Moves};
@@ -140,6 +140,7 @@ impl Given {
             "keypress" => (character, character),
             _ => (self.number, 0),
         };
+
         let given = [
             ("view", Value::object(global)),
             ("key", name(&self.key)),
@@ -451,6 +452,10 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
             if write.is_line() && !states.is_one(at, &["textarea"]) {
                 // Input Events 2 §4.1.2: in a field of one line it submits, behind the event for what was written.
                 return s.to(SUBMITS);
+            }
+            if write.is_text() {
+                let given = text::of_str(s.mem, &of.text);
+                return s.run_last(web(store).writes_text, [Value::object(at), given]);
             }
             if !write.goes_into(s.interpreter, s.mem, at) {
                 return Next::Return(Value::UNDEFINED);
