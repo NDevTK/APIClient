@@ -129,6 +129,9 @@ pub fn stacks(store: &Store, style: &Style, is_positioned: bool, is_fixed: bool)
             && !will_stack(store, style)
     });
     let level = level(style).filter(|_| is_positioned);
+    // Residual (Web Animations 1 §5.6 "Side effects of animation"). Not covered: an element whose animation sets `opacity` stacks as long as that
+    // is in effect, at the moment at which it is 1 too. The next diff builds: a mark on the style for what its animations set. Absence shows as:
+    // a box that goes below one beside it for one frame, as its fade turns around.
     let stacks = !is_plain || is_fixed || opacity(style) < 1.0 || level.is_some();
     stacks.then_some(level.unwrap_or(0))
 }

@@ -175,7 +175,7 @@ fn is_as_painted(page: &str) {
     );
     let mut both = 0;
     for (at, list) in &own.lists {
-        let is_then = |(own, _): &&(f64, List)| (own - at).abs() < 0.001;
+        let is_then = |(own, _): &&(f64, List)| own == at;
         let Some((_, same)) = other.lists.iter().rfind(is_then) else {
             continue;
         };
@@ -191,7 +191,7 @@ fn a_map_or_an_opacity_moves_without_another_painting() {
     for page in [
         "<div class=turns>text</div>",
         "<p style='margin: 20.3px; opacity: .7'><div style='animation: slides 3s linear infinite'><div class=turns></div></div></p>",
-        "<div style='animation: fades 1s alternate infinite; overflow: hidden'>a<b>b</b></div>",
+        "<div style='animation: fades 1.1s alternate infinite; overflow: hidden'>a<b>b</b></div>",
         // The page has frames of its own, which change nothing.
         "<div class=turns></div><script>new IntersectionObserver(() => {}).observe(document.querySelector('.turns'))</script>",
         "<div class=turns></div><script>const own = () => requestAnimationFrame(own); own()</script>",
