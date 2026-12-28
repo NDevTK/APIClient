@@ -48,7 +48,7 @@ pub fn blur(tile: &mut Tile, [across, down]: &[Blur; 2]) {
 }
 
 /// The same of how much there is of each pixel alone.
-fn blur_cover(cover: &mut Vec<u8>, width: usize, [across, down]: &[Blur; 2]) {
+fn blur_cover(cover: &mut [u8], width: usize, [across, down]: &[Blur; 2]) {
     if cover.is_empty() {
         return;
     }
