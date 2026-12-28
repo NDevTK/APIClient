@@ -44,7 +44,7 @@ async function run({ ms, isFramed = false, seconds, then = [] }) {
     if (/GONE \{/.test(line)) notes(line.slice(7, line.indexOf(' {')));
     if (line.includes('panicked at')) notes(line);
   });
-  const ended = new Promise((r) => host.on('close', r));
+  const ended = new Promise((r) => host.on('close', (code) => { all.code = code; r(); }));
   const put = (lines) => lines.forEach((line) => host.stdin.write(`${line}\nwait 40\n`));
   for (const end = Date.now() + 20000; !all.some(([what]) => what === 'ready') && Date.now() < end;) await nap(50);
   put(['drawn', `look ${BOX.join(' ')}`, 'wait 500']);
@@ -76,5 +76,6 @@ report([
   ['nobody is asked about nine seconds', kinds(short) === 'clicked', said(short)],
   ['they are asked after sixteen, until the page answers', /^changed (clicked changed|changed clicked)$/.test(kinds(long)) && isAt(long, 0, 15), said(long)],
   ['they wait, are asked once more, and leave it', /^changed acts changed changed acts( changed)* PAGEGONE( changed)*$/.test(kinds(waited).replace(/@/g, '')) && isAt(waited, 3, 39), said(waited)],
+  ['each browser ends as its window is closed', [short, long, waited, framed].every(({ code }) => code === 0), [short, long, waited, framed].map(({ code }) => code).join(' ')],
   ['a frame of another site that does not answer goes alone', /^changed acts( changed)* FRAMEGONE( changed)*$/.test(kinds(framed).replace(/@/g, '')), said(framed)],
 ]);
