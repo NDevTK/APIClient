@@ -18,17 +18,19 @@ use crate::target::OUTSIDE;
 use crate::temporal::{self, Goes};
 use crate::typing;
 use crate::visit::{Happened, Key, Keys, happened};
-use crate::{control, document, event, frames, page_focus, picker, pointer, tasks, view, window};
+use crate::{
+    control, document, event, frames, pace, page_focus, picker, pointer, tasks, view, window,
+};
 use renderer_dom::Node;
 use renderer_dom::focus as kept;
 use renderer_dom::shadow;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, Next, OWN, Step};
+use renderer_js::machine::{A, B, Next, OWN, Step};
 use renderer_js::need;
-use renderer_js::object::{ObjectValue, Row};
-use renderer_js::realm::Intrinsic;
+use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::realm::{Intrinsic, Realm, realm_value};
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -39,9 +41,11 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
     let focused = picker::has_keys(interpreter, mem);
     let focused = focused.or_else(|| page_focus::hears_keys(interpreter, mem));
     let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
+    let given = [given, realm_value(interpreter.realm)];
     let realm = realm.unwrap_or(interpreter.realm);
     frames::within(interpreter, mem, realm, |interpreter, mem| {
-        tasks::queue(interpreter, mem, web(interpreter.store).types, [given]);
+        tasks::queue_of_person(interpreter, mem, web(interpreter.store).hears_key, given);
+        pace::is_awaited(interpreter, mem);
     });
 }
 
@@ -230,7 +234,24 @@ pub fn clicks(s: &mut Step<'_, '_>, r: Ref<Node>, into: usize, then: i32) -> Nex
     s.run(web(s.interpreter.store).dispatch, given, into, then)
 }
 
-/// The task of a key: `A` has it, as `queue` wrote it.
+/// The task of a key: `A` has it, as `written` has it, and `B` the realm that it was given to, which who gives the page its keys hears of when the
+/// page is through with one. The picker that had it may be gone by then.
+pub fn hears_key(s: &mut Step<'_, '_>) -> Next {
+    if s.stage() == 0 {
+        return s.run(web(s.interpreter.store).types, [s.at(A)], OWN, 1);
+    }
+    let of = given(s);
+    if of.is_down {
+        let realm = s.at(B).as_handle::<{ tag::STATE }, Realm>();
+        let realm = realm.expect("`queue` gave it");
+        frames::within(s.interpreter, s.mem, realm, |interpreter, mem| {
+            happened(interpreter, mem, || Happened::HadKey(of.act));
+        });
+    }
+    Next::Return(Value::UNDEFINED)
+}
+
+/// What a key does: `A` has it.
 pub fn types(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const DOWN: i32 = 1;

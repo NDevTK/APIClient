@@ -1074,12 +1074,12 @@ pub fn is_open(mem: &Mem, r: Ref<Request>) -> bool {
     is_heard(mem, r) && of.answer == Value::HOLE && of.is_left == 0 && of.is_here != JOINED
 }
 
-/// It ends as if the network had failed, though its reply had begun, and who sends it is told so.
+/// It ends as if the network had failed, though its reply had begun, and who sends it is told so, but for one whose "keepalive" is set.
 pub fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let of = mem.get(r);
     let (id, is_out) = (of.id, of.id != 0 && is_told(mem, r));
     let is_images = matches!(of.purpose(), Use::Image | Use::LazyImage);
-    if is_out && !is_images {
+    if is_out && !is_images && of.keepalive == 0 {
         does(interpreter, mem, r, Says::Drops, Value::NULL);
     }
     let how = match mem.get(r).purpose() {
