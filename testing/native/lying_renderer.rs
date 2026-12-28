@@ -13,6 +13,7 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{Did, Disposition, Header, How, Input, Opens, Target};
+use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -90,7 +91,7 @@ fn for_frame(message: ToHost) -> ToHost {
             let empty = || Str::new("").expect("short");
             (*destination, *mode) = (Destination::Frame, Mode::Navigate);
             *frame = Some(FrameOf {
-                window: apiclient_messages::windows::Navigable(1),
+                window: Navigable(1),
                 name: empty(),
                 sandbox: 0,
                 allow: Str::new("").expect("short"),
@@ -99,6 +100,21 @@ fn for_frame(message: ToHost) -> ToHost {
                 replaces: true,
                 goes: 0,
             });
+        }
+    })
+}
+
+fn enters() -> Act {
+    asks(hosts::enters(PAGE, Navigable(1)))
+}
+
+fn in_window(window: Navigable, message: ToHost) -> ToHost {
+    with(message, |message| {
+        if let ToHost::Ask {
+            frame: Some(frame), ..
+        } = message
+        {
+            frame.window = window;
         }
     })
 }
@@ -300,7 +316,28 @@ fn lies(own: &str) -> Vec<Lie> {
         (
             "gives up a frame that is elsewhere",
             true,
-            vec![asks(for_frame(ask(1, far))), cancel(1)],
+            vec![enters(), asks(for_frame(ask(1, far))), cancel(1)],
+        ),
+        (
+            "has a document for a window that is not there",
+            true,
+            vec![asks(for_frame(ask(1, &own("behind"))))],
+        ),
+        (
+            "has one for its own window as if a frame had it",
+            true,
+            vec![asks(in_window(
+                Navigable::OWN,
+                for_frame(ask(1, &own("behind"))),
+            ))],
+        ),
+        (
+            "has one for a window around it",
+            true,
+            vec![asks(in_window(
+                Navigable(Navigable::OTHERS),
+                for_frame(ask(1, &own("behind"))),
+            ))],
         ),
         (
             "gives up what was answered",
@@ -526,11 +563,14 @@ fn lies(own: &str) -> Vec<Lie> {
         (
             "has a frame go by a method that no form has",
             false,
-            vec![asks(with(for_frame(ask(1, &own("behind"))), |message| {
-                if let ToHost::Ask { method, .. } = message {
-                    *method = Str::new("DELETE").expect("short");
-                }
-            }))],
+            vec![
+                enters(),
+                asks(with(for_frame(ask(1, &own("behind"))), |message| {
+                    if let ToHost::Ask { method, .. } = message {
+                        *method = Str::new("DELETE").expect("short");
+                    }
+                })),
+            ],
         ),
         (
             "reports what is no report",
@@ -791,6 +831,8 @@ fn keeps_a_key(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str)
 /// Its frame shows a document and then another one, and it goes on to speak as the first: once before the second spoke, as a page does that hears
 /// that it goes, and once behind that.
 fn speaks_as_a_left_one(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    let entered = hosts::enters(PAGE, Navigable(1));
+    channel.write_all(&frame(&entered)).expect("the zone hears");
     let mut shows = |channel: &mut Channel, request: u32, path: &str| {
         let asked = for_frame(ask(request, &format!("{own}/{path}")));
         channel.write_all(&frame(&asked)).expect("the zone hears");
@@ -855,7 +897,6 @@ fn passes_presses(
     is_tabs: bool,
 ) -> ! {
     use apiclient_messages::visit::{Act as OfPointer, Owner, Place, Size, Zoom};
-    use apiclient_messages::windows::{Change, Navigable};
     let far = own.replace("localhost", "far.test");
     let (mut request, mut heard) = (0, Vec::new());
     if is_tabs {
@@ -863,14 +904,8 @@ fn passes_presses(
         channel
             .write_all(&frame(&drawn(1)))
             .expect("the zone hears");
-        let (window, name) = (Navigable(1), Str::new("").expect("short"));
-        let change = Change::Enters {
-            window,
-            around: Navigable::OWN,
-            place: 0,
-            name,
-        };
-        did_so(channel, Did::Windows { change });
+        let entered = hosts::enters(PAGE, Navigable(1));
+        channel.write_all(&frame(&entered)).expect("the zone hears");
         request += 1;
         let asked = for_frame(ask(request, &format!("{far}/forges")));
         channel.write_all(&frame(&asked)).expect("the zone hears");
