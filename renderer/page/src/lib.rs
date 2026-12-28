@@ -23,6 +23,7 @@ use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
+pub use renderer_web::caches::does as caches;
 pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;
 pub use renderer_web::editing::composition::Composes;
@@ -296,6 +297,8 @@ pub enum Answer {
     Image(ImageFile),
     /// A file of sound or video that has a picture of so many pixels and so many seconds, or one that is none.
     Media(Option<([u32; 2], f64)>),
+    /// What came of what the page does to its caches.
+    Kept(caches::Done),
     /// The document of a frame is in another renderer, or one there is loaded.
     Elsewhere,
     /// Nothing, or not what was asked for.
@@ -959,6 +962,7 @@ impl<'s> Pages<'s> {
             }
             Answer::Media(facts) => request::media(mem, facts),
             Answer::Elsewhere => Value::TRUE,
+            Answer::Kept(done) => return request::kept(&mut self.interpreter, mem, id, &done),
         };
         request::numbered(&self.interpreter, mem, id, number, referrer.as_deref());
         request::answer(&mut self.interpreter, mem, id, answer);
@@ -971,16 +975,23 @@ impl<'s> Pages<'s> {
 
     /// This comes of the request `id`, which has more than one answer. One that the page let go of hears nothing.
     pub fn hears(&mut self, world: &mut World, id: u32, comes: &Comes) {
-        self.hears_with(world, id, comes, None);
+        self.hears_with(world, (id, 0), comes, None);
     }
 
-    /// `load`: as for [`Pages::answer_with`]. Its sizes are those of what has come.
-    pub fn hears_with(&mut self, world: &mut World, id: u32, comes: &Comes, load: Option<&Load>) {
+    /// `number` and `load`: as for [`Pages::answer_with`]. Its sizes are those of what has come.
+    pub fn hears_with(
+        &mut self,
+        world: &mut World,
+        (id, number): (u32, u32),
+        comes: &Comes,
+        load: Option<&Load>,
+    ) {
         let path = self.path_of(world, id);
         self.interpreter.stand(&world.mem, path);
         let mem = &mut world.mem;
         match (comes, load) {
             (Comes::Head(_), Some(load)) => {
+                request::numbered(&self.interpreter, mem, id, number, None);
                 load_timing::heads(&mut self.interpreter, mem, id, load);
             }
             (Comes::Ends(_) | Comes::Forbidden(_), Some(load)) => {
