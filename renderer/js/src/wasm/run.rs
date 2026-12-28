@@ -11,7 +11,7 @@ use crate::store::Store;
 use renderer_base::Work;
 use renderer_heap::{Cells, List, Mem, Ref, Value};
 use renderer_wasm::simd;
-use renderer_wasm::{Cell, Function as Code, Trap, What};
+use renderer_wasm::{Access, Cell, Function as Code, Trap, What};
 
 /// Registers that a frame has at most, so that no register's number is behind them.
 const SPAN: usize = 1 << 16;
@@ -26,6 +26,9 @@ const PER_UNIT: u32 = 2;
 const WORDS: u32 = 4;
 /// How many of these an instruction goes over between two looks at the work.
 const PIECE: u32 = 4096;
+
+/// What memory.atomic.wait gives where another number lies there: 0 is for one that was woken, and 2 for one whose time was over.
+const NOT_EQUAL: u64 = 1;
 
 /// Why the instructions stop.
 pub enum Rest {
@@ -43,6 +46,18 @@ pub enum Rest {
     Throws(Ref<Exception>),
     /// The calls are too deep.
     Deep,
+    /// The threads proposal, memory.atomic.notify at this place of the memory, for so many. How many woke goes into the register `to`.
+    Notifies {
+        at: u32,
+        count: u32,
+        to: u32,
+    },
+    /// The same, memory.atomic.wait: what lies there is what was expected, and it waits so many nanoseconds, or for ever where they are below zero.
+    Waits {
+        at: u32,
+        most: i64,
+        to: u32,
+    },
 }
 
 /// A frame that waits for the one above it.
@@ -240,6 +255,19 @@ impl Bytes {
 
     fn has(self, at: u64, count: u64) -> bool {
         at + count <= self.length
+    }
+
+    /// The threads proposal: the place of so many bytes at an address and an offset, which is a multiple of them.
+    fn aligned(self, address: u32, offset: u32, size: u32) -> Result<u64, Trap> {
+        let at = u64::from(address) + u64::from(offset);
+        if !at.is_multiple_of(size.into()) {
+            return Err(Trap::Unaligned);
+        }
+        if self.has(at, size.into()) {
+            Ok(at)
+        } else {
+            Err(Trap::Memory)
+        }
     }
 
     /// Eight bytes there at most, as a number.
@@ -617,6 +645,7 @@ pub fn run(
     store: &Store,
     window: &mut Vec<u64>,
     activation: Ref<Activation>,
+    may_wait: bool,
     work: &mut Work,
 ) -> Rest {
     let given = mem.get(activation);
@@ -897,6 +926,51 @@ pub fn run(
                     let old = Memory::grow(mem, Memory::at(memory), by.min(MOST_PAGES + 1));
                     r[usize::from(op.a)] = old.unwrap_or(u32::MAX).into();
                     bytes = Bytes::of(mem, memories);
+                }
+                What::Atomic | What::AtomicStore => {
+                    let access = Access::of(op.high()).expect("the compiler saw it");
+                    let from = usize::from(op.b);
+                    let at = match bytes.aligned(r[from] as u32, op.low(), access.size) {
+                        Ok(at) => at,
+                        Err(trap) => break 'runs Rest::Trap(trap),
+                    };
+                    let old = bytes.some(mem, at, access.size);
+                    // Those that it does not take are any numbers.
+                    let given = [1, 2].map(|i| r.get(from + i).copied().unwrap_or(0));
+                    if let Some(new) = access.written(old, given) {
+                        match access.size {
+                            1 => bytes.words.store::<1>(mem, at, new),
+                            2 => bytes.words.store::<2>(mem, at, new),
+                            4 => bytes.words.store::<4>(mem, at, new),
+                            _ => bytes.words.store::<8>(mem, at, new),
+                        }
+                    }
+                    if op.what == What::Atomic {
+                        r[usize::from(op.a)] = old;
+                    }
+                }
+                What::AtomicNotify | What::AtomicWait => {
+                    let from = usize::from(op.b);
+                    let size = op.high();
+                    let place = match bytes.aligned(r[from] as u32, op.low(), size) {
+                        Ok(at) => at,
+                        Err(trap) => break 'runs Rest::Trap(trap),
+                    };
+                    let (at, to) = (place as u32, base + u32::from(op.a));
+                    if op.what == What::AtomicNotify {
+                        let count = r[from + 1] as u32;
+                        break 'runs Rest::Notifies { at, count, to };
+                    }
+                    let memory = memories.get(mem, 0).expect("validation saw it");
+                    let is_shared = mem.get(mem.get(Memory::at(memory)).bytes).is_shared();
+                    if !is_shared || !may_wait {
+                        break 'runs Rest::Trap(Trap::Wait);
+                    }
+                    if bytes.some(mem, place, size) == r[from + 1] {
+                        let most = r[from + 2] as i64;
+                        break 'runs Rest::Waits { at, most, to };
+                    }
+                    r[usize::from(op.a)] = NOT_EQUAL;
                 }
                 What::MemoryCopy => {
                     let [to, from, count] = three!();

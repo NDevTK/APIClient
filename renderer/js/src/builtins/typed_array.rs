@@ -1,7 +1,7 @@
 //! ECMAScript §23.2 TypedArray Objects and what the property operations ask of them: §10.4.5 TypedArray Exotic Objects.
 
 use crate::builtins::array::{self, Search, Visit};
-use crate::builtins::buffer::{MOST_INDEX, buffer_of};
+use crate::builtins::buffer::{MOST_INDEX, viewed_of};
 use crate::builtins::{Call, Constant, ConstantOf, Home, Native, Role, Stop, iterator, now, steps};
 use crate::bytes::{Bytes, Element, MOST, Window};
 use crate::call::{Args, is_constructor};
@@ -471,7 +471,7 @@ fn construct(s: &mut Step<'_, '_>, element: Element) -> Next {
             Next::Return(Value::object(r))
         }
         // §23.2.5.1.3 InitializeTypedArrayFromArrayBuffer ( O, buffer, byteOffset, length ).
-        3 if buffer_of(s.mem, first).is_some() => s.convert(Unary::Integer, B, 4),
+        3 if viewed_of(s.mem, first).is_some() => s.convert(Unary::Integer, B, 4),
         4 => {
             if s.number(B) < 0.0 {
                 return s.range_error("Start offset is too large:");
@@ -489,7 +489,8 @@ fn construct(s: &mut Step<'_, '_>, element: Element) -> Next {
             if bytes.is_detached() {
                 return s.type_error("Cannot perform Construct on a detached ArrayBuffer");
             }
-            let (room, resizable) = (f64::from(bytes.length()), bytes.is_resizable());
+            let resizable = Bytes::may_change(s.mem, buffer);
+            let room = f64::from(Bytes::length_of(s.mem, buffer));
             let (offset, wanted) = (s.number(B), s.at(C).as_number());
             let outside = format!("Start offset {offset} is outside the bounds of the buffer");
             let length = match wanted {

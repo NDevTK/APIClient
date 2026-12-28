@@ -29,6 +29,7 @@ fn class_name(class: Class) -> &'static str {
         Class::Promise => "Promise",
         Class::Date => "Date",
         Class::Buffer => "ArrayBuffer",
+        Class::SharedBuffer => "SharedArrayBuffer",
         Class::DataView => "DataView",
         Class::WeakRef => "WeakRef",
         _ => "Object",
