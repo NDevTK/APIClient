@@ -232,37 +232,57 @@ choice! {
         } = 4,
         /// A path of the document asks for something, and every path that asks the same has the answer. So many `AskHeader`s and so
         /// many bytes in `AskBytes` follow, and nothing else before them.
+        ///
+        /// What the zone makes of each part stands at it. Checked: a renderer that says what no page comes to is ended (`solving::shapes` of the
+        /// host). Derived: the zone has it from its own record. Trusted: a page of that origin may choose it freely, so a lie wins nothing.
         Ask {
+            /// Checked: one of this renderer's. Who asks, its address and its origin are derived from it.
             document: Document,
+            /// Trusted: the others have less than `Itself`.
             client: Client,
+            /// Checked: the number behind the last.
             request: Request,
+            /// Trusted: it only has the egress decision refuse more. Checked of a visit, which has neither.
             way: Way,
             /// When the path asked, in milliseconds since the page began, by the page's own clock, which may be ahead of the
-            /// zone's: the request leaves no sooner.
+            /// zone's. Trusted: the request leaves no sooner.
             at: u32,
+            /// Checked, by the destination and the mode. Whether a preflight goes before it is derived from it, the headers and the mode.
             method: Str<256>,
+            /// Checked: its scheme.
             address: Str<{ ToRenderer::ADDRESS }>,
+            /// Checked, by the destination. What of the answer the renderer has goes by it and by where the answer came from.
             mode: Mode,
+            /// Trusted: which cookies there are for the origin is derived, and Fetch §4.10 CORS check asks the server for more with "include".
             credentials: Credentials,
+            /// Checked: "only-if-cached" is for the page's own origin. Else trusted.
             cache: Cache,
+            /// Trusted: what comes of a redirect is the zone's to say, whichever it is.
             redirect: Redirect,
+            /// Checked: it goes with this method, these headers and this mode. `Sec-Fetch-Dest` says it.
             destination: Destination,
-            /// The renderer's earlier request that brought the style sheet or the module script which names this one, whose address the zone has.
+            /// The renderer's earlier request that brought the style sheet or the module script which names this one. Checked: such a one came, and
+            /// a sheet or a script can name what has this destination. Its address, which `Referer` says, is derived.
             by: Option<Request>,
-            /// What the page states for this request.
+            /// What the page states for this request. Trusted.
             policy: Policy,
-            /// Fetch §2.2.5 "initiator" is "prefetch".
+            /// Fetch §2.2.5 "initiator" is "prefetch". Checked: it is a GET with nothing else.
             is_prefetch: bool,
-            /// Fetch §2.2.5 "keepalive": it goes on when the document that asks is left.
+            /// Fetch §2.2.5 "keepalive": it goes on when the document that asks is left. Derived where its body is
+            /// longer than Fetch §4.6 has for all such: it ends then. Else trusted.
             keepalive: bool,
-            /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer.
+            /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer. Checked: it
+            /// is there where the destination and the mode are a frame's. What it says of the document that comes only takes from what that may.
             frame: Option<FrameOf>,
+            /// Trusted: with one, less comes.
             integrity: Str<{ 8 * 1024 }>,
-            /// So many `AskGuard`s follow before the headers.
+            /// So many `AskGuard`s follow before the headers. Trusted: they only narrow.
             guards: u32,
+            /// Checked, as the method.
             headers: u32,
-            /// None for a request without a body.
+            /// None for a request without a body. Checked: none goes with GET and HEAD.
             bytes: Option<u32>,
+            /// Checked, by the destination: who has the answer as it comes.
             wants: Wants,
         } = 5,
         /// Content Security Policy Level 3 §4.1.2: what a policy of who asks still has to say of the addresses that redirects lead to. The

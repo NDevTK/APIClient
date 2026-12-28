@@ -245,13 +245,25 @@ fn ask(
     if asked.wants != Wants::Whole {
         asked.destination = Destination::None;
     }
+    // What no page asks for is a lie, which lying_renderer.rs tells.
+    match (&asked.destination, &asked.mode) {
+        (Destination::None, Mode::NoCors) if matches!(asked.method, "PUT" | "a") => {
+            asked.method = "POST";
+        }
+        (Destination::None, _) => {}
+        (Destination::Json | Destination::Text, Mode::NoCors) => {
+            (asked.method, asked.mode) = ("GET", Mode::Cors);
+        }
+        _ => asked.method = "GET",
+    }
     if asked.mode == Mode::SameOrigin && chance.below(4) == 0 {
         asked.cache = Cache::OnlyIfCached;
     }
     if !matches!(asked.method, "GET" | "HEAD") {
         asked.body = chance.one(&[None, Some(0), Some(3), Some(100_000)]);
     }
-    if asked.mode != Mode::NoCors && chance.below(3) == 0 {
+    let is_free = asked.destination == Destination::None && asked.mode != Mode::NoCors;
+    if is_free && chance.below(3) == 0 {
         asked.headers.push(("x-a", "b"));
     }
     match chance.below(16) {
@@ -282,6 +294,8 @@ fn ask(
     let guards: Vec<(bool, &str)> = (0..chance.below(3))
         .map(|_| (chance.below(2) == 0, chance.one(&["*", "'self'", "'none'"])))
         .collect();
+    let is_plain =
+        asked.destination == Destination::None && asked.method == "GET" && asked.headers.is_empty();
     let ask = ToHost::Ask {
         document: PAGE,
         client: Client::Itself,
@@ -301,7 +315,7 @@ fn ask(
         destination: asked.destination,
         by: None,
         policy: chance.one(&[Policy::Unstated, Policy::NoReferrer, Policy::UnsafeUrl]),
-        is_prefetch: chance.below(8) == 0,
+        is_prefetch: is_plain && chance.below(8) == 0,
         keepalive: chance.below(8) == 0,
         frame: asked.frame,
         integrity: short(integrity),
@@ -384,6 +398,7 @@ impl Of {
     fn is_of_socket(&mut self) {
         self.is_whole();
         (self.destination, self.mode) = (Destination::Socket, Mode::WebSocket);
+        self.cache = Cache::NoStore;
     }
 }
 

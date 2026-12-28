@@ -16,6 +16,7 @@ mod questions;
 mod replay;
 mod requests;
 mod rows;
+mod shapes;
 mod sockets;
 mod streams;
 mod windows;
@@ -3446,6 +3447,13 @@ impl Visited {
                 return Err(format!("a page of {was} that stands at {is}"));
             }
             record.url = is.to_string();
+        }
+        if let Did::Leaves { to } = &did {
+            let headers = to.headers.iter();
+            let headers: Vec<_> = headers.map(|of| (&of.name[..], &of.value[..])).collect();
+            if !shapes::is_form(&to.method, &headers, to.body.is_some()) {
+                return Err(format!("a navigation by {:?} with {headers:?}", to.method));
+            }
         }
         let record = record.clone();
         // Residual. Not covered: an entry of a frame's document is none of the session history, and neither is one that a frame went to.
