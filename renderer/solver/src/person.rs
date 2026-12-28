@@ -266,6 +266,8 @@ pub(crate) struct Person {
     due: Option<f64>,
     /// What the person did that the page has not come to, with the moment of each.
     inputs: VecDeque<(f64, Input)>,
+    /// When the last of all was done.
+    pub(crate) told: f64,
 }
 
 /// What comes to the page next.
@@ -294,6 +296,7 @@ impl Explorer<'_> {
     pub fn does(&mut self, at: f64, input: Input) {
         let person = self.person.as_mut();
         let person = person.expect("a person has the visit before them alone");
+        person.told = person.told.max(at);
         let is_told = person
             .inputs
             .back_mut()
