@@ -25,7 +25,9 @@ addEventListener('scroll', () => tell('scroll', scrollX > 0 ? 'across' : 'down')
 document.addEventListener('selectionchange', () => tell('selected', selected()));
 document.addEventListener('visibilitychange', () => tell(document.visibilityState));
 addEventListener('resize', () => tell('resize', innerWidth, devicePixelRatio));
-tell('ready');
+// Before its first picture is in the window a page hears nothing of the pointer, and what comes behind the next frame comes behind that.
+const drawn = (list, of) => { of.disconnect(); requestAnimationFrame(() => requestAnimationFrame(() => tell('ready', Math.round(performance.getEntriesByType("paint")[0].startTime), Math.round(performance.now()), Math.round(performance.getEntriesByType("navigation")[0].responseEnd), innerWidth, innerHeight))); };
+new PerformanceObserver(drawn).observe({ type: 'paint', buffered: true });
 </script>`;
 
 const at = (x, y) => `move ${x} ${y + TOP}`;
@@ -110,7 +112,8 @@ async function run([, body, does, wanted]) {
   const nap = (t) => new Promise((r) => setTimeout(r, t));
   const until = async (done, ms) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await nap(50); return done(); };
   const put = (line) => host.stdin.write(`${line}\n`);
-  const is_ready = await until(() => all.includes('told ready'), 20000);
+  const is_ready = await until(() => all.some((of) => of.startsWith('told ready')), 20000);
+  console.log(all.join(';'));
   all.splice(0, all.length, 'GET /page');
   for (const line of does) { put(line); put('wait 40'); }
   const holds = await until(() => wanted.test(all.join('\n')), 3000);
