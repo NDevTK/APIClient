@@ -752,11 +752,6 @@ impl Worker {
 
     /// Gives a document of it the next of its bytes, so many milliseconds after its page began. `last`: nothing comes behind them, and
     /// all were so many before their codings.
-    ///
-    /// Residual. Not covered: that these bytes and the answers to requests come in the order that they came here. The bytes have the moment that
-    /// they came at, and an answer comes so long after its script asked, by the page's clock, as it took: where that clock is behind, an answer
-    /// comes before what came before it. The next diff builds: a visit's clock that is the person's. Absence shows as: a page that has read a
-    /// reply to its last script's fetch() while its `readyState` is `loading` yet.
     fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: Option<u64>) {
         if self.state == State::Ends {
             return;
@@ -3814,7 +3809,12 @@ impl Visited {
             self.shows_far(who, (&asked, place), came, 0);
             return Ok(None);
         }
-        let since = Instant::now().max(self.moment(asked.at));
+        // The visit asked by the person's clock. So what came of it has the moment that it came at, as the bytes of a document do, and the page hears
+        // both in the order that they came in.
+        let since = match who.is_visits {
+            true => self.moment(asked.at),
+            false => Instant::now().max(self.moment(asked.at)),
+        };
         let worker = match who.is_visits {
             true => self.visit.as_ref(),
             false => self.solver.as_ref(),
