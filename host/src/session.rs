@@ -1709,7 +1709,10 @@ impl Session {
         loop {
             match self.solving.next_act(Instant::now()) {
                 Ok(act) => self.did(act),
-                Err(next) => return next,
+                Err(next) => {
+                    self.tells_cookies();
+                    return next;
+                }
             }
         }
     }
@@ -1782,6 +1785,12 @@ impl Session {
                 self.history_did(at, did);
             }
             return;
+        }
+        if matches!(
+            did,
+            Did::Posts { .. } | Did::Ports { .. } | Did::Stored { .. }
+        ) {
+            self.tells_cookies();
         }
         let did = match did {
             Did::Posts { post } => return self.solving.posts(page, post),
@@ -2391,10 +2400,10 @@ impl Session {
     fn sets_cookie(&mut self, page: solving::PageId, document: &DocumentRecord, cookie: &str) {
         self.zone.document_sets_cookie(document, cookie);
         self.solving.writes(page);
-        self.tells_cookies();
     }
 
-    /// Tells the documents what the zone's cookies are now, where they are others.
+    /// Tells the documents what the zone's cookies are now, where they are others: once behind all that were set, and before anything else
+    /// of who set them comes to another document.
     fn tells_cookies(&mut self) {
         let taken = self.zone.cookies_taken();
         if std::mem::replace(&mut self.cookies_told, taken) != taken {
