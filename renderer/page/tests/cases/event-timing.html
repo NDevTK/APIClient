@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- lasts 6000 -->
+<!-- person move 20 20; press; release; down a; up a; move 20 80; press; release; down Enter; up Enter; move 20 140; press; release; press right; release right -->
+<title>event timing</title>
+<style>input, button { position: absolute; left: 0; } #n { top: 0; width: 200px; height: 40px; } #k { top: 60px; width: 200px; height: 40px; } #l { position: absolute; top: 120px; height: 40px; width: 200px; }</style>
+<input id="n"><button id="k">press</button><label id="l">lab<input type="checkbox" id="c" style="top: 0; left: 100px"></label>
+<script>/*print*/
+const told = new Map();
+let first = null, base = null;
+const id = (of) => of && (of.id || of.nodeName);
+const show = (of) => { base ??= of.interactionId; return `${of.entryType} ${of.name} ${of.interactionId && (of.interactionId - base) / 7} ${of.cancelable} ${id(of.target)} ${of.processingEnd >= of.processingStart && of.processingStart >= of.startTime} ${of.duration % 8}`; };
+new PerformanceObserver((list) => list.getEntries().forEach((of) => print(show(of)))).observe({ type: "first-input", buffered: true });
+const all = [];
+new PerformanceObserver((list) => all.push(...list.getEntries())).observe({ type: "event", durationThreshold: 16, buffered: true });
+const busy = (ms) => { const from = performance.now(); while (performance.now() - from < ms); };
+for (const kind of ["pointerdown", "pointerup", "click", "keydown", "keyup", "mousedown"]) document.addEventListener(kind, () => busy(30));
+addEventListener("auxclick", () => setTimeout(() => {
+  for (const of of all.filter((of) => /down|up|click|press/.test(of.name))) print(show(of));
+  print([...performance.eventCounts].filter((of) => of[1] && !/over|out|enter|leave/.test(of[0])).join(" "), performance.interactionCount);
+}, 500));
+</script>

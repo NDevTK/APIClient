@@ -321,7 +321,10 @@ impl Images for Files {
             if file.starts_with(b"\x89PNG") {
                 let side = |at: usize| file.get(at..at + 4)?.try_into().ok();
                 let side = |at| side(at).map(u32::from_be_bytes);
-                return Some(ImageFile::of([side(16)?, side(20)?], 1));
+                return Some(ImageFile {
+                    bytes: file.len() as u64,
+                    ..ImageFile::of([side(16)?, side(20)?], 1)
+                });
             }
             return (file != b"no").then(|| ImageFile::of([3, 4], 1));
         };
@@ -619,13 +622,16 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             })
                         }
                         Err(_) => Answer::Failed,
-                        Ok(_) if is_image => Answer::Image(ImageFile::of(
-                            match address.starts_with("wide") {
-                                true => [120, 60],
-                                false => [3, 4],
-                            },
-                            1,
-                        )),
+                        Ok(body) if is_image => Answer::Image(ImageFile {
+                            bytes: body.len() as u64,
+                            ..ImageFile::of(
+                                match address.starts_with("wide") {
+                                    true => [120, 60],
+                                    false => [3, 4],
+                                },
+                                1,
+                            )
+                        }),
                         Ok(body) if asked.purpose == Use::Media => media(&body),
                         Ok(source) => {
                             let url = format!("{origin}/{address}");
@@ -1623,6 +1629,27 @@ fn entries_are_told_as_in_chrome() {
 #[test]
 fn what_a_page_loaded_is_kept_as_far_as_there_is_room() {
     check("resource-buffer");
+}
+
+/// What Chrome calls the vitals of a page: the largest thing that it painted, and what moved.
+#[test]
+fn a_page_hears_of_what_was_painted_and_what_moved() {
+    check("vitals");
+}
+
+#[test]
+fn a_page_hears_which_picture_is_the_largest() {
+    check("vitals-pictures");
+}
+
+#[test]
+fn a_page_hears_which_boxes_moved() {
+    check("layout-shifts");
+}
+
+#[test]
+fn a_page_hears_how_long_the_person_waited() {
+    check("event-timing");
 }
 
 #[test]

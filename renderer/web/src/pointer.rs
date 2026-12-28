@@ -9,6 +9,7 @@
 
 use crate::editing::selection_controller::{self, Kind as Goes};
 use crate::event;
+use crate::event_timing;
 use crate::focus;
 use crate::member::web;
 use crate::picker::suggestions;
@@ -320,6 +321,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     let store: &Store = s.interpreter.store;
     let document = window::document(s.interpreter, s.mem);
     let act = act(s);
+    if s.stage() == 0 {
+        event_timing::acts(s.interpreter, s.mem);
+    }
     match s.stage() {
         0 if picker::takes(s, &act.act) => picker::points(s, &act),
         0 | LEFT => {
