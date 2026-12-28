@@ -379,7 +379,14 @@ impl One {
         renderer_base::zz::add(12, renderer_base::zz::cpu() - zc);
         if step.is_ready() {
             use renderer_base::zz;
-            zz::say(&format!("P at {:.0} doc {:?} boxes {:.2} paint {:.2} moving {:.2}", zz::now(), self.document, zz::take(10), zz::take(11), zz::take(12)));
+            zz::say(&format!(
+                "P at {:.0} doc {:?} boxes {:.2} paint {:.2} moving {:.2}",
+                zz::now(),
+                self.document,
+                zz::take(10),
+                zz::take(11),
+                zz::take(12)
+            ));
         }
         step
     }
