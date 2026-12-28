@@ -89,6 +89,8 @@ pub struct Conversation {
     /// Those of which it runs the visit alone, and those of which it runs all paths.
     paths: HashMap<Document, Paths>,
     half: Option<Half>,
+    /// Those of pickers, which say nothing but what is seen of them.
+    pickers: HashSet<Document>,
     /// The page that each other document is in, of a frame or beside its first, by the number of that.
     pages: HashMap<Document, Document>,
     /// The number of the last request, and those that have no answer yet.
@@ -338,7 +340,10 @@ impl Conversation {
                 assert!(is_visit, "{page:?} has no person before it");
                 self.pages.insert(*document, *page);
                 match message {
-                    ToRenderer::Picker { .. } => *self.inputs.entry(*page).or_default() += 1,
+                    ToRenderer::Picker { .. } => {
+                        self.pickers.insert(*document);
+                        *self.inputs.entry(*page).or_default() += 1;
+                    }
                     _ => _ = self.opening.insert(*document),
                 }
                 return;
@@ -715,6 +720,10 @@ impl Conversation {
     }
 
     fn judge(&mut self, document: Document, message: &ToHost) -> Result<(), Broken> {
+        let is_seen = matches!(message, ToHost::Gap { .. } | ToHost::IsDrawn { .. });
+        if self.pickers.contains(&document) && !is_seen {
+            return Err(Broken::Unknown(document));
+        }
         // The document of a frame does not rest by itself.
         let page = match message {
             ToHost::Resting { .. } | ToHost::Moves { .. } => document,
@@ -834,6 +843,29 @@ mod tests {
         assert_eq!(hears(rests(1, 1)), Ok(()));
         // It rests with that one, and never by itself.
         assert_eq!(hears(rests(3, 0)), Err(Broken::Unknown(Document(3))));
+    }
+
+    #[test]
+    fn a_picker_is_seen_and_says_nothing() {
+        let mut conversation = conversation();
+        conversation.say(&ToRenderer::Picker {
+            document: Document(3),
+            page: Document(1),
+            at: 0,
+            picker: 1,
+            size: Size {
+                width: 1,
+                height: 1,
+            },
+        });
+        let mut hears = |message| conversation.hear(&frame(&message)).1;
+        let drawn = ToHost::IsDrawn {
+            document: Document(3),
+            number: 0,
+            frame: 0,
+        };
+        assert_eq!(hears(drawn), Ok(()));
+        assert_eq!(hears(ask(3, 1, 0, None)), Err(Broken::Unknown(Document(3))));
     }
 
     fn ask(document: u32, request: u32, headers: u32, bytes: Option<u32>) -> ToHost {
