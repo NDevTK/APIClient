@@ -69,7 +69,7 @@ fn pointer(way: &[String]) -> String {
 fn renewed(of: &Renewed, document: &DocumentRecord) -> Option<records::Renewed> {
     let reply = &of.reply;
     let address = Url::parse(&reply.url, None);
-    let is_own = address.is_some_and(|url| origin_of_url(&url) == document.origin);
+    let is_own = address.is_some_and(|url| origin_of_url(&url) == *document.origin());
     let all = reply.headers.iter();
     let is_list = |name: &str| name.eq_ignore_ascii_case("access-control-expose-headers");
     let listed = all.clone().filter(|(name, _)| is_list(name));

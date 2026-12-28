@@ -44,6 +44,7 @@ use apiclient_zone::orb;
 use apiclient_zone::subresource_integrity::Integrity;
 
 use crate::answer_record::AnswerRecord;
+use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch_timing::FetchTiming;
 use crate::grant_store::GrantStore;
@@ -59,8 +60,7 @@ use request_headers::{has_unsafe_request_header, safelisted_method, unsafe_reque
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentRecord {
     pub name: String,
-    pub url: String,
-    pub origin: Origin,
+    pub place: DocumentPlace,
     /// Its policy container's.
     pub referrer_policy: ReferrerPolicy,
     pub record: DocRecord,
@@ -75,6 +75,16 @@ pub struct DocumentRecord {
     /// HTML §8.1.3.6 "secure context": its origin and those of all documents around it are potentially trustworthy.
     pub is_secure: bool,
     pub permissions: Arc<Permissions>,
+}
+
+impl DocumentRecord {
+    pub fn url(&self) -> &str {
+        self.place.url()
+    }
+
+    pub fn origin(&self) -> &Origin {
+        self.place.origin()
+    }
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -257,7 +267,7 @@ fn is_third_party(f: &Fetch, current: &Url) -> bool {
         && f.r.destination != Destination::Document
         && (client.is_cross_site
             || is_other(site_of_url(current))
-            || !is_frames && is_other(site_of_origin(&client.origin)))
+            || !is_frames && is_other(site_of_origin(client.origin())))
 }
 
 /// Isomorphic decode (Infra §4.6 Strings), the text form a header's bytes cross as.
@@ -366,8 +376,8 @@ fn now() -> i64 {
 /// The address by which a document reads and writes cookies: HTML §3.1.4 "cookie-averse Document object" has none, nor has one whose origin is no
 /// one else's. One that no server brought has those of its origin.
 fn cookie_url(document: &DocumentRecord) -> Option<Url> {
-    let own = address_of(&document.origin)?;
-    let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
+    let own = address_of(document.origin())?;
+    let url = Url::parse(document.url(), None).expect("the zone's record has a URL");
     let is_brought = matches!(url.scheme(), "http" | "https");
     Some(if is_brought { url } else { own })
 }
@@ -521,7 +531,7 @@ fn cache_key(
     u.set_password("");
     let subframe = matches!(r.destination, Destination::IFrame | Destination::Frame);
     // The client's site is its origin's: an initial about:blank document has the creator's origin and no host.
-    let client_site = r.client.as_ref().map(|c| site_of_origin(&c.origin));
+    let client_site = r.client.as_ref().map(|c| site_of_origin(c.origin()));
     let frame_site = match &client_site {
         Some(s) if !subframe => s.clone(),
         _ => site_of_url(wire),
@@ -858,7 +868,7 @@ impl Fetch {
         let request_origin = r
             .client
             .as_ref()
-            .map_or(Origin::Opaque(0), |c| c.origin.clone());
+            .map_or(Origin::Opaque(0), |c| c.origin().clone());
         let doc = r.client.as_ref().map_or(
             DocRecord {
                 reach: Reach::Observed,
@@ -2435,7 +2445,7 @@ impl ZoneFetch {
         };
         let referer = match &r.client {
             // Referrer Policy §8.3: "If document's origin is an opaque origin, return no referrer."
-            Some(client) if matches!(client.origin, Origin::Opaque(_)) => None,
+            Some(client) if matches!(client.origin(), Origin::Opaque(_)) => None,
             Some(_) => f
                 .referrer
                 .as_ref()
@@ -2453,14 +2463,14 @@ impl ZoneFetch {
         let same_site = match (&r.client, &f.top_level) {
             (None, _) => true,
             // The "site for cookies" of a worker whose origin is no one else's is null in Chrome 159.0.8154.112: it has no site.
-            (Some(c), _) if c.is_worker && matches!(c.origin, Origin::Opaque(_)) => false,
+            (Some(c), _) if c.is_worker && matches!(c.origin(), Origin::Opaque(_)) => false,
             (Some(c), _) if c.is_cross_site && !top_level_navigation => false,
             (Some(c), t) => {
                 let reference = match t {
                     Some(t) if !top_level_navigation => t.clone(),
-                    _ => site_of_origin(&c.origin),
+                    _ => site_of_origin(c.origin()),
                 };
-                site_of_origin(&c.origin) == reference
+                site_of_origin(c.origin()) == reference
                     && f.url_list.iter().all(|u| site_of_url(u) == reference)
             }
         };
@@ -2838,7 +2848,7 @@ impl ZoneFetch {
             });
         }
         // A `fetch()` hears no less of one that is blocked, since it has nothing of an opaque body anyway.
-        let is_far = |client: &DocumentRecord| client.origin != from;
+        let is_far = |client: &DocumentRecord| *client.origin() != from;
         if f.tainting == Tainting::Opaque
             && destination != Destination::None
             && f.r.client.as_ref().is_some_and(is_far)
@@ -2932,7 +2942,7 @@ fn passive_send(f: &Fetch, cookies: Vec<String>, outcome: ObservedOutcome) -> Pa
             .r
             .client
             .as_ref()
-            .map(|c| (c.url.clone(), serialized_origin(&c.origin))),
+            .map(|c| (c.url().to_owned(), serialized_origin(c.origin()))),
         headers: f
             .page
             .iter()
@@ -3087,8 +3097,10 @@ pub(crate) mod tests {
         r.mode = Mode::Cors;
         r.client = Some(DocumentRecord {
             name: "d1".to_owned(),
-            url: seen.to_owned(),
-            origin: origin_of_url(&Url::parse(seen, None).expect("a URL")),
+            place: DocumentPlace::new(
+                seen.to_owned(),
+                origin_of_url(&Url::parse(seen, None).expect("a URL")),
+            ),
             referrer_policy: ReferrerPolicy::default(),
             record: p.f.doc,
             is_worker: false,
@@ -3170,8 +3182,7 @@ pub(crate) mod tests {
             f.r.mode = Mode::SameOrigin;
             f.r.client = Some(DocumentRecord {
                 name: "d1".to_owned(),
-                url: seen.to_string(),
-                origin: origin_of_url(&seen),
+                place: DocumentPlace::new(seen.to_string(), origin_of_url(&seen)),
                 referrer_policy: ReferrerPolicy::default(),
                 record: f.doc,
                 is_worker: false,
@@ -3204,8 +3215,7 @@ pub(crate) mod tests {
         let seen = Url::parse("https://a.test/", None).expect("a URL");
         f.r.client = Some(DocumentRecord {
             name: "d1".to_owned(),
-            url: seen.to_string(),
-            origin: origin_of_url(&seen),
+            place: DocumentPlace::new(seen.to_string(), origin_of_url(&seen)),
             referrer_policy: ReferrerPolicy::default(),
             record: f.doc,
             is_worker: false,
@@ -3368,8 +3378,7 @@ pub(crate) mod tests {
             r.referrer = Some(url.to_owned());
             r.client = Some(DocumentRecord {
                 name: "d1".to_owned(),
-                url: url.to_owned(),
-                origin: origin_of_url(&u),
+                place: DocumentPlace::new(url.to_owned(), origin_of_url(&u)),
                 referrer_policy: ReferrerPolicy::default(),
                 record: DocRecord {
                     reach: Reach::Observed,

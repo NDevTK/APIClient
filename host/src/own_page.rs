@@ -13,6 +13,7 @@ use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
 use url::Url;
 
+use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_origin};
 use crate::page_view;
@@ -155,8 +156,7 @@ impl OwnPage {
             top_level_site: site_of_origin(&origin),
             document: DocumentRecord {
                 name: self.of.name.to_owned(),
-                url: self.of.address.to_owned(),
-                origin,
+                place: DocumentPlace::new(self.of.address.to_owned(), origin),
                 referrer_policy: ReferrerPolicy::NoReferrer,
                 record: DocRecord {
                     reach: Reach::Observed,
