@@ -26,6 +26,7 @@ use crate::refresh;
 use crate::root::{self, Around};
 use crate::saving::Piece;
 use crate::security_policy;
+use crate::shared_worker;
 use crate::simple_dialog;
 use crate::storage::{self, Kind};
 use crate::tasks;
@@ -82,6 +83,8 @@ pub struct Visit<'a> {
     pub opens_freely: bool,
     /// What its bytes were in.
     pub encoding: Encoding,
+    /// The worker that it is there for, where no script is to see the document.
+    pub stands: Option<shared_worker::Stands<'a>>,
     /// What is around it, where a frame of another renderer shows it.
     pub within: Option<Around<'a>>,
     /// The other windows that it can reach, each as it is there, and who opened its own.
@@ -549,6 +552,10 @@ pub enum Happened {
     },
     /// What a script did with a port whose other end is in another renderer.
     Port(Does),
+    /// A SharedWorker was made, whose worker is in a renderer of its own.
+    Connects(shared_worker::Connects),
+    /// What such a one says of itself, whose renderer this is.
+    Worker(shared_worker::Does),
     /// A field has a picker of this number, for what is seen of it: see `picker`.
     Picks {
         number: u32,
@@ -737,6 +744,10 @@ pub enum Changed<'a> {
     Touched,
     /// Nothing is at the other end of the port of this number any more.
     PortCloses(u32),
+    /// Another renderer connects to the worker that this one is there for, by the port of this number.
+    Connects(u32),
+    /// The worker did not run to which the SharedWorker connects whose port has this number, or its script threw.
+    ConnectFails(u32, Option<&'a shared_worker::Thrown>),
     /// The person did something with the pointer, or with a key.
     /// In the window of this number, whose container is in another renderer, or in the first document with 0.
     Pointer(u32, Pointer),
@@ -860,6 +871,10 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         Changed::Turns { window, delta } => pointer::turned(interpreter, mem, window, delta),
         Changed::Touched => window::touches(interpreter, mem),
         Changed::PortCloses(number) => channel::is_closed(interpreter, mem, number),
+        Changed::Connects(number) => shared_worker::is_connected(interpreter, mem, number),
+        Changed::ConnectFails(number, thrown) => {
+            shared_worker::is_failed(interpreter, mem, number, thrown);
+        }
         Changed::Pointer(window, what) => at_root(interpreter, mem, window, |interpreter, mem| {
             pointer::queue(interpreter, mem, &what);
         }),

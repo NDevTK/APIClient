@@ -124,7 +124,8 @@ impl Visited {
             if let Some(place) = owed.place {
                 self.replay.answered(place, Answer::Unsent, took, None);
             }
-            return self.answers(is_visits, &owed.asked, Answer::Unsent, took);
+            self.answers(is_visits, &owed.asked, Answer::Unsent, took);
+            return;
         };
         let of = Stream {
             is_visits,

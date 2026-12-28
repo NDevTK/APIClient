@@ -9,6 +9,7 @@ use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use apiclient_messages::caches::Done;
+use apiclient_messages::standing::Connects;
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Copied as Clipped, Dialog, Did,
     Disposition, Hints, How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType,
@@ -1763,6 +1764,39 @@ impl Session {
         })
     }
 
+    /// The document made a SharedWorker, whose worker may be there.
+    fn connects(&mut self, by: Root, to: Connects, document: DocumentRecord) {
+        let site = self.solving.site(by);
+        let key = site.and_then(|site| Session::storage_key(&document, &site));
+        let Some(begins) = self.solving.connects(by, to, (document, key)) else {
+            return;
+        };
+        let opens = Session::opens_worker(&begins);
+        let room = platform::commit_room().saturating_sub(RESERVE);
+        self.solving.begins_worker(&self.pump, begins, opens, room);
+    }
+
+    /// What the document finds that a worker's renderer opens with: it is where that is that made the worker.
+    ///
+    /// Residual. Not covered: `crossOriginIsolated` of a SharedWorker. The next diff builds: the worker's own agent cluster by the policy of its
+    /// response. Absence shows as: a worker with `Cross-Origin-Embedder-Policy` that has no SharedArrayBuffer.
+    fn opens_worker(begins: &solving::Begins) -> Option<Opens> {
+        let mut window = Window::COMMON;
+        window.is_hidden = true;
+        Some(Opens {
+            kind: Str::new("text/html")?,
+            browser: browser()?,
+            window,
+            time: solving::now(),
+            policies: begins.of.policies.clone(),
+            within: begins.within(),
+            stands: Some(begins.of.clone()),
+            seed: solving::random(),
+            secret: std::array::from_fn(|_| solving::random()),
+            ..Opens::at(begins.document.url())?
+        })
+    }
+
     /// What the page finds as it opens, from the zone's own stores. `of`: for a document in a frame.
     fn opens(
         &mut self,
@@ -1934,6 +1968,10 @@ impl Session {
         let did = match did {
             Did::Posts { post } => return self.solving.posts(page, post),
             Did::Ports { does } => return self.solving.port_does(page, &does),
+            Did::Worker { does } => return self.solving.worker_does(page, does),
+            // Of the document that one speaks as nobody sees anything.
+            _ if self.solving.is_workers(page) => return,
+            Did::Connects { to } => return self.connects((page, of), to, document),
             Did::Focuses { window, is_left } => {
                 let tab = self.solving.focuses((page, of), window, is_left);
                 if let Some(tab) = tab.and_then(|tab| self.tab_with(tab)) {
@@ -2152,6 +2190,8 @@ impl Session {
             Did::Windows { .. }
             | Did::Posts { .. }
             | Did::Ports { .. }
+            | Did::Connects { .. }
+            | Did::Worker { .. }
             | Did::Leaves { .. }
             | Did::Focuses { .. }
             | Did::Tabs { .. }
@@ -3812,6 +3852,7 @@ impl Session {
         let own = self.owner(who.page());
         let what = match own {
             Some(_) => "OWN",
+            None if self.solving.is_workers(who.page()) => "WORKER",
             None if gone.is_framed => "FRAME",
             None if gone.is_visits => "PAGE",
             None => "SOLVER",
@@ -3996,6 +4037,7 @@ impl Session {
             for page in self.solving.ends_hidden(Instant::now()) {
                 self.gives_up_of(page, true);
             }
+            let next_worker = self.solving.sweeps_workers(Instant::now());
             self.begins_next();
             self.solving.run_visits(Instant::now());
             self.settle();
@@ -4048,6 +4090,7 @@ impl Session {
                 next_key,
                 next_silent,
                 next_read,
+                next_worker,
                 self.ends_by,
                 self.views.values().filter_map(View::news_at).min(),
                 self.views.values().filter_map(|view| view.tells_at).min(),

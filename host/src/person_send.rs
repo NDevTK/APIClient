@@ -184,6 +184,7 @@ mod tests {
                 },
                 is_worker: false,
                 is_cross_site: false,
+                is_without_same_site: false,
                 sandbox: Flags::NONE,
                 embedder: crate::embedder_policy::Policy::UnsafeNone,
                 is_secure: true,

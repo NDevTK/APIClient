@@ -11,6 +11,7 @@ mod raster;
 mod records;
 mod requests;
 mod sockets;
+mod standing;
 mod vectors;
 mod visit;
 

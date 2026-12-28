@@ -599,6 +599,7 @@ fn asking(
             For::Socket => Destination::Socket,
             For::Events => Destination::Events,
             For::Worker => Destination::Worker,
+            For::SharedWorker => Destination::SharedWorker,
             For::Report => Destination::Report,
             For::Kept => Destination::Kept,
             For::Document => unreachable!("a page leaves for a document"),

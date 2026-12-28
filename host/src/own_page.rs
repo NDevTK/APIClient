@@ -229,6 +229,7 @@ impl OwnPage {
                 },
                 is_worker: false,
                 is_cross_site: false,
+                is_without_same_site: false,
                 sandbox: Flags::stated(std::iter::once(POLICY)),
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,

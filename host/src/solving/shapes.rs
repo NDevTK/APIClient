@@ -29,7 +29,8 @@ pub fn lie(asked: &Asked) -> Option<&'static str> {
         | Destination::Font
         | Destination::Json
         | Destination::Text
-        | Destination::Worker => true,
+        | Destination::Worker
+        | Destination::SharedWorker => true,
         Destination::None
         | Destination::Track
         | Destination::Frame
@@ -57,7 +58,7 @@ pub fn lie(asked: &Asked) -> Option<&'static str> {
                 && matches!(&asked.headers[..], [of] if is_its(of))
                 && asked.mode == Mode::NoCors
         }
-        Destination::Json | Destination::Text | Destination::Worker => {
+        Destination::Json | Destination::Text | Destination::Worker | Destination::SharedWorker => {
             has_none && asked.mode != Mode::NoCors
         }
         Destination::Script

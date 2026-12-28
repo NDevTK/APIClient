@@ -507,11 +507,13 @@ So neither is an agent of a page's world, as a dedicated worker is: the zone kee
 worker and 3.2% start a SharedWorker, 30.4% touch `caches` and 19.9% read one (Chrome's counters of 24 December 2026, fetched on the 26th).
 
 **What both kinds share** is a *standing worker* (`host/src/solving/standing.rs`): a renderer that the zone begins for a script, whose world has that
-one agent and no document, no picture and no window. It is known by its storage key (origin, and the site of the tab where it is another), its
-script's address and what its kind adds; it has a record of its own (`DocumentRecord`: the script's address, its response's policies and embedder
-policy, the key's origin), and clients, each a document or a worker of the zone's records. It counts against the memory that visits have. It
-ends when its kind says so, or as a page's renderer does, and who waited for it is told. Its `fetch`, sockets, caches, ports and timers are those of
-any worker. A `SharedWorker` is this with a name, a `connect` for each client by a port of the zone's, and its end behind the last client's.
+one agent and a document that no script sees, which speaks as the one that made the worker and asks for the script. It is known by its storage key
+(origin, and the site of the tab where it is another), its script's address and what its kind adds; it has a record of its own (`DocumentRecord`: the
+script's address, its response's policies and embedder policy, the key's origin; the policies of its maker where no server has the script), and clients,
+each a document of the zone's records. It counts against the memory that visits have. It ends when its kind says so, or as a page's renderer does, and
+who waited for it is told. Its `fetch`, sockets, caches, ports and timers are those of any worker. A `SharedWorker` is this with a name, a `connect` for
+each client by a port of the zone's, and its end behind the last client's. Where that went with the page of its tab, Chrome keeps the page to go back to and
+the worker with it, which does nothing meanwhile; so does the zone.
 
 **What the zone keeps of a service worker**, in the profile and for each storage key: the registrations by scope, each with its installing, waiting
 and active version; of a version the address, type and bytes of its script and of all that it imported while it was installed, its state, and
@@ -569,7 +571,9 @@ one, a socket, a request of the solver, or one that the person sends from the pa
 
 **On a path.** All of these come from the visit's unforced run (`Did`), and the conversation refuses them from a renderer of all paths, so what a
 forced path registers, stores or answers stays in its world.
-- A worker has a solver of its own beside its visit, one for each script by its bytes, as a document of Level 1 under its own origin. Its unforced path has
+- A `SharedWorker` that a path makes is an agent of that path's world, with the page and all that the page says to it, and what it asks on the visit's path has
+  the answers that the visit's own worker had (`host/src/solving/worker_replay.rs`).
+- A service worker has a solver of its own beside its visit, one for each script by its bytes, as a document of Level 1 under its own origin. Its unforced path has
   the events that the visit had, as a page's has its messages. Its handlers are entries of their own: much of an app's API stands in one, and a
   page that never goes offline never comes to it.
 - What others reach of it: `fetch` of a navigation below its scope, whose address a link sets, so that a text of it in an answer that is
@@ -579,11 +583,11 @@ forced path registers, stores or answers stays in its world.
 
 **In which order it is built.** Nothing of `navigator.serviceWorker` is there before 3, since a page that finds it waits for `ready`.
 1. The caches in the zone, which pages have at once.
-2. The standing worker, by a test that has the zone begin one.
+2. The standing worker, with SharedWorker as its first user, which is no more than a constructor and an event on top of it.
 3. Registration, `install`, `activate`, `ready`, the controller, and `fetch` for documents and all that they ask for, over WPT `/service-workers/`.
 4. Messages, clients, update, unregister, navigation preload (3.4%).
 5. Its solver, with what others reach of it.
-6. SharedWorker. Then static routes (2.3%); push, sync and notifications stay absent until something can send one.
+6. Static routes (2.3%); push, sync and notifications stay absent until something can send one.
 
 ### Two loops
 
