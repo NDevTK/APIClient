@@ -51,9 +51,9 @@ Downloads that are built each night, and put there once they opened a page on th
 
 | System | Download |
 |---|---|
-| Linux (x64), as new as Ubuntu 22.04 or Debian 12 | [apiclient-linux-x64.tar.gz](https://github.com/NDevTK/APIClient/releases/download/nightly/apiclient-linux-x64.tar.gz) |
-| Windows 10 and 11 (x64) | [apiclient-windows-x64.zip](https://github.com/NDevTK/APIClient/releases/download/nightly/apiclient-windows-x64.zip) |
-| macOS (Apple silicon) | [apiclient-macos-arm64.tar.gz](https://github.com/NDevTK/APIClient/releases/download/nightly/apiclient-macos-arm64.tar.gz) |
+| Linux (x64), as new as Ubuntu 22.04 or Debian 12 | [apiclient-linux-x64.tar.gz](https://github.com/NDevTK/APIClient/releases/latest/download/apiclient-linux-x64.tar.gz) |
+| Windows 10 and 11 (x64) | [apiclient-windows-x64.zip](https://github.com/NDevTK/APIClient/releases/latest/download/apiclient-windows-x64.zip) |
+| macOS (Apple silicon) | [apiclient-macos-arm64.tar.gz](https://github.com/NDevTK/APIClient/releases/latest/download/apiclient-macos-arm64.tar.gz) |
 
 <https://ndevtk.github.io/APIClient/> has the same files with the revision, the time and the SHA-256 of each. It is early software: use it for
 sites you may test. The programs are not signed, so Windows and macOS have to be told once that you want to start them.

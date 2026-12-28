@@ -1,6 +1,6 @@
-# The browser as a person downloads it, for Linux, Windows and macOS: built, opened on a system of its own, and put into the release
-# "nightly" (testing/ci/release.mjs), where each file keeps its address. Once a night after a change to what is shipped. By hand it does
-# the same for any revision, and puts there only one that main holds.
+# The browser as a person downloads it, for Linux, Windows and macOS: built, opened on a system of its own, and made the newest release
+# (testing/ci/release.mjs). Once a night after a change to what is shipped. By hand it does the same for any revision, and releases only
+# one that main holds.
 name: packages
 run-name: "packages ${{ inputs.ref || github.sha }}"
 
@@ -71,7 +71,7 @@ jobs:
         run: bash testing/ci/build_host.sh "$RUNNER_TEMP/build.md" "$RUNNER_TEMP/built"
       - name: What the build said
         if: always()
-        run: cat "$RUNNER_TEMP/build.md" >> "$GITHUB_STEP_SUMMARY"
+        run: tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/build.md"
       - uses: actions/upload-artifact@v4
         with:
           name: built-${{ matrix.platform }}
@@ -138,12 +138,12 @@ jobs:
       - name: Run
         run: |
           cd "$RUNNER_TEMP/packages"
-          case "${{ matrix.platform }}" in windows-*) unzip -q apiclient-${{ matrix.platform }}.zip ;; *) tar -xzf apiclient-${{ matrix.platform }}.tar.gz ;; esac
+          case "${{ matrix.platform }}" in windows-*) powershell -Command "Expand-Archive apiclient-${{ matrix.platform }}.zip ." ;; *) tar -xzf apiclient-${{ matrix.platform }}.tar.gz ;; esac
           cd "$GITHUB_WORKSPACE"
           bash testing/ci/smoke_package.sh "$RUNNER_TEMP/packages/apiclient-${{ matrix.platform }}" https://example.com/ 60 "$RUNNER_TEMP/result/opens.md"
       - name: What it said
         if: always()
-        run: cat "$RUNNER_TEMP/result/opens.md" >> "$GITHUB_STEP_SUMMARY"
+        run: tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/opens.md"
       - name: It opens
         if: always()
         id: opens
@@ -162,7 +162,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: write   # the release and its tag
+      contents: write   # the release
     steps:
       - uses: actions/checkout@v4
         with:
