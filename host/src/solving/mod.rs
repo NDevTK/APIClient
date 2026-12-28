@@ -2186,6 +2186,7 @@ impl Solving {
         match &change {
             Change::Enters { window, .. } => page.stands.enters(*window, by.1),
             Change::Leaves { window } => page.stands.removed(*window, by.1, Instant::now()),
+            Change::Local { window } => page.stands.comes(*window, by.1, None, Instant::now()),
             _ => {}
         }
         match change {

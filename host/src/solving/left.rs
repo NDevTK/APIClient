@@ -1,9 +1,6 @@
 //! HTML §7.5.9 Unloading documents: which documents in the frames of a visit no frame shows any more, by the zone's own record of what it gave each
 //! of them. The visit's word for the number of a document says no more than which one speaks: one that is gone is not heard, and nothing of it is
 //! taken for that which came behind it.
-//!
-//! Residual. Not covered: a frame that goes to `about:blank`, of which the zone is not asked. The next diff builds: a word of the renderer for that.
-//! Absence shows as: a script of the document before it that still sets a cookie.
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::{Duration, Instant};
