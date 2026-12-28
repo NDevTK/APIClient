@@ -3500,7 +3500,6 @@ impl Session {
                     self.window_closes(at);
                 }
             }
-            let next_leave = self.leaves_due();
             let next_kept = self.keeps_windows();
             if self.is_over && self.pages_are_gone() {
                 break;
@@ -3508,6 +3507,8 @@ impl Session {
             self.take_second_starts();
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
+            // Behind the acts, by which a page may be left.
+            let next_leave = self.leaves_due();
             self.zone.start_due(&mut self.net, Instant::now());
             self.downloads_go_on();
             self.files_go_on();
