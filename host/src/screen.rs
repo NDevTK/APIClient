@@ -8,6 +8,7 @@ use raster::path::{Area, Rect};
 
 use crate::download_box;
 use crate::downloads;
+use crate::find_bar;
 use crate::lettering::{Sheet, plain};
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
@@ -40,6 +41,7 @@ pub struct Shown {
     /// What the page asks the person.
     pub dialog: Option<page_dialog::Shown>,
     pub downloads: Vec<downloads::Line>,
+    pub find: Option<find_bar::Shown>,
     /// How many attacks and how many requests the solver has.
     pub findings: usize,
     pub requests: usize,
@@ -98,6 +100,8 @@ pub enum Act {
     TogglePanel,
     /// Ends the download of this number, or takes the line of one that is over away.
     EndsDownload(u32),
+    /// Acts in the bar that finds words.
+    Find(find_bar::Part),
     /// Answers the dialog over the page, by OK or not.
     Answers(bool),
     /// The person writes into this one of its fields.
@@ -209,6 +213,7 @@ pub struct Screen {
     sheet: Sheet,
     dialog: Option<page_dialog::Layout>,
     downloads: Option<download_box::Layout>,
+    find: Option<find_bar::Layout>,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
 }
@@ -223,12 +228,24 @@ impl Screen {
             sheet,
             dialog: None,
             downloads: None,
+            find: None,
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
         let dialog = shown.dialog.as_ref();
         screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale));
+        let find = shown.find.as_ref();
         screen.downloads = download_box::Layout::of(&shown.downloads, page, parts.scale);
+        // Beside what is said of the downloads.
+        let beside = screen
+            .downloads
+            .as_ref()
+            .map_or(0, download_box::Layout::width);
+        let room = Place {
+            width: page.width.saturating_sub(beside),
+            ..page
+        };
+        screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale));
         let (title, said) = match &shown.page {
             Page::None | Page::Runs => ("", String::new()),
             Page::Crashed => (
@@ -279,6 +296,9 @@ impl Screen {
 
     /// What the person's act at this window pixel asks.
     pub fn at(&self, (x, y): (f64, f64)) -> Option<Act> {
+        if let Some(find) = self.find.as_ref().filter(|of| of.holds((x, y))) {
+            return find.at((x, y)).map(Act::Find);
+        }
         if self.is_over_page((x, y)) {
             let downloads = self.downloads.as_ref();
             return downloads
@@ -304,12 +324,13 @@ impl Screen {
 
     /// Whether something of the browser's own stands over the page.
     pub fn covers(&self) -> bool {
-        self.dialog.is_some() || self.downloads.is_some()
+        self.dialog.is_some() || self.downloads.is_some() || self.find.is_some()
     }
 
     /// Whether what is at this place over the page hears nothing of the page's.
     pub fn is_over_page(&self, at: (f64, f64)) -> bool {
         self.downloads.as_ref().is_some_and(|of| of.holds(at))
+            || self.find.as_ref().is_some_and(|of| of.holds(at))
     }
 
     /// Draws what stands over the page over what is there.
@@ -319,6 +340,9 @@ impl Screen {
         }
         if let Some(downloads) = &self.downloads {
             downloads.paint(target, self.parts.width);
+        }
+        if let Some(find) = &self.find {
+            find.paint(target, self.parts.width);
         }
     }
 
@@ -382,6 +406,7 @@ mod tests {
             is_panel_gone: false,
             dialog: None,
             downloads: Vec::new(),
+            find: None,
             findings: 0,
             requests: 2,
             is_early: false,

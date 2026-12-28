@@ -97,6 +97,10 @@ impl Layout {
         })
     }
 
+    pub fn width(&self) -> u32 {
+        (self.frame.right - self.frame.left) as u32
+    }
+
     pub fn holds(&self, at: (f64, f64)) -> bool {
         holds(&self.frame, at)
     }

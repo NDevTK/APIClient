@@ -4,3 +4,4 @@ pub mod clipboard;
 pub mod frame_selection;
 pub mod selection_controller;
 pub mod steps;
+pub mod text_finder;
