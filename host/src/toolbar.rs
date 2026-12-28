@@ -3,6 +3,8 @@
 
 use raster::path::{Path, Point, Rect};
 
+use url::Url;
+
 use crate::edit_line::{EditLine, Field};
 use crate::lettering::{Sheet, Type, plain};
 use crate::page_view::Place;
@@ -214,7 +216,8 @@ impl Bar<'_> {
             true => self.turning([left + 18.0, middle], 5.5, BLUE),
             false => self.leaf([left + 18.0, middle]),
         }
-        let title = match (&of.title[..], &of.address[..]) {
+        let address = of.address.as_ref().map_or("", Url::as_str);
+        let title = match (&of.title[..], address) {
             _ if of.line.is_some() => return,
             ("", "") => "New tab",
             ("", address) => address,
@@ -372,7 +375,7 @@ impl Bar<'_> {
             return;
         }
         let own = self.of(13.0);
-        let parts = parts(&shown.front_tab().address);
+        let parts = parts(shown.front_tab().address.as_ref());
         let host: f32 = parts[..2].iter().map(|(part, _)| own.width(part)).sum();
         let mut x = area.left.min(area.right - host);
         self.sheet.keep_in(Some(area));
@@ -409,7 +412,7 @@ impl Bar<'_> {
         if within.is_empty() {
             return;
         }
-        let parts = parts(&shown.front_tab().address);
+        let parts = parts(shown.front_tab().address.as_ref());
         let edit = shown.editing.as_ref().ok_or(&parts[..]);
         let line = EditLine::draw(Field::Address, (self.sheet, self.scale), own, within, edit);
         self.line = Some(line);
@@ -438,14 +441,13 @@ fn has(findings: usize, requests: usize, is_early: bool) -> String {
 }
 
 /// An address with its host, which says whose the page is, darker than the rest.
-fn parts(address: &str) -> [(&str, u32); 3] {
-    let from = address.find("://").map_or(0, |at| at + 3);
-    let to = match from {
-        0 => 0,
-        from => address[from..]
-            .find(['/', '?', '#'])
-            .map_or(address.len(), |at| from + at),
-    };
+fn parts(address: Option<&Url>) -> [(&str, u32); 3] {
+    let host = address.and_then(|url| Some((url.front(), url.host_str()?)));
+    let (from, to) = host.map_or((0, 0), |(front, _)| {
+        let from = front.protocol().len() + "//".len();
+        (from, from + front.host().len())
+    });
+    let address = address.map_or("", Url::as_str);
     [
         (&address[..from], MUTED),
         (&address[from..to], INK),
@@ -457,6 +459,26 @@ fn parts(address: &str) -> [(&str, u32); 3] {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_host_is_the_one_that_the_page_is_of() {
+        let parts = |address: &str| {
+            let url = Url::parse(address, None).expect("an address");
+            parts(Some(&url)).map(|(part, _)| part.to_owned())
+        };
+        assert_eq!(
+            parts("https:\\a.test:8\\  https://b.test/?https://c.test/"),
+            [
+                "https://",
+                "a.test:8",
+                "/%20%20https://b.test/?https://c.test/"
+            ]
+        );
+        assert_eq!(
+            parts("about:blank?https://b.test/"),
+            ["", "", "about:blank?https://b.test/"]
+        );
+    }
+
     /// Numbers of a solver that did not run all that it could reach are said to be that.
     #[test]
     fn what_the_solver_has_says_that_it_ended_early() {
@@ -465,13 +487,5 @@ mod tests {
             has(3, 1, true),
             "3 proven \u{B7} 1 request \u{B7} ended early"
         );
-    }
-
-    #[test]
-    fn the_host_of_an_address_is_told_apart() {
-        let of = |address| parts(address).map(|(part, _)| part);
-        assert_eq!(of("https://a.test:8/x?y"), ["https://", "a.test:8", "/x?y"]);
-        assert_eq!(of("http://a.test"), ["http://", "a.test", ""]);
-        assert_eq!(of("about:blank"), ["", "", "about:blank"]);
     }
 }
