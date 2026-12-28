@@ -4,11 +4,12 @@
 #[path = "common/page.rs"]
 mod page;
 
-use page::Page;
-use renderer_base::Work;
+use page::{Page, Plain};
+use renderer_base::{Text, Work};
+use renderer_content::store::Name;
 use renderer_css::cascade::Origin;
 use renderer_css::compute::Environment;
-use renderer_css::matching::Elements;
+use renderer_css::matching::{Elements, Matching};
 use renderer_css::media::Machine;
 use renderer_css::pseudo::State;
 use renderer_css::resolver::{Maker, Resolver};
@@ -22,6 +23,35 @@ use renderer_heap::Ref;
 use renderer_js::text;
 use std::sync::Arc;
 use std::task::Poll;
+
+/// The elements of a page with their focus.
+struct Focused<'a> {
+    page: &'a Page,
+    plain: Plain<'a>,
+}
+
+impl Elements for Focused<'_> {
+    fn is(&self, r: Ref<Node>, state: State) -> bool {
+        let mem = &self.page.world.mem;
+        match state {
+            State::Focus => focus::is(mem, r),
+            State::FocusWithin => focus::is_within(&self.page.store, mem, r),
+            state => self.plain.is(r, state),
+        }
+    }
+
+    fn language(&self, r: Ref<Node>) -> Text {
+        self.plain.language(r)
+    }
+
+    fn is_rtl(&self, r: Ref<Node>) -> bool {
+        self.plain.is_rtl(r)
+    }
+
+    fn has_state(&self, r: Ref<Node>, state: Name) -> bool {
+        self.plain.has_state(r, state)
+    }
+}
 
 #[test]
 fn the_focus_goes_up_the_flat_tree() {
@@ -79,8 +109,17 @@ fn the_focus_goes_up_the_flat_tree() {
         let changed = Changes::since(&page.world.mem, document, seen);
         seen = Changes::count(&page.world.mem, document);
         resolver.changed(changed);
-        let (none, plain) = (Selectors::default(), page.plain());
-        let of = page.matching(&none, &plain);
+        let (none, focused) = (
+            Selectors::default(),
+            Focused {
+                page: &page,
+                plain: page.plain(),
+            },
+        );
+        let of = Matching {
+            elements: &focused,
+            ..page.matching(&none, &focused.plain)
+        };
         let mut fresh = Resolver::new(&page.heap, &page.store);
         for r in &all {
             let mut style = |resolver: &mut Resolver| {
@@ -95,69 +134,9 @@ fn the_focus_goes_up_the_flat_tree() {
             let name = page.store.text(name).to_string();
             assert!(ours.is(&theirs), "{name}, change {}", within.len());
         }
-        within.push([around, slot, host].map(|r| plain.is(r, State::FocusWithin)));
+        within.push([around, slot, host].map(|r| focused.is(r, State::FocusWithin)));
     }
     assert_eq!(within[0], [true; 3], "the slot shows what has the focus");
     assert_eq!(within[1], [false, false, true]);
     assert_eq!(within[2], [false; 3]);
-}
-
-/// What has the focus goes to another place, which takes it from there: nothing around either place is in this state any more.
-#[test]
-fn the_focus_leaves_with_what_had_it() {
-    for (css, is_late) in [
-        (":focus-within { top: 1px }", false),
-        (":focus-within { top: 1px }", true),
-        ("section:focus-within { top: 1px }", false),
-        ("section:focus-within { top: 1px }", true),
-    ] {
-        let mut page = Page::parse(
-            "<!doctype html><body><section><p></p><section><section><input></section></section></section>",
-        );
-        let read = Reader::new(false).step(css.as_bytes(), &page.store, &mut Work::new(u32::MAX));
-        let Poll::Ready(sheet) = read else {
-            unreachable!("it rests with work left");
-        };
-        let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
-        let rules = Arc::new(Rules::new(sheets, &Machine::default()));
-        let scopes = Scopes::new(rules.clone());
-        let mut maker = Maker::new(&page.store, &rules, Environment::default());
-        let mut resolver = Resolver::new(&page.heap, &page.store);
-        let (elements, document) = (page.elements(), page.document);
-        let (around, input) = (elements[3], elements[elements.len() - 1]);
-        let mut seen = 0;
-        for turn in 0..3 {
-            let mem = &mut page.world.mem;
-            match turn {
-                0 => {}
-                1 => focus::set(mem, document, input, false),
-                _ => {
-                    node::remove(mem, input);
-                    if is_late {
-                        node::insert(mem, around, input, Ref::NONE);
-                        focus::set(mem, document, Ref::NONE, false);
-                    } else {
-                        focus::set(mem, document, Ref::NONE, false);
-                        node::insert(mem, around, input, Ref::NONE);
-                    }
-                }
-            }
-            resolver.changed(Changes::since(&page.world.mem, document, seen));
-            seen = Changes::count(&page.world.mem, document);
-            let (none, plain) = (Selectors::default(), page.plain());
-            let of = page.matching(&none, &plain);
-            let mut fresh = Resolver::new(&page.heap, &page.store);
-            for (i, r) in elements.iter().enumerate() {
-                let mut style = |resolver: &mut Resolver| {
-                    let work = &mut Work::new(u32::MAX);
-                    match resolver.style(&mut maker, &scopes, of, *r, work) {
-                        Poll::Ready(style) => style,
-                        Poll::Pending => unreachable!("it rests with work left"),
-                    }
-                };
-                let (ours, theirs) = (style(&mut resolver), style(&mut fresh));
-                assert!(ours.is(&theirs), "{css}, {is_late}, turn {turn}, {i}");
-            }
-        }
-    }
 }

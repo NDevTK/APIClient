@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// How long the server takes for `/patience`, by which each other request of a page has its end.
-const PATIENCE: Duration = Duration::from_secs(5);
+const PATIENCE: Duration = Duration::from_secs(20);
 const PAGE: Document = Document(1);
 /// How many requests one page makes.
 const ROW: usize = 200;

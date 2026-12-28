@@ -227,9 +227,9 @@ const fn set(name: &'static str, length: u8, run: fn(&mut Step<'_, '_>) -> Next)
 }
 
 impl Interpreter<'_> {
-    /// The time of the path, which on a person's visit is the person's (`real`).
+    /// The time of the path.
     ///
-    /// Residual, elsewhere: it moves with each time it is asked for, and by what the event loop adds, and not by the work between. The
+    /// Residual: it moves with each time it is asked for, and by what the event loop adds, and not by the work between. The
     /// diff that gives the path its count of work adds that; until then two times around a long computation are nearly one.
     pub fn now(&self, mem: &mut Mem) -> f64 {
         (self.clock(mem) + self.skew).floor()
@@ -239,10 +239,7 @@ impl Interpreter<'_> {
     pub fn clock(&self, mem: &mut Mem) -> f64 {
         const EACH: f64 = 1.0 / 64.0;
         let path: &mut Path = mem.edit(self.path);
-        path.time = match self.real.is_finite() {
-            true => path.time.max(self.real),
-            false => path.time + EACH,
-        };
+        path.time = (path.time + EACH).max(self.real);
         path.time
     }
 }

@@ -5,7 +5,7 @@ use renderer_content::store::Name;
 use renderer_css::matching::{Elements, Matching};
 use renderer_css::pseudo::State;
 use renderer_css::selector::Selectors;
-use renderer_dom::{Attributes, Kind, Node, QName, Tree, flag, focus, node};
+use renderer_dom::{Attributes, Kind, Node, QName, Tree, flag, node};
 use renderer_heap::{Heap, Mem, Ref, World};
 use renderer_html::{Html, Parser, Rest, Start};
 use renderer_js::store::Store;
@@ -167,8 +167,6 @@ impl Elements for Plain<'_> {
                     self.is_one_of(r, &["input"]) && ["checkbox", "radio"].contains(&kind.as_str());
                 input && self.attribute(r, "checked").is_some()
             }
-            State::Focus => focus::is(self.mem, r),
-            State::FocusWithin => focus::is_within(self.store, self.mem, r),
             _ => false,
         }
     }
