@@ -22,7 +22,7 @@ use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand, drifts};
 use crate::stands::{self, Examples};
 use crate::trail::{self, Trail};
-use crate::uncalled::Uncalled;
+use crate::uncalled::{Uncalled, is_arguments};
 use crate::way::Acting;
 use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
@@ -30,7 +30,6 @@ use renderer_heap::{Heap, Root, Value, World};
 use renderer_js::assumed::words;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::object::Row;
-use renderer_js::spot::is_of_code;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{interpret, machine, pattern, text};
@@ -1240,7 +1239,6 @@ impl<'s> Explorer<'s> {
                 | Rest::Acts(_)
                 | Rest::Missed(_) => {}
                 Rest::Gave => self.gave(&mut here),
-                Rest::Whose(value) => self.says_whose(&here, value),
                 Rest::Ask(asked) => {
                     if !self.asked(&mut here, asked, false) {
                         break false;
@@ -1665,7 +1663,6 @@ impl<'s> Explorer<'s> {
                 },
                 Rest::Missed(what) => here.way.missed = Some(what),
                 Rest::Gave => self.gave(&mut here),
-                Rest::Whose(value) => self.says_whose(&here, value),
                 Rest::Acts(by) => {
                     if !self.acts_by(&mut here, by) {
                         return self.loses(here);
@@ -1853,7 +1850,7 @@ impl<'s> Explorer<'s> {
     fn is_made(&self, way: &mut Way, source: Name) -> bool {
         let name = self.store.text(source).to_string();
         let Some((id, to)) = replied_to(&name).filter(|_| !name.starts_with(STATUS)) else {
-            return is_of_code(&name);
+            return is_arguments(&name);
         };
         if way.made.iter().any(|made| made.id == id) {
             return true;

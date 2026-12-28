@@ -6,9 +6,9 @@ use crate::builtins::{Call, Home, Role, Run, Stop};
 use crate::codes;
 use crate::convert;
 use crate::interpret::{Interpreter, Leave, Rest};
-use crate::machine::{self, A, B, C, D, Machine, Next, OWN, Step, native, operands};
+use crate::machine::{self, A, B, C, D, Machine, Next, Step, native, operands};
 use crate::need;
-use crate::object::{Class, Elements, Object, ObjectValue, Row, function, tag};
+use crate::object::{Class, Elements, Object, ObjectValue, Row, function};
 use crate::operate::{self, Fault};
 use crate::property::{Got, Key};
 use crate::reads::{self, Read};
@@ -158,10 +158,7 @@ impl<'s> Interpreter<'s> {
                         call.callee = known;
                         continue;
                     }
-                    if call.constructs()
-                        || self.is_of_page(mem, call.callee)
-                        || spot::is_of_scope(self.store, mem, call.callee)
-                    {
+                    if call.constructs() || self.is_of_page(mem, call.callee) {
                         let row = call.arguments.row(mem);
                         let given = [call.callee, call.this, call.new_target, row];
                         return Leave::Call(Machine::CallUnknown, operands(given));
@@ -211,11 +208,6 @@ impl<'s> Interpreter<'s> {
                     let row = call.arguments.row(mem);
                     let given = [call.callee, call.this, call.new_target, row];
                     return Leave::Call(Machine::ProxyCall, operands(given));
-                }
-                Class::Json if spot::is_of_scope(self.store, mem, call.callee) => {
-                    let row = call.arguments.row(mem);
-                    let given = [call.callee, call.this, call.new_target, row];
-                    return Leave::Call(Machine::CallUnknown, operands(given));
                 }
                 _ => return self.not_callable(mem, &call),
             }
@@ -988,39 +980,9 @@ pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
     }
 }
 
-/// The host's call that asks which function of the page it is that a name is called by which nothing says: a `Row` of it and its `this`, or
-/// undefined.
-pub const WHOSE: &str = "whose";
-
 /// Calls an unknown whose example is a function of the page, or makes an object by one: the path is asked whether it is that function. The
 /// function, `this`, new.target and a `Row` of the arguments.
-///
-/// One that stands in the scopes around a function that nobody made is the page's own that has its name, where the host says one, and else gives
-/// a member `()` of it, which is sought as all else there is. It is taken to do nothing then, and to give the same at each call.
 pub fn call_of_page(s: &mut Step<'_, '_>) -> Next {
-    match s.stage() {
-        0 if spot::is_of_scope(s.interpreter.store, s.mem, s.at(A)) => {
-            let whose = Value::name(s.interpreter.store.name(WHOSE).0);
-            return s.run(Machine::Host, [whose, s.at(A)], OWN, 1);
-        }
-        1 => {
-            let own = s.at(OWN).as_handle::<{ tag::STATE }, Row>();
-            let own = own.map(|own| *s.mem.get(own).cells);
-            let own = own.filter(|_| s.at(C) == Value::UNDEFINED);
-            if let Some([callee, this]) = own.map(|own| [0, 1].map(|i| own.get(s.mem, i))) {
-                return Next::Tail(Invoke {
-                    callee: callee.expect("a function"),
-                    this: this.expect("and what has it"),
-                    new_target: Value::UNDEFINED,
-                    arguments: Args::of_row(s.mem, s.at(D)),
-                });
-            }
-            let gives = s.interpreter.store.name("()");
-            return s.get_name(s.at(A), gives, OWN, 2);
-        }
-        2 => return Next::Return(s.at(OWN)),
-        _ => {}
-    }
     let (callee, this, row) = (s.at(A), s.at(B), s.at(D));
     let new_target = s.at(C);
     let example = unknown::example(s.mem, callee);

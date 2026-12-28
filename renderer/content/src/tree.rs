@@ -1,7 +1,6 @@
 //! What a text says: the parser's result and the compiler's input. Nodes are numbers into one table, children before
 //! their parents, so that a pass over a tree of any depth is a loop.
 
-use crate::code::Form;
 use crate::code::{Compare, Math};
 use crate::store::Name;
 use renderer_regexp::Program;
@@ -463,17 +462,6 @@ pub struct Function {
 }
 
 impl Function {
-    /// What a value of it is made as.
-    pub fn form(&self) -> Form {
-        match (self.generator, self.is_async) {
-            (true, false) => Form::Generator,
-            (true, true) => Form::AsyncGenerator,
-            (false, true) => Form::Async,
-            (false, false) if self.kind == FunctionKind::Normal => Form::Normal,
-            (false, false) => Form::Plain,
-        }
-    }
-
     /// Whether it has [[Construct]]: ECMAScript §10.2.5 MakeConstructor and §10.2.6 MakeClassConstructor.
     pub fn constructs(&self) -> bool {
         match self.kind {

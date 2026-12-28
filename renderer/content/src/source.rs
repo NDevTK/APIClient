@@ -2,7 +2,7 @@
 //! `Function.prototype.toString` is a slice of it.
 
 use crate::store::{Name, Store};
-use crate::tree::{At, Export, FunctionKind, Meaning, Node, ScopeKind, Tree};
+use crate::tree::{Export, FunctionKind, Node, ScopeKind, Tree};
 use renderer_base::{Text, Work};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
@@ -158,17 +158,6 @@ pub enum Own {
     Object(u32),
 }
 
-/// What the text gives a binding first.
-#[derive(Clone, Copy, Debug)]
-pub struct First {
-    /// The node of the value, or 0 for one that is taken from another.
-    pub value: At,
-    /// The name of the property that it is taken from, or its own.
-    pub name: Name,
-    /// Whether the text writes it anywhere else.
-    pub is_written: bool,
-}
-
 /// A text that was read.
 #[derive(Debug)]
 pub struct Source {
@@ -183,8 +172,6 @@ pub struct Source {
     /// Of a text with a direct `eval`: its bindings by their scopes and names.
     named: OnceLock<HashMap<(u32, Name), u32>>,
     exported: OnceLock<HashMap<Name, usize>>,
-    /// What the text gives each binding first, once someone asks.
-    first: OnceLock<HashMap<u32, First>>,
     /// Where each line begins, once someone asks for one.
     lines: OnceLock<Vec<u32>>,
     said: OnceLock<Option<String>>,
@@ -262,7 +249,6 @@ impl Source {
             bound: OnceLock::new(),
             named: OnceLock::new(),
             exported: OnceLock::new(),
-            first: OnceLock::new(),
             lines: OnceLock::new(),
             said: OnceLock::new(),
             whole: OnceLock::new(),
@@ -286,83 +272,6 @@ impl Source {
             bindings.map(|(of, at)| ((of.scope, of.name), at)).collect()
         });
         names.get(&(scope, name)).copied()
-    }
-
-    /// What a declaration in the text gives the binding.
-    pub fn first(&self, binding: u32) -> Option<First> {
-        let all = self.first.get_or_init(|| {
-            let tree = &self.tree;
-            let declared = tree.nodes.iter().filter_map(|node| match node {
-                Node::Declare { target, value } => Some((*target, *value)),
-                _ => None,
-            });
-            let functions = tree.scopes.iter().flat_map(|scope| scope.functions.iter());
-            let mut all = HashMap::new();
-            let mut left: Vec<(At, At, Option<Name>)> = Vec::new();
-            for (target, value) in declared.chain(functions.copied()) {
-                left.push((target, value, None));
-                while let Some((target, value, key)) = left.pop() {
-                    match tree.node(tree.bare(target)) {
-                        Node::Identifier {
-                            name,
-                            meaning: Meaning::Binding(binding),
-                        } => {
-                            let name = key.unwrap_or(name);
-                            all.entry(binding).or_insert(First {
-                                value,
-                                name,
-                                is_written: false,
-                            });
-                        }
-                        Node::Default { target, .. } => left.push((target, 0, key)),
-                        Node::Property { key, value, .. } => {
-                            let key = match tree.node(key) {
-                                Node::Text(name) | Node::Identifier { name, .. } => Some(name),
-                                _ => None,
-                            };
-                            left.push((value, 0, key));
-                        }
-                        Node::ArrayPattern(list) | Node::ObjectPattern(list) => {
-                            let parts = tree.items(list).iter();
-                            left.extend(parts.map(|part| (*part, 0, None)));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            for node in &tree.nodes {
-                let (Node::Assign { target, .. }
-                | Node::Compound { target, .. }
-                | Node::LogicalAssign { target, .. }
-                | Node::Update { target, .. }) = node
-                else {
-                    continue;
-                };
-                left.push((*target, 0, None));
-                while let Some((target, ..)) = left.pop() {
-                    match tree.node(tree.bare(target)) {
-                        Node::Identifier {
-                            meaning: Meaning::Binding(binding),
-                            ..
-                        } => {
-                            if let Some(of) = all.get_mut(&binding) {
-                                of.is_written = true;
-                            }
-                        }
-                        Node::Default { target, .. } | Node::Rest(target) => {
-                            left.push((target, 0, None));
-                        }
-                        Node::Property { value, .. } => left.push((value, 0, None)),
-                        Node::ArrayPattern(list) | Node::ObjectPattern(list) => {
-                            left.extend(tree.items(list).iter().map(|part| (*part, 0, None)));
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            all
-        });
-        all.get(&binding).copied()
     }
 
     /// The export of a name, among those that name one.

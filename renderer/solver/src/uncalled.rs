@@ -4,11 +4,10 @@
 use crate::act::{Act, Does, Next, Stands};
 use crate::explorer::{Explorer, Here, Waiting};
 use crate::in_place::{Ground, InPlace, name_of};
-use crate::inside::{Asked, Inside};
 use crate::queue::{Arm, Queue, To};
 use crate::sources::Source;
 use crate::stand::Stand;
-use crate::tally::{AGAIN, ELSEWHERE, HOLDS, IN_PLACE, INSIDE, Stage, Tally, names_at};
+use crate::tally::{AGAIN, ELSEWHERE, HOLDS, IN_PLACE, Stage, Tally, names_at};
 use crate::way::Way;
 use renderer_base::{Text, json};
 use renderer_content::code::{Compare, Op};
@@ -17,7 +16,7 @@ use renderer_heap::{Ref, Value};
 use renderer_js::closures::{Closure, closures};
 use renderer_js::interpret;
 use renderer_js::property::Key;
-use renderer_js::spot::{self, ARGUMENTS, SCOPE, Sort, Spot, is_of_code};
+use renderer_js::spot::{self, Sort, Spot};
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{self, Question, as_unknown};
 use renderer_page::source::replied;
@@ -42,9 +41,6 @@ pub(crate) struct Called {
     pub name: Option<Name>,
     /// Where a call in the place of another made it, how far that one was by then.
     pub by: Option<Stage>,
-    /// The code of one that nobody made, where that is called and `closure` is any other of its text, and which functions of the page led to
-    /// requests by then.
-    pub inside: Option<(u32, Rc<Asked>)>,
 }
 
 /// Where a function stands: the script, by the number of its first code, and the unit that it begins at.
@@ -101,8 +97,6 @@ pub(crate) enum For {
     Again,
     /// The same of one that names an address, at the moment of this number.
     NamesAgain(usize),
-    /// Nobody made it, and it calls one that sent what it was given: see `inside.rs`.
-    Inside,
     /// It stands behind, or before, one whose call led to a request, with so many between them that led to none.
     Beside { misses: u32, is_behind: bool },
 }
@@ -129,7 +123,6 @@ pub(crate) struct Uncalled {
     /// Where each of these begins, by the script, and whether it names one itself.
     pub naming: HashMap<u32, HashMap<u32, bool>>,
     pub in_place: InPlace,
-    pub inside: Inside,
     /// Where one that led to a request has another beside it: how many led to none on the way there.
     beside: BTreeSet<(u32, Place, bool)>,
 }
@@ -162,10 +155,12 @@ impl For {
             For::InPlace => IN_PLACE,
             For::Elsewhere => ELSEWHERE,
             For::Again => AGAIN,
-            For::Inside => INSIDE,
         }
     }
 }
+
+/// What the source of a function's arguments is called, before the function.
+const ARGUMENTS: &str = "arguments of ";
 
 /// What the language asks of any object, or finds above it: no member of what somebody gives a function as data.
 const METHODS: [&str; 9] = [
@@ -182,6 +177,11 @@ const METHODS: [&str; 9] = [
 
 /// How many records a walk through a world looks at for a unit of work.
 const LOOKS: u64 = 4;
+
+/// Whether the source is what a function was given that nothing was seen to call.
+pub(crate) fn is_arguments(name: &str) -> bool {
+    name.starts_with(ARGUMENTS)
+}
 
 impl Uncalled {
     /// The next: of one that is far from all that were called, and of one beside a function that led to a request, that of which more is said.
@@ -212,7 +212,6 @@ impl Uncalled {
             names.map(|(moment, all)| (For::Names(*moment), all.first().expect("one is left").1));
         let holds = self.holds.first().map(|(_, place)| (For::Holds, *place));
         let elsewhere = self.in_place.next();
-        let inside = self.inside.next().map(|place| (For::Inside, place));
         let value =
             |(why, place): &(For, Place)| tally.value(Stage::of(self.kind(*why, *place), false, 0));
         let all = itself
@@ -220,15 +219,14 @@ impl Uncalled {
             .chain(names)
             .chain(holds)
             .chain(beside)
-            .chain(elsewhere)
-            .chain(inside);
+            .chain(elsewhere);
         all.max_by(|a, b| value(a).total_cmp(&value(b)))
     }
 
     /// What is counted of its calls: those of one that names an address by themselves, whatever they are made for.
     pub fn kind(&self, why: For, place: Place) -> usize {
         match is_naming(&self.naming, place) {
-            _ if why.is_again() || why == For::Inside => why.kind(),
+            _ if why.is_again() => why.kind(),
             Some(true) => names_at(self.found_at[&place], false),
             Some(false) => HOLDS,
             None => why.kind(),
@@ -348,24 +346,16 @@ impl Called {
     /// What a path with this call is there for.
     pub fn to(&self) -> To {
         match self.instead {
-            None if self.inside.is_some() => To::Inside(self.code()),
             None if self.is_again => To::Again(self.closure.code, self.ground),
             None => To::Call(self.closure.code),
             Some(other) => To::InPlace(self.closure.code, other),
         }
     }
 
-    /// The function that is called.
-    pub fn code(&self) -> u32 {
-        self.inside.as_ref().map_or(self.closure.code, |of| of.0)
-    }
-
-    /// The same, for a person.
+    /// The function, for a person.
     pub fn words(&self, store: &Store) -> String {
         let source = store.text(self.source).to_string();
-        let own = [ARGUMENTS, SCOPE].into_iter();
-        let mut own = own.filter_map(|begins| source.strip_prefix(begins));
-        own.next().expect("the source of a call").to_owned()
+        source[ARGUMENTS.len()..].to_owned()
     }
 }
 
@@ -374,8 +364,7 @@ impl Explorer<'_> {
     /// from here.
     pub(crate) fn finds_uncalled(&mut self, here: &mut Here, stands: Stands) {
         let is_loaded = stands == Stands::Over || self.pages.is_loaded(&self.world);
-        let is_inside = here.way.called().is_some_and(|of| of.inside.is_some());
-        if !self.calls_uncalled || !here.way.is_new || !is_loaded || is_inside {
+        if !self.calls_uncalled || !here.way.is_new || !is_loaded {
             return;
         }
         if here.is_visits() {
@@ -451,7 +440,6 @@ impl Explorer<'_> {
 
     /// These were found in the world of this base.
     pub(crate) fn wait_to_be_called(&mut self, found: Vec<Closure>, base: usize, moment: usize) {
-        self.reads_callers(&found, base);
         let mut has_futile = false;
         let mut places: Vec<Place> = Vec::new();
         for closure in found {
@@ -535,10 +523,6 @@ impl Explorer<'_> {
                 return None;
             };
             match why {
-                For::Inside => match self.calls_inside(place) {
-                    None => continue,
-                    path => return path,
-                },
                 _ if !why.is_again() => {}
                 _ => match self.calls_on(why) {
                     None => continue,
@@ -576,8 +560,7 @@ impl Explorer<'_> {
             name,
         } = waits;
         Called {
-            source: self.source_of(ARGUMENTS, closure.code),
-            inside: None,
+            source: self.arguments_of(closure.code),
             closure,
             place,
             instead: None,
@@ -627,11 +610,6 @@ impl Explorer<'_> {
             return;
         }
         let called = here.way.called().expect("just seen");
-        if called.inside.is_some() {
-            let arm = self.queue.arm(called.to());
-            self.queue.has_asked(arm);
-            return self.waits_to_call();
-        }
         // Without that one it would not be there.
         if let Some(stage) = called.by {
             self.queue.tally.counts_request(stage);
@@ -647,15 +625,15 @@ impl Explorer<'_> {
         self.waits_to_call();
     }
 
-    /// What the source of its arguments is called, or of what is around it too.
-    pub(crate) fn source_of(&self, begins: &str, code: u32) -> Name {
+    /// What the source of its arguments is called.
+    fn arguments_of(&self, code: u32) -> Name {
         let (source, number) = self.store.source_of(code);
         let function = &source.tree.functions[number as usize];
         let (line, column) = source.position(function.from);
         let name = self.store.text(function.name).to_string();
         let name = if name.is_empty() { "a function" } else { &name };
         let script = self.store.source_number(code);
-        let of = format!("{begins}{name} at {line}:{column} of script {script}");
+        let of = format!("{ARGUMENTS}{name} at {line}:{column} of script {script}");
         self.store.name(&of)
     }
 
@@ -713,7 +691,7 @@ impl Explorer<'_> {
         let (store, mem, way) = (self.store, &self.world.mem, &here.way);
         let is_full = |source: Name| {
             let name = store.text(source).to_string();
-            is_of_code(&name) || way.is_kept && replied(&name).is_some()
+            is_arguments(&name) || way.is_kept && replied(&name).is_some()
         };
         let is_open = |v: Value| {
             let spot = spot::of(mem, v);
@@ -784,8 +762,7 @@ impl Explorer<'_> {
             return false;
         };
         here.way.placed = self.world.now();
-        let inside = called.inside.as_ref().map(|of| of.0);
-        self.pages.call(&mut self.world, &of, called.source, inside);
+        self.pages.call(&mut self.world, &of, called.source);
         here.way.requests.sets_aside();
         here.way.force();
         true

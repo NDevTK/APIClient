@@ -508,28 +508,6 @@ fn all_parts(script: &str) -> Vec<[String; 3]> {
     explorer.records.iter().map(parts).collect()
 }
 
-/// A function that sends what it is given says no field. Who calls it does, in a function that nobody made since what it stands in is behind a
-/// guard: the scopes around that are made up, but for the functions that they name and for what is written once.
-#[test]
-fn who_calls_one_that_sends_what_it_is_given_says_its_fields() {
-    let script = "const client = { cards: { add: (id, body) => fetch('cards/' + id, { method: 'POST', body: JSON.stringify(body) }) },
-              rows: { add: (id, body) => fetch('rows/' + id, { method: 'POST', body: JSON.stringify(body) }) } };
-        const clean = text => text.trim();
-        window.start = async () => { const { api: t, flags } = await inject('api'); const title = ref(''), kind = 'card';
-            const base = () => t.base();
-            const save = async (size) => { if (!flags.can_save) return; await t.log(); t.cards.add(base().id, { kind, title: clean(title.value), size }); };
-            expose(save); };";
-    let all = all_parts(script);
-    let cards = all.iter().filter(|[_, to, _]| to.contains("cards"));
-    let bodies: Vec<&str> = cards.map(|[.., body]| &body[..]).collect();
-    assert!(
-        bodies.contains(&r#"{"kind":"card","title":"{}","size":{}}"#),
-        "{all:#?}"
-    );
-    let mut rows = all.iter().filter(|[_, to, _]| to.contains("rows"));
-    assert!(rows.all(|[.., body]| !body.contains("kind")), "{all:#?}");
-}
-
 /// A client asks every body for the members that some have, whatever this one is: none of them is a field of it. One is that the page puts
 /// there, and one whose value it compares with its own.
 #[test]
@@ -591,12 +569,4 @@ fn a_timer_that_comes_to_nothing_holds_up_no_other_lane() {
     }
     let count = explorer.threw.len();
     assert!(count < 100_000, "{count} throws");
-}
-
-/// What the page puts beside all that it was given is its own field, though that may have another value for it.
-#[test]
-fn what_stands_beside_all_that_was_given_is_a_field() {
-    let script = "window.a = given => fetch('x', { method: 'POST', body: JSON.stringify({ dry: !0, size: 3, ...given }) })";
-    let all = all_parts(script);
-    assert_eq!(all[0][2], r#"{"dry":true,"size":3}"#);
 }

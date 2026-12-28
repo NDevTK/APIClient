@@ -1,9 +1,9 @@
 //! Literals of objects, arrays and templates, and functions as values.
 
 use super::{Emitter, Task};
-use renderer_content::code::{Literal, Math, Member, Op, Prefix, Reg};
+use renderer_content::code::{Form, Literal, Math, Member, Op, Prefix, Reg};
 use renderer_content::store::Name;
-use renderer_content::tree::{At, Declared, List, Node, PropertyKind};
+use renderer_content::tree::{At, Declared, FunctionKind, List, Node, PropertyKind};
 use renderer_heap::Value;
 
 /// Properties of a literal that are made at once, each value in a cell.
@@ -11,7 +11,14 @@ const AT_ONCE: u32 = 60;
 
 impl Emitter<'_> {
     pub(super) fn closure(&mut self, function: u32, to: Reg) {
-        let form = self.script.functions[function as usize].form();
+        let of = &self.script.functions[function as usize];
+        let form = match (of.generator, of.is_async) {
+            (true, false) => Form::Generator,
+            (true, true) => Form::AsyncGenerator,
+            (false, true) => Form::Async,
+            (false, false) if of.kind == FunctionKind::Normal => Form::Normal,
+            (false, false) => Form::Plain,
+        };
         self.emit(Op::Closure {
             to,
             form,

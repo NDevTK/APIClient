@@ -82,9 +82,6 @@ const STATUS: &str = "status of ";
 /// What the name of the arguments of a function that nothing was seen to call has before the function and its place.
 const ARGUMENTS: &str = "arguments of ";
 
-/// The same, of the arguments and all that is around a function which nobody made.
-const SCOPE: &str = "scope of ";
-
 /// What a parameter of the page's query has before its name, where a source is told by that.
 const PARAMETER: &str = "location.search?";
 
@@ -125,12 +122,6 @@ pub fn source(name: &str, origin: &str) -> String {
     }
     if let Some(function) = name.strip_prefix(ARGUMENTS) {
         return format!("what `{}` is called with", called(function));
-    }
-    if let Some(function) = name.strip_prefix(SCOPE) {
-        return format!(
-            "a variable of `{}`, which no path of the page came to",
-            called(function)
-        );
     }
     if let Some(field) = name.strip_prefix(TYPED) {
         return format!("what a person types in {field}");
@@ -179,9 +170,6 @@ pub fn short_source(name: &str, origin: &str) -> String {
     }
     if let Some(function) = name.strip_prefix(ARGUMENTS) {
         return format!("argument of `{}`", called(function));
-    }
-    if let Some(function) = name.strip_prefix(SCOPE) {
-        return format!("variable of `{}`", called(function));
     }
     let filled = [TYPED, CHOSEN];
     if let Some(field) = filled.iter().find_map(|how| name.strip_prefix(how)) {
@@ -310,10 +298,6 @@ mod tests {
             (
                 "arguments of getUser at 3:17 of script 4",
                 "what `getUser` is called with",
-            ),
-            (
-                "scope of save at 3:17 of script 4",
-                "a variable of `save`, which no path of the page came to",
             ),
             ("message 1", "a message another site posts"),
             ("message 1 origin", "the site that posts a message"),

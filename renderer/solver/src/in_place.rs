@@ -231,7 +231,7 @@ impl Explorer<'_> {
     /// The path of a call by itself had its first turn, or ended, and the function asked for nothing.
     pub(crate) fn wants_place(&mut self, here: &Here, is_over: bool) {
         let called = here.way.called().expect("a path of a call");
-        if called.is_again || called.inside.is_some() {
+        if called.is_again {
             return;
         }
         let called = (**called).clone();

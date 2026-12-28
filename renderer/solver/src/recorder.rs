@@ -773,7 +773,7 @@ fn knows(named: &Named<'_>, run: &Run) -> Knows {
         of.called = names.next().map(str::to_owned);
         return of;
     };
-    let (script, number) = store.source_of(called.code());
+    let (script, number) = store.source_of(called.closure.code);
     let parameter = stands::parameter(store, &script.tree, number, pointer);
     of.called = parameter.called;
     let default = parameter.default;
@@ -858,9 +858,6 @@ impl Explorer<'_> {
         }
         let record = self.states(way, told, (next, number), true);
         self.keeps_recipe(here, asked, &record);
-        if let Some(called) = here.way.called().cloned() {
-            self.asks_callers(&called, &record);
-        }
         self.records.push(record);
         brings
     }

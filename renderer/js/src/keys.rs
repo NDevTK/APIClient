@@ -366,17 +366,12 @@ pub fn enumerate(s: &mut Step<'_, '_>) -> Next {
 
 /// An object that a text of JSON spells is copied over another. What the text lacks stays as the target has it, and another text has it: what the
 /// target has as nothing yet or as a true or false, such as the settings that a page begins with, is that member's from now on. Any other value
-/// is what the page has to say, as the address of a request that it copies a caller's options over, and is taken not to be covered. What the
-/// page's own code gives a function covers nothing: `{ dry: true, ...given }` is there for who does not say it.
+/// is what the page has to say, as the address of a request that it copies a caller's options over, and is taken not to be covered.
 ///
 /// Residual. Not covered: an object or an array of the target, and a target that is a dictionary. The next diff builds: the same for an object,
 /// whose members are then those of the text's. Absence shows as: a page that keeps its settings in groups, of which no path has another.
 pub fn covers(s: &mut Step<'_, '_>, target: Ref<Object>, from: Ref<Object>) {
     if !s.mem.get(from).is(Class::Json) || s.mem.get(target).shape() == DICTIONARY {
-        return;
-    }
-    let source = spot::source(s.interpreter.store, s.mem, Value::object(from));
-    if source.is_some_and(|name| spot::is_of_code(&name)) {
         return;
     }
     for kept in (s.interpreter).shape_keys(s.mem, target, ALL | VISIBLE, false) {

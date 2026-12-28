@@ -3,17 +3,13 @@
 use crate::tasks;
 use renderer_heap::{List, Value};
 use renderer_js::builtins::promise;
-use renderer_js::inside;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
-use renderer_js::object::{ObjectValue, Row};
+use renderer_js::object::Row;
 use renderer_js::store::{Name, Store};
 
 /// Calls the function in `A` with this `this` in `B` and so many arguments as `D` says, or constructs with it where that is less than none.
 /// The arguments are the members `1`, `2` and so on of what the JSON text says that the source of the name in `C` holds, so that any of them
 /// may be anything that JSON spells. Nobody hears what it throws or rejects: no listener of the page asked for the call.
-///
-/// `B` may be the number of the code of a function that nobody made. Then `A` is any function of the same text, and that one is made beside it,
-/// with what the source says for the names around it and its `this`: see `renderer_js::inside`.
 ///
 /// Residual. Not covered: an argument that is a function or an object of the page's, and the class whose method it is where nobody made an
 /// object of it. The next diff builds: arguments of the sorts that calls of functions of the same shape were seen to give. Absence shows as:
@@ -35,14 +31,6 @@ pub fn call(s: &mut Step<'_, '_>) -> Next {
             s.run(Machine::ReadJson, [s.at(GIVEN)], GIVEN, 2)
         }
         2 => {
-            if let Some(code) = s.at(B).as_int() {
-                let (beside, given) = (s.object(A), s.at(GIVEN));
-                let made = s.interpreter.make_inside(s.mem, beside, code as u32, given);
-                let this = s.interpreter.store.name("this");
-                let this = inside::member(s.interpreter, s.mem, given, this);
-                s.set(A, Value::object(made));
-                s.set(B, this);
-            }
             let list = Row::at(s.at(LIST));
             let has = s.mem.get(list).cells.len() as i32;
             if has < count {
