@@ -23,7 +23,7 @@ use crate::spot;
 use crate::store::{ACCESSOR, CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
-use renderer_base::{Text, Work};
+use renderer_base::{Text, Work, zz};
 use renderer_content::code::{Code, Compare, Math, Op, Reg, SPREADS, cell};
 use renderer_content::source::Entry;
 use renderer_heap::{Cells, FRAME, List, Mem, Ref, Stack, Value};
@@ -426,6 +426,38 @@ impl<'s> Interpreter<'s> {
         r
     }
 
+    pub fn zz_seen(&self, site: usize) -> (ShapeId, bool, u32) {
+        let seen = &self.seen[site];
+        (seen.shape, seen.how != How::Nothing, seen.cell)
+    }
+    pub fn zz_property(&self, mem: &Mem, r: Ref<Object>, got: &Got, before: (ShapeId, bool, u32), site: usize) {
+        let object = mem.get(r);
+        let shape = object.shape();
+        let class = object.class();
+        match got {
+            Got::Getter(_) => { zz::n(10); return zz::n(if shape == DICTIONARY { 11 } else { 12 }); }
+            Got::Absent => { zz::n(13); return zz::n(if shape == DICTIONARY { 14 } else if class == Class::Ordinary { 15 } else { 16 }); }
+            Got::Proxy(_) | Got::Ask(_) => return zz::n(17),
+            Got::Value(_) => {}
+        }
+        if shape == DICTIONARY {
+            return zz::n(18);
+        }
+        let now = self.seen[site];
+        if now.shape != shape || now.how == How::Nothing {
+            // An own cell of the object or what lies deeper.
+            return zz::n(match class { Class::TypedArray | Class::Namespace | Class::NamedElement => 19, _ => 20 });
+        }
+        if before.0 == NO_SHAPE {
+            zz::shapes(site, shape.0);
+            return zz::n(21);
+        }
+        if before.0 == shape && before.1 {
+            return zz::n(22);
+        }
+        let (many, ago) = zz::shapes(site, shape.0);
+        zz::n(match (many, ago) { (_, 1 | 2) => 23, (_, 3 | 4) => 24, (_, 0) if many <= 4 => 25, (_, 0) => 27, _ => 26 });
+    }
     /// `Interpreter::get` of a name, and what the site remembers of it.
     #[inline(never)]
     pub fn get_at(&mut self, mem: &mut Mem, from: Ref<Object>, name: Name, site: usize) -> Got {
@@ -1075,6 +1107,7 @@ impl<'s> Interpreter<'s> {
             }
             left -= 1;
             let op = code.ops[pc];
+            zz::n(5);
             pc += 1;
             match op {
                 Op::Move { to, from } => at!(to) = at!(from),
@@ -1537,6 +1570,7 @@ impl<'s> Interpreter<'s> {
                                 _ => None,
                             };
                             if let Some(value) = found.filter(|v| *v != Value::HOLE) {
+                                zz::n(match seen.how { How::Own => 1, How::First => 2, _ => 3 });
                                 at!(to) = value;
                                 continue;
                             }
@@ -1545,6 +1579,7 @@ impl<'s> Interpreter<'s> {
                         {
                             let elements = mem.get(array_elements(object));
                             if elements.spot.is_none() {
+                                zz::n(4);
                                 at!(to) = Value::number(f64::from(elements.length));
                                 continue;
                             }
@@ -1570,6 +1605,7 @@ impl<'s> Interpreter<'s> {
                             let is_near = match object.near_mut(seen.cell) {
                                 Some(cell) => {
                                     *cell = value;
+                                    zz::n(if seen.how == How::Added { 71 } else { 70 });
                                     true
                                 }
                                 None => false,
@@ -1585,6 +1621,11 @@ impl<'s> Interpreter<'s> {
                         }
                     }
                     let name = code.sites[site as usize].name;
+                    if let Some(r) = into.as_object() {
+                        let (object, seen) = (mem.get(r), self.seen[slot]);
+                        let far = object.shape() == seen.shape && object.near(seen.cell).is_none();
+                        zz::n(if object.shape() == DICTIONARY { 72 } else if object.shape() == seen.shape { if far { 73 } else { 74 } } else if seen.how == How::Nothing { 75 } else { 76 });
+                    } else { zz::n(77); }
                     done!(self.set_property(mem, into, name, value, slot, code.strict));
                     made!();
                 }
@@ -1597,9 +1638,26 @@ impl<'s> Interpreter<'s> {
                         if let Some(v) = list.get(mem, index as u32)
                             && v != Value::HOLE
                         {
+                            zz::n(90);
                             at!(to) = v;
                             continue;
                         }
+                    }
+                    {
+                        let base = match from.as_object() {
+                            _ if text::is_text(from) => 91,
+                            None => 97,
+                            Some(r) => match mem.get(r).class() {
+                                Class::Array => 92,
+                                Class::TypedArray => 93,
+                                Class::Ordinary | Class::Function if mem.get(r).shape() == DICTIONARY => 94,
+                                Class::Ordinary | Class::Function => 95,
+                                Class::NamedElement => 98,
+                                Class::Element => 99,
+                                _ => 96,
+                            },
+                        };
+                        zz::n(base + if key.as_number().is_some() { 0 } else if key.as_name().is_some() { 10 } else { 20 });
                     }
                     at!(to) = done!(self.item(mem, from, key));
                     made!();
@@ -1616,10 +1674,20 @@ impl<'s> Interpreter<'s> {
                                 .get(mem, index as u32)
                                 .is_some_and(|v| v != Value::HOLE)
                         {
+                            zz::n(130);
                             list.set(mem, index as u32, value);
                             continue;
                         }
                     }
+                    zz::n(match into.as_object() {
+                        None => 131,
+                        Some(r) => match mem.get(r).class() {
+                            Class::Array => 132,
+                            Class::TypedArray => 133,
+                            _ if mem.get(r).shape() == DICTIONARY => 134,
+                            _ => 135,
+                        },
+                    } + if key.as_number().is_some() { 0 } else { 10 });
                     done!(self.set_item(mem, into, key, value, code.strict));
                     made!();
                 }
@@ -1930,6 +1998,7 @@ impl<'s> Interpreter<'s> {
                         let outer = object.own_cell(function::ENVIRONMENT);
                         let called = made_code!(id.expect("a function has its code"));
                         if !called.plain || self.leaves_realm(mem, object) {
+                            zz::n(if self.leaves_realm(mem, object) { 151 } else if called.rest != 0 { 152 } else if called.arguments != 0 { 153 } else { 154 });
                             invoke!(from, count, at!(from + 1), Value::UNDEFINED);
                         }
                         at!(cell::PC) = Value::int(pc as i32);
@@ -1937,6 +2006,8 @@ impl<'s> Interpreter<'s> {
                             frame = stack.frame();
                             invoke!(from, count, at!(from + 1), Value::UNDEFINED);
                         }
+                        zz::n(150);
+                        self.zz_called(mem, r.expect("it is one"));
                         code = called;
                         pc = 0;
                         let given = 2 + count.min(code.parameters) as usize;
@@ -1961,7 +2032,10 @@ impl<'s> Interpreter<'s> {
                         let first = from as usize + 1;
                         let given = &frame[first..first + 1 + count as usize];
                         let undefined = Value::UNDEFINED;
+                        let number = object.own_cell(function::CODE).as_int().expect("one") as usize;
                         let made = self.run_native(mem, r, given[0], undefined, &given[1..]);
+                        zz::n(match &made { Ok(Some(_)) => 160, Ok(None) => 161, Err(_) => 162 });
+                        zz::n(if matches!(made, Ok(Some(_))) { 1000 + number } else { 8600 + number });
                         if !self.wants_place.get().is_none() {
                             at!(cell::PC) = Value::int(pc as i32);
                             self.place_of_step(mem, stack);
@@ -1975,6 +2049,7 @@ impl<'s> Interpreter<'s> {
                         made!();
                         continue;
                     }
+                    zz::n(match object { None => 170, Some(o) => match o.class() { Class::Bound => 171, Class::Native => 172, Class::Proxy => 173, _ => 174 } });
                     if object.is_none_or(|o| !o.is_callable()) {
                         callable!(callee, false);
                     }
@@ -2014,6 +2089,8 @@ impl<'s> Interpreter<'s> {
                     let room = called.this_room.max(2) as usize;
                     let (this, _) =
                         Object::make(mem, Class::Ordinary, self.roots[0], prototype, room);
+                    zz::n(8);
+                    self.zz_called(mem, r);
                     at!(from + 1) = Value::object(this);
                     let outer = mem.get(r).own_cell(function::ENVIRONMENT);
                     at!(cell::PC) = Value::int(pc as i32);

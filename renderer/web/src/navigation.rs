@@ -318,9 +318,6 @@ pub fn goes(s: &mut Step<'_, '_>) -> Next {
             let of = s.mem.get(r);
             if s.at(GOT) == Value::FALSE {
                 if of.kind == Kind::Traverse as u32 {
-                    if of.is_browsers != 0 {
-                        history::stays(s.interpreter, s.mem);
-                    }
                     window::holds(s.interpreter, s.mem);
                 }
                 if is_over(s.mem, r) {

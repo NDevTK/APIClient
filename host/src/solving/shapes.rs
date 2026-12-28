@@ -14,9 +14,7 @@ const REPORT: &[u8] = b"application/csp-report";
 pub fn lie(asked: &Asked) -> Option<&'static str> {
     let method = &asked.method[..];
     let has_none = method == "GET" && asked.headers.is_empty() && asked.body.is_none();
-    // The zone itself has a frame go back so: `Going::cache`.
-    let is_led = asked.frame.as_ref().is_some_and(|of| of.goes != 0);
-    if asked.cache == Cache::OnlyIfCached && asked.mode != Mode::SameOrigin && !is_led {
+    if asked.cache == Cache::OnlyIfCached && asked.mode != Mode::SameOrigin {
         return Some("what is kept of another origin");
     }
     if asked.is_prefetch && !(has_none && asked.destination == Destination::None) {

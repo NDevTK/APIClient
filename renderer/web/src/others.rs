@@ -18,15 +18,6 @@ use renderer_js::text;
 /// The numbers from here on are given by who runs the page, those before by `enters`, and 0 is the window of the first document.
 const OTHERS: u32 = 1 << 31;
 
-/// How a frame came to be there: whether a script made it, or the parser, and then whether a request for its document follows. Said of those whose
-/// containers are here alone.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Entered {
-    Script,
-    Asks,
-    Rests,
-}
-
 /// What became of a window, by the numbers of windows.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Became {
@@ -36,7 +27,6 @@ pub enum Became {
         around: u32,
         place: u32,
         name: String,
-        entered: Entered,
     },
     Named {
         window: u32,
@@ -178,7 +168,6 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Became) 
             around,
             place,
             name,
-            entered: _,
         } => {
             // What it is in may be gone by now.
             let Some(around) = find(interpreter, mem, *around) else {
@@ -272,12 +261,7 @@ pub fn opens(
 }
 
 /// A frame came into the document whose realm runs.
-pub fn enters(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    frame: Ref<Frame>,
-    entered: Entered,
-) {
+pub fn enters(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     let window = next(interpreter, mem);
     mem.edit(frame).number = window;
     if !thread(interpreter).notes {
@@ -302,31 +286,8 @@ pub fn enters(
         around,
         place,
         name,
-        entered,
     };
     visit::happened(interpreter, mem, || Happened::Windows(became));
-}
-
-/// The frame shows a document at an `about:` address from now on, with this markup, of which who runs the page was not asked.
-pub fn stands(
-    interpreter: &mut Interpreter<'_>,
-    mem: &Mem,
-    frame: Ref<Frame>,
-    (address, markup): (Value, Value),
-) {
-    let store = interpreter.store;
-    let address = text::whole(store, mem, address).to_string();
-    let replaces = frames::replaces(mem, frame).filter(|_| address.starts_with("about:"));
-    let Some(replaces) = replaces.filter(|_| thread(interpreter).notes) else {
-        return;
-    };
-    let stands = Happened::FrameStands {
-        window: mem.get(frame).number,
-        markup: text::whole(store, mem, markup).to_string().into_bytes(),
-        address,
-        replaces,
-    };
-    visit::happened(interpreter, mem, || stands);
 }
 
 pub fn leaves(interpreter: &mut Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) {
