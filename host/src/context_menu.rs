@@ -2,8 +2,7 @@
 //! are the product's alone: nothing that a page wrote is read in it, so a page can have none of them say what they do not do. What a page
 //! says of the place under the pointer only chooses which rows there are, and each acts as a key or a click of the person's there would.
 //!
-//! Residual. Not covered: rows for a file that is kept, a print, a search, the source and the frame, of which this browser has none yet; an
-//! image on the clipboard; that a paste is offered where there is nothing to paste; letters that choose a row; and a menu in the panel and in
+//! Residual. Not covered: rows for a file that is kept, a print, a search, the source and the frame, of which this browser has none yet; that a paste is offered where there is nothing to paste; letters that choose a row; and a menu in the panel and in
 //! the address bar. The next diffs build: each row with what it does, and the clipboard's word on whether it has a text. Absence shows as: a
 //! menu that is shorter than Chrome's.
 
@@ -63,6 +62,7 @@ pub fn rows(asked: &Menu, ways: [bool; 2]) -> Vec<Option<Row>> {
     if asked.image.is_some() {
         parts.push(vec![
             on("Open image in new tab", Does::Asks(Choice::OpensImage)),
+            on("Copy image", Does::Asks(Choice::CopiesImage)),
             on("Copy image address", Does::CopiesImageAddress),
         ]);
     }

@@ -147,6 +147,18 @@ pub fn premultiplied([r, g, b, a]: [u8; 4]) -> Pixel {
     [product(r, a), product(g, a), product(b, a), a]
 }
 
+/// A pixel with its colours no longer multiplied by its alpha, as SkRasterPipeline's `unpremul` has it.
+pub fn straight([r, g, b, a]: Pixel) -> Pixel {
+    const PART: f32 = 1.0 / 255.0;
+    if a == 0 {
+        return [0; 4];
+    }
+    let by = 1.0 / (f32::from(a) * PART);
+    let of = |v: u8| (f32::from(v) * PART * by).clamp(0.0, 1.0) * 255.0;
+    let [r, g, b] = [r, g, b].map(|v| of(v).round_ties_even() as u8);
+    [r, g, b, a]
+}
+
 /// A share of 256 parts.
 fn share(v: u8, of: u32) -> u8 {
     ((u32::from(v) * of) >> 8) as u8

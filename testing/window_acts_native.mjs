@@ -65,7 +65,7 @@ const ROWS = [
     [...click(60, 90), 'press', 'release', 'press', 'release', ...control('c'), ...ADDRESS, ...control('v'), key('Enter', 'Enter', 13, '\\r')], /GET \/two/],
   ['a cut and a paste', FIELD, [...click(180, 90), ...control('a'), ...control('x'), ...control('v')], /told paste[^]*told input/],
   ['a link in a tab of its own by the menu', '<a class="at a" href="/two">link</a>', [...click(30, 90, 'secondary'), 'wait 800', ...click(60, 109)], /GET \/two/],
-  ['the address of a link by the menu', '<a class="at a" href="/two">link</a>', [...click(30, 90, 'secondary'), 'wait 800', ...click(60, 156), 'wait 200', ...ADDRESS, ...control('v'), key('Enter', 'Enter', 13, '\\r')], /GET \/two/],
+  ['the address of a link by the menu', '<a class="at a" href="/two">link</a>', [...click(30, 90, 'secondary'), 'wait 800', ...click(60, 186), 'wait 200', ...ADDRESS, ...control('v'), key('Enter', 'Enter', 13, '\\r')], /GET \/two/],
   ['a copy by the menu', '', [...drag(TEXT, [100, 30], END), ...click(100, 30, 'secondary'), 'wait 800', ...click(130, 49)], /told copy/],
   ['a paste by the menu', FIELD, [...click(180, 90), ...control('a'), ...control('c'), 'wait 200', ...click(60, 90, 'secondary'), 'wait 800', ...click(90, 169)], /told paste[^]*told input/],
   ['the page once more by the key of the menu', '', [...click(300, 300), key('ContextMenu', 'ContextMenu', 93), 'wait 300', key('ArrowUp', 'ArrowUp', 38), key('Enter', 'Enter', 13)], /GET \/page[^]*GET \/page/],

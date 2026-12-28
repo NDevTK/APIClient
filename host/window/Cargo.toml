@@ -27,7 +27,7 @@ windows-sys = { workspace = true, features = [
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.5.3"
 objc2-app-kit = { version = "=0.2.2", default-features = false, features = ["std", "NSPasteboard"] }
-objc2-foundation = { version = "=0.2.2", default-features = false, features = ["std", "NSString"] }
+objc2-foundation = { version = "=0.2.2", default-features = false, features = ["std", "NSData", "NSString"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb = { version = "=0.13.2", default-features = false, features = ["xtest"] }

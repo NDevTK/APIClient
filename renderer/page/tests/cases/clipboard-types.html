@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 600x500; permit clipboard-read granted; move 30 25; click; down Control; down c; up c; down v; up v; up Control; down 1; up 1; down Control; down c; up c; down v; up v; up Control; down r; up r; move 30 125; click; down End; up End; down Control; down v; up v; up Control; move 30 225; click; down Control; down v; up v; up Control; move 30 25; click; down 2; up 2; down Control; down c; up c; down v; up v; up Control; move 30 125; click; down End; up End; down Control; down v; up v; up Control; move 30 25; click; move 30 225; click; down Control; down v; up v; up Control; move 30 25; click; down 3; up 3; down Control; down c; up c; down v; up v; up Control; down 4; up 4; down Control; down x; up x; down v; up v; up Control; down 5; up 5; down Control; down c; up c; down v; up v; up Control; down w; up w; down Control; down v; up v; up Control; down e; up e -->
+<style>div, textarea { position: absolute; left: 0; width: 300px; height: 80px }</style>
+<div id=host tabindex=0>x</div>
+<div id=rich contenteditable style="top: 100px">ab</div>
+<textarea id=field style="top: 200px">cd</textarea>
+<script>
+/*print*/
+  const HAS = [
+    [['application/x-own', '{"a": "“漢” 🙂"}'], ['text/plain', 'plain'], ['Text/X-Second', 'second'], ['text/html', '<b>m</b>']],
+    [['b/one', '1'], ['a/two', ''], ['b/one', 'again'], ['', 'no type'], ['Files', 'f'], ['text/uri-list', 'http://a.test/\r\nhttp://b.test/'], ['URL', 'http://c.test/'], ['text', 'of text'], ['a b', 'with a space'], ['web a/b', 'of the web'], ['DownloadURL', 'text/plain:a.txt:http://d.test/'], ['é/漢', 'letters'], ['image/png', 'no picture'], ['text/rtf', '{rtf}'], ['text/x-moz-url', 'moz'], ['chromium/x-web-custom-data', 'its own']],
+    [['only/one', 'alone']],
+    [['a/b', 'x']],
+    [['a/b', 'y'.repeat(70000)], ['c/d', '\0\ud800z']],
+    [],
+  ];
+  let at = 0, last = null;
+  const said = (of) => [...of.types].map((type) => { const own = of.getData(type); return `${JSON.stringify(type)} ${own.length < 100 ? JSON.stringify(own) : own.length}`; }).join('; ');
+  for (const kind of ['copy', 'cut']) addEventListener(kind, (e) => {
+    print(`${kind} with ${e.clipboardData.types.length}`);
+    for (const [type, data] of HAS[at]) e.clipboardData.setData(type, data);
+    if (at === 3) e.clipboardData.items.add('of items', 'i/tem');
+    print(`it has ${said(e.clipboardData)}`);
+    const { items } = e.clipboardData;
+    if (at === 3) { items.remove(1); items.add('again', 'z/z'); try { items.add('twice', 'z/z'); } catch (e) { print(e.message); } print(`now ${said(e.clipboardData)}`); }
+    e.preventDefault();
+    last = e.clipboardData;
+  });
+  addEventListener('paste', (e) => {
+    const of = e.clipboardData;
+    print(`after the copy ${last && [last.types.length, last.getData('text/plain'), last.items.length]}`);
+    print(`paste at ${e.target.id}: ${said(of)}`);
+    print(`items ${[...of.items].map((i) => `${i.kind} ${i.type}`).join('; ')}`);
+    for (const item of of.items) item.getAsString((own) => print(`item ${own.length < 100 ? JSON.stringify(own) : own.length}`));
+    print('by other names', ['Application/X-OWN', 'text/x-second', 'url', 'Text', 'only/one ', 'none'].map((type) => JSON.stringify(of.getData(type))).join());
+    of.setData('new/one', 'n'); of.clearData('text/plain');
+    const tries = (does) => { try { return String(does()); } catch (e) { return `${e.name} ${e.message}`; } };
+    print(`no writing ${tries(() => of.items.add('x', 'y/z'))}, ${tries(() => of.items.add(new File(['x'], 'x')))}, ${tries(() => of.items.remove(0))}, ${tries(() => of.items.clear())}`);
+    print(`still ${of.types.length} ${of.items.length} ${JSON.stringify(of.getData('new/one'))}`);
+  });
+  for (const kind of ['beforeinput', 'input', 'textInput']) addEventListener(kind, (e) => {
+    e.dataTransfer?.setData('new/one', 'n');
+    print(`${kind} ${e.inputType ?? ''} ${JSON.stringify(e.data ?? null)} ${e.dataTransfer && said(e.dataTransfer)}`);
+    if (kind === 'input') print(e.target.innerHTML);
+  });
+  addEventListener('keyup', async (e) => {
+    if (e.target !== host) return;
+    if (+e.key) at = +e.key;
+    if (e.key === 'r') { const [one] = await navigator.clipboard.read(); print(`read ${one.types}`); }
+    if (e.key === 'w') { await navigator.clipboard.writeText('of a script'); print('wrote'); }
+    if (e.key === 'e') print('done');
+  });
+</script>
