@@ -424,6 +424,12 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
 - The box of the frame is a layer of the container's picture (`Embed`): the window's number, where the box is, what of it is seen, and whether
   the alpha of the layer's tiles says how much, for a round corner or a mask. What the container paints above a frame is in a later layer. The
   zone lays the frame's own layers there, so neither renderer has a pixel of the other's or learns that it drew. Each picture is laid once.
+- Where a container turns or scales the frame, `Embed` says so by a matrix. The zone takes the whole pixels of its place off and tells the frame's
+  renderer the rest with what it wants (`Wanted.map`): that one draws its tiles as they are seen, with its scroll bars, so letters are as sharp
+  as if they were the page's own, and says in the frame by which map they are. The zone uses the matrix for the place and
+  the size, for where a pointer is that a document in the frame holds, and for how far a wheel scrolls that.
+- A group with an opacity that has a frame beside other things is several layers (`Group`), of which so much is seen as it says once they are
+  laid. The renderer and the zone both count it with what layers cover.
 - The window moves pictures by whole pixels and cuts them. It tells a frame's renderer which part of it is seen, behind all clips around it: a
   frame that is not near to what is seen draws nothing, and its animations stand still.
 - The tiles of a frame that changed mark their own area of the window. What the window filters below a layer reads what the frames show there.
@@ -484,8 +490,8 @@ person chose reaches the page in the field's renderer alone, and is an input of 
 
 **In which order the rest of it is built.** Each is whole for what it covers, and names at its site what the next adds.
 
-1. Until a later one: an IntersectionObserver sees no more than its own window; a frame that is turned, skewed or scaled, or that stands in one
-   group with something else, by an opacity, a blending, a filter or a mask, has an empty place.
+1. Until a later one: an IntersectionObserver sees no more than its own window; a frame that stands in one group with something else by a
+   blending, a filter or a mask, or by two opacities, has an empty place.
 2. Popups, whose windows are roots of the same tree with an opener, and the one session history of the page.
 3. The solver of such documents, forced worlds' messages and relays: the solver's unforced path has the visit's messages. Until then the
    results name the document as not solved.
