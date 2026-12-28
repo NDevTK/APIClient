@@ -2,7 +2,7 @@
 // server serves a page by the name a.test with frames of b.test and c.test: in a round box, half seen, one that scrolls, one in a list that
 // scrolls, one inside of another, one that stands still over the page, one on a dark ground, some that are turned or scaled and one in a card
 // that fades. The pointer moves, presses and turns the wheel over them, and the window's pixels behind each act are compared with those of
-// Chrome, and the events that each document heard.
+// Chrome, and the events that each document heard. A press in a frame has it hear of the pointer beyond its edges until the release.
 // `--pictures <dir>` keeps the two pictures of each step that differs, as PPM files.
 //
 //   node testing/frame_pictures_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>]
@@ -21,7 +21,7 @@ const SIZE = [800, 520];
 /* How far Chrome 159 scrolls by one notch of the wheel. */
 const NOTCH = 120;
 
-const NOTES = `<script>const noted = [];
+const NOTES = `<style>:root { user-select: none }</style><script>const noted = [];
 for (const kind of ["pointerover", "pointerenter", "pointermove", "pointerout", "pointerleave", "pointerdown", "pointerup", "mousemove", "click", "wheel", "scroll"])
   addEventListener(kind, (e) => { noted.push([kind, e.target === document ? "document" : e.target.id || e.target.localName, ...(kind === "scroll" ? [] : [e.clientX, e.clientY, e.movementX, e.movementY, e.button, e.buttons, e.detail, ...(kind === "wheel" ? [e.deltaX, e.deltaY] : [])]), navigator.userActivation.hasBeenActive].join()); }, { capture: true, passive: false });
 addEventListener("keyup", (e) => { if (e.key === "q") top.postMessage("say", "*"); });
@@ -69,6 +69,12 @@ const STEPS = [
   ['over the one inside', ['move 100 180']],
   ['a click there', ['press', 'release']],
   ['the first again', ['move 50 45']],
+  ['a press in it', ['press']],
+  ['held, and out of it', ['move 300 300', 'move 310 290']],
+  ['let go there', ['release']],
+  ['and on', ['move 320 280']],
+  ['one inside, held and out', ['move 110 185', 'press', 'move 220 430', 'release', 'move 225 435']],
+  ['held in the page, and over a frame', ['move 700 480', 'press', 'move 60 45', 'move 70 50', 'release', 'move 75 50']],
   ['and back', ['move 110 185']],
   ['beside it', ['move 700 480']],
   ['the frame scrolls', ['move 600 60', 'wheel 0 120']],
@@ -84,6 +90,7 @@ const STEPS = [
   ['one that is larger and scrolls', ['move 300 200', 'wheel 0 120']],
   ['one that stands on its side', ['move 575 325', 'press', 'release']],
   ['one inside of it', ['move 575 395', 'press', 'release']],
+  ['held, and out of both', ['press', 'move 400 470', 'release', 'move 405 475']],
 ];
 
 let said = new Map(), port;
