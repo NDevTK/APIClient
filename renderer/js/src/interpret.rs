@@ -839,6 +839,12 @@ impl<'s> Interpreter<'s> {
                     asked,
                     into,
                 } => stack.frame()[into] = self.activation(mem, stack, function, asked),
+                Next::Wait { value, promise } => {
+                    let frame = self.put_aside(mem, stack);
+                    let given = operands([value, frame, promise]);
+                    self.push_machine(mem, stack, Machine::Await, &given);
+                    return Leave::Frames;
+                }
                 Next::NotIterable { of, into } => {
                     let text = self.not_iterable(mem, stack, of);
                     stack.frame()[into] = crate::text::of_str(mem, &text);
@@ -1232,7 +1238,25 @@ impl<'s> Interpreter<'s> {
                         throw!(self.early(mem, name));
                     }
                 }
-                Op::ConstantAssigned => type_error!("Assignment to constant variable."),
+                Op::ConstantAssigned { using } => {
+                    let kind = if using { "using" } else { "constant" };
+                    type_error!("Assignment to {kind} variable.");
+                }
+                Op::OpenDisposal { to } => {
+                    at!(to) = crate::builtins::dispose::capability(mem);
+                    made!();
+                }
+                Op::Use { of, a, is_async } => {
+                    machine!(
+                        Machine::AddResource,
+                        [at!(of), at!(a), Value::boolean(is_async)]
+                    );
+                }
+                Op::Dispose { of, .. } => machine!(Machine::Dispose, [at!(of)]),
+                Op::DisposeThrew { of, a } => {
+                    crate::builtins::dispose::threw(self, mem, at!(of), at!(a));
+                    made!();
+                }
                 Op::NoReference { what } => {
                     let what = code.constants[what as usize];
                     let text = self

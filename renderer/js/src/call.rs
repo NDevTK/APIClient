@@ -717,6 +717,7 @@ impl<'s> Interpreter<'s> {
                 | Next::Trace { .. }
                 | Next::Caller { .. }
                 | Next::Activation { .. }
+                | Next::Wait { .. }
                 | Next::NotIterable { .. }
                 | Next::Throw(_)
                 | Next::Invoke(_)
@@ -927,6 +928,17 @@ pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
             if value != Value::HOLE {
                 frame[to as usize] = value;
                 frame[iterator as usize + 2] = Value::FALSE;
+                return;
+            }
+            (true, at)
+        }
+        Op::Use { of, .. } => {
+            frame[of as usize] = value;
+            return;
+        }
+        Op::Dispose { to, at, .. } => {
+            if value != Value::HOLE {
+                frame[to as usize] = value;
                 return;
             }
             (true, at)
