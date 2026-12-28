@@ -540,7 +540,11 @@ impl Session {
     fn may_leave(&mut self, root: solving::Root, asks: bool) {
         // One that is gone is in no tab any more.
         let waits = |of: &Tab| of.leaving.as_ref().is_some_and(|of| of.waits_for(root));
-        let found = self.tabs.all().find(|(_, of)| waits(of)).map(|(tab, _)| tab);
+        let found = self
+            .tabs
+            .all()
+            .find(|(_, of)| waits(of))
+            .map(|(tab, _)| tab);
         let Some(tab) = found else {
             return;
         };
@@ -1092,6 +1096,7 @@ impl Session {
             policies: List::new(policies.collect::<Option<_>>()?)?,
             charset: charset(&document.computed_type),
             apart: document.opener_policy != opener_policy::Policy::UnsafeNone,
+            isolated: document.is_isolated,
             name,
             within: within.map(|(within, _)| within),
             seed: solving::random(),
