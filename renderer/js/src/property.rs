@@ -314,6 +314,14 @@ pub fn attributes_of(beside: Value) -> u8 {
 }
 
 impl Interpreter<'_> {
+    /// The function that reads an own property of an object of the host whose value is not there: see `Exotic::reads`.
+    pub fn reads_own(&mut self, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<Value> {
+        if !mem.get(r).class().is_exotic() {
+            return None;
+        }
+        (self.store.tables.exotic.reads)(self, mem, r, key)
+    }
+
     /// ECMAScript §10.1.5.1 OrdinaryGetOwnProperty ( O, P ), and that of the exotic objects but a proxy's.
     pub fn own(&mut self, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<Property> {
         let object = mem.get(r);

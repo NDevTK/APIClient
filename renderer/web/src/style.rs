@@ -14,7 +14,7 @@ use crate::computed::{self, Subject};
 use crate::convert;
 use crate::element;
 use crate::given::{Given, GivenText};
-use crate::member::{Built, attribute, does, thread, web};
+use crate::member::{Built, attribute, does, steps, thread, web};
 use crate::{exception, named, platform, stylesheet};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
@@ -31,6 +31,7 @@ use renderer_js::builtins::{Call, Names, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Next, Step};
 use renderer_js::map::Map;
+use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::property::{self, Key, Place};
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, Name, PLAIN, Store};
@@ -131,9 +132,18 @@ pub const MEMBERS: &[Built] = &[
         let name = item(call.interpreter, call.mem, this, index);
         Ok(name.unwrap_or(Value::name(Name::EMPTY.0)))
     }),
-    does("getPropertyValue", |call| {
-        Ok(match given(call) {
-            Some(of) => value(call, of),
+    steps("getPropertyValue", 0, |s| {
+        let store = s.interpreter.store;
+        let named = text::units(store, s.mem, s.given(0));
+        let this = s.this_node();
+        Next::Return(match Of::named(store, &named) {
+            Some(of) => match computed::subject(store, s.mem, this) {
+                Some(subject) => need!(computed::text_ready(s, subject, of)),
+                None => {
+                    let block = block(s.interpreter, s.mem, this);
+                    text::of_units(s.mem, &block.text(store, of))
+                }
+            },
             None => Value::name(Name::EMPTY.0),
         })
     }),
@@ -490,6 +500,35 @@ pub fn names(mem: &Mem, r: Ref<Object>) -> Names {
 /// Web IDL §3.9.7: a script takes none of them away.
 pub fn deletes(store: &Store, key: Key) -> bool {
     known(store, key).is_some()
+}
+
+/// The function that reads a property of a computed style which waits: see `computed::waits`.
+pub fn reads(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    key: Key,
+) -> Option<Value> {
+    let subject = computed::subject(interpreter.store, mem, r)?;
+    let (Some(Named::Property(of)), Key::Name(name)) = (known(interpreter.store, key), key) else {
+        return None;
+    };
+    if !computed::waits(interpreter, mem, subject, of) {
+        return None;
+    }
+    let reads = web(interpreter.store).reads_named;
+    Some(named::function(interpreter, mem, r, name, reads))
+}
+
+/// The machine of `reads`.
+pub fn reads_name(s: &mut Step<'_, '_>) -> Next {
+    let (store, r) = (s.interpreter.store, s.object(A));
+    let name = Name(s.at(B).as_name().expect("a name"));
+    let subject = computed::subject(store, s.mem, r).expect("a computed style");
+    let Some(Named::Property(of)) = known(store, Key::Name(name)) else {
+        unreachable!("it was read by the name of a property");
+    };
+    Next::Return(need!(computed::text_ready(s, subject, of)))
 }
 
 pub fn writes(
