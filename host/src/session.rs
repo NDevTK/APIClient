@@ -9,7 +9,7 @@ use std::time::Instant;
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Dialog, Did, Hints, How, Input, Key as OfKey,
-    Keys, LONGEST, Opens, Owner, Picks, Policy, Size, Stores, Target, Window, Within,
+    Keys, LONGEST, Menu, Opens, Owner, Picks, Policy, Size, Stores, Target, Window, Within,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -37,6 +37,7 @@ use mime_sniff::Comes;
 use url::Url;
 
 use crate::accelerators::Command;
+use crate::context_menu::{self, Does};
 use crate::data_url;
 use crate::download_name::{self, Asked};
 use crate::downloads::{Downloads, From};
@@ -209,6 +210,9 @@ pub struct Session {
     tabs: TabStripModel<Tab>,
     /// Those that were closed and may come again, the last one last.
     closed: Vec<Closed>,
+    /// The browser's own menu that is open, by its number, with the document that it is for and what that says is there; and how many there were.
+    menu: Option<(u32, Root, Menu)>,
+    menus: u32,
     local: StorageAreas,
     waiting: BTreeMap<FetchId, Then>,
     /// The navigations that wait for the first bytes of a body, by its send.
@@ -363,6 +367,8 @@ impl Session {
             solving,
             tabs,
             closed: Vec::new(),
+            menu: None,
+            menus: 0,
             local: StorageAreas::default(),
             waiting: BTreeMap::new(),
             heads: BTreeMap::new(),
@@ -1288,6 +1294,7 @@ impl Session {
             Did::Captures { is_held } => return self.solving.captures((page, of), is_held),
             Did::Cursor { name } => return self.points((page, of), &name),
             Did::Copies { text } => return self.copies((page, of), &text),
+            Did::Menu { asked } => return self.opens_menu((page, of), asked),
             Did::Picks { picker } => return self.picks((page, of), &picker),
             Did::PickerGone { picker } => {
                 if self.solving.picker_gone(page, picker)
@@ -1374,6 +1381,7 @@ impl Session {
             | Did::Passes { .. }
             | Did::Cursor { .. }
             | Did::Copies { .. }
+            | Did::Menu { .. }
             | Did::Picks { .. }
             | Did::PickerGone { .. }
             | Did::Asks { .. }
@@ -2458,6 +2466,12 @@ impl Session {
                 }
                 self.solving.person(root, Input::Pointer { pointer });
             }
+            PersonAct::Menu(number, does) => {
+                let menu = self.menu.take_if(|(own, ..)| *own == number);
+                if let Some(((_, root, asked), does)) = menu.zip(does) {
+                    self.menu_does(root, asked, does);
+                }
+            }
             PersonAct::Pastes(Some(root), text) => {
                 if self.tabs[self.tabs.active()].solved == Some(root) {
                     self.solving.pastes(root, &text);
@@ -2512,6 +2526,45 @@ impl Session {
         let tab = &self.tabs[self.tabs.active()];
         let is_in_page = |view: &View| view.is_in_page || !view.is_panel_open;
         tab.editing.is_none() && tab.dialog.is_none() && self.view.as_ref().is_some_and(is_in_page)
+    }
+
+    /// A document says that the person asked for the menu there. It opens where they have that document before them and did something in it just
+    /// now, by the zone's own record.
+    fn opens_menu(&mut self, root: solving::Root, asked: Menu) {
+        let active = self.tabs.active();
+        let of = &self.tabs[active];
+        let is_shown = self.solving.tab_of(root) == Some(of.window) && of.dialog.is_none();
+        let is_persons = is_shown && self.solving.is_active(root.0);
+        let own = self.solving.outer(root).filter(|_| is_persons);
+        let (Some(view), Some(top), Some(outer)) = (&self.view, of.solved, own) else {
+            return;
+        };
+        let (before, behind) = of.history.around();
+        let at = asked.is_by_key.then_some((outer, (asked.at.0, asked.at.1)));
+        let rows = context_menu::rows(&asked, [before > 0, behind > 0]);
+        self.menus += 1;
+        self.menu = Some((self.menus, outer, asked));
+        (view.link.open_menu)(context_menu::Offer {
+            number: self.menus,
+            top,
+            at,
+            rows,
+        });
+    }
+
+    fn menu_does(&mut self, root: solving::Root, asked: Menu, does: Does) {
+        let copies = |address: Option<Str<_>>| {
+            let address = address.expect("the row is there with it");
+            if let Err(why) = clipboard::write_text(Selection::Clipboard, &address) {
+                eprintln!("[host] @COPYREFUSED {}", json_object!("why": why));
+            }
+        };
+        match does {
+            Does::Browser(command) => self.does(command),
+            Does::CopiesLink => copies(asked.link),
+            Does::CopiesImageAddress => copies(asked.image),
+            Does::Asks(choice) => self.solving.chooses(root, choice),
+        }
     }
 
     /// Has the text of the clipboard come as `PersonAct::Pastes`, for a paste of the person's.

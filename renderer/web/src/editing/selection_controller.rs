@@ -266,6 +266,20 @@ fn is_selected(s: &Step<'_, '_>, state: State, place: Place) -> bool {
     }
 }
 
+/// Whether a point over an element is on what is selected.
+pub fn is_on_selected(s: &mut Step<'_, '_>, at: Ref<Node>, point: [f64; 2]) -> Early<bool> {
+    let state = frame_selection::of_page(s.interpreter, s.mem);
+    let act = Act {
+        kind: Kind::Press,
+        at,
+        point,
+        clicks: 1,
+        shift: false,
+    };
+    let found = hit(s, &act, None)?;
+    Ok(found.is_some_and(|hit| is_selected(s, state, hit.place)))
+}
+
 /// Node::CanStartSelection: a press on what a drag takes with it, a link or an image, leaves what is selected as it is.
 fn begins(s: &Step<'_, '_>, at: Ref<Node>) -> bool {
     let store = s.interpreter.store;

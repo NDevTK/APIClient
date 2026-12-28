@@ -25,6 +25,7 @@ pub mod collection;
 pub mod coming;
 mod command;
 pub mod computed;
+pub mod context_menu;
 pub mod control;
 pub mod convert;
 pub mod cookie;

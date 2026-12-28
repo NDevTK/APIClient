@@ -3,16 +3,16 @@
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{
-    self as told, Area, DIALOG, Delta, Dialog, Did, Header, How, Input as Given, Item, Opens,
-    Owner, Place, Size, Stores, Target, Window as Sizes,
+    self as told, Area, Choice, DIALOG, Delta, Dialog, Did, Header, How, Input as Given, Item,
+    Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Did as Done, Entry, Flags, Framing,
-    Happened, Hints, How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed,
-    Visit, Window, others,
+    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done, Entry,
+    Flags, Framing, Happened, Hints, How as Entered, Input, Keys, Left, Noted, Pointer, Says,
+    Sender, Sent, Typed, Visit, Window, others,
 };
 
 /// Units of UTF-16 of a text that a dialog shows, as in Chrome 159.
@@ -156,6 +156,13 @@ pub fn done(own: u32, input: &Given) -> Input {
         Given::Window { window } => Input::Window(own, sizes(window)),
         Given::AsksToLeave => Input::AsksToLeave(own),
         Given::Retires => Input::Retires(own),
+        Given::Menu { choice } => Input::Menu(match choice {
+            Choice::Copies => Chosen::Copies,
+            Choice::Cuts => Chosen::Cuts,
+            Choice::SelectsAll => Chosen::SelectsAll,
+            Choice::OpensLink => Chosen::OpensLink,
+            Choice::OpensImage => Chosen::OpensImage,
+        }),
         Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
@@ -493,6 +500,20 @@ fn happened(of: Happened) -> Option<Did> {
             },
         },
         Happened::MayLeave(asks) => Did::MayLeave { asks },
+        Happened::Menu(of) => {
+            // One whose address is longer than any may be is none here.
+            let address = |of: Option<String>| of.and_then(Str::new);
+            Did::Menu {
+                asked: Menu {
+                    at: Place(of.at[0], of.at[1]),
+                    is_by_key: of.is_by_key,
+                    link: address(of.link),
+                    image: address(of.image),
+                    has_text: of.has_text,
+                    field: of.field,
+                },
+            }
+        }
         Happened::Copies(text) => Did::Copies {
             text: Str::new(text)?,
         },
