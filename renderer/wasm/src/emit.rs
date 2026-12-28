@@ -308,6 +308,13 @@ impl Emitter {
         self.put(what, [to, numbers, references], k);
     }
 
+    /// One that reads so many numbers from their registers, the first of which it names, and gives a number, or nothing.
+    pub fn atomics(&mut self, what: What, count: usize, result: Option<Type>, k: u64) {
+        let [numbers, _] = self.arguments(count);
+        let to = result.map_or(0, |result| self.result(result));
+        self.put(what, [to, numbers, 0], k);
+    }
+
     /// One that writes no register, and has those that it reads in a table with these numbers behind them.
     pub fn lists(&mut self, what: What, count: usize, with: &[u32]) {
         let mut all: Vec<u32> = (0..count).map(|_| self.read().into()).collect();

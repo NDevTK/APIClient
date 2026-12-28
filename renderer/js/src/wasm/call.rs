@@ -1,9 +1,9 @@
 //! Calls between JavaScript and WebAssembly, and between instances: WebAssembly JavaScript Interface §5.6 "Exported Functions".
 
 use super::aggregate;
-use super::{Activation, Exception, Function, Global, Rest, run};
-use crate::builtins::{Native, Role, steps};
-use crate::bytes::Element;
+use super::{Activation, Exception, Function, Global, Memory, Rest, run};
+use crate::builtins::{Native, Role, atomics, steps};
+use crate::bytes::{Bytes, Element};
 use crate::call::Args;
 use crate::convert::Unary;
 use crate::interpret::Interpreter;
@@ -258,6 +258,15 @@ const GAVE: i32 = -3;
 const LISTED: i32 = -4;
 /// What was called threw.
 const THREW: i32 = -5;
+/// It stood still.
+const WAITED: i32 = -6;
+
+/// The bytes of the memory that an activation is over.
+fn memory_of(mem: &Mem, r: Ref<Activation>) -> Ref<Bytes> {
+    let memories = &mem.get(mem.get(r).instance).memories;
+    let memory = memories.get(mem, 0).expect("validation saw it");
+    mem.get(Memory::at(memory)).bytes
+}
 
 /// Goes on with the activation in the cell `own`, at its own stages. None once it has returned.
 pub fn execute(s: &mut Step<'_, '_>, own: usize) -> Option<Next> {
@@ -268,6 +277,7 @@ pub fn execute(s: &mut Step<'_, '_>, own: usize) -> Option<Next> {
         GAVE => of.gave(s),
         LISTED => of.listed(s),
         THREW => Some(of.threw(s)),
+        WAITED => Some(of.waited(s)),
         stage => unreachable!("no stage of a call: {stage}"),
     }
 }
@@ -289,8 +299,9 @@ impl Runs {
             let function = Function::at(s.frame[self.own + CALLED]);
             return Some(self.call(s, function, [0, 0]));
         }
+        let may_wait = s.mem.get(s.interpreter.path).can_suspend != 0;
         let window = &mut s.interpreter.registers;
-        Some(match run(s.mem, store, window, r, s.work) {
+        Some(match run(s.mem, store, window, r, may_wait, s.work) {
             Rest::Work => Next::More,
             Rest::Returned => return None,
             Rest::Trap(trap) => {
@@ -300,7 +311,35 @@ impl Runs {
             Rest::Throws(exception) => Next::Throw(s.interpreter.thrown_by_wasm(s.mem, exception)),
             Rest::Deep => Next::Throw(s.interpreter.too_deep(s.mem)),
             Rest::Calls { function, at } => self.call(s, function, at),
+            Rest::Notifies { at, count, to } => {
+                let place = (memory_of(s.mem, r), at);
+                let woken = atomics::wake(s, place, count.into());
+                s.mem.get(r).numbers.set(s.mem, to, woken.into());
+                Next::More
+            }
+            Rest::Waits { at, most, to } => {
+                let place = (memory_of(s.mem, r), at);
+                let most = if most < 0 {
+                    f64::INFINITY
+                } else {
+                    most as f64 / 1e6
+                };
+                let waiter = atomics::begins(s.interpreter, s.mem, place, most, Value::HOLE);
+                s.set_number(self.own + NUMBERS, to.into());
+                s.set(self.own + CHILD, waiter);
+                atomics::stands_still(s, waiter, machine::cell::INTO.into(), WAITED)
+            }
         })
+    }
+
+    /// The threads proposal, memory.atomic.wait, for one that waits no more.
+    fn waited(&self, s: &mut Step<'_, '_>) -> Next {
+        let is_woken = atomics::end_of(s.mem, s.frame[self.own + CHILD]) == atomics::End::Woken;
+        let numbers = *s.mem.get(self.activation(s)).numbers;
+        let how = if is_woken { 0 } else { 2 };
+        numbers.set(s.mem, s.number(self.own + NUMBERS) as u32, how);
+        s.set(self.own + CHILD, Value::HOLE);
+        s.to(RUNS)
     }
 
     /// WebAssembly JavaScript Interface §5.6 "run a host function", for one that threw: the instance goes on with that where it called.

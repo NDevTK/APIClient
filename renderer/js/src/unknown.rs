@@ -115,6 +115,10 @@ record! {
         pub handled_late: Ref<crate::object::Row>,
         /// A `Row` of the arrays whose elements are being joined, the innermost last.
         pub joining: Ref<crate::object::Row>,
+        /// ECMAScript §9.9 AgentCanSuspend ( ): 1 for an agent that may stand still in `Atomics.wait`.
+        pub can_suspend: u32,
+        /// 1 once the agent is no more, so that nobody wakes what waits there.
+        pub is_over: u32,
         /// What was thrown last, the page's own function that ran then, and its instruction: see `Interpreter::thrown_place`.
         pub thrown: Value,
         pub thrown_in: Value,

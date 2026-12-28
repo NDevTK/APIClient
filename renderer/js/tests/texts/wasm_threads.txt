@@ -1,0 +1,33 @@
+ArrayBuffer false undefined
+0  -3 -3 2 -1 -1 12 5 300 7 7 -1 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: operation does not support unaligned accesses
+1  -3 -3 2 -1 -1 12 5 300 7 7 -1 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: operation does not support unaligned accesses
+2  253 253 2 255 255 12 5 44 7 7 255 | 0 | RuntimeError: memory access out of bounds | RuntimeError: memory access out of bounds
+3  65533 65533 2 65535 65535 12 5 300 7 7 65535 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: operation does not support unaligned accesses
+4  253 253 2 255 255 12 5 44 7 7 255 | 0 | RuntimeError: memory access out of bounds | RuntimeError: memory access out of bounds
+5  65533 65533 2 65535 65535 12 5 300 7 7 65535 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: operation does not support unaligned accesses
+6  4294967293 4294967293 2 4294967295 4294967295 12 5 300 7 7 4294967295 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: operation does not support unaligned accesses
+0 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: Atomics.wait cannot be called in this context | RuntimeError: Atomics.wait cannot be called in this context | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: Atomics.wait cannot be called in this context | RuntimeError: operation does not support unaligned accesses
+true 1 131072
+SharedArrayBuffer true undefined
+0  -3 -3 2 -1 -1 12 5 300 7 7 -1 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: operation does not support unaligned accesses
+1  -3 -3 2 -1 -1 12 5 300 7 7 -1 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: operation does not support unaligned accesses
+2  253 253 2 255 255 12 5 44 7 7 255 | 0 | RuntimeError: memory access out of bounds | RuntimeError: memory access out of bounds
+3  65533 65533 2 65535 65535 12 5 300 7 7 65535 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: operation does not support unaligned accesses
+4  253 253 2 255 255 12 5 44 7 7 255 | 0 | RuntimeError: memory access out of bounds | RuntimeError: memory access out of bounds
+5  65533 65533 2 65535 65535 12 5 300 7 7 65535 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: operation does not support unaligned accesses
+6  4294967293 4294967293 2 4294967295 4294967295 12 5 300 7 7 4294967295 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: operation does not support unaligned accesses
+0 | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: Atomics.wait cannot be called in this context | RuntimeError: Atomics.wait cannot be called in this context | RuntimeError: operation does not support unaligned accesses | RuntimeError: memory access out of bounds | RuntimeError: Atomics.wait cannot be called in this context | RuntimeError: operation does not support unaligned accesses
+true,true 1 1 0
+1 -1 false 65536 131072 16384 0 true TypeError: Cannot add property x, object is not extensible
+false true 131072 false 131072 131072 true true 131072 undefined
+false false true TypeError: Method SharedArrayBuffer.prototype.grow called on incompatible receiver #<SharedArrayBuffer>
+false true 65536 262144 RangeError: SharedArrayBuffer.prototype.grow: Invalid length parameter | undefined 65536 131072 131072 65536 true 2 true 196608
+LinkError: WebAssembly.Instance(): Import #0 "m" "m": mismatch in shared state of memory, declared = 1, imported = 0 | LinkError: WebAssembly.Instance(): Import #0 "m" "m": mismatch in shared state of memory, declared = 0, imported = 1 | 0 | LinkError: WebAssembly.Instance(): Import #0 "m" "m": memory import has a larger maximum size 3 than the module's declared maximum 2
+CompileError: WebAssembly.Module(): shared memory must have a maximum defined @+11
+CompileError: WebAssembly.Module(): invalid memory limits flags 0x8 @+11
+CompileError: WebAssembly.Module(): invalid memory limits flags 0x10 @+11
+CompileError: WebAssembly.Module(): maximum memory size (1 pages) is less than initial (2 pages) @+13
+CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid alignment for atomic operation; expected alignment is 2, actual alignment is 1 @+49 | CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid alignment; expected maximum alignment is 2, actual alignment is 3 @+51 | CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid atomic opcode: 0xfe4f @+49 | CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid atomic opcode: 0xfe09 @+49 | CompileError: WebAssembly.Module(): Compiling function #0 failed: memory index 0 exceeds number of declared memories (0) @+36 | CompileError: WebAssembly.Module(): Compiling function #0 failed: invalid memory ordering 7 @+47 | function | CompileError CompileError
+TypeError: WebAssembly.Memory(): If shared is true, maximum property should be defined. | SharedArrayBuffer | ArrayBuffer
+woken 0 ok
+woken 1 ok

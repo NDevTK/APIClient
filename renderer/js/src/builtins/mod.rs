@@ -20,6 +20,7 @@ use std::any::Any;
 use std::ops::Range;
 
 pub mod array;
+pub mod atomics;
 pub mod base64;
 pub mod buffer;
 mod call_site;
@@ -331,6 +332,7 @@ impl Tables {
             json::NATIVES,
             date::NATIVES,
             buffer::NATIVES,
+            atomics::NATIVES,
             typed_array::NATIVES,
             base64::NATIVES,
             intl::NATIVES,
@@ -352,6 +354,7 @@ impl Tables {
             json::CONSTANTS,
             date::CONSTANTS,
             buffer::CONSTANTS,
+            atomics::CONSTANTS,
             typed_array::CONSTANTS,
             intl::CONSTANTS,
             wasm::CONSTANTS,
