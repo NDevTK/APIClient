@@ -2330,6 +2330,7 @@ fn a_person_edits_around_controls_as_in_chrome() {
     check("editing-within");
     check("editing-buttons");
     check("editing-beside");
+    check("editing-outside");
     const APART: Apart = &[(
         "the range moves field DIV0 ",
         "a range that a script had of the selection moves it while a field has the focus: Chrome goes by that range still",
