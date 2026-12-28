@@ -385,6 +385,8 @@ pub struct Web {
     /// `uncalled::in_place`.
     pub calls_in_place: Machine,
     pub points: Machine,
+    /// `pointer::looks`.
+    pub looks: Machine,
     pub turns: Machine,
     pub slides: Machine,
     pub types: Machine,
@@ -1132,6 +1134,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
     let fills = machine(&mut tables, "fills", 4, crate::filling::fills);
     let points = machine(&mut tables, "points", 7, crate::pointer::points);
+    let looks = machine(&mut tables, "looks", 0, crate::pointer::looks);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
@@ -1693,6 +1696,7 @@ pub fn tables(is_asked: bool) -> Tables {
         calls,
         calls_in_place,
         points,
+        looks,
         turns,
         slides,
         types,

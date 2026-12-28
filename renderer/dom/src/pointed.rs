@@ -12,7 +12,13 @@ record! {
         /// Whether the page canceled the `pointerdown` of the press that is on, which then has no events of a mouse.
         pub is_quiet: u16,
         /// 1 once `was` is somewhere.
-        has_moved: u32,
+        has_moved: u16,
+        /// 1 while a task waits that looks what is under the pointer, since that is there no more.
+        pub is_sought: u16,
+        /// 1 where `over` is what was around the element that the pointer was on, which left the document.
+        is_lost: u16,
+        /// 1 once a wheel scrolled something of it by which nobody looks for the pointer anew: see `is_turned`.
+        is_turned: u16,
         /// Which buttons were down as the document heard of the pointer last.
         pub buttons: u32,
         /// Whether it has all that the pointer does until its last button is up, over what another renderer shows as well: its page did not cancel the
@@ -21,6 +27,11 @@ record! {
         /// Which part of the control that is under the pointer that is, and of the one that the button went down on: `fields::Part::number`.
         over_part: u32,
         active_part: u32,
+        /// How many changes the document has that say no more than what the pointer is on.
+        noted: u32,
+        /// How many it had without these as it was laid out last, and as it had been before the pointer was looked for under last.
+        laid: u32,
+        looked: u32,
         /// What is under the pointer, or none.
         over: Ref<Node>,
         /// What the button went down on that is down: what is `:active`.
@@ -37,6 +48,8 @@ record! {
         pub keeps: Ref<Node>,
         /// The scroll bar that a press holds, if one does.
         slide: Ref<Slides>,
+        /// The last act of the pointer, as `renderer_web::pointer` writes it, of one whose container is none of this renderer.
+        pub last: Value,
     }
 }
 
@@ -129,6 +142,79 @@ pub fn lets_go(mem: &mut Mem, document: Ref<Node>) -> Value {
     timer
 }
 
+/// Whether the pointer is over the document, whose container is none of this renderer.
+pub fn has_pointer(mem: &Mem, document: Ref<Node>) -> bool {
+    of(mem, document).is_some_and(|of| of.has_moved != 0)
+}
+
+/// Whether what it was on in the document is there no more: see `leaves`.
+pub fn is_lost(mem: &Mem, document: Ref<Node>) -> bool {
+    of(mem, document).is_some_and(|of| of.is_lost != 0)
+}
+
+/// The same, once.
+pub fn takes_lost(mem: &mut Mem, document: Ref<Node>) -> bool {
+    is_lost(mem, document) && std::mem::take(&mut edit(mem, document).is_lost) != 0
+}
+
+/// A node is to leave its parent. Where the pointer is on it or on something in it, it is on what is around it from then on, of which nobody
+/// hears: Blink's `MouseEventManager::NodeWillBeRemoved`.
+pub fn leaves(store: &Store, mem: &mut Mem, r: Ref<Node>) {
+    let document = mem.get(r).owner();
+    let Some(over) = over(mem, document) else {
+        return;
+    };
+    if is_around(store, mem, r, Some(over)) {
+        let around =
+            shadow::flat_parent(store, mem, r).filter(|r| mem.get(*r).is_a(node::Kind::Element));
+        let of = edit(mem, document);
+        (of.over, of.is_lost) = (around.unwrap_or(Ref::NONE), 1);
+    }
+}
+
+/// The document is laid out as it is now, by which something else may be under the pointer: Blink's `MarkHoverStateDirty`, which its layout calls.
+/// What of its changes says no more than what the pointer is on is none of these.
+pub fn is_laid(mem: &mut Mem, document: Ref<Node>) {
+    let Some(of) = of(mem, document) else {
+        return;
+    };
+    let now = Changes::count(mem, document).wrapping_sub(of.noted);
+    if of.laid != now {
+        edit(mem, document).laid = now;
+    }
+}
+
+/// A wheel scrolled something in a document whose container another renderer has. Chrome 159 looks for the pointer there no sooner than by
+/// another layout, scroll or move.
+pub fn is_turned(mem: &mut Mem, document: Ref<Node>) {
+    if of(mem, document).is_some() {
+        edit(mem, document).is_turned = 1;
+    }
+}
+
+/// Whether that was so, once.
+pub fn takes_turned(mem: &mut Mem, document: Ref<Node>) -> bool {
+    let is = of(mem, document).is_some_and(|of| of.is_turned != 0);
+    is && std::mem::take(&mut edit(mem, document).is_turned) != 0
+}
+
+/// Whether it was laid out anew since the pointer was looked for last.
+pub fn is_other(mem: &Mem, document: Ref<Node>) -> bool {
+    of(mem, document).is_some_and(|of| of.laid != of.looked)
+}
+
+pub fn is_looked(mem: &mut Mem, document: Ref<Node>) {
+    let of = edit(mem, document);
+    of.looked = of.laid;
+}
+
+fn note(mem: &mut Mem, r: Ref<Node>) {
+    Changes::note(mem, r);
+    let document = mem.get(r).owner();
+    let of = edit(mem, document);
+    of.noted = of.noted.wrapping_add(1);
+}
+
 /// The pointer is over the document no more: see `moved`.
 pub fn is_left(mem: &mut Mem, document: Ref<Node>) {
     if of(mem, document).is_some() {
@@ -187,7 +273,7 @@ fn tell(store: &Store, mem: &mut Mem, old: Option<Ref<Node>>, new: Option<Ref<No
         only.copied().collect::<Vec<_>>()
     };
     for r in [differ(&old, &new), differ(&new, &old)].concat() {
-        Changes::note(mem, r);
+        note(mem, r);
     }
 }
 
@@ -204,7 +290,7 @@ pub fn set_over_part(mem: &mut Mem, document: Ref<Node>, part: u32) {
     if std::mem::replace(&mut of.over_part, part) != part
         && let Some(over) = over
     {
-        Changes::note(mem, over);
+        note(mem, over);
     }
 }
 

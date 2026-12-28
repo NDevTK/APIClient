@@ -31,7 +31,7 @@ use renderer_css::resolved::{self, Resolved, Used};
 use renderer_css::resolver::Said;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind as Node_, QName, Tree, flag, raised};
+use renderer_dom::{Kind as Node_, QName, Tree, flag, pointed, raised};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
@@ -631,6 +631,7 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     let changes = u64::from(count.wrapping_sub(node::laid(s.mem, document)));
     if changes != 0 {
         node::set_laid(s.mem, document, count);
+        pointed::is_laid(s.mem, document);
         s.work.charge(changes * CHANGE);
     }
     if styled.boxes.took_examples() {
