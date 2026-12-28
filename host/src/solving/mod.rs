@@ -242,6 +242,8 @@ pub struct Heard {
     sized: Vec<(Root, (Size, Zoom, Owner))>,
     /// Those that no frame shows any more.
     left: Vec<Root>,
+    /// What came behind the opening of a window, for which `goes_on` is owed once the tab is there: it may be about that one.
+    pub rest: Vec<Event>,
 }
 
 /// A window that a document opened, and that is a tab's where it may be one: HTML §7.3.2.2 "create a new auxiliary browsing context".
@@ -254,8 +256,6 @@ pub struct Opened {
     name: Name,
     /// It is a popup, which is to stand so.
     pub popup: Option<Bounds>,
-    /// What the documents of its renderer said of their windows since then, for each of which `changes` is owed once the tab is there.
-    pub then: Vec<(Root, Change)>,
 }
 
 /// A renderer that ended before its time.
@@ -353,6 +353,8 @@ struct Shown {
 
 /// What a request for the document of a frame was asked among.
 struct Among {
+    /// The window of the frame.
+    place: WindowId,
     /// The origins of the documents around the frame, the innermost first.
     origins: Arc<[Origin]>,
     /// The outermost of the page's documents around it.
@@ -1109,7 +1111,6 @@ impl Solving {
             name,
             document,
             popup: _,
-            then: _,
         } = opened;
         let may = may && self.opens_window((id, of));
         let tab = may.then(|| self.windows.opened(id, (window, opener, name)));
@@ -1949,15 +1950,32 @@ impl Solving {
 
     /// Takes what came of one of a page's renderers, which is gone once it ended, and the page with the last.
     pub fn hear(&mut self, who: Who, event: PeerEvent, zone: &mut Zone<'_>) -> Heard {
-        let mut heard = Heard::default();
         let page = self.pages.get_mut(&who.page).expect("a page that is open");
         let worker = page.worker(who.is_visits);
         let worker = worker.as_mut().expect("a renderer that did not end");
         let events = worker.renderer.hear(event);
+        self.takes(who, events, zone)
+    }
+
+    /// Takes the rest of what came at once, unless its renderer is gone by now.
+    pub fn goes_on(&mut self, who: Who, rest: Vec<Event>, zone: &mut Zone<'_>) -> Heard {
+        let page = self.pages.get_mut(&who.page);
+        match page.is_some_and(|page| page.worker(who.is_visits).is_some()) {
+            true => self.takes(who, rest, zone),
+            false => Heard::default(),
+        }
+    }
+
+    fn takes(&mut self, who: Who, events: Vec<Event>, zone: &mut Zone<'_>) -> Heard {
+        let mut heard = Heard::default();
+        let page = self.pages.get_mut(&who.page).expect("a page that is open");
+        let worker = page.worker(who.is_visits);
+        let worker = worker.as_mut().expect("a renderer that did not end");
         // What a visit says that the person has left did not come to be.
         let is_left = who.is_visits && worker.state == State::Ends;
         let is_hidden = who.is_visits && page.hides.is_some();
-        for event in events {
+        let mut events = events.into_iter();
+        while let Some(event) = events.next() {
             if is_hidden && !is_heard_of_hidden(&event) {
                 continue;
             }
@@ -1968,11 +1986,14 @@ impl Solving {
                 && who.is_visits
                 && let Some(frame) = &asked.frame
             {
+                let Some(among) = self.among(who.page, frame.window) else {
+                    self.stays(who.page, asked);
+                    continue;
+                };
                 if let Some(far) = self.stands_at(who.page, asked) {
                     self.moves(who.page, far, asked);
                     continue;
                 }
-                let among = self.among(who.page, frame.window);
                 let page = self.pages.get_mut(&who.page).expect("just seen");
                 page.among.insert(asked.request, among);
             }
@@ -1997,6 +2018,10 @@ impl Solving {
                 let saved = saved.filter(|(document, _)| may(*document));
                 let saved = saved.map(|(document, file)| ((who.page, document), file));
                 self.saved.extend(saved);
+            }
+            if !heard.opened.is_empty() {
+                heard.rest = events.collect();
+                break;
             }
         }
         let page = self.pages.get_mut(&who.page).expect("just seen");
@@ -2048,19 +2073,10 @@ impl Solving {
                     opener: opener.unwrap_or(Navigable::OWN),
                     name,
                     popup,
-                    then: Vec::new(),
                 });
             }
-            change => match heard.opened.last_mut() {
-                Some(opened) => opened.then.push((by, change)),
-                None => self.windows.changes(by.0, change),
-            },
+            change => self.windows.changes(by.0, change),
         }
-    }
-
-    /// Takes what the document said of its windows behind an `Opened`.
-    pub fn changes(&mut self, by: Root, change: Change) {
-        self.windows.changes(by.0, change);
     }
 
     /// The tab that the document closes by its window, if it may: HTML §7.2.2.1 `close()`.
@@ -2071,16 +2087,26 @@ impl Solving {
         }
     }
 
-    /// What is around this window of a frame of the page.
-    fn among(&self, page: PageId, window: Navigable) -> Among {
+    /// What is around this window of a frame of the page, or none where it is no such one.
+    fn among(&self, page: PageId, window: Navigable) -> Option<Among> {
+        let place = self.windows.frame(page, window)?;
         let origin = |page: &PageId| Some(self.pages.get(page)?.document.origin.clone());
         let around = self.windows.around(page, window);
         let root = self.windows.root_around(page, window);
         let root = root.and_then(|root| self.root_at(page, root));
-        Among {
+        Some(Among {
+            place,
             origins: around.iter().filter_map(origin).collect(),
             root: root.unwrap_or(DOCUMENT),
-        }
+        })
+    }
+
+    /// A renderer asked for the document of a window that is no frame of its page, or is none any more: whatever stands in it stays.
+    fn stays(&mut self, page: PageId, asked: &Asked) {
+        let page = self.pages.get_mut(&page).expect("it asks");
+        page.comes(asked.at);
+        page.replay.makes(asked.clone());
+        page.answers(true, asked, requests::stays(asked), 0);
     }
 
     /// The document that the frame of this request shows, where another renderer has it and the address is a fragment of its own: §7.4.2.2
@@ -2185,12 +2211,14 @@ impl Solving {
                 .is_some_and(|of| of.state != State::Ends);
             is_live && page.far.contains_key(&request)
         };
-        if !self.pages.get(&of).is_some_and(is_wanted) || !self.windows.has(of, window) {
+        if !self.pages.get(&of).is_some_and(is_wanted)
+            || self.windows.frame(of, window) != Some(around.place)
+        {
             return false;
         }
         self.windows.empties_at(of, window);
         self.lets_gone();
-        let place = self.windows.at(of, window).expect("just seen");
+        let place = around.place;
         if let Some(page) = self.cluster(place, &document.record.origin) {
             let shown = Shown {
                 around: Some(around),
@@ -3019,6 +3047,7 @@ impl Visited {
     fn container(&self, who: Who, asked: &Asked, among: Option<&Among>) -> Option<Container<'_>> {
         let (visit, among) = (self.visit.as_ref()?, among?);
         Some(Container {
+            place: among.place,
             page: who.page,
             record: visit.record(asked.document, &self.document),
             sandbox: visit.record(among.root, &self.document).sandbox,

@@ -18,6 +18,7 @@ use fetch_metadata::{Origin, potentially_trustworthy};
 use mime_sniff::Comes;
 use url::Url;
 
+use super::WindowId;
 use super::{PageId, Root};
 use crate::fetch::{DocumentRecord, Outcome, Response, computed_type, get, isomorphic};
 use crate::fetch::{address_of, origin_of_url, serialized_origin, site_of_origin, stated_policy};
@@ -29,8 +30,9 @@ pub struct Around {
     /// The page whose renderer has the container, and the request there that led to the document.
     pub page: PageId,
     pub request: Request,
-    /// The number of its window there.
+    /// The number of its window there, and that window as it was judged.
     pub window: Navigable,
+    pub place: WindowId,
     /// The origins of the documents around it, the innermost first.
     pub origins: Arc<[Origin]>,
     /// What all sandboxes around it forbid.
@@ -123,6 +125,8 @@ pub fn hands_down(of: &Permissions, frame: &FrameOf, to: To<'_>) -> Inherited {
 /// Who asks for the document of a frame, by the zone's records.
 pub struct Container<'a> {
     pub page: PageId,
+    /// The window of the frame.
+    pub place: WindowId,
     /// The document that asks, which is of the origin of the one that has the container.
     pub record: &'a DocumentRecord,
     /// What a sandbox forbids the outermost document that this one is in. What is between that and the frame is in what the renderer says.
@@ -185,6 +189,7 @@ impl Container<'_> {
             page: self.page,
             request,
             window: frame.window,
+            place: self.place,
             origins: self.origins.clone(),
             sandbox: own.with(self.sandbox),
             name: frame.name.to_string(),
