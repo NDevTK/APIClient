@@ -367,6 +367,8 @@ choice! {
         AsksToLeave = 18,
         /// They stop the document, HTML §7.2.2.1 `window.stop()`.
         Stops = 41,
+        /// Blink's InsertVisualStateCallback: who runs the page wants to know when it is drawn as it is now, with the pictures in it that are there.
+        Draws { number: u32, } = 48,
         /// They chose the files that came by `ToRenderer::File` before this, or left without any, where `Did::Chooses` asked under this number.
         Chosen { number: u32, is_left: bool, } = 19,
     }

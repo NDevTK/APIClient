@@ -504,6 +504,16 @@ fn background_of_an_element(asks_first: bool) {
     assert_eq!(images(&mut opened), 1);
 }
 
+/// As Chrome 159, whose page is white then.
+#[test]
+fn a_page_without_a_box_is_blank() {
+    let markup = "<!doctype html><style>html { background: red; display: none }</style><p>x";
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, markup);
+    opened.run(&store);
+    assert_eq!(opened.painted(1 << 20).items().count(), 0);
+}
+
 /// Of a box that a sibling's background is over: what a replaced element shows is in front of that, and its own background is not.
 #[test]
 fn what_replaced_elements_show_is_before_backgrounds() {
