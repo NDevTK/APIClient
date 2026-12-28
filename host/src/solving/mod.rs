@@ -8,6 +8,7 @@
 mod again;
 mod composing;
 mod frames;
+mod left;
 mod pickers;
 mod pointing;
 mod ports;
@@ -242,6 +243,8 @@ pub struct Heard {
     sized: Vec<(Root, (Size, Zoom, Owner))>,
     /// Those that no frame shows any more.
     left: Vec<Root>,
+    /// The dialogs of documents that are gone, which nobody sees.
+    unasked: Vec<u32>,
 }
 
 /// A window that a document opened, and that is a tab's where it may be one: HTML §7.3.2.2 "create a new auxiliary browsing context".
@@ -435,6 +438,8 @@ struct Visited {
     /// Those of its documents that a tab shows or whose containers are in other renderers, and of those of its frames which of its own they are in.
     roots: BTreeMap<Document, Shown>,
     inner: BTreeMap<Document, Document>,
+    /// Which of them the visit's frames show.
+    stands: left::Stands,
     /// Of the requests for documents of frames that have no answer.
     among: BTreeMap<Request, Among>,
     /// The sends of documents that nobody shows any more.
@@ -557,6 +562,8 @@ pub struct Hearer {
 struct GivenKey {
     page: PageId,
     act: u32,
+    /// See `Solving::inputs`, with this one.
+    inputs: u32,
     command: Command,
     /// When the person pressed it, and what the clipboard had then.
     pressed: Instant,
@@ -1344,6 +1351,7 @@ impl Solving {
             is_own: false,
             roots: BTreeMap::from([(DOCUMENT, shown)]),
             inner: BTreeMap::new(),
+            stands: left::Stands::default(),
             among: BTreeMap::new(),
             dropped: Vec::new(),
             goes: BTreeMap::new(),
@@ -1490,6 +1498,7 @@ impl Solving {
         let page = self.pages.get_mut(&id).expect("it has a document");
         for (document, of) in std::mem::take(&mut page.roots) {
             self.lost.push((id, document));
+            page.stands.leaves(document, Instant::now());
             page.dropped.extend(of.stream);
             let container = of.around.map(|around| around.page);
             self.windows.is_near((id, of.window), container);
@@ -1737,6 +1746,14 @@ impl Solving {
         Hearer { tab, page, at }
     }
 
+    /// Until when the key that the person presses next waits, as the last one may be the browser's: until its page has said so or is through with
+    /// it, and no longer than what it would lead to may come.
+    pub fn next_key(&self, now: Instant) -> Option<Instant> {
+        let last = self.keys.back()?;
+        let until = last.pressed + ACTIVE;
+        (until > now && !self.is_through(last.page, last.inputs)).then_some(until)
+    }
+
     /// Something else has the keys now: what a page says of those that it was given before does nothing any more.
     pub fn forgets_keys(&mut self) {
         self.keys.clear();
@@ -1760,9 +1777,11 @@ impl Solving {
         if self.keys.len() == KEYS {
             self.keys.pop_front();
         }
+        let inputs = self.inputs(page);
         self.keys.extend(or.map(|command| GivenKey {
             page,
             act,
+            inputs,
             command,
             pressed: Instant::now(),
             clipboard: match command {
@@ -1884,7 +1903,7 @@ impl Solving {
         let went = |acts: &VecDeque<_>| {
             let mut all = acts.iter();
             all.any(|(_, _, did, _): &(u32, Document, Did, DocumentRecord)| {
-                matches!(did, Did::Entry { .. })
+                matches!(did, Did::Entry { .. } | Did::LeavesKey { .. })
             })
         };
         let is_so = |visit: &Worker| visit.settled.has(inputs);
@@ -1990,6 +2009,9 @@ impl Solving {
         for root in std::mem::take(&mut heard.left) {
             self.retires(root);
         }
+        for number in std::mem::take(&mut heard.unasked) {
+            self.answers(who.page, number, None);
+        }
         self.lets_gone();
         for (root, size) in std::mem::take(&mut heard.sized) {
             self.sizes(root, size);
@@ -1999,6 +2021,10 @@ impl Solving {
 
     /// The document of a page says this of a window.
     fn windows_are(&mut self, by: Root, change: Change, heard: &mut Heard) {
+        if let Change::Leaves { window } = &change {
+            let page = self.pages.get_mut(&by.0).expect("it speaks");
+            page.stands.comes(*window, by.1, None, Instant::now());
+        }
         match change {
             Change::Opens {
                 window,
@@ -3065,11 +3091,18 @@ impl Visited {
             true => self.outer_of(asked.document),
             false => DOCUMENT,
         };
-        if let Some(worker) = self.worker(is_visits)
-            && let Some(document) = worker.answer(asked, answer, took, (&page, root))
-            && is_visits
-        {
+        let stays = matches!(&answer, Answer::Reply(reply) if matches!(reply.status, 204 | 205));
+        let worker = self.worker(is_visits).as_mut();
+        let document = worker.and_then(|worker| worker.answer(asked, answer, took, (&page, root)));
+        if !is_visits {
+            return;
+        }
+        if let Some(document) = document {
             self.inner.insert(document, root);
+        }
+        if let Some(frame) = asked.frame.as_ref().filter(|_| !stays) {
+            let by = asked.document;
+            (self.stands).comes(frame.window, by, document, Instant::now());
         }
     }
 
@@ -3195,6 +3228,20 @@ impl Visited {
         heard: &mut Heard,
     ) -> Option<String> {
         let is_visits = who.is_visits;
+        let speaks = match &event {
+            Event::Asked(asked) => Some(asked.document),
+            Event::Long(document, long) => match &**long {
+                // What became of a window is said by whichever document is there.
+                Long::Did { did, .. } if !matches!(did, Did::Windows { .. }) => Some(*document),
+                _ => None,
+            },
+            _ => None,
+        };
+        let speaks = speaks.filter(|_| is_visits);
+        if speaks.is_some_and(|by| !self.stands.hears(by, Instant::now())) {
+            self.refuses_left(event, heard);
+            return None;
+        }
         // The solver's run of the visit's path is not the visit.
         let on = |on: On| match on {
             On::Visit | On::VisitToo if !is_visits => On::Other,
@@ -3400,6 +3447,30 @@ impl Visited {
         };
         heard.said.push(said);
         None
+    }
+
+    /// A script of a document that is gone did this. As in Chrome 159 nothing comes of it: a request fails, and a dialog is not shown.
+    fn refuses_left(&mut self, event: Event, heard: &mut Heard) {
+        let visit = self.visit.as_mut().expect("the visit said it");
+        match event {
+            Event::Asked(asked) => {
+                visit.open += 1;
+                self.among.remove(&asked.request);
+                let place = self.replay.makes((*asked).clone());
+                self.replay.answered(place, Answer::Failed, 0, None);
+                self.answers(true, &asked, Answer::Failed, 0);
+            }
+            Event::Long(_, long) => {
+                if let Long::Did {
+                    did: Did::Asks { number, .. },
+                    ..
+                } = *long
+                {
+                    heard.unasked.push(number);
+                }
+            }
+            _ => unreachable!("no other is a document's"),
+        }
     }
 
     fn breaks(&mut self, is_visits: bool, why: &str) -> Option<String> {

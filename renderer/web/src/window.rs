@@ -63,13 +63,15 @@ record! {
         pub watch: Ref<Watch>,
         /// Performance Timeline's "list of registered performance observer objects", and whether their task is queued.
         pub timeline: List<Value>,
-                pub timeline_is_queued: u32,
+                pub timeline_is_queued: u16,
         /// 1 once its document is no longer looked at: HTML §6.2 "visibility state".
-        pub is_hidden: u32,
+        pub is_hidden: u16,
         /// See `sensors`: by their places those that are about to say something.
         pub senses: u32,
         /// What a script of its document stated for it: see `referrer`.
         pub policy: u32,
+        /// One more than the number of its document once its frame shows another one, and 0 before.
+        pub left: u32,
         /// Its "policy container", or none before a policy or a response stated something of it.
         pub container: Ref<Container>,
         /// HTML §7.3.1.1 "session history entries".

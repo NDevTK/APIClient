@@ -185,9 +185,23 @@ pub fn is_outermost(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
 }
 
 /// The number of the document whose realm runs: that which who runs the page gave with the answer that it came with, or of the document
-/// that made it for one that no answer brought, and 0 for the page's own.
+/// that made it for one that no answer brought, and 0 for the page's own. A script of a document that its frame has left keeps its own.
 pub fn number(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
-    mem.get(current(interpreter, mem)).shown
+    let window = mem.get(window::window(interpreter, mem));
+    match window.left {
+        0 => mem.get(window.frame).shown,
+        own => own - 1,
+    }
+}
+
+/// The document that the frame shows makes place for another one.
+fn is_left(mem: &mut Mem, frame: Ref<Frame>) {
+    let of = mem.get(frame);
+    let shown = of.shown;
+    if let Some(realm) = of.realm.some() {
+        let window = window::of_realm(mem, realm);
+        mem.edit(window).left = shown + 1;
+    }
 }
 
 pub fn is_top(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
@@ -608,7 +622,7 @@ fn begin(
         window::begin(interpreter, mem, around, frame, (name, address), kind);
         let is_hidden = mem.get(mem.get(around).extent).is_hidden;
         let own = window::window(interpreter, mem);
-        mem.edit(own).is_hidden = is_hidden;
+        mem.edit(own).is_hidden = (is_hidden != 0).into();
         let extent = mem.get(own).extent;
         mem.edit(extent).is_hidden = is_hidden;
         sandboxes(interpreter, mem, frame);
@@ -1410,6 +1424,7 @@ pub fn retires(s: &mut Step<'_, '_>) -> Next {
 
 /// What the frame showed is gone, and its window is one that no script here sees into.
 fn goes_far(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+    is_left(mem, frame);
     leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);
     (of.is_far, of.is_initial) = (FAR, 0);
@@ -1551,10 +1566,13 @@ fn comes_in(
     frame: Ref<Frame>,
     (address, encoding): (Value, Encoding),
 ) {
+    let is_kept = mem.get(frame).is_initial != 0;
+    if !is_kept {
+        is_left(mem, frame);
+    }
     leaves_far(interpreter, mem, frame);
     let of = mem.edit(frame);
     of.shown = of.comes;
-    let is_kept = of.is_initial != 0;
     let kind = kind(interpreter.store, mem, frame);
     match mem.get(frame).realm.some() {
         Some(realm) if is_kept => {
