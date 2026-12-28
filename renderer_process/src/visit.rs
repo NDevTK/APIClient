@@ -11,9 +11,10 @@ use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done, Entry,
-    Flags, Framing, Happened, Hints, How as Entered, Input, Keys, Left, Navigated, NavigationType,
-    Noted, Pointer, Says, Sender, Sent, Sizes as Lengths, Timing, Typed, Visit, Window, others,
+    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done, Edit,
+    Entry, Flags, Framing, Happened, Hints, How as Entered, Input, Keys, Left, Navigated,
+    NavigationType, Noted, Pointer, Says, Sender, Sent, Sizes as Lengths, Timing, Typed, Visit,
+    Window, others,
 };
 
 /// Units of UTF-16 of a text that a dialog shows, as in Chrome 159.
@@ -411,8 +412,14 @@ pub fn stored(window: u32, stores: Stores) -> Input {
 
 /// What a page of the browser's own holds.
 pub fn filled(of: &told::Content) -> Input {
+    let edits = of.edits.iter().map(|of| Edit {
+        of: of.of.to_string(),
+        at: of.at,
+        drops: of.drops,
+        puts: of.puts.to_string(),
+    });
     Input::Content {
-        markup: of.markup.to_string(),
+        edits: edits.collect(),
         seen: of.seen.to_string(),
     }
 }

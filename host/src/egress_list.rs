@@ -232,6 +232,7 @@ impl EgressList {
                 form: false,
                 open: false,
                 said: String::new(),
+                warning: None,
             }
         });
         PanelState {

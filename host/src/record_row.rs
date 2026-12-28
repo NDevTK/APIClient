@@ -42,6 +42,15 @@ pub struct Record {
     pub members: Vec<RowKey>,
 }
 
+impl Record {
+    /// Whether no part of the path has a name and the page did not send it: a client's own function, called with nothing known.
+    pub fn says_nothing(&self) -> bool {
+        let path = self.view.main.split('?').next().unwrap_or_default();
+        let mut parts = path.split('/').filter(|part| !part.is_empty());
+        !matches!(self.view.mark, Some(Mark::Sent(_))) && parts.all(|part| part.starts_with('<'))
+    }
+}
+
 /// Whether the page sends `a`.
 fn mark(a: &ApiRow) -> Mark {
     match a.provenance {
@@ -163,6 +172,16 @@ pub fn observed(o: &ObservedRow) -> Record {
         text,
         members: Vec::new(),
     }
+}
+
+/// Whether the page sends it with cookies, as far as some sighting's credentials mode and origin say (Fetch §2.2.5).
+pub fn has_cookies(a: &ApiRow) -> bool {
+    let is_own = || a.destinations.iter().any(|of| of == "same-origin");
+    a.credentials.iter().flatten().any(|mode| match &mode[..] {
+        "include" => true,
+        "same-origin" => is_own(),
+        _ => false,
+    })
 }
 
 pub fn api(a: &ApiRow) -> Record {

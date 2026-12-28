@@ -1753,6 +1753,12 @@ impl Solving {
         is_taken
     }
 
+    /// Whether something that was done to a page may still lead to what the zone has not heard of.
+    pub fn is_behind(&self, id: PageId) -> bool {
+        let is_open = |page: &Visited| page.visit.is_some() && !page.acts.is_empty();
+        !self.has_taken(id) || self.pages.get(&id).is_some_and(is_open)
+    }
+
     /// Whether the page has rested behind all that was done to it.
     pub fn has_taken(&self, id: PageId) -> bool {
         let page = self.pages.get(&id);

@@ -2,22 +2,24 @@
 //! and its params; a finding states its sink, source, the exact payload that fired, its steps (poc_steps.rs) and for a request finding
 //! the request that left with its egress signals.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
+use apiclient_view::asked::From;
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
 use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
-    ApiRow, Body, BodyContent, Domain, FindingRow, InputClass, LeftRequest, Location, Provenance,
-    RecordClass, Row, UrlAuthority,
+    ApiRow, Body, BodyContent, Domain, FindingRow, InputClass, LeftRequest, Location, Param,
+    Provenance, RecordClass, Row, UrlAuthority,
 };
 use apiclient_view::unknown::{Unknown, spelled};
 
+use crate::person_send::Adds;
 use crate::plain_words;
 use crate::poc_page::{AttackPage, Look};
 use crate::poc_steps::{self, Actor};
 use crate::question_words;
 use crate::record_row::{self, counted};
-use crate::request_text::{Input, Mark, RequestText, unnamed_part};
+use crate::request_text::{Input, Mark, Member, RequestText, unnamed_part};
 use crate::row_parts;
 use crate::send_form::LineAct;
 use apiclient_view::attack::{Gesture, Step};
@@ -31,6 +33,23 @@ pub struct DetailLine {
     pub tone: Tone,
     /// What a click on it does.
     pub act: Option<Act>,
+    /// What else a value has that is a part of a request.
+    pub part: Option<Piece>,
+}
+
+/// Of a value in a request: how many containers of a body hold it, its kind, and where it comes from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Piece {
+    pub depth: usize,
+    pub kind: &'static str,
+    pub from: String,
+}
+
+/// What of a detail the person has opened that is folded at first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Opened {
+    pub engine_record: bool,
+    pub questions: bool,
 }
 
 /// What a click on a detail's line does.
@@ -40,6 +59,8 @@ pub enum Act {
     Form(LineAct),
     /// The engine's own record of what is shown, folded or opened.
     EngineRecord,
+    /// The questions of the page that decide nothing here, likewise.
+    Questions,
     /// Another of an endpoint's requests shown, by its place among them.
     Member(usize),
     /// The guess that a part of the endpoint's path, by its place, is a value split into its values, or put together again.
@@ -57,6 +78,8 @@ pub enum Tone {
     Attacker,
     /// Nothing the run saw says what it is.
     Unknown,
+    /// The same, and something of its kind stands there.
+    Made,
     /// The person can type another value.
     Input,
     /// The person is typing it.
@@ -94,6 +117,7 @@ impl Lines {
             value: String::new(),
             tone: Tone::Plain,
             act: None,
+            part: None,
         });
     }
 
@@ -146,7 +170,20 @@ impl Lines {
             value,
             tone,
             act: act.map(Act::Form),
+            part: None,
         });
+    }
+
+    /// The same of a value that is a part of a request.
+    pub fn part(
+        &mut self,
+        (label, value): (&str, &str),
+        tone: Tone,
+        act: Option<LineAct>,
+        of: Piece,
+    ) {
+        self.acting(label, value, tone, act);
+        self.0.last_mut().expect("the line just pushed").part = Some(of);
     }
 
     /// `label` and `value`, which do `act` when they are clicked.
@@ -279,27 +316,49 @@ fn input_value(l: &mut Lines, i: &Input) {
     }
 }
 
+fn toned(mark: Mark) -> Tone {
+    match mark {
+        Mark::Unknown | Mark::LeftOut => Tone::Unknown,
+        Mark::Made => Tone::Made,
+        Mark::Seen | Mark::Computed | Mark::Example => Tone::Plain,
+    }
+}
+
+fn member(l: &mut Lines, of: &Member) {
+    let tone = match of.mark {
+        _ if of.is_attackers => Tone::Attacker,
+        Some(mark) => toned(mark),
+        None => Tone::Plain,
+    };
+    let part = Piece {
+        depth: of.depth,
+        kind: of.kind,
+        from: of.from.clone(),
+    };
+    let value = match (&of.value[..], of.mark, of.kind) {
+        ("", Some(_), "text") => "(empty)",
+        (value, ..) => value,
+    };
+    l.part((&of.name, value), tone, None, part);
+}
+
 /// The request, under `title`, as one a person can send, each value marked with how it is known, and what it takes from elsewhere.
 fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) {
     l.heading(title);
     l.toned(&r.method, &r.address, Tone::Plain);
     for (name, value, mark) in &r.headers {
         let (label, tone) = match mark {
-            Mark::Unknown => (mark.word(), Tone::Unknown),
+            Mark::Unknown | Mark::Made => (mark.word(), toned(*mark)),
             m if *m == r.known() => ("", Tone::Plain),
             m => (m.word(), Tone::Plain),
         };
         l.toned(label, &format!("{name}: {value}"), tone);
     }
     let marked = |l: &mut Lines, mark: Option<Mark>, text: &str| {
-        let tone = if mark == Some(Mark::Unknown) {
-            Tone::Unknown
-        } else {
-            Tone::Plain
-        };
+        let tone = mark.map_or(Tone::Plain, toned);
         l.toned(mark.map_or("", Mark::word), text, tone);
     };
-    if !r.body_lines.is_empty() {
+    if !r.body_lines.is_empty() || !r.members.is_empty() {
         l.heading(match body {
             Some(Encoding::Json) => "Body, JSON",
             Some(Encoding::Form) => "Body, form fields",
@@ -309,21 +368,28 @@ fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) 
             Some(Encoding::Grpc | Encoding::GrpcText) => "Body, gRPC messages",
             Some(Encoding::Bytes) | None => "Body, bytes",
         });
-        for line in &r.body_lines {
+        for of in &r.members {
+            member(l, of);
+        }
+        for line in r.body_lines.iter().filter(|_| r.members.is_empty()) {
             marked(l, line.mark, &line.text);
         }
     }
     if !r.address_values.is_empty() {
         l.heading("Values in the address");
         for (name, value, mark) in &r.address_values {
-            marked(l, Some(*mark), &format!("{name} = {value}"));
+            l.part((name, value), toned(*mark), None, Piece::default());
         }
     }
-    if !r.inputs.is_empty() {
+    // A member says where its value comes from, but not what has to be true of it.
+    let is_said = |i: &&Input| {
+        let is_it = |of: &Member| of.name == i.name && !of.from.is_empty();
+        r.members.iter().any(is_it) && limits(&i.domain).is_empty() && i.others.is_empty()
+    };
+    let mut inputs = r.inputs.iter().filter(|i| !is_said(i)).peekable();
+    if inputs.peek().is_some() {
         l.heading("Where values come from");
-        for i in &r.inputs {
-            input_value(l, i);
-        }
+        inputs.for_each(|i| input_value(l, i));
     }
 }
 
@@ -391,19 +457,17 @@ fn earlier_values(l: &mut Lines, o: &ObservedRequest) {
 
 /// What the person's page sent to an endpoint: each request that carries other names, as it was last sent, and what
 /// came back for it.
-fn observed(l: &mut Lines, row: &ObservedRow) {
+fn observed(l: &mut Lines, row: &ObservedRow, mut adds: Option<Adds>) {
     for (k, o) in row.requests.iter().enumerate() {
         let title = match (row.requests.len(), k) {
             (1, _) => "Request".to_owned(),
             (n, 0) => format!("Request 1 of {n}, which Copy and Send take"),
             (n, k) => format!("Request {} of {n}", k + 1),
         };
-        request(
-            l,
-            &title,
-            &RequestText::observed(&row.key.method, o),
-            encoding(o.body.as_ref()),
-        );
+        let mut text = RequestText::observed(&row.key.method, o);
+        text.adds = adds.take();
+        needs(l, &text, &[]);
+        request(l, &title, &text, encoding(o.body.as_ref()));
         if o.beside > 0 {
             let others = counted(o.beside as u64, "other request");
             l.field(
@@ -493,13 +557,100 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     }
 }
 
-fn api(l: &mut Lines, a: &ApiRow) {
-    request(
-        l,
-        "Request",
-        &RequestText::new(a),
-        encoding(a.body.as_ref()),
-    );
+/// Each source that a value of the request was read from, with the way to it in that.
+fn reads(a: &ApiRow) -> HashSet<(&str, &[String])> {
+    let address = a.address.iter().chain([&a.method]);
+    let spans = address.chain(a.headers.iter().flat_map(|of| &of.value));
+    let nodes = match a.body.as_ref().map(|body| &body.content) {
+        Some(BodyContent::Composed(of)) => &of.nodes[..],
+        _ => &[],
+    };
+    let leaves = nodes.iter().filter_map(|node| match &node.value {
+        NodeValue::Leaf(leaf) => Some(&leaf.spans),
+        _ => None,
+    });
+    let unknowns = spans
+        .chain(leaves.flatten())
+        .filter_map(|of| of.unknown.as_ref());
+    let params = a.params.iter().filter_map(|of| of.unknown.as_ref());
+    let reads = unknowns.chain(params).flat_map(|of| &of.reads);
+    reads.map(|of| (&of.source[..], &of.path[..])).collect()
+}
+
+/// What whoever sends the request needs beside its address and its body: the headers that the page has for it, with where they come from, a
+/// parameter that it has from its storage, its cookies or a reply, the cookies by their names, and the origin that it is sent from.
+fn needs(l: &mut Lines, r: &RequestText, params: &[Param]) {
+    // What a browser and any client have by themselves.
+    const COMMON: [&str; 3] = ["accept", "content-type", "x-requested-with"];
+    let from = |name: &str| {
+        let is_it = |of: &&Input| of.name == name;
+        let input = r.inputs.iter().find(is_it).map(|of| of.from.clone());
+        input.unwrap_or_else(|| match r.known() {
+            Mark::Seen => "the page sent it".to_owned(),
+            _ => "written in the page's code".to_owned(),
+        })
+    };
+    let mut all = Lines::default();
+    let mut put = |name: &str, value: &str, mark: Mark, from: String| {
+        let part = Piece {
+            from,
+            ..Piece::default()
+        };
+        all.part((name, value), toned(mark), None, part);
+    };
+    for (name, value, mark) in &r.headers {
+        if !COMMON.contains(&&name.to_ascii_lowercase()[..]) {
+            put(name, value, *mark, from(name));
+        }
+    }
+    let is_kept = |of: &&Param| {
+        let reads = of.unknown.iter().flat_map(|of| &of.reads);
+        let kept = [
+            "document.cookie",
+            "localStorage.",
+            "sessionStorage.",
+            "reply ",
+        ];
+        reads
+            .into_iter()
+            .any(|read| kept.iter().any(|of| read.source.starts_with(of)))
+    };
+    for of in params.iter().filter(is_kept) {
+        let known = r.address_values.iter().find(|(name, ..)| *name == of.name);
+        let (_, value, mark) = known.expect("the text has each parameter");
+        put(&of.name, value, *mark, from(&of.name));
+    }
+    if let Some(adds) = r.adds.as_ref() {
+        let host = || "the browser's own, for this address".to_owned();
+        match (&adds.cookies[..], adds.is_credentialed) {
+            (_, false) => {}
+            ([], true) => put(
+                "cookies",
+                "sent with it; there are none now",
+                r.known(),
+                host(),
+            ),
+            (names, true) => put("cookies", &names.join(", "), r.known(), host()),
+        }
+        if let Some(origin) = &adds.origin {
+            let page = format!(
+                "the browser sets it, by the page that sends it: {}",
+                adds.page
+            );
+            put("Origin", origin, r.known(), page);
+        }
+    }
+    if !all.0.is_empty() {
+        l.heading("What it needs");
+        l.0.append(&mut all.0);
+    }
+}
+
+fn api(l: &mut Lines, a: &ApiRow, (opened, adds): (Opened, Option<Adds>)) {
+    let mut text = RequestText::new(a);
+    text.adds = adds;
+    needs(l, &text, &a.params);
+    request(l, "Request", &text, encoding(a.body.as_ref()));
     if a.operations_by_example {
         l.heading("Operation");
         let of = a.operations.iter().map(record_row::operation);
@@ -514,7 +665,16 @@ fn api(l: &mut Lines, a: &ApiRow) {
         l.field("", "the page's code decides it as it runs");
     }
     reach(l, a);
-    question_words::lines(l, &a.asked, &a.partition);
+    let reads = reads(a);
+    let of = question_words::Told {
+        asked: &a.asked,
+        decides: &|of| {
+            let is_read = |from: &From| reads.contains(&(&from.source[..], &from.path[..]));
+            of.is_given || of.of.iter().any(is_read)
+        },
+        is_opened: opened.questions,
+    };
+    question_words::lines(l, &of, &a.partition);
     engine_record(l, a);
 }
 
@@ -841,11 +1001,11 @@ fn attack_page(row: &Row) -> Option<String> {
 }
 
 /// `row`'s request in `form`, or None where it has none in it.
-pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
+pub fn copy(row: &Row, form: CopyForm, adds: Option<Adds>) -> Option<String> {
     if form == CopyForm::Page {
         return attack_page(row);
     }
-    let r = match row {
+    let mut r = match row {
         Row::Api(a) => RequestText::new(a),
         Row::Observed(o) => RequestText::observed(&o.key.method, o.requests.first()?),
         // The address the attacker's one act opens; a proof with other acts is no address.
@@ -854,6 +1014,7 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
         }
         _ => return None,
     };
+    r.adds = adds;
     match form {
         CopyForm::Address => Some(r.address),
         CopyForm::Curl => Some(r.curl()),
@@ -865,15 +1026,15 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
 
 /// `row`'s detail lines, those of the engine's own record where it is `opened`; a row whose list details it (a gap, a refused
 /// request) has none.
-pub fn lines(row: &Row, opened: bool) -> Vec<DetailLine> {
+pub fn lines(row: &Row, opened: Opened, adds: Option<Adds>) -> Vec<DetailLine> {
     let mut l = Lines::default();
     match row {
-        Row::Api(a) => api(&mut l, a),
+        Row::Api(a) => api(&mut l, a, (opened, adds)),
         Row::Finding(f) => finding(&mut l, f),
-        Row::Observed(o) => observed(&mut l, o),
+        Row::Observed(o) => observed(&mut l, o, adds),
         Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {}
     }
-    l.folded(opened)
+    l.folded(opened.engine_record)
 }
 
 /// What was read from a source by these names on the way.
@@ -948,7 +1109,84 @@ pub fn tests_row() -> ApiRow {
 mod tests {
     use super::*;
 
+    use apiclient_view::surface::Header;
     use apiclient_view::unknown::Span;
+
+    /// What the browser has beside the page's own stands in the detail and in each copy, a cookie by its name alone.
+    #[test]
+    fn what_a_request_needs() {
+        let mut a = tests_row();
+        a.method = Span::own("POST");
+        a.address = vec![Span::own("https://a.test/api/users")];
+        let key = Span {
+            text: Some("pk_77".to_owned()),
+            unknown: Some(tests_unknown(
+                false,
+                "reply 1 to GET https://a.test/api/config",
+                &["key"],
+            )),
+            ..Span::default()
+        };
+        let header = |name: &str, value| Header {
+            name: name.to_owned(),
+            value: vec![value],
+        };
+        a.headers = vec![
+            header("Accept", Span::own("*/*")),
+            header("x-api-key", key),
+            header("x-client", Span::own("web")),
+        ];
+        let adds = Adds {
+            page: "https://a.test/team".to_owned(),
+            page_origin: "https://a.test".to_owned(),
+            origin: Some("https://a.test".to_owned()),
+            referer: Some("https://a.test/team".to_owned()),
+            is_credentialed: true,
+            cookies: vec!["session".to_owned(), "xsrf".to_owned()],
+        };
+        let row = Row::Api(Box::new(a));
+        let lines = lines(&row, Opened::default(), Some(adds.clone()));
+        assert_eq!(lines[0].label, "What it needs");
+        let of = lines[1..].iter().take_while(|line| !line.heading);
+        let of: Vec<_> = of.map(|line| (&line.label[..], &line.value[..])).collect();
+        assert_eq!(
+            of,
+            [
+                ("x-api-key", "pk_77"),
+                ("x-client", "web"),
+                ("cookies", "session, xsrf"),
+                ("Origin", "https://a.test"),
+            ]
+        );
+        let from = lines[1].part.as_ref().map(|part| &part.from[..]);
+        assert_eq!(from, Some("the reply of /api/config, field key"));
+        let copied = |form, adds| copy(&row, form, adds).expect("it can be copied");
+        for form in [CopyForm::Curl, CopyForm::Http] {
+            let text = copied(form, Some(adds.clone()));
+            for header in ["Origin: https://a.test", "Referer: https://a.test/team"] {
+                assert!(text.contains(header), "{text}");
+            }
+            let cookies = "Cookie: session=<value of session>; xsrf=<value of xsrf>";
+            assert!(text.contains(cookies), "{text}");
+        }
+        let run = copied(CopyForm::Fetch, Some(adds.clone()));
+        assert!(
+            run.starts_with("// Run it on a page of \"https://a.test\","),
+            "{run}"
+        );
+        assert!(!run.contains("credentials"), "{run}");
+        let bare = Adds {
+            is_credentialed: false,
+            cookies: Vec::new(),
+            ..adds.clone()
+        };
+        assert!(copied(CopyForm::Fetch, Some(bare)).contains("credentials: \"omit\""));
+        let elsewhere = Adds {
+            page_origin: "https://a.tes".to_owned(),
+            ..adds
+        };
+        assert!(copied(CopyForm::Fetch, Some(elsewhere)).contains("credentials: \"include\""));
+    }
 
     /// An address some sources supplied states each span with the source it came from; a concrete one states no
     /// span.
@@ -957,7 +1195,7 @@ mod tests {
         let mut a = tests_row();
         let bytes = |a: &ApiRow| -> Vec<(String, String)> {
             let mut l = Lines::default();
-            api(&mut l, a);
+            api(&mut l, a, (Opened::default(), None));
             l.0.iter()
                 .skip_while(|x| !(x.heading && x.label == "Address bytes"))
                 .skip(1)

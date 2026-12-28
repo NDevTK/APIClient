@@ -12,8 +12,8 @@ const DOCUMENT: &str = include_str!("title_page/title.html");
 pub struct TitlePage {
     pub own: OwnPage,
     /// The lines as they were given last, and those that wait until that was drawn.
-    given: String,
-    late: Option<String>,
+    given: Vec<String>,
+    late: Option<Vec<String>>,
     /// The documents that had such a title last.
     of: Vec<Root>,
 }
@@ -34,7 +34,7 @@ impl Default for TitlePage {
                 address: "https://title.invalid/",
                 document: DOCUMENT,
             }),
-            given: String::new(),
+            given: Vec::new(),
             late: None,
             of: Vec::new(),
         }
@@ -72,7 +72,7 @@ impl TitlePage {
             return false;
         }
         self.of = lines.iter().filter_map(|of| of.of).collect();
-        let all: String = lines.iter().map(|of| line(of, letters, high)).collect();
+        let all: Vec<String> = lines.iter().map(|of| line(of, letters, high)).collect();
         self.late = (all != self.given).then_some(all);
         self.goes_on(solving);
         true
@@ -82,7 +82,7 @@ impl TitlePage {
     pub fn goes_on(&mut self, solving: &mut Solving) {
         if self.late.is_some() && self.own.is_ready(solving) {
             self.given = self.late.take().expect("it waits");
-            self.own.fill(solving, &self.given, "");
+            self.own.fill(solving, vec![("", self.given.clone())], "");
         }
     }
 }
