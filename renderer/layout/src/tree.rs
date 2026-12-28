@@ -33,6 +33,7 @@ use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use renderer_css::counter_style::{CounterStyles, Mark};
+use renderer_css::motion;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolver::rows;
 use renderer_css::style::Style;
@@ -970,6 +971,8 @@ pub fn places(units: &[u16], style: &TextStyle, count: u32) -> Vec<u32> {
 /// What was found of a drawing, and the node in it that is next.
 struct Looks {
     next: Option<Ref<Node>>,
+    /// Where the walk is in an element that hides what is in it (`motion::hides`): the node behind it, if there is one in the drawing.
+    hidden: Option<Option<Ref<Node>>>,
     texts: Vec<(One<TextStyle>, Vec<u16>)>,
     foreign: Vec<(Ref<Node>, Port)>,
 }
@@ -1238,7 +1241,7 @@ impl Builder {
         };
         let mut foreign = Vec::new();
         if source.mem().get(r).name() == QName::svg(Name::SVG) {
-            match self.drawing(source, contents, r, work) {
+            match self.drawing(source, contents, (r, &style), work) {
                 Poll::Ready(found) => foreign = found,
                 Poll::Pending => return Poll::Pending,
             }
@@ -1446,18 +1449,19 @@ impl Builder {
         }
     }
 
-    /// Notes the texts in an `svg`, whose faces are asked for with those of the lines. Who paints them places them: `renderer-svg`. Gives the
-    /// `foreignObject`s in it that are rendered.
+    /// Has the elements in an `svg` have their styles, by which their animations begin, and notes the texts, whose faces are asked for with
+    /// those of the lines. Who paints them places them: `renderer-svg`. Gives the `foreignObject`s in it that are rendered.
     fn drawing(
         &mut self,
         source: &mut dyn Source,
         contents: &mut Contents,
-        r: Ref<Node>,
+        (r, style): (Ref<Node>, &Style),
         work: &mut Work,
     ) -> Poll<Vec<(Ref<Node>, Port)>> {
         let begins = || {
             Box::new(Looks {
                 next: node::after(source.mem(), r, r).map(|next| next.0),
+                hidden: motion::hides(source.store(), source.mem(), r, style).then_some(None),
                 texts: Vec::new(),
                 foreign: Vec::new(),
             })
@@ -1494,6 +1498,7 @@ impl Builder {
         let mem = source.mem();
         let of = mem.get(at);
         let foreign = QName::svg(source.store().name("foreignObject"));
+        looks.hidden = looks.hidden.filter(|behind| *behind != Some(at));
         if of.is_a(Kind::Element) && of.name() == foreign {
             let next = node::behind(mem, root, at).map(|next| next.0);
             let Poll::Ready(port) = self.stands(source, contents, (root, at), work) else {
@@ -1505,6 +1510,17 @@ impl Builder {
         }
         let next = node::after(mem, root, at).map(|next| next.0);
         let parent = of.parent();
+        if of.is_a(Kind::Element) {
+            if looks.hidden.is_none() {
+                let Poll::Ready(style) = source.style(at, work) else {
+                    return Poll::Pending;
+                };
+                let behind = || node::behind(source.mem(), root, at).map(|next| next.0);
+                looks.hidden = motion::hides(source.store(), source.mem(), at, &style).then(behind);
+            }
+            looks.next = next;
+            return Poll::Ready(());
+        }
         let name = mem.get(parent).name();
         let tag = source.store().text(name.local()).to_string();
         let is_text = matches!(of.kind(), Kind::Text | Kind::CDataSection)
