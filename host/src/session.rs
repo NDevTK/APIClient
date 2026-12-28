@@ -164,6 +164,27 @@ struct Tab {
 }
 
 impl Tab {
+    /// One that was there with this history, whose page is not loaded yet.
+    fn again(window: WindowId, history: NavigationController) -> Tab {
+        let entries = history.entries().map(|(all, current)| &all[current]);
+        Tab {
+            title: entries.map_or(String::new(), |of| of.title.clone()),
+            history,
+            is_restored: true,
+            ..Tab::new(window)
+        }
+    }
+
+    /// What there is to have again of the one at this place as it closes.
+    fn as_closed(&mut self, place: usize) -> Option<ClosedTab> {
+        self.history.current_url()?;
+        Some(ClosedTab {
+            place,
+            history: std::mem::take(&mut self.history),
+            session: self.session.clone(),
+        })
+    }
+
     fn new(window: WindowId) -> Tab {
         Tab {
             window,
@@ -194,10 +215,19 @@ impl Tab {
 }
 
 /// What is left of a tab that was closed: where it was, its history and its session storage.
-struct Closed {
+struct ClosedTab {
     place: usize,
     history: NavigationController,
     session: StorageAreas,
+}
+
+/// One tab that was closed, or those of a window that was, and that window.
+struct Closed {
+    at: BrowserId,
+    is_popup: bool,
+    tabs: Vec<ClosedTab>,
+    /// Which of them is before the person, once they are in a window of their own.
+    active: usize,
 }
 
 /// How many of them there are at the most: TabRestoreServiceHelper's kMaxEntries.
@@ -926,22 +956,29 @@ impl Session {
 
     /// The window goes with its tabs, and with the last one the session.
     fn window_goes(&mut self, at: BrowserId) {
-        let Some(tabs) = self.tabs.closes(at) else {
+        let Some(mut strip) = self.tabs.closes(at) else {
             self.is_over = true;
             return;
         };
-        let own: Vec<_> = tabs
-            .all()
-            .map(|(id, of)| (id, of.solved, of.window))
-            .collect();
-        for (tab, solved, window) in own {
+        let front = strip.active();
+        let (mut active, mut tabs) = (0, Vec::new());
+        let all: Vec<TabId> = strip.ids().collect();
+        for (place, tab) in all.into_iter().enumerate() {
             self.drops_next(tab);
+            let of = &mut strip[tab];
+            let (solved, window) = (of.solved, of.window);
+            if tab == front {
+                active = tabs.len();
+            }
+            tabs.extend(of.as_closed(place));
             if let Some(root) = solved {
                 self.leaves_page(root, false);
             }
             self.solving.closes(window);
         }
+        self.remembers(at, tabs, active);
         self.view_goes(at);
+        self.kept.changes(Instant::now());
         let front = self.tabs.active(self.tabs.front());
         self.solving.comes_to_front(self.tabs[front].window);
     }
@@ -2963,44 +3000,82 @@ impl Session {
         }
     }
 
-    /// The tabs of the last session are in this window again, of which each loads once the person is at it. Whether there were any.
+    /// The windows of the last session are there again, of whose tabs each loads once the person is at it: the first in this one, the others
+    /// each in one of its own. Whether there were any.
     fn opens_last(&mut self, at: BrowserId) -> bool {
-        let Some(at) = self.with_tabs(at) else {
+        let last = self.kept.take_last();
+        if last.is_empty() {
             return false;
-        };
-        let Some(last) = self.kept.take_last() else {
-            return false;
-        };
-        let was = self.tabs.active(at);
-        let mut all = Vec::new();
-        for kept in last.tabs {
-            let mut tab = Tab::new(self.solving.tab());
-            tab.title.clone_from(&kept.entries[kept.current].title);
-            tab.is_restored = true;
-            let entries = kept.entries.into_iter().map(|of| Entry {
-                address: of.address,
-                title: of.title,
-                state: of.state,
-                ..Entry::default()
-            });
-            tab.history = NavigationController::restored(entries.collect(), kept.current);
-            all.push(self.tabs.adds(at, tab, Opened::ByPerson));
         }
-        self.tabs.strip_mut(at).select(all[last.active]);
-        self.comes_to_front(at, was);
-        // A window that began with them has no other.
-        let of = &self.tabs[was];
-        if of.history.current_url().is_none() && !of.history.is_loading() {
-            self.closed(was);
+        let mut into = self.with_tabs(at);
+        for window in last {
+            let tabs = window.tabs.into_iter().map(|kept| {
+                let entries = kept.entries.into_iter().map(|of| Entry {
+                    address: of.address,
+                    title: of.title,
+                    state: of.state,
+                    ..Entry::default()
+                });
+                let history = NavigationController::restored(entries.collect(), kept.current);
+                Tab::again(self.solving.tab(), history)
+            });
+            let tabs = tabs.collect();
+            let was = into.take().map(|at| (at, self.tabs.active(at)));
+            self.opens_again(tabs, (window.active, was.map(|(at, _)| at)), false);
+            // A window that began with them has no other.
+            if let Some((_, was)) = was {
+                let of = &self.tabs[was];
+                if of.history.current_url().is_none() && !of.history.is_loading() {
+                    self.closed(was);
+                }
+            }
         }
         true
     }
 
-    /// The window as the next session finds it. None while there are popups alone, which have no tabs to come back.
-    fn as_kept(&self) -> Option<session_store::Window> {
+    /// Tabs that were there are so again, behind those of a window or in one of their own, and one of them before the person.
+    fn opens_again(
+        &mut self,
+        tabs: Vec<Tab>,
+        (active, into): (usize, Option<BrowserId>),
+        is_popup: bool,
+    ) -> BrowserId {
+        let mut tabs = tabs.into_iter().map(|tab| Tab { is_popup, ..tab });
+        let (from, was) = (self.tabs.front(), into.map(|at| self.tabs.active(at)));
+        let mut all = Vec::new();
+        let at = match into {
+            Some(at) => at,
+            None => {
+                let first = tabs.next().expect("a window has a tab");
+                let (at, tab) = self.tabs.opens(first);
+                all.push(tab);
+                at
+            }
+        };
+        all.extend(tabs.map(|tab| self.tabs.adds(at, tab, Opened::ByPerson)));
+        let tab = all[active];
+        self.tabs.strip_mut(at).select(tab);
+        if into.is_none() {
+            self.shows_window(at, from, (None, None), is_popup);
+        }
+        // In a window of its own none was before the person.
+        self.comes_to_front(at, was.unwrap_or(tab));
+        self.solving.comes_to_front(self.tabs[tab].window);
+        at
+    }
+
+    /// The windows as the next session finds them, the one in front last. None while there are popups alone, which are of their page.
+    fn as_kept(&self) -> Option<Vec<session_store::Window>> {
+        self.with_tabs(self.tabs.front())?;
+        let mut all = self.tabs.ids();
+        all.retain(|at| self.views.get(at).is_none_or(|view| !view.is_popup));
+        let all = all.into_iter().map(|at| self.window_as_kept(at));
+        Some(all.filter(|window| !window.tabs.is_empty()).collect())
+    }
+
+    fn window_as_kept(&self, at: BrowserId) -> session_store::Window {
         let mut window = session_store::Window::default();
-        let front = self.with_tabs(self.tabs.front())?;
-        for (id, tab) in self.tabs.strip(front).all() {
+        for (id, tab) in self.tabs.strip(at).all() {
             let Some((entries, current)) = tab.history.entries() else {
                 continue;
             };
@@ -3010,18 +3085,18 @@ impl Session {
             let Some(current) = current.checked_sub(1) else {
                 continue;
             };
-            if id == self.tabs.active(front) {
+            if id == self.tabs.active(at) {
                 window.active = window.tabs.len();
             }
             let entries = entries.iter().filter(is_kept);
             let entries = entries.map(|of| (&of.address[..], &of.title[..], &of.state[..]));
             window.tabs.push(session_store::Tab::of(entries, current));
         }
-        Some(window)
+        window
     }
 
-    /// Keeps the window for the next session where that is due. When it is next.
-    fn keeps_window(&mut self) -> Option<Instant> {
+    /// Keeps the windows for the next session where that is due. When it is next.
+    fn keeps_windows(&mut self) -> Option<Instant> {
         if self.kept.due().is_some_and(|due| due <= Instant::now()) {
             self.kept.writes(self.as_kept());
         }
@@ -3070,18 +3145,25 @@ impl Session {
             self.leaves_page(root, false);
         }
         self.solving.closes(of.window);
-        if let Some(place) = place.filter(|_| of.history.current_url().is_some()) {
-            if self.closed.len() == CLOSED {
-                self.closed.remove(0);
-            }
-            let (history, session) = (std::mem::take(&mut of.history), of.session);
-            self.closed.push(Closed {
-                place,
-                history,
-                session,
-            });
-        }
+        let tab = place.and_then(|place| of.as_closed(place));
+        self.remembers(at, tab.into_iter().collect(), 0);
         self.comes_to_front(at, was);
+    }
+
+    /// Keeps what closed for the person to have again.
+    fn remembers(&mut self, at: BrowserId, tabs: Vec<ClosedTab>, active: usize) {
+        if tabs.is_empty() {
+            return;
+        }
+        if self.closed.len() == CLOSED {
+            self.closed.remove(0);
+        }
+        self.closed.push(Closed {
+            at,
+            is_popup: self.views.get(&at).is_some_and(|view| view.is_popup),
+            active: active.min(tabs.len() - 1),
+            tabs,
+        });
     }
 
     /// What one of a page's renderers said.
@@ -3320,7 +3402,7 @@ impl Session {
                 }
             }
             let next_leave = self.leaves_due();
-            let next_kept = self.keeps_window();
+            let next_kept = self.keeps_windows();
             if self.is_over && self.pages_are_gone() {
                 break;
             }
@@ -4196,15 +4278,25 @@ impl Session {
             _ = self.opens_last(at);
             return;
         };
-        let mut tab = Tab::new(self.solving.tab());
-        (tab.history, tab.session) = (closed.history, closed.session);
-        let again = tab.history.again();
-        let tab = self.adds(at, tab, Opened::ByPerson);
-        if let Some(at) = self.tabs.of(tab) {
-            self.tabs.strip_mut(at).moves(tab, closed.place);
-        }
-        if let Some((navigation, entry)) = again {
-            self.load(tab, entry, CacheMode::Default, (navigation, true), None);
+        let into = self.tabs.ids().into_iter().find(|at| *at == closed.at);
+        let places: Vec<usize> = closed.tabs.iter().map(|of| of.place).collect();
+        let tabs = closed.tabs.into_iter().map(|of| Tab {
+            session: of.session,
+            ..Tab::again(self.solving.tab(), of.history)
+        });
+        let tabs = tabs.collect();
+        let at = self.opens_again(tabs, (closed.active, into), closed.is_popup);
+        match into {
+            Some(_) => {
+                let tab = self.tabs.active(at);
+                self.tabs.strip_mut(at).moves(tab, places[0]);
+                self.goes_before(tab);
+            }
+            // Others that closed in that window before it have it again.
+            None => {
+                let there = self.closed.iter_mut().filter(|of| of.at == closed.at);
+                there.for_each(|of| of.at = at);
+            }
         }
     }
 
