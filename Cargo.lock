@@ -209,6 +209,7 @@ dependencies = [
  "crypto",
  "fetch_metadata",
  "mime_sniff",
+ "public_suffix",
  "request_headers",
  "url",
 ]
