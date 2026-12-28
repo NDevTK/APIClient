@@ -263,6 +263,8 @@ choice! {
         /// Another document is to take the place of this one: HTML §7.5.9 Unloading documents, "steps to fire beforeunload". `Did::MayLeave` says what
         /// came of it.
         AsksToLeave = 18,
+        /// They stop the document, HTML §7.2.2.1 `window.stop()`.
+        Stops = 41,
     }
 }
 
@@ -421,6 +423,8 @@ choice! {
         Saves { file: Saved, } = 23,
         /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
         LeavesKey { act: u32, } = 42,
+        /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.
+        Stops = 43,
     }
 }
 

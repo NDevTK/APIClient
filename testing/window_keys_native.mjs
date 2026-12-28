@@ -57,6 +57,9 @@ const STEPS = [
   ['Escape there', [chord('Escape'), chord('Escape')]],
   ['and in the page', [{ click: [400, 400] }, chord('KeyX')]],
   ['Alt+D', [chord(A, 'KeyD'), chord('KeyX')]],
+  ['a slow page', [{ click: [400, 400] }, on('slow')]],
+  ['stopped', [chord('Escape')]],
+  ['and once more', [chord('Escape')]],
 ];
 const asked = args.only?.split(',');
 

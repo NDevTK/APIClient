@@ -122,6 +122,8 @@ struct Tab {
     loads: String,
     /// The person loads that past the cache.
     is_anew: bool,
+    /// Its document is there and not loaded yet.
+    is_open: bool,
     /// `document.title` of the page.
     title: String,
     /// What the page asks the person, or the zone of the page.
@@ -147,6 +149,7 @@ impl Tab {
             told: None,
             loads: String::new(),
             is_anew: false,
+            is_open: false,
             title: String::new(),
             dialog: None,
             leaving: None,
@@ -700,6 +703,29 @@ impl Session {
         true
     }
 
+    /// HTML §7.4.2.5 Aborting navigation: what was asked for by one that was stopped, that another took the place of, or whose tab is gone,
+    /// is given up.
+    fn aborts(&mut self) {
+        let is_over = |tabs: &TabStripModel<Tab>, tab: TabId, navigation| {
+            let mut all = tabs.all();
+            !all.any(|(id, of)| id == tab && of.history.is_ongoing(navigation))
+        };
+        let is_left = |then: &Then| match then {
+            Then::Seed {
+                tab, navigation, ..
+            } => is_over(&self.tabs, *tab, *navigation),
+            _ => false,
+        };
+        let left = self.waiting.extract_if(.., |_, then| is_left(then));
+        for (fetch, _) in left {
+            self.zone.cancel(&mut self.net, fetch);
+        }
+        let left = |head: &Head| is_over(&self.tabs, head.tab, head.navigation);
+        for (send, _) in self.heads.extract_if(.., |_, head| left(head)) {
+            self.zone.drop_stream(&mut self.net, send);
+        }
+    }
+
     /// Nobody wants what is still to come of a body.
     fn lets_go(&mut self, stream: Option<u64>) {
         if let Some(send) = stream {
@@ -958,6 +984,7 @@ impl Session {
         let of = &mut self.tabs[tab];
         let is_its = of.history.is_from_page();
         of.title.clear();
+        of.is_open = false;
         of.page = Page::None;
         of.icon.leaves();
         (of.dialog, of.leaving) = (None, None);
@@ -1015,7 +1042,10 @@ impl Session {
             let window = self.tabs[tab].window;
             let first = page_view::first(area);
             match self.solving.open(&self.pump, window, page, first, room) {
-                Ok(root) => self.tabs[tab].solved = Some(root),
+                Ok(root) => {
+                    let of = &mut self.tabs[tab];
+                    (of.solved, of.is_open) = (Some(root), true);
+                }
                 Err(why) => crate::refused(&why),
             }
         }
@@ -1206,6 +1236,23 @@ impl Session {
                 return;
             }
             Did::Tabs { window, is_on } => return self.solving.tabs(page, window, is_on),
+            Did::Stops => {
+                let mut zone = solving::Zone {
+                    net: &mut self.net,
+                    fetch: &mut self.zone,
+                };
+                self.solving.is_stopped((page, of), &mut zone);
+                let is_tabs = self.solving.around(page, of).is_none();
+                if let Some(tab) = self.tab_of((page, of)).filter(|_| is_tabs) {
+                    let tab = &mut self.tabs[tab];
+                    tab.is_open = false;
+                    if tab.history.is_from_page() {
+                        tab.history.stop();
+                    }
+                    self.is_changed();
+                }
+                return;
+            }
             Did::LeavesKey { act } => {
                 // What came to stand before the person meanwhile has the keys now.
                 let command = self.solving.leaves_key(page, act);
@@ -1282,6 +1329,8 @@ impl Session {
             }
             Did::Loaded => {
                 eprintln!("[host] @LOADED {}", json_object!("url": &document.url));
+                self.tabs[tab].is_open = false;
+                self.is_changed();
                 let due = self.tabs[tab].icon.loaded();
                 self.ask_icon(tab, due, &document);
             }
@@ -1330,6 +1379,7 @@ impl Session {
             | Did::MayLeave { .. }
             | Did::Saves { .. }
             | Did::LeavesKey { .. }
+            | Did::Stops
             | Did::Turns { .. } => unreachable!("they were taken before"),
             Did::Goes { delta } => {
                 let history = &mut self.tabs[tab].history;
@@ -2194,6 +2244,7 @@ impl Session {
             }
             self.fold();
             self.take_person();
+            self.aborts();
             if let Some(view) = &mut self.view {
                 view.panel_page.goes_on(&mut self.solving);
                 view.title_page.goes_on(&mut self.solving);
@@ -2582,10 +2633,15 @@ impl Session {
             Act::Forward => traverse(self, 1),
             Act::Reload => self.reloads(CacheMode::NoCache),
             Act::Stop => {
+                let is_open = std::mem::take(&mut of.is_open);
                 of.history.stop();
                 (of.leaving, of.resends) = (None, None);
                 of.dialog
                     .take_if(|of| matches!(of.by, By::Leave | By::Resend));
+                let window = of.window;
+                if is_open {
+                    self.solving.stops(window);
+                }
             }
             Act::Address if of.editing.is_none() => {
                 let address = of.history.current_url().unwrap_or_default();
@@ -2661,7 +2717,9 @@ impl Session {
             let own = (&self.pump, &mut self.solving);
             view.panel_page.show(own, panel, view.areas[1]);
         }
-        let mut tabs: Vec<TabShown> = self.tabs.all().map(shown).collect();
+        let is_live = |root: Root| self.solving.is_live(root.0);
+        let tabs = self.tabs.all();
+        let mut tabs: Vec<TabShown> = tabs.map(|(id, tab)| shown(id, tab, is_live)).collect();
         let mut lines = Vec::new();
         for of in &mut tabs {
             // The toolbar's own faces cannot draw it.
@@ -2706,9 +2764,9 @@ impl Session {
 }
 
 /// What of a tab stands in the strip.
-fn shown((id, tab): (TabId, &Tab)) -> TabShown {
-    let is_loading = tab.history.is_loading();
-    let address = match is_loading {
+fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
+    let is_open = tab.is_open && tab.solved.is_some_and(is_live);
+    let address = match tab.history.is_loading() {
         true => &tab.loads,
         false => tab.history.current_url().unwrap_or_default(),
     };
@@ -2717,7 +2775,7 @@ fn shown((id, tab): (TabId, &Tab)) -> TabShown {
         address: address.to_owned(),
         title: tab.title.trim().to_owned(),
         line: None,
-        is_loading,
+        is_loading: tab.history.is_loading() || is_open,
     }
 }
 
