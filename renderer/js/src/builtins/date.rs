@@ -81,7 +81,10 @@ pub const NATIVES: &[Native] = &[
         let of = time(call)?;
         let person = &call.interpreter.person;
         Ok(figured(call.mem, &[of], Sort::Number, |_, t| {
-            Value::number(0.0 - person.offset(t[0]) / 60_000.0)
+            Value::number(match t[0].is_nan() {
+                true => f64::NAN,
+                false => 0.0 - person.offset(t[0]) / 60_000.0,
+            })
         }))
     }),
     set("setDate", 1, |s| change(s, DATE, 1, false)),
@@ -166,7 +169,7 @@ pub const NATIVES: &[Native] = &[
     }),
     steps(HERE, "toJSON", 1, 2, |s| match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[THIS], "Date.prototype.toJSON"));
+            let r = need!(s.to_object(s.frame[THIS]));
             s.set(OWN, Value::object(r));
             s.set(OWN + 1, Value::object(r));
             let given = [s.at(OWN), Value::int(Hint::Number as i32)];

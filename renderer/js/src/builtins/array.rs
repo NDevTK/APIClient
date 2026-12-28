@@ -99,14 +99,17 @@ const MOST: f64 = 9007199254740991.0;
 const TOO_LONG: &str = "Pushing elements past the largest length an object can have";
 
 /// Reads `this` as an object and its length: ECMAScript §7.3.19 LengthOfArrayLike ( obj ), in the stages 0 and 1.
-fn begin(s: &mut Step<'_, '_>, name: &str, then: i32) -> Next {
+fn begin(s: &mut Step<'_, '_>, says_name: bool, then: i32) -> Next {
     match s.stage() {
         0 if typed_array::is_method(s) => {
             let (_, length) = need!(typed_array::validate(s, s.frame[THIS]));
             s.give(LENGTH, Value::number(f64::from(length)), then)
         }
+        0 if says_name && matches!(s.at(THIS), Value::UNDEFINED | Value::NULL) => {
+            s.called_on_nothing()
+        }
         0 => {
-            let r = need!(s.to_object(s.frame[THIS], name));
+            let r = need!(s.to_object(s.frame[THIS]));
             s.set(O, Value::object(r));
             need!(s.ask_end(r));
             if s.mem.get(r).is(Class::Array) {
@@ -243,6 +246,8 @@ pub fn is_array(s: &mut Step<'_, '_>) -> Next {
     s.give(A, target, 0)
 }
 
+const NO_SPECIES: &str = "object.constructor[Symbol.species] is not a constructor";
+
 /// ECMAScript §23.1.3.1.1 ArraySpeciesCreate ( originalArray, length ).
 pub fn array_species(s: &mut Step<'_, '_>) -> Next {
     use machine::{A, B, C};
@@ -253,7 +258,10 @@ pub fn array_species(s: &mut Step<'_, '_>) -> Next {
         1 => s.get_name(s.at(A), Name::CONSTRUCTOR, C, 2),
         2 => {
             let Some(r) = made.as_object() else {
-                return s.to(3);
+                return match made {
+                    Value::UNDEFINED => s.to(3),
+                    _ => s.type_error(NO_SPECIES),
+                };
             };
             // Step 4: the Array of another realm stands for this one's.
             let of = s.mem.get(r);
@@ -268,7 +276,7 @@ pub fn array_species(s: &mut Step<'_, '_>) -> Next {
                 return Next::Return(need!(s.new_array(length)));
             }
             if !is_constructor(s.interpreter, s.mem, made) {
-                return s.type_error("object.constructor[Symbol.species] is not a constructor");
+                return s.type_error(NO_SPECIES);
             }
             if made == Value::object(s.interpreter.intrinsic(s.mem, OF)) {
                 let length = s.number(B);
@@ -338,7 +346,7 @@ fn from(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             if mapper != Value::UNDEFINED {
-                need!(s.callable(mapper));
+                need!(s.callback(mapper));
             }
             s.set(AT, Value::int(0));
             s.set(DIRECT, Value::FALSE);
@@ -422,7 +430,7 @@ fn from(s: &mut Step<'_, '_>) -> Next {
         9 => Next::Return(s.at(OUT)),
         // What has no iterator is read by its length.
         10 => {
-            let r = need!(s.to_object(items, "Array.from"));
+            let r = need!(s.to_object(items));
             s.set(A, Value::object(r));
             s.get_name(Value::object(r), Name::LENGTH, LENGTH, 11)
         }
@@ -486,7 +494,7 @@ fn of(s: &mut Step<'_, '_>) -> Next {
 /// §23.1.3.1 Array.prototype.at ( index ).
 pub fn at(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.at", 2),
+        0 | 1 => begin(s, false, 2),
         2 => s.convert(Unary::Integer, A, 3),
         3 => {
             let (length, at) = (s.number(LENGTH), s.number(A));
@@ -504,7 +512,7 @@ pub fn at(s: &mut Step<'_, '_>) -> Next {
 /// Puts the object there that a value stands for of which IsArray said that it is one.
 fn as_list(s: &mut Step<'_, '_>, cell: usize) -> Early<()> {
     s.take_for(cell, Sort::List)?;
-    let r = s.to_object(s.at(cell), "Array")?;
+    let r = s.to_object(s.at(cell))?;
     s.set(cell, Value::object(r));
     Ok(())
 }
@@ -516,7 +524,7 @@ fn concat(s: &mut Step<'_, '_>) -> Next {
     const COUNT: usize = OWN + 6;
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[THIS], "Array.prototype.concat"));
+            let r = need!(s.to_object(s.frame[THIS]));
             s.set(O, Value::object(r));
             s.set(COUNT, Value::int(0));
             s.set(ITEMS, Value::int(-1));
@@ -608,7 +616,7 @@ fn copy_within(s: &mut Step<'_, '_>) -> Next {
     const LEFT: usize = OWN + 5;
     let length = s.at(LENGTH).as_number().unwrap_or(0.0);
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.copyWithin", 2),
+        0 | 1 => begin(s, false, 2),
         2 => s.convert(Unary::Integer, A, 3),
         3 => s.convert(Unary::Integer, B, 4),
         4 => s.maybe_integer(C, 5),
@@ -650,7 +658,7 @@ fn copy_within(s: &mut Step<'_, '_>) -> Next {
 
 /// §23.1.3.5 Array.prototype.entries ( ), §23.1.3.19 keys and §23.1.3.38 values.
 fn iterate(s: &mut Step<'_, '_>, how: i32) -> Next {
-    let r = need!(s.to_object(s.frame[THIS], "Array.prototype.values"));
+    let r = need!(s.to_object(s.frame[THIS]));
     iterator::of_array(s, Value::object(r), how)
 }
 
@@ -679,9 +687,9 @@ pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
     let back = matches!(how, Visit::FindLast | Visit::FindLastIndex);
     let callback = s.at(A);
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype method", 2),
+        0 | 1 => begin(s, true, 2),
         2 => {
-            need!(s.callable(callback));
+            need!(s.callback(callback));
             let last = s.number(LENGTH) - 1.0;
             s.set_number(AT, if back { last } else { 0.0 });
             s.set(COUNT, Value::int(0));
@@ -776,7 +784,7 @@ pub fn is_same(s: &Step<'_, '_>, a: Value, b: Value, zero: bool) -> Result<bool,
 fn fill(s: &mut Step<'_, '_>) -> Next {
     const END: usize = OWN + 3;
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.fill", 2),
+        0 | 1 => begin(s, false, 2),
         2 => s.convert(Unary::Integer, B, 3),
         3 => s.maybe_integer(C, 4),
         4 => {
@@ -802,13 +810,14 @@ fn fill(s: &mut Step<'_, '_>) -> Next {
 /// §23.1.3.13 Array.prototype.flat ( [ depth ] ).
 fn flat(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.flat", 2),
+        0 | 1 => begin(s, false, 2),
         2 if s.at(A) == Value::UNDEFINED => s.give(A, Value::int(1), 3),
         2 => s.convert(Unary::Integer, A, 3),
         3 => s.run(Machine::ArraySpecies, [s.at(O), Value::int(0)], OUT, 4),
         4 => {
             let undefined = Value::UNDEFINED;
-            let given = [s.at(OUT), s.at(O), s.at(A), undefined, undefined];
+            let source = source_of(s);
+            let given = [s.at(OUT), source, s.at(A), undefined, undefined];
             s.run(Machine::Flatten, given, NOW, 5)
         }
         _ => Next::Return(s.at(OUT)),
@@ -818,21 +827,28 @@ fn flat(s: &mut Step<'_, '_>) -> Next {
 /// §23.1.3.14 Array.prototype.flatMap ( mapperFunction [ , thisArg ] ).
 fn flat_map(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.flatMap", 2),
+        0 | 1 => begin(s, false, 2),
         2 => {
-            need!(s.callable(s.frame[A]));
+            need!(s.callback(s.frame[A]));
             s.run(Machine::ArraySpecies, [s.at(O), Value::int(0)], OUT, 3)
         }
         3 => {
-            let given = [s.at(OUT), s.at(O), Value::int(1), s.at(A), s.at(B)];
+            let given = [s.at(OUT), source_of(s), Value::int(1), s.at(A), s.at(B)];
             s.run(Machine::Flatten, given, NOW, 4)
         }
         _ => Next::Return(s.at(OUT)),
     }
 }
 
+/// What `flatten_into` begins with, whose length was read before.
+fn source_of(s: &mut Step<'_, '_>) -> Value {
+    let source = [s.at(O), s.at(LENGTH), Value::int(0)];
+    let source = List::default().extend(s.mem, source);
+    Row::value(Row::of(s.mem, source))
+}
+
 /// §23.1.3.13.1 FlattenIntoArray ( target, source, sourceLen, start, depth [ , mapperFunction [ , thisArg ] ] ): the arrays
-/// inside of one another wait in a `Row`, three values each: the array, its length and the next index.
+/// inside of one another wait in a `Row`, three values each: the array, its length and the next index. The source is there at first.
 pub fn flatten_into(s: &mut Step<'_, '_>) -> Next {
     use machine::{A, B, C, D, OWN};
     const WAITING: usize = OWN;
@@ -843,10 +859,11 @@ pub fn flatten_into(s: &mut Step<'_, '_>) -> Next {
     let mapper = s.at(D);
     match s.stage() {
         0 => {
-            let row = Row::of(s.mem, List::default());
-            s.set(WAITING, Row::value(row));
-            s.set(COUNT, Value::int(0));
-            s.get_name(s.at(B), Name::LENGTH, LENGTH, 1)
+            s.set(WAITING, s.at(B));
+            for cell in [COUNT, LENGTH, AT] {
+                s.set(cell, Value::int(0));
+            }
+            s.to(3)
         }
         1 => s.convert(Unary::Length, LENGTH, 2),
         2 => {
@@ -944,7 +961,7 @@ fn is_one_of(s: &mut Step<'_, '_>, v: Value) -> Early<Option<bool>> {
 pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
     let v = s.at(A);
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.indexOf", 2),
+        0 | 1 => begin(s, how == Search::First, 2),
         2 => {
             if s.number(LENGTH) == 0.0 {
                 return s.to(6);
@@ -1105,7 +1122,7 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
 /// §23.1.3.18 Array.prototype.join ( separator ).
 pub fn join(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.join", 2),
+        0 | 1 => begin(s, false, 2),
         2 if s.at(A) == Value::UNDEFINED => {
             let comma = s.interpreter.store.name(",");
             s.give(A, Value::name(comma.0), 3)
@@ -1122,7 +1139,7 @@ pub fn join(s: &mut Step<'_, '_>) -> Next {
 /// §23.1.3.32 Array.prototype.toLocaleString ( ).
 pub fn to_locale_text(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.toLocaleString", 2),
+        0 | 1 => begin(s, false, 2),
         2 => {
             let comma = Value::name(s.interpreter.store.name(",").0);
             // ECMA-402 §20.5.1 Array.prototype.toLocaleString ( [ locales [ , options ] ] ).
@@ -1140,7 +1157,7 @@ pub fn to_locale_text(s: &mut Step<'_, '_>) -> Next {
 fn to_text(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            let r = need!(s.to_object(s.frame[THIS], "Array.prototype.toString"));
+            let r = need!(s.to_object(s.frame[THIS]));
             s.set(O, Value::object(r));
             s.get_name(Value::object(r), Name::JOIN, OWN, 1)
         }
@@ -1149,10 +1166,10 @@ fn to_text(s: &mut Step<'_, '_>) -> Next {
             if operate::is_callable(s.mem, method) {
                 return tail(method, s.at(O), Args::NONE);
             }
-            let prototype = s.mem.get(s.interpreter.realm).object_prototype;
-            let key = Key::Name(Name::TO_STRING);
-            let method = s.interpreter.get_now(s.mem, prototype, key);
-            tail(method, s.at(O), Args::NONE)
+            let method = s
+                .interpreter
+                .intrinsic(s.mem, crate::realm::Intrinsic::ObjectToText);
+            tail(Value::object(method), s.at(O), Args::NONE)
         }
     }
 }
@@ -1294,7 +1311,7 @@ fn replaced_at_once(
 /// §23.1.3.22 Array.prototype.pop ( ).
 fn pop(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.pop", 2),
+        0 | 1 => begin(s, false, 2),
         2 => {
             let length = s.number(LENGTH);
             if length == 0.0 {
@@ -1314,7 +1331,7 @@ fn pop(s: &mut Step<'_, '_>) -> Next {
 fn push(s: &mut Step<'_, '_>) -> Next {
     let count = s.count() as f64;
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.push", 2),
+        0 | 1 => begin(s, false, 2),
         2 => {
             if s.number(LENGTH) + count > MOST {
                 return s.type_error(TOO_LONG);
@@ -1340,9 +1357,9 @@ pub fn reduce(s: &mut Step<'_, '_>, back: bool) -> Next {
     const SUM: usize = OWN + 3;
     let callback = s.at(A);
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.reduce", 2),
+        0 | 1 => begin(s, true, 2),
         2 => {
-            need!(s.callable(callback));
+            need!(s.callback(callback));
             let last = s.number(LENGTH) - 1.0;
             s.set_number(AT, if back { last } else { 0.0 });
             let given = s.count() > 1;
@@ -1379,7 +1396,7 @@ pub fn reverse(s: &mut Step<'_, '_>) -> Next {
     const LOW: usize = OWN + 3;
     const HIGH: usize = OWN + 4;
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.reverse", 2),
+        0 | 1 => begin(s, false, 2),
         2 => {
             s.set(AT, Value::int(0));
             s.to(3)
@@ -1419,7 +1436,7 @@ pub fn reverse(s: &mut Step<'_, '_>) -> Next {
 /// §23.1.3.27 Array.prototype.shift ( ).
 fn shift(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.shift", 2),
+        0 | 1 => begin(s, false, 2),
         2 => {
             if s.number(LENGTH) == 0.0 {
                 s.set(OUT, Value::UNDEFINED);
@@ -1454,7 +1471,7 @@ fn slice(s: &mut Step<'_, '_>) -> Next {
     const END: usize = OWN + 4;
     const COUNT: usize = OWN + 5;
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.slice", 2),
+        0 | 1 => begin(s, false, 2),
         2 => s.convert(Unary::Integer, A, 3),
         3 => s.maybe_integer(B, 4),
         4 => {
@@ -1497,10 +1514,10 @@ fn sort(s: &mut Step<'_, '_>) -> Next {
         0 if s.at(A) != Value::UNDEFINED && !operate::is_callable(s.mem, s.frame[A]) => {
             let v = s.show(s.at(A));
             s.type_error(&format!(
-                "The comparison function must be either a function or undefined [{v}]"
+                "The comparison function must be either a function or undefined: {v}"
             ))
         }
-        0 | 1 => begin(s, "Array.prototype.sort", 2),
+        0 | 1 => begin(s, false, 2),
         2 => {
             let row = Row::of(s.mem, List::default());
             s.set(VALUES, Row::value(row));
@@ -1556,7 +1573,7 @@ fn splice(s: &mut Step<'_, '_>) -> Next {
     const ITEMS: usize = OWN + 6;
     let (given, length) = (s.count(), s.at(LENGTH).as_number().unwrap_or(0.0));
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.splice", 2),
+        0 | 1 => begin(s, false, 2),
         2 => s.convert(Unary::Integer, A, 3),
         3 => {
             let start = s.relative(A, length, 0.0);
@@ -1683,7 +1700,7 @@ fn splice(s: &mut Step<'_, '_>) -> Next {
 fn unshift(s: &mut Step<'_, '_>) -> Next {
     let count = s.count() as f64;
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.unshift", 2),
+        0 | 1 => begin(s, false, 2),
         2 => {
             let length = s.number(LENGTH);
             if length + count > MOST {
@@ -1731,7 +1748,7 @@ fn unshift(s: &mut Step<'_, '_>) -> Next {
 /// §23.1.3.33 Array.prototype.toReversed ( ).
 fn to_reversed(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.toReversed", 2),
+        0 | 1 => begin(s, false, 2),
         2 => {
             let length = s.number(LENGTH);
             let out = need!(s.new_array(length));
@@ -1770,10 +1787,10 @@ fn to_sorted(s: &mut Step<'_, '_>) -> Next {
         0 if s.at(A) != Value::UNDEFINED && !operate::is_callable(s.mem, s.frame[A]) => {
             let v = s.show(s.at(A));
             s.type_error(&format!(
-                "The comparison function must be either a function or undefined [{v}]"
+                "The comparison function must be either a function or undefined: {v}"
             ))
         }
-        0 | 1 => begin(s, "Array.prototype.toSorted", 2),
+        0 | 1 => begin(s, false, 2),
         2 => {
             let length = s.number(LENGTH);
             need!(s.new_array(length));
@@ -1811,7 +1828,7 @@ fn to_spliced(s: &mut Step<'_, '_>) -> Next {
     const SKIP: usize = OWN + 5;
     let (given, length) = (s.count(), s.at(LENGTH).as_number().unwrap_or(0.0));
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.toSpliced", 2),
+        0 | 1 => begin(s, false, 2),
         2 => s.convert(Unary::Integer, A, 3),
         3 => {
             let start = s.relative(A, length, 0.0);
@@ -1875,7 +1892,7 @@ fn to_spliced(s: &mut Step<'_, '_>) -> Next {
 fn with(s: &mut Step<'_, '_>) -> Next {
     let length = s.at(LENGTH).as_number().unwrap_or(0.0);
     match s.stage() {
-        0 | 1 => begin(s, "Array.prototype.with", 2),
+        0 | 1 => begin(s, false, 2),
         2 => s.convert(Unary::Integer, A, 3),
         3 => {
             let at = s.number(A);

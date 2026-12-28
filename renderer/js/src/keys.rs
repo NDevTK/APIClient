@@ -300,7 +300,7 @@ pub fn enumerate(s: &mut Step<'_, '_>) -> Next {
             if v == Value::UNDEFINED || v == Value::NULL {
                 return Next::Return(s.at(OUT));
             }
-            let r = need!(s.to_object(v, "for-in"));
+            let r = need!(s.to_object(v));
             s.set(A, Value::object(r));
             s.give(LEVEL, Value::object(r), 1)
         }
@@ -403,7 +403,7 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
             if from == Value::UNDEFINED || from == Value::NULL {
                 return Next::Return(s.at(A));
             }
-            let r = need!(s.to_object(from, "spread"));
+            let r = need!(s.to_object(from));
             s.set(B, Value::object(r));
             s.set(AT, Value::int(0));
             // A proxy says of each key only when its turn comes whether it is enumerable.
