@@ -21,6 +21,56 @@ fn varint(out: &mut Vec<u8>, mut v: u64) {
     out.push(u8::try_from(v).expect("seven bits are a byte"));
 }
 
+/// A node of bytes with the numbers that they are should they be a packed list of them (protobuf.dev, "Packed Repeated Fields"), or with the one
+/// that those of a fixed length are.
+pub fn with_readings(node: Node) -> Node {
+    let (NodeValue::Bytes(spans), Some(Wire::Field { kind, .. })) = (&node.value, node.wire) else {
+        return node;
+    };
+    let bytes = bytes_of(spans).unwrap_or_default();
+    // A number that a float spells in a few digits is one, and any other bytes an integer.
+    let packed = match kind {
+        WireKind::I32 => bytes.first_chunk().map(|of| {
+            let float = f32::from_le_bytes(*of);
+            let is_float = float == 0.0 || (1e-6..1e9).contains(&float.abs());
+            vec![if is_float {
+                float.to_string()
+            } else {
+                i32::from_le_bytes(*of).to_string()
+            }]
+        }),
+        WireKind::I64 => bytes.first_chunk().map(|of| {
+            let float = f64::from_le_bytes(*of);
+            let is_float = float == 0.0 || (1e-9..1e15).contains(&float.abs());
+            vec![if is_float {
+                float.to_string()
+            } else {
+                i64::from_le_bytes(*of).to_string()
+            }]
+        }),
+        _ => varints(&bytes),
+    };
+    Node {
+        packed: packed.unwrap_or_default(),
+        ..node
+    }
+}
+
+/// The numbers that the bytes are, all of them, one behind the other.
+fn varints(bytes: &[u8]) -> Option<Vec<String>> {
+    let is_last = |byte: &u8| *byte < 0x80;
+    let number = |of: &[u8]| {
+        let mut all: u128 = 0;
+        for (i, byte) in of.iter().enumerate().take(10) {
+            all |= u128::from(byte & 0x7F) << (7 * i);
+        }
+        let is_one = of.len() <= 10 && is_last(of.last()?);
+        let value = u64::try_from(all).ok().filter(|_| is_one)?;
+        Some(value.cast_signed().to_string())
+    };
+    bytes.split_inclusive(is_last).map(number).collect()
+}
+
 /// The number a VARINT record is written as: an unsigned one, a negative one in two's complement as an `int64` writes it,
 /// or a boolean. None for any other text.
 pub fn number(text: &str) -> Option<u64> {
@@ -140,6 +190,7 @@ mod tests {
             packed: Vec::new(),
             may_be_text: None,
             value,
+            is_open: false,
             submitter: false,
             filename: None,
             content_type: None,

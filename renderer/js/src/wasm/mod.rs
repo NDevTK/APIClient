@@ -1,12 +1,15 @@
 //! WebAssembly's store (webassembly.github.io/spec/core, §4.2 Runtime Structure): what a path has of it lies in records, and a module
 //! that they are of is a content of the store.
 
+mod aggregate;
 mod call;
+mod constant;
 mod link;
 mod modules;
 mod run;
 mod thrown;
 
+pub use aggregate::{Array, Struct};
 pub use call::{Into, NATIVE, exported, give, give_to, places, reference, runs, shown};
 pub use link::{held, instantiate, object_under};
 pub use modules::{Compiled, Made, Modules};
@@ -35,6 +38,8 @@ record! {
         pub memories: List<Value>,
         pub globals: List<Value>,
         pub tags: List<Value>,
+        /// For each element segment whose elements expressions make a `Row` of these, and else a hole.
+        pub elements: List<Value>,
         /// 1 for each element segment, and behind these for each data segment, that was dropped.
         pub dropped: List<u8>,
     }
@@ -51,10 +56,8 @@ record! {
         pub callee: Value,
         /// WebAssembly JavaScript Interface §5.6 "Exported Functions": the object that a script has for it, or a hole.
         pub object: Value,
-        /// The number of its signature in the store, and a module that has it, with the type's number there.
+        /// The number of its type in the store.
         pub signature: u32,
-        pub module: u32,
-        pub kind: u32,
         gap2: u32,
     }
 }
@@ -77,10 +80,10 @@ record! {
 record! {
     /// §4.2.8 "Table Instances".
     pub struct Table = 146 {
-        /// `Type::number`.
-        pub of: u16,
         /// 1 where addresses have 64 bits.
-        pub is_wide: u32,
+        pub is_wide: u16,
+        /// `Type::number`.
+        pub of: u32,
         /// The most elements that it may have, or `u64::MAX` where none are stated.
         pub most: u64,
         pub items: List<Value>,
@@ -91,8 +94,9 @@ record! {
 record! {
     /// §4.2.10 "Global Instances": a number or a reference.
     pub struct Global = 147 {
-        pub of: u16,
-        pub is_mutable: u32,
+        pub is_mutable: u16,
+        /// `Type::number`.
+        pub of: u32,
         pub number: u64,
         /// The upper half of a vector.
         pub high: u64,
@@ -149,7 +153,7 @@ macro_rules! handles {
         }
     )* };
 }
-handles!(Instance Function Memory Table Global Activation Tag Exception);
+handles!(Instance Function Memory Table Global Activation Tag Exception Struct Array);
 
 impl Function {
     /// The function of this number among those of an instance.
@@ -160,38 +164,29 @@ impl Function {
         index: u32,
     ) -> Ref<Function> {
         let of = mem.get(instance);
-        let (module, functions) = (of.module, *of.functions);
+        let functions = *of.functions;
         let there = functions.get(mem, index).expect("validation saw it");
         if there != Value::HOLE {
             return Function::at(there);
         }
-        let kind = made.module.functions[index as usize];
         let (r, new) = mem.make::<Function>(0);
         (new.index, new.instance) = (index, instance);
         (new.callee, new.object) = (Value::HOLE, Value::HOLE);
-        (new.module, new.kind) = (module, kind);
-        new.signature = made.signatures[kind as usize];
+        new.signature = made.module.type_of(index);
         functions.set(mem, index, Function::value(r));
         r
     }
 
-    /// One of JavaScript, which a module imports as this type of its own.
-    pub fn of_callee(
-        mem: &mut Mem,
-        callee: Value,
-        (module, made): (u32, &Compiled),
-        kind: u32,
-    ) -> Ref<Function> {
+    /// One of JavaScript, which a module imports as this type.
+    pub fn of_callee(mem: &mut Mem, callee: Value, signature: u32) -> Ref<Function> {
         let (r, new) = mem.make::<Function>(0);
         (new.callee, new.object) = (callee, Value::HOLE);
-        (new.module, new.kind) = (module, kind);
-        new.signature = made.signatures[kind as usize];
+        new.signature = signature;
         r
     }
 
     pub fn signature<'s>(mem: &Mem, store: &'s Store, r: Ref<Function>) -> &'s Signature {
-        let of = mem.get(r);
-        &store.compiled(of.module).module.types[of.kind as usize]
+        store.wasm.types.signature(mem.get(r).signature)
     }
 }
 
@@ -230,23 +225,47 @@ impl Memory {
         let most = limits.most.unwrap_or(u32::MAX);
         let room = most.min(MOST_PAGES).max(limits.least);
         let bytes = Bytes::of_memory(mem, limits.least * PAGE, room * (PAGE / 8));
+        if limits.is_shared {
+            Bytes::share(mem, bytes);
+            mem.edit(bytes).most = most.min(MOST_PAGES) * PAGE;
+        }
         let (r, new) = mem.make::<Memory>(0);
         (new.most, new.bytes) = (most, bytes);
         (new.buffer, new.object) = (Value::HOLE, Value::HOLE);
         Some(r)
     }
 
+    /// Whether agents share the one that is behind an object.
+    pub fn is_shared(mem: &Mem, v: Value) -> bool {
+        mem.get(mem.get(Memory::at(v)).bytes).is_shared()
+    }
+
+    /// Another over the same bytes, for the object of another agent.
+    pub fn shared(mem: &mut Mem, v: Value) -> Value {
+        let Memory {
+            is_wide,
+            most,
+            bytes,
+            ..
+        } = *mem.get(Memory::at(v));
+        let (r, new) = mem.make::<Memory>(0);
+        (new.is_wide, new.most, new.bytes) = (is_wide, most, bytes);
+        (new.buffer, new.object) = (Value::HOLE, Value::HOLE);
+        Memory::value(r)
+    }
+
     pub fn pages(mem: &Mem, r: Ref<Memory>) -> u32 {
         mem.get(mem.get(r).bytes).length() / PAGE
     }
 
-    /// §4.7.1 "Allocation", growmem: how many pages there were, or none where it does not grow so far. A buffer over the memory is detached: WebAssembly
-    /// JavaScript Interface §5.3 "refresh the Memory buffer".
+    /// §4.7.1 "Allocation", growmem: how many pages there were, or none where it does not grow so far. A buffer over the memory is detached, or one
+    /// that agents share has its length no more: WebAssembly JavaScript Interface §5.3 "refresh the Memory buffer".
     pub fn grow(mem: &mut Mem, r: Ref<Memory>, by: u32) -> Option<u32> {
         let (old, most) = (Memory::pages(mem, r), mem.get(r).most.min(MOST_PAGES));
         let new = old.checked_add(by).filter(|new| *new <= most)?;
         let old_bytes = mem.get(r).bytes;
-        if mem.get(old_bytes).is_resizable() {
+        let of = mem.get(old_bytes);
+        if of.is_shared() || of.is_resizable() {
             Bytes::lengthen(mem, old_bytes, new * PAGE);
         } else {
             let bytes = Bytes::lengthened(mem, old_bytes, new * PAGE);
@@ -265,10 +284,18 @@ impl Memory {
     /// change, or not. The one that is of the other kind is detached.
     pub fn become_resizable(mem: &mut Mem, r: Ref<Memory>, is: bool) {
         let Memory { bytes, most, .. } = *mem.get(r);
-        if mem.get(bytes).is_resizable() != is {
+        if mem.get(bytes).is_resizable() == is {
+            return;
+        }
+        let most = most.min(MOST_PAGES) * PAGE;
+        if mem.get(bytes).is_shared() {
+            // The buffer that it had stays as it is.
+            Bytes::be_resizable(mem, bytes, is.then_some(most));
+            mem.edit(r).buffer = Value::HOLE;
+        } else {
             let length = mem.get(bytes).length();
             let new = Bytes::lengthened(mem, bytes, length);
-            Bytes::be_resizable(mem, new, is.then_some(most.min(MOST_PAGES) * PAGE));
+            Bytes::be_resizable(mem, new, is.then_some(most));
             Memory::take(mem, r, new);
         }
     }

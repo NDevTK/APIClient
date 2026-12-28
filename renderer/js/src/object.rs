@@ -181,6 +181,8 @@ classes! {
     WrappedIterator = 2,
     /// ECMAScript §25.1.6 Properties of ArrayBuffer Instances.
     Buffer = 1,
+    /// ECMAScript §25.2.6 Properties of SharedArrayBuffer Instances, with how many bytes one of a fixed length has, or a hole.
+    SharedBuffer = 2,
     /// ECMAScript §10.4.5 TypedArray Exotic Objects and §25.3.5 Properties of DataView Instances: the buffer, the offset,
     /// the length and the kind of element.
     TypedArray = 4,
@@ -198,6 +200,8 @@ classes! {
     WasmGlobal = 1,
     WasmTag = 1,
     WasmException = 1,
+    /// WebAssembly JavaScript Interface §5.10 "WebAssembly GC objects": the structure or the array.
+    WasmObject = 1,
     /// Temporal: what `temporal::state::Is` is made of.
     TemporalInstant = 2,
     TemporalDate = 2,

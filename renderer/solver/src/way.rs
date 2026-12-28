@@ -1,6 +1,7 @@
 //! What the driver knows of a path beside its world. The two sides of a fork share all of it but the last question.
 
 use crate::act::Act;
+use crate::compose::Composing;
 use crate::fact::{Fact, Held, Learned, Step, Wanted, digest};
 use crate::network::{Made, Requests};
 use crate::sources::{Read, Source, Sources};
@@ -9,6 +10,7 @@ use crate::table::Table;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
 use renderer_js::store::{Name, Store};
+use renderer_page::Rest;
 use renderer_page::source::{Class, replied};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -49,6 +51,29 @@ impl Later {
     }
 }
 
+/// How far what an act led to goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum Acting {
+    #[default]
+    Over,
+    /// To the end of its task: the page had more to do.
+    Task,
+    /// Until the page waits: it stood, so all that it does comes of the act.
+    Stood,
+}
+
+impl Acting {
+    /// The same once the page rested so.
+    #[must_use]
+    pub fn behind(self, rest: &Rest) -> Acting {
+        match rest {
+            Rest::Waits { .. } | Rest::Done => Acting::Over,
+            Rest::Between if self == Acting::Task => Acting::Over,
+            _ => self,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Way {
     pub sources: Sources,
@@ -60,6 +85,8 @@ pub(crate) struct Way {
     asked_at: Trail<(u32, u32)>,
     /// How many of the answers are not those of its texts: see [`Way::with`].
     given: u32,
+    /// Which of the questions had one of those.
+    told: Trail<u32>,
     /// How often it went on with what nobody did: see [`Way::force`].
     forces: u32,
     /// The comparisons of an unknown's size that a path with a call was asked once, by their arms: see [`Way::goes_round`].
@@ -77,6 +104,12 @@ pub(crate) struct Way {
     pub due: Vec<Act>,
     /// How often it went on from a wait or had an act.
     pub stood: u32,
+    /// Whether the page does what the last act led to.
+    pub acting: Acting,
+    /// A digest of what the page took from a person the last time that this was looked at, and how often it was the same before.
+    pub takes: (u64, u32),
+    /// The second of these as somebody did something last: a page that takes the same as before has little new to say to it.
+    pub repeats: u32,
     /// When somebody does something to the page next, in milliseconds since it began, and how long they wait after that: none before it
     /// was loaded, or behind an act before the page waited again.
     pub invites: Option<(f64, f64)>,
@@ -90,6 +123,8 @@ pub(crate) struct Way {
     pub work: u64,
     /// It ran a text, or code that no path had run, so it may have made functions that nobody knows of.
     pub is_new: bool,
+    /// What `World::now` gave where it called a function that nothing had called, or 0.
+    pub placed: u64,
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
     pub assumed: u64,
     pub requests: Requests,
@@ -99,6 +134,8 @@ pub(crate) struct Way {
     pub served: Vec<step::Step>,
     /// The last that it came to and that is not built, where it went on without it.
     pub missed: Option<&'static str>,
+    /// Whether it is there to make a request again, and how far it is.
+    pub composing: Composing,
 }
 
 impl Way {
@@ -111,6 +148,9 @@ impl Way {
         way.questions += 1;
         way.answers = self.answers.with(yes);
         way.given += u32::from(given);
+        if given {
+            way.told = way.told.with(self.questions);
+        }
         match learned {
             None => {}
             Some(Learned::Text(mut fact)) => {
@@ -233,9 +273,9 @@ impl Way {
         self.sources.iter().filter(|of| of.within.is_none())
     }
 
-    /// The sources that are no attacker's and hold another text than on the visit.
+    /// The sources that neither an attacker nor the person sets and that hold another text than on the visit.
     pub fn others(&self) -> impl Iterator<Item = &Source> {
-        let changed = |of: &&Source| !of.class.is_attackers() && of.held != of.visit;
+        let changed = |of: &&Source| of.class == Class::Other && of.held != of.visit;
         self.read().filter(changed)
     }
 
@@ -256,7 +296,12 @@ impl Way {
 
     /// How much of what it rests on nobody did yet: acts of others, and replies that were made up.
     pub fn count_steps(&self) -> usize {
-        self.count_acts() + self.made.len() as usize
+        let replies = self.made.len() as usize - self.count_items();
+        self.count_acts() + replies
+    }
+
+    pub fn count_items(&self) -> usize {
+        self.made.iter().filter(|made| made.is_item()).count()
     }
 
     pub fn count_acts(&self) -> usize {
@@ -332,6 +377,10 @@ impl Way {
         self.given
     }
 
+    pub fn told(&self) -> &Trail<u32> {
+        &self.told
+    }
+
     /// The path at its next question, which is asked at this place of the page's code.
     pub fn asked_at(&mut self, place: (u32, u32)) {
         self.asked_at = self.asked_at.with(place);
@@ -371,7 +420,7 @@ impl Unforced<'_> {
     }
 
     pub fn acts(&self, store: &Store) -> impl Iterator<Item = step::Step> {
-        self.0.acts.iter().map(|act| act.step(store, self.0))
+        self.0.acts.iter().flat_map(|act| act.steps(store, self.0))
     }
 
     /// What the attacker's server answers the scripts that read its replies.
@@ -387,11 +436,12 @@ impl Unforced<'_> {
         })
     }
 
-    /// The sources whose texts an attacker has to set for it, or `None` where one that is not theirs to set differs from the
-    /// visit's.
+    /// The sources whose texts an attacker has to set for it, or `None` where one that is neither theirs nor the person's to set differs
+    /// from the visit's.
     pub fn attack(&self) -> Option<Vec<&Source>> {
         let others = self.0.read().filter(|of| of.held != of.visit);
         others
+            .filter(|of| of.class != Class::Person)
             .map(|of| of.class.is_attackers().then_some(of))
             .collect()
     }

@@ -1,0 +1,117 @@
+# Google Chrome for Testing 159.0.8154.112
+mousedown one 25 5 2 2 1 none 0 0 
+  selectstart "one tw" none 0 0 
+contextmenu one 25 5 2 2 0 "one tw"3 "one tw"3 0 0 
+   PointerEvent 1 mouse false 0 0 true true false null
+  selectionchange "one tw"3 "one tw"3 0 0 
+mouseup one 25 5 2 0 1 "one tw"3 "one tw"3 0 0 
+auxclick one 25 5 2 0 1 "one tw"3 "one tw"3 0 0 
+mousedown one 65 5 0 1 1 "one tw"3 "one tw"3 0 0 
+  selectstart "one tw" "one tw"3 "one tw"3 0 0 
+  selectionchange "one tw"7 "one tw"7 0 0 
+mouseup one 65 5 0 0 1 "one tw"7 "one tw"7 0 0 
+click one 65 5 0 0 1 "one tw"7 "one tw"7 0 0 
+mousedown one 25 5 0 1 1 "one tw"7 "one tw"7 0 0 
+  selectstart "one tw" "one tw"7 "one tw"7 0 0 
+  selectionchange "one tw"3 "one tw"3 0 0 
+  selectionchange "one tw"3 "one tw"10 0 0 
+mouseup one 95 5 0 0 1 "one tw"3 "one tw"10 0 0 
+click one 95 5 0 0 1 "one tw"3 "one tw"10 0 0 
+mousedown one 45 5 2 2 1 "one tw"3 "one tw"10 0 0 
+contextmenu one 45 5 2 2 0 "one tw"3 "one tw"10 0 0 
+   PointerEvent 1 mouse false 0 0 true true false null
+mouseup one 45 5 2 0 1 "one tw"3 "one tw"10 0 0 
+auxclick one 45 5 2 0 1 "one tw"3 "one tw"10 0 0 
+mousedown link 25 25 2 2 1 "one tw"3 "one tw"10 0 0 
+contextmenu link 25 25 2 2 0 "one tw"3 "one tw"10 0 0 link
+   PointerEvent 1 mouse false 0 0 true true false null
+mouseup link 25 25 2 0 1 "one tw"3 "one tw"10 0 0 link
+auxclick link 25 25 2 0 1 "one tw"3 "one tw"10 0 0 link
+mousedown link 25 25 0 1 1 "one tw"3 "one tw"10 0 0 link
+mouseup link 25 25 0 0 1 "one tw"3 "one tw"10 0 0 link
+click link 25 25 0 0 1 "one tw"3 "one tw"10 0 0 link
+mousedown picture 25 235 0 1 1 "one tw"3 "one tw"10 0 0 link
+mouseup picture 25 235 0 0 1 "one tw"3 "one tw"10 0 0 
+click picture 25 235 0 0 1 "one tw"3 "one tw"10 0 0 
+mousedown picture 25 235 2 2 1 "one tw"3 "one tw"10 0 0 
+contextmenu picture 25 235 2 2 0 "one tw"3 "one tw"10 0 0 
+   PointerEvent 1 mouse false 0 0 true true false null
+mouseup picture 25 235 2 0 1 "one tw"3 "one tw"10 0 0 
+auxclick picture 25 235 2 0 1 "one tw"3 "one tw"10 0 0 
+mousedown drags 25 265 0 1 1 "one tw"3 "one tw"10 0 0 
+mouseup drags 25 265 0 0 1 "one tw"3 "one tw"10 0 0 
+click drags 25 265 0 0 1 "one tw"3 "one tw"10 0 0 
+mousedown drags 25 265 2 2 1 "one tw"3 "one tw"10 0 0 
+contextmenu drags 25 265 2 2 0 "one tw"3 "one tw"10 0 0 
+   PointerEvent 1 mouse false 0 0 true true false null
+mouseup drags 25 265 2 0 1 "one tw"3 "one tw"10 0 0 
+auxclick drags 25 265 2 0 1 "one tw"3 "one tw"10 0 0 
+mousedown html 300 300 2 2 1 "one tw"3 "one tw"10 0 0 
+  selectstart html "one tw"3 "one tw"10 0 0 
+contextmenu html 300 300 2 2 0 "one tw"0 "one tw"0 0 0 
+   PointerEvent 1 mouse false 0 0 true true false null
+  selectionchange "one tw"0 "one tw"0 0 0 
+mouseup html 300 300 2 0 1 "one tw"0 "one tw"0 0 0 
+auxclick html 300 300 2 0 1 "one tw"0 "one tw"0 0 0 
+mousedown link 45 25 1 4 1 "one tw"0 "one tw"0 0 0 
+mouseup link 45 25 1 0 1 "one tw"0 "one tw"0 0 0 link
+auxclick link 45 25 1 0 1 "one tw"0 "one tw"0 0 0 link
+mousedown one 45 5 1 4 1 "one tw"0 "one tw"0 0 0 link
+  selectstart "one tw" "one tw"0 "one tw"0 0 0 
+  selectionchange "one tw"5 "one tw"5 0 0 
+mouseup one 45 5 1 0 1 "one tw"5 "one tw"5 0 0 
+auxclick one 45 5 1 0 1 "one tw"5 "one tw"5 0 0 
+mousedown field 35 55 2 2 1 "one tw"5 "one tw"5 0 0 
+contextmenu field 35 55 2 2 0 body4 body4 4 4 field
+   PointerEvent 1 mouse false 0 0 true true false null
+  selectionchange body4 body4 4 4 field
+mouseup field 35 55 2 0 1 body4 body4 4 4 field
+auxclick field 35 55 2 0 1 body4 body4 4 4 field
+mousedown field 35 55 0 1 1 body4 body4 4 4 field
+  selectionchange body4 body4 4 6 field
+mouseup field 55 55 0 0 1 body4 body4 4 6 field
+click field 55 55 0 0 1 body4 body4 4 6 field
+mousedown field 45 55 2 2 1 body4 body4 4 6 field
+contextmenu field 45 55 2 2 0 body4 body4 4 6 field
+   PointerEvent 1 mouse false 0 0 true true false null
+mouseup field 45 55 2 0 1 body4 body4 4 6 field
+auxclick field 45 55 2 0 1 body4 body4 4 6 field
+mousedown field 65 55 2 2 1 body4 body4 4 6 field
+contextmenu field 65 55 2 2 0 body4 body4 7 7 field
+   PointerEvent 1 mouse false 0 0 true true false null
+  selectionchange body4 body4 7 7 field
+mouseup field 65 55 2 0 1 body4 body4 7 7 field
+auxclick field 65 55 2 0 1 body4 body4 7 7 field
+mousedown button 25 85 0 1 1 body4 body4 7 7 field
+mouseup button 25 85 0 0 1 body4 body4 7 7 button
+click button 25 85 0 0 1 body4 body4 7 7 button
+mousedown field 35 55 0 1 1 body4 body4 7 7 button
+  selectionchange body4 body4 4 4 field
+mouseup field 35 55 0 0 1 body4 body4 4 4 field
+click field 35 55 0 0 1 body4 body4 4 4 field
+mousedown button 25 85 2 2 1 body4 body4 4 4 field
+contextmenu button 25 85 2 2 0 body4 body4 4 4 button
+   PointerEvent 1 mouse false 0 0 true true false null
+mouseup button 25 85 2 0 1 body4 body4 4 4 button
+auxclick button 25 85 2 0 1 body4 body4 4 4 button
+contextmenu off 35 115 2 2 0 body8 body8 4 4 
+   PointerEvent 1 mouse false 0 0 true true false null
+  selectionchange body8 body8 4 4 
+auxclick off 35 115 2 0 1 body8 body8 4 4 
+mousedown none 25 145 2 2 1 body8 body8 4 4 
+contextmenu none 25 145 2 2 0 body8 body8 4 4 
+   PointerEvent 1 mouse false 0 0 true true false null
+mouseup none 25 145 2 0 1 body8 body8 4 4 
+auxclick none 25 145 2 0 1 body8 body8 4 4 
+mousedown stops 25 175 2 2 1 body8 body8 4 4 
+contextmenu stops 25 175 2 2 0 body8 body8 4 4 
+   PointerEvent 1 mouse false 0 0 true true false null
+mouseup stops 25 175 2 0 1 body8 body8 4 4 
+auxclick stops 25 175 2 0 1 body8 body8 4 4 
+mousedown keeps 25 205 2 2 1 body8 body8 4 4 
+  selectstart "keeps " body8 body8 4 4 
+contextmenu keeps 25 205 2 2 0 "keeps "3 "keeps "3 4 4 
+   PointerEvent 1 mouse false 0 0 true true false null
+  selectionchange "keeps "3 "keeps "3 4 4 
+mouseup keeps 25 205 2 0 1 "keeps "3 "keeps "3 4 4 
+auxclick keeps 25 205 2 0 1 "keeps "3 "keeps "3 4 4 

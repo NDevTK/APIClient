@@ -176,7 +176,7 @@ pub fn scrolls_to(area: Extent, start: Point, size: Point) -> [Point; 2] {
 }
 
 /// The content box of a box, from the corner of its border.
-fn inner(style: &BoxStyle, own: &Fragment) -> Area {
+pub(crate) fn inner(style: &BoxStyle, own: &Fragment) -> Area {
     let [corner, port] = own.port(style);
     let [start, end] = [[LEFT, TOP], [RIGHT, BOTTOM]].map(|of| of.map(|side| own.padding[side]));
     let size = |axis: usize| (port[axis] - start[axis] - end[axis]).or_zero();
@@ -225,6 +225,27 @@ enum Found<'a> {
     Inline(Vec<Area>, Vec<Stage>, Texts<'a>),
 }
 
+/// What `Laid::finds` is asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asks {
+    /// The boxes of a node, or its parts of the lines that it is in.
+    Own,
+    /// Only these of the items that it has there.
+    Items(u32, u32),
+    /// The parts of the lines, for one with a box of its own in them too.
+    Lines,
+}
+
+/// The lines that a node is in, as one column has them.
+#[derive(Clone, Copy)]
+pub struct Lined<'a> {
+    pub inline: &'a Inline,
+    pub lines: &'a [Line],
+    /// From where on the page the lines are, and the box that has them with how wide it is.
+    pub origin: Point,
+    pub within: (BoxId, LayoutUnit),
+}
+
 /// What is in an inline box: a child, or items of what it generates itself, where only the first counts if that has a box.
 enum Inside {
     Node(Ref<Node>),
@@ -237,6 +258,7 @@ struct Texts<'a> {
     items: (u32, u32),
     pieces: Vec<&'a Piece>,
     lines: &'a [Line],
+    within: (BoxId, LayoutUnit),
 }
 
 /// A text with its areas and what moves them, and its `text_places`.
@@ -249,12 +271,13 @@ pub fn text_places(
     inline: &Inline,
     items: Range<u32>,
 ) -> Option<Vec<u32>> {
-    let items = &inline.items[items.start as usize..items.end as usize];
+    let start = items.start as usize;
+    let items = &inline.items[start..items.end as usize];
+    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
     let is_text = |item: &&Item| matches!(item, Item::Text(..));
     let Some(Item::Text(.., style)) = items.iter().find(is_text) else {
-        return None;
+        return feeds(&inline.items[..start], items, &units);
     };
-    let units = text::units(laid.store, laid.mem, laid.mem.get(r).data());
     let count = letter::count(items, &units, style);
     let (letter, rest) = match count {
         0 => (&[][..], items),
@@ -278,6 +301,35 @@ pub fn text_places(
         None => own.extend(vec![own[count]; units.len() - count]),
     }
     Some(own)
+}
+
+/// The same of a text that has nothing but line feeds, by the items before its own.
+fn feeds(before: &[Item], items: &[Item], units: &[u16]) -> Option<Vec<u32>> {
+    const LINE_FEED: u16 = 0x0A;
+    let is_break = |item: &&Item| matches!(item, Item::Break(_));
+    let mut left = items.iter().filter(is_break).count() as u32;
+    if left == 0 {
+        return None;
+    }
+    let mut at = 0;
+    for item in before.iter().rev() {
+        match item {
+            Item::Text(_, end, _) => {
+                at += end;
+                break;
+            }
+            Item::Open(..) | Item::Close | Item::Aside(_) => {}
+            Item::Atomic(_) | Item::Block(_) | Item::Break(_) | Item::Mark(..) => at += 1,
+        }
+    }
+    let mut places = vec![at];
+    for unit in units {
+        if *unit == LINE_FEED && left > 0 {
+            (at, left) = (at + 1, left - 1);
+        }
+        places.push(at);
+    }
+    Some(places)
 }
 
 /// The same of a part of the text whose items are these.
@@ -331,7 +383,7 @@ impl<'a> Laid<'a> {
             let r = match next {
                 Inside::Node(r) => r,
                 Inside::Own(r, items) => {
-                    for found in self.finds(r, Some(items)) {
+                    for found in self.finds(r, Asks::Items(items.0, items.1)) {
                         let Found::Inline(own, stages, texts) = found else {
                             continue;
                         };
@@ -350,7 +402,7 @@ impl<'a> Laid<'a> {
             let begins = |texts: &Texts<'_>| {
                 matches!(texts.of.items[texts.items.0 as usize], Item::Open(..))
             };
-            let mut finds = self.finds(r, None);
+            let mut finds = self.finds(r, Asks::Own);
             let found = finds.next();
             match found {
                 Some(Found::Inline(_, _, texts)) if begins(&texts) && !self.has_box(r) => {
@@ -374,10 +426,12 @@ impl<'a> Laid<'a> {
                 {
                     // Both go from the first to the last.
                     let lines = lines.get_or_insert_with(|| {
-                        let lines = self.finds(element, None).flat_map(|found| match found {
-                            Found::Inline(lines, ..) => lines,
-                            Found::Box(..) => Vec::new(),
-                        });
+                        let lines = self
+                            .finds(element, Asks::Own)
+                            .flat_map(|found| match found {
+                                Found::Inline(lines, ..) => lines,
+                                Found::Box(..) => Vec::new(),
+                            });
                         lines.collect::<Vec<Area>>().into_iter()
                     });
                     let end = |[at, size]: Area| at[1] + size[1];
@@ -424,12 +478,82 @@ impl<'a> Laid<'a> {
         Some(far(from, corner).after(&map))
     }
 
+    /// The lines that a node is in, of each column, or none for one that is in no lines.
+    pub fn lined(self, r: Ref<Node>) -> Vec<Lined<'a>> {
+        let finds = self.finds(r, Asks::Lines).filter_map(|found| {
+            let Found::Inline(areas, _, texts) = found else {
+                return None;
+            };
+            let (corner, piece) = (areas[0][0], texts.pieces[0]);
+            Some(Lined {
+                inline: texts.of,
+                lines: texts.lines,
+                origin: [0, 1].map(|axis: usize| corner[axis] - piece.at[axis]),
+                within: texts.within,
+            })
+        });
+        finds.collect()
+    }
+
+    /// From where to where on the page the line goes that the box of an element stands in, or none for one that is in no line.
+    pub fn line_of(self, r: Ref<Node>) -> Option<[LayoutUnit; 2]> {
+        let found = self.finds(r, Asks::Lines).next()?;
+        let Found::Inline(areas, _, texts) = found else {
+            return None;
+        };
+        let (corner, piece) = (areas[0][0], texts.pieces[0]);
+        let has = |line: &&Line| line.pieces.iter().any(|of| std::ptr::eq(of, piece));
+        let line = texts.lines.iter().find(has)?;
+        let top = corner[1] - piece.at[1] + line.top;
+        Some([top, top + line.height])
+    }
+
+    /// The lines of the text that a field shows, or none for an element that is no field.
+    pub fn field_lines(self, field: Ref<Node>) -> Option<Lined<'a>> {
+        let own = self.own(field)?;
+        self.contents.get(own.id).field.as_ref()?;
+        let (mut id, mut fragment, mut at) = (own.id, own.fragment, own.area[0]);
+        loop {
+            let style = &self.contents.get(id).style;
+            if style.scrolls() {
+                let by = self.gone(field, style, fragment);
+                at = [0, 1].map(|axis: usize| at[axis] - by[axis]);
+            }
+            let content = self.content(id, fragment);
+            if let (Content::Lines(inline), Parts::Lines(lines)) = (content, &fragment.parts) {
+                return Some(Lined {
+                    inline,
+                    lines,
+                    origin: at,
+                    within: (id, fragment.size[0]),
+                });
+            }
+            let mut kids = fragment.numbered();
+            let (kid, by, into) = kids.find_map(|(kid, by, into)| Some((kid, by, into?)))?;
+            (id, at) = (content.kids()?[kid as usize], moved(at, by));
+            fragment = self.layouter.get(into);
+        }
+    }
+
     /// What the lines have that a text is in.
     pub fn lines_of(self, r: Ref<Node>) -> Option<&'a Inline> {
         match self.find(r)? {
             Found::Inline(.., texts) => Some(texts.of),
             Found::Box(..) => None,
         }
+    }
+
+    /// Which units of its lines these are of a text or of a field's, or none where they stand in no lines any more.
+    pub fn units_of(self, r: Ref<Node>, part: [u32; 2]) -> Option<(&'a Inline, [u32; 2])> {
+        if self.mem.get(r).is_a(Kind::Element) {
+            let inline = self.field_lines(r)?.inline;
+            let most = inline.units.len() as u32;
+            return Some((inline, part.map(|at| at.min(most))));
+        }
+        let inline = self.lines_of(r)?;
+        let places = text_places(self, r, inline, self.boxes.items(r)?)?;
+        let last = places.len().checked_sub(1)?;
+        Some((inline, part.map(|at| places[(at as usize).min(last)])))
     }
 
     /// cssom-view-1 §8 of a Range: the rectangles of a text's units from the one to before the other, one for each line that they go through,
@@ -446,7 +570,7 @@ impl<'a> Laid<'a> {
         // Behind the letter a range does not touch it.
         let own = self.floating_letter(r);
         let own = own.filter(|(.., places)| from < to && (from as usize) + 1 < places.len());
-        let finds = self.finds(r, None).map_while(|found| {
+        let finds = self.finds(r, Asks::Own).map_while(|found| {
             let Found::Inline(areas, stages, texts) = found else {
                 return None;
             };
@@ -522,7 +646,8 @@ impl<'a> Laid<'a> {
     /// The first letter of a text where that floats, as `Found::Inline` and `text_places` have what is in the lines.
     fn floating_letter(self, r: Ref<Node>) -> Option<Placed<'a>> {
         let first = self.boxes.items(r).map(|items| items.start);
-        let found = self.finds(r, first.map(|at| (at, at + 1))).next()?;
+        let asks = first.map_or(Asks::Own, |at| Asks::Items(at, at + 1));
+        let found = self.finds(r, asks).next()?;
         let Found::Box(own, stages) = found else {
             return None;
         };
@@ -544,6 +669,7 @@ impl<'a> Laid<'a> {
             items: (0, of.items.len() as u32),
             pieces: pieces.clone(),
             lines,
+            within: (own.id, own.fragment.size[0]),
         };
         Some((
             areas.collect(),
@@ -688,17 +814,17 @@ impl<'a> Laid<'a> {
 
     /// What the first column has of an element or a text that has any.
     fn find(self, r: Ref<Node>) -> Option<Found<'a>> {
-        self.finds(r, None).next()
+        self.finds(r, Asks::Own).next()
     }
 
-    /// What each column has of it, or all in one where no columns are around it. `own`: of these items among the lines that the node is in.
-    fn finds(self, r: Ref<Node>, own: Option<(u32, u32)>) -> impl Iterator<Item = Found<'a>> {
+    /// What each column has of it, or all in one where no columns are around it.
+    fn finds(self, r: Ref<Node>, asks: Asks) -> impl Iterator<Item = Found<'a>> {
         // The column that is next in each of the containers around, the innermost last, none where all were seen.
         let mut next = Some(Vec::new());
         std::iter::from_fn(move || {
             loop {
                 let mut seen = Vec::new();
-                let found = self.find_in((r, own), &next.take()?, &mut seen);
+                let found = self.find_in((r, asks), &next.take()?, &mut seen);
                 while let Some((column, count)) = seen.pop() {
                     if column + 1 < count {
                         let mut columns: Vec<usize> =
@@ -738,7 +864,7 @@ impl<'a> Laid<'a> {
 
     fn find_in(
         self,
-        (r, own): (Ref<Node>, Option<(u32, u32)>),
+        (r, asks): (Ref<Node>, Asks),
         columns: &[usize],
         seen: &mut Vec<(usize, usize)>,
     ) -> Option<Found<'a>> {
@@ -777,16 +903,22 @@ impl<'a> Laid<'a> {
             let has_letter = matches!(inline.items[first as usize], Item::Aside(_));
             let is_text = left == 0 && self.mem.get(r).is_a(Kind::Text);
             let first = first + u32::from(has_letter && is_text);
-            let (first, last) = own.filter(|_| left == 0).unwrap_or((first, last));
+            let (first, last) = match asks {
+                Asks::Items(first, last) if left == 0 => (first, last),
+                _ => (first, last),
+            };
+            let is_asked = left == 0 && asks == Asks::Lines;
             let pieces = lines.iter().flat_map(|line| &line.pieces);
             let mut pieces = pieces
                 .filter(|piece| (first..last).contains(&piece.item))
                 .peekable();
             let piece = pieces.peek()?;
-            if !matches!(
-                piece.shows,
-                Shows::Text(..) | Shows::Hyphen(_) | Shows::Inline(_)
-            ) {
+            if !is_asked
+                && !matches!(
+                    piece.shows,
+                    Shows::Text(..) | Shows::Hyphen(_) | Shows::Inline(_)
+                )
+            {
                 let (Item::Atomic(kid) | Item::Aside(kid) | Item::Block(kid)) =
                     &inline.items[first as usize]
                 else {
@@ -821,6 +953,7 @@ impl<'a> Laid<'a> {
                 items: (first, last),
                 pieces: pieces.clone(),
                 lines,
+                within: (stand.id, stand.fragment.size[0]),
             };
             return Some(Found::Inline(areas.collect(), stages, texts));
         }

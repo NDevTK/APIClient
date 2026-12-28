@@ -349,7 +349,7 @@ pub fn steps(
     is_linear: &mut bool,
 ) -> Result<Option<Vec<Step>>, &'static str> {
     let tree = of.tree;
-    if !address.starts_with('#') {
+    if tree.fragment(of.element, address).is_none() {
         return Err("a `filter` of another document");
     }
     let named = tree.named(of.element, address);

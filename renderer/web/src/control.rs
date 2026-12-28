@@ -116,7 +116,7 @@ impl States<'_> {
         KINDS.into_iter().find(|kind| self.is_one(r, &[*kind]))
     }
 
-    fn held(&self, r: Ref<Node>) -> Option<&Control> {
+    pub fn held(&self, r: Ref<Node>) -> Option<&Control> {
         node::control(self.mem, r)
     }
 
@@ -199,6 +199,27 @@ impl States<'_> {
             _ => return None,
         };
         (made != given).then_some(made)
+    }
+
+    /// Whether neither an attribute nor a script nor the person ever gave it a value.
+    pub fn has_no_value(self, r: Ref<Node>) -> bool {
+        self.raw(r).is_none()
+    }
+
+    /// HTML §4.10.5.3.9 The list attribute: the "suggestions source element" of an input.
+    pub fn suggestions(self, r: Ref<Node>) -> Option<Ref<Node>> {
+        const NONE: [&str; 9] = [
+            "hidden", "password", "checkbox", "radio", "file", "submit", "image", "reset", "button",
+        ];
+        let id = self.text(r, "list")?;
+        if NONE.contains(&&self.input_type(r)[..]) {
+            return None;
+        }
+        let mut all = self.tree(self.root(r));
+        let found = all.find(|r| {
+            self.mem.get(*r).is_a(Kind::Element) && self.text(*r, "id").as_ref() == Some(&id)
+        });
+        found.filter(|r| self.is_one(*r, &["datalist"]))
     }
 
     /// What `value` reads of an input as a text.
@@ -299,8 +320,7 @@ impl States<'_> {
         match self.held(r) {
             Some(held) if held.has(flag::PLACED) => (held.start.min(length), held.end.min(length)),
             Some(held) if held.value != Value::HOLE => (length, length),
-            _ if self.is_one(r, &["textarea"]) => (0, 0),
-            _ => (length, length),
+            _ => (0, 0),
         }
     }
 
@@ -337,6 +357,17 @@ impl States<'_> {
     }
 
     /// HTML §15.5.16 The select element: whether it is a drop-down box, and not a list box.
+    pub fn has_open_picker(self, select: Ref<Node>) -> bool {
+        let held = node::control(self.mem, select);
+        held.is_some_and(|held| held.has(flag::OPEN))
+    }
+
+    /// The place of the option that the select shows while a person goes over them by the keys: see `Control::start`.
+    pub fn looked_at(self, select: Ref<Node>) -> Option<usize> {
+        let held = node::control(self.mem, select)?;
+        (held.start as usize).checked_sub(1)
+    }
+
     pub fn is_menu(self, select: Ref<Node>) -> bool {
         resolver::rows(self.store, self.mem, select).is_none()
     }
@@ -398,6 +429,12 @@ impl States<'_> {
         let is_space = |c| matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' ');
         let words = out.split(is_space).filter(|word| !word.is_empty());
         words.collect::<Vec<_>>().join(" ")
+    }
+
+    /// Its "label".
+    pub fn option_label(self, r: Ref<Node>) -> String {
+        let label = self.text(r, "label").filter(|label| !label.is_empty());
+        label.unwrap_or_else(|| self.option_text(r))
     }
 
     pub fn option_value(self, r: Ref<Node>) -> String {
@@ -541,7 +578,15 @@ pub fn value(store: &Store, mem: &mut Mem, r: Ref<Node>) -> Value {
         Some("select") => {
             let options = states.options(r);
             let place = states.selected(r, &options).iter().position(|is| *is);
-            place.map_or(String::new(), |place| states.option_value(options[place]))
+            let whole = place.map_or(String::new(), |place| states.option_value(options[place]));
+            let held = states.held(r).map(|held| held.value);
+            let is_same = |held: &Value| {
+                *held != Value::HOLE && text::whole(store, mem, *held).to_string() == whole
+            };
+            match held.filter(is_same) {
+                Some(held) => return held,
+                None => whole,
+            }
         }
         Some("option") => match states.value(r, "value") {
             Some(value) => return value,
@@ -579,8 +624,27 @@ pub fn place(mem: &mut Mem, r: Ref<Node>, at: Option<(u32, u32)>) {
     (held.start, held.end) = at.unwrap_or((0, 0));
 }
 
+/// The value says what stands in the fields of a date from now on, and not the person.
+fn fields_go_by_value(mem: &mut Mem, r: Ref<Node>) {
+    if let Some(edit) = node::control(mem, r).and_then(|held| held.edit.some()) {
+        let of = mem.edit(edit);
+        (of.is_own, of.typed) = (0, Value::HOLE);
+    }
+}
+
 /// Sets the value as a script does, which makes it dirty.
 pub fn set_value(mem: &mut Mem, r: Ref<Node>, value: Value) {
+    fields_go_by_value(mem, r);
+    writes_value(mem, r, value);
+}
+
+/// Has a select say its value with this text, which is that of the option it has: a text that a source gave is known as such.
+pub fn says_value(mem: &mut Mem, select: Ref<Node>, value: Value) {
+    node::control_mut(mem, select).value = value;
+}
+
+/// The same for the value that the fields of a date make.
+pub fn writes_value(mem: &mut Mem, r: Ref<Node>, value: Value) {
     let held = node::control_mut(mem, r);
     held.value = value;
     held.set(flag::CLEANED, false);
@@ -729,6 +793,8 @@ pub fn changed(
         }
         "type" => {
             let now = states.input_type(r);
+            fields_go_by_value(mem, r);
+            let states = States { store, mem };
             let (old, new) = (mode(&before.kind), mode(&now));
             if old == Mode::Filename && new != Mode::Filename && states.held(r).is_some() {
                 node::control_mut(mem, r).value = Value::HOLE;
@@ -747,11 +813,17 @@ pub fn changed(
             }
             clean(store, mem, r, &before.value);
         }
-        "min" | "max" | "step" => clean(store, mem, r, &before.value),
+        "min" | "max" | "step" => {
+            clean(store, mem, r, &before.value);
+            fields_go_by_value(mem, r);
+        }
         "value" => {
             let is_clean = |held: &Control| held.has(flag::CLEANED);
             if states.held(r).is_some_and(is_clean) {
                 node::control_mut(mem, r).value = Value::HOLE;
+            }
+            if node::control(mem, r).is_some_and(|held| held.value == Value::HOLE) {
+                fields_go_by_value(mem, r);
             }
         }
         _ => {}
@@ -819,6 +891,8 @@ pub fn reset(store: &Store, mem: &mut Mem, r: Ref<Node>) {
         if node::control(mem, r).is_some() {
             let held = node::control_mut(mem, r);
             held.value = Value::HOLE;
+            fields_go_by_value(mem, r);
+            let held = node::control_mut(mem, r);
             let own = flag::HELD | flag::DIRTY | flag::NONE | flag::PLACED | flag::CLEANED;
             held.set(own | flag::ON, false);
         }

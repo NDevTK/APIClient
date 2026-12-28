@@ -11,10 +11,23 @@ const HELD: Duration = Duration::from_millis(500);
 /// How often it is looked at.
 const LOOK: Duration = Duration::from_millis(50);
 
+/// Counted by the zone's thread as it goes to rest and as it goes to work: odd while it rests, waiting for whatever comes next.
+#[derive(Default)]
+pub struct Rests(AtomicU64);
+
+impl Rests {
+    /// `wait`, the zone's thread's own for whatever comes next.
+    pub fn resting<T>(&self, wait: impl FnOnce() -> T) -> T {
+        self.0.fetch_add(1, SeqCst);
+        let came = wait();
+        self.0.fetch_add(1, SeqCst);
+        came
+    }
+}
+
+/// That of one window.
 pub struct QuitWatch {
-    /// Counted by the zone's thread as it goes to rest and as it goes to work: odd while it rests, waiting for whatever
-    /// comes next.
-    turns: AtomicU64,
+    rests: Arc<Rests>,
     /// The window is closed, or is being closed.
     gone: AtomicBool,
     watched: AtomicBool,
@@ -22,21 +35,13 @@ pub struct QuitWatch {
 }
 
 impl QuitWatch {
-    pub fn new(close: impl Fn() + Send + Sync + 'static) -> Arc<QuitWatch> {
+    pub fn new(rests: Arc<Rests>, close: impl Fn() + Send + Sync + 'static) -> Arc<QuitWatch> {
         Arc::new(QuitWatch {
-            turns: AtomicU64::new(0),
+            rests,
             gone: AtomicBool::new(false),
             watched: AtomicBool::new(false),
             close: Box::new(close),
         })
-    }
-
-    /// `wait`, the zone's thread's own for whatever comes next.
-    pub fn resting<T>(&self, wait: impl FnOnce() -> T) -> T {
-        self.turns.fetch_add(1, SeqCst);
-        let came = wait();
-        self.turns.fetch_add(1, SeqCst);
-        came
     }
 
     /// Closes the window, once.
@@ -46,7 +51,12 @@ impl QuitWatch {
         }
     }
 
-    /// The person asked to close the browser: the window goes once the zone's thread was held for HELD. The watch ends with it.
+    /// The person keeps the browser: the watch ends.
+    pub fn stays(&self) {
+        self.watched.store(false, SeqCst);
+    }
+
+    /// The person asked to close the window: it goes once the zone's thread was held for HELD. The watch ends with it.
     pub fn watch(self: &Arc<QuitWatch>) {
         if self.watched.swap(true, SeqCst) {
             return;
@@ -55,10 +65,10 @@ impl QuitWatch {
         std::thread::Builder::new()
             .name("quit".to_owned())
             .spawn(move || {
-                let mut last = (watch.turns.load(SeqCst), Instant::now());
-                while !watch.gone.load(SeqCst) {
+                let mut last = (watch.rests.0.load(SeqCst), Instant::now());
+                while watch.watched.load(SeqCst) && !watch.gone.load(SeqCst) {
                     std::thread::sleep(LOOK);
-                    let turns = watch.turns.load(SeqCst);
+                    let turns = watch.rests.0.load(SeqCst);
                     if turns != last.0 || turns % 2 == 1 {
                         last = (turns, Instant::now());
                     } else if last.1.elapsed() >= HELD {
@@ -80,7 +90,7 @@ mod tests {
         let closed = Arc::new(AtomicU64::new(0));
         let watch = |zone: fn(&QuitWatch)| {
             let (count, before) = (closed.clone(), closed.load(SeqCst));
-            let w = QuitWatch::new(move || {
+            let w = QuitWatch::new(Arc::default(), move || {
                 count.fetch_add(1, SeqCst);
             });
             w.watch();
@@ -89,10 +99,10 @@ mod tests {
             w.close();
             gone
         };
-        assert!(!watch(|w| w.resting(|| std::thread::sleep(3 * HELD))));
+        assert!(!watch(|w| w.rests.resting(|| std::thread::sleep(3 * HELD))));
         assert!(!watch(|w| for _ in 0..15 {
             std::thread::sleep(2 * LOOK);
-            w.resting(|| {});
+            w.rests.resting(|| {});
         }));
         assert!(watch(|_| std::thread::sleep(3 * HELD)));
         assert_eq!(closed.load(SeqCst), 3, "each window closes once");

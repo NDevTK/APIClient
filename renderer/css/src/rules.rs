@@ -9,7 +9,7 @@ use crate::media::Machine;
 use crate::media::container::Queries;
 use crate::memo::Memo;
 use crate::motion;
-use crate::pseudo::{Element, State};
+use crate::pseudo::{self, Element, State};
 use crate::selector::{Combinator, Complex, ListId, Selectors, Simple, Specificity};
 use crate::selector_parser::lowered;
 use crate::sheet::{RuleKind, Sheet};
@@ -20,6 +20,7 @@ use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use renderer_dom::{Attributes, Node, node};
 use renderer_heap::Ref;
+use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -69,6 +70,34 @@ impl Key {
             Simple::Host | Simple::HostIs(_) | Simple::HostContext(_) => Key::Host,
             _ => return None,
         })
+    }
+}
+
+/// How often each key stands in the selectors of some sheets. A class that many selectors name is one that many elements have, as that by which a
+/// page's tool doubles the weight of each of its rules, so where a selector names several the one that the fewest name tells elements apart best.
+#[derive(Default)]
+pub(crate) struct Counts(HashMap<Key, u32, Seeded>);
+
+impl Counts {
+    fn of(sheets: &[Used]) -> Counts {
+        let mut all = Counts::default();
+        for used in sheets {
+            let selectors = &used.sheet.selectors;
+            let keys = selectors.parts.iter();
+            for key in keys.filter_map(|part| Key::of(selectors, *part)) {
+                *all.0.entry(key).or_default() += 1;
+            }
+        }
+        all
+    }
+
+    /// How well one of these tells elements apart, the best first.
+    pub(crate) fn cost(&self, keys: &[Key]) -> (Option<u32>, u32) {
+        let count = |key: &Key| self.0.get(key).copied().unwrap_or(0);
+        (
+            keys.iter().map(|key| key.rank()).max(),
+            keys.iter().map(count).sum(),
+        )
     }
 }
 
@@ -123,6 +152,8 @@ struct Entry {
     part: u32,
     /// The key is all it asks, but of a tag name in a document that is not HTML's, where its case counts.
     whole: bool,
+    /// See `Found::states`.
+    states: u8,
 }
 
 /// A sheet that a document uses: whose it is, and what its addresses are relative to.
@@ -294,6 +325,8 @@ pub struct Rules {
     pub(crate) has_container_units: bool,
     /// One of them has an animation or a transition begin.
     pub moves: bool,
+    /// What the document's faces are by these rules, which whoever makes them derives once.
+    pub derived: OnceLock<Arc<dyn Any + Send + Sync>>,
 }
 
 /// Selectors by their keys, while they are gathered.
@@ -353,7 +386,12 @@ struct Wants {
 
 impl Wants {
     /// What a selector wants from the part `from` on, where `lists` has what the lists in it do.
-    fn of(all: &Selectors, lists: &[Wants], complex: Complex, from: u32) -> Wants {
+    fn of(
+        all: &Selectors,
+        (lists, counts): (&[Wants], &Counts),
+        complex: Complex,
+        from: u32,
+    ) -> Wants {
         let mut wants = Wants::default();
         let parts = &all.parts[from as usize..complex.end as usize];
         let (mut subject, mut above) = (true, false);
@@ -372,6 +410,9 @@ impl Wants {
                 };
                 to.extend(&of.asked);
                 wants.asked_around.extend(&of.asked_around);
+                if matches!(part, Simple::Has(_)) {
+                    wants.asked_around.extend(&of.asked);
+                }
             }
             if let Simple::Attribute(at) = part {
                 let to = if subject {
@@ -397,7 +438,7 @@ impl Wants {
                 }
             };
             if subject {
-                wants.offer(one_of);
+                wants.offer(one_of, counts);
                 wants.own.extend(&own);
             }
             if above {
@@ -411,12 +452,10 @@ impl Wants {
     }
 
     /// Takes the keys in place of those it has, if they tell elements apart better.
-    fn offer(&mut self, keys: Option<Vec<Key>>) {
-        let cost = |keys: &[Key]| (keys.iter().map(|key| key.rank()).max(), keys.len());
+    fn offer(&mut self, keys: Option<Vec<Key>>, counts: &Counts) {
         let better = |keys: &Vec<Key>| {
-            self.one_of
-                .as_ref()
-                .is_none_or(|own| cost(keys) < cost(own))
+            let own = self.one_of.as_ref();
+            own.is_none_or(|own| counts.cost(keys) < counts.cost(own))
         };
         if let Some(keys) = keys.filter(better) {
             self.one_of = Some(keys);
@@ -424,13 +463,13 @@ impl Wants {
     }
 
     /// Those of the lists of a sheet. A list stands behind those it holds, so what they want is known already.
-    fn of_lists(all: &Selectors) -> Vec<Wants> {
+    fn of_lists(all: &Selectors, counts: &Counts) -> Vec<Wants> {
         let mut lists: Vec<Wants> = Vec::with_capacity(all.lists.len());
         for list in &all.lists {
             let complexes = &all.complexes[list.start as usize..list.end as usize];
             let mut each: Vec<_> = complexes
                 .iter()
-                .map(|one| Wants::of(all, &lists, *one, one.start))
+                .map(|one| Wants::of(all, (&lists, counts), *one, one.start))
                 .collect();
             let wants = if each.len() == 1 {
                 each.remove(0)
@@ -470,6 +509,7 @@ impl Rules {
         let mut keyed = Keyed::default();
         let mut layers = Layers::default();
         let mut registered = Registry::default();
+        let counts = Counts::of(&sheets);
         for (number, used) in sheets.iter().enumerate() {
             let Used {
                 origin,
@@ -477,7 +517,7 @@ impl Rules {
                 rules: range,
                 ..
             } = used;
-            let lists = Wants::of_lists(&sheet.selectors);
+            let lists = Wants::of_lists(&sheet.selectors, &counts);
             let parts = &sheet.selectors.parts;
             let is_asked = parts.iter().any(|part| matches!(part, Simple::HostIs(_)));
             let is_context = |part: &Simple| matches!(part, Simple::HostContext(_));
@@ -508,7 +548,8 @@ impl Rules {
                             within: around,
                         });
                         if !rule.declarations.is_empty() {
-                            rules.put(&sheet.selectors, &lists, *list, order, &mut keyed);
+                            let of = (&lists[..], &counts);
+                            rules.put(&sheet.selectors, of, *list, order, &mut keyed);
                         }
                         true
                     }
@@ -586,19 +627,33 @@ impl Rules {
         rules
     }
 
-    fn put(&mut self, all: &Selectors, lists: &[Wants], list: ListId, rule: u32, to: &mut Keyed) {
+    fn put(
+        &mut self,
+        all: &Selectors,
+        of: (&[Wants], &Counts),
+        list: ListId,
+        rule: u32,
+        to: &mut Keyed,
+    ) {
         let list = all.list(list);
         for number in list.start..list.end {
             let complex = all.complexes[number as usize];
             let parts = all.parts(complex);
             let pseudo = |part: &Simple| *part == Simple::Combinator(Combinator::Pseudo);
             let skipped = parts.iter().rposition(pseudo).map_or(0, |at| at as u32 + 1);
-            // Of a pseudo-element of another, or of one in a state, neither is here to ask.
-            if skipped > 2 {
-                continue;
-            }
+            let states = match parts[..skipped.saturating_sub(1) as usize] {
+                [] | [_] => 0,
+                // Of a pseudo-element of another, or of one in a state that no part of a control is in, neither is here to ask.
+                [Simple::Element(element, _), ref states @ ..] if element.is_of_control() => {
+                    match pseudo::state::all(states) {
+                        Some(states) => states,
+                        None => continue,
+                    }
+                }
+                _ => continue,
+            };
             let part = complex.start + skipped;
-            let wants = Wants::of(all, lists, complex, part);
+            let wants = Wants::of(all, of, complex, part);
             self.asked_around.extend(&wants.asked_around);
             let mut named = once_each(wants.around);
             named.retain(|key| !matches!(key, Key::State(_) | Key::Host | Key::Any));
@@ -624,9 +679,11 @@ impl Rules {
                 around,
                 part,
                 whole,
+                states,
             };
             let ask = Ask {
                 all,
+                counts: of.1,
                 subject: wants.one_of.as_deref(),
             };
             self.invalidation.put(&ask, part..complex.end);
@@ -708,6 +765,8 @@ impl Rules {
 pub struct Found {
     /// The pseudo-element and its argument, as in `Simple::Element`; none for the element itself.
     pub pseudo: Option<(Element, u32)>,
+    /// Those of `pseudo::state` that the pseudo-element has to be in.
+    pub states: u8,
     pub rule: u32,
     pub specificity: Specificity,
     /// The number of the `Rules` that it is one of, in `Scopes`.
@@ -894,6 +953,7 @@ impl Finding {
             };
             let found = Found {
                 pseudo,
+                states: entry.states,
                 rule: entry.rule,
                 specificity: complex.specificity,
                 set: 0,
@@ -934,6 +994,9 @@ fn settle(found: &mut Vec<Found>) {
         f.pseudo
             .map(|(element, argument)| (element as u8, argument))
     };
-    found.sort_unstable_by_key(|f| (pseudo(f), f.rule, std::cmp::Reverse(f.specificity)));
-    found.dedup_by_key(|f| (f.pseudo, f.rule));
+    found.sort_unstable_by_key(|f| {
+        let specificity = std::cmp::Reverse(f.specificity);
+        (pseudo(f), f.states, f.rule, specificity)
+    });
+    found.dedup_by_key(|f| (f.pseudo, f.states, f.rule));
 }

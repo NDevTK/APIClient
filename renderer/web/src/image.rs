@@ -12,6 +12,9 @@ use crate::security_policy;
 use crate::source_set::{self, Selected};
 use crate::{element, exception, platform, tasks, view, window};
 use renderer_css::hints;
+use renderer_css::style::Style;
+use renderer_css::value::Item;
+use renderer_css::value_text::between_commas;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Space, Tree, attributes};
 use renderer_heap::{Mem, Ref, Value, record};
@@ -36,6 +39,8 @@ record! {
         content: Ref<Request>,
         /// The request whose image is in its box, which is the one before until the answer of the next is there.
         shown: Ref<Request>,
+        /// Since when that is there, by the clock of the path: a file that came before it was asked for is there from then on.
+        since: f64,
         /// "Current pixel density", a number.
         density: Value,
         /// Whether an update waits for its microtask that has an address: the image is not "completely available" then.
@@ -82,8 +87,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
         of if of == QName::svg(Name::IMAGE) => &["href", "crossorigin"],
         _ => return,
     };
-    // SVG 2 §16.1.5 Deprecated XLink URL reference attributes.
-    let is_old = name == QName::new(Space::XLink, store.name("href")) && names.contains(&"href");
+    let is_old = names.contains(&"href") && name.is_link(store);
     if name == QName::plain(store.name("loading")) && !is_lazy(interpreter, mem, r) {
         // One that waited to come near waits no more.
         let waits = loader(interpreter, mem, r).and_then(|kept| mem.get(kept).content.some());
@@ -205,10 +209,11 @@ pub fn part(
         return answer;
     };
     let whole = ImageFile::read(mem, *mem.get(row).cells);
+    let loaded = ImageFile::loaded(mem, *mem.get(row).cells);
     match reads(interpreter).filter(|_| whole.sides.is_some()) {
         Some(reads) => {
             let part = reads.part(whole.name, &own);
-            part.map_or(Value::NULL, |part| request::image(mem, &part))
+            part.map_or(Value::NULL, |part| request::image(mem, &part, loaded))
         }
         None => answer,
     }
@@ -326,8 +331,9 @@ pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
             found.filter(|new| !security_policy::would_violate(interpreter, mem, *new))
         {
             leave(interpreter, mem, kept);
+            let now = tasks::time(interpreter, mem);
             let of = mem.edit(kept);
-            (of.content, of.shown) = (new, new);
+            (of.content, of.shown, of.since) = (new, new, now);
             Changes::note(mem, r);
             script::waits(interpreter, mem, Use::Image, new);
             tasks::queue(interpreter, mem, web(store).loaded, [request::value(new)]);
@@ -517,9 +523,7 @@ fn answered_size(mem: &Mem, of: Ref<Request>) -> Option<[f64; 2]> {
 
 /// Whether an answer is an SVG file.
 fn is_drawing(mem: &Mem, of: Ref<Request>) -> bool {
-    let answer = of.some().map(|of| mem.get(of).answer);
-    let row = answer.and_then(|answer| answer.as_handle::<{ tag::STATE }, Row>());
-    row.is_some_and(|row| ImageFile::read(mem, *mem.get(row).cells).sides.is_some())
+    ImageFile::of_answer(mem, of).is_some_and(|file| file.sides.is_some())
 }
 
 /// HTML §4.8.4.1 "density-corrected natural width and height".
@@ -540,7 +544,17 @@ pub fn of_style(
     let how = How::of_element(by_cors.then_some("anonymous"));
     let address = text::of_str(mem, address);
     let (_, _, found) = listed(interpreter, mem, address, how);
-    if found.is_some() {
+    if let Some((_, first)) = found {
+        let of = mem.get(first);
+        let is_new = of.purpose() != Use::Backdrop && of.is_in_style == 0;
+        let is_there = of.answer != Value::HOLE;
+        if is_new {
+            mem.edit(first).is_in_style = 1;
+        }
+        // The page may have been painted without it before the style asked.
+        if is_new && is_there {
+            is_in_style(interpreter, mem);
+        }
         return;
     }
     let new = Request::new(interpreter, mem, address, how);
@@ -554,8 +568,14 @@ pub fn of_style(
 /// One of these was answered.
 pub fn style_answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     debug_assert_eq!(mem.get(r).purpose(), Use::Backdrop);
-    let (all, frames) = (tasks::of(interpreter, mem), rendering::of(interpreter, mem));
+    let all = tasks::of(interpreter, mem);
     mem.edit(all).images -= 1;
+    is_in_style(interpreter, mem);
+}
+
+/// An image came that a style names: what shows it is drawn again.
+pub fn is_in_style(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let frames = rendering::of(interpreter, mem);
     mem.edit(frames).pictured += 1;
 }
 
@@ -627,10 +647,75 @@ pub fn is_missing(store: &Store, mem: &Mem, r: Ref<Node>, key: Name, has_text: b
 pub fn shown(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(ImageFile, f64)> {
     let kept = property::kept(store, mem, r, key)?;
     let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
-    let shown = mem.get(mem.get(kept).shown.some()?).answer;
-    let image = *mem.get(shown.as_handle::<{ tag::STATE }, Row>()?).cells;
+    let file = ImageFile::of_answer(mem, mem.get(kept).shown)?;
     let density = mem.get(kept).density.as_number().expect("a number");
-    Some((ImageFile::read(mem, image), density))
+    Some((file, density))
+}
+
+/// A picture as `largest_paint` weighs it.
+pub struct Painted {
+    pub address: Value,
+    /// When it was there, by the clock of its path.
+    pub loaded: f64,
+    pub size: [f64; 2],
+    /// How many bytes its file has.
+    pub bytes: f64,
+    /// Whether it is as good in any size.
+    pub is_drawing: bool,
+    /// Which layer of the ground it is, or none of the element's own.
+    pub layer: Option<usize>,
+}
+
+/// The pictures that an element with this style has painted: its own, and those of its ground.
+pub fn painted(
+    store: &Store,
+    mem: &Mem,
+    (r, key): (Ref<Node>, Name),
+    images: Ref<Map>,
+    style: &Style,
+) -> Vec<Painted> {
+    let of = |address: Value, answer: Value, layer: Option<usize>, since: Option<f64>| {
+        let cells = *mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
+        let file = ImageFile::read(mem, cells);
+        Some(Painted {
+            address,
+            loaded: since.unwrap_or_else(|| ImageFile::loaded(mem, cells)),
+            size: file.size,
+            bytes: file.bytes as f64,
+            is_drawing: file.sides.is_some(),
+            layer,
+        })
+    };
+    let own = || {
+        let kept = property::kept(store, mem, r, key)?;
+        let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
+        let kept = mem.get(kept);
+        let shown = mem.get(kept.shown.some()?);
+        match shown.purpose() {
+            // A video has no picture yet.
+            Use::Media => None,
+            _ => of(shown.address, shown.answer, None, Some(kept.since)),
+        }
+    };
+    let value = style.named("background-image");
+    let layers = between_commas(value.items());
+    let named = layers
+        .iter()
+        .enumerate()
+        .filter_map(|(layer, items)| match items {
+            [Item::Url(at)] => {
+                let address = value.values().texts[*at as usize].to_string();
+                let (found, _) = entry(store, mem, images, (&address, false))?;
+                of(
+                    Value::name(store.name(&address).0),
+                    found,
+                    Some(layer),
+                    None,
+                )
+            }
+            _ => None,
+        });
+    own().into_iter().chain(named).collect()
 }
 
 /// What an `image` in a drawing shows, or none while it comes. `key`: `Thread::image`.
@@ -761,7 +846,9 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     let element = mem.get(r).element;
     let kept = loader(interpreter, mem, element);
     if let Some(kept) = kept.filter(|kept| mem.get(*kept).content == r) {
-        mem.edit(kept).shown = r;
+        let now = tasks::time(interpreter, mem);
+        let of = mem.edit(kept);
+        (of.shown, of.since) = (r, now);
         Changes::note(mem, element);
         picture_document::is_answered(interpreter, mem, element);
     }

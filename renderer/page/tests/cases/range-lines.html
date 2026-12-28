@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id=host></div>
+<script>
+/*print*/
+const S=["a[b<textarea>cd</textarea>e]f", "[<textarea>cd</textarea>]", "a[b<input value=cd>e]f", "a[b<select><option>cd</select>e]f", "a[b<button>cd</button>e]f", "a[b<img alt=cd>e]f", "<h1>[ab</h1><p>c]d</p>", "<h1>[ab</h1><h1>c]d</h1>", "<p>[ab</p><h1>c]d</h1>", "<h1>[ab</h1><div>c]d</div>", "<h2>[ab</h2><p>c]d</p>", "<h6>[ab</h6><p>c]d</p>", "<p>[ab</p><div>c]d</div>", "<p>[ab</p>cd]", "<p style=\"margin:.4em\">[ab</p><p style=\"margin:.4em\">c]d</p>", "<p style=\"font-size:2em\">[ab</p><p>c]d</p>", '<p style="margin:0">[ab</p><p>c]d</p>','<p style="margin:0">[ab</p><p style="margin:0">c]d</p>','<p style="margin:1px">[ab</p><div>c]d</div>','<p style="margin:0 0 0.4em">[ab</p><div>c]d</div>','<p style="margin:0 0 0.6em">[ab</p><div>c]d</div>','<p style="margin:0">[ab</p><p style="margin:0 0 1em">cd</p><p>e]f</p>','<h1>[ab</h1><h1>cd</h1><h1>e]f</h1>','a[b<h1>cd</h1>e]f','<h1 style="margin:2em">[ab</h1><p>c]d</p>','<h1 style="font-size:1em">[ab</h1><p>c]d</p>','<h1 style="font-size:1em;margin:1em">[ab</h1><p>c]d</p>'];
+for (const html of S) { host.innerHTML = html.replace('[','<i></i>').replace(']','<i></i>'); const i=host.querySelectorAll('i'); const r=new Range(); r.setStartAfter(i[0]); r.setEndBefore(i[1]); getSelection().removeAllRanges(); getSelection().addRange(r); print(html, JSON.stringify(getSelection().toString())); }
+</script>

@@ -80,6 +80,18 @@ impl Field for u32 {
     }
 }
 
+impl Field for i32 {
+    const MOST: usize = u32::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.cast_unsigned().write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<i32, Wrong> {
+        u32::read(from).map(u32::cast_signed)
+    }
+}
+
 impl Field for u64 {
     const MOST: usize = 2 * u32::MOST;
 
@@ -93,20 +105,19 @@ impl Field for u64 {
     }
 }
 
-/// A key of 256 bits.
-impl Field for [u64; 4] {
-    const MOST: usize = 4 * u64::MOST;
+impl<F: Field + Copy + Default, const N: usize> Field for [F; N] {
+    const MOST: usize = N * F::MOST;
 
     fn write(&self, to: &mut Vec<u8>) {
         self.iter().for_each(|part| part.write(to));
     }
 
-    fn read(from: &mut Piece<'_>) -> Result<[u64; 4], Wrong> {
-        let mut key = [0; 4];
-        for part in &mut key {
-            *part = u64::read(from)?;
+    fn read(from: &mut Piece<'_>) -> Result<[F; N], Wrong> {
+        let mut all = [F::default(); N];
+        for part in &mut all {
+            *part = F::read(from)?;
         }
-        Ok(key)
+        Ok(all)
     }
 }
 
@@ -127,7 +138,7 @@ impl Field for bool {
 }
 
 impl<T: Field> Field for Option<T> {
-    const MOST: usize = 1 + T::MOST;
+    const MOST: usize = T::MOST.saturating_add(1);
 
     fn write(&self, to: &mut Vec<u8>) {
         self.is_some().write(to);
@@ -235,7 +246,8 @@ impl<T, const N: usize> std::ops::Deref for List<T, N> {
 }
 
 impl<T: Field, const N: usize> Field for List<T, N> {
-    const MOST: usize = 4 + N * T::MOST;
+    // One of a list in a list may be more than a number says: what is that long has a limit of its own.
+    const MOST: usize = 4usize.saturating_add(N.saturating_mul(T::MOST));
 
     fn write(&self, to: &mut Vec<u8>) {
         write_count(self.0.len(), to);
@@ -259,7 +271,7 @@ macro_rules! record {
         pub struct $name { $($(#[$of])* pub $field: $type,)* }
 
         impl $crate::Field for $name {
-            const MOST: usize = 0 $(+ <$type as $crate::Field>::MOST)*;
+            const MOST: usize = 0usize $(.saturating_add(<$type as $crate::Field>::MOST))*;
 
             fn write(&self, to: &mut Vec<u8>) {
                 $(self.$field.write(to);)*
@@ -286,12 +298,12 @@ macro_rules! choice {
             const MOST: usize = {
                 let mut most = 0;
                 $(
-                    let size = 0 $($(+ <$type as $crate::Field>::MOST)*)?;
+                    let size = 0usize $($(.saturating_add(<$type as $crate::Field>::MOST))*)?;
                     if size > most {
                         most = size;
                     }
                 )*
-                1 + most
+                most.saturating_add(1)
             };
 
             fn write(&self, to: &mut Vec<u8>) {

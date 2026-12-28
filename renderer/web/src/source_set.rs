@@ -154,9 +154,6 @@ fn float(text: &str) -> Option<f64> {
 }
 
 /// Whether the browser may use images of this type.
-///
-/// Residual. Not covered: that of these only some have a decoder yet. The next diff builds: the decoders of host/images that are missing.
-/// Absence shows as: a picture whose first source is of such a type and that fires `error`.
 pub fn is_supported(kind: &str) -> bool {
     let kind = kind.trim_ascii().to_ascii_lowercase();
     kind.strip_prefix("image/")
@@ -171,7 +168,7 @@ struct Sizes {
 }
 
 /// "Normalize the source densities" and "select an image source from a source set": the address, a part of the attribute, and its
-/// density. The scale of the window is 1.
+/// density.
 fn chosen(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
@@ -200,20 +197,26 @@ fn chosen(
     };
     let is_plain = |of: &Candidate| matches!(of.is, Descriptor::None | Descriptor::Density(1.0));
     let has_one = all.iter().any(|of| is_plain(of) || is_wide(of));
-    // Of two that are as dense the first one counts.
-    let mut best: Option<(Option<&Candidate>, f64)> = None;
     let own = src.filter(|_| !has_one).map(|_| (None, 1.0));
     let named = all.iter().map(|of| (Some(of), density(of)));
-    for (of, density) in named.chain(own) {
-        let is_better = best.is_none_or(|(_, best)| match best < 1.0 {
-            true => density > best,
-            false => density >= 1.0 && density < best,
-        });
-        if is_better {
-            best = Some((of, density));
-        }
-    }
-    let (of, density) = best?;
+    let mut dense: Vec<(Option<&Candidate>, f64)> = named.chain(own).collect();
+    // Of two that are as dense the first one counts.
+    dense.sort_by(|a, b| a.1.total_cmp(&b.1));
+    dense.dedup_by(|next, kept| next.1 == kept.1);
+    // HTMLSrcsetParser's SelectionLogic: the first that is as dense as the screen, or the one before where the screen is nearer to that.
+    let own = machine.scale;
+    let next = dense.iter().position(|of| of.1 >= own);
+    let is_nearer = |at: &usize| {
+        let (before, next) = (dense[at - 1].1, dense[*at].1);
+        own > 1.0 && own < (before * next).sqrt()
+    };
+    let best = match next {
+        Some(0) => 0,
+        Some(at) if is_nearer(&at) => at - 1,
+        Some(at) => at,
+        None => dense.len().checked_sub(1)?,
+    };
+    let (of, density) = dense[best];
     let address = match of {
         None => src.expect("it is its own"),
         Some(of) => {

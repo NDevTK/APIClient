@@ -12,6 +12,7 @@ use crate::fragment::Why;
 use crate::frames::{self, Frame};
 use crate::given::Given;
 use crate::import_map::ImportMap;
+use crate::load_timing::{self, Part};
 use crate::member::{Built, does, web};
 use crate::performance;
 use crate::platform;
@@ -21,6 +22,7 @@ use crate::request::{self, Request, Use};
 use crate::security_policy;
 use crate::shown;
 use crate::visit::{self, Happened};
+use crate::vitals::Vitals;
 use crate::window;
 use crate::worker;
 use renderer_dom::node::Node;
@@ -32,7 +34,8 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OPERANDS, OWN, Operands, Step, operands};
 use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row, tag};
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
+use renderer_js::store::Store;
 use renderer_js::text;
 
 record! {
@@ -59,19 +62,20 @@ record! {
         nesting: u16,
         /// How many documents of its frames wait, which delays the load event.
         pub frames_open: u32,
-        /// When the window's time began, in milliseconds since 1970.
+        /// When the window's time began, in milliseconds since 1970: see `leads`.
         start: f64,
         /// `Task`s as a heap: none is before the one at half its place.
         waiting: List<Value>,
         /// The timers by their numbers, from 1 on.
         timers: List<Value>,
         pub frames: Ref<Frames>,
+        pub vitals: Ref<Vitals>,
         /// Once a call was made that nobody made, see `uncalled`: what it gave, a hole until it returned, and then what was in `waiting` before.
         called: Ref<Row>,
         /// The tasks of requestIdleCallback() by their numbers, from 1 on.
         idles: List<Value>,
-        /// HTML §3.1.3 "load timing info": when the steps of the load came, as `STEPS` has them, or holes.
-        times: List<Value>,
+        /// HTML §3.1.3 "load timing info", as `load_timing` has it.
+        pub times: Ref<Row>,
         /// HTML §8.1.3.3 "module map": the module scripts by their addresses, once there is one, and
         /// what `module::runs` notes of classic ones.
         pub modules: Ref<Map>,
@@ -101,7 +105,9 @@ record! {
         /// Whether a sheet that a script of the parser waits for stands in the body, for which the parser itself waits: see `sheets::halts`.
         pub halts: u16,
         /// The referrer policy that a meta element of the document that is read ahead stated, as `referrer` numbers them, or 0.
-        pub scouted_policy: u16,
+        pub scouted_policy: u8,
+        /// Whether the timer that runs was set aside with what waited.
+        is_aside: u8,
         /// The requests of sheets by their addresses, once there is one, and those of elements whose sheets import others: see `imports`.
         pub imports: Ref<Map>,
         pub importers: List<Value>,
@@ -170,86 +176,27 @@ impl Ready {
     }
 }
 
-/// The steps of a load whose times a page may ask for: the readiness, and before and behind an event.
-const STEPS: [&str; 6] = [
-    "domInteractive",
-    "domContentLoadedEventStart",
-    "domContentLoadedEventEnd",
-    "domComplete",
-    "loadEventStart",
-    "loadEventEnd",
-];
-const LOADED: u32 = 1;
-const LOAD: u32 = 4;
-
-/// The times of a load, in milliseconds since the page's time began.
-pub struct Times([Option<f64>; STEPS.len()]);
-
-impl Times {
-    /// The names of PerformanceTiming for what was before the document: it had its answer when its time began.
-    const BEFORE: [&str; 10] = [
-        "navigationStart",
-        "fetchStart",
-        "domainLookupStart",
-        "domainLookupEnd",
-        "connectStart",
-        "connectEnd",
-        "requestStart",
-        "responseStart",
-        "responseEnd",
-        "domLoading",
-    ];
-    /// And for what did not come in this load.
-    const NEVER: [&str; 5] = [
-        "unloadEventStart",
-        "unloadEventEnd",
-        "redirectStart",
-        "redirectEnd",
-        "secureConnectionStart",
-    ];
-
-    /// The place of a name of PerformanceTiming, if it is one.
-    pub fn of(name: &str) -> Option<usize> {
-        let mut names = STEPS.iter().chain(&Times::BEFORE).chain(&Times::NEVER);
-        names.position(|of| *of == name)
-    }
-
-    pub fn at(&self, place: usize) -> Option<f64> {
-        match self.0.get(place) {
-            Some(time) => *time,
-            None => (place < STEPS.len() + Times::BEFORE.len()).then_some(0.0),
-        }
-    }
-}
-
-pub fn times(interpreter: &Interpreter<'_>, mem: &Mem) -> Times {
-    let times = *mem.get(of(interpreter, mem)).times;
-    let at = |i| times.get(mem, i as u32).and_then(Value::as_number);
-    Times(std::array::from_fn(at))
-}
-
-/// The step of the load is now.
-fn came(s: &mut Step<'_, '_>, step: u32) {
-    let now = Value::number(now(s.interpreter, s.mem));
-    let times = *s.mem.get(of(s.interpreter, s.mem)).times;
-    times.set(s.mem, step, now);
-}
-
 /// The loop of a new window, whose time begins now.
 pub fn new(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Loop> {
-    let times = List::default().extend(mem, [Value::HOLE; STEPS.len()]);
+    let times = load_timing::new(interpreter.store, mem);
     let start = time(interpreter, mem);
     let (frames, _) = mem.make::<Frames>(0);
+    let (vitals, _) = mem.make::<Vitals>(0);
     let (r, new) = mem.make::<Loop>(0);
     (new.script, new.times, new.start) = (Value::NULL, times, start);
     new.scouted_base = Value::HOLE;
-    new.frames = frames;
+    (new.frames, new.vitals) = (frames, vitals);
     r
 }
 
+/// The time of a new window began so many milliseconds before now, with the navigation that led to its document.
+pub fn leads(mem: &mut Mem, r: Ref<Loop>, lead: f64) {
+    mem.edit(r).start -= lead;
+}
+
 /// The window of this loop shows another document from now on, which is not loaded: nothing of the load of the one before counts.
-pub fn begins_again(mem: &mut Mem, r: Ref<Loop>) {
-    let times = List::default().extend(mem, [Value::HOLE; STEPS.len()]);
+pub fn begins_again(store: &Store, mem: &mut Mem, r: Ref<Loop>) {
+    let times = load_timing::new(store, mem);
     let of = mem.edit(r);
     (of.times, of.ready, of.opened) = (times, Ready::Loading as u16, 0);
     (of.deferred, of.ordered) = (List::default(), List::default());
@@ -259,6 +206,12 @@ pub fn begins_again(mem: &mut Mem, r: Ref<Loop>) {
 /// Milliseconds since the window's time began.
 pub fn now(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     time(interpreter, mem) - origin(interpreter, mem)
+}
+
+/// What the person's clock shows, in milliseconds since 1970 where they are.
+pub fn local(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+    let now = time(interpreter, mem);
+    now + interpreter.person.offset(now)
 }
 
 /// High Resolution Time §4 "time origin", in milliseconds since 1970.
@@ -325,7 +278,8 @@ fn pop(mem: &mut Mem, r: Ref<Loop>) -> Option<Value> {
     Some(first)
 }
 
-fn time(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+/// What its clock shows, in milliseconds since 1970.
+pub fn time(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
     mem.get(interpreter.path).time
 }
 
@@ -396,6 +350,18 @@ pub fn queue_by<const N: usize>(
     wait_at(interpreter, mem, r, delay, behind);
 }
 
+/// Queues a task of what a person does, which has its turn before all others: HTML §8.1.7.1 has the task source of user interaction as the one
+/// whose tasks a browser may take first, and Chrome does.
+pub fn queue_of_person<const N: usize>(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    machine: Machine,
+    given: [Value; N],
+) {
+    let turn = Turn::Blocking;
+    queue_by(interpreter, mem, machine, given, -LAST, turn);
+}
+
 /// "Queue a global task", which runs the machine on these operands, and what stands for it: `cancel` takes it back.
 pub fn queue<const N: usize>(
     interpreter: &Interpreter<'_>,
@@ -411,6 +377,32 @@ pub fn cancel(mem: &mut Mem, task: Value, place: u32) -> Option<Value> {
     let r = task.as_handle::<{ tag::STATE }, Task>()?;
     mem.edit(r).machine = Value::HOLE;
     mem.get(mem.get(r).given).cells.get(mem, place)
+}
+
+/// Takes all tasks of this machine back that wait in the window whose realm runs.
+pub fn drops(interpreter: &Interpreter<'_>, mem: &mut Mem, machine: Machine) {
+    let waiting = *mem.get(of(interpreter, mem)).waiting;
+    let number = Value::int(machine.number());
+    for r in Vec::from_iter(waiting.iter(mem)) {
+        if mem.get(task(r)).machine == number {
+            mem.edit(task(r)).machine = Value::HOLE;
+        }
+    }
+}
+
+/// A task of the realm, which may be another agent's, so many milliseconds from now by the clock of who queues it: `Interpreter::later`.
+pub fn later(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    realm: Ref<Realm>,
+    (machine, given): (Machine, Value),
+    delay: f64,
+) {
+    let held = hold(interpreter, mem, machine, [given]);
+    mem.edit(task(held)).due += delay;
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        release(interpreter, mem, held);
+    });
 }
 
 /// The same after so many milliseconds.
@@ -447,7 +439,9 @@ pub fn sets_aside(interpreter: &Interpreter<'_>, mem: &mut Mem) {
         called = called.push(mem, task);
     }
     let called = Row::of(mem, called);
-    mem.edit(r).called = called;
+    let all = mem.edit(r);
+    all.called = called;
+    all.is_aside = u8::from(all.nesting > 0);
 }
 
 pub fn takes_up(interpreter: &Interpreter<'_>, mem: &mut Mem) {
@@ -469,6 +463,12 @@ pub fn takes_up(interpreter: &Interpreter<'_>, mem: &mut Mem) {
 pub fn gave(interpreter: &Interpreter<'_>, mem: &mut Mem, v: Value) {
     let called = *mem.get(mem.get(of(interpreter, mem)).called).cells;
     called.set(mem, 0, v);
+}
+
+/// What it gave, if it did.
+pub fn has_given(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Value> {
+    let called = *mem.get(mem.get(of(interpreter, mem)).called).cells;
+    called.get(mem, 0).filter(|v| *v != Value::HOLE)
 }
 
 /// Whether what it gave is a promise that is not settled.
@@ -687,7 +687,8 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             let nesting = s.mem.get(me).nesting;
-            s.mem.edit(all).nesting = nesting;
+            let running = s.mem.edit(all);
+            (running.nesting, running.is_aside) = (nesting, 0);
             s.catch_at(THREW);
             let (handler, window) = (s.at(B), s.at(renderer_js::machine::D));
             if text::is_text(handler) {
@@ -705,7 +706,9 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
             s.run(web(s.interpreter.store).report, [thrown], GOT, RETURNED)
         }
         _ => {
-            s.mem.edit(all).nesting = 0;
+            let running = s.mem.edit(all);
+            running.nesting = 0;
+            let is_aside = std::mem::take(&mut running.is_aside) != 0;
             let of = s.mem.get(me);
             let (id, every, nesting) = (of.id, of.every, of.nesting);
             if of.machine == Value::HOLE {
@@ -714,6 +717,11 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
             if every < 0.0 {
                 let timers = *s.mem.get(all).timers;
                 timers.set(s.mem, id - 1, Value::HOLE);
+                return Next::Return(Value::UNDEFINED);
+            }
+            if is_aside {
+                let row = s.mem.get(all).called;
+                Row::push(s.mem, row, s.at(A));
                 return Next::Return(Value::UNDEFINED);
             }
             s.mem.edit(me).nesting = nesting.saturating_add(1);
@@ -791,7 +799,7 @@ pub fn fire(s: &mut Step<'_, '_>) -> Next {
 
 /// HTML §7.4.6 "completely loaded": the load event was fired.
 pub fn is_loaded(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    times(interpreter, mem).at(LOAD as usize + 1).is_some()
+    load_timing::time(interpreter, mem, Part::LOAD[1]).is_some()
 }
 
 /// The page goes so many entries on in the session history, to one of another document, or loads its own again where it is none.
@@ -865,7 +873,12 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             s.mem.edit(all).ready = ready as u16;
-            came(s, if is_complete { LOAD - 1 } else { 0 });
+            let part = if is_complete {
+                Part::COMPLETE
+            } else {
+                Part::INTERACTIVE
+            };
+            load_timing::came(s.interpreter, s.mem, part);
             let target = Value::object(document);
             let then = if is_complete { SVGS } else { 1 };
             send(s, Home::Event, "readystatechange", 0, &[], target, 0, then)
@@ -875,7 +888,7 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
             s.run(loads, [Value::HOLE, s.at(B)], GOT, 1)
         }
         1 if is_complete => {
-            came(s, LOAD);
+            load_timing::came(s.interpreter, s.mem, Part::LOAD[0]);
             let overrides = crate::target::OVERRIDES;
             send(s, Home::Event, "load", 0, &[], global, overrides, 2)
         }
@@ -885,7 +898,8 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
             s.run(Machine::InRealm, frame, GOT, 3)
         }
         2 | 3 => {
-            came(s, LOAD + 1);
+            load_timing::came(s.interpreter, s.mem, Part::LOAD[1]);
+            performance::is_loaded(s.interpreter, s.mem);
             if frames::is_top(s.interpreter, s.mem) {
                 visit::happened(s.interpreter, s.mem, || Happened::Loaded);
             }
@@ -927,7 +941,7 @@ pub fn shows(s: &mut Step<'_, '_>) -> Next {
 /// The task that fires DOMContentLoaded. `A`: as `B` of `becomes`.
 pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 1 {
-        came(s, LOADED + 1);
+        load_timing::came(s.interpreter, s.mem, Part::LOADED[1]);
         if frames::is_top(s.interpreter, s.mem) {
             visit::happened(s.interpreter, s.mem, || Happened::ContentLoaded);
         }
@@ -938,7 +952,7 @@ pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
         ];
         return s.run_last(web(s.interpreter.store).applied, given);
     }
-    came(s, LOADED);
+    load_timing::came(s.interpreter, s.mem, Part::LOADED[0]);
     let document = Value::object(window::document(s.interpreter, s.mem));
     let (home, bubbles) = (Home::Event, event::flag::BUBBLES);
     let kind = "DOMContentLoaded";

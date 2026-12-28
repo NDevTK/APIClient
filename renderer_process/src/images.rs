@@ -1,14 +1,14 @@
 //! The images that the visit was answered with: their files, which the drawing thread makes pixels of when it draws them first.
 //!
-//! Residual. Not covered: AVIF, ICO and BMP, of which the element fires `error`; `image-orientation: none`; and an animation, whose first
-//! picture stands. The next diffs build: the decoders of host/images for them, and the frames of an animation as moments of the page's clock.
-//! Absence shows as: an empty place where Chrome has a picture.
+//! Residual. Not covered: `image-orientation: none`, and an animation, whose first picture stands. The next diff builds: the frames of an
+//! animation as moments of the page's clock. Absence shows as: a picture that does not move where Chrome's does.
 
 use crate::vectors;
-use apiclient_images::{Decode, Goal, Image, Step};
+use apiclient_images::{Decode, End, Goal, Image, Step};
 use raster::Pixel;
 use raster::image::Pixels;
 use raster::list::List;
+use renderer_base::dfail;
 use renderer_faces::Shared;
 use renderer_page::drawing::Drawings;
 use renderer_page::{ImageFile, Played};
@@ -68,7 +68,16 @@ fn is_turned(image: &Image) -> bool {
 /// The size that an image is shown in, or none for bytes that are none.
 fn size(file: &Arc<[u8]>) -> Option<[u32; 2]> {
     let mut decode = Decode::new(file.clone(), Goal::Header);
-    while decode.step(&mut { STEP }, &mut []) == Step::Rest {}
+    let end = loop {
+        match decode.step(&mut { STEP }, &mut []) {
+            Step::Rest => {}
+            Step::Sized => unreachable!("a decode of the header alone draws nothing"),
+            Step::Ended(end) => break end,
+        }
+    };
+    if let End::Unbuilt(what) = end {
+        dfail!(what);
+    }
     let image = decode.image()?;
     let own = (image.width, image.height);
     let (width, height) = image.density_corrected.unwrap_or(own);
@@ -153,7 +162,10 @@ impl Files {
     fn named(&self, file: File) -> Option<ImageFile> {
         let image = match &file.drawn {
             Some(fragment) => self.drawings().image(&file.bytes, fragment)?,
-            None => ImageFile::of(size(&file.bytes)?, 0),
+            None => ImageFile {
+                bytes: file.bytes.len() as u64,
+                ..ImageFile::of(size(&file.bytes)?, 0)
+            },
         };
         let is_kept = self.is_drawn || file.drawn.is_some();
         let name = if is_kept { self.kept().name(file) } else { 0 };

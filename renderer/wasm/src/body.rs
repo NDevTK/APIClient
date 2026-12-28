@@ -1,7 +1,9 @@
 //! WebAssembly §3.4 Instructions: a function's body is validated instruction by instruction (Appendix, "Validation Algorithm") and
 //! compiled at once by an `Emitter`.
 
-use crate::emit::{Emitter, Fix, Label, TooMany};
+use crate::atomic::{Access, Does};
+use crate::defined::{Composite, Field, Storage, Types, WITHIN};
+use crate::emit::{By, Emitter, Fix, Label, TooMany};
 use crate::module::{Caught, Function, Module};
 use crate::op::{Found, Op, What, found, saturation};
 use crate::reader::{Invalid, Reader, wrong};
@@ -17,6 +19,27 @@ pub(crate) struct Around<'a> {
     pub referred: &'a [bool],
     /// What the data count section says.
     pub data: Option<u32>,
+}
+
+/// How many operands `array.new_fixed` takes.
+pub(crate) const MOST_FIXED: u32 = 10_000;
+
+/// The types that one may name where it is read: those that the module has so far, and those of the recursive group that is read.
+#[derive(Clone, Copy)]
+pub(crate) struct Scope<'a> {
+    pub numbers: &'a [u32],
+    pub group: u32,
+}
+
+impl Scope<'_> {
+    /// The number of the type in the store, or its place `WITHIN` the group.
+    pub fn number(self, index: u32) -> Option<u32> {
+        let own = self.numbers.get(index as usize).copied();
+        own.or_else(|| {
+            let place = index.checked_sub(self.numbers.len() as u32)?;
+            (place < self.group).then_some(WITHIN + place)
+        })
+    }
 }
 
 /// The instructions for exceptions that a module has. V8 takes no module with both.
@@ -91,6 +114,9 @@ pub(crate) struct Body {
     operands: Vec<Known>,
     controls: Vec<Control>,
     emitter: Emitter,
+    types: Arc<Types>,
+    /// The numbers of the module's, for `Type::name`.
+    numbers: Vec<u32>,
     /// Those that the module has up to here.
     pub exceptions: Option<Exceptions>,
 }
@@ -106,7 +132,7 @@ impl Body {
     pub fn new(
         bytes: &[u8],
         (at, end): (usize, usize),
-        kind: &Signature,
+        (kind, module): (&Signature, &Module),
         mut exceptions: Option<Exceptions>,
     ) -> Result<Body, Invalid> {
         let mut reader = Reader::new(bytes, at, end);
@@ -118,7 +144,7 @@ impl Body {
             if count as usize + locals.len() > MOST_LOCALS as usize {
                 return wrong(at, "local count too large");
             }
-            let of = value_type(&mut reader)?;
+            let of = value_type(&mut reader, module.scope())?;
             Exceptions::of_type(of, &reader, &mut exceptions)?;
             for _ in 0..count {
                 locals.push(of);
@@ -148,6 +174,8 @@ impl Body {
             operands: Vec::new(),
             controls: vec![function],
             emitter,
+            types: module.defined.clone(),
+            numbers: module.types.clone(),
             exceptions,
         })
     }
@@ -218,16 +246,24 @@ impl Body {
 
     fn pop(&mut self, at: usize, expected: Type) -> Checked {
         match self.pop_any(at)? {
-            Some(found) if !found.is(expected) => wrong(
+            Some(found) if !self.is(found, expected) => wrong(
                 at,
                 format!(
                     "expected type {}, found type {}",
-                    expected.name(),
-                    found.name()
+                    self.name(expected),
+                    self.name(found)
                 ),
             ),
             _ => Ok(()),
         }
+    }
+
+    fn is(&self, one: Type, of: Type) -> bool {
+        one.is(of, &self.types)
+    }
+
+    fn name(&self, of: Type) -> String {
+        of.name(&self.numbers)
     }
 
     fn pop_all(&mut self, at: usize, expected: &[Type]) -> Checked {
@@ -436,8 +472,10 @@ impl Body {
                 );
             }
             let mut pairs = values.iter().zip(wants.iter()).enumerate();
-            if let Some((i, (found, wanted))) = pairs.find(|(_, (of, wants))| !of.is(**wants)) {
-                let (wanted, found) = (wanted.name(), found.name());
+            if let Some((i, (found, wanted))) =
+                pairs.find(|(_, (of, wants))| !self.is(**of, **wants))
+            {
+                let (wanted, found) = (self.name(*wanted), self.name(*found));
                 return wrong(
                     at,
                     format!("type error in branch[{i}] (expected {wanted}, got {found})"),
@@ -468,7 +506,7 @@ impl Body {
         }
         let around = match control.opened {
             Opened::If(around) => {
-                if !are(&control.kind.params, &control.kind.results) {
+                if !are(&control.kind.params, &control.kind.results, &self.types) {
                     return wrong(
                         at,
                         "type error in fallthru: an if without else has its parameters as results",
@@ -489,25 +527,22 @@ impl Body {
         Ok(())
     }
 
-    fn call(
-        &mut self,
-        at: usize,
-        kind: &Signature,
-        (k, is_indirect, is_last): (u64, bool, bool),
-    ) -> Checked {
-        if is_indirect {
-            self.pop(at, Type::I32)?;
+    fn call(&mut self, at: usize, kind: &Signature, (k, by, is_last): (u64, By, bool)) -> Checked {
+        match by {
+            By::Number => {}
+            By::Table => self.pop(at, Type::I32)?,
+            By::Reference(kind) => self.pop(at, Type::Ref(Heap::Of(kind), true))?,
         }
         self.pop_all(at, &kind.params)?;
         let params = kind.params.len();
         if is_last {
-            if !are(&kind.results, &self.controls[0].kind.results) {
+            if !are(&kind.results, &self.controls[0].kind.results, &self.types) {
                 return wrong(at, "tail call type error");
             }
-            self.emit(|to| to.call_last(k, params, &kind.results, is_indirect));
+            self.emit(|to| to.call_last(k, params, &kind.results, by));
             self.over();
         } else {
-            self.emit(|to| to.call(k, params, &kind.results, is_indirect));
+            self.emit(|to| to.call(k, params, &kind.results, by));
             kind.results.iter().for_each(|of| self.push(*of));
         }
         Ok(())
@@ -652,17 +687,27 @@ impl Body {
             0x10 | 0x12 => {
                 let function = function_index(reader, module)?;
                 let kind = module.signature(function);
-                self.call(at, kind, (function.into(), false, byte == 0x12))?;
+                self.call(at, kind, (function.into(), By::Number, byte == 0x12))?;
             }
             0x11 | 0x13 => {
                 let kind = type_index(reader, module)?;
                 let table = table_index(reader, module)?;
-                if !module.tables[table as usize].0.of.is(Type::FUNC) {
+                if !module.is(module.tables[table as usize].0.of, Type::FUNC) {
                     return wrong(at, "call_indirect: immediate table is not of function type");
                 }
-                let signature = &module.types[kind as usize];
                 let k = Op::both(kind, table);
-                self.call(at, signature, (k, true, byte == 0x13))?;
+                let signature = module.defined.signature(kind);
+                self.call(at, signature, (k, By::Table, byte == 0x13))?;
+            }
+            // call_ref and return_call_ref.
+            0x14 | 0x15 => {
+                let kind = type_index(reader, module)?;
+                let signature = module.defined.signature(kind);
+                self.call(
+                    at,
+                    signature,
+                    (kind.into(), By::Reference(kind), byte == 0x15),
+                )?;
             }
             0x1A => {
                 self.pop_any(at)?;
@@ -691,7 +736,7 @@ impl Body {
                         "invalid number of types. Select accepts exactly one type",
                     );
                 }
-                let of = value_type(reader)?;
+                let of = value_type(reader, module.scope())?;
                 Exceptions::of_type(of, reader, &mut self.exceptions)?;
                 self.pop_all(at, &[of, of, Type::I32])?;
                 self.emit(Emitter::select);
@@ -791,19 +836,13 @@ impl Body {
             }
             // ref.null, ref.is_null and ref.func.
             0xD0 => {
-                let of = Type::Ref(heap_type(reader)?, true);
+                let of = Type::Ref(heap_type(reader, module.scope())?, true);
                 Exceptions::of_type(of, reader, &mut self.exceptions)?;
                 self.emit(|to| to.none(What::Null, of, 0));
                 self.push(of);
             }
             0xD1 => {
-                match self.pop_any(at)? {
-                    Some(of) if !of.is_reference() => {
-                        let found = of.name();
-                        return wrong(at, format!("expected reference type, found type {found}"));
-                    }
-                    _ => {}
-                }
+                self.pop_reference(at)?;
                 self.emit(|to| to.one(What::IsNull, Type::I32, 0));
                 self.push(Type::I32);
             }
@@ -812,12 +851,29 @@ impl Body {
                 if !around.referred[function as usize] {
                     return wrong(at, format!("undeclared reference to function #{function}"));
                 }
-                let of = Type::Ref(Heap::Func, false);
+                let of = Type::Ref(Heap::Of(module.type_of(function)), false);
                 self.emit(|to| to.none(What::FunctionReference, of, function.into()));
                 self.push(of);
             }
+            // ref.eq, ref.as_non_null, br_on_null and br_on_non_null.
+            0xD3 => {
+                self.pop_all(at, &[Type::Ref(Heap::Eq, true); 2])?;
+                self.emit(|to| to.reads(What::Same, 2, Type::I32, 0));
+                self.push(Type::I32);
+            }
+            0xD4 => {
+                let of = self.pop_reference(at)?;
+                self.emit(|to| to.one(What::NoNull, Type::EXTERN, 0));
+                self.operands.push(of.map(|heap| Type::Ref(heap, false)));
+            }
+            0xD5 | 0xD6 => {
+                let target = self.target(at, reader.number("branch depth")?)?;
+                self.branch_on_null(at, target, byte == 0xD5)?;
+            }
+            0xFB => self.aggregate(at, reader, around)?,
             0xFC => self.more(at, reader, around)?,
             0xFD => self.vector(at, reader, around)?,
+            0xFE => self.atomic(at, reader, around)?,
             _ => return wrong(at, format!("invalid opcode 0x{byte:x}")),
         }
         Ok(())
@@ -853,7 +909,8 @@ impl Body {
             for (i, of) in brings.iter().rev().enumerate() {
                 let place = self.operands.len().checked_sub(i + 1);
                 match place.filter(|place| *place >= height) {
-                    Some(place) if self.operands[place].is_none_or(|found| found.is(*of)) => {}
+                    Some(place) if self.operands[place].is_none_or(|found| self.is(found, *of)) => {
+                    }
                     None if is_over => {}
                     _ => return wrong(at, "br_table: type error in merge"),
                 }
@@ -957,6 +1014,424 @@ impl Body {
         Ok(())
     }
 
+    /// Any reference: its heap type, or none where it may be any. Behind what is never reached the operand is of any type, a number's too, as
+    /// Chrome 159 has it: §3.4.5 of the standard gives that place a reference of the bottom type.
+    fn pop_reference(&mut self, at: usize) -> Result<Option<Heap>, Invalid> {
+        match self.pop_any(at)? {
+            None => Ok(None),
+            Some(Type::Ref(heap, _)) => Ok(Some(heap)),
+            Some(of) => {
+                let found = self.name(of);
+                wrong(at, format!("expected reference type, found type {found}"))
+            }
+        }
+    }
+
+    /// §3.4.2 "Control Instructions", br_on_null and br_on_non_null: only the second brings the reference.
+    fn branch_on_null(&mut self, at: usize, target: usize, is_null: bool) -> Checked {
+        let of = self.pop_reference(at)?;
+        let of = of.map(|heap| Type::Ref(heap, false));
+        let brings = self.brings(target);
+        if is_null {
+            self.has(at, &brings)?;
+            self.emit_to(target, Emitter::branch_on_null);
+            self.operands.push(of);
+            return Ok(());
+        }
+        self.operands.push(of);
+        let Some((last, others)) = brings.split_last().filter(|(of, _)| of.is_reference()) else {
+            return wrong(at, "br_on_non_null: the label takes no reference");
+        };
+        self.pop(at, *last)?;
+        self.has(at, others)?;
+        self.emit_to(target, |to, label| {
+            to.asks(What::IsNull, 0, true);
+            to.branch_if(label);
+            to.drop();
+        });
+        Ok(())
+    }
+
+    /// The instructions behind the byte 0xFE.
+    fn atomic(&mut self, at: usize, reader: &mut Reader<'_>, around: &Around<'_>) -> Checked {
+        let code = reader.number("prefixed opcode index")?;
+        if code == 3 {
+            // atomic.fence: the agents of a page have turns, so all that one did is there for the next.
+            let at = reader.at;
+            return match reader.byte("zero")? {
+                0 => Ok(()),
+                1 => wrong(
+                    at,
+                    "invalid memory ordering: acquire-release requires --wasm-acquire-release flag",
+                ),
+                order => wrong(at, format!("invalid memory ordering {order}")),
+            };
+        }
+        let access = Access::of(code);
+        let size = match (code, access) {
+            (0 | 1, _) => 4,
+            (2, _) => 8,
+            (_, Some(access)) => access.size,
+            _ => return wrong(at, format!("invalid atomic opcode: 0xfe{code:02x}")),
+        };
+        let offset = aligned(at, reader, around, size)?;
+        let k = Op::both(offset, size);
+        let (what, params, result) = match (code, access) {
+            (0, _) => (What::AtomicNotify, vec![Type::I32], Some(Type::I32)),
+            (1, _) => (
+                What::AtomicWait,
+                vec![Type::I32, Type::I64],
+                Some(Type::I32),
+            ),
+            (2, _) => (
+                What::AtomicWait,
+                vec![Type::I64, Type::I64],
+                Some(Type::I32),
+            ),
+            (_, Some(of)) if of.does == Does::Store => (What::AtomicStore, vec![of.of], None),
+            (_, Some(of)) => (What::Atomic, vec![of.of; of.takes()], Some(of.of)),
+            _ => unreachable!("it was refused"),
+        };
+        let k = match access {
+            Some(_) => Op::both(offset, code),
+            None => k,
+        };
+        self.pop_all(at, &params)?;
+        self.pop(at, Type::I32)?;
+        self.emit(|to| to.atomics(what, 1 + params.len(), result, k));
+        result.into_iter().for_each(|of| self.push(of));
+        Ok(())
+    }
+
+    /// The instructions behind the byte 0xFB: §5.4.3 "Reference Instructions" and §5.4.4 "Aggregate Instructions".
+    fn aggregate(&mut self, at: usize, reader: &mut Reader<'_>, around: &Around<'_>) -> Checked {
+        let (module, types) = (around.module, &*around.module.defined);
+        let of = |number| Type::Ref(Heap::Of(number), false);
+        let null = |number| Type::Ref(Heap::Of(number), true);
+        match reader.number("prefixed opcode index")? {
+            // struct.new and struct.new_default.
+            0 => {
+                let (_, number) = struct_index(reader, module)?;
+                let fields = types.fields(number).map(|(field, _)| field.of.unpacked());
+                let fields: Vec<Type> = fields.collect();
+                self.pop_all(at, &fields)?;
+                self.emit(|to| to.gathers(What::Struct, fields.len(), number.into()));
+                self.push(of(number));
+            }
+            1 => {
+                let (index, number) = struct_index(reader, module)?;
+                has_defaults(at, module, (index, number))?;
+                self.emit(|to| to.none(What::StructOfDefaults, of(number), number.into()));
+                self.push(of(number));
+            }
+            // struct.get, struct.get_s and struct.get_u, and struct.set.
+            code @ 2..=5 => {
+                let (index, number) = struct_index(reader, module)?;
+                let at_place = reader.at;
+                let place = reader.number("field index")?;
+                let whose = || format!("Field {place} of type {index}");
+                let Some((field, place)) = types.fields(number).nth(place as usize) else {
+                    return wrong(at_place, format!("invalid field index: {place}"));
+                };
+                let value = field.of.unpacked();
+                if code == 5 {
+                    if !field.is_mutable {
+                        return wrong(at, format!("struct.set: {} is immutable.", whose()));
+                    }
+                    let what = match value {
+                        Type::V128 => What::SetVector,
+                        Type::I64 | Type::F64 => What::SetWord,
+                        Type::Ref(..) => What::SetReference,
+                        _ => What::SetCell,
+                    };
+                    let k = cell(field.of, place, false);
+                    return self.takes(at, what, &[null(number), value], k);
+                }
+                is_read(at, module, field.of, ("struct", code - 2), whose)?;
+                let what = match value {
+                    Type::V128 => What::GetVector,
+                    Type::I64 | Type::F64 => What::GetWord,
+                    Type::Ref(..) => What::GetReference,
+                    _ => What::GetCell,
+                };
+                self.pop(at, null(number))?;
+                let k = cell(field.of, place, code == 3);
+                self.emit(|to| to.one(what, value, k));
+                self.push(value);
+            }
+            // array.new, array.new_default and array.new_fixed.
+            6 => {
+                let (_, number) = array_index(reader, module)?;
+                let value = types.element(number).of.unpacked();
+                self.pop_all(at, &[value, Type::I32])?;
+                self.emit(|to| to.reads(What::Array, 2, of(number), number.into()));
+                self.push(of(number));
+            }
+            7 => {
+                let (index, number) = array_index(reader, module)?;
+                has_defaults(at, module, (index, number))?;
+                self.pop(at, Type::I32)?;
+                self.emit(|to| to.one(What::ArrayOfDefaults, of(number), number.into()));
+                self.push(of(number));
+            }
+            8 => {
+                let (_, number) = array_index(reader, module)?;
+                let count = reader.count("array.new_fixed length", MOST_FIXED)?;
+                let value = types.element(number).of.unpacked();
+                self.pop_all(at, &vec![value; count as usize])?;
+                let k = Op::both(number, count);
+                self.emit(|to| to.gathers(What::ArrayOf, count as usize, k));
+                self.push(of(number));
+            }
+            // array.new_data and array.new_elem.
+            code @ (9 | 10) => {
+                let (index, number) = array_index(reader, module)?;
+                let element = types.element(number).of;
+                let (what, segment) = match code {
+                    9 => {
+                        if element.size().is_none() {
+                            let why = format!(
+                                "array.new_data can only be used with numeric-type arrays, found array type #{index} instead"
+                            );
+                            return wrong(at, why);
+                        }
+                        (What::ArrayOfData, data_index(reader, around)?)
+                    }
+                    _ => {
+                        let (segment, has) = segment_index(reader, module)?;
+                        self.fits_elements(at, "array.new_elem", has, element.unpacked())?;
+                        (What::ArrayOfElements, segment)
+                    }
+                };
+                self.pop_all(at, &[Type::I32; 2])?;
+                let k = Op::both(number, segment);
+                self.emit(|to| to.reads(what, 2, of(number), k));
+                self.push(of(number));
+            }
+            // array.get, array.get_s and array.get_u, and array.set.
+            code @ 11..=14 => {
+                let (index, number) = array_index(reader, module)?;
+                let element = types.element(number);
+                let value = element.of.unpacked();
+                if code == 14 {
+                    is_written(at, element, || {
+                        format!("array.set: Array type {index} is immutable")
+                    })?;
+                    let what = What::ArraySet;
+                    let params = [null(number), Type::I32, value];
+                    return self.takes(at, what, &params, number.into());
+                }
+                let whose = || format!("Array type {index}");
+                is_read(at, module, element.of, ("array", code - 11), whose)?;
+                self.pop_all(at, &[null(number), Type::I32])?;
+                let what = match value {
+                    Type::V128 => What::ArrayGetVector,
+                    Type::Ref(..) => What::ArrayGetReference,
+                    _ => What::ArrayGet,
+                };
+                let k = Op::both(number, u32::from(code == 12));
+                self.emit(|to| to.reads(what, 2, value, k));
+                self.push(value);
+            }
+            15 => {
+                self.pop(at, Type::Ref(Heap::Array, true))?;
+                self.emit(|to| to.one(What::ArrayLength, Type::I32, 0));
+                self.push(Type::I32);
+            }
+            // array.fill, array.copy, array.init_data and array.init_elem.
+            16 => {
+                let (index, number) = array_index(reader, module)?;
+                let element = types.element(number);
+                is_written(at, element, || {
+                    format!("array.init: Array type #{index} is immutable")
+                })?;
+                let value = element.of.unpacked();
+                let params = [null(number), Type::I32, value, Type::I32];
+                self.pop_all(at, &params)?;
+                self.emit(|to| to.lists(What::ArrayFill, 4, &[number]));
+            }
+            17 => {
+                let (to, into) = array_index(reader, module)?;
+                is_written(at, types.element(into), || {
+                    format!("array.copy: immediate destination array type #{to} is immutable")
+                })?;
+                let (source, from) = array_index(reader, module)?;
+                let (one, other) = (types.element(from).of, types.element(into).of);
+                let fits = one == other
+                    || !one.is_packed()
+                        && !other.is_packed()
+                        && self.is(one.unpacked(), other.unpacked());
+                if !fits {
+                    let why = format!(
+                        "array.copy: source array's #{source} element type is not a subtype of destination array's #{to} element type"
+                    );
+                    return wrong(at, why);
+                }
+                let params = [null(into), Type::I32, null(from), Type::I32, Type::I32];
+                self.pop_all(at, &params)?;
+                self.emit(|to| to.lists(What::ArrayCopy, 5, &[into]));
+            }
+            code @ (18 | 19) => {
+                let (index, number) = array_index(reader, module)?;
+                let element = types.element(number);
+                is_written(at, element, || {
+                    let what = if code == 18 { "data" } else { "elem" };
+                    format!(
+                        "array.init_{what} can only be used with mutable arrays, found array type #{index} instead"
+                    )
+                })?;
+                let (what, segment) = match code {
+                    18 => {
+                        if element.of.size().is_none() {
+                            let why = format!(
+                                "array.init_data can only be used with numeric-type arrays, found array type #{index} instead"
+                            );
+                            return wrong(at, why);
+                        }
+                        (What::ArrayInitData, data_index(reader, around)?)
+                    }
+                    _ => {
+                        let (segment, has) = segment_index(reader, module)?;
+                        self.fits_elements(at, "array.init_elem", has, element.of.unpacked())?;
+                        (What::ArrayInitElements, segment)
+                    }
+                };
+                let params = [null(number), Type::I32, Type::I32, Type::I32];
+                self.pop_all(at, &params)?;
+                self.emit(|to| to.lists(what, 4, &[number, segment]));
+            }
+            // ref.test and ref.cast, each of what may be null too.
+            code @ 20..=23 => {
+                let to = Type::Ref(heap_type(reader, module.scope())?, code % 2 == 1);
+                self.is_cast(at, to)?;
+                if code < 22 {
+                    self.emit(|emitter| emitter.one(What::Tests, Type::I32, to.number().into()));
+                    self.push(Type::I32);
+                } else {
+                    self.emit(|emitter| emitter.one(What::Casts, to, to.number().into()));
+                    self.push(to);
+                }
+            }
+            code @ (24 | 25) => {
+                let flags = reader.byte("br_on_cast flags")?;
+                if flags > 3 {
+                    return wrong(at, format!("invalid br_on_cast flags {flags}"));
+                }
+                let target = self.target(at, reader.number("branch depth")?)?;
+                let from = Type::Ref(heap_type(reader, module.scope())?, flags & 1 != 0);
+                let to = Type::Ref(heap_type(reader, module.scope())?, flags & 2 != 0);
+                self.branch_on_cast(at, target, [from, to], code == 24)?;
+            }
+            // any.convert_extern and extern.convert_any.
+            code @ (26 | 27) => {
+                let (from, into) = match code {
+                    26 => (Heap::Extern, Heap::Any),
+                    _ => (Heap::Any, Heap::Extern),
+                };
+                let may = match self.pop_any(at)? {
+                    None => false,
+                    Some(found) => {
+                        self.fits(at, found, Type::Ref(from, true))?;
+                        matches!(found, Type::Ref(_, true))
+                    }
+                };
+                let into = Type::Ref(into, may);
+                self.emit(|to| to.one(What::Internal, into, 0));
+                self.push(into);
+            }
+            28 => {
+                self.pop(at, Type::I32)?;
+                let of = Type::Ref(Heap::I31, false);
+                self.emit(|to| to.one(What::Small, of, 0));
+                self.push(of);
+            }
+            code @ (29 | 30) => {
+                self.pop(at, Type::Ref(Heap::I31, true))?;
+                self.emit(|to| to.one(What::GetSmall, Type::I32, u64::from(code == 29)));
+                self.push(Type::I32);
+            }
+            number => return wrong(at, format!("invalid gc opcode 0xfb{number:02x}")),
+        }
+        Ok(())
+    }
+
+    fn fits_elements(&self, at: usize, what: &str, found: Type, wanted: Type) -> Checked {
+        if self.is(found, wanted) {
+            return Ok(());
+        }
+        let (wanted, found) = (self.name(wanted), self.name(found));
+        let why =
+            format!("{what}: segment type {found} is not a subtype of array element type {wanted}");
+        wrong(at, why)
+    }
+
+    fn fits(&self, at: usize, found: Type, wanted: Type) -> Checked {
+        if self.is(found, wanted) {
+            return Ok(());
+        }
+        let (wanted, found) = (self.name(wanted), self.name(found));
+        wrong(at, format!("expected type {wanted}, found type {found}"))
+    }
+
+    /// Takes a reference that may be asked whether it is of the type: one of the same hierarchy.
+    fn is_cast(&mut self, at: usize, to: Type) -> Checked {
+        let Some(heap) = self.pop_reference(at)? else {
+            return Ok(());
+        };
+        let tops = [Heap::Any, Heap::Func, Heap::Extern, Heap::Exn];
+        let Type::Ref(wanted, _) = to else {
+            unreachable!("a cast is to a reference")
+        };
+        let top = tops.into_iter().find(|top| heap.is(*top, &self.types));
+        match top.is_some_and(|top| top != Heap::Exn && wanted.is(top, &self.types)) {
+            true => Ok(()),
+            false => {
+                let (from, to) = (self.name(Type::Ref(heap, true)), self.name(to));
+                let why = format!(
+                    "Invalid types: {from} and {to} have to be in the same reference type hierarchy"
+                );
+                wrong(at, why)
+            }
+        }
+    }
+
+    /// §3.4.2 "Control Instructions", br_on_cast and br_on_cast_fail.
+    fn branch_on_cast(
+        &mut self,
+        at: usize,
+        target: usize,
+        [from, to]: [Type; 2],
+        goes_where_it_is: bool,
+    ) -> Checked {
+        if !self.is(to, from) {
+            let (from, to) = (self.name(from), self.name(to));
+            return wrong(
+                at,
+                format!("invalid types for br_on_cast: {to} is no subtype of {from}"),
+            );
+        }
+        let (Type::Ref(heap, may), Type::Ref(_, null)) = (from, to) else {
+            unreachable!("both are references")
+        };
+        // What is not of the type is no null where that has it.
+        let other = Type::Ref(heap, may && !null);
+        let (goes, stays) = match goes_where_it_is {
+            true => (to, other),
+            false => (other, to),
+        };
+        self.pop(at, from)?;
+        self.push(goes);
+        let brings = self.brings(target);
+        self.has(at, &brings)?;
+        self.emit_to(target, |emitter, label| {
+            emitter.asks(What::Tests, to.number().into(), !goes_where_it_is);
+            emitter.branch_if(label);
+        });
+        self.pop_any(at)?;
+        self.push(stays);
+        Ok(())
+    }
+
     /// The instructions behind the byte 0xFC.
     fn more(&mut self, at: usize, reader: &mut Reader<'_>, around: &Around<'_>) -> Checked {
         const THREE: [Type; 3] = [Type::I32; 3];
@@ -965,28 +1440,8 @@ impl Body {
         if let Some(found) = saturation(number) {
             return self.numeric(at, found, reader, around);
         }
-        let segment = |reader: &mut Reader<'_>| {
-            let index = reader.number("element segment index")?;
-            let of = module
-                .elements
-                .get(index as usize)
-                .map(|element| element.of);
-            let known = of.map(|of| (index, of));
-            known.map_or_else(
-                || wrong(at, format!("invalid element segment index: {index}")),
-                Ok,
-            )
-        };
-        let data = |reader: &mut Reader<'_>| {
-            let index = reader.number("data segment index")?;
-            match around.data {
-                None => wrong(at, "data count section required"),
-                Some(count) if index >= count => {
-                    wrong(at, format!("invalid data segment index: {index}"))
-                }
-                Some(_) => Ok(index),
-            }
-        };
+        let segment = |reader: &mut Reader<'_>| segment_index(reader, module);
+        let data = |reader: &mut Reader<'_>| data_index(reader, around);
         match number {
             // memory.init, data.drop, memory.copy and memory.fill.
             8 => {
@@ -1011,7 +1466,7 @@ impl Body {
             12 => {
                 let (index, of) = segment(reader)?;
                 let table = table_index(reader, module)?;
-                if !of.is(module.tables[table as usize].0.of) {
+                if !module.is(of, module.tables[table as usize].0.of) {
                     return wrong(at, "table.init: the types of table and segment differ");
                 }
                 self.takes(at, What::TableInit, &THREE, Op::both(table, index))
@@ -1024,7 +1479,7 @@ impl Body {
                 let to = table_index(reader, module)?;
                 let from = table_index(reader, module)?;
                 let of = |table: u32| module.tables[table as usize].0.of;
-                if !of(from).is(of(to)) {
+                if !module.is(of(from), of(to)) {
                     return wrong(at, "table.copy: the types of the tables differ");
                 }
                 self.takes(at, What::TableCopy, &THREE, Op::both(to, from))
@@ -1059,7 +1514,7 @@ impl Body {
 }
 
 /// §5.3.5 "Value Types".
-pub(crate) fn value_type(reader: &mut Reader<'_>) -> Result<Type, Invalid> {
+pub(crate) fn value_type(reader: &mut Reader<'_>, scope: Scope<'_>) -> Result<Type, Invalid> {
     let at = reader.at;
     match reader.byte("value type")? {
         0x7F => Ok(Type::I32),
@@ -1068,7 +1523,10 @@ pub(crate) fn value_type(reader: &mut Reader<'_>) -> Result<Type, Invalid> {
         0x7C => Ok(Type::F64),
         0x7B => Ok(Type::V128),
         // §5.3.4 "Reference Types": may it be null or not, of the heap type behind it.
-        byte @ (0x63 | 0x64) => Ok(Type::Ref(heap_type(reader)?, byte == 0x63)),
+        byte @ (0x63 | 0x64) => {
+            let heap = heap_type(reader, scope).map_err(|why| Invalid { at, ..why })?;
+            Ok(Type::Ref(heap, byte == 0x63))
+        }
         byte => match Heap::of_byte(byte) {
             Some(heap) => Ok(Type::Ref(heap, true)),
             None => wrong(at, format!("invalid value type 0x{byte:x}")),
@@ -1077,9 +1535,16 @@ pub(crate) fn value_type(reader: &mut Reader<'_>) -> Result<Type, Invalid> {
 }
 
 /// §5.3.3 "Heap Types".
-pub(crate) fn heap_type(reader: &mut Reader<'_>) -> Result<Heap, Invalid> {
+pub(crate) fn heap_type(reader: &mut Reader<'_>, scope: Scope<'_>) -> Result<Heap, Invalid> {
     let at = reader.at;
     let code = reader.s33()?;
+    if let Ok(index) = u32::try_from(code) {
+        let number = scope.number(index).map(Heap::Of);
+        return number.map_or_else(
+            || wrong(at, format!("Type index {index} is out of bounds")),
+            Ok,
+        );
+    }
     let byte = u8::try_from(code + 0x80).ok().filter(|_| code < 0);
     let heap = byte.and_then(Heap::of_byte);
     heap.map_or_else(|| wrong(at, format!("Unknown heap type {code}")), Ok)
@@ -1098,34 +1563,143 @@ fn block_type(
     }
     if code < 0 {
         *reader = before;
-        let result = value_type(reader)?;
+        let result = value_type(reader, module.scope())?;
         Exceptions::of_type(result, reader, exceptions)?;
         return Ok(Signature {
             params: Arc::new([]),
             results: Arc::new([result]),
         });
     }
-    let known = usize::try_from(code)
-        .ok()
-        .and_then(|at| module.types.get(at));
-    known.map_or_else(
-        || {
-            wrong(
-                at,
-                format!("block type index {code} is not a signature definition"),
-            )
-        },
-        |known| Ok(known.clone()),
-    )
+    match u32::try_from(code).ok().and_then(|at| module.defines(at)) {
+        Some((_, Composite::Func(of))) => Ok(of.clone()),
+        _ => wrong(
+            at,
+            format!("block type index {code} is not a signature definition"),
+        ),
+    }
 }
 
+/// The number in the store of a type of functions that the module has.
 fn type_index(reader: &mut Reader<'_>, module: &Module) -> Result<u32, Invalid> {
     let at = reader.at;
     let index = reader.number("signature index")?;
-    if index as usize >= module.types.len() {
-        return wrong(at, format!("invalid signature index: {index}"));
+    match module.defines(index) {
+        Some((number, Composite::Func(_))) => Ok(number),
+        _ => wrong(at, format!("invalid signature index: {index}")),
     }
-    Ok(index)
+}
+
+/// Of a structure, and of an array: the number in the module, and that in the store.
+pub(crate) fn struct_index(
+    reader: &mut Reader<'_>,
+    module: &Module,
+) -> Result<(u32, u32), Invalid> {
+    let at = reader.at;
+    let index = reader.number("struct index")?;
+    match module.defines(index) {
+        Some((number, Composite::Struct(_))) => Ok((index, number)),
+        _ => wrong(at, format!("invalid struct index: {index}")),
+    }
+}
+
+pub(crate) fn array_index(reader: &mut Reader<'_>, module: &Module) -> Result<(u32, u32), Invalid> {
+    let at = reader.at;
+    let index = reader.number("array index")?;
+    match module.defines(index) {
+        Some((number, Composite::Array(_))) => Ok((index, number)),
+        _ => wrong(at, format!("invalid array index: {index}")),
+    }
+}
+
+/// Whether each field of the structure, or the elements of the array, of this number in the module and that in the store have a default.
+pub(crate) fn has_defaults(at: usize, module: &Module, (index, number): (u32, u32)) -> Checked {
+    let kind = module.defined.kind(number);
+    let has = |of: &Field| of.of.unpacked().has_default();
+    let (what, place) = match kind {
+        Composite::Struct(all) => ("struct", all.iter().position(|of| !has(of))),
+        Composite::Array(of) => ("array", (!has(of)).then_some(0)),
+        Composite::Func(_) => unreachable!("one with fields"),
+    };
+    let Some(place) = place else {
+        return Ok(());
+    };
+    let (part, of) = match kind {
+        Composite::Struct(all) => (
+            format!("field {place} of non-defaultable type"),
+            &all[place],
+        ),
+        Composite::Array(of) => ("non-defaultable element type".to_owned(), of),
+        Composite::Func(_) => unreachable!("one with fields"),
+    };
+    let of = module.name(of.of.unpacked());
+    let why = format!("{what}.new_default: {what} type {index} has {part} {of}");
+    wrong(at, why)
+}
+
+/// The number of an element segment, and the type of what it has.
+fn segment_index(reader: &mut Reader<'_>, module: &Module) -> Result<(u32, Type), Invalid> {
+    let at = reader.at;
+    let index = reader.number("element segment index")?;
+    let of = module
+        .elements
+        .get(index as usize)
+        .map(|element| element.of);
+    of.map_or_else(
+        || wrong(at, format!("invalid element segment index: {index}")),
+        |of| Ok((index, of)),
+    )
+}
+
+fn data_index(reader: &mut Reader<'_>, around: &Around<'_>) -> Result<u32, Invalid> {
+    let at = reader.at;
+    let index = reader.number("data segment index")?;
+    match around.data {
+        None => wrong(at, "data count section required"),
+        Some(count) if index >= count => wrong(at, format!("invalid data segment index: {index}")),
+        Some(_) => Ok(index),
+    }
+}
+
+/// Where a field lies, as the constant of the instructions that read and write it: its first cell, the bits that it has of 32 above that, and
+/// above these whether they are read with a sign.
+fn cell(of: Storage, at: u16, is_signed: bool) -> u64 {
+    let bits = match of {
+        Storage::I8 => 8,
+        Storage::I16 => 16,
+        Storage::Value(_) => 32,
+    };
+    u64::from(at) | bits << 16 | u64::from(is_signed) << 32
+}
+
+/// Whether a field is read by the get, get_s or get_u of a structure or an array, 0 to 2, that is of what it keeps.
+fn is_read(
+    at: usize,
+    module: &Module,
+    of: Storage,
+    (what, code): (&str, u32),
+    whose: impl Fn() -> String,
+) -> Checked {
+    if of.is_packed() == (code != 0) {
+        return Ok(());
+    }
+    let own = ["get", "get_s", "get_u"][code as usize];
+    let (of, others) = match of {
+        Storage::I8 => ("i8".to_owned(), format!("{what}.get_s or {what}.get_u")),
+        Storage::I16 => ("i16".to_owned(), format!("{what}.get_s or {what}.get_u")),
+        Storage::Value(of) => (module.name(of), format!("{what}.get")),
+    };
+    let whose = whose();
+    wrong(
+        at,
+        format!("{what}.{own}: {whose} has type {of}. Use {others} instead."),
+    )
+}
+
+fn is_written(at: usize, of: Field, why: impl Fn() -> String) -> Checked {
+    match of.is_mutable {
+        true => Ok(()),
+        false => wrong(at, why()),
+    }
 }
 
 fn function_index(reader: &mut Reader<'_>, module: &Module) -> Result<u32, Invalid> {
@@ -1166,6 +1740,26 @@ fn memory_index(reader: &mut Reader<'_>, module: &Module) -> Checked {
         );
     }
     Ok(())
+}
+
+/// The same of the instruction at `at` of the threads proposal, whose alignment is that of what it reads.
+fn aligned(
+    at: usize,
+    reader: &mut Reader<'_>,
+    around: &Around<'_>,
+    size: u32,
+) -> Result<u32, Invalid> {
+    let (stated, wanted) = (reader.clone().number("alignment")?, size.ilog2());
+    let offset = access(reader, around, size)?;
+    if stated != wanted {
+        return wrong(
+            at,
+            format!(
+                "invalid alignment for atomic operation; expected alignment is {wanted}, actual alignment is {stated}"
+            ),
+        );
+    }
+    Ok(offset as u32)
 }
 
 /// §5.4.5 "Memory Instructions", the alignment and the offset of an access of so many bytes: the offset.

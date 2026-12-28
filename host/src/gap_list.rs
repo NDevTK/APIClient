@@ -160,10 +160,12 @@ impl GapList {
                 gone: !self.constructs.contains_key(c),
                 grant: None,
                 copies: Vec::new(),
+                lists: Vec::new(),
                 send: None,
                 form: false,
                 open: false,
                 said: String::new(),
+                warning: None,
             }
         });
         PanelState {

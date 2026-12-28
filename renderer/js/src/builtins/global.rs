@@ -50,6 +50,12 @@ pub const CONSTANTS: &[ConstantOf] = &[
     ),
     (Global, "Math", Constant::Object(Intrinsic::Math), HIDDEN),
     (Global, "JSON", Constant::Object(Intrinsic::Json), HIDDEN),
+    (
+        Global,
+        "Atomics",
+        Constant::Object(Intrinsic::Atomics),
+        HIDDEN,
+    ),
 ];
 
 /// Has the host do what its function of this name does with the argument.

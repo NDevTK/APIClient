@@ -6,9 +6,13 @@
 
 use crate::animation;
 use crate::event;
+use crate::event_timing;
 use crate::frames;
+use crate::largest_paint;
+use crate::layout_shift;
 use crate::media;
 use crate::member::web;
+use crate::paint_timing;
 use crate::picture_document;
 use crate::platform;
 use crate::request::{self, Request};
@@ -21,6 +25,7 @@ use crate::worker;
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::pointed;
 use renderer_dom::{Kind, Tree};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -53,13 +58,17 @@ record! {
         still: u32,
         moved: u32,
         /// Whether a frame was due while the document was render-blocked, which comes once it is not.
-        is_held: u32,
+        is_held: u16,
+        /// How far its paints came: a `paint_timing::Painted`.
+        pub painted: u16,
         /// The number of the last callback.
         pub last: u32,
         /// HTML §8.10 "map of animation frame callbacks": numbers and functions by turns.
         pub callbacks: List<Value>,
         /// The scrolls that the next frame tells of, and the ResizeObservers and IntersectionObservers that watch elements.
         scrolls: List<Value>,
+        /// What a press scrolled that is over, which the next frame tells of the end.
+        rested: Ref<Node>,
         pub sizes: List<Value>,
         pub crossings: List<Value>,
         /// The task of the next frame, and when it is due.
@@ -133,6 +142,17 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     ask_at(interpreter, mem, 0.0);
 }
 
+/// Whether one was asked for, or waits until the document is no longer render-blocked.
+pub fn is_due(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let of = mem.get(of(interpreter, mem));
+    of.is_framed != 0 || of.is_held != 0
+}
+
+/// Whether the last frame had a document with so many changes.
+pub fn has_seen(interpreter: &Interpreter<'_>, mem: &Mem, changes: u32) -> bool {
+    mem.get(of(interpreter, mem)).seen == changes
+}
+
 /// The frame that was asked for is there.
 pub fn has_come(mem: &mut Mem, r: Ref<Frames>) {
     mem.edit(r).is_framed = 0;
@@ -198,8 +218,12 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         && (is_watched
             || is_open
                 && (of.anchored != 0
+                    || paint_timing::waits(interpreter, mem)
+                    || layout_shift::waits(interpreter, mem)
                     || animation::may_begin(interpreter, mem)
-                    || shown::may_ask(interpreter, mem)));
+                    || shown::may_ask(interpreter, mem)))
+        // A picture that came is no change of the document.
+        || is_open && largest_paint::waits(interpreter, mem);
     let is_asked = mem.get(all).blocking == 0 && kept::has_candidates(mem, document);
     if is_changed || is_asked || smil::waits(interpreter, mem) || kept::is_unseen(mem, document) {
         ask(interpreter, mem);
@@ -214,6 +238,13 @@ pub fn has_moved(interpreter: &Interpreter<'_>, mem: &mut Mem, before: u32) {
         of.still = before;
     }
     of.moved = count;
+}
+
+/// How many changes the document had before the last ones, if animations made those.
+pub fn changes_of_page(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
+    let count = Changes::count(mem, window::document(interpreter, mem));
+    let of = mem.get(of(interpreter, mem));
+    if of.moved == count { of.still } else { count }
 }
 
 /// The elements that are others since a document had so many changes, if animations alone made all of these.
@@ -259,7 +290,8 @@ pub fn waits_near(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>)
     ask(interpreter, mem);
 }
 
-/// cssom-view-1 §13.2: the box of an element, or the window for the document, is scrolled to a place. The frame that comes tells of it.
+/// cssom-view-1 §13.2: the box of an element, or the window for the document, is scrolled to a place. The frame that comes tells of it, and
+/// of its end where there is a promise of that.
 pub fn scrolled(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
@@ -273,6 +305,21 @@ pub fn scrolled(
     let r = of(interpreter, mem);
     let scrolls = std::mem::take(&mut mem.edit(r).scrolls).push(mem, new);
     mem.edit(r).scrolls = scrolls;
+    ask(interpreter, mem);
+}
+
+/// The document has another zoom, by which what it is scrolled by is another number: cssom-view-1 §13.2 has a page that is scrolled hear of it.
+pub fn zoomed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) {
+    if crate::boxes::is_scrolled(interpreter, mem, document) {
+        let at = crate::boxes::window_at(interpreter, mem);
+        scrolled(interpreter, mem, document, at, Value::UNDEFINED);
+    }
+}
+
+/// A press that scrolled a box is over, or the window for the document.
+pub fn scroll_rests(interpreter: &Interpreter<'_>, mem: &mut Mem, target: Ref<Node>) {
+    let r = of(interpreter, mem);
+    mem.edit(r).rested = target;
     ask(interpreter, mem);
 }
 
@@ -356,6 +403,10 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const ANCHORS: i32 = 17;
     const ANCHORED: i32 = 18;
     const CLOSES: i32 = 19;
+    const PAINTS: i32 = 20;
+    const TIMES: i32 = 21;
+    const LARGEST: i32 = 22;
+    const SHIFTS: i32 = 23;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
@@ -377,11 +428,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
         RESIZES => {
             let window = window::window(s.interpreter, s.mem);
             let extent = s.mem.get(window).extent;
-            let now = s.mem.get(extent).sizes().view;
-            if s.mem.get(extent).framed == now {
+            if !s.mem.edit(extent).is_framed() {
                 return s.to(ANCHORS);
             }
-            s.mem.edit(extent).framed = now;
             picture_document::is_resized(s.interpreter, s.mem);
             let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
             resize(s, global, GOT, RESIZES_VIEW)
@@ -443,17 +492,28 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
         // "Run the scroll steps": each target is told once.
         stage @ (SCROLLED | ENDS) => {
             let done = s.number(DONE) as u32;
-            let Some(now) = nth(s, done) else {
-                s.set_number(DONE, 0.0);
-                return s.to(if stage == SCROLLED { ENDS } else { QUERIES });
+            let target = match nth(s, done) {
+                Some(now) => cell(s.mem, now, TARGET),
+                None => {
+                    let rested = std::mem::take(&mut s.mem.edit(all).rested);
+                    let Some(rested) = rested.some().filter(|_| stage == ENDS) else {
+                        s.mem.edit(all).rested = rested;
+                        s.set_number(DONE, 0.0);
+                        return s.to(if stage == SCROLLED { ENDS } else { QUERIES });
+                    };
+                    Value::object(rested)
+                }
             };
             s.set_number(DONE, f64::from(done + 1));
-            let target = cell(s.mem, now, TARGET);
-            let is_told = (0..done).any(|i| {
-                let other = nth(s, i).expect("inside the list");
-                cell(s.mem, other, TARGET) == target
-            });
-            if is_told {
+            let is_told = (0..done)
+                .any(|i| nth(s, i).is_some_and(|other| cell(s.mem, other, TARGET) == target));
+            // It ends as its scroll bar is let go of.
+            let document = window::document(s.interpreter, s.mem);
+            let is_held = stage == ENDS
+                && pointed::held(s.mem, document).is_some_and(|of| Value::object(of.of) == target);
+            let is_endless = stage == ENDS
+                && nth(s, done).is_some_and(|now| cell(s.mem, now, PROMISE) == Value::UNDEFINED);
+            if is_told || is_held || is_endless {
                 return Next::More;
             }
             let kind = if stage == SCROLLED {
@@ -480,10 +540,13 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             s.run(web(s.interpreter.store).dispatch, given, GOT, QUERIES)
         }
         // Web Animations §4.4 "update animations and send events".
-        MOVES => match animation::update_all(s.interpreter, s.mem, s.work) {
-            true => s.run(web(s.interpreter.store).checkpoint, [], GOT, TELLS),
-            false => s.to(CALLS),
-        },
+        MOVES => {
+            need!(animation::timeline::take_times(s));
+            match animation::update_all(s.interpreter, s.mem, s.work) {
+                true => s.run(web(s.interpreter.store).checkpoint, [], GOT, TELLS),
+                false => s.to(CALLS),
+            }
+        }
         TELLS => {
             let events = animation::take_events(s.interpreter, s.mem);
             // The scrolls are kept for `SETTLES`.
@@ -514,6 +577,8 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
                     return next;
                 }
                 animation::playback::all_ready(s.interpreter, s.mem);
+                // What the styles and the boxes made another is taken once more.
+                need!(animation::timeline::take_times(s));
             }
             if let Err(next) = shown::frame(s) {
                 return next;
@@ -551,9 +616,25 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             }
         }
         COMES_NEAR => match s.mem.get(all).lazy.is_empty() {
-            true => s.to(SETTLES),
-            false => s.run(web(s.interpreter.store).comes_near, [], GOT, SETTLES),
+            true => s.to(PAINTS),
+            false => s.run(web(s.interpreter.store).comes_near, [], GOT, PAINTS),
         },
+        PAINTS => match paint_timing::waits(s.interpreter, s.mem) {
+            true => s.run(web(s.interpreter.store).paints, [], GOT, LARGEST),
+            false => s.to(LARGEST),
+        },
+        LARGEST => match largest_paint::waits(s.interpreter, s.mem) {
+            true => s.run(web(s.interpreter.store).largest, [], GOT, SHIFTS),
+            false => s.to(SHIFTS),
+        },
+        SHIFTS => match layout_shift::waits(s.interpreter, s.mem) {
+            true => s.run(web(s.interpreter.store).shifts, [], GOT, TIMES),
+            false => s.to(TIMES),
+        },
+        TIMES => {
+            event_timing::painted(s.interpreter, s.mem);
+            s.to(SETTLES)
+        }
         _ => {
             let done = s.number(DONE) as u32;
             let Some(now) = nth(s, done) else {
@@ -561,6 +642,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             };
             s.set_number(DONE, f64::from(done + 1));
             let promise = cell(s.mem, now, PROMISE);
+            if promise == Value::UNDEFINED {
+                return Next::More;
+            }
             let result = scroll_result(s.interpreter, s.mem);
             let given = [promise, result, Value::FALSE, Value::TRUE];
             s.run(Machine::Settle, given, GOT, SETTLES)

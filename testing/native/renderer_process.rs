@@ -11,10 +11,14 @@ use apiclient_messages::picture::{
     Area as Part, Frame, Ground, Layer, MEMORY, Number, TILE, TILES, Tile, Wanted,
 };
 use apiclient_messages::records::{
-    self, Behind, Content, Finding, Held, Long, Record, Runs, Sighting, Step, Text, Words,
+    self, Behind, Compose, ComposeInput, Content, Finding, Held, Long, Record, Runs, Sighting,
+    Step, Text, Words,
 };
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Owner, Size, Target, Window};
+use apiclient_messages::visit::{
+    Area, Bounds, Delta, Did, Disposition, How, Input, Item, Opens, Owner, Size, Target, Window,
+    Zoom,
+};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, Filter, List, Mode, On, Paths,
     Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -152,7 +156,7 @@ impl Heard {
         };
         self.renderer
             .open(Document(number), (WORK, u64::MAX), &opens);
-        self.renderer.reads(Document(number), 0, bytes, true);
+        self.renderer.reads(Document(number), 0, bytes, Some(0));
     }
 
     /// Closes the channel. A renderer ends by itself then.
@@ -206,6 +210,7 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
         body,
         violates: Vec::new(),
         referrer: String::new(),
+        load: Box::new(apiclient_messages::timing::Load::none()),
     }
 }
 
@@ -220,6 +225,7 @@ struct Said {
     /// Those that its records name, by their numbers.
     texts: Vec<Text>,
     questions: Vec<records::Question>,
+    composed: Vec<(u32, records::Composed)>,
     did: Vec<(u32, Did)>,
 }
 
@@ -252,9 +258,10 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Record { record } => said.records.push(record),
                 Long::Did { at, did } => said.did.push((at, did)),
                 Long::Finding { finding } => said.findings.push(finding),
-                Long::Sighting { .. } => {}
+                Long::Sighting { .. } | Long::Better { .. } => {}
                 Long::Question { question } => said.questions.push(question),
                 Long::Text { text } => said.texts.push(text.text),
+                Long::Composed { number, end } => said.composed.push((number, end)),
             },
             event if heard.gives_font(&event) => {}
             event if heard.gives_time(&event) => {}
@@ -612,6 +619,63 @@ fn requests_are_asked_and_answered() {
 }
 
 /// A size waits for the font that its text needs, which is asked for once, and is then the size that the font makes.
+/// The page's own code writes what a person set, and the time that it is now, where the record had others.
+fn a_request_is_made_again() {
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::All);
+    let page = b"<script>const q = new URLSearchParams(location.search).get('q');
+        fetch('/pay', { method: 'POST', body: JSON.stringify({ q, sum: btoa(q), at: Date.now() }) });</script>";
+    heard.commit(1, "http://page.test/p?q=one", "", page);
+    let first = solve(&mut heard, 1);
+    let text = |of: &str| Str::new(of).expect("a short text");
+    let compose = |number: u32, record: u32| Compose {
+        number,
+        record,
+        inputs: List::new(vec![ComposeInput {
+            source: text("location.search"),
+            path: None,
+            kind: records::Kind::Text,
+            text: text("?q=two"),
+        }])
+        .expect("one"),
+        replies: List::new(Vec::new()).expect("none"),
+        time: 4_102_444_800_000,
+        seed: 1,
+        cookies: List::new(Vec::new()).expect("none"),
+    };
+    for (number, record) in [(7, first.records[0].number), (8, 1000)] {
+        heard
+            .renderer
+            .composes(Document(1), &compose(number, record));
+    }
+    heard.renderer.say(&ToRenderer::Solve {
+        document: Document(1),
+        work: WORK,
+        memory: u64::MAX,
+        at: 0,
+    });
+    let said = solve(&mut heard, 1);
+    assert!(said.asked.is_empty(), "it sends nothing: {:?}", said.asked);
+    let [
+        (8, records::Composed::Gone),
+        (7, records::Composed::Same { record, changed }),
+    ] = &said.composed[..]
+    else {
+        panic!("{:?}", said.composed);
+    };
+    let runs = record.runs();
+    let texts = changed
+        .iter()
+        .filter_map(|run| runs[*run as usize].text.as_deref());
+    let texts: Vec<&str> = texts.collect();
+    assert!(
+        texts.contains(&"two") && texts.contains(&"dHdv"),
+        "{texts:?}"
+    );
+    let at = texts.iter().filter_map(|of| of.parse().ok());
+    assert!(at.max() >= Some(4_102_444_800_000_u64), "{texts:?}");
+    heard.end();
+}
+
 fn a_size_waits_for_its_font() {
     let page = b"<body style='font: 20px Ahem'><b id=b>xxx</b><script>
         try { if (b.offsetWidth == 60 && getComputedStyle(b.parentNode).width == '1264px') document.write(name); }
@@ -706,7 +770,9 @@ fn a_visit_finds_what_another_left() {
         ..opens("https://a.test/p")
     };
     heard.renderer.open(Document(1), (WORK, u64::MAX), &before);
-    heard.renderer.reads(Document(1), 0, FIRST.as_bytes(), true);
+    heard
+        .renderer
+        .reads(Document(1), 0, FIRST.as_bytes(), Some(0));
     let first = solve(&mut heard, 1);
     assert_eq!(first.gaps, Vec::<String>::new());
     let states = first.did.iter().filter_map(|(_, did)| match did {
@@ -734,8 +800,9 @@ fn a_visit_finds_what_another_left() {
         replaces: false,
         window: text(""),
         policy: Str::new("").expect("short"),
-        is_download: false,
-        is_behind: false,
+        download: None,
+        stands: Disposition::Front,
+        popup: None,
         other: None,
     };
     let expected = [
@@ -779,10 +846,18 @@ fn a_visit_finds_what_another_left() {
     let found = Opens {
         window: Window {
             page: size(700, 500),
-            whole: size(710, 600),
+            zoom: Zoom::ONE,
+            scale: Zoom::ONE,
+            whole: Bounds {
+                left: -5,
+                top: 7,
+                width: 710,
+                height: 600,
+            },
             screen: size(1600, 900),
             owner: Owner::NONE,
             is_hidden: false,
+            is_popup: false,
         },
         referrer: text("https://b.test/"),
         cookies: List::new(vec![text("c=1; Path=/")]).expect("short"),
@@ -796,7 +871,7 @@ fn a_visit_finds_what_another_left() {
     heard.renderer.open(Document(2), (WORK, u64::MAX), &found);
     heard
         .renderer
-        .reads(Document(2), 0, SECOND.as_bytes(), true);
+        .reads(Document(2), 0, SECOND.as_bytes(), Some(0));
     let second = solve(&mut heard, 2);
     let title = title("https://b.test/,c=1,l,s,8,3,700,600,1600,true");
     let did: Vec<_> = second.did.into_iter().map(|(_, did)| did).collect();
@@ -926,6 +1001,7 @@ fn stand_in(mode: &str) -> ! {
             redirect: Redirect::Follow,
             destination: Destination::None,
             is_prefetch: false,
+            keepalive: false,
             frame: None,
             integrity: Str::new("").expect("short"),
             guards: 0,
@@ -1069,7 +1145,7 @@ fn stand_in(mode: &str) -> ! {
                 steps: List::new(Vec::new()).expect("short"),
                 request: None,
                 not_asked: false,
-                policies: List::new(Vec::new()).expect("short"),
+                sandbox: 0,
             },
         }),
         mode => panic!("no stand-in is {mode}"),
@@ -1167,6 +1243,26 @@ fn a_page_is_drawn_where_it_is_wanted() {
         (frame.number, pixels),
         (5, vec![BLUE, BLUE, BLUE, BLUE, GREEN])
     );
+    // Who asks hears which frame has the page as it is by then, also where that is there already.
+    heard.renderer.say(&ToRenderer::Input {
+        document: Document(1),
+        at: 6000,
+        input: Input::Draws { number: 7 },
+    });
+    heard.renderer.say(&ToRenderer::Solve {
+        document: Document(1),
+        work: WORK,
+        memory: u64::MAX,
+        at: 6000,
+    });
+    let said = loop {
+        match heard.next() {
+            Event::Said(ToHost::IsDrawn { number, frame, .. }) => break [number, frame],
+            Event::Said(ToHost::Resting { .. } | ToHost::Moves { .. }) => {}
+            event => panic!("{event:?}"),
+        }
+    };
+    assert_eq!(said, [7, 5]);
     heard.end();
 }
 
@@ -1393,6 +1489,7 @@ fn a_crash_is_stated() {
         at: 0,
         bytes: Bytes::new(*b"a").expect("short"),
         last: true,
+        length: 0,
     }));
     let mut reader = Reader::<ToHost>::default();
     let mut crashed = None;
@@ -1430,6 +1527,7 @@ fn main() {
     a_long_document_is_whole();
     a_frame_that_is_given_up_is_nobody_s();
     requests_are_asked_and_answered();
+    a_request_is_made_again();
     each_destination_crosses();
     a_size_waits_for_its_font();
     a_visit_finds_what_another_left();

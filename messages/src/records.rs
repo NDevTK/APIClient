@@ -3,7 +3,7 @@
 //! unknown: a part that has none says so.
 
 use crate::field::{choice, record};
-use crate::{Credentials, Field, List, Piece, Str, Wrong, visit};
+use crate::{Bytes, Credentials, Field, List, Piece, Str, Wrong, visit};
 
 /// The most bytes of a record. One that has more is not said but as a gap.
 pub const LONGEST: usize = 2 * 1024 * 1024;
@@ -25,6 +25,85 @@ choice! {
         Finding { finding: Finding, } = 4,
         Text { text: Named, } = 5,
         Question { question: Question, } = 6,
+        /// What may stand better in a hole of a record that was said before.
+        Better { record: u32, hole: Hole, } = 7,
+        /// What came of the `Compose` of this number.
+        Composed { number: u32, end: Composed, } = 8,
+    }
+}
+
+record! {
+    /// A request of a record is to be made again by the page's own code.
+    pub struct Compose {
+        pub number: u32,
+        pub record: u32,
+        pub inputs: List<ComposeInput, 4096>,
+        pub replies: List<Renewed, 256>,
+        /// The time now, in milliseconds since 1970, and what the page draws its random numbers of.
+        pub time: u64,
+        pub seed: u64,
+        /// The cookies that a script of the document may see now.
+        pub cookies: List<Text, 4096>,
+    }
+}
+
+record! {
+    /// What a person sets for it.
+    pub struct ComposeInput {
+        /// The name of a source of the record.
+        pub source: Text,
+        /// The place in it, as `Place::path` has it. Without one the text is all that the source holds.
+        pub path: Option<Text>,
+        pub kind: Kind,
+        pub text: Text,
+    }
+}
+
+record! {
+    /// What a server answers now to the request of another record, as far as a script of the document may read it.
+    pub struct Renewed {
+        pub record: u32,
+        pub address: Text,
+        pub status: u32,
+        pub headers: List<visit::Header, 1024>,
+        pub body: Bytes<LONGEST>,
+    }
+}
+
+choice! {
+    pub enum Composed {
+        /// The request, and which of its runs are others than those of the record, by their numbers.
+        Same { record: Record, changed: List<u32, { LONGEST / 5 }>, } = 1,
+        /// The page asked for something else there.
+        Other { record: Record, } = 2,
+        /// The path ended, or was stopped, before it came there, and this is the question that it answered otherwise than that of the record did.
+        Left { question: Option<u32>, } = 3,
+        /// The same, though it answered alike. The record whose reply it waited for, if it did.
+        Ended { needs: Option<u32>, } = 4,
+        /// What the record was made of is not here, or the request is longer than a message lets it be.
+        Gone = 5,
+    }
+}
+
+impl Compose {
+    /// The bytes that its parts carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Compose, Wrong> {
+        Piece::whole(bytes)
+    }
+}
+
+impl Composed {
+    fn record(&self) -> Option<&Record> {
+        match self {
+            Composed::Same { record, .. } | Composed::Other { record } => Some(record),
+            _ => None,
+        }
     }
 }
 
@@ -70,6 +149,8 @@ record! {
         pub address: Runs,
         pub headers: List<HeaderOf, 4096>,
         pub body: Option<Content>,
+        /// One for each run without a text.
+        pub holes: List<Hole, { LONGEST / 5 }>,
         pub at: Option<CodePlace>,
         /// The last question that led the path here.
         pub needs: Option<u32>,
@@ -112,6 +193,8 @@ record! {
         /// None for a reply that was made up where the record names only values in it: the rest is nobody's.
         pub texts: Option<TextsOf>,
         pub bound: Bound,
+        /// Of a reply, the record of the request that it is to, if that was said.
+        pub reply_to: Option<u32>,
     }
 }
 
@@ -141,6 +224,8 @@ choice! {
         /// The same, by an address that the server was not asked for.
         Address = 2,
         Other = 3,
+        /// The person gives it to the page, by typing or choosing.
+        Person = 4,
     }
 }
 
@@ -189,19 +274,149 @@ record! {
 
 choice! {
     pub enum Content {
+        /// What has no structure that is read.
         Text { kind: Text, runs: Runs, } = 1,
-        Parts { parts: List<PartOf, 4096>, } = 2,
+        Json { kind: Text, nodes: List<Node, { LONGEST / 5 }>, } = 2,
         /// So many bytes that are no text.
         Bytes { length: u32, } = 3,
+        /// Urlencoded or multipart, as the kind says.
+        Form { kind: Text, entries: List<Entry, 4096>, } = 4,
+        /// Messages of Protocol Buffers.
+        Wire { kind: Text, form: Form, fields: List<Wired, { LONGEST / 5 }>, } = 5,
+    }
+}
+
+choice! {
+    /// How the bytes of a body hold messages of Protocol Buffers: they are one, or each has its length before it, or that in base64.
+    #[derive(Copy)]
+    pub enum Form {
+        Protobuf = 1,
+        Grpc = 2,
+        GrpcText = 3,
     }
 }
 
 record! {
-    /// An entry of a FormData.
-    pub struct PartOf {
+    /// A field of a message, or what stands around one. The first is the whole, and each container is followed by what it holds.
+    pub struct Wired {
+        /// How many containers hold it.
+        pub depth: u32,
+        pub tag: Tag,
+        /// The member that the page read its value from, which the bytes do not say.
+        pub name: Option<Text>,
+        pub value: Holds,
+    }
+}
+
+choice! {
+    #[derive(Copy)]
+    pub enum Tag {
+        Whole = 1,
+        /// Of a message with its length before it. The flags are a byte.
+        Frame { flags: u32, } = 2,
+        Field { number: u32, wire: Wire, } = 3,
+    }
+}
+
+choice! {
+    /// The wire types of Protocol Buffers.
+    #[derive(Copy)]
+    pub enum Wire {
+        Varint = 1,
+        I64 = 2,
+        Len = 3,
+        Group = 4,
+        I32 = 5,
+    }
+}
+
+choice! {
+    pub enum Holds {
+        /// With so many fields.
+        Message { count: u32, } = 1,
+        /// So many messages with their lengths.
+        Frames { count: u32, } = 2,
+        /// A number or a text.
+        Leaf { kind: Kind, runs: Runs, } = 3,
+        /// Each unit of the runs is a byte.
+        Bytes { runs: Runs, } = 4,
+    }
+}
+
+record! {
+    /// A value of JSON. The first is the whole, and each container is followed by what it holds.
+    pub struct Node {
+        /// How many containers hold it.
+        pub depth: u32,
+        /// The name that it has in an object.
+        pub name: Option<Runs>,
+        pub value: Value,
+    }
+}
+
+choice! {
+    pub enum Value {
+        /// With so many nodes right in it. Open: it has members of which not even the names are known, since whoever calls the function makes it.
+        Object { count: u32, open: bool, } = 1,
+        List { count: u32, } = 2,
+        /// The units of a text without its quotes and escapes, or what spells another value. The kind is none for one that no path had.
+        Leaf { kind: Option<Kind>, runs: Runs, } = 3,
+    }
+}
+
+choice! {
+    pub enum Kind {
+        Text = 1,
+        Number = 2,
+        Truth = 3,
+        Null = 4,
+        /// A list or an object, of which the text is JSON.
+        Json = 5,
+    }
+}
+
+record! {
+    /// An entry of a form, without the escapes of its text.
+    pub struct Entry {
         pub name: Runs,
-        pub file: Option<Runs>,
         pub value: Runs,
+        /// The name of a file.
+        pub file: Option<Runs>,
+        /// Its own type, where it says one.
+        pub kind: Option<Text>,
+    }
+}
+
+record! {
+    /// What may stand in the place of a run without a text, for who wants to send the request. It is no part of what the path did.
+    pub struct Hole {
+        /// The number of the run: see `Record::runs`.
+        pub run: u32,
+        /// What the text is there: of one inside of a text `Text`.
+        pub kind: Kind,
+        /// The name that the page's code has for it.
+        pub called: Option<Text>,
+        /// The page asked whether there is one, and leaves the parameter of the query out where there is none.
+        pub optional: bool,
+        pub text: Text,
+        pub why: Why,
+    }
+}
+
+choice! {
+    /// Why a text stands for a value that no path had, the best first.
+    pub enum Why {
+        /// The same key had it in another request of the same thing, or in a reply about that: which.
+        Elsewhere { said: Text, } = 1,
+        /// The page compares the value with it, or takes it for one.
+        Asked = 2,
+        /// The page's code has it there by default, or in an object that has all members of this one: where.
+        Page { said: Text, } = 3,
+        /// Nobody's: a filler, by what the page does with the value, or by its key.
+        Made = 4,
+        /// It stands for an identifier that the server gives, which nobody has who asked it for none: it is named by its thing. The request that
+        /// lists those, where the run knows one.
+        Server { list: Option<Text>, } = 5,
     }
 }
 
@@ -304,8 +519,8 @@ record! {
         pub request: Option<Left>,
         /// Whether one of them is an address that the server was not asked for, which may answer another document there.
         pub not_asked: bool,
-        /// The Content Security Policies that hold where it ran and of which not all was applied, as they were stated.
-        pub policies: List<Text, 1024>,
+        /// What a sandbox forbids the document that it ran in: the number of `csp::sandbox::Flags`.
+        pub sandbox: u32,
     }
 }
 
@@ -333,6 +548,10 @@ choice! {
         Click { on: Text, } = 4,
         /// No pointer comes to that element: the person goes to it with Tab and presses the key, which clicks it.
         Press { on: Text, key: Key, } = 5,
+        /// The person types this into the field that the selector names.
+        Type { on: Text, text: Text, } = 6,
+        /// They choose the option of this value in that select.
+        Choose { on: Text, text: Text, } = 7,
     }
 }
 
@@ -341,6 +560,117 @@ choice! {
         Enter = 1,
         Space = 2,
     }
+}
+
+impl Record {
+    /// Its runs by their numbers: the method's, the address's, those of the headers, and of the body, a name's before its value's and that before
+    /// a file's name.
+    pub fn runs(&self) -> Vec<&Run> {
+        let headers = self.headers.iter().flat_map(|of| of.value.iter());
+        let mut all: Vec<&Run> = self
+            .method
+            .iter()
+            .chain(self.address.iter())
+            .chain(headers)
+            .collect();
+        match &self.body {
+            Some(Content::Text { runs, .. }) => all.extend(runs.iter()),
+            Some(Content::Json { nodes, .. }) => {
+                for node in nodes.iter() {
+                    all.extend(node.name.iter().flat_map(|name| name.iter()));
+                    if let Value::Leaf { runs, .. } = &node.value {
+                        all.extend(runs.iter());
+                    }
+                }
+            }
+            Some(Content::Form { entries, .. }) => {
+                for of in entries.iter() {
+                    let file = of.file.iter().flat_map(|name| name.iter());
+                    all.extend(of.name.iter().chain(of.value.iter()).chain(file));
+                }
+            }
+            Some(Content::Wire { fields, .. }) => {
+                for of in fields.iter() {
+                    if let Holds::Leaf { runs, .. } | Holds::Bytes { runs } = &of.value {
+                        all.extend(runs.iter());
+                    }
+                }
+            }
+            Some(Content::Bytes { .. }) | None => {}
+        }
+        all
+    }
+}
+
+impl Content {
+    /// Whether each container of JSON or of Protocol Buffers is followed by as many nodes as it says, each as deep as it stands: who reads the
+    /// nodes goes by that.
+    pub fn is_whole(&self) -> bool {
+        let nodes = match self {
+            Content::Json { nodes, .. } => nodes,
+            Content::Wire { fields, .. } => return are_whole(fields),
+            _ => return true,
+        };
+        // How many nodes are left of each container that is open, and whether they have names.
+        let mut open: Vec<(u32, bool)> = Vec::new();
+        for (i, node) in nodes.iter().enumerate() {
+            let depth = open.len();
+            let is_named = match open.last_mut() {
+                None if i > 0 => return false,
+                None => false,
+                Some((left, is_object)) => {
+                    *left -= 1;
+                    *is_object
+                }
+            };
+            if node.depth as usize != depth || node.name.is_some() != is_named {
+                return false;
+            }
+            match node.value {
+                Value::Object { count, .. } => open.push((count, true)),
+                Value::List { count } => open.push((count, false)),
+                Value::Leaf { .. } => {}
+            }
+            while let Some((0, _)) = open.last() {
+                open.pop();
+            }
+        }
+        open.is_empty() && !nodes.is_empty()
+    }
+}
+
+/// The same of fields, each of which stands in what holds such: the whole around them, a frame in frames, and a field in a message.
+fn are_whole(fields: &[Wired]) -> bool {
+    // How many fields are left of each container that is open, and whether it has frames.
+    let mut open: Vec<(u32, bool)> = Vec::new();
+    for (i, of) in fields.iter().enumerate() {
+        let depth = open.len();
+        let is_right = match (open.last_mut(), of.tag) {
+            (None, Tag::Whole) => i == 0,
+            (Some((left, true)), Tag::Frame { flags }) => {
+                *left -= 1;
+                flags < 256
+            }
+            (Some((left, false)), Tag::Field { number, .. }) => {
+                *left -= 1;
+                // A tag has 32 bits, of which three are the wire type.
+                (1..1 << 29).contains(&number)
+            }
+            _ => false,
+        };
+        if of.depth as usize != depth || !is_right {
+            return false;
+        }
+        match of.value {
+            Holds::Message { count } => open.push((count, false)),
+            Holds::Frames { count } => open.push((count, true)),
+            Holds::Leaf { .. } | Holds::Bytes { .. } => {}
+        }
+        while let Some((0, _)) = open.last() {
+            open.pop();
+        }
+    }
+    open.is_empty() && !fields.is_empty()
 }
 
 impl What {
@@ -357,18 +687,26 @@ impl What {
 impl Long {
     /// Those of its texts that may be a part of a named one.
     pub fn words(&self) -> Vec<&Words> {
+        if let Some(record) = self.record() {
+            let texts = record.sources.iter().filter_map(|of| of.texts.as_ref());
+            return texts.flat_map(|of| [&of.visit, &of.held]).collect();
+        }
         match self {
-            Long::Record { record } => {
-                let texts = record.sources.iter().filter_map(|of| of.texts.as_ref());
-                let sources = texts.flat_map(|of| [&of.visit, &of.held]);
-                sources.collect()
-            }
             Long::Question { question } => {
                 let of = question.of.iter().filter_map(|part| part.text.as_ref());
                 of.chain(question.what.words()).collect()
             }
             Long::Sighting { sighting } => sighting.held.iter().map(|of| &of.text).collect(),
-            Long::Did { .. } | Long::Finding { .. } | Long::Text { .. } => Vec::new(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The record that it states.
+    pub fn record(&self) -> Option<&Record> {
+        match self {
+            Long::Record { record } => Some(record),
+            Long::Composed { end, .. } => end.record(),
+            _ => None,
         }
     }
 
@@ -420,7 +758,7 @@ mod tests {
                 credentials: Credentials::Omit,
             }),
             not_asked: true,
-            policies: List::new(vec![text("script-src *")]).unwrap(),
+            sandbox: 9,
         };
         let long = Long::Finding { finding };
         assert_eq!(Long::of(&long.bytes().unwrap()), Ok(long));
@@ -462,6 +800,7 @@ mod tests {
                     },
                 }),
                 bound: Bound::Something,
+                reply_to: Some(1),
             }])
             .unwrap(),
             method: runs(vec![run(Some("PUT"), Vec::new())]),
@@ -475,10 +814,39 @@ mod tests {
                 value: runs(Vec::new()),
             }])
             .unwrap(),
-            body: Some(Content::Text {
+            body: Some(Content::Json {
                 kind: text("application/json"),
-                runs: runs(vec![run(Some("{}"), Vec::new())]),
+                nodes: List::new(vec![
+                    Node {
+                        depth: 0,
+                        name: None,
+                        value: Value::Object {
+                            count: 1,
+                            open: true,
+                        },
+                    },
+                    Node {
+                        depth: 1,
+                        name: Some(runs(vec![run(Some("a"), Vec::new())])),
+                        value: Value::Leaf {
+                            kind: None,
+                            runs: runs(vec![run(None, vec![place.clone()])]),
+                        },
+                    },
+                ])
+                .unwrap(),
             }),
+            holes: List::new(vec![Hole {
+                run: 2,
+                kind: Kind::Text,
+                called: Some(text("id")),
+                optional: false,
+                text: text("7"),
+                why: Why::Elsewhere {
+                    said: text("POST /user"),
+                },
+            }])
+            .unwrap(),
             at: None,
             needs: Some(2),
             given: 2,
@@ -505,6 +873,8 @@ mod tests {
             yes: true,
             given: false,
         };
+        let is_hole: Vec<bool> = record.runs().iter().map(|run| run.text.is_none()).collect();
+        assert_eq!(is_hole, [false, false, false, true, false, true]);
         for long in [Long::Record { record }, Long::Question { question }] {
             let bytes = long.bytes().unwrap();
             assert_eq!(Long::of(&bytes), Ok(long));

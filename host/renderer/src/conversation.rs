@@ -4,8 +4,9 @@ use crate::requests::{Asked, Asking, is_first_of_worker};
 use crate::sockets::Socket;
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, Ground, TILES, Tile, UNSHOWN};
-use apiclient_messages::records::{Finding, Long, Step, Words};
+use apiclient_messages::records::{Composed, Content, Finding, Long, Record, Step, Words};
 use apiclient_messages::streams::Comes;
+use apiclient_messages::visit::Input;
 use apiclient_messages::{
     Destination, Document, End, Mode, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame,
 };
@@ -148,7 +149,8 @@ impl Conversation {
         let (document, from, to) = match message {
             ToRenderer::Answered { request, .. }
             | ToRenderer::AnswerHeader { request, .. }
-            | ToRenderer::AnswerBytes { request, .. } => {
+            | ToRenderer::AnswerBytes { request, .. }
+            | ToRenderer::Loaded { request, .. } => {
                 let open = self.open.get(request).expect("it has its answer");
                 let is_one = open.brings != Brings::Nothing;
                 assert_eq!(is_one, open.comes.is_some(), "{message:?}");
@@ -251,6 +253,16 @@ impl Conversation {
                 document,
                 last: true,
                 ..
+            }
+            | ToRenderer::Stores {
+                document,
+                last: true,
+                ..
+            }
+            | ToRenderer::Pasted {
+                document,
+                last: true,
+                ..
             } => {
                 let page = self.page(*document);
                 let state = self.documents.get(&page);
@@ -258,16 +270,28 @@ impl Conversation {
                 let is_visit = self.paths.get(&page) == Some(&Paths::Visit);
                 assert!(stands && is_visit, "{document:?} has no person before it");
                 *self.inputs.entry(page).or_default() += 1;
+                if let ToRenderer::Input {
+                    input: Input::Stands { document, .. },
+                    ..
+                } = message
+                {
+                    let was = self.pages.insert(*document, page);
+                    assert!(was.is_none(), "{document:?} is known");
+                }
                 return;
             }
-            ToRenderer::Joins { document, page, .. } => {
+            ToRenderer::Joins { document, page, .. }
+            | ToRenderer::Picker { document, page, .. } => {
                 let is_known =
                     self.documents.contains_key(document) || self.pages.contains_key(document);
                 assert!(!is_known, "{document:?} is known");
                 let is_visit = self.paths.get(page) == Some(&Paths::Visit);
                 assert!(is_visit, "{page:?} has no person before it");
                 self.pages.insert(*document, *page);
-                self.opening.insert(*document);
+                match message {
+                    ToRenderer::Picker { .. } => *self.inputs.entry(*page).or_default() += 1,
+                    _ => _ = self.opening.insert(*document),
+                }
                 return;
             }
             ToRenderer::Opens { document, last, .. } if self.opening.contains(document) => {
@@ -277,7 +301,16 @@ impl Conversation {
                 }
                 return;
             }
-            ToRenderer::Content { .. } | ToRenderer::Posted { .. } => return,
+            ToRenderer::Content { .. }
+            | ToRenderer::Posted { .. }
+            | ToRenderer::Stores { .. }
+            | ToRenderer::Pasted { .. }
+            | ToRenderer::Compose { .. }
+            | ToRenderer::ComposeStops { .. }
+            | ToRenderer::File { .. }
+            | ToRenderer::FileBytes { .. } => {
+                return;
+            }
             ToRenderer::Commit {
                 document, paths, ..
             } => {
@@ -342,6 +375,7 @@ impl Conversation {
             | ToHost::Cancel { .. }
             | ToHost::Taken { .. }
             | ToHost::Moves { .. }
+            | ToHost::IsDrawn { .. }
             | ToHost::FrameGone { .. }
             | ToHost::FrameSized { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
@@ -472,7 +506,7 @@ impl Conversation {
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
                 ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
-                ToHost::Moves { document, .. } => {
+                ToHost::Moves { document, .. } | ToHost::IsDrawn { document, .. } => {
                     self.judge(document, &message)?;
                     self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
@@ -518,7 +552,8 @@ impl Conversation {
         let long = Long::of(&whole).map_err(Broken::Bytes)?;
         let is_visits = matches!(long, Long::Did { .. });
         self.judge_paths(document, if is_visits { Paths::Visit } else { Paths::All })?;
-        if is_visits {
+        // What is told once and not kept.
+        if is_visits || matches!(long, Long::Composed { .. }) {
             self.kept = self.kept.saturating_sub(whole.len());
         }
         let opens = |finding: &Finding| {
@@ -554,8 +589,25 @@ impl Conversation {
             })
         };
         let questions = self.questions.entry(document).or_default();
+        let record = long.record();
+        let is_whole = |of: &Record| of.body.as_ref().is_none_or(Content::is_whole);
+        if !record.is_none_or(is_whole) {
+            return Err(Broken::Order(document));
+        }
         let last = match long {
             Long::Record { record } => record.needs,
+            Long::Composed { end, .. } => match end {
+                Composed::Same { record, changed } => {
+                    let runs = record.runs().len();
+                    if changed.iter().any(|run| *run as usize >= runs) {
+                        return Err(Broken::Order(document));
+                    }
+                    record.needs
+                }
+                Composed::Other { record } => record.needs,
+                Composed::Left { question } => *question,
+                Composed::Ended { .. } | Composed::Gone => None,
+            },
             Long::Question { question } => {
                 let names = question.of.iter().flat_map(|part| part.from.iter());
                 let mut names = names.map(|place| place.source as usize);
@@ -632,7 +684,8 @@ impl Conversation {
                 ToHost::Gap { .. }
                 | ToHost::FrameGone { .. }
                 | ToHost::FrameSized { .. }
-                | ToHost::Moves { .. },
+                | ToHost::Moves { .. }
+                | ToHost::IsDrawn { .. },
             ) => Ok(()),
             (State::Resting, _) | (State::Opening, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
@@ -656,7 +709,7 @@ mod tests {
     use apiclient_messages::picture::{Area, Layer, Number, Wanted};
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
-    use apiclient_messages::visit::{Input, Owner, Size};
+    use apiclient_messages::visit::{Owner, Size, Zoom};
     use apiclient_messages::windows::Navigable;
     use apiclient_messages::{
         Bytes, Cache, Client, Credentials, Destination, End, FrameOf, List, Mode, On, Policy,
@@ -688,6 +741,7 @@ mod tests {
             at: 0,
             bytes: Bytes::new(*b"<p>").unwrap(),
             last: false,
+            length: 0,
         });
         conversation
     }
@@ -712,6 +766,7 @@ mod tests {
             at: 0,
             bytes: Bytes::new(*b"<p>").unwrap(),
             last: true,
+            length: 0,
         });
         conversation.say(&ToRenderer::Input {
             document: Document(3),
@@ -753,6 +808,7 @@ mod tests {
             by: None,
             policy: Policy::Unstated,
             is_prefetch: false,
+            keepalive: false,
             frame: None,
             integrity: Str::new("").unwrap(),
             guards: 0,
@@ -775,6 +831,7 @@ mod tests {
             cache,
             redirect,
             is_prefetch,
+            keepalive,
             integrity,
             guards,
             headers,
@@ -801,11 +858,14 @@ mod tests {
             by: None,
             policy: Policy::Unstated,
             is_prefetch,
+            keepalive,
             frame: Some(FrameOf {
                 window: apiclient_messages::windows::Navigable(1),
                 name: Str::new("").unwrap(),
-                sandbox: None,
+                sandbox: 0,
                 allow: Str::new("").unwrap(),
+                allows_full_screen: false,
+                declared: Str::new("").unwrap(),
                 replaces: true,
                 goes: 0,
             }),
@@ -1030,7 +1090,10 @@ mod tests {
         stream.say(&ToRenderer::Stream {
             request,
             took: 0,
-            comes: Comes::Ends { how: Ends::Failed },
+            comes: Comes::Ends {
+                how: Ends::Failed,
+                length: 0,
+            },
         });
         assert_eq!(
             stream.hear(&[cancel, taken(6)].concat()),
@@ -1059,6 +1122,7 @@ mod tests {
                 by,
                 policy,
                 is_prefetch,
+                keepalive,
                 frame,
                 integrity,
                 guards,
@@ -1082,6 +1146,7 @@ mod tests {
                 by,
                 policy,
                 is_prefetch,
+                keepalive,
                 frame,
                 integrity,
                 guards,
@@ -1338,6 +1403,7 @@ mod tests {
                 width: 300,
                 height: 150,
             },
+            zoom: Zoom::ONE,
             owner: Owner::NONE,
         };
         let wrong = |request| Err(Broken::Request(Request(request)));
@@ -1390,6 +1456,7 @@ mod tests {
                 body: vec![b'b'; body],
                 violates: vec![2],
                 referrer: String::new(),
+                load: Box::new(apiclient_messages::timing::Load::none()),
             })
         };
         let end = |messages: &[ToRenderer]| match messages.last() {
@@ -1397,7 +1464,7 @@ mod tests {
             last => panic!("{last:?}"),
         };
         let whole = messages(Request(1), reply(1, 2 * ToRenderer::BODY + 1), 3);
-        assert_eq!((whole.len(), end(&whole)), (7, End::Whole));
+        assert_eq!((whole.len(), end(&whole)), (8, End::Whole));
         let long = messages(Request(1), reply(ToRenderer::HEADER_VALUE + 1, 1), 3);
         assert_eq!((long.len(), end(&long)), (1, End::Failed));
         assert_eq!(end(&messages(Request(1), Answer::Failed, 3)), End::Failed);

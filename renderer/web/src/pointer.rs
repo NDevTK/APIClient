@@ -7,15 +7,20 @@
 //! target of the pointer that a script sets; and the selection as something that is drawn. Absence shows as: a button in a frame that is
 //! turned that does nothing, a page's own image as the cursor that is an arrow, a menu that stays open under a pointer that nothing is under any more, and a slider that stops at its edge.
 
+use crate::editing::key_bindings;
+use crate::editing::selection_controller::{self, Kind as Goes};
 use crate::event;
+use crate::event_timing;
 use crate::focus;
 use crate::member::web;
+use crate::picker::suggestions;
 use crate::select_type::{self, Fires};
 use crate::state::{States, is_disabled_control};
 use crate::target::{self, OUTSIDE};
+use crate::temporal;
 use crate::view;
 use crate::visit::{Act, Happened, Keys, Pointer, happened};
-use crate::{frames, others, rendering, tasks, window};
+use crate::{frames, others, picker, rendering, scroll_bar, tasks, window};
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
 use renderer_dom::node::{self, Node};
@@ -33,18 +38,19 @@ use renderer_js::store::Store;
 
 /// Has the page do what an act of the person's leads to, in a task of its own.
 pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, what: &Pointer) {
-    let given = held(mem, what);
+    // It is in pixels of the screen already.
+    let given = held(mem, what, 1.0);
     tasks::queue(interpreter, mem, web(interpreter.store).points, [given]);
 }
 
-/// The `Row` that `act` reads.
-fn held(mem: &mut Mem, what: &Pointer) -> Value {
+/// The `Row` that `act` reads, in pixels of the screen, of an act in the pixels of a window with this zoom.
+fn held(mem: &mut Mem, what: &Pointer, zoom: f64) -> Value {
     let (act, of) = match what.act {
         Act::Move => (0, [0.0; 2]),
         Act::Leave => (1, [0.0; 2]),
         Act::Press(button, clicks) => (2, [button, clicks].map(f64::from)),
         Act::Release(button, clicks) => (3, [button, clicks].map(f64::from)),
-        Act::Wheel(delta) => (4, delta),
+        Act::Wheel(delta) => (4, delta.map(|side| side * zoom)),
     };
     let Keys {
         alt,
@@ -53,7 +59,8 @@ fn held(mem: &mut Mem, what: &Pointer) -> Value {
         shift,
     } = what.keys;
     let numbers = [f64::from(act), of[0], of[1]].into_iter();
-    let numbers = numbers.chain([what.at, what.screen, what.moved].concat());
+    let at = what.at.map(|side| side * zoom);
+    let numbers = numbers.chain([at, what.screen, what.moved].concat());
     let numbers = numbers.chain([f64::from(what.buttons)]).map(Value::number);
     let keys = [alt, control, meta, shift].map(Value::boolean);
     let own = Value::number(what.number.into());
@@ -82,12 +89,16 @@ fn at_in(s: &mut Step<'_, '_>, container: Ref<Node>, at: [f64; 2]) -> Early<[f64
 /// The same act, for the document in this realm.
 fn goes_in(s: &mut Step<'_, '_>, realm: Ref<Realm>, act: &Pointer, into: usize, then: i32) -> Next {
     let points = Value::int(web(s.interpreter.store).points.number());
-    let given = [realm_value(realm), points, held(s.mem, act)];
+    let zoom = window::sizes(s.interpreter, s.mem).zoom;
+    let given = [realm_value(realm), points, held(s.mem, act, zoom)];
     s.run(Machine::InRealm, given, into, then)
 }
 
-/// The act that a task has.
+/// The act that a task has, in the pixels of the window that runs.
 fn act(s: &Step<'_, '_>) -> Pointer {
+    // In single floats as Chrome 159 has it: a place that was whole in these pixels is so again.
+    let part = 1.0 / window::sizes(s.interpreter, s.mem).zoom as f32;
+    let own = |pair: [f64; 2]| pair.map(|side| f64::from(side as f32 * part));
     let cells = *s.mem.get(s.row(A)).cells;
     let cell = |i: u32| cells.get(s.mem, i).expect("`queue` gave it each");
     let number = |i: u32| cell(i).as_number().expect("a number");
@@ -101,9 +112,9 @@ fn act(s: &Step<'_, '_>) -> Pointer {
             1 => Act::Leave,
             2 => Act::Press(of[0], of[1]),
             3 => Act::Release(of[0], of[1]),
-            _ => Act::Wheel(pair(1)),
+            _ => Act::Wheel(own(pair(1))),
         },
-        at: pair(3),
+        at: own(pair(3)),
         screen: pair(5),
         moved: pair(7),
         buttons: number(9) as u32,
@@ -122,7 +133,7 @@ fn is_of_mouse(kind: &str) -> bool {
 }
 
 /// The event of this type at the target, for the act.
-fn event_of(s: &mut Step<'_, '_>, kind: &str, act: &Pointer, related: Value) -> Value {
+pub fn event_of(s: &mut Step<'_, '_>, kind: &str, act: &Pointer, related: Value) -> Value {
     let number = |of: f64| Value::number(of);
     let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
     let mouse = Value::name(s.interpreter.store.name("mouse").0);
@@ -161,7 +172,8 @@ fn event_of(s: &mut Step<'_, '_>, kind: &str, act: &Pointer, related: Value) -> 
         }
         _ if is_of_mouse(kind) => Home::MouseEvent,
         _ => {
-            let pressure = if act.buttons == 0 { 0.0 } else { 0.5 };
+            let is_down = act.buttons != 0 && kind != "contextmenu";
+            let pressure = if is_down { 0.5 } else { 0.0 };
             given.extend([
                 ("pointerId", Value::int(1)),
                 ("pointerType", mouse),
@@ -238,11 +250,48 @@ fn is_off(states: States<'_>, r: Ref<Node>) -> bool {
         || states.is_one(r, &["option", "optgroup"]) && is_in_one()
 }
 
+/// Whether a button was down as the act came. The release of one may have gone to the picker that its press opened, of which no document hears.
+fn was_held(act: &Pointer) -> bool {
+    match act.act {
+        Act::Press(..) => act.buttons.count_ones() > 1,
+        Act::Release(..) => true,
+        Act::Move | Act::Leave | Act::Wheel(_) => act.buttons != 0,
+    }
+}
+
+/// Whether a press of the document itself is on that moves over what it shows of others: these hear of the release alone.
+fn has_drag(s: &Step<'_, '_>, document: Ref<Node>, act: &Pointer) -> bool {
+    let keeps = pointed::of(s.mem, document).is_some_and(|of| of.keeps.some().is_some());
+    act.act == Act::Move && act.buttons != 0 && !keeps
+}
+
 /// The nearest that both are in, each itself too: Pointer Events 4 §11.3's target of a click whose press and release were at different ones.
 fn common(store: &Store, mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> Option<Ref<Node>> {
     let around = pointed::around(store, mem, Some(b));
     let mut all = pointed::around(store, mem, Some(a)).into_iter();
     all.find(|r| around.contains(r))
+}
+
+/// Has the selection go by an act at an element, and then the machine on.
+fn selects(
+    s: &mut Step<'_, '_>,
+    act: &Pointer,
+    (kind, at): (Goes, Ref<Node>),
+    [into, then]: [usize; 2],
+) -> Next {
+    let clicks = match act.act {
+        Act::Press(_, clicks) | Act::Release(_, clicks) => clicks,
+        _ => 0,
+    };
+    let given = selection_controller::Act {
+        kind,
+        at,
+        point: act.at,
+        clicks,
+        shift: act.keys.shift,
+    };
+    let given = selection_controller::given(s.mem, &given);
+    s.run(web(s.interpreter.store).selects, [given], into, then as i32)
 }
 
 /// The task of an act of the pointer: `A` has it, as `queue` wrote it.
@@ -257,6 +306,8 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     const ENTERED: usize = OWN + 4;
     /// What a wheel is turned over, or a hole.
     const TURNED: usize = OWN + 5;
+    /// Whether the pointer is on a scroll bar, whose press leaves the focus where it is.
+    const ON_BAR: usize = OWN + 6;
     const TELLS: i32 = 1;
     const TOLD: i32 = 2;
     const TAKES: i32 = 3;
@@ -271,15 +322,48 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     let store: &Store = s.interpreter.store;
     let document = window::document(s.interpreter, s.mem);
     let act = act(s);
+    if s.stage() == 0 {
+        event_timing::acts(s.interpreter, s.mem);
+    }
     match s.stage() {
+        0 if picker::takes(s, &act.act) => picker::points(s, &act),
         0 | LEFT => {
-            let found = match act.act {
+            if !was_held(&act)
+                && pointed::of(s.mem, document).is_some_and(|of| of.keeps.some().is_some())
+            {
+                pointed::edit(s.mem, document).keeps = Ref::NONE;
+            }
+            let slide = pointed::held(s.mem, document);
+            if let (Some(slide), Act::Move) = (slide, act.act) {
+                need!(scroll_bar::moves(s, slide, act.at));
+                return Next::Return(Value::UNDEFINED);
+            }
+            let top = match act.act {
                 Act::Leave => None,
                 _ => need!(view::on_top(s, act.at)),
             };
             let old = pointed::over(s.mem, document);
-            let cursor = found.map(|found| found.1);
-            let found = found.map(|found| found.0);
+            let cursor = top.as_ref().map(|top| top.cursor);
+            let part = top.as_ref().map_or(0, |top| top.part);
+            let bar = top.as_ref().and_then(|top| top.bar);
+            let beneath = top.map(|top| top.element);
+            // What is pressed goes on beyond the edge of the window, where the pointer is on the root.
+            let is_pressed = match act.act {
+                Act::Move => act.buttons != 0,
+                Act::Release(..) => true,
+                _ => false,
+            };
+            let root = || crate::node::document_element(s.mem, document).some();
+            let found = beneath.or_else(|| root().filter(|_| is_pressed));
+            // A bar that is held has the release wherever that is, and a container whose document has a press all of the pointer.
+            let keeps = pointed::of(s.mem, document).and_then(|of| of.keeps.some());
+            let keeps = keeps.filter(|_| matches!(act.act, Act::Move | Act::Release(..)));
+            s.set(ON_BAR, Value::boolean(bar.is_some()));
+            let found = if slide.is_some() || keeps.is_some() {
+                keeps.or(old)
+            } else {
+                found
+            };
             let turned = found.filter(|_| matches!(act.act, Act::Wheel(_)));
             s.set(TURNED, turned.map_or(Value::HOLE, Value::object));
             // Nothing hears of the pointer coming or leaving by a wheel, though the page moved below it.
@@ -306,10 +390,23 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     leaves: true,
                 });
             }
+            if let (Act::Press(0, _), Some(bar)) = (act.act, bar) {
+                need!(scroll_bar::presses(s, bar, act.at));
+            }
+            if matches!(act.act, Act::Release(..)) && act.buttons == 0 {
+                need!(scroll_bar::lets_go(s));
+                if keeps.is_some() {
+                    pointed::edit(s.mem, document).keeps = Ref::NONE;
+                }
+            }
             s.set(ENTERED, Value::boolean(old != found));
-            let inner = inside(s, found);
-            let is_far = elsewhere(s, found).is_some();
+            let goes_in = found.filter(|_| !has_drag(s, document, &act));
+            let inner = inside(s, goes_in);
+            let is_far = elsewhere(s, goes_in).is_some();
             let is_inside = inner.is_some() || is_far;
+            if let (Act::Press(..), Some(r), true) = (act.act, found, is_inside) {
+                pointed::edit(s.mem, document).keeps = r;
+            }
             // Chrome's RenderWidgetHostInputEventRouter: the document around one of another renderer hears of the pointer as that comes into it, and
             // no more.
             let comes = is_far && old != found;
@@ -317,7 +414,13 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let is_root = s.mem.get(own).element.is_none();
             if is_root && (act.act == Act::Move && !is_far || comes) {
                 let moved = pointed::moved(s.mem, document, act.screen);
-                let row = held(s.mem, &Pointer { moved, ..act });
+                // As it comes over the container of a frame it moved by nothing, whoever hears of that.
+                let is_frame = goes_in.is_none()
+                    && old != found
+                    && (inside(s, found).is_some() || elsewhere(s, found).is_some());
+                let moved = if is_frame { [0.0; 2] } else { moved };
+                let zoom = window::sizes(s.interpreter, s.mem).zoom;
+                let row = held(s.mem, &Pointer { moved, ..act }, zoom);
                 s.set(A, row);
             }
             if act.act == Act::Leave {
@@ -334,6 +437,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             if old != found {
                 pointed::set_over(store, s.mem, document, found);
             }
+            pointed::set_over_part(s.mem, document, part);
             let is_off = |s: &Step<'_, '_>, r| is_off(States { store, mem: s.mem }, r);
             match (act.act, found) {
                 (Act::Leave, _) | (_, None) => {}
@@ -342,22 +446,34 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     plan.has("mousemove", r, None);
                 }
                 // All else is what the document in there hears.
-                _ if is_inside => {}
+                _ if is_inside => {
+                    if let Act::Release(..) = act.act {
+                        pointed::set_active(store, s.mem, document, None);
+                        pointed::edit(s.mem, document).pressed = Ref::NONE;
+                    }
+                }
                 (Act::Move, Some(r)) => {
                     plan.has("pointermove", r, None);
                     plan.has("mousemove", r, None);
                 }
                 (Act::Wheel(_), Some(r)) => plan.has("wheel", r, None),
                 (Act::Press(button, _), Some(r)) => {
-                    let pressed = if is_off(s, r) { Ref::NONE } else { r };
+                    // Nothing is clicked on a scroll bar.
+                    let pressed = if button == 0 && is_off(s, r) || bar.is_some() {
+                        Ref::NONE
+                    } else {
+                        r
+                    };
                     let of = pointed::edit(s.mem, document);
                     (of.is_quiet, of.pressed) = (0, pressed);
-                    pointed::set_active(store, s.mem, document, Some(r));
-                    fragment::set_start(s.mem, document, r);
+                    if bar.is_none() {
+                        pointed::set_active(store, s.mem, document, Some(r));
+                        fragment::set_start(s.mem, document, r);
+                    }
                     plan.has("pointerdown", r, None);
                     plan.has("mousedown", r, None);
                     // On Linux and macOS, and of Windows with the release.
-                    if button == 2 {
+                    if key_bindings::asks_menu(button, act.keys) {
                         plan.has("contextmenu", r, None);
                     }
                 }
@@ -365,13 +481,27 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     pointed::set_active(store, s.mem, document, None);
                     plan.has("pointerup", r, None);
                     plan.has("mouseup", r, None);
-                    let pressed = pointed::of(s.mem, document).and_then(|of| of.pressed.some());
+                    let pressed = std::mem::take(&mut pointed::edit(s.mem, document).pressed);
+                    let pressed = pressed.some();
+                    // The release of a press that closed a picker, which the page did not hear of.
+                    if pressed.is_none() && slide.is_none() && !is_off(s, r) {
+                        let none = Act::Release(button, 0);
+                        let zoom = window::sizes(s.interpreter, s.mem).zoom;
+                        let row = held(s.mem, &Pointer { act: none, ..act }, zoom);
+                        s.set(A, row);
+                    }
                     let on = pressed.and_then(|pressed| common(store, s.mem, pressed, r));
-                    if let Some(on) = on.filter(|_| !is_off(s, r)) {
+                    let is_click = button != 0 || !key_bindings::asks_menu(button, act.keys);
+                    if let Some(on) = on.filter(|_| is_click && (button != 0 || !is_off(s, r))) {
                         plan.has(if button == 0 { "click" } else { "auxclick" }, on, None);
                         if button == 0 && clicks == 2 {
                             plan.has("dblclick", on, None);
                         }
+                    }
+                    // The pointer is on what is there again once a scroll bar has it no more.
+                    if slide.is_some() {
+                        plan.goes(s.mem, Some(r), beneath);
+                        pointed::set_over(store, s.mem, document, beneath);
                     }
                 }
             }
@@ -388,9 +518,20 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             let Some(kind) = get(s, 0) else {
                 if matches!(act.act, Act::Release(..)) {
                     pointed::edit(s.mem, document).is_quiet = 0;
+                    // What was selected is let go of behind the click, but by the button of the menu, which is for that.
+                    if matches!(act.act, Act::Release(2, _)) {
+                        selection_controller::ends(s.interpreter, s.mem);
+                    }
+                    if act.buttons & 1 == 0
+                        && selection_controller::is_pressed(s.interpreter, s.mem)
+                    {
+                        let at = pointed::over(s.mem, document).unwrap_or(document);
+                        return selects(s, &act, (Goes::Release, at), [GOT, TELLS as usize]);
+                    }
                 }
                 let turned = node::of_value(s.at(TURNED)).some();
                 let over = turned.or_else(|| pointed::over(s.mem, document));
+                let over = over.filter(|_| !has_drag(s, document, &act));
                 let far = elsewhere(s, over).filter(|_| act.act != Act::Leave);
                 let far = match far {
                     Some(window) => {
@@ -401,7 +542,8 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 };
                 if let Act::Wheel(delta) = act.act {
                     let is_its = |r: &Ref<Node>| frames::is_free(s.interpreter, s.mem, *r);
-                    if let Some(r) = over.filter(|_| far.is_some()).filter(is_its)
+                    let is_turn = far.is_some() && !key_bindings::resizes(act.keys);
+                    if let Some(r) = over.filter(|_| is_turn).filter(is_its)
                         && !need!(view::turn(s, r, delta))
                     {
                         turns_around(s, delta);
@@ -446,7 +588,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             };
             if is_mute {
                 // The focus goes where it would all the same.
-                if name == "mousedown" && !is_quiet {
+                if name == "mousedown" && !is_quiet && s.at(ON_BAR) != Value::TRUE {
                     s.set(LOOKS, at);
                     return s.to(TAKES);
                 }
@@ -468,6 +610,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             if name == "pointerdown" && is_canceled {
                 pointed::edit(s.mem, document).is_quiet = 1;
             }
+            if name == "mouseup" && is_canceled {
+                selection_controller::ends(s.interpreter, s.mem);
+            }
             match &name[..] {
                 "pointerdown" | "pointerup" if raised::layers(s.mem, document).is_some() => {
                     let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
@@ -480,10 +625,34 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     let machine = web(store).raised.light_dismiss;
                     return s.run(machine, given, GOT, TELLS);
                 }
+                "mousedown" if s.at(ON_BAR) == Value::TRUE => {}
                 "mousedown" if !is_canceled => {
                     let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
                     s.set(LOOKS, at.expect("a target"));
                     return s.to(TAKES);
+                }
+                "click" if !is_canceled => {
+                    let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
+                    let at = at.expect("a target");
+                    let part = pointed::parts(s.mem, node::of_value(at))[0].unwrap_or(0);
+                    let states = States { store, mem: s.mem };
+                    if temporal::opens_by(states, node::of_value(at), part) {
+                        return s.run(web(store).picker_opens, [at], GOT, TELLS);
+                    }
+                    let field = node::of_value(at);
+                    if suggestions::has(states, field) && kept::is(s.mem, field) {
+                        return s.run(web(store).picker_offers, [at, Value::FALSE], GOT, TELLS);
+                    }
+                }
+                "contextmenu" if !is_canceled => {
+                    let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
+                    let [left, top] = act.at.map(Value::number);
+                    let given = [at.expect("a target"), left, top, Value::FALSE];
+                    return s.run(web(store).menu_opens, given, GOT, TELLS);
+                }
+                // The browser makes the page larger or smaller by it.
+                "wheel" if !is_canceled && key_bindings::resizes(act.keys) => {
+                    happened(s.interpreter, s.mem, || Happened::LeavesWheel(act.number));
                 }
                 "wheel" if !is_canceled => return s.to(SCROLLS),
                 "mousemove" if !is_canceled && act.buttons & 1 != 0 => return s.to(DRAGS),
@@ -514,7 +683,12 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 }
             }
         }
-        BARE => s.run(web(store).refocus, [Value::HOLE, Value::int(0)], GOT, TELLS),
+        BARE => s.run(
+            web(store).refocus,
+            [Value::HOLE, Value::int(0)],
+            GOT,
+            PRESSES,
+        ),
         TAKEN => {
             let found = s.at(GOT);
             if found == Value::NULL {
@@ -522,22 +696,18 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                 s.set(LOOKS, above.map_or(Value::HOLE, Value::object));
                 return s.to(TAKES);
             }
-            // A field that takes text shows that it has the focus however it came to it.
             let states = States { store, mem: s.mem };
-            let is_seen = focus::takes_text(states, node::of_value(found));
-            let flags = if is_seen { 0 } else { focus::UNSEEN };
+            let is_seen = focus::is_always_seen(states, node::of_value(found));
+            let flags = if is_seen { 0 } else { focus::UNSEEN } | focus::PRESSED;
             kept::set_pointed(s.mem, document, true);
-            let then = match act.act {
-                Act::Press(0, _) => PRESSES,
-                _ => TELLS,
-            };
-            s.run(web(store).refocus, [found, Value::int(flags)], GOT, then)
+            s.run(web(store).refocus, [found, Value::int(flags)], GOT, PRESSES)
         }
-        // What the event of the last one of the plan does to a select.
+        // What the event of the last one of the plan does to a select, and to what is selected.
         stage @ (PRESSES | DRAGS | RELEASES) => {
             let last = s.number(DONE) as u32 - 1;
             let at = s.mem.get(s.row(PLAN)).cells.get(s.mem, last * 3 + 1);
             let at = node::of_value(at.expect("a target"));
+            let goes_on = selection_controller::is_pressed(s.interpreter, s.mem);
             if stage == RELEASES {
                 return match need!(select_type::releases(s, at)) {
                     None | Some((_, Fires::Nothing)) => s.to(TELLS),
@@ -547,11 +717,42 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     }
                 };
             }
-            match stage {
-                PRESSES => need!(select_type::presses(s, at, act.keys)),
-                _ => need!(select_type::drags(s, at)),
+            // Another button does nothing to a control, and what is selected goes by it all the same.
+            if matches!(act.act, Act::Press(button, _) if button != 0) {
+                return selects(s, &act, (Goes::Press, at), [GOT, TELLS as usize]);
             }
-            s.to(TELLS)
+            if stage == PRESSES && at_date(s, at) {
+                let part = pointed::parts(s.mem, at)[0].unwrap_or(0);
+                let states = States { store, mem: s.mem };
+                if temporal::opens_by(states, at, part) && kept::is(s.mem, at) {
+                    // As in Chrome 159 it is not to be seen from there on that the control has the focus.
+                    kept::set(s.mem, document, at, false);
+                }
+                return match temporal::presses(store, s.mem, at, part) {
+                    Fires::Nothing => s.to(TELLS),
+                    _ => {
+                        let given = [Value::object(at), Value::TRUE];
+                        s.run(web(store).choice_tells, given, GOT, TELLS)
+                    }
+                };
+            }
+            let states = States { store, mem: s.mem };
+            if stage == PRESSES && select_type::is_select(states, at) && states.is_menu(at) {
+                return s.run(web(store).picker_opens, [Value::object(at)], GOT, TELLS);
+            }
+            match stage {
+                PRESSES => {
+                    need!(select_type::presses(s, at, act.keys));
+                    selects(s, &act, (Goes::Press, at), [GOT, TELLS as usize])
+                }
+                _ => {
+                    need!(select_type::drags(s, at));
+                    match goes_on {
+                        true => selects(s, &act, (Goes::Drag, at), [GOT, TELLS as usize]),
+                        false => s.to(TELLS),
+                    }
+                }
+            }
         }
         _ => {
             let Act::Wheel(delta) = act.act else {
@@ -572,15 +773,23 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+fn at_date(s: &Step<'_, '_>, r: Ref<Node>) -> bool {
+    let store = s.interpreter.store;
+    States { store, mem: s.mem }.temporal(r).is_some()
+}
+
 /// What a document has no use for of a turn of the wheel is for the one around it, in a task of that.
 pub fn turns_around(s: &mut Step<'_, '_>, delta: [f64; 2]) {
     let own = frames::current(s.interpreter, s.mem);
     let Some(container) = s.mem.get(own).element.some() else {
         return happened(s.interpreter, s.mem, || Happened::Turns(delta));
     };
+    let zoom = window::sizes(s.interpreter, s.mem).zoom;
+    let delta = delta.map(|side| side * zoom);
     turns_over(s.interpreter, s.mem, container, delta);
 }
 
+/// The wheel was turned by so many pixels of the screen over a container.
 fn turns_over(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -613,7 +822,8 @@ pub fn turned(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, del
 
 /// The task that has the wheel turned over the container in `A`, by the sides in `B` and `C`, by a document that has no use for it.
 pub fn turns(s: &mut Step<'_, '_>) -> Next {
-    let delta = [s.number(B), s.number(C)];
+    let zoom = window::sizes(s.interpreter, s.mem).zoom;
+    let delta = [s.number(B) / zoom, s.number(C) / zoom];
     let at = s.object(A);
     if !need!(view::turn(s, at, delta)) {
         turns_around(s, delta);

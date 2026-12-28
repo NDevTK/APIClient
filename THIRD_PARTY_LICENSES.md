@@ -14,11 +14,13 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | Chromium | 159.0.8154.112 | `host/fonts/src/windows.rs`'s families of a character, from `third_party/blink/renderer/platform/fonts/win/{font_fallback_win,font_cache_skia_win}.cc`, and with `macos.rs` those of the generic families, from `chrome/app/resources/locale_settings_{win,mac}.grd`; `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, `websockets`, and their test data; `host/net_stack/fuzz/dict`, from net/data/fuzzer_dictionaries; `host/net/src`'s ports of net/dns and net/socket; `host/sandbox/src`'s of sandbox/win, sandbox/policy and sandbox/mac; `host/net_process/src`'s ports of net/socket, net/spdy, net/url_request and base's message pump; `renderer/paint/src`: `background.rs`'s place and size of a layer, from `third_party/blink/renderer/core/paint/box_background_paint_context.cc` and `background_image_geometry.cc`, `control.rs`'s shapes and colours, from `ui/native_theme/native_theme_base.cc`, `shadow.rs`'s order and areas, from `third_party/blink/renderer/core/paint/box_painter_base.cc`, `svg.rs` and `renderer/svg/src`, from `core/paint/svg_{root,shape,object}_painter.cc`, `core/layout/svg/{svg_text_layout_algorithm,svg_layout_support}.cc`, `core/svg/svg_length_context.cc`, `core/svg/svg_{path_builder,rect_element,ellipse_element,preserve_aspect_ratio}.cc` and `core/paint/clip_path_clipper.cc` there, and `server.rs`, from `core/layout/svg/layout_svg_resource_gradient.cc` there | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `renderer/paint/src/filter_element.rs`, after `third_party/blink/renderer/core/svg/graphics/filters/svg_filter_builder.cc`, `third_party/blink/renderer/core/paint/filter_effect_builder.cc` and `third_party/blink/renderer/platform/graphics/filters`; `renderer/css/src/easing.rs`'s Bézier curve beyond its ends, after `ui/gfx/geometry/cubic_bezier.cc`; `renderer/canvas/src/{path,draw}.rs` and `renderer/web/src/canvas`'s calls of a context as Skia gets them, after `third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc` and `third_party/blink/renderer/platform/graphics/path.cc`; from `third_party/blink/renderer/core`: `renderer/css/src/counter_style.rs`'s systems with an algorithm of their own and `counters.css`, from `css/counter_style.cc` and `css/predefined_counter_styles.css`, `renderer/layout/src/{counters,lists}.rs`'s scopes, numbers and places of markers, from `layout/list/{list_marker,list_item_ordinal,unpositioned_list_marker}.cc` and `css/counters_attachment_context.cc`, and `renderer/paint/src/marks.rs`, from `paint/text_fragment_painter.cc`; `renderer/layout/src/tree.rs`'s place of an image that is missing, from `html/html_image_fallback_helper.cc` there, and `renderer/paint/src/broken_image.rgba`, which is `third_party/blink/public/default_100_percent/blink/broken_image.png` | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `host/images/src/color.rs`'s choice of a colour space, from `skia/ext/color_profile.cc`; `host/images/src/{jpeg,exif}.rs`'s order of a decode and density-corrected size, from `third_party/blink/renderer/platform/image-decoders/{image_decoder,jpeg/jpeg_image_decoder}.cc`; `host/window/src/x11_key_code.rs`, from `ui/events/keycodes/keyboard_code_conversion_x.cc`; `host/src/process_singleton.rs`, after `chrome/browser/{process_singleton.h,process_singleton_posix.cc}`; `engine/lexbor`'s scroll bar pseudo-classes, from `third_party/blink/renderer/core/css/selector_checker.cc`; `renderer/paint/src`, from `third_party/blink/renderer/core/paint`: `outline.rs`, from `outline_painter.cc` and `third_party/blink/renderer/platform/graphics/platform_focus_ring.cc`, with `renderer/layout/src/outline.rs`, from `../layout/{physical_box_fragment,layout_box_model_object}.cc`, `paint.rs`'s fieldset, from `{fieldset_painter,fieldset_paint_info}.cc`, with `renderer/layout/src/fieldset.rs`, from `../layout/forms/{fieldset_layout_algorithm,layout_fieldset}.cc`, `border.rs`, from `box_border_painter.cc`, `third_party/blink/renderer/platform/graphics/graphics_context.cc`, `box_decoration_data.cc`, `../style/border_edge.cc` and the shades of `third_party/blink/renderer/platform/graphics/color.cc`, `line.rs`, from `box_border_painter.cc` and `styled_stroke_data.cc` in that `graphics`, `corners.rs`, from `contoured_border_geometry.cc`, `gradient.rs`'s stops, from `../css/css_gradient_value.cc`, `control.rs`, from `theme_painter_default.cc` and `ui/native_theme/native_theme_base.cc`, `decoration.rs`, from `{text_decoration_info,text_decoration_offset,decoration_line_painter,text_painter}.cc`, `paint.rs`'s group of a mask, from `css_mask_painter.cc` and `paint_property_tree_builder.cc`, and its folding of an opacity, from `cc/paint/paint_op_buffer_iterator.cc`; `host/fonts/src/matching.rs`, from `ui/gfx/font_fallback_linux.cc` and `components/services/font/fontconfig_matching.cc`; `renderer/xml/src/{lib,tree}.rs`'s making of the tree and its page of faults, from `third_party/blink/renderer/core/xml/parser/{xml_document_parser_rs,xml_errors}.cc` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | from `third_party/blink/renderer/core/html/forms`: `renderer/web/src/picker.rs`, from `internal_popup_menu.cc` and `resources/{list_picker,picker_common}.{js,css}`, `picker/dates.{rs,css}` there, from `resources/{calendar_picker,month_picker,time_picker,datetimelocal_picker}.{js,css}`, `picker/colours.{rs,css}` there, from `resources/{color_picker,color_picker_common,color_suggestion_picker}.{js,css}` and `color_input_type.cc`, and `temporal.rs` there, from `{multiple_fields_temporal_input_type_view,date_time_edit_element,date_time_field_elements}.cc` and `resources/input_multiple_fields.css` | BSD-3-Clause |
+| Chromium | 159.0.8154.112 | `host/zone/src/orb.rs`, from `services/network/public/cpp/orb/{orb_impl,orb_mimetypes,orb_sniffers}.cc` and `net/base/mime_sniffer.cc`, and its cases, from `orb_impl_unittest.cc` there | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `renderer/web/src/smil`, from `third_party/blink/renderer/core/svg/animation/{smil_time,smil_time_container,svg_smil_element,smil_animation_sandwich}.cc` and `third_party/blink/renderer/core/svg/svg_{animation,animate,animate_motion,animate_transform}_element.cc` | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `audio/src`, from `third_party/blink/renderer/platform/audio` (its buses, filters, convolvers, samplers, compressor, panners and delays, with their loops for SSE2 and AVX) and `third_party/blink/renderer/modules/webaudio` (the handlers of the nodes, `periodic_wave_handler.cc`, `audio_param_handler.cc`, `realtime_analyser.cc`); `renderer/web/src/audio`'s limits, refusals and order, from the nodes and contexts of the second | BSD-3-Clause, and of some files BSD-2-Clause: see "Chromium `third_party/blink/renderer/platform/audio`" |
 | RustFFT | 6.4.1 | `audio/src/fft.rs`'s plans and butterflies, from `src/avx` | MIT |
 | V8 | ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `renderer/js/src/date.rs`'s reading of the dates that are not in the standard's format, from `src/date/{dateparser-inl.h,dateparser.cc,dateparser.h}` | BSD-3-Clause |
-| Skia | 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `fonts/src/lib.rs`'s `Made`, from `src/core/{SkScalerContext.cpp,SkTextFormatParams.h}`, and `raster/src/stroke.rs`'s thickened path, from `src/core/SkStroke.cpp`; `host/fonts/src/matching.rs`'s family matching, from `src/ports/SkFontConfigInterface_direct.cpp`, and `style.rs`'s scales, from `src/ports/SkFontMgr_fontconfig.cpp`; `host/images/src`: `png.rs`'s frame and colours, from `src/codec/{SkPngRustCodec,SkPngCodecBase}.cpp` and `rust/png/FFI.rs`, `exif.rs`, from `rust/exif`, `jpeg.rs`'s metadata, from `src/codec/SkJpegMetadataDecoderImpl.cpp`, `color.rs`, from `src/core/SkColorSpace.cpp` and `src/codec/{SkCodecColorProfile,SkCodecColorProfileRust}.cpp`, `color/icc.rs`, from `rust/icc`; `fonts/src`: `drawing.rs`'s pen, from `src/ports/fontations/src/verbs_points_pen.rs`, and `strikes.rs`, from `src/ports/fontations/src/bitmap.rs`; `raster/src`: `filter.rs`, `filter/color.rs` and `filter/effect.rs`, from `src/effects/imagefilters`, `src/effects/colorfilters`, `src/core/{SkBlurEngine,SkImageFilterTypes}.cpp` and `src/opts/SkRasterPipeline_opts.h`, `fixed.rs`, from `include/private/SkFixed.h` and `src/core/SkFDot6.h`, `matrix.rs`, from `src/core/SkMatrix.cpp`, `curve.rs`, from `src/core/SkGeometry.cpp`, `cut.rs`, from `src/core/{SkEdgeClipper,SkLineClipper}.cpp`, `root.rs`, from `src/core/{SkCubics,SkQuads,SkBezierCurves}.cpp`, `path.rs`'s convexity, from `src/core/SkPathPriv.cpp`, `edge.rs`, from `src/core/{SkAnalyticEdge,SkEdgeBuilder}.cpp`, `fill.rs` and `rows.rs`, from `src/core/{SkScan_AAAPath,SkBlitter}.cpp`, `sort.rs`, from `src/core/SkTSort.h`, `rect.rs` and `hair.rs`, from `src/core/{SkScan_Antihair,SkScan_Hairline}.cpp`, `stroke.rs`, from `src/core/{SkStroke,SkStrokerPriv}.cpp`, `bend.rs`, from `src/core/SkGeometry.cpp`, `arc.rs`, from `src/core/SkPathBuilder.cpp`, `clip.rs`, from `src/core/{SkRasterClip,SkAAClip}.cpp`, `gradient.rs`, from `src/shaders/gradients/{SkGradientBaseShader,SkLinearGradient,SkRadialGradient,SkSweepGradient}.cpp` and `src/opts/SkRasterPipeline_opts.h`, `rounded.rs`, from `src/core/{SkRRect,SkPathRawShapes}.cpp` and `src/core/SkScaleToSides.h`, `text.rs`, from `src/core/SkMaskGamma.cpp`, `tile.rs`, from `src/core/{SkBlitter_ARGB32,SkRasterPipelineBlitter}.cpp`, `src/core/SkColorData.h` and `src/opts/SkBlitMask_opts.h`, `shadow.rs`, from `src/core/{SkBlurMask,SkMaskBlurFilter,SkGaussFilter}.cpp`, `repeat.rs` and `pattern.rs`, from `src/shaders/SkPictureShader.cpp`, `mode.rs`, from `src/core/SkBlendMode.cpp` and `src/opts/SkRasterPipeline_opts.h`, `region.rs`, from `src/core/{SkRegion,SkRegion_path}.cpp` and `src/effects/SkCornerPathEffect.cpp`, `dash.rs`, from `src/utils/SkDashPath.cpp` and `src/core/SkContourMeasure.cpp`, `circles.rs`, from `src/shaders/gradients/SkConicalGradient.cpp`, `middle.rs`, from `src/core/{SkScan_Path,SkEdge}.cpp`, `tiled.rs` and `image.rs`'s smaller copies, from `src/core/{SkMipmap,SkBitmapProcState}.cpp`, and `holds.rs`, from `src/core/SkPath.cpp`; `renderer/canvas/src/arcs.rs`, from `src/core/{SkGeometry,SkPath}.cpp`; `renderer/paint/src/glyphs.rs`'s place of a glyph, from `src/core/SkGlyph.cpp`; `renderer/css/src/color_space.rs`'s matrices and curves of colour spaces, from `include/core/SkColorSpace.h` | BSD-3-Clause |
+| Skia | 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `fonts/src/lib.rs`'s `Made`, from `src/core/{SkScalerContext.cpp,SkTextFormatParams.h}`, and `raster/src/stroke.rs`'s thickened path, from `src/core/SkStroke.cpp`; `host/fonts/src/matching.rs`'s family matching, from `src/ports/SkFontConfigInterface_direct.cpp`, and `style.rs`'s scales, from `src/ports/SkFontMgr_fontconfig.cpp`; `host/images/src`: `png.rs`'s frame and colours, from `src/codec/{SkPngRustCodec,SkPngCodecBase}.cpp` and `rust/png/FFI.rs`, `exif.rs`, from `rust/exif`, `jpeg.rs`'s metadata, from `src/codec/SkJpegMetadataDecoderImpl.cpp`, `color.rs`, from `src/core/SkColorSpace.cpp` and `src/codec/{SkCodecColorProfile,SkCodecColorProfileRust}.cpp`, `color/icc.rs`, from `rust/icc`, `bmp.rs`'s cut files, from `src/codec/SkBmpRustCodec.cpp` and `rust/bmp/FFI.rs`, `ico.rs`, from `experimental/rust_ico`; `fonts/src`: `drawing.rs`'s pen, from `src/ports/fontations/src/verbs_points_pen.rs`, and `strikes.rs`, from `src/ports/fontations/src/bitmap.rs`; `raster/src`: `filter.rs`, `filter/color.rs` and `filter/effect.rs`, from `src/effects/imagefilters`, `src/effects/colorfilters`, `src/core/{SkBlurEngine,SkImageFilterTypes}.cpp` and `src/opts/SkRasterPipeline_opts.h`, `fixed.rs`, from `include/private/SkFixed.h` and `src/core/SkFDot6.h`, `matrix.rs`, from `src/core/SkMatrix.cpp`, `curve.rs`, from `src/core/SkGeometry.cpp`, `cut.rs`, from `src/core/{SkEdgeClipper,SkLineClipper}.cpp`, `root.rs`, from `src/core/{SkCubics,SkQuads,SkBezierCurves}.cpp`, `path.rs`'s convexity, from `src/core/SkPathPriv.cpp`, `edge.rs`, from `src/core/{SkAnalyticEdge,SkEdgeBuilder}.cpp`, `fill.rs` and `rows.rs`, from `src/core/{SkScan_AAAPath,SkBlitter}.cpp`, `sort.rs`, from `src/core/SkTSort.h`, `rect.rs` and `hair.rs`, from `src/core/{SkScan_Antihair,SkScan_Hairline}.cpp`, `stroke.rs`, from `src/core/{SkStroke,SkStrokerPriv}.cpp`, `bend.rs`, from `src/core/SkGeometry.cpp`, `arc.rs`, from `src/core/SkPathBuilder.cpp`, `clip.rs`, from `src/core/{SkRasterClip,SkAAClip}.cpp`, `gradient.rs`, from `src/shaders/gradients/{SkGradientBaseShader,SkLinearGradient,SkRadialGradient,SkSweepGradient}.cpp` and `src/opts/SkRasterPipeline_opts.h`, `rounded.rs`, from `src/core/{SkRRect,SkPathRawShapes}.cpp` and `src/core/SkScaleToSides.h`, `text.rs`, from `src/core/SkMaskGamma.cpp`, `tile.rs`, from `src/core/{SkBlitter_ARGB32,SkRasterPipelineBlitter}.cpp`, `src/core/SkColorData.h` and `src/opts/SkBlitMask_opts.h`, `shadow.rs`, from `src/core/{SkBlurMask,SkMaskBlurFilter,SkGaussFilter}.cpp`, `repeat.rs` and `pattern.rs`, from `src/shaders/SkPictureShader.cpp`, `mode.rs`, from `src/core/SkBlendMode.cpp` and `src/opts/SkRasterPipeline_opts.h`, `region.rs`, from `src/core/{SkRegion,SkRegion_path}.cpp` and `src/effects/SkCornerPathEffect.cpp`, `dash.rs`, from `src/utils/SkDashPath.cpp` and `src/core/SkContourMeasure.cpp`, `circles.rs`, from `src/shaders/gradients/SkConicalGradient.cpp`, `middle.rs`, from `src/core/{SkScan_Path,SkEdge}.cpp`, `tiled.rs` and `image.rs`'s smaller copies, from `src/core/{SkMipmap,SkBitmapProcState}.cpp`, and `holds.rs`, from `src/core/SkPath.cpp`; `renderer/canvas/src/arcs.rs`, from `src/core/{SkGeometry,SkPath}.cpp`; `renderer/paint/src/glyphs.rs`'s place of a glyph, from `src/core/SkGlyph.cpp`; `renderer/css/src/color_space.rs`'s matrices and curves of colour spaces, from `include/core/SkColorSpace.h` | BSD-3-Clause |
 | fdlibm, as V8 carries it | V8 ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `math/src/lib.rs`'s asinh, acosh and atanh, from `src/base/ieee754.cc` | Sun's, below |
 | emoji-segmenter | 0.4.0 | `renderer/faces/src/emoji.rs`, whose grammar is `emoji_presentation_scanner.rl`'s | Apache-2.0, as BoringSSL's text below |
 | HarfBuzz | 15.0.0 | `fonts/src/shape.rs` and `fonts/src/shape`, for what the OpenType specification leaves to a shaper: the stages, the fallbacks for a font without marks or tables, and the limits, from `src/hb-ot-{map,shape}.cc`, `src/hb-ot-shape-{normalize,fallback}.cc`, `src/hb-ot-shaper-{arabic,hangul,hebrew,thai}.cc` and `src/hb-ot-layout-gsubgpos.hh`; the glyphs in `fonts/tests/shapes.txt` are its answers | Old MIT |
@@ -45,6 +47,13 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | xml (the crate, formerly xml-rs), with the changes that Chromium carries to it | 1.4.0, at Chromium 159.0.8154.112 | `renderer/xml/src/{lexer,reader,tag,declaration,doctype}.rs`, from `src/reader/{lexer,parser}.rs` and `src/reader/parser/*.rs` | MIT |
 | zlib, as Chromium carries it (with its contrib/optimizations and contrib/tests/infcover.cc) | 1.4 (99623ef7097352da7993ba614161fd6a311e046e), at Chromium 159.0.8154.112 | `host/compression/src/zlib` | Zlib; Chromium's own additions BSD-3-Clause |
 | libjpeg-turbo (the Independent JPEG Group's library), as Chromium carries it | 3.1.0 (640f254ad0fa03f6b1f29f89b7dd9366f2f6e533), at Chromium 159.0.8154.112 | `host/images/src/jpeg`, whose reading of whole, cut and damaged files follows `src/{jdapimin,jdapistd,jdcoefct,jdcolor,jddiffct,jdhuff,jdinput,jdlhuff,jdlossls,jdmainct,jdmarker,jdmaster,jdphuff,jdsample,jstdhuff}.c` and `simd/x86_64/jidctint-avx2.asm` | IJG |
+| AV1 Bitstream & Decoding Process Specification (Alliance for Open Media) | version 1.0.0 with errata 1, fetched 2026-12-27 | `host/images/src/av1`, written from it: the numbers of `defaults.rs`, `quantizers.rs`, `quantizer_matrices.bin`, `gaussian.rs` and of the tables in `intra.rs`, `transform.rs`, `superres.rs` and `restoration.rs` are its | BSD-2-Clause, as the same tables of libaom are, with the Alliance for Open Media Patent License 1.0 |
+| libyuv | 1e2e3a35993609da1d89ac170b907719d555f4b3, at Chromium 159.0.8154.112 | `host/images/src/avif/rgb.rs`'s constants and arithmetic of whole numbers, from `source/{row_common,scale_common}.cc` | BSD-3-Clause |
+| libavif | as CrabbyAvif c6cd4481e0da25645fdaa5cfa8c76ebfbd7c3b66 at Chromium 159.0.8154.112 follows it | `host/images/src/avif/rgb.rs`'s arithmetic of floats and its choice between the two, after `src/{reformat,reformat_libyuv}.c` | BSD-2-Clause |
+| image (image-rs) | 0.25.10, as Chromium 159.0.8154.112 carries it | `host/images/src/bmp.rs` and `bmp/field.rs`, whose reading of headers, masks, runs and damaged files follows `src/codecs/bmp/decoder.rs` | MIT OR Apache-2.0; used under MIT |
+| jxl-rs | 0.8, as Chromium 159.0.8154.112 carries it | `host/images/src/jxl.rs` and `jxl`: how a file is read, the order and the arithmetic of what makes its samples, and the limits past which a file is none, after the crates `jxl` and `jxl_transforms`; the tables that ISO/IEC 18181-1 states are as they stand there | BSD-3-Clause |
+| "Perfect best blue noise" 32 by 32 (PBBN_32T, by DZgas) | as jxl-rs 0.8 carries it | `host/images/src/jxl/grain.bin` | CC BY, of a version that jxl-rs does not state; credited here and at the use |
+| web-platform-tests, `jpegxl/resources` | as Chromium 159.0.8154.112 carries it | the cases `wpt-` of `host/images/src/jxl/testdata/cases.txt`, whole and cut, and some of `host/net_stack/fuzz/corpus/jxl_decoder` | BSD-3-Clause |
 | libwebp, as Chromium carries it | 68dd1c3040d500f56fe7ffb754b1813fb64b5887, at Chromium 159.0.8154.112 | `host/images/src/webp`, whose arithmetic and reading of damaged and cut files follow `src/dec`, `src/dsp`, `src/utils` and `src/demux/demux.c`, and `tables.rs`, whose numbers are those files' | BSD-3-Clause, with its patent grant |
 | Zstandard (zstd, with its xxHash), as Chromium's DEPS pins it | 10da6ba6de05e29169261fa4b68eb99239f770dd, at Chromium 159.0.8154.112 | `host/compression/src/zstd` | BSD-3-Clause OR GPL-2.0-only; used under BSD-3-Clause |
 | serde_json_lenient | 0.2.4 (ec5b6e7782647f8e165e3d2e619dbe4541071cf7) | `host/net_stack/src/third_party/serde_json_lenient` | MIT OR Apache-2.0 |
@@ -88,7 +97,7 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 
 ### W3C drafts
 
-80 drafts of the CSS Working Group and other W3C groups, each
+81 drafts of the CSS Working Group and other W3C groups, each
 under the W3C Software and Document License, <https://www.w3.org/copyright/software-license-2023/>.
 Copyright © 2026 World Wide Web Consortium.
 
@@ -158,6 +167,7 @@ Copyright © 2026 World Wide Web Consortium.
 - Permissions, <https://w3c.github.io/permissions/> (fetched 2026-09-03)
 - Permissions Policy, <https://w3c.github.io/webappsec-permissions-policy/> (fetched 2026-09-03)
 - Reporting API, <https://w3c.github.io/reporting/> (fetched 2026-09-06)
+- Scroll-driven Animations Module Level 1, <https://drafts.csswg.org/scroll-animations-1/> (fetched 2026-12-28)
 - Secure Contexts, <https://w3c.github.io/webappsec-secure-contexts/> (fetched 2026-09-06)
 - Selectors Level 4, <https://drafts.csswg.org/selectors-4/> (fetched 2026-09-20)
 - Selectors Level 5, <https://drafts.csswg.org/selectors-5/> (fetched 2026-09-20)
@@ -1429,6 +1439,270 @@ constitute direct or contributory patent infringement, or inducement of
 patent infringement, then any patent rights granted to you under this License
 for these implementations of WebM shall terminate as of the date such
 litigation is filed.
+```
+
+### libaom
+
+```text
+Copyright (c) 2016, Alliance for Open Media. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in
+   the documentation and/or other materials provided with the
+   distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
+BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN
+ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+POSSIBILITY OF SUCH DAMAGE.
+```
+
+```text
+Alliance for Open Media Patent License 1.0
+
+1. License Terms.
+
+1.1. Patent License. Subject to the terms and conditions of this License, each
+     Licensor, on behalf of itself and successors in interest and assigns,
+     grants Licensee a non-sublicensable, perpetual, worldwide, non-exclusive,
+     no-charge, royalty-free, irrevocable (except as expressly stated in this
+     License) patent license to its Necessary Claims to make, use, sell, offer
+     for sale, import or distribute any Implementation.
+
+1.2. Conditions.
+
+1.2.1. Availability. As a condition to the grant of rights to Licensee to make,
+       sell, offer for sale, import or distribute an Implementation under
+       Section 1.1, Licensee must make its Necessary Claims available under
+       this License, and must reproduce this License with any Implementation
+       as follows:
+
+       a. For distribution in source code, by including this License in the
+          root directory of the source code with its Implementation.
+
+       b. For distribution in any other form (including binary, object form,
+          and/or hardware description code (e.g., HDL, RTL, Gate Level Netlist,
+          GDSII, etc.)), by including this License in the documentation, legal
+          notices, and/or other written materials provided with the
+          Implementation.
+
+1.2.2. Additional Conditions. This license is directly from Licensor to
+       Licensee.  Licensee acknowledges as a condition of benefiting from it
+       that no rights from Licensor are received from suppliers, distributors,
+       or otherwise in connection with this License.
+
+1.3. Defensive Termination. If any Licensee, its Affiliates, or its agents
+     initiates patent litigation or files, maintains, or voluntarily
+     participates in a lawsuit against another entity or any person asserting
+     that any Implementation infringes Necessary Claims, any patent licenses
+     granted under this License directly to the Licensee are immediately
+     terminated as of the date of the initiation of action unless 1) that suit
+     was in response to a corresponding suit regarding an Implementation first
+     brought against an initiating entity, or 2) that suit was brought to
+     enforce the terms of this License (including intervention in a third-party
+     action by a Licensee).
+
+1.4. Disclaimers. The Reference Implementation and Specification are provided
+     "AS IS" and without warranty. The entire risk as to implementing or
+     otherwise using the Reference Implementation or Specification is assumed
+     by the implementer and user. Licensor expressly disclaims any warranties
+     (express, implied, or otherwise), including implied warranties of
+     merchantability, non-infringement, fitness for a particular purpose, or
+     title, related to the material. IN NO EVENT WILL LICENSOR BE LIABLE TO
+     ANY OTHER PARTY FOR LOST PROFITS OR ANY FORM OF INDIRECT, SPECIAL,
+     INCIDENTAL, OR CONSEQUENTIAL DAMAGES OF ANY CHARACTER FROM ANY CAUSES OF
+     ACTION OF ANY KIND WITH RESPECT TO THIS LICENSE, WHETHER BASED ON BREACH
+     OF CONTRACT, TORT (INCLUDING NEGLIGENCE), OR OTHERWISE, AND WHETHER OR
+     NOT THE OTHER PARTY HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+2. Definitions.
+
+2.1. Affiliate.  "Affiliate" means an entity that directly or indirectly
+     Controls, is Controlled by, or is under common Control of that party.
+
+2.2. Control. "Control" means direct or indirect control of more than 50% of
+     the voting power to elect directors of that corporation, or for any other
+     entity, the power to direct management of such entity.
+
+2.3. Decoder.  "Decoder" means any decoder that conforms fully with all
+     non-optional portions of the Specification.
+
+2.4. Encoder.  "Encoder" means any encoder that produces a bitstream that can
+     be decoded by a Decoder only to the extent it produces such a bitstream.
+
+2.5. Final Deliverable.  "Final Deliverable" means the final version of a
+     deliverable approved by the Alliance for Open Media as a Final
+     Deliverable.
+
+2.6. Implementation.  "Implementation" means any implementation, including the
+     Reference Implementation, that is an Encoder and/or a Decoder. An
+     Implementation also includes components of an Implementation only to the
+     extent they are used as part of an Implementation.
+
+2.7. License. "License" means this license.
+
+2.8. Licensee. "Licensee" means any person or entity who exercises patent
+     rights granted under this License.
+
+2.9. Licensor.  "Licensor" means (i) any Licensee that makes, sells, offers
+     for sale, imports or distributes any Implementation, or (ii) a person
+     or entity that has a licensing obligation to the Implementation as a
+     result of its membership and/or participation in the Alliance for Open
+     Media working group that developed the Specification.
+
+2.10. Necessary Claims.  "Necessary Claims" means all claims of patents or
+      patent applications, (a) that currently or at any time in the future,
+      are owned or controlled by the Licensor, and (b) (i) would be an
+      Essential Claim as defined by the W3C Policy as of February 5, 2004
+      (https://www.w3.org/Consortium/Patent-Policy-20040205/#def-essential)
+      as if the Specification was a W3C Recommendation; or (ii) are infringed
+      by the Reference Implementation.
+
+2.11. Reference Implementation. "Reference Implementation" means an Encoder
+      and/or Decoder released by the Alliance for Open Media as a Final
+      Deliverable.
+
+2.12. Specification. "Specification" means the specification designated by
+      the Alliance for Open Media as a Final Deliverable for which this
+      License was issued.
+```
+
+### libyuv
+
+```text
+Copyright 2011 The LibYuv Project Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of Google nor the names of its contributors may
+    be used to endorse or promote products derived from this software
+    without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### libavif
+
+```text
+Copyright 2019 Joe Drago. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+this list of conditions and the following disclaimer in the documentation
+and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### jxl-rs
+
+```text
+Copyright (c) the JPEG XL Project Authors.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived from
+   this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### image
+
+```text
+MIT License
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ```
 
 ### Zstandard

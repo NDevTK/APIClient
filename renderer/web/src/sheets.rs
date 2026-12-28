@@ -40,7 +40,7 @@ use renderer_css::selector::Selectors;
 use renderer_css::sheet::{Reader, Sheet};
 use renderer_css::stand::Stands;
 use renderer_css::style::{Computed, Style};
-use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::node::{self, Change, Changes, Node};
 use renderer_dom::{Ids, Kind, QName, Tree, attributes, flag, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::encoding as sniffed;
@@ -49,7 +49,7 @@ use renderer_js::object::{Object, Row, tag};
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_layout::fields::PartName;
+use renderer_layout::fields::Part;
 use renderer_layout::lines::There;
 use renderer_layout::style::{PageFaces, TextStyle};
 use std::collections::HashMap;
@@ -79,18 +79,24 @@ pub struct Read {
     sets: Vec<Set>,
     /// The browser's own sheet. Its rows are found by its place, so all have the one.
     own: Option<Arc<Sheet>>,
-    /// The browser's rules alone, and those of shadow trees by the places of their sheets in memory and the size of the window.
+    /// The browser's rules alone, and those of shadow trees.
     browser: Option<Arc<Rules>>,
-    trees: HashMap<(Vec<Place>, [u32; 2]), Arc<Rules>, Seeded>,
+    trees: HashMap<OfTree, Arc<Rules>, Seeded>,
     /// What the units of fonts are, by the page's own faces, which stand before those of the system.
     fonts: HashMap<Arc<PageFaces>, Arc<Fonts>, Seeded>,
     layouts: Option<Arc<Mutex<Layouts>>>,
 }
 
+/// The places of its sheets in memory, and the size and the zoom of the window.
+type OfTree = (Vec<Place>, [u32; 2], u64);
+
 /// Texts and rows kept. A page that makes more has them read again.
 const SHEETS: usize = 1 << 14;
 const SETS: usize = 8;
 const TREES: usize = 1 << 12;
+
+/// A node, and what changed of it.
+type Changed = (Ref<Node>, Change);
 
 /// The styles of a world's document, as of one change of it.
 pub struct Styled {
@@ -713,6 +719,62 @@ fn taken(mem: &mut Mem) -> Vec<(Ref<Node>, Of)> {
     all.unwrap_or_default()
 }
 
+/// Each canvas of these trees and of the shadow trees in them that is not among all yet.
+fn canvases_in(store: &Store, mem: &Mem, mut open: Vec<Ref<Node>>, all: &mut Vec<Ref<Node>>) {
+    let name = QName::html(store.name("canvas"));
+    while let Some(root) = open.pop() {
+        let next = |at: &Ref<Node>| node::after(mem, root, *at).map(|next| next.0);
+        for r in std::iter::successors(Some(root), next) {
+            if mem.get(r).name() == name && !all.contains(&r) {
+                all.push(r);
+            }
+            open.extend(node::shadow(mem, r).some());
+        }
+    }
+}
+
+/// The world that runs has styles of its own for this document from now on, which are as far as these.
+pub fn part(mem: &mut Mem, styled: &Arc<Styled>) {
+    let mut all = taken(mem);
+    let own = Styled {
+        document: styled.document,
+        seen: styled.seen,
+        rules: styled.rules.clone(),
+        scopes: styled.scopes.clone(),
+        trees: styled.trees.clone(),
+        maker: styled.maker.clone(),
+        boxes: styled.boxes.apart(),
+        resolver: Mutex::new(held(&styled.resolver).clone()),
+        base: styled.base.clone(),
+        is_quirky: styled.is_quirky,
+        schemes: styled.schemes,
+        sizes: styled.sizes,
+        owners: styled.owners.clone(),
+        faces: styled.faces.clone(),
+        fonts: styled.fonts.clone(),
+        adopted: styled.adopted.clone(),
+        tree: styled.tree,
+        ids: Mutex::new(held(&styled.ids).of(styled.document)),
+        canvases: styled.canvases.clone(),
+    };
+    all.retain(|(of, _)| *of != styled.document);
+    all.push((styled.document, Of::Now(Arc::new(own))));
+    mem.keep_derived(Arc::new(All(all)));
+}
+
+/// A world that was forked from this one made these, of the document as it was then: they take the place of older ones.
+pub fn takes(mem: &mut Mem, styled: &Arc<Styled>) {
+    let mut all = taken(mem);
+    let own = all.iter_mut().find(|(of, _)| *of == styled.document);
+    if let Some((_, Of::Now(own))) = own
+        && !own.boxes.is_done()
+        && styled.seen.wrapping_sub(own.seen) < u32::MAX / 2
+    {
+        *own = styled.clone();
+    }
+    mem.keep_derived(Arc::new(All(all)));
+}
+
 /// The styles are made again, by what the path has for an answer then.
 pub fn forget(mem: &mut Mem) {
     let mut all = taken(mem);
@@ -728,6 +790,16 @@ pub fn forget(mem: &mut Mem) {
 /// What a park of the world has beside it: for each document that has styles how they stand to those of the last style change event.
 #[derive(Clone, Default, Debug)]
 pub struct Beside(pub Vec<(Ref<Node>, Stands)>);
+
+/// Whether the path is between two pieces of the layout of a document: a park lets go of the boxes that are made, so it waits for the last.
+pub fn is_between(mem: &Mem) -> bool {
+    let all = mem.derived::<All>();
+    let mut all = all.iter().flat_map(|all| &all.0);
+    all.any(|(document, of)| match of {
+        Of::Now(styled) => mem.stands(*document) && styled.boxes.is_between(),
+        Of::Before(_) => false,
+    })
+}
 
 /// Asked before the world is parked, which it changes nothing of.
 pub fn beside(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Beside {
@@ -802,19 +874,26 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     // Those of which nothing but their own style changed, apart.
     let (mut changed, mut restyled) = (None, Vec::new());
     if let Some(told) = told {
-        let (own, others): (Vec<_>, Vec<_>) = told.into_iter().partition(|(_, is_own)| *is_own);
-        let [own, others] = [own, others].map(|all| all.into_iter().map(|(r, _)| r).collect());
-        (changed, restyled) = (Some(others), own);
+        let is_own = |(_, what): &Changed| *what == Change::Style;
+        let (own, others): (Vec<_>, Vec<_>) = told.into_iter().partition(is_own);
+        restyled = own.into_iter().map(|(r, _)| r).collect();
+        changed = Some(others);
     }
     let tree = Changes::of_tree(mem, document);
     // The other trees may be gone, and have others in their places.
     let is_styled = changed.as_ref().is_some_and(Vec::is_empty);
     let ids = old.as_ref().filter(|old| old.tree == tree || is_styled);
-    let canvases = ids.map_or(Arc::default(), |old| old.canvases.clone());
+    let canvases = match (&old, &changed) {
+        _ if ids.is_some() => ids.expect("it is there").canvases.clone(),
+        (Some(old), Some(changed)) => Arc::new(old.canvases_since(interpreter.store, mem, changed)),
+        _ => Arc::default(),
+    };
     let ids = ids.map_or(Ids::default(), |old| held(&old.ids).of(document));
     let base = address::base_of(interpreter, mem, document);
     let base = text::whole(interpreter.store, mem, base).to_string();
-    let base = Base::of(&base, node::encoding(mem, document));
+    // Nothing in a sheet goes by the fragment, which a page may change often.
+    let base = base.split('#').next().expect("a first part");
+    let base = Base::of(base, node::encoding(mem, document));
     let is_quirky = mem.get(document).has(flag::QUIRKS);
     let schemes = scheme::of_page(interpreter.store, mem, document, sizes.prefers_dark);
     let faces = fonts::of_page(interpreter, mem);
@@ -838,7 +917,9 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             let base = base.map(Arc::new);
             let (used, owners) = sheets(interpreter, mem, document, base.as_ref());
             let environment = Environment {
-                viewport: sizes.view.map(f64::from),
+                viewport: sizes.viewport(),
+                zoom: sizes.zoom,
+                scale: sizes.scale,
                 quirks: is_quirky,
                 base: base.clone(),
                 fonts: fonts.clone(),
@@ -900,9 +981,9 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
                 Err(old) => held(&old.resolver).clone(),
             };
             if scopes.asks(interpreter.store.name("style")) {
-                changed.append(&mut restyled);
+                changed.extend(restyled.drain(..).map(|r| (r, Change::Style)));
             }
-            resolver.changed(changed);
+            resolver.changed(changed.into_iter().map(|(r, _)| r));
             resolver.restyled(restyled);
             for (root, renewed) in others {
                 resolver.restyles(mem, root, renewed);
@@ -977,7 +1058,7 @@ fn within(
     mem: &mut Mem,
     (document, base): (Ref<Node>, Option<&Arc<Base>>),
     sizes: Window,
-    old: Option<(&[Ref<Node>], &Styled)>,
+    old: Option<(&[Changed], &Styled)>,
 ) -> Vec<Within> {
     make_browsers(interpreter, sizes);
     // Each root with what is known of it.
@@ -996,7 +1077,7 @@ fn within(
                     && of.adopted == Adopted::of(interpreter.store, mem, of.root);
                 all.push((of.root, is_same.then(|| of.clone())));
             }
-            changed.to_vec()
+            changed.iter().map(|(r, _)| *r).collect()
         }
     };
     while let Some(at) = open.pop() {
@@ -1047,7 +1128,7 @@ fn tree_rules(interpreter: &mut Interpreter<'_>, used: Vec<Used>, window: Window
     let places: Vec<Place> = used.iter().map(place).collect();
     let made = || Arc::new(Rules::new(used, &media::machine(window)));
     trees
-        .entry((places, window.view))
+        .entry((places, window.view, window.zoom.to_bits()))
         .or_insert_with(made)
         .clone()
 }
@@ -1169,17 +1250,32 @@ impl Styled {
 
     pub fn canvases(&self, store: &Store, mem: &Mem) -> &[Ref<Node>] {
         self.canvases.get_or_init(|| {
-            let name = QName::html(store.name("canvas"));
-            let (mut all, mut open) = (Vec::new(), vec![self.document]);
-            while let Some(root) = open.pop() {
-                let next = |at: &Ref<Node>| node::after(mem, root, *at).map(|next| next.0);
-                for r in std::iter::successors(Some(root), next) {
-                    all.extend(Some(r).filter(|r| mem.get(*r).name() == name));
-                    open.extend(node::shadow(mem, r).some());
-                }
-            }
+            let mut all = Vec::new();
+            canvases_in(store, mem, vec![self.document], &mut all);
             all
         })
+    }
+
+    /// Those that there are once these nodes changed, if it was asked for them: one that is new stands in what had no style.
+    fn canvases_since(
+        &self,
+        store: &Store,
+        mem: &Mem,
+        changed: &[Changed],
+    ) -> OnceLock<Vec<Ref<Node>>> {
+        let Some(known) = self.canvases.get() else {
+            return OnceLock::new();
+        };
+        let is_there = |r: &Ref<Node>| mem.stands(*r) && is_connected(mem, *r);
+        let mut all: Vec<Ref<Node>> = known.iter().copied().filter(is_there).collect();
+        let resolver = held(&self.resolver);
+        let changed = changed.iter().map(|(r, _)| *r).filter(is_there);
+        let new = changed.flat_map(|r| {
+            let inside = node::children(mem, r).filter(|r| !resolver.has(*r));
+            inside.chain(node::shadow(mem, r).some())
+        });
+        canvases_in(store, mem, new.collect(), &mut all);
+        all.into()
     }
 
     pub fn rules(&self) -> &Rules {
@@ -1193,21 +1289,24 @@ impl Styled {
         mem: &Mem,
         root: Option<Ref<Node>>,
         (owners, adopted): (&[Ref<Node>], &[Ref<Object>]),
-        changed: &[Ref<Node>],
+        changed: &[Changed],
     ) -> bool {
         // A sheet that a script made says so by the document it was made in.
-        if !adopted.is_empty() && changed.contains(&self.document) {
+        if !adopted.is_empty() && changed.iter().any(|(r, _)| *r == self.document) {
             return true;
         }
-        let is_of = |r: &Ref<Node>| Some(*r) == root || shadow::tree_of(mem, *r) == root;
-        let changed: Vec<Ref<Node>> = changed.iter().copied().filter(is_of).collect();
+        let is_of = |r: Ref<Node>| Some(r) == root || shadow::tree_of(mem, r) == root;
+        let changed = changed.iter().filter(|(r, _)| is_of(*r));
+        let changed: HashMap<Ref<Node>, Change> = changed.copied().collect();
         let resolver = held(&self.resolver);
         let is_reached = |r: &Ref<Node>| {
             if !mem.stands(*r) {
                 return true;
             }
+            // It stands elsewhere only where the children of what it is in are others.
             let mut around = std::iter::successors(Some(*r), |r| mem.get(*r).parent().some());
-            around.any(|r| changed.contains(&r)) || !is_connected(mem, *r)
+            let is_moved = around.any(|r| changed.get(&r) == Some(&Change::Tree));
+            is_moved || changed.contains_key(r) || !is_connected(mem, *r)
         };
         // An element with a style stood there before, and what is in it.
         let may_have = |r: &Ref<Node>| {
@@ -1221,7 +1320,7 @@ impl Styled {
             false
         };
         let holds = |r: &Ref<Node>| owners.contains(&mem.get(*r).parent());
-        owners.iter().any(is_reached) || changed.iter().any(|r| holds(r) || may_have(r))
+        owners.iter().any(is_reached) || changed.keys().any(|r| holds(r) || may_have(r))
     }
 
     /// `Resolver::take_told`, once all changes are followed up.
@@ -1292,18 +1391,24 @@ impl Styled {
         maker.alone(store, Some(&outer), None, own)
     }
 
-    /// That of a part of a control, by the name of its pseudo-element, in a box that has the other style.
+    /// That of a part of a control in these states, in a box that has the other style.
     pub fn part(
         &self,
         answers: &Answers<'_>,
         element: Ref<Node>,
-        (pseudo, name): PartName,
+        (part, states): (&Part, u8),
         around: &Arc<Style>,
     ) -> Arc<Style> {
         let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
-        let name = pseudo.with(answers.states.store.name(name).0);
+        let name = part.name.0.with(answers.states.store.name(part.name.1).0);
         let of = self.matching(answers);
-        resolver.pseudo_in(&mut maker, &self.scopes, of, (element, around), name)
+        resolver.pseudo_in(
+            &mut maker,
+            &self.scopes,
+            of,
+            (element, around),
+            (name, states, part.own.as_ref()),
+        )
     }
 
     /// See `Resolver::within`.
@@ -1374,7 +1479,10 @@ impl Styled {
         let resolver = held(&self.resolver);
         let mut own = std::iter::successors(Some(element), |r| shadow::around(store, mem, *r));
         let is_none = |r: Ref<Node>| {
-            let is_none = |style: &Arc<Style>| motion::is_none(style);
+            let is_none = |style: &Arc<Style>| match r == element {
+                true => motion::is_none(style),
+                false => motion::hides(store, mem, r, style),
+            };
             resolver.shown(r).is_some_and(is_none)
                 && (r != element || resolver.plain(r).is_some_and(is_none))
                 && !staying.contains(&r)
@@ -1417,6 +1525,24 @@ impl Styled {
         }
     }
 
+    /// css-pseudo-4 §3.5 Cascading and Per-Element Highlight Styles: the style of the `::selection` of an element that has its own, with whether a
+    /// rule about it says the colour of the text and that of the ground. None where none is about it.
+    pub fn selection(
+        &self,
+        answers: &Answers<'_>,
+        element: Ref<Node>,
+    ) -> Option<(Arc<Style>, [bool; 2])> {
+        let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        let name = Pseudo::Selection;
+        if !resolver.has_pseudo(element, name) {
+            return None;
+        }
+        let said = resolver.declares(&self.scopes, element, name, ["color", "background-color"]);
+        let of = self.matching(answers);
+        let style = resolver.pseudo(&mut maker, &self.scopes, of, element, (name, 0));
+        Some((style, said))
+    }
+
     /// Whether a rule is about the `::first-letter` of an element that has its style.
     pub fn has_letter(&self, element: Ref<Node>) -> bool {
         held(&self.resolver).has_pseudo(element, Pseudo::FirstLetter)
@@ -1430,7 +1556,7 @@ impl Styled {
         around: &Arc<Style>,
     ) -> Arc<Style> {
         let (resolver, mut maker) = (held(&self.resolver), held(&self.maker));
-        let (of, name) = (self.matching(answers), (Pseudo::FirstLetter, 0));
+        let (of, name) = (self.matching(answers), ((Pseudo::FirstLetter, 0), 0, None));
         resolver.pseudo_in(&mut maker, &self.scopes, of, (element, around), name)
     }
 

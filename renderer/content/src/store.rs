@@ -297,6 +297,7 @@ known! {
     HEADER = "header",
     HGROUP = "hgroup",
     HR = "hr",
+    HREF = "href",
     HTML = "html",
     I = "i",
     IFRAME = "iframe",
@@ -573,6 +574,11 @@ impl Store {
     pub fn sources_of(&self, digest: u64) -> Vec<u32> {
         let indexes = self.indexes();
         indexes.digests.get(&digest).cloned().unwrap_or_default()
+    }
+
+    /// The source of this number, if so many were put here.
+    pub fn find_source(&self, source: u32) -> Option<&Source> {
+        self.sources.find(source)
     }
 
     pub fn source(&self, source: u32) -> &Source {

@@ -86,8 +86,31 @@ function ofMlflow(root) {
   return [...all.values()];
 }
 
+/* The endpoints of TensorBoard: the routes of its core, and those of each plugin under the plugin's name. A route states no method, and takes any. */
+function ofTensorBoard(root) {
+  const all = [];
+  for (const name of readdirSync(join(root, 'plugins')).filter((of) => !of.includes('.')).sort()) {
+    const file = readdirSync(join(root, 'plugins', name)).find((of) => /_plugin\.py$/.test(of));
+    if (!file) continue;
+    const text = readFileSync(join(root, 'plugins', name, file), 'utf8');
+    const other = (of) => { const at = join(root, 'plugins', name, of); return existsSync(at) ? readFileSync(at, 'utf8') : ''; };
+    const called = /^PLUGIN_NAME = "([^"]+)"/m.exec(other('metadata.py') + other('debug_data_provider.py'))?.[1];
+    const routes = /def get_plugin_apps\(self\)[^]*?\n {8}\}/.exec(text)?.[0] ?? '';
+    for (const [, spelled, constant, handler] of routes.matchAll(/^ {12}(?:"([^"]+)"|([A-Z_]+)): (\S+)/gm)) {
+      const route = spelled ?? new RegExp(`^${constant} = "([^"]+)"`, 'm').exec(text)[1];
+      if (name === 'core' ? /^\/data\//.test(route) : handler.startsWith('self.')) all.push(['*', name === 'core' ? route : `/data/plugin/${called}${route}`, false]);
+    }
+  }
+  all.push(['*', '/data/plugins_listing', false], ['*', '/data/plugin_entry.html', false]);
+  if (all.length < 40) die(`${root} states ${all.length} endpoints`);
+  return all;
+}
+
 /* Each app: its archives, by their addresses and SHA-256, with the parts of each that are wanted; the site as its server gives it, made in
- * `site` of what they hold; where its page is, if not at the root; its endpoints; and which paths are of its API. */
+ * `site` of what they hold; where its page is, if not at the root; its endpoints; which paths are of its API; and, where its scripts put an
+ * address together of other parts than a base and a path, how they spell one: the texts, of which the first that is there says where.
+ * `open`: what its server answers whoever is not signed in, before all else: without it a front end shows that its server is down, and nobody
+ * sees that to whom the server answers. It is part of the measure, so each says where it was taken from. */
 export const APPS = {
   'open-webui': {
     archives: [[
@@ -97,6 +120,16 @@ export const APPS = {
     ]],
     site: (of, site) => cpSync(join(of, 'open_webui/frontend'), site, { recursive: true }),
     endpoints: (of) => ofFastApi(join(of, 'open_webui')),
+    /* `get_app_config` in open_webui/main.py of the archive, for nobody who is signed in, with the defaults of a new instance. */
+    open: {
+      '/api/config': {
+        status: true, name: 'Open WebUI', version: '0.14.3', default_locale: '', i18n: {}, oauth: { providers: {}, auto_redirect: false },
+        features: {
+          slim: false, auth_sessions: true, tether: false, auth: true, auth_trusted_header: false, enable_signup_password_confirmation: false,
+          enable_ldap: false, enable_signup: true, enable_login_form: true, enable_websocket: true,
+        },
+      },
+    },
     api: /^\/(api|ollama|openai|oauth)\//,
   },
   airflow: {
@@ -129,6 +162,21 @@ export const APPS = {
       writeFileSync(page, readFileSync(page, 'utf8').replace('<base />', '<base href="/admin/" />'));
     },
     endpoints: (of) => ofJson(join(of, 'specs-16.0.1/package/dist/openapi.json')),
+    /* The archives have no server: the members are those that `hydrate` of the app's store reads from the two, with what a new instance has for
+     * each: no name of its own, no other provider than its own, and nobody registers. */
+    open: {
+      '/server/info': {
+        data: {
+          project: {
+            project_name: 'Directus', project_descriptor: null, project_logo: null, project_color: '#6644FF', default_appearance: 'auto',
+            default_theme_light: null, default_theme_dark: null, theme_light_overrides: null, theme_dark_overrides: null, default_language: 'en-US',
+            public_foreground: null, public_background: null, public_favicon: null, public_note: null, custom_css: null,
+            public_registration: false, public_registration_verify_email: true,
+          },
+        },
+      },
+      '/auth?sessionOnly': { data: [], disableDefault: false },
+    },
     api: /^\/(?!admin\/)/,
   },
   /* Vue of another making, whose API is a class of the client that its server's description was made into. */
@@ -142,6 +190,14 @@ export const APPS = {
     endpoints: (of) => {
       const text = readFileSync(join(of, 'nocodb-sdk-0.301.3/package/build/module/lib/Api.js'), 'utf8');
       return text.split('@request ').slice(1).map((of) => [...of.match(/^([A-Z]+):(\S+)/).slice(1), /^\s*body:/m.test(of)]);
+    },
+    /* The archives have no server: the members are those that the front end reads of `appInfo`, as an instance has them whose first user is there. */
+    open: {
+      '/api/v1/db/meta/nocodb/info': {
+        authType: 'jwt', baseHasAdmin: true, firstUser: false, type: 'rest', env: '_noco', googleAuthEnabled: false, githubAuthEnabled: false,
+        oidcAuthEnabled: false, oidcProviderName: null, oneClick: false, connectToExternalDB: true, version: '0.301.3', defaultLimit: 25,
+        ncMin: false, ncMaxAttachmentsAllowed: 10, ncAttachmentFieldSize: 20971520, ncSiteUrl: 'https://app.test', inviteOnlySignup: false,
+      },
     },
     api: /^\/(?!dashboard\/)/,
   },
@@ -159,6 +215,23 @@ export const APPS = {
     endpoints: (of) => ofMlflow(join(of, 'mlflow')),
     /* Its users and roles are a plugin's, and its assistant is a server of its own. */
     api: /^\/(ajax-api\/\d\.0\/(?!mlflow\/(users|roles|assistant|skills)\b)|graphql|get-artifact|model-versions|version|health)\b/,
+  },
+  /* Angular beside Polymer, in one script. */
+  tensorboard: {
+    archives: [[
+      'https://files.pythonhosted.org/packages/f5/f7/65a91a8844ff818e5020cc6399264c8892c776d8f5a66aa5801bda960c6c/tensorboard-2.22.0-py3-none-any.whl',
+      'ae3fd7746625789a96376b9b64118d2746f5fefe608d09b87f1f0df9a0886f34',
+      ['tensorboard/webfiles.zip', 'tensorboard/plugins/*'],
+    ]],
+    site: (of, site) => {
+      if (spawnSync('unzip', ['-q', join(of, 'tensorboard/webfiles.zip'), '-d', site], { stdio: 'inherit' }).status !== 0) die('its files were not unpacked');
+    },
+    endpoints: (of) => ofTensorBoard(join(of, 'tensorboard')),
+    api: /^\/data\//,
+    spells: (path) => {
+      const [, plugin, route] = /^\/data\/plugin\/([^/]+)(\/.*)$/.exec(path) ?? [];
+      return plugin ? [`"${plugin}","${route}"`, path.slice(1), `"${route}"`] : [path.slice(1)];
+    },
   },
 };
 

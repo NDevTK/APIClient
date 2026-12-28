@@ -18,7 +18,7 @@ use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use renderer_css::style::Style;
-use renderer_dom::node::Changes;
+use renderer_dom::node::{Change, Changes};
 use renderer_dom::{Node, QName, attributes};
 use renderer_heap::Ref;
 use renderer_js::text;
@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 /// What a rule asks, each with a declaration that nothing else has.
-const SELECTORS: [&str; 51] = [
+const SELECTORS: [&str; 70] = [
     ".a:has(.b) .c",
     ".b:has(> .c) + *",
     "p:is(:where(.a):has(.c) *)",
@@ -59,6 +59,18 @@ const SELECTORS: [&str; 51] = [
     "div:has(> .a) .b",
     "p:has(+ .b)",
     ".a:has(~ .c) span",
+    ".a.b:has(+ * .c) > :first-child > *",
+    "p:has(~ div .a) + *",
+    ":has(+ .c) .b:has(~ .a)",
+    ".c:has(~ * :disabled)",
+    ".a:has(:empty) .b",
+    "p:has(> .c:first-child)",
+    "div:has(.a:not(.b)) span",
+    ":has(> .b + .c) > .a",
+    ".b:has(input:disabled) *",
+    "div:has([data-k=v]) .c",
+    "div:has(> :nth-child(2 of .b))",
+    "p:has(:is(.a, #x) > *) + .c",
     ":lang(en) p",
     ":dir(rtl)",
     ":dir(rtl) + .a",
@@ -78,6 +90,13 @@ const SELECTORS: [&str; 51] = [
     "[title] [data-k]",
     "body.a *",
     "html.b .c",
+    ".a > * > .b",
+    ".a + * > * > .c",
+    ".a > .b + .c > *",
+    ":first-child > :first-child > *",
+    ".b:has(.c) ~ * > * > *",
+    ".a > .b > * > * > * > *",
+    ".a:has(+ * .c) > * > :last-child",
 ];
 
 /// A third of the rules, so that one does not hide that another was not asked again.
@@ -168,7 +187,8 @@ fn styles_follow_changes() {
             seen = Changes::count(&page.world.mem, page.document);
             let asks = rules.asks(page.store.name("style"));
             let nodes = nodes.into_iter();
-            let (own, others): (Vec<_>, Vec<_>) = nodes.partition(|(_, is_own)| *is_own && !asks);
+            let (own, others): (Vec<_>, Vec<_>) =
+                nodes.partition(|(_, what)| *what == Change::Style && !asks);
             resolver.changed(others.into_iter().map(|(r, _)| r));
             resolver.restyled(own.into_iter().map(|(r, _)| r));
             let mut elements = page.elements();

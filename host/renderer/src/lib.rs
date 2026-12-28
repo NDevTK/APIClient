@@ -12,8 +12,8 @@ pub use requests::{Answer, Asked, Comes, Reply};
 
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
-use apiclient_messages::records::Long;
-use apiclient_messages::visit::{Content, Opens};
+use apiclient_messages::records::{Compose, Long};
+use apiclient_messages::visit::{Content, Input, Opens, Size, Stores, Window};
 use apiclient_messages::windows::{Navigable, Posted};
 use apiclient_messages::{Bytes, Document, Paths, Request, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
@@ -126,6 +126,43 @@ impl Renderer {
         document
     }
 
+    /// Has it show the picker of this number, which this page said, in a window of this size. The number of its document.
+    pub fn shows_picker(&mut self, page: Document, at: u32, picker: u32, size: Size) -> Document {
+        self.last += 1;
+        let document = Document(self.last);
+        self.say(&ToRenderer::Picker {
+            document,
+            page,
+            at,
+            picker,
+            size,
+        });
+        document
+    }
+
+    /// The `about:blank` in the window that a document of the page opened has a number from now on, which this is: see `Input::Stands`.
+    pub fn stands(
+        &mut self,
+        page: Document,
+        at: u32,
+        window: Navigable,
+        sizes: Window,
+    ) -> Document {
+        self.last += 1;
+        let document = Document(self.last);
+        let input = Input::Stands {
+            document,
+            window,
+            sizes,
+        };
+        self.say(&ToRenderer::Input {
+            document: page,
+            at,
+            input,
+        });
+        document
+    }
+
     fn finds(&mut self, document: Document, opens: &Opens) {
         self.pieces(&opens.bytes(), |bytes, last| ToRenderer::Opens {
             document,
@@ -134,16 +171,18 @@ impl Renderer {
         });
     }
 
-    /// Gives a document the next of its bytes, which came so many milliseconds after its page began. `last`: nothing comes behind them.
-    pub fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: bool) {
-        if bytes.is_empty() && !last {
+    /// Gives a document the next of its bytes, which came so many milliseconds after its page began. `last`: nothing comes behind them,
+    /// and all were so many before their codings.
+    pub fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: Option<u64>) {
+        if bytes.is_empty() && last.is_none() {
             return;
         }
         self.pieces(bytes, |bytes, is_end| ToRenderer::Body {
             document,
             at,
             bytes,
-            last: last && is_end,
+            last: last.is_some() && is_end,
+            length: last.filter(|_| is_end).unwrap_or(0),
         });
     }
 
@@ -171,6 +210,35 @@ impl Renderer {
         self.pieces(&posted.bytes(), |bytes, last| ToRenderer::Posted {
             document,
             at,
+            bytes,
+            last,
+        });
+    }
+
+    /// Tells a document what its origin's stores have by another.
+    pub fn stores(&mut self, document: Document, at: u32, stores: &Stores) {
+        self.pieces(&stores.bytes(), |bytes, last| ToRenderer::Stores {
+            document,
+            at,
+            bytes,
+            last,
+        });
+    }
+
+    /// Brings a document a text that the person pastes.
+    pub fn pastes(&mut self, document: Document, at: u32, text: &str) {
+        self.pieces(text.as_bytes(), |bytes, last| ToRenderer::Pasted {
+            document,
+            at,
+            bytes,
+            last,
+        });
+    }
+
+    /// Has the page's own code make a request of a record again.
+    pub fn composes(&mut self, document: Document, compose: &Compose) {
+        self.pieces(&compose.bytes(), |bytes, last| ToRenderer::Compose {
+            document,
             bytes,
             last,
         });

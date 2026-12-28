@@ -5,24 +5,23 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use apiclient_messages::visit::{Owner, Size, Target, Window, Within};
+use apiclient_messages::visit::{NavigationType, Owner, Size, Target, Window, Within, Zoom};
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Cache, FrameOf, List, Policy, Request, Str};
 use apiclient_net::Header;
 use apiclient_renderer::Asked;
 use apiclient_zone::egress_policy::DocRecord;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_referrer};
-use csp::sandbox::{Flags, both};
-use fetch_metadata::Origin;
+use csp::permissions::{Attributes, Inherited, Policy as Permissions, To};
+use csp::sandbox::Flags;
+use fetch_metadata::{Origin, potentially_trustworthy};
 use mime_sniff::Comes;
 use url::Url;
 
 use super::{PageId, Root};
-use crate::fetch::{
-    DocumentRecord, Outcome, Response, computed_type, get, is_attachment, isomorphic,
-};
-use crate::fetch::{origin_of_url, serialized_origin, site_of_origin, stated_policy};
-use crate::{data_url, visit};
+use crate::fetch::{DocumentRecord, Outcome, Response, computed_type, get, isomorphic};
+use crate::fetch::{address_of, origin_of_url, serialized_origin, site_of_origin, stated_policy};
+use crate::{data_url, embedder_policy, visit};
 
 /// What stands around a document that a frame shows. Its clones are one.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -34,8 +33,8 @@ pub struct Around {
     pub window: Navigable,
     /// The origins of the documents around it, the innermost first.
     pub origins: Arc<[Origin]>,
-    /// The words that all sandboxes around it allow, or none where it is in none.
-    pub sandbox: Option<String>,
+    /// What all sandboxes around it forbid.
+    pub sandbox: Flags,
     /// §7.3.1 "target name".
     pub name: String,
     /// The origin that 'self' is in the policies that the document has from the one around it, or empty where it has its own.
@@ -50,7 +49,7 @@ pub struct Framed {
     pub base: String,
     pub top_level_site: String,
     /// The content box of its container, and what the document has of that.
-    pub sized: (Size, Owner),
+    pub sized: (Size, Zoom, Owner),
 }
 
 /// What a request for the document of a frame led to in no renderer of its container.
@@ -74,8 +73,13 @@ pub enum Came {
     /// Nothing is shown: a frame that is refused, or that no server answered, is loaded, and in no other way to be told from one of another
     /// origin (measured, Chrome 159).
     Nothing,
-    /// The frame keeps the document that it has: HTML §7.4.2.2 has a 204 or a 205 go nowhere, and an attachment is kept as a file.
+    /// The frame keeps the document that it has: HTML §7.4.2.2 has a 204 or a 205 go nowhere.
     Stays,
+    /// So it does here, and this is a file for the person.
+    ///
+    /// Residual. Not covered: a file that is written as it comes, for the body of a frame's document is had whole. The next diff builds: such a
+    /// body as a stream. Absence shows as: a large file by a hidden frame that is seen only once all of it came.
+    File(Response),
 }
 
 /// HTML §7.1.1 "serialization of an origin", as a page sees it.
@@ -98,12 +102,22 @@ fn refuses(headers: &[Header], url: &Url, around: &[Origin]) -> bool {
         reported: "",
         options: &of("X-Frame-Options"),
     };
-    let address = |origin: &Origin| match origin {
-        Origin::Opaque(_) => None,
-        origin => Url::parse(&serialized_origin(origin), None),
-    };
-    let around: Vec<Option<Url>> = around.iter().map(address).collect();
+    let around: Vec<Option<Url>> = around.iter().map(address_of).collect();
     stated.framed(Some(url), &around).refuses
+}
+
+/// What a response states: its policies, its header `Permissions-Policy`, and what its document may use by that.
+type Stated = (Vec<(bool, String)>, String, Permissions);
+
+/// What a document with this policy withholds from one of the origin `to` that a frame of it is to show.
+pub fn hands_down(of: &Permissions, frame: &FrameOf, to: To<'_>) -> Inherited {
+    let declared = Url::parse(&frame.declared, None);
+    let attributes = Attributes {
+        allow: &frame.allow,
+        allows_full_screen: frame.allows_full_screen,
+        declared: declared.as_ref(),
+    };
+    of.hands_down(&attributes, to)
 }
 
 /// Who asks for the document of a frame, by the zone's records.
@@ -111,6 +125,8 @@ pub struct Container<'a> {
     pub page: PageId,
     /// The document that asks, which is of the origin of the one that has the container.
     pub record: &'a DocumentRecord,
+    /// What a sandbox forbids the outermost document that this one is in. What is between that and the frame is in what the renderer says.
+    pub sandbox: Flags,
     /// What is around the outermost document of the page that this one is in, where a frame shows that.
     pub around: Option<&'a Around>,
     /// The origins of that document and of those around it, the innermost first.
@@ -164,13 +180,13 @@ impl Going {
 impl Container<'_> {
     /// What stands around the document that this request led to.
     fn holds(&self, request: Request, frame: &FrameOf) -> Around {
-        let sandbox = self.around.and_then(|of| of.sandbox.as_deref());
+        let own = Flags::held(frame.sandbox);
         Around {
             page: self.page,
             request,
             window: frame.window,
             origins: self.origins.clone(),
-            sandbox: both(sandbox, frame.sandbox.as_deref()),
+            sandbox: own.with(self.sandbox),
             name: frame.name.to_string(),
             own: String::new(),
         }
@@ -183,25 +199,29 @@ impl Container<'_> {
             Outcome::Declined(_) => return Came::Near(outcome),
             _ => return Came::Nothing,
         };
-        if matches!(response.status, 204 | 205) || is_attachment(&response.headers) {
-            return Came::Stays;
-        }
         let frame = asked.frame.as_ref().expect("it is for a frame");
         let mut around = self.holds(asked.request, frame);
+        if visit::is_file(&response) {
+            let may = around.sandbox.may_download() && (200..300).contains(&response.status);
+            return if may {
+                Came::File(response)
+            } else {
+                Came::Stays
+            };
+        }
+        if matches!(response.status, 204 | 205) {
+            return Came::Stays;
+        }
         let url = response.url_list.last().expect("it has one").clone();
         let url = Url::parse(&url, None).expect("the zone asked for it");
         let policies = visit::policies(&response.headers);
-        let is_enforced = |of: &&(bool, String)| of.0;
-        let enforced = policies.iter().filter(is_enforced);
-        let enforced = enforced.flat_map(|(_, header)| csp::split(header));
-        for own in enforced
-            .filter_map(csp::Policy::parse)
-            .filter_map(|of| of.sandbox())
-        {
-            around.sandbox = both(around.sandbox.as_deref(), Some(&own));
-        }
-        let is_alone = Flags::of(around.sandbox.as_deref()).is_alone();
+        let permissions = visit::permissions(&response.headers);
+        around.sandbox = around.sandbox.with(visit::sandbox(&policies));
+        let is_alone = around.sandbox.is_alone();
         let own = origin_of_url(&url);
+        if !self.may_embed(&response, &own) {
+            return Came::Nothing;
+        }
         if !is_alone && own == self.record.origin {
             return Came::Near(Outcome::Response(response));
         }
@@ -213,7 +233,27 @@ impl Container<'_> {
         if refuses(&response.headers, &url, &around.origins) {
             return Came::Nothing;
         }
-        self.framed((around, policies), origin, response, String::new())
+        let permits = self.permits(frame, &origin, &permissions);
+        let of = (policies, permissions, permits);
+        self.framed(asked, (around, of), origin, response, String::new())
+    }
+
+    /// Whether a document of this origin in the container is a secure context.
+    fn is_secure(&self, origin: &Origin) -> bool {
+        self.record.is_secure && potentially_trustworthy(origin)
+    }
+
+    /// HTML §7.1.4.2 "check a navigation response's adherence to its embedder policy", and what who serves the document says of such pages.
+    fn may_embed(&self, response: &Response, origin: &Origin) -> bool {
+        let policy = self.record.embedder;
+        let own = embedder_policy::Response {
+            headers: &response.headers,
+            origin,
+            is_credentialed: true,
+        };
+        !policy.isolates()
+            || embedder_policy::stated(&response.headers, self.is_secure(origin)).isolates()
+                && embedder_policy::may_have((&self.record.origin, policy), &own, true)
     }
 
     /// What comes of an address that no server is asked for: a `data:` one, or `about:srcdoc`, whose text the container's renderer gives.
@@ -241,6 +281,7 @@ impl Container<'_> {
         };
         let headers = vec![kind];
         let policy = super::requests::stated(asked).unwrap_or(self.record.referrer_policy);
+        let length = body.len() as u64;
         let response = Response {
             status: 200,
             status_text: b"OK".to_vec(),
@@ -253,6 +294,9 @@ impl Container<'_> {
             referrer: request_referrer(&by.url, policy, &asked.address)
                 .filter(|_| !matches!(by.origin, Origin::Opaque(_))),
             violates: Box::default(),
+            is_posted: false,
+            timing: crate::fetch_timing::FetchTiming::now(),
+            length,
         };
         let base = if is_srcdoc || is_blank {
             by.url.clone()
@@ -260,14 +304,27 @@ impl Container<'_> {
             String::new()
         };
         // §7.3.2.1 "determine the origin": that of who sent the frame there.
-        let origin = match is_blank && !Flags::of(around.sandbox.as_deref()).is_alone() {
+        let origin = match is_blank && !around.sandbox.is_alone() {
             true => by.origin.clone(),
             false => Origin::Opaque(opaque),
         };
         let policies = asked.guards.iter();
         let policies = policies.map(|(is_enforced, _, policy)| (*is_enforced, policy.clone()));
-        let around = (around, policies.collect());
-        self.framed(around, origin, response, base)
+        let permits = self.permits(frame, &origin, "");
+        let of = (policies.collect(), String::new(), permits);
+        self.framed(asked, (around, of), origin, response, base)
+    }
+
+    /// Permissions Policy §9.6, of a document of this origin with this header.
+    fn permits(&self, frame: &FrameOf, origin: &Origin, header: &str) -> Permissions {
+        let own = address_of(origin);
+        let to = match &own {
+            _ if *origin == self.record.origin => To::Own,
+            Some(own) => To::Of(own),
+            None => To::Opaque,
+        };
+        let withheld = hands_down(&self.record.permissions, frame, to);
+        Permissions::new(withheld, own, header)
     }
 
     /// What 'self' is in the policies of the document with the container.
@@ -282,7 +339,8 @@ impl Container<'_> {
 
     fn framed(
         &self,
-        (around, policies): (Around, Vec<(bool, String)>),
+        asked: &Asked,
+        (around, (policies, permissions, permits)): (Around, Stated),
         origin: Origin,
         response: Response,
         base: String,
@@ -297,16 +355,34 @@ impl Container<'_> {
             true => stated_policy(&response.headers).unwrap_or_default(),
             false => self.record.referrer_policy,
         };
+        // Nor has one that no response brought another than who sent the frame there.
+        let is_brought = super::requests::is_served(&response.url_list[0]);
+        let is_secure = self.is_secure(&origin);
+        let embedder = match is_brought {
+            true => embedder_policy::stated(&response.headers, is_secure),
+            false => self.by.unwrap_or(self.record).embedder,
+        };
+        let sandbox = around.sandbox;
         let is_alone = matches!(origin, Origin::Opaque(_));
         let is_cross_site = self.is_cross_site || is_alone || site_of_origin(&origin) != top;
-        // No response brought what the address itself has.
-        let is_brought = super::requests::is_served(&response.url_list[0]);
         let document = visit::Document {
+            timing: response
+                .timing
+                .told(&response.url_list, &response.headers, true),
+            began: response.timing.began(),
+            how: match asked.cache {
+                Cache::NoCache => NavigationType::Reloads,
+                _ => NavigationType::Navigates,
+            },
+            length: response.length,
             status: if is_brought { response.status } else { 0 },
             referrer: response.referrer.unwrap_or_default(),
             refresh: isomorphic(&get(&response.headers, "Refresh").unwrap_or_default()),
             policies,
-            is_apart: false,
+            permissions,
+            opener_policy: crate::opener_policy::Policy::UnsafeNone,
+            // None in another renderer is, without a word of the page's for it.
+            is_isolated: false,
             record: DocumentRecord {
                 name: self.record.name.clone(),
                 url: response.url_list.last().expect("it has one").clone(),
@@ -318,6 +394,10 @@ impl Container<'_> {
                 },
                 is_worker: false,
                 is_cross_site,
+                sandbox,
+                embedder,
+                is_secure,
+                permissions: Arc::new(permits),
             },
             computed_type: response.computed_type,
             body: response.body,
@@ -328,7 +408,7 @@ impl Container<'_> {
             document,
             base,
             top_level_site: top,
-            sized: (Window::COMMON.page, Owner::NONE),
+            sized: (Window::COMMON.page, Zoom::ONE, Owner::NONE),
         }))
     }
 }
@@ -341,17 +421,15 @@ impl TryFrom<&Framed> for Within {
         let origins = of.around.origins.iter();
         let origins = origins.map(|origin| Str::new(shown(origin)));
         let around: Option<Vec<_>> = origins.collect();
-        let sandbox = of.around.sandbox.as_deref().map(Str::new);
         Ok(Within {
             around: List::new(around.ok_or(())?).ok_or(())?,
             // Whoever begins the document has them.
             windows: List::new(Vec::new()).ok_or(())?,
-            others: List::new(Vec::new()).ok_or(())?,
-            sandbox: match sandbox {
-                Some(words) => Some(words.ok_or(())?),
-                None => None,
-            },
+            sandbox: of.around.sandbox.into(),
+            withheld: of.document.record.permissions.withheld().parts(),
             is_cross_site: of.document.record.is_cross_site,
+            // Whoever has the page's tab says it.
+            opens_alone: true,
             site: Str::new(&of.top_level_site[..]).ok_or(())?,
             base: Str::new(&of.base[..]).ok_or(())?,
             own: Str::new(&of.around.own[..]).ok_or(())?,

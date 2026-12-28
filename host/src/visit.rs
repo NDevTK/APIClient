@@ -1,6 +1,8 @@
 //! The person's visit of an address: the request that asks for its document, and what came of it.
 
 use apiclient_messages::Credentials;
+use apiclient_messages::timing::Timing;
+use apiclient_messages::visit::NavigationType;
 use apiclient_net::Header;
 use apiclient_net_stack::json_object;
 use std::sync::Arc;
@@ -9,12 +11,16 @@ use std::time::Instant;
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, DocRecord, Driven, Pinned, Reach, Role};
 use apiclient_zone::request_referrer::ReferrerPolicy;
-use fetch_metadata::{Destination, Mode};
+use csp::permissions::{Inherited, Policy as Permissions};
+use csp::sandbox::Flags;
+use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
+use mime_sniff::Comes;
 use url::Url;
 
+use crate::embedder_policy;
 use crate::fetch::{
-    DocumentRecord, FetchRequest, Outcome, Response, UNASKED_REDIRECT, get, is_attachment,
-    isomorphic, origin_of_url, stated_policy,
+    DocumentRecord, FetchRequest, Outcome, Response, UNASKED_REDIRECT, address_of, get,
+    is_attachment, isomorphic, origin_of_url, stated_policy,
 };
 use crate::opener_policy;
 
@@ -35,6 +41,7 @@ pub struct To<'a> {
 }
 
 /// What a form that a page submits sends with the address.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Form {
     pub method: String,
     pub headers: Vec<(String, String)>,
@@ -87,7 +94,6 @@ pub fn request(to: To<'_>) -> FetchRequest {
             true => Actor::Tool,
             false => Actor::Page,
         },
-        unsafe_request: false,
         use_cors_preflight: false,
         integrity: String::new(),
         not_before: Instant::now(),
@@ -102,6 +108,36 @@ pub fn request(to: To<'_>) -> FetchRequest {
     }
 }
 
+/// What a link of the document `by` has the person keep, within its origin. One that leads to another is a navigation as every other, which ends
+/// in a file (measured, Chrome 159).
+pub fn file(address: &str, by: &DocumentRecord, is_own: bool) -> FetchRequest {
+    let request = request(To {
+        address,
+        cache_mode: CacheMode::Default,
+        by: Some(by),
+        is_person: false,
+        form: None,
+    });
+    FetchRequest {
+        destination: match is_own {
+            true => Destination::None,
+            false => request.destination,
+        },
+        ..request
+    }
+}
+
+/// Whether a navigation that this came of ends in a file: HTML §7.4.5 has an attachment kept, and what the browser does not show.
+pub fn is_file(response: &Response) -> bool {
+    let is_shown = Comes::of(essence(&response.computed_type)).is_some();
+    !matches!(response.status, 204 | 205) && (is_attachment(&response.headers) || !is_shown)
+}
+
+/// MIME Sniffing §4 "essence", what stands before the parameters.
+pub fn essence(kind: &str) -> &str {
+    kind.split(';').next().unwrap_or_default().trim()
+}
+
 /// The document that a visit came to: the zone's record of it, at the address of its response, the MIME type of that response
 /// and its bytes.
 pub struct Document {
@@ -113,12 +149,21 @@ pub struct Document {
     pub status: u16,
     /// Its headers that state Content Security Policies, each with whether it is one to enforce.
     pub policies: Vec<(bool, String)>,
-    /// See `opener_policy::is_apart`.
-    pub is_apart: bool,
+    /// See `permissions`.
+    pub permissions: String,
+    pub opener_policy: opener_policy::Policy,
+    /// See `embedder_policy::is_isolated`.
+    pub is_isolated: bool,
     pub computed_type: String,
     /// What is there of its bytes, and the send that the others come of, or none for one that has all.
     pub body: Vec<u8>,
     pub stream: Option<u64>,
+    /// How long they were before their codings, of one that has all.
+    pub length: u64,
+    /// When the navigation began, how it leads here, and what is said of its request.
+    pub began: Instant,
+    pub how: NavigationType,
+    pub timing: Timing,
 }
 
 /// Content Security Policy §2.2.2 "Parse a response's CSPs": the headers that it reads, those that are to be enforced first.
@@ -135,12 +180,27 @@ pub fn policies(headers: &[Header]) -> Vec<(bool, String)> {
     of.collect()
 }
 
+/// Content Security Policy §6.3.2 `sandbox`: what the policies that are enforced forbid by it.
+pub fn sandbox(policies: &[(bool, String)]) -> Flags {
+    let enforced = policies.iter().filter(|(is_enforced, _)| *is_enforced);
+    Flags::stated(enforced.map(|(_, header)| &header[..]))
+}
+
+/// Permissions Policy §9.1 "Process response policy": the values of its header, as one.
+pub fn permissions(headers: &[Header]) -> String {
+    isomorphic(&get(headers, "Permissions-Policy").unwrap_or_default())
+}
+
 /// The document of a visit of `address`, or none where the page stays that is there: HTML §7.4.5
-/// Populating a session history entry makes none of a 204 or a 205, nor of an attachment, which is to be downloaded.
+/// Populating a session history entry makes none of a 204 or a 205. What is a file does not come here (`is_file`).
 ///
-/// Residual. Not covered: the download, whose bytes are let go. The next diff keeps them as a file for the person. Absence shows as
-/// a link to a file after which nothing happens.
-pub fn document(address: &str, response: Response) -> Option<Document> {
+/// `opaque`: the number of an origin that is no one else's, if this is to have one.
+pub fn document(
+    address: &str,
+    response: Response,
+    how: NavigationType,
+    opaque: u64,
+) -> Option<Document> {
     let url = response.url_list.last();
     let url = url.expect("a response's URL list is never empty").clone();
     let origin = origin_of_url(&Url::parse(&url, None).expect("the zone asked for it"));
@@ -149,20 +209,39 @@ pub fn document(address: &str, response: Response) -> Option<Document> {
         json_object!("seed": address, "url": &url, "status": response.status,
                            "computedType": &response.computed_type)
     );
-    if matches!(response.status, 204 | 205) || is_attachment(&response.headers) {
+    if matches!(response.status, 204 | 205) {
         return None;
     }
     let refresh = get(&response.headers, "Refresh").unwrap_or_default();
+    let policies = policies(&response.headers);
+    let sandbox = sandbox(&policies);
+    let is_secure = potentially_trustworthy(&origin);
+    let embedder = embedder_policy::stated(&response.headers, is_secure);
+    let opener_policy = opener_policy::stated(&response.headers, &origin);
+    let permissions = permissions(&response.headers);
+    let own = address_of(&origin).filter(|_| !sandbox.is_alone());
+    let permits = Permissions::new(Inherited::default(), own, &permissions);
     Some(Document {
+        timing: response
+            .timing
+            .told(&response.url_list, &response.headers, true),
+        began: response.timing.began(),
+        how,
+        length: response.length,
         referrer: response.referrer.unwrap_or_default(),
         refresh: isomorphic(&refresh),
         status: response.status,
-        policies: policies(&response.headers),
-        is_apart: opener_policy::is_apart(&response.headers, &origin),
+        policies,
+        permissions,
+        opener_policy,
+        is_isolated: embedder_policy::is_isolated(opener_policy, embedder),
         record: DocumentRecord {
             name: ROOT.to_owned(),
             url,
-            origin,
+            origin: match sandbox.is_alone() {
+                true => Origin::Opaque(opaque),
+                false => origin,
+            },
             referrer_policy: stated_policy(&response.headers).unwrap_or_default(),
             record: DocRecord {
                 reach: Reach::Observed,
@@ -170,7 +249,11 @@ pub fn document(address: &str, response: Response) -> Option<Document> {
                 pinned: false,
             },
             is_worker: false,
-            is_cross_site: false,
+            is_cross_site: sandbox.is_alone(),
+            sandbox,
+            embedder,
+            is_secure,
+            permissions: Arc::new(permits),
         },
         computed_type: response.computed_type,
         body: response.body,
@@ -188,5 +271,51 @@ pub fn response(address: &str, outcome: Outcome) -> Result<Response, String> {
         }
         Outcome::Forbidden(_) => unreachable!("nothing guards a visit"),
         Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A policy that is enforced gives the page an origin that is no one else's, whose requests are of no site; one that is not does nothing.
+    #[test]
+    fn a_policy_takes_a_page_its_origin() {
+        let of = |name: &str, value: &str| {
+            let address = "https://a.test/";
+            let response = Response {
+                status: 200,
+                status_text: b"OK".to_vec(),
+                computed_type: "text/html".to_owned(),
+                headers: vec![Header {
+                    name: name.as_bytes().to_vec(),
+                    value: value.as_bytes().to_vec(),
+                }],
+                url_list: vec![address.to_owned()],
+                body: Vec::new(),
+                stream: None,
+                tainting: "basic",
+                referrer: None,
+                violates: Box::default(),
+                is_posted: false,
+                timing: crate::fetch_timing::FetchTiming::now(),
+                length: 0,
+            };
+            let record = document(address, response, NavigationType::Navigates, 7)
+                .expect("a page")
+                .record;
+            (record.origin, record.is_cross_site, record.sandbox)
+        };
+        let own = origin_of_url(&Url::parse("https://a.test/", None).expect("an address"));
+        let (policy, report) = (
+            "Content-Security-Policy",
+            "Content-Security-Policy-Report-Only",
+        );
+        assert_eq!(of(report, "sandbox"), (own.clone(), false, Flags::NONE));
+        let words = "allow-scripts allow-same-origin";
+        let flags = Flags::of(Some(words));
+        assert_eq!(of(policy, &format!("sandbox {words}")), (own, false, flags));
+        let alone = (Origin::Opaque(7), true, Flags::of(Some("")));
+        assert_eq!(of(policy, "img-src *, sandbox"), alone);
     }
 }

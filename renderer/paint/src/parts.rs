@@ -8,6 +8,7 @@
 //! Absence shows as: a page of very many such boxes whose frames cost more the more it has, though little of it changes.
 
 use crate::paint::{Drawing, Has, Held, In, OWN, Page};
+use crate::selected::{Compared, InLines, Marks, Selected};
 use raster::filter::{Backdrop, Filters};
 use raster::list::{Clip, Group, Node as At, Place, Run, Transform};
 use renderer_base::hash::Seeded;
@@ -49,6 +50,8 @@ pub(crate) struct Key {
     by: By,
     /// Which of the transform, the clip and the group that it is in are none.
     is_none: [bool; 3],
+    /// Some group around it is drawn as one picture, and hears what the part has: see `Made::has`.
+    is_drawn: bool,
 }
 
 /// A box by its fragment, by which the number of its content is one of the same store.
@@ -64,6 +67,8 @@ enum By {
     /// A box itself, with the style of the element that an anonymous one is made for.
     Block {
         own: Boxed,
+        /// Another element may have the very same box and style, and be drawn as something else.
+        element: Ref<Node>,
         style: Same<Style>,
         is_anonymous: bool,
         /// Its background is the page's.
@@ -78,7 +83,7 @@ enum By {
         from: [usize; 2],
         /// The boxes around it whose decorations go on in it.
         decorated: Vec<Same<Style>>,
-        caret: Option<u32>,
+        selected: [Option<InLines>; 2],
     },
     Drawing {
         own: Boxed,
@@ -126,7 +131,11 @@ fn decorated(laid: Laid<'_>, found: &Found, from: Option<u32>) -> Vec<Same<Style
 impl Key {
     fn new(by: By, place: In) -> Key {
         let is_none = nodes(place).map(|of| of.is_none());
-        Key { by, is_none }
+        Key {
+            by,
+            is_none,
+            is_drawn: false,
+        }
     }
 
     fn boxed(laid: Laid<'_>, unit: Unit) -> Boxed {
@@ -142,6 +151,7 @@ impl Key {
         let style = laid.boxes.around(unit.shown).style.as_ref()?;
         let by = By::Block {
             own: Key::boxed(laid, unit),
+            element: unit.shown(laid).of,
             style: Same(style.clone()),
             is_anonymous: unit.shown(laid).style.is_none(),
             is_canvas,
@@ -159,7 +169,9 @@ impl Key {
             part: unit.part.map(|part| part.number()),
             from,
             decorated: decorated(laid, found, unit.decoration),
-            caret: caret_in(page, element),
+            selected: page.selected.map_or([None, None], |selected| {
+                selected.of_lines(unit.inline(laid))
+            }),
         };
         Key::new(by, (unit.space, unit.clip))
     }
@@ -190,44 +202,59 @@ impl Key {
     }
 }
 
-/// Where the caret stands in a field, if it is in that.
-pub(crate) fn caret_in(page: Page<'_>, field: Ref<Node>) -> Option<u32> {
-    let own = page.caret.filter(|caret| caret.of == field);
-    own.map(|caret| caret.at)
-}
-
 /// What a part has beside its key that it was painted from.
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Beside {
     /// What the elements, or parts of them, are drawn as where that was asked.
     pub looks: Vec<(Ref<Node>, Option<Drawn>, Option<Look>)>,
-    /// Where the caret is in this field, if it was painted.
-    pub caret: Option<(Ref<Node>, u32)>,
     /// Where styles name images: see `Page::pictured`.
     pub pictured: Option<u32>,
     /// What drawings use that may be outside of them.
     pub uses: Uses,
+    /// Which lines and elements it has, any of which may be selected otherwise than they were with this.
+    pub marks: Marks,
+    pub under: Under,
+}
+
+/// The selection that a part was painted with. Of what it has nothing differs by it from one that it is taken over with, so it tells no
+/// two apart.
+#[derive(Clone, Default)]
+pub(crate) struct Under(Option<Arc<Selected>>);
+
+impl PartialEq for Under {
+    fn eq(&self, _: &Under) -> bool {
+        true
+    }
 }
 
 impl Beside {
     /// Whether all of it is so still.
-    fn stands(&self, page: Page<'_>) -> bool {
-        let is_caret = |(of, at)| caret_in(page, of) == Some(at);
+    fn stands(&self, page: Page<'_>, compared: &mut Compared) -> bool {
         self.pictured.is_none_or(|was| was == page.pictured)
             && self
                 .looks
                 .iter()
                 .all(|(of, part, was)| (page.look)(*of, *part) == *was)
-            && self.caret.is_none_or(is_caret)
             && self.uses.stand(page.laid)
+            && !compared.since(&self.under.0).meets(self.marks)
+    }
+
+    /// Which of it is the same, for who finds that not all is.
+    fn is_same(&self, other: &Beside) -> [bool; 4] {
+        [
+            self.looks == other.looks,
+            self.pictured == other.pictured,
+            self.uses == other.uses,
+            self.marks == other.marks,
+        ]
     }
 
     /// That of a part in it.
     fn has(&mut self, more: &Beside) {
         self.looks.extend(more.looks.iter().copied());
-        self.caret = self.caret.or(more.caret);
         self.pictured = self.pictured.or(more.pictured);
         self.uses.add(&more.uses);
+        self.marks.add(more.marks);
     }
 }
 
@@ -271,7 +298,7 @@ impl Parts {
         self.spans.iter_mut().for_each(Spans::turn);
     }
 
-    fn get(&mut self, key: &Key, is_same: impl Fn(&Beside) -> bool) -> Option<Arc<Kept>> {
+    fn get(&mut self, key: &Key, mut is_same: impl FnMut(&Beside) -> bool) -> Option<Arc<Kept>> {
         let (own, last) = self.all.get_mut(key)?;
         is_same(&own.beside).then(|| {
             *last = self.picture;
@@ -390,12 +417,17 @@ impl Drawing {
     /// Puts a part there as it was painted before, if it was, and else begins to note what is painted from now on in this place, up to
     /// `ends_part`. Whether it is there.
     pub(crate) fn has_part(&mut self, page: Page<'_>, place: In, key: Key) -> bool {
+        let is_drawn = self.drawn(place.0.group).is_some();
+        let key = Key { is_drawn, ..key };
         // The pieces of a text say one by one how far a filter around them reaches, and so do blocks.
         if matches!(key.by, By::Text { .. } | By::Span { .. }) && self.is_reached() {
             self.recordings.push(None);
             return false;
         }
-        let known = self.parts.get(&key, |beside| beside.stands(page));
+        let Drawing {
+            parts, compared, ..
+        } = self;
+        let known = parts.get(&key, |beside| beside.stands(page, compared));
         let is_checked = cfg!(debug_assertions);
         if let Some(kept) = known.as_ref().filter(|_| !is_checked) {
             self.put_part(&kept.made, place);
@@ -410,7 +442,10 @@ impl Drawing {
             expected: known,
             place,
             starts: self.counts(),
-            beside: Beside::default(),
+            beside: Beside {
+                under: Under(self.compared.now().clone()),
+                ..Beside::default()
+            },
             is_whole: true,
             has,
             has_text: std::mem::take(&mut self.has_text),
@@ -493,7 +528,8 @@ impl Drawing {
         if let Some(was) = expected {
             debug_assert!(
                 is_whole && was.beside == beside,
-                "it goes by the same as before"
+                "it goes by the same as before: {is_whole}, {:?}",
+                was.beside.is_same(&beside)
             );
             debug_assert!(
                 made.as_ref() == Some(&was.made),

@@ -37,6 +37,8 @@ pub enum Told {
     Looks(Document, u32, New),
     /// The window shows this frame of it, and is to have this part, or nothing of it until it asks again.
     Shown(Document, u32, Wanted),
+    /// It is to say under this number when it is drawn as it was at this moment.
+    Asks(Document, u32, u32),
     /// The frame that showed it shows it no more, and nothing of it is seen.
     Gone(Document),
 }
@@ -64,6 +66,10 @@ struct Drawing {
     numbers: HashMap<Ref<Node>, u32>,
     /// Whether no frame has the picture yet.
     is_new: bool,
+    /// Whether all of it is drawn that the window shows.
+    is_whole: bool,
+    /// What it is asked to say, each with its moment.
+    asks: VecDeque<(u32, u32)>,
     /// Whether it was told that no other picture is taken for now.
     is_full: bool,
 }
@@ -393,7 +399,7 @@ impl Now {
         };
         let is_same = |[column, row]: &[u32; 2]| {
             let area = self.area([own.layer, *column, *row]);
-            !self.picture.is_changed(&old.picture, &changes, area)
+            !changes.is_in(area)
         };
         let tiles = of.tiles().clone();
         own.tiles()
@@ -418,8 +424,7 @@ impl Now {
             let Some(changes) = changes else {
                 return Some(EVERYWHERE);
             };
-            self.picture
-                .changed_part(&old.picture, changes, self.area(at))
+            changes.part(self.area(at))
         }
     }
 
@@ -607,7 +612,9 @@ impl Now {
                 sigma: number(*sigma),
                 color: u32::from_be_bytes(*color),
             },
-            Filter::Element(_) => unreachable!("such a backdrop is drawn here: see `layers`"),
+            Filter::Element(_) | Filter::Plane(_) => {
+                unreachable!("such a backdrop is drawn here: see `layers`")
+            }
         };
         let steps = filters.steps.iter().map(step).collect();
         Some(Backdrop {
@@ -814,6 +821,7 @@ impl Drawing {
         self.before.retain(|at, _| is_missing(at));
         // What is not seen is drawn for a frame of its own, or for none where the page has another picture by then.
         let [seen, others] = missing;
+        self.is_whole = seen.is_empty() && self.wants.is_some();
         let missing = if seen.is_empty() { others } else { seen };
         let is_drawn = self.draws(&now, &missing, places, memory, hands);
         let is_more = is_new || is_drawn;
@@ -871,6 +879,16 @@ impl Drawing {
             backdrops: List::new(backdrops).expect("no more than there are layers"),
             embeds: List::new(embeds).expect("no more than there are layers"),
         })
+    }
+
+    /// The next asking that its last frame answers.
+    fn answers(&mut self) -> Option<u32> {
+        let at = self.now.as_ref()?.at;
+        let is_there = self.is_whole && !self.is_new;
+        let is_it = |(_, asked): &mut (u32, u32)| is_there && *asked <= at;
+        let is_last = is_there && self.waiting.is_empty();
+        let asked = self.asks.pop_front_if(|of| is_last || is_it(of));
+        asked.map(|(number, _)| number)
     }
 
     /// Lets go of the tiles that are others in the new picture.
@@ -1025,7 +1043,9 @@ pub fn run(
         };
         for told in first.into_iter().chain(from.try_iter()) {
             match told {
-                Told::Looks(document, ..) | Told::Shown(document, ..)
+                Told::Looks(document, ..)
+                | Told::Shown(document, ..)
+                | Told::Asks(document, ..)
                     if gone.contains(&document) => {}
                 Told::Looks(document, at, new) => {
                     documents.entry(document).or_default().told(new, at);
@@ -1041,6 +1061,10 @@ pub fn run(
                     }
                     (of.shown, of.wants) = (frame, Some(wants));
                     of.frames.retain(|(number, _)| *number >= frame);
+                }
+                Told::Asks(document, number, at) => {
+                    let of = documents.entry(document).or_default();
+                    of.asks.push_back((number, at));
                 }
                 Told::Gone(document) => {
                     gone.insert(document);
@@ -1059,6 +1083,13 @@ pub fn run(
             }
         }
         for (document, of) in &mut documents {
+            while let Some(number) = of.answers() {
+                say(&ToHost::IsDrawn {
+                    document: *document,
+                    number,
+                    frame: of.last,
+                });
+            }
             let is_full = !of.waiting.is_empty() || !of.has_turn();
             if of.is_full != is_full {
                 of.is_full = is_full;

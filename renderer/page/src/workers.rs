@@ -12,6 +12,7 @@
 use super::{Page, Pages, Rest};
 use renderer_base::Work;
 use renderer_heap::{Mem, Ref, Value, World};
+use renderer_js::builtins::atomics;
 use renderer_js::interpret;
 use renderer_js::machine::{self, operands};
 use renderer_js::unknown::Path;
@@ -133,11 +134,16 @@ impl Pages<'_> {
 
     /// Whether a script of the agent is on its stack and does not stand still.
     fn computes(world: &World, agent: u32) -> bool {
-        let pauses = match agent {
-            0 => world.mem.get(world.anchor::<Page>()).pauses,
-            agent => world.mem.get(Self::worker(world, agent)).pauses,
+        let mem = &world.mem;
+        let stands = match agent {
+            0 => waits_for(mem, mem.get(world.anchor::<Page>()).pauses),
+            agent => {
+                let of = mem.get(Self::worker(world, agent));
+                let waits = of.waits.some().is_some_and(|r| !atomics::is_over(mem, r));
+                waits || waits_for(mem, of.pauses)
+            }
         };
-        world.stack.size_of(&world.mem, agent) > 0 && !waits_for(&world.mem, pauses)
+        world.stack.size_of(mem, agent) > 0 && !stands
     }
 
     /// Until when the clock of this agent may pass while others compute, or none where none does.
@@ -276,6 +282,22 @@ impl Pages<'_> {
             world.mem.edit(r).pauses = Ref::NONE;
             machine::answer(&mut world.stack, Value::UNDEFINED);
         }
+        if let Some(waiter) = world.mem.get(r).waits.some() {
+            let clock = world.mem.get(path).time;
+            let by = world.mem.get(waiter).by;
+            if !atomics::is_over(&world.mem, waiter) {
+                if by > clock && by > self.limit || by == f64::INFINITY {
+                    let time = by.is_finite().then_some(by - clock);
+                    return Some(Rest::Waits { requests, time });
+                }
+                atomics::gives_up(&mut world.mem, waiter);
+                world.mem.edit(world.anchor::<Page>()).waited = 0;
+            }
+            // It goes on no sooner than it was woken.
+            world.mem.edit(path).time = clock.max(by);
+            world.mem.edit(r).waits = Ref::NONE;
+            machine::answer(&mut world.stack, Value::UNDEFINED);
+        }
         if world.stack.size() == 0 {
             let clock = world.mem.get(path).time;
             let Some(due) = worker::due(&self.interpreter, &mut world.mem, r) else {
@@ -318,9 +340,12 @@ impl Pages<'_> {
                 unreachable!("what a task throws is reported: {error:?}")
             }
             interpret::Rest::Host { call, value, .. } => {
-                match exchange::paused(self.store, call, value) {
-                    Some(request) => mem.edit(r).pauses = request,
-                    None => machine::answer(stack, Value::UNDEFINED),
+                if let Some(request) = exchange::paused(self.store, call, value) {
+                    mem.edit(r).pauses = request;
+                } else if let Some(waiter) = atomics::waits(self.store, call, value) {
+                    mem.edit(r).waits = waiter;
+                } else {
+                    machine::answer(stack, Value::UNDEFINED);
                 }
                 None
             }
@@ -331,7 +356,10 @@ impl Pages<'_> {
     /// `Pages::abandon` of a worker, whose stack is empty.
     pub(super) fn abandons(world: &mut World) {
         let r = Self::worker(world, world.stack.agent());
+        if let Some(waiter) = world.mem.get(r).waits.some() {
+            atomics::gives_up(&mut world.mem, waiter);
+        }
         let of = world.mem.edit(r);
-        (of.runs, of.pauses) = (0, Ref::NONE);
+        (of.runs, of.pauses, of.waits) = (0, Ref::NONE, Ref::NONE);
     }
 }

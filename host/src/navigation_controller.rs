@@ -6,7 +6,12 @@
 //! document of it (`popstate`). The next diff has the renderer take the person's acts, this one first. Absence shows as Back in an
 //! application of one page that asks its server for the document again.
 
+use std::sync::Arc;
+
+use apiclient_messages::visit::NavigationType;
+
 use crate::fetch::DocumentRecord;
+use crate::visit::Form;
 
 /// A navigation of the traversable (§7.4.2.1's navigation ID), which the zone mints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,13 +32,19 @@ enum Application {
 #[derive(Clone, Debug, Default)]
 pub struct Entry {
     pub address: String,
+    /// What the document called itself last.
+    pub title: String,
+    /// The person typed the address.
+    pub is_typed: bool,
+    /// It is there to show an attack, which nothing keeps beyond the session.
+    pub is_attack: bool,
     /// The "classic history API state" as the page's renderer serialized it, empty for null.
     pub state: Vec<u8>,
     /// The document that asked for this one, as it was then: its "initiator origin" and "request referrer". None for one that the
     /// person named.
     pub by: Option<DocumentRecord>,
-    /// Whether the document came of a request with a body, which a reload would send again.
-    pub is_posted: bool,
+    /// The form whose body the document came of, which a reload sends again.
+    pub form: Option<Arc<Form>>,
     /// The navigation that brought the document that stood here last: its other entries have the same.
     pub document: Option<NavigationId>,
 }
@@ -103,6 +114,14 @@ impl NavigationController {
         Some((self.begin(Application::Reload, is_person), entry))
     }
 
+    /// The current entry of a tab that was closed begins to load as a traversal does. The documents that its entries had are gone.
+    pub fn again(&mut self) -> Option<(NavigationId, Entry)> {
+        self.entries.iter_mut().for_each(|of| of.document = None);
+        let current = self.current?;
+        let entry = self.entries[current].clone();
+        Some((self.begin(Application::Traverse(current), true), entry))
+    }
+
     /// The traversal by `delta` entries begins, with the entry it leads to; None where there is no such entry, and for a page while
     /// the person's navigation is under way.
     pub fn traverse_by_delta(
@@ -146,6 +165,15 @@ impl NavigationController {
     /// Whether `id` is the ongoing navigation, which none replaced or stopped.
     pub fn is_ongoing(&self, id: NavigationId) -> bool {
         self.ongoing.is_some_and(|of| of.id == id)
+    }
+
+    /// How the ongoing navigation leads to its document.
+    pub fn how(&self) -> NavigationType {
+        match self.ongoing.map(|of| of.application) {
+            Some(Application::Reload) => NavigationType::Reloads,
+            Some(Application::Traverse(_)) => NavigationType::Traverses,
+            Some(Application::Push | Application::Replace) | None => NavigationType::Navigates,
+        }
     }
 
     /// The document of the ongoing navigation becomes the traversable's, at this entry.
@@ -213,6 +241,32 @@ impl NavigationController {
     pub fn current_url(&self) -> Option<&str> {
         self.current
             .map(|current| self.entries[current].address.as_str())
+    }
+
+    /// The document at the current entry calls itself so.
+    pub fn is_titled(&mut self, title: &str) {
+        if let Some(current) = self.current {
+            title.clone_into(&mut self.entries[current].title);
+        }
+    }
+
+    pub fn is_attack(&self) -> bool {
+        self.current.is_some_and(|at| self.entries[at].is_attack)
+    }
+
+    /// All of them, and which is the current one, if there is any.
+    pub fn entries(&self) -> Option<(&[Entry], usize)> {
+        self.current.map(|current| (&self.entries[..], current))
+    }
+
+    /// The history of a tab of another session, whose document is not there.
+    pub fn restored(entries: Vec<Entry>, current: usize) -> NavigationController {
+        assert!(current < entries.len(), "one of them is the current one");
+        NavigationController {
+            entries,
+            current: Some(current),
+            ..NavigationController::default()
+        }
     }
 
     /// How many entries are before the current one and behind it.

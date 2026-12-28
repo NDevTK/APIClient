@@ -1,6 +1,7 @@
 //! The host against a renderer that says what it may not, or what crosses an answer. This program stands in the renderer's place beside the host's own
 //! and its network process: the page's address says which lie the visit's renderer tells. A lie ends that renderer and nothing else, and what
-//! crossed changes nothing. The renderer's next request shows the one, and the host's record of its end the other.
+//! crossed changes nothing. The renderer's next request shows the one, and the host's record of its end the other. What the browser
+//! does by a key that a page left it is asked of one that holds the key back.
 
 // The others that use it need more of it.
 #[allow(dead_code)]
@@ -10,10 +11,10 @@ mod hosts;
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Did, Opens, Target};
+use apiclient_messages::visit::{Did, Disposition, Header, How, Input, Opens, Target};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
-    Reader, Redirect, Request, Str, ToHost, ToRenderer, Way, frame,
+    Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_sandbox::{Channel, Role, lockdown};
 use hosts::{Asked, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
@@ -60,6 +61,7 @@ fn ask(request: u32, address: &str) -> ToHost {
         by: None,
         policy: Policy::Unstated,
         is_prefetch: false,
+        keepalive: false,
         frame: None,
         integrity: Str::new("").expect("short"),
         guards: 0,
@@ -89,8 +91,10 @@ fn for_frame(message: ToHost) -> ToHost {
             *frame = Some(FrameOf {
                 window: apiclient_messages::windows::Navigable(1),
                 name: empty(),
-                sandbox: None,
+                sandbox: 0,
                 allow: Str::new("").expect("short"),
+                allows_full_screen: true,
+                declared: Str::new("").expect("short"),
                 replaces: true,
                 goes: 0,
             });
@@ -122,6 +126,86 @@ fn for_script(message: ToHost) -> ToHost {
             *wants = Wants::Pieces;
         }
     })
+}
+
+/// A request to another origin for a page behind a lie, which that never hears of. `says`: what it is beside a GET for an image.
+fn crosses(own: &str, headers: &[(&str, &str)], says: impl FnOnce(&mut Shape<'_>)) -> Vec<Act> {
+    let far = own.replace("localhost", "far.test");
+    let mut message = ask(1, &format!("{far}behind"));
+    let ToHost::Ask {
+        method,
+        mode,
+        credentials,
+        cache,
+        destination,
+        is_prefetch,
+        headers: count,
+        ..
+    } = &mut message
+    else {
+        unreachable!("it was just made");
+    };
+    *count = headers.len() as u32;
+    *credentials = Credentials::Include;
+    says(&mut Shape {
+        method,
+        mode,
+        cache,
+        destination,
+        is_prefetch,
+    });
+    let headers = headers.iter().map(|(name, value)| {
+        asks(ToHost::AskHeader {
+            request: Request(1),
+            name: Str::new(*name).expect("short"),
+            value: Bytes::new(value.as_bytes()).expect("short"),
+        })
+    });
+    let headers: Vec<Act> = headers.collect();
+    [asks(message)].into_iter().chain(headers).collect()
+}
+
+/// A navigation to another origin.
+fn leaves(own: &str, method: &str, headers: &[(&str, &str)]) -> Vec<Act> {
+    let short = |text: &str| Str::new(text).expect("it is short");
+    let headers = headers.iter().map(|(name, value)| Header {
+        name: Str::new(*name).expect("it is short"),
+        value: Str::new(*value).expect("it is short"),
+    });
+    let far = own.replace("localhost", "far.test");
+    let did = Did::Leaves {
+        to: Target {
+            method: Str::new(method).expect("it is short"),
+            address: short(&format!("{far}behind")),
+            headers: List::new(headers.collect()).expect("it is short"),
+            body: None,
+            replaces: false,
+            window: short(""),
+            policy: Str::new("").expect("it is short"),
+            download: None,
+            stands: Disposition::Front,
+            popup: None,
+            other: None,
+        },
+    };
+    vec![asks(did_of(did))]
+}
+
+fn did_of(did: Did) -> ToHost {
+    let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
+    ToHost::Part {
+        document: PAGE,
+        bytes: Bytes::new(bytes).expect("it is short"),
+        last: true,
+    }
+}
+
+struct Shape<'a> {
+    method: &'a mut Str<256>,
+    mode: &'a mut Mode,
+    cache: &'a mut Cache,
+    destination: &'a mut Destination,
+    is_prefetch: &'a mut bool,
 }
 
 /// With so many guards, of which it says these.
@@ -311,6 +395,120 @@ fn lies(own: &str) -> Vec<Lie> {
             vec![asks(ask(1, "http://a*b.test/")), Hears(1)],
         ),
     ];
+    let put = |of: &mut Shape<'_>| *of.method = Str::new("PUT").expect("short");
+    let post = |of: &mut Shape<'_>| *of.method = Str::new("POST").expect("short");
+    let json = [("Content-Type", "application/json")];
+    let by_script = |of: &mut Shape<'_>| *of.destination = Destination::None;
+    let of_visits = of_visits.into_iter().chain([
+        (
+            "deletes elsewhere without CORS",
+            false,
+            crosses(&own(""), &[], |of| {
+                by_script(of);
+                *of.method = Str::new("DELETE").expect("short");
+            }),
+        ),
+        (
+            "posts JSON elsewhere without CORS",
+            false,
+            crosses(&own(""), &json, |of| {
+                by_script(of);
+                post(of);
+            }),
+        ),
+        (
+            "sends a header elsewhere without CORS",
+            false,
+            crosses(&own(""), &[("X-A", "1")], by_script),
+        ),
+        (
+            "says more than there may be of a safe header without CORS",
+            false,
+            crosses(
+                &own(""),
+                &[("Accept", &"a".repeat(100)), ("Accept", &"a".repeat(100))],
+                by_script,
+            ),
+        ),
+        (
+            "puts an image elsewhere",
+            false,
+            crosses(&own(""), &[], |of| {
+                *of.mode = Mode::Cors;
+                put(of);
+            }),
+        ),
+        (
+            "has a header on an image",
+            false,
+            crosses(&own(""), &[("X-A", "1")], |of| *of.mode = Mode::Cors),
+        ),
+        (
+            "has a module without CORS",
+            false,
+            crosses(&own(""), &[], |of| *of.destination = Destination::Json),
+        ),
+        (
+            "asks what is kept of another origin",
+            false,
+            crosses(&own(""), &[], |of| {
+                by_script(of);
+                *of.cache = Cache::OnlyIfCached;
+            }),
+        ),
+        (
+            "posts ahead",
+            false,
+            crosses(&own(""), &[], |of| {
+                by_script(of);
+                post(of);
+                *of.is_prefetch = true;
+            }),
+        ),
+        (
+            "leaves for elsewhere by a method that no form has",
+            false,
+            leaves(&own(""), "DELETE", &[]),
+        ),
+        (
+            "leaves for elsewhere with a header that no form has",
+            false,
+            leaves(&own(""), "POST", &json),
+        ),
+        ("says that a sheet asked with a method", false, {
+            let sheet = with(ask(1, &own("a")), |message| {
+                if let ToHost::Ask { destination, .. } = message {
+                    *destination = Destination::Style;
+                }
+            });
+            let asked = with(ask(2, &own("behind")), |message| {
+                if let ToHost::Ask {
+                    destination, by, ..
+                } = message
+                {
+                    (*destination, *by) = (Destination::None, Some(Request(1)));
+                }
+            });
+            vec![asks(sheet), Hears(1), asks(asked)]
+        }),
+        (
+            "has a frame go by a method that no form has",
+            false,
+            vec![asks(with(for_frame(ask(1, &own("behind"))), |message| {
+                if let ToHost::Ask { method, .. } = message {
+                    *method = Str::new("DELETE").expect("short");
+                }
+            }))],
+        ),
+        (
+            "reports what is no report",
+            false,
+            crosses(&own(""), &json, |of| {
+                *of.destination = Destination::Report;
+                post(of);
+            }),
+        ),
+    ]);
     let of_solvers = [(
         "is gone while a request of it waits for the visit's",
         vec![asks(ask(1, &own("unasked"))), Ends],
@@ -356,6 +554,12 @@ fn renderer() -> ! {
         let (_, number) = address.split_once("/on")?;
         Some(format!("/on{}", number.parse::<u32>().ok()? + 1))
     });
+    if address == PANEL {
+        asks_by_itself(&mut channel, reader);
+    }
+    if let Some(own) = address.strip_suffix("/keeps") {
+        keeps_a_key(&mut channel, reader, own);
+    }
     if let Some(to) = to {
         goes_round(&mut channel, reader, &address, &to, is_visits);
     }
@@ -490,6 +694,186 @@ fn run(programs: &Programs, place: usize, lie: &Lie) -> Result<(), String> {
     }
 }
 
+/// What comes between a press of Ctrl and V in a page and the page's word that it has no use for the key, and whether the person's text comes to
+/// it for that.
+const KEYS: [(&str, bool); 4] = [
+    ("nothing", true),
+    ("another text on the clipboard", false),
+    ("another tab", false),
+    ("more time than an act has", false),
+];
+
+/// It holds the key back until the window has another size, or until the person is back from another tab.
+fn keeps_a_key(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    let (mut request, mut kept, mut was_hidden) = (0, None, false);
+    let mut asks = |channel: &mut Channel, path: &str| {
+        request += 1;
+        let asked = ask(request, &format!("{own}/{path}"));
+        channel.write_all(&frame(&asked)).expect("the zone hears");
+    };
+    loop {
+        let mut says = None;
+        let mut leaves = None;
+        next(channel, &mut reader, |message| {
+            match message {
+                ToRenderer::Input { input, .. } => match input {
+                    Input::Key { key } if key.is_down && &*key.key == "x" => says = Some("hears"),
+                    Input::Key { key } if key.is_down && &*key.key == "v" => {
+                        kept = Some(key.act);
+                        says = Some("given");
+                    }
+                    Input::Window { window } => {
+                        let is_back = was_hidden && !window.is_hidden;
+                        if is_back || kept.is_some() && window.page.width == 900 {
+                            leaves = kept.take();
+                        }
+                        was_hidden = window.is_hidden;
+                    }
+                    _ => {}
+                },
+                ToRenderer::Pasted { .. } => says = Some("pasted"),
+                _ => {}
+            }
+            true
+        });
+        if let Some(act) = leaves {
+            let did = Did::LeavesKey { act };
+            did_so(channel, did);
+            says = Some("left");
+        }
+        if let Some(path) = says {
+            asks(channel, path);
+        }
+    }
+}
+
+/// The address of the solver panel's document.
+const PANEL: &str = "https://panel.invalid/";
+
+/// The panel's page asks for what the person would by a press in it, as soon as it holds anything.
+fn asks_by_itself(channel: &mut Channel, mut reader: Reader<ToRenderer>) -> ! {
+    let mut inputs = 0;
+    loop {
+        let (mut is_given, mut is_filled) = (false, false);
+        next(channel, &mut reader, |message| {
+            match message {
+                ToRenderer::Input { .. } => is_given = true,
+                ToRenderer::Content { last, .. } => (is_given, is_filled) = (*last, *last),
+                _ => {}
+            }
+            true
+        });
+        if is_filled {
+            let did = Did::Entry {
+                address: Str::new(format!("{PANEL}#1-api")).expect("it is short"),
+                state: Bytes::new(Vec::new()).expect("it is short"),
+                how: How::Pushed,
+            };
+            did_so(channel, did);
+        }
+        if is_given {
+            inputs += 1;
+            let rests = ToHost::Resting {
+                document: PAGE,
+                waits: Waits::Nothing,
+                at: 0,
+                inputs,
+                memory: 0,
+                done: 0,
+            };
+            channel.write_all(&frame(&rests)).expect("the zone hears");
+        }
+    }
+}
+
+/// The panel does nothing that the person did not ask for there.
+fn panel_waits_for_the_person(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let mut host = Host::start(programs, "panel", Arc::new(answer), "/keeps", has);
+    host.person("resize 1200 800\nwait 500\nkey F12 F12 123\n");
+    let until = Instant::now() + Duration::from_secs(30);
+    while let Some(seen) = host.next(until.saturating_duration_since(Instant::now())) {
+        if let Seen::Said(line) = seen
+            && line.contains("@PANELREFUSED")
+        {
+            return match line.contains("the person did nothing in the panel") {
+                true => host.stop(),
+                false => Err(host.states(line)),
+            };
+        }
+    }
+    Err(host.states("the panel's own word is taken for the person's".to_owned()))
+}
+
+/// Waits until the page asks for this. What it asks for before that has no meaning.
+fn waits_for(host: &mut Host, path: &str, rest: Duration) -> Result<bool, String> {
+    let until = Instant::now() + rest;
+    while let Some(seen) = host.next(until.saturating_duration_since(Instant::now())) {
+        match seen {
+            Seen::Asked(of) if of == path => return Ok(true),
+            Seen::Ended(status) => return Err(host.states(format!("the host ended with {status}"))),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+/// What the browser does by a key that a page left is for what had the keys all the time since the press, soon behind it, and a paste is of what the
+/// clipboard had then.
+fn pastes_as_pressed(programs: &Programs, place: usize, is_pasted: bool) -> Result<(), String> {
+    const CONTROL: &str = "Control ControlLeft 17";
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let name = format!("keys-{place}");
+    let mut host = Host::start(programs, &name, Arc::new(answer), "/keeps", has);
+    let comes = |host: &mut Host, path: &str| {
+        waits_for(host, path, Duration::from_secs(20))?
+            .then_some(())
+            .ok_or_else(|| host.states(format!("the page asks for no {path}")))
+    };
+    // The panel is closed, so the page has the keys.
+    host.person("resize 1200 800\ncopied one\n");
+    let mut tries = 0;
+    loop {
+        host.person("key x KeyX 88 x\n");
+        if waits_for(&mut host, "/hears", Duration::from_millis(500))? {
+            break;
+        }
+        tries += 1;
+        if tries == 60 {
+            return Err(host.states("the page hears of no key".to_owned()));
+        }
+    }
+    host.person(&format!("down {CONTROL}\nkey v KeyV 86\nup {CONTROL}\n"));
+    comes(&mut host, "/given")?;
+    match place {
+        1 => host.person("copied two\nresize 900 800\n"),
+        2 => host.person(&format!(
+            "down {CONTROL}\nkey t KeyT 84\nup {CONTROL}\nwait 300\ndown {CONTROL}\nkey w KeyW 87\nup {CONTROL}\n"
+        )),
+        3 => host.person("wait 5100\nresize 900 800\n"),
+        _ => host.person("resize 900 800\n"),
+    }
+    comes(&mut host, "/left")?;
+    let found = waits_for(&mut host, "/pasted", Duration::from_millis(700))?;
+    host.stop()?;
+    match found == is_pasted {
+        true => Ok(()),
+        false => Err(format!("a text is pasted: {found}")),
+    }
+}
+
+/// Says what a page did.
+fn did_so(channel: &mut Channel, did: Did) {
+    let part = frame(&did_of(did));
+    channel.write_all(&part).expect("the zone hears");
+}
+
 /// Pages that lead to one another without an end: that loads itself again, and that has another document each time.
 const CIRCLES: [(&str, &str); 4] = [
     ("/again", "/again"),
@@ -518,18 +902,41 @@ fn goes_round(
                 replaces: false,
                 window: short(""),
                 policy: Str::new("").expect("it is short"),
-                is_download: false,
-                is_behind: false,
+                download: None,
+                stands: Disposition::Front,
+                popup: None,
                 other: None,
             },
         };
-        let bytes = Long::Did { at: 0, did }.bytes().expect("it is short");
-        let part = ToHost::Part {
-            document: PAGE,
-            bytes: Bytes::new(bytes).expect("it is short"),
-            last: true,
-        };
-        channel.write_all(&frame(&part)).expect("the zone hears");
+        did_so(channel, did);
+        // The next document waits until this one has heard that it is left, as one with a listener for that has to.
+        let mut inputs = 0;
+        loop {
+            let mut asks = false;
+            let hears = |message: &ToRenderer| {
+                if let ToRenderer::Input { input, .. } = message {
+                    inputs += 1;
+                    asks = matches!(input, Input::AsksToLeave);
+                    return true;
+                }
+                false
+            };
+            if !next(channel, &mut reader, hears) {
+                continue;
+            }
+            if asks {
+                did_so(channel, Did::MayLeave { asks: false });
+            }
+            let rests = ToHost::Resting {
+                document: PAGE,
+                waits: Waits::Nothing,
+                at: 0,
+                inputs,
+                memory: 0,
+                done: 0,
+            };
+            channel.write_all(&frame(&rests)).expect("the zone hears");
+        }
     }
     loop {
         next(channel, &mut reader, |_| false);
@@ -588,8 +995,21 @@ fn main() {
     failed.extend(all(1, &pages, |(path, most)| {
         has_few_renderers(&programs, path, *most)
     }));
+    let keys: Vec<_> = KEYS.iter().enumerate().collect();
+    failed.extend(all(4, &keys, |(place, (what, is_pasted))| {
+        let result = pastes_as_pressed(&programs, *place, *is_pasted);
+        result.map_err(|why| format!("{what} between a key and its answer: {why}"))
+    }));
+    if let Err(why) = panel_waits_for_the_person(&programs) {
+        failed.push(format!("a panel that asks by itself: {why}"));
+    }
     failed.iter().for_each(|why| println!("FAIL {why}"));
-    println!("{} lies, {} failed", lies.len(), failed.len());
+    println!(
+        "{} lies and {} kept keys, {} failed",
+        lies.len(),
+        KEYS.len(),
+        failed.len()
+    );
     drop(programs);
     assert!(failed.is_empty());
 }

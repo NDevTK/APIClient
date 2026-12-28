@@ -66,6 +66,7 @@ const INTERFACES = `
   ChannelSplitterNode
   ChapterInformation
   CharacterData
+  Clipboard
   ClipboardEvent
   CloseEvent
   CloseWatcher
@@ -145,6 +146,7 @@ const INTERFACES = `
   Element
   ErrorEvent
   Event
+  EventCounts
   EventSource
   EventTarget
   External
@@ -181,6 +183,9 @@ const INTERFACES = `
   KeyboardEvent
   KeyboardLayoutMap
   KeyframeEffect
+  LargestContentfulPaint
+  LayoutShift
+  LayoutShiftAttribution
   Location
   Lock
   LockManager
@@ -228,12 +233,19 @@ const INTERFACES = `
   Path2D
   Performance
   PerformanceEntry
+  PerformanceEventTiming
+  PerformanceLongTaskTiming
   PerformanceMark
   PerformanceMeasure
   PerformanceNavigation
+  PerformanceNavigationTiming
   PerformanceObserver
   PerformanceObserverEntryList
+  PerformancePaintTiming
+  PerformanceResourceTiming
+  PerformanceServerTiming
   PerformanceTiming
+  PerformanceTimingConfidence
   PeriodicWave
   Permissions
   PermissionsPolicy
@@ -281,6 +293,7 @@ const INTERFACES = `
   SubmitEvent
   SubtleCrypto
   SVG*
+  TaskAttributionTiming
   TaskController
   TaskPriorityChangeEvent
   TaskSignal
@@ -311,6 +324,7 @@ const INTERFACES = `
   URLSearchParams
   UserActivation
   ValidityState
+  VisibilityStateEntry
   VisualViewport
   WaveShaperNode
   WebSocket

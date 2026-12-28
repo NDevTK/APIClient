@@ -1,15 +1,19 @@
 //! A document of the browser's own: HTML without scripts that this process writes, in a renderer process that has nothing else
 //! (docs/spec/host.md). It shows what sites wrote, as text alone, and its process may fetch, send and store nothing.
 
+use std::collections::HashMap;
 use std::fmt::Write;
+use std::sync::Arc;
 
-use apiclient_messages::Str;
-use apiclient_messages::visit::{Content, Input, Opens, Owner, Size, Window};
+use apiclient_messages::visit::{Bounds, Content, Edit, Input, Opens, Owner, Size, Window, Zoom};
+use apiclient_messages::{List, Str};
 use apiclient_sandbox::pump::Pump;
 use apiclient_zone::egress_policy::{DocRecord, Reach};
 use apiclient_zone::request_referrer::ReferrerPolicy;
+use csp::sandbox::Flags;
 use url::Url;
 
+use crate::embedder_policy;
 use crate::fetch::{DocumentRecord, origin_of_url, site_of_origin};
 use crate::page_view;
 use crate::solving::{self, PageId, Solving};
@@ -30,17 +34,23 @@ pub struct Written {
 pub struct OwnPage {
     of: Written,
     page: Option<PageId>,
-    /// The size of its area that it was told of, in the window's pixels.
-    size: [u32; 2],
+    /// The size of its area that it was told of, in the window's pixels, and how many of these one of its own is wide.
+    size: ([u32; 2], f64),
+    /// What the elements of its body hold, as it was told last: see `Part`.
+    given: Vec<Part>,
     ends: u32,
 }
+
+/// An element of the body by its id, or the body itself by an empty one, and the elements in it, each as its markup.
+pub type Part = (&'static str, Vec<String>);
 
 impl OwnPage {
     pub fn of(of: Written) -> OwnPage {
         OwnPage {
             of,
             page: None,
-            size: [0; 2],
+            size: ([0; 2], 1.0),
+            given: Vec::new(),
             ends: 0,
         }
     }
@@ -61,13 +71,14 @@ impl OwnPage {
     /// Its process ended.
     pub fn ended(&mut self) {
         self.ends += 1;
-        self.page = None;
+        (self.page, self.given) = (None, Vec::new());
     }
 
     /// Its process ends, since nothing is to be shown in it. Whether there was one.
     pub fn leaves(&mut self, solving: &mut Solving) -> bool {
         let page = self.page.take();
-        page.inspect(|page| solving.leave(*page, false)).is_some()
+        self.given.clear();
+        page.inspect(|page| solving.leaves_own(*page)).is_some()
     }
 
     /// The person asked for it anew.
@@ -76,18 +87,22 @@ impl OwnPage {
     }
 
     /// Has it stand in an area of this size. Whether there is a process that shows it.
-    pub fn stands(&mut self, (pump, solving): (&Pump, &mut Solving), size: [u32; 2]) -> bool {
-        if size.contains(&0) || self.is_gone() {
+    pub fn stands(
+        &mut self,
+        (pump, solving): (&Pump, &mut Solving),
+        size: ([u32; 2], f64),
+    ) -> bool {
+        if size.0.contains(&0) || self.is_gone() {
             return false;
         }
         let window = window(size);
         match self.page {
             None => {
-                let page = solving.open_own(pump, self.opened(window), page_view::first(size));
+                let page = solving.open_own(pump, self.opened(window), page_view::first(size.0));
                 self.page = Some(page.unwrap_or_else(|why| crate::refused(&why)));
             }
             Some(page) if self.size != size => {
-                solving.person(page, Input::Window { window });
+                solving.person((page, solving::DOCUMENT), Input::Window { window });
             }
             Some(_) => {}
         }
@@ -100,14 +115,30 @@ impl OwnPage {
         self.page.is_some_and(|page| solving.has_taken(page))
     }
 
-    /// Gives it what its body is from now on, and the name of the element that is to be seen, if one is.
-    pub fn fill(&self, solving: &mut Solving, markup: &str, seen: &str) {
+    /// Gives it what these elements of its body hold from now on, of which it hears what is another one, and the name of the element that is
+    /// to be seen, if one is. An element that is not named holds what it held.
+    pub fn fill(&mut self, solving: &mut Solving, parts: Vec<Part>, seen: &str) {
         let page = self.page.expect("it is ready");
+        let mut all = Vec::new();
+        for (of, new) in parts {
+            let given = self.given.iter_mut().find(|(own, _)| *own == of);
+            let old = match given {
+                Some((_, old)) => std::mem::take(old),
+                None => Vec::new(),
+            };
+            all.extend(edits(of, &old, &new));
+            match self.given.iter_mut().find(|(own, _)| *own == of) {
+                Some((_, held)) => *held = new,
+                None => self.given.push((of, new)),
+            }
+        }
         let content = Content {
-            markup: text(markup),
+            edits: List::new(all).expect("each element has few"),
             seen: text(seen),
         };
-        solving.fill(page, &content);
+        if !content.edits.is_empty() || !seen.is_empty() {
+            solving.fill(page, &content);
+        }
     }
 
     /// The page as the renderer finds it.
@@ -134,28 +165,141 @@ impl OwnPage {
                 },
                 is_worker: false,
                 is_cross_site: false,
+                sandbox: Flags::NONE,
+                embedder: embedder_policy::Policy::UnsafeNone,
+                is_secure: true,
+                permissions: Arc::default(),
             },
             opens,
             from: None,
             body: self.of.document.as_bytes().to_vec(),
             stream: None,
+            length: self.of.document.len() as u64,
+            is_anew: false,
         }
     }
 }
 
-/// None is as long as a message may be: what does not fit is cut, and says so.
-fn text(of: &str) -> Str<{ apiclient_messages::visit::LONGEST }> {
-    Str::new(of).unwrap_or_else(|| Str::new("There is more to show than fits.").expect("short"))
+/// More edits than this of one element are written as one, of all that is in it.
+const EDITS: usize = 1 << 12;
+/// So many bytes of markup are in one edit, and what of one element goes beyond that.
+const MARKUP: usize = 1 << 20;
+
+/// By what an element that holds the old ones comes to hold the new ones. What both have in the same order stays, but for some of what stands
+/// elsewhere now.
+fn edits(of: &str, old: &[String], new: &[String]) -> Vec<Edit> {
+    let mut left: HashMap<&str, usize> = HashMap::new();
+    for own in old {
+        *left.entry(own).or_default() += 1;
+    }
+    let mut all = Edits::of(of);
+    let mut from = 0;
+    for one in new {
+        if left.get(&one[..]).is_none_or(|count| *count == 0) {
+            all.puts(one);
+            continue;
+        }
+        // Those before it are here no more or stand elsewhere.
+        let mut goes = || {
+            *left.get_mut(&old[from][..]).expect("it was counted") -= 1;
+            from += 1;
+            old[from - 1] != *one
+        };
+        while goes() {
+            all.drops += 1;
+        }
+        all.keeps();
+    }
+    all.drops += (old.len() - from) as u32;
+    all.ends();
+    if all.all.len() <= EDITS {
+        return all.all;
+    }
+    let mut whole = Edits::of(of);
+    whole.drops = old.len() as u32;
+    new.iter().for_each(|one| whole.puts(one));
+    whole.ends();
+    whole.all
 }
 
-fn window([width, height]: [u32; 2]) -> Window {
+/// The edits of one element, and the one that is being made.
+struct Edits<'a> {
+    of: &'a str,
+    all: Vec<Edit>,
+    at: u32,
+    drops: u32,
+    markup: String,
+    /// How many elements that has.
+    came: u32,
+}
+
+impl Edits<'_> {
+    fn of(of: &str) -> Edits<'_> {
+        Edits {
+            of,
+            all: Vec::new(),
+            at: 0,
+            drops: 0,
+            markup: String::new(),
+            came: 0,
+        }
+    }
+
+    fn puts(&mut self, one: &str) {
+        if !self.markup.is_empty() && self.markup.len() + one.len() > MARKUP {
+            self.ends();
+        }
+        self.markup.push_str(match one.len() {
+            0..=MARKUP => one,
+            _ => "<div>There is more to show than fits.</div>",
+        });
+        self.came += 1;
+    }
+
+    /// The next one of the old ones stays.
+    fn keeps(&mut self) {
+        self.ends();
+        self.at += 1;
+    }
+
+    fn ends(&mut self) {
+        if self.drops > 0 || self.came > 0 {
+            self.all.push(Edit {
+                of: Str::new(self.of).expect("a short name"),
+                at: self.at,
+                drops: std::mem::take(&mut self.drops),
+                puts: text(&std::mem::take(&mut self.markup)),
+            });
+            self.at += std::mem::take(&mut self.came);
+        }
+    }
+}
+
+fn text(of: &str) -> Str<{ apiclient_messages::visit::LONGEST }> {
+    Str::new(of).expect("it is shorter than a message may be")
+}
+
+fn window(([width, height], scale): ([u32; 2], f64)) -> Window {
     let size = Size { width, height };
+    let whole = [width, height].map(|side| (f64::from(side) / scale).round() as u32);
+    let whole = Size {
+        width: whole[0],
+        height: whole[1],
+    };
     Window {
         page: size.clone(),
-        whole: size.clone(),
-        screen: size,
+        zoom: Zoom::near(scale),
+        scale: Zoom::near(scale),
+        whole: Bounds {
+            left: 0,
+            top: 0,
+            width: whole.width,
+            height: whole.height,
+        },
+        screen: whole,
         owner: Owner::NONE,
         is_hidden: false,
+        is_popup: false,
     }
 }
 
@@ -175,5 +319,59 @@ impl std::fmt::Display for Plain<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whatever stood there, the edits lead to what is to stand there, and what is in both in the same order is not written again.
+    #[test]
+    fn edits_lead_from_the_one_to_the_other() {
+        let list = |of: &str| -> Vec<String> { of.split_whitespace().map(str::to_owned).collect() };
+        let does = |old: &str, new: &str| {
+            let (old, new) = (list(old), list(new));
+            let all = edits("list", &old, &new);
+            let (mut now, mut put) = (old, 0);
+            for of in &all {
+                let at = of.at as usize;
+                // Each of these is one letter, or a mark and one.
+                let puts: Vec<String> = of
+                    .puts
+                    .split_inclusive(char::is_alphabetic)
+                    .map(str::to_owned)
+                    .collect();
+                put += puts.len();
+                now.splice(at..at + of.drops as usize, puts);
+            }
+            assert_eq!(now, new);
+            (all.len(), put)
+        };
+        assert_eq!(does("", ""), (0, 0));
+        assert_eq!(does("", "a b c"), (1, 3));
+        assert_eq!(does("a b c", ""), (1, 0));
+        assert_eq!(does("a b c d", "a b c d"), (0, 0));
+        assert_eq!(does("a b c d", "a x c d y"), (2, 2));
+        assert_eq!(does("a b c d", "x a c d"), (2, 1));
+        assert_eq!(does("a b c d", "d a b c"), (2, 3));
+        assert_eq!(does("a a b a", "a b a a"), (2, 1));
+        assert_eq!(does("a *a b", "*a a b").1, 1);
+    }
+
+    #[test]
+    fn a_long_list_goes_in_pieces() {
+        let of = |count: usize| -> Vec<String> {
+            (0..count)
+                .map(|k| format!("<p>{k}{}</p>", "x".repeat(400)))
+                .collect()
+        };
+        let all = edits("list", &[], &of(10_000));
+        assert!(all.len() > 3);
+        assert_eq!(
+            all.iter().map(|of| of.puts.len()).sum::<usize>(),
+            of(10_000).concat().len()
+        );
+        assert!(all.windows(2).all(|two| two[0].at < two[1].at));
     }
 }

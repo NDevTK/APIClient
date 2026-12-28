@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- person size 500x400;
+  move 300 300; press; release; down ContextMenu; up ContextMenu;
+  down Tab; down ContextMenu; up ContextMenu; down Tab; down ContextMenu; up ContextMenu;
+  move 25 5; press; drag 95 5; release; down ContextMenu; up ContextMenu; down Shift; down F10; up F10; up Shift;
+  move 25 205; press right; release right; down Shift; down ContextMenu; up ContextMenu; up Shift -->
+<style>
+body { margin: 0; font: 10px/1 Ahem; color: #888 }
+p, input, button, img { position: absolute; margin: 0; left: 0; font: inherit }
+input, button { border: 0; padding: 0; width: 100px; height: 20px; text-align: left }
+</style>
+<p id="one" style="top: 0">one two three four</p>
+<p id="two" style="top: 20px"><a id="link" href="#x">a link</a> five six</p>
+<input id="field" style="top: 50px" value="seven eight">
+<button id="button" style="top: 80px">button</button>
+<input id="off" style="top: 110px" value="off" disabled>
+<p id="none" style="top: 140px; user-select: none">none of it</p>
+<p id="stops" style="top: 170px">stops here</p>
+<p id="keeps" style="top: 200px">keeps here</p>
+<img id="picture" style="top: 230px; width: 60px; height: 20px" src="data:image/gif;base64,R0lGODlhAQABAIAAAAUEBAAAACwAAAAAAQABAAACAkQBADs=">
+<p id="drags" style="top: 260px" draggable="true">drags here</p>
+<script>/*print*/
+const selection = getSelection();
+const name = node => node.nodeType === 3 ? JSON.stringify(node.data.slice(0, 6)) : node.id || node.localName;
+const at = () => [selection.rangeCount ? name(selection.anchorNode) + selection.anchorOffset + " " + name(selection.focusNode) + selection.focusOffset : "none", field.selectionStart, field.selectionEnd, document.activeElement.id].join(" ");
+document.addEventListener("selectstart", event => print("  selectstart", name(event.target), at()));
+document.addEventListener("selectionchange", () => print("  selectionchange", at()));
+stops.addEventListener("mousedown", event => event.preventDefault());
+link.addEventListener("auxclick", event => event.preventDefault());
+keeps.addEventListener("contextmenu", event => event.preventDefault());
+for (const kind of ["mousedown", "mouseup", "click", "auxclick", "contextmenu", "keydown", "keyup"]) {
+  addEventListener(kind, event => print(kind, name(event.target), event.key || [event.clientX, event.clientY, event.button, event.buttons, event.detail].join(" "), at()));
+}
+addEventListener("contextmenu", event => print("  ", event.constructor.name, event.pointerId, event.pointerType, event.isPrimary, event.pressure, event.movementX, event.composed, event.cancelable, event.shiftKey, event.relatedTarget));
+</script>

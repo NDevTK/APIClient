@@ -52,8 +52,13 @@ pub enum Rest {
         likely: Option<bool>,
     },
     /// The path reads `source`, for a driver that asked for it with [`Interpreter::asks_sources`]. The read goes on with
-    /// `example`, what the page itself would find there, if any, or with what [`machine::give`] puts in its place.
-    Source { source: Name, example: Value },
+    /// `example`, what the page itself would find there, if any, or with what [`machine::give`] puts in its place. `patterns`: a row of
+    /// the patterns that its texts match, each with its flags behind it, or a hole where its name says them.
+    Source {
+        source: Name,
+        example: Value,
+        patterns: Value,
+    },
     /// A native function that the host has is called with this value; or with a hole, where a script has ended that the host ran on
     /// top of it, and `threw` says whether by a throw that nothing caught. It returns what [`machine::answer`] says.
     Host {
@@ -130,6 +135,9 @@ const UNSEEN: Seen = Seen {
     second_shape: NO_SHAPE,
 };
 
+/// Runs a machine with a value as a task of the realm so many milliseconds later.
+pub type Later = fn(&mut Interpreter<'_>, &mut Mem, Ref<Realm>, (Machine, Value), f64);
+
 /// The interpreter of a thread: the store it reads and what it remembers of it.
 pub struct Interpreter<'s> {
     pub store: &'s Store,
@@ -154,13 +162,20 @@ pub struct Interpreter<'s> {
     pub asks_sources: bool,
     /// Whose machine the page finds itself on.
     pub person: Person,
+    /// The host's, or none where nobody has a clock.
+    pub later: Option<Later>,
     pub formats: Formats,
     /// Where the instructions of WebAssembly have the registers of the frames that run: see `wasm::run`. Nothing stands in it between two steps.
     pub registers: Vec<u64>,
     /// What the clock of a new path shows, in milliseconds since 1970 in UTC.
     pub start: f64,
+    /// How much later it is, by all that says a date, than the path's clock has it, in milliseconds: for a path that is made again at another
+    /// time.
+    pub skew: f64,
     /// What the draws of a new path begin with.
     pub seed: u64,
+    /// The function whose next call a run rests at, as at the first one of any: its number, or -1 for none.
+    pub meets: i64,
 }
 
 /// The keys that a rest leaves out, in so many cells or in an array.
@@ -211,10 +226,13 @@ impl<'s> Interpreter<'s> {
             thread: (store.tables.thread)(store),
             asks_sources: false,
             person: Person::default(),
+            later: None,
             formats: Formats::default(),
             registers: Vec::new(),
             start: 0.0,
+            skew: 0.0,
             seed: 0,
+            meets: -1,
         }
     }
 
@@ -410,6 +428,12 @@ impl<'s> Interpreter<'s> {
                 );
             if depth == 1 {
                 first = (at, object.shape());
+            }
+            if object.class().is_exotic()
+                && let Some(getter) =
+                    (self.store.tables.exotic.reads)(self, mem, at, Key::Name(name))
+            {
+                return Got::Getter(getter);
             }
             if let Some(question) = self.asks_name(mem, at, Key::Name(name)) {
                 return Got::Ask(question);
@@ -816,8 +840,16 @@ impl<'s> Interpreter<'s> {
                     });
                     stack.frame()[into] = call;
                 }
-                Next::Source { source, example } => {
-                    return Leave::Rest(Rest::Source { source, example });
+                Next::Source {
+                    source,
+                    example,
+                    patterns,
+                } => {
+                    return Leave::Rest(Rest::Source {
+                        source,
+                        example,
+                        patterns,
+                    });
                 }
                 Next::Read { text, entry, given } => {
                     return Leave::Rest(Rest::Read { text, entry, given });
@@ -954,7 +986,8 @@ impl<'s> Interpreter<'s> {
                 let id = $id as u32;
                 // One that another thread made since this run began has sites this thread remembers nothing for yet.
                 let sites = self.seen.len();
-                match store.made(id).filter(|code| code.last_site() <= sites) {
+                let is_met = i64::from(id) == self.meets;
+                match store.made(id).filter(|code| code.last_site() <= sites && !is_met) {
                     Some(code) => code,
                     None => break Err(Before::Missing(id)),
                 }

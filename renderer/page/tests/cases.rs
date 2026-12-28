@@ -18,8 +18,9 @@ use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Comes, Destination, Ends, Filter, Heard, ImageFile, Images, Key,
-    Keys, Leaves, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit, Wants, Window,
+    Act, Answer, Asked, Changed, Comes, Destination, Ends, File, Filter, Happened, Heard,
+    ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Played, Pointer, Reply, Rest,
+    Says, Sent, Sizes, TextPiece, Timing, Use, Visit, Wants, Window, picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -154,6 +155,13 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
         "Backspace" => (8, name),
         "Tab" => (9, name),
         "Enter" => (13, name),
+        "Alt" => (18, "AltLeft"),
+        "Escape" => (27, name),
+        "PageUp" => (33, name),
+        "PageDown" => (34, name),
+        "F4" => (115, name),
+        "F10" => (121, name),
+        "ContextMenu" => (93, name),
         "Shift" => (16, "ShiftLeft"),
         "Control" => (17, "ControlLeft"),
         "Space" => (32, name),
@@ -166,7 +174,8 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
         "Delete" => (46, name),
         _ if one.is_ascii_digit() => (
             one as u32,
-            ["Digit0", "Digit1", "Digit2", "Digit3"][one as usize - 48],
+            &"Digit0Digit1Digit2Digit3Digit4Digit5Digit6Digit7Digit8Digit9"
+                [(one as usize - 48) * 6..][..6],
         ),
         _ => {
             let code = "KeyA KeyB KeyC KeyD KeyE KeyF KeyG KeyH KeyI KeyJ KeyK KeyL KeyM KeyN KeyO KeyP KeyQ KeyR KeyS KeyT KeyU KeyV KeyW KeyX KeyY KeyZ";
@@ -177,10 +186,12 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
     match name {
         "Shift" => keys.shift = is_down,
         "Control" => keys.control = is_down,
+        "Alt" => keys.alt = is_down,
         _ => {}
     }
-    let types = is_down && !keys.control;
+    let types = is_down && !keys.control && !keys.alt;
     Changed::Key(Key {
+        act: 1,
         is_down,
         key: if name == "Space" { " " } else { name },
         code,
@@ -198,8 +209,9 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
     })
 }
 
-/// What the person does to the page one after the other, once it has nothing left to do, as `chrome.mjs` has it.
-fn acts(markup: &str) -> Vec<Changed<'_>> {
+/// What the person does to the page one after the other, once it has nothing left to do, as `chrome.mjs` has it. What stands together is
+/// done at once.
+fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
     let named = markup.split_once("<!-- person ");
     let named = named.and_then(|(_, rest)| rest.split_once(" -->"));
     let number = |of: &str| of.parse::<f64>().expect("a number");
@@ -223,7 +235,8 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
     let mut act = |act| {
         let act: &str = act;
         let words: Vec<&str> = act.split_whitespace().collect();
-        let clicks = words.get(2).map_or(1, |clicks| number(clicks) as u32);
+        let clicks = words.get(2).and_then(|clicks| clicks.parse().ok());
+        let clicks: u32 = clicks.unwrap_or(1);
         pointer.act = match words[0] {
             "size" => {
                 let (width, height) = words[1].split_once('x').expect("two sides");
@@ -237,9 +250,13 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
                 );
             }
             "move" | "drag" => {
-                let at = [number(words[1]), number(words[2])];
+                // As DevTools has it: a place of single floats, and a way in whole pixels.
+                let place = [1, 2].map(|at| number(words[at]) as f32);
+                pointer.at = place.map(|side| f64::from(side * window.zoom as f32));
+                let by = (window.zoom / window.scale) as f32;
+                let at = place.map(|side| f64::from((side * by).floor()));
                 let from: [f64; 2] = was.replace(at).unwrap_or(at);
-                (pointer.at, pointer.moved) = (at, [at[0] - from[0], at[1] - from[1]]);
+                pointer.moved = [at[0] - from[0], at[1] - from[1]];
                 pointer.screen = at;
                 Act::Move
             }
@@ -253,15 +270,44 @@ fn acts(markup: &str) -> Vec<Changed<'_>> {
                 pointer.buttons &= !bit;
                 Act::Release(button, clicks)
             }
-            "wheel" => Act::Wheel([number(words[1]), number(words[2])]),
+            "wheel" => Act::Wheel([1, 2].map(|at| number(words[at]) * window.zoom)),
+            // Files that have their names in them.
+            "choose" => {
+                let files = words[1..].iter().map(|name| File {
+                    name: (*name).to_owned(),
+                    kind: match name.rsplit_once('.') {
+                        Some((_, "txt")) => "text/plain",
+                        Some((_, "png")) => "image/png",
+                        _ => "",
+                    }
+                    .to_owned(),
+                    modified: 1e12,
+                    bytes: name.as_bytes().to_vec(),
+                });
+                let files: Box<[File]> = files.collect();
+                let files: Option<&'static [File]> = Some(Box::leak(files));
+                return Changed::Chosen(0, files.filter(|files| !files.is_empty()));
+            }
             "down" | "up" => return key(words[1], words[0] == "down", &mut pointer.keys),
             name => panic!("nobody does {name}"),
         };
         Changed::Pointer(0, pointer)
     };
-    named.map_or(Vec::new(), |(all, _)| {
-        all.split(';').map(&mut act).collect()
-    })
+    let mut one = |of| match str::trim(of) {
+        "click" => vec![act("press"), act("release")],
+        of => vec![act(of)],
+    };
+    let mut all: Vec<Vec<Changed<'_>>> = named.map_or(Vec::new(), |(all, _)| {
+        all.split(';').map(&mut one).collect()
+    });
+    // Behind this key comes the text, from where the page's copies went.
+    let is_paste = |act: &Changed<'_>| matches!(act, Changed::Key(key) if key.is_down && key.keys.control && key.key == "v");
+    for at in (0..all.len()).rev() {
+        if all[at].iter().any(is_paste) {
+            all.insert(at + 1, vec![Changed::Pastes("")]);
+        }
+    }
+    all
 }
 
 /// Those that were read, of which the first is called 1.
@@ -275,7 +321,10 @@ impl Images for Files {
             if file.starts_with(b"\x89PNG") {
                 let side = |at: usize| file.get(at..at + 4)?.try_into().ok();
                 let side = |at| side(at).map(u32::from_be_bytes);
-                return Some(ImageFile::of([side(16)?, side(20)?], 1));
+                return Some(ImageFile {
+                    bytes: file.len() as u64,
+                    ..ImageFile::of([side(16)?, side(20)?], 1)
+                });
             }
             return (file != b"no").then(|| ImageFile::of([3, 4], 1));
         };
@@ -305,31 +354,114 @@ impl Images for Files {
     }
 }
 
+/// Does what who runs the page does for it: shows the last picker that it asked for, has the clipboard have what it copies, and keeps in `asked` the
+/// number under which it asks for files. Whether there was a picker.
+fn serves(
+    pages: &mut Pages<'_>,
+    world: &mut World,
+    (clipboard, asked): (&mut String, &mut u32),
+) -> bool {
+    let mut last = None;
+    for noted in pages.happened(world) {
+        match noted.what {
+            Happened::Picks { number, size, .. } => last = Some((number, size)),
+            Happened::Copies(text) => *clipboard = text,
+            Happened::Chooses { number, .. } => *asked = number,
+            _ => {}
+        }
+    }
+    let Some((number, size)) = last else {
+        return false;
+    };
+    let shown = Changed::Picker {
+        number,
+        window: picker::WINDOWS + number,
+        document: 1000 + number,
+        size,
+    };
+    pages.changed(world, &shown);
+    true
+}
+
+/// The window that `chrome.mjs` had for the zoom and the scale that a case names behind an `@`.
+fn window_at(name: &str) -> Window {
+    let (view, zoom, scale) = match name {
+        "" => ([1280, 720], 1.0, 1.0),
+        "1.1x1" => ([1280, 720], 1.1, 1.0),
+        "1.25x1" => ([1280, 720], 1.25, 1.0),
+        "1.5x1" => ([1280, 720], 1.5, 1.0),
+        "0.5x1" => ([1280, 720], 0.5, 1.0),
+        "0.75x1" => ([1280, 720], 0.75, 1.0),
+        "0.9x1" => ([1280, 720], 0.9, 1.0),
+        "1x1.25" => ([1603, 903], 1.0, 1.25),
+        "1.1x1.25" => ([1603, 903], 1.1, 1.25),
+        name => panic!("no window was measured for {name}"),
+    };
+    Window {
+        view,
+        // `devicePixelRatio` is a product of single floats.
+        zoom: f64::from(zoom as f32 * scale as f32),
+        scale,
+        ..Window::default()
+    }
+}
+
 /// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest, and with
 /// `parks` it is parked there and goes on from its bytes. A request
 /// is answered after as many milliseconds of the page's clock as the number behind its `?` says.
 fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
+    let (name, at) = name.split_once('@').unwrap_or((name, ""));
+    let window = window_at(at);
     let bytes = std::fs::read(file(&format!("{name}.html"))).expect("a page");
     let (units, encoding) = encoding::text(&bytes, Kind::Html, None, None);
     let markup = String::from_utf16(&units).expect("whole characters");
-    let mut acts = acts(&markup).into_iter();
+    let mut acts = acts(&markup, window).into_iter();
+    let mut asked = 0;
     let store = renderer_page::asked_store();
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
+    let is_served = name.starts_with("picker") || name.starts_with("file");
+    pages.notes = is_served
+        || [
+            "clipboard",
+            "clipboard-commands",
+            "commands-clipboard",
+            "editing-cuts",
+            "editing-paste",
+        ]
+        .contains(&name);
+    let mut clipboard = String::new();
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
     let sources = [("location.href", &address[..]), ("location.origin", origin)];
     let headers = headers_of(&bytes);
+    let (permissions, headers): (Vec<_>, Vec<_>) = headers
+        .into_iter()
+        .partition(|(name, _)| name == "Permissions-Policy");
+    let permissions: Vec<String> = permissions.into_iter().map(|(_, value)| value).collect();
+    let permissions = permissions.join(", ");
     let policies: Vec<(bool, &str)> = headers
         .iter()
         .map(|(name, value)| (!name.ends_with("-Only"), &value[..]))
         .collect();
+    let timing = Timing::default();
     let visit = Visit {
         encoding,
         status: 200,
         policies: &policies,
+        is_isolated: ["Cross-Origin-Opener-Policy", "Cross-Origin-Embedder-Policy"]
+            .iter()
+            .all(|name| headers.iter().any(|(of, _)| of == name)),
+        by: Navigated {
+            // The clock stands still while a page loads here, and no load takes no time.
+            lead: if name == "load-timing" { 5.0 } else { 0.0 },
+            timing: Some(&timing),
+            ..Navigated::default()
+        },
+        window,
+        permissions: &permissions,
         ..Visit::of(&sources)
     };
     pages.open(&mut world, &visit);
@@ -353,6 +485,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 let part = parts.next().map(String::from_iter);
                 is_closed = part.is_none();
                 let part = part.map(|part| Value::name(store.name(&part).0));
+                let part = part.map_or(TextPiece::End(Sizes::default()), TextPiece::Text);
                 pages.feed(&mut world, 0, part);
             }
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
@@ -419,7 +552,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     if comes.is_last() {
                         sockets.open.retain(|open| *open != id);
                     }
-                    pages.hears(&mut world, id, &comes);
+                    pages.hears_with(&mut world, id, &comes, Some(&Load::default()));
                     continue;
                 }
                 let now = world.mem.get(Pages::path(&world)).time;
@@ -436,7 +569,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         coming.remove(&id);
                     }
                     pages.passes_to(&mut world, id, at);
-                    pages.hears(&mut world, id, &comes);
+                    pages.hears_with(&mut world, id, &comes, Some(&Load::default()));
                     continue;
                 }
                 if open.is_empty() && time.is_none() {
@@ -503,13 +636,16 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             })
                         }
                         Err(_) => Answer::Failed,
-                        Ok(_) if is_image => Answer::Image(ImageFile::of(
-                            match address.starts_with("wide") {
-                                true => [120, 60],
-                                false => [3, 4],
-                            },
-                            1,
-                        )),
+                        Ok(body) if is_image => Answer::Image(ImageFile {
+                            bytes: body.len() as u64,
+                            ..ImageFile::of(
+                                match address.starts_with("wide") {
+                                    true => [120, 60],
+                                    false => [3, 4],
+                                },
+                                1,
+                            )
+                        }),
                         Ok(body) if asked.purpose == Use::Media => media(&body),
                         Ok(source) => {
                             let url = format!("{origin}/{address}");
@@ -524,15 +660,29 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         }
                     };
                     pages.passes_to(&mut world, asked.id, at);
-                    pages.answer(&mut world, asked.id, asked.id, answer);
+                    let id = (asked.id, asked.id);
+                    pages.answer_with(&mut world, id, answer, Some(&Load::default()));
                 }
             }
             Rest::Done => {
                 for threw in pages.threw() {
                     eprintln!("{name}: not caught: {threw}");
                 }
+                if serves(&mut pages, &mut world, (&mut clipboard, &mut asked)) {
+                    continue;
+                }
                 if let Some(act) = acts.next() {
-                    pages.changed(&mut world, &act);
+                    for act in &act {
+                        match act {
+                            Changed::Pastes(_) => {
+                                pages.changed(&mut world, &Changed::Pastes(&clipboard));
+                            }
+                            Changed::Chosen(_, files) => {
+                                pages.changed(&mut world, &Changed::Chosen(asked, *files));
+                            }
+                            act => pages.changed(&mut world, act),
+                        }
+                    }
                     continue;
                 }
                 return pages.interpreter.printed;
@@ -541,7 +691,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             Rest::Missed(_) if ["focus", "keys", "pointer", "submits"].contains(&name) => {}
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
         }
-        let beside = parks.then(|| pages.beside(&mut world));
+        let beside = (parks && Pages::may_park(&world)).then(|| pages.beside(&mut world));
         let other = world.fork();
         let stands = world.switch(other);
         if let Some(beside) = beside {
@@ -734,18 +884,49 @@ fn check_large(name: &str) {
     check_in(name, &[MODES[0], MODES[3]]);
 }
 
+/// Lines of Chrome's that this crate does not give, each with why. One that comes right is an error too, so that the list grows no older than
+/// what it is about.
+type Apart = &'static [(&'static str, &'static str)];
+
 fn check_in(name: &str, modes: &[(u32, bool)]) {
+    check_apart(name, modes, &[]);
+}
+
+/// `check` of a page of which these lines differ. It says how many of how many they are.
+fn check_apart(name: &str, modes: &[(u32, bool)], apart: Apart) {
     let expected = std::fs::read_to_string(file(&format!("{name}.txt"))).expect("a case");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
     for &(quantum, parks) in modes {
         // What is made of the page's address prints as one from outside.
         let found = run(name, quantum, parks).into_iter();
         let found: Vec<_> = found.map(|line| line.replace("unknown() ", "")).collect();
+        let is_apart = |line: &str| apart.iter().any(|of| of.0 == line);
+        let given = |i: usize| found.get(i).map_or("nothing", |line| line);
+        let right: Vec<&str> = (expected.iter().enumerate())
+            .filter(|(i, line)| is_apart(line) && given(*i) == **line)
+            .map(|(_, line)| *line)
+            .collect();
+        assert!(
+            right.is_empty(),
+            "lines of {name} come right, so they leave the list: {right:#?}"
+        );
+        let count = expected.iter().filter(|line| is_apart(line)).count();
+        assert!(
+            count >= apart.len(),
+            "the list for {name} has a line that is not in it"
+        );
+        if !apart.is_empty() {
+            println!(
+                "{name}: {count} of {} lines differ from Chrome's, each named",
+                expected.len()
+            );
+        }
         let wrong = expected.iter().enumerate().filter_map(|(i, line)| {
-            let found = found.get(i).map_or("nothing", |line| line);
-            (found != *line).then(|| format!("{}: {found}\n  not {line}\n", i + 1))
+            let found = given(i);
+            let is_wrong = found != *line && !is_apart(line);
+            is_wrong.then(|| format!("{}: {found}\n  not {line}\n", i + 1))
         });
-        let wrong: String = wrong.take(40).collect();
+        let wrong: String = wrong.take(100).collect();
         assert!(
             wrong.is_empty(),
             "lines of {name}, {quantum} units a turn, parked: {parks}\n{wrong}"
@@ -858,6 +1039,17 @@ fn a_page_hears_of_its_windows_size_as_in_chrome() {
     check("resized");
 }
 
+/// A document at the zooms that a person gives it, and on screens of many pixels, with elements that have a `zoom` of their own.
+#[test]
+fn a_zoomed_page_measures_as_in_chrome() {
+    check("zoom");
+    for size in [
+        "1.1x1", "1.25x1", "1.5x1", "0.5x1", "0.75x1", "0.9x1", "1x1.25", "1.1x1.25",
+    ] {
+        check_in(&format!("zoom@{size}"), &[MODES[0], MODES[3]]);
+    }
+}
+
 #[test]
 fn a_fragment_is_scrolled_to_and_a_place_given_back() {
     check("fragment");
@@ -876,6 +1068,17 @@ fn errors_and_pictures_are_cloned_as_in_chrome() {
 #[test]
 fn no_script_runs_in_a_sandbox_that_allows_none() {
     check("sandbox-scripts");
+}
+
+#[test]
+fn a_document_is_stopped_as_in_chrome() {
+    check("stop");
+}
+
+#[test]
+fn a_policy_puts_the_page_in_a_sandbox() {
+    check("sandbox-alone");
+    check("sandbox-allows");
 }
 
 #[test]
@@ -1004,10 +1207,40 @@ fn a_list_box_has_the_rows_that_it_has_in_chrome() {
 }
 
 #[test]
+fn scroll_bars_are_pressed_and_dragged_as_in_chrome() {
+    check("scroll-bar-acts");
+}
+
+#[test]
 fn a_select_is_chosen_in_as_in_chrome() {
     check("select-keys");
     check("list-acts");
     check("disabled-press");
+}
+
+#[test]
+fn the_fields_of_dates_have_the_keys_as_in_chrome() {
+    check("date-keys");
+}
+
+#[test]
+fn a_calendar_has_the_keys_as_in_chrome() {
+    check("picker-dates");
+}
+
+#[test]
+fn a_colour_has_the_keys_as_in_chrome() {
+    check("picker-colours");
+}
+
+#[test]
+fn files_that_are_chosen_are_there_as_in_chrome() {
+    check("files-chosen");
+}
+
+#[test]
+fn a_picker_has_the_keys_as_in_chrome() {
+    check("picker-keys");
 }
 
 #[test]
@@ -1074,6 +1307,11 @@ fn no_frame_comes_before_the_sheets_of_the_head() {
 #[test]
 fn shadow_trees_and_frames_animate_as_in_chrome() {
     check("animations-in-trees");
+}
+
+#[test]
+fn what_is_in_a_drawing_animates_as_in_chrome() {
+    check("animations-in-drawings");
 }
 
 #[test]
@@ -1188,6 +1426,16 @@ fn a_policy_forbids_requests_as_in_chrome() {
 }
 
 #[test]
+fn an_isolated_page_shares_memory_as_in_chrome() {
+    check("shared-memory");
+}
+
+#[test]
+fn a_page_that_is_not_isolated_shares_none_as_in_chrome() {
+    check("shared-memory-alone");
+}
+
+#[test]
 fn the_policies_of_headers_hold_as_in_chrome() {
     check("policies-headers");
 }
@@ -1283,6 +1531,56 @@ fn a_selection_is_that_of_chrome() {
 }
 
 #[test]
+fn a_caret_goes_by_steps_as_in_chrome() {
+    check("selection-steps");
+}
+
+#[test]
+fn the_pointer_and_the_keys_select_as_in_chrome() {
+    check("selection-acts");
+}
+
+#[test]
+fn a_press_of_any_button_selects_as_in_chrome() {
+    check("selection-presses");
+}
+
+#[test]
+fn a_key_asks_for_the_menu_as_in_chrome() {
+    check("context-menu");
+}
+
+#[test]
+fn a_document_may_do_what_is_handed_down_to_it_as_in_chrome() {
+    check("feature-policy");
+}
+
+#[test]
+fn a_scroller_moves_animations_as_in_chrome() {
+    check("scroll-timelines");
+}
+
+#[test]
+fn a_selection_beyond_the_edge() {
+    check("selection-scrolls");
+}
+
+#[test]
+fn a_text_is_copied_and_pasted_as_in_chrome() {
+    check("clipboard");
+}
+
+#[test]
+fn a_policy_keeps_a_page_from_the_clipboard_as_in_chrome() {
+    check("clipboard-policy");
+}
+
+#[test]
+fn a_field_is_selected_in_as_in_chrome() {
+    check("selection-fields");
+}
+
+#[test]
 fn the_focus_moves_as_in_chrome() {
     check("focus");
 }
@@ -1355,6 +1653,37 @@ fn addresses_are_resolved_as_in_chrome() {
 #[test]
 fn entries_are_told_as_in_chrome() {
     check("timeline");
+}
+
+#[test]
+fn what_a_page_loaded_is_kept_as_far_as_there_is_room() {
+    check("resource-buffer");
+}
+
+/// What Chrome calls the vitals of a page: the largest thing that it painted, and what moved.
+#[test]
+fn a_page_hears_of_what_was_painted_and_what_moved() {
+    check("vitals");
+}
+
+#[test]
+fn a_page_hears_which_picture_is_the_largest() {
+    check("vitals-pictures");
+}
+
+#[test]
+fn a_page_hears_which_boxes_moved() {
+    check("layout-shifts");
+}
+
+#[test]
+fn a_page_hears_how_long_the_person_waited() {
+    check("event-timing");
+}
+
+#[test]
+fn a_document_has_the_times_of_its_load() {
+    check("load-timing");
 }
 
 #[test]
@@ -1526,6 +1855,11 @@ fn a_use_shows_what_another_file_has_as_in_chrome() {
 }
 
 #[test]
+fn a_reference_of_svg_to_the_page_by_its_address_is_its_own_as_in_chrome() {
+    check("svg-own-address");
+}
+
+#[test]
 fn animations_of_svg_are_as_in_chrome() {
     check("svg-smil");
 }
@@ -1543,6 +1877,11 @@ fn a_relative_length_of_svg_is_in_user_units_as_in_chrome() {
 #[test]
 fn documents_without_a_window_are_as_in_chrome() {
     check("unshown-documents");
+}
+
+#[test]
+fn live_collections_follow_the_changes_as_in_chrome() {
+    check("collection-changes");
 }
 
 #[test]
@@ -1800,4 +2139,302 @@ fn a_part_of_a_pixel_asks_for_a_bar_where_it_does_in_chrome() {
 #[test]
 fn blocks_go_where_a_line_of_text_would_as_in_chrome() {
     check("block-alignment");
+}
+
+#[test]
+fn a_text_goes_into_what_is_edited_as_in_chrome() {
+    check("editing-text");
+}
+
+#[test]
+fn what_is_edited_is_deleted_as_in_chrome() {
+    // Residual: see editing/commands.rs. Chrome selects a table before it deletes it, and joins what stands behind one with nothing.
+    const APART: Apart = &[
+        (
+            r#"  delete  true "<p>a</p><table><tbody><tr><td>b</td></tr></tbody></table>c" 2:0 input deleteContentBackward null  false"#,
+            "a deletion behind a table",
+        ),
+        (
+            r#"  forwardDelete  true "<p>a</p><table><tbody><tr><td>b</td></tr></tbody></table>" 0.0:1 :2 input deleteContentForward ""  false"#,
+            "a deletion before a table",
+        ),
+    ];
+    check_apart("editing-deletes", &MODES, APART);
+}
+
+#[test]
+fn a_paragraph_that_is_edited_is_broken_as_in_chrome() {
+    const APART: Apart = &[(
+        r#"  insertLineBreak  true "<br><br>" :2 input insertLineBreak null  false"#,
+        "a caret behind the only `br`, which Chrome tells from the one before it here and nowhere else",
+    )];
+    check_apart("editing-breaks", &MODES, APART);
+}
+
+#[test]
+fn the_keys_write_in_what_is_edited_as_in_chrome() {
+    check("editing-keys");
+}
+
+#[test]
+fn what_was_edited_is_undone_as_in_chrome() {
+    check("editing-undo");
+}
+
+#[test]
+fn the_keys_undo_what_was_edited_as_in_chrome() {
+    check("editing-undo-keys");
+}
+
+#[test]
+fn what_is_edited_has_the_looks_that_it_is_given_in_chrome() {
+    const APART: Apart = &[(
+        r#"  bold  true "<p style=\"\"><span style=\"font-weight: bold;\">a</span>b<b>c</b></p>" 0.1:0 0.1:1 input formatBold null  false"#,
+        "two texts that were bold by their paragraph: Chrome gives one a `span` and the other a `b`, and why is not found",
+    )];
+    check_apart("editing-styles", &MODES, APART);
+}
+
+/// A text node with nothing but kept line feeds has places too.
+#[test]
+fn a_text_of_line_feeds_has_its_places() {
+    check("kept-feeds");
+}
+
+/// Presses and arrows beside what is not edited in a host, and in a host with nothing in it.
+#[test]
+fn a_press_puts_the_caret_in_the_host_as_in_chrome() {
+    check("editing-presses");
+}
+
+#[test]
+fn empty_lines_are_edited_as_in_chrome() {
+    const WHY: &str =
+        "a caret behind the last of nothing but `br`s, which stands where ours before it does";
+    const FEW: Apart = &[
+        ("1 1 insertLineBreak true 2 h 2", WHY),
+        ("4 1 insertLineBreak true 5 h 5", WHY),
+    ];
+    check_apart("editing-lines", &MODES, FEW);
+}
+
+#[test]
+fn many_lines_are_edited_as_in_chrome() {
+    const APART: Apart = &[(
+        "3000 1 insertLineBreak true 3001 h 3001",
+        "a caret behind the last of nothing but `br`s, which stands where ours before it does",
+    )];
+    check_apart("editing-many-lines", &MODES[..1], APART);
+}
+
+/// A layout of many pieces, which a page that is parked at each rest gets to the end of.
+#[test]
+fn many_boxes_are_laid_out_as_in_chrome() {
+    check("many-boxes");
+}
+
+#[test]
+fn a_host_without_a_line_is_as_high_as_one() {
+    check("empty-hosts");
+}
+
+#[test]
+fn a_text_is_pasted_into_what_is_edited_as_in_chrome() {
+    const CARET: &str = "the caret in a `b`: Chrome counts it in texts that it has parted since, and shows it beside another letter than the one typed last";
+    const PART: &str = "the same text, which stays two nodes in Chrome";
+    const RED: &str = "two texts that were red by their paragraph: Chrome gives one a `span` and the other a `font`, and why is not found";
+    const LINK: &str = "blocks that come into a link: Chrome shuts them in more links, one in another, which no parser of HTML gives back";
+    const EMPTY: &str = "the caret in a `b`, and a `style` with nothing in it that Chrome leaves";
+    const KEPT: &str = "the caret in a `b`, and a space that was kept before two texts were one";
+    const TAB: &str = "the caret in a `b`, and a `style` that Chrome writes anew";
+    const APART: Apart = &[
+        (
+            r#"host <b>a|b</b> "x" "<b>axb</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x"  false"#,
+            CARET,
+        ),
+        (
+            r#"host <p>a[b</p><p>c]d</p> "x" "<p>axd</p>" 0.1:1 beforeinput insertFromPaste null ["text/plain"]"x" 0.0:1 1.0:1 true; input insertFromPaste null ["text/plain"]"x"  false"#,
+            PART,
+        ),
+        (
+            r#"host <b>a|b</b> "x\ny" "<b>ax<br>yb</b>" 0.0:0 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false"#,
+            CARET,
+        ),
+        (
+            r##"host <p style="color:red">a|b</p> "x\ny" "<p style=\"\"><span style=\"color: red;\">a</span><font color=\"#ff0000\">x</font></p><p style=\"\"><font color=\"#ff0000\">y</font><span style=\"color: red;\">b</span></p>" 1.0.0:0 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false"##,
+            RED,
+        ),
+        (
+            r#"host <a href=x>a|b</a> "x\ny" "<a href=\"x\">a<a href=\"x\"><div style=\"display: inline !important;\">x<br></div></a><a href=\"x\"><div style=\"display: inline !important;\">y</div></a>b</a>" 0.2.0.0:1 beforeinput insertFromPaste null ["text/plain"]"x\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ny"  false"#,
+            LINK,
+        ),
+        (
+            r#"host <b>a|b</b> "x y" "<b>ax yb</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x y" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x y"  false"#,
+            CARET,
+        ),
+        (
+            r#"host <b>a|b</b> "\nx" "<b>a</b><div style=\"\"><b><br></b></div><b>xb</b>" 2.0:0 beforeinput insertFromPaste null ["text/plain"]"\nx" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"\nx"  false"#,
+            EMPTY,
+        ),
+        (
+            r#"host <b>a|b</b> "x\n\ny" "<b>ax</b><div><b><br></b></div><b>yb</b>" 2.0:0 beforeinput insertFromPaste null ["text/plain"]"x\n\ny" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\n\ny"  false"#,
+            CARET,
+        ),
+        (
+            r#"host <b>a|b</b> " x " "<b>a&nbsp;x b</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]" x " 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]" x "  false"#,
+            KEPT,
+        ),
+        (
+            r#"host <b>a|b</b> "x  y" "<b>ax&nbsp; yb</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"x  y" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x  y"  false"#,
+            CARET,
+        ),
+        (
+            r#"host <b>a|b</b> "x\ty" "<b>ax<span style=\"white-space: pre;\">\t</span>yb</b>" 0.4:1 beforeinput insertFromPaste null ["text/plain"]"x\ty" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\ty"  false"#,
+            TAB,
+        ),
+        (
+            r#"host <b>a|b</b> "x\r\ny\r\nz" "<b>ax</b><div><b>y</b></div><b>zb</b>" 2.0:0 beforeinput insertFromPaste null ["text/plain"]"x\r\ny\r\nz" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"x\r\ny\r\nz"  false"#,
+            CARET,
+        ),
+        (
+            r#"host <b>a|b</b> "<b>x</b>" "<b>a&lt;b&gt;x&lt;/b&gt;b</b>" 0.2:1 beforeinput insertFromPaste null ["text/plain"]"<b>x</b>" 0.0:1 0.0:1 true; input insertFromPaste null ["text/plain"]"<b>x</b>"  false"#,
+            CARET,
+        ),
+    ];
+    check_apart("editing-paste", &MODES, APART);
+}
+
+#[test]
+fn markup_goes_into_what_is_edited_as_in_chrome() {
+    const LINK: &str = "blocks that come into a link: Chrome shuts them in more links, one in another, which no parser of HTML gives back";
+    const CELL: &str =
+        "an empty `p` behind the last text of all: the caret of Chrome leaves the table";
+    const APART: Apart = &[
+        (
+            r#"  insertHTML <p>x</p> true "<a href=\"x\">a<a href=\"x\"><p style=\"display: inline !important;\">x</p></a><a href=\"x\">b</a><br></a>" 0.1.0.0:1 input  null  false"#,
+            LINK,
+        ),
+        (
+            r#"  insertHTML <p>x</p><p>y</p> true "<a href=\"x\">a<a href=\"x\"><p style=\"display: inline !important;\">x<br></p></a><a href=\"x\"><p style=\"display: inline !important;\">y</p></a>b</a>" 0.2.0.0:1 input  null  false"#,
+            LINK,
+        ),
+        (
+            r#"  insertHTML <div>x</div> true "<a href=\"x\">a<a href=\"x\"><div style=\"display: inline !important;\">x</div></a><a href=\"x\">b</a><br></a>" 0.1.0.0:1 input  null  false"#,
+            LINK,
+        ),
+        (
+            r#"  insertHTML <p></p> true "<table><tbody><tr><td>a<p></p></td></tr></tbody></table>" :1 input  null  false"#,
+            CELL,
+        ),
+        (
+            r#"  insertHTML <p></p> true "<a href=\"x\">a<a href=\"x\">b</a><p></p><br></a>" 0:3 input  null  false"#,
+            LINK,
+        ),
+    ];
+    check_apart("editing-markup", &MODES, APART);
+}
+
+#[test]
+fn a_person_cuts_what_is_edited_as_in_chrome() {
+    check("editing-cuts");
+}
+
+/// Controls that stand in a host, and all that is in one.
+#[test]
+fn a_person_edits_around_controls_as_in_chrome() {
+    check("editing-within");
+    check("editing-buttons");
+    check("editing-beside");
+    check("editing-outside");
+    const APART: Apart = &[(
+        "the range moves field DIV0 ",
+        "a range that a script had of the selection moves it while a field has the focus: Chrome goes by that range still",
+    )];
+    check_apart("editing-focus", &MODES, APART);
+    check("editing-order");
+}
+
+#[test]
+fn blocks_of_other_white_space_are_joined_as_in_chrome() {
+    check_large("editing-joins");
+    // A document of a frame, which each park has beside the page's.
+    const APART: Apart = &[
+        (
+            "d insertText ab[c / <div>d]ef</div> => true <head></head><body>abc</body><div>def</div> #text 2 in BODY BODY",
+            "a text over a selection that goes on behind the body: Chrome puts none, and has the caret where that began",
+        ),
+        (
+            "h insertText ab[c / <div>d]ef</div> => true <head></head><body>abc</body><div>def</div> #text 2 in BODY BODY",
+            "the same",
+        ),
+        (
+            "b insertText ab[c / <div>d]ef</div> => true <head></head><body contenteditable=\"\">abc</body><div>def</div> #text 2 in BODY BODY",
+            "the same",
+        ),
+        (
+            "d selectAll  / <div>|def</div> => true <head></head><body></body><div>def</div> BODY 0 in HTML BODY",
+            "a body with nothing in it has no first place here",
+        ),
+        (
+            "h selectAll  / <div>|def</div> => true <head></head><body></body><div>def</div> BODY 0 in HTML BODY",
+            "the same",
+        ),
+        (
+            "b selectAll  / <div>|def</div> => true <head></head><body contenteditable=\"\"></body><div>def</div> BODY 0 in HTML BODY",
+            "the same",
+        ),
+    ];
+    check_apart("editing-beyond-body", &[MODES[0], MODES[3]], APART);
+}
+
+#[test]
+fn markup_for_what_is_edited_is_trusted_as_in_chrome() {
+    check("trusted-editing");
+}
+
+#[test]
+fn what_is_selected_has_the_lines_that_chrome_gives_it() {
+    check("range-lines");
+}
+
+#[test]
+fn a_script_copies_and_cuts_by_commands_as_in_chrome() {
+    check("clipboard-commands");
+    check("commands-clipboard");
+    const APART: Apart = &[(
+        "copy true, cut true, paste false, selectAll true, unselect true, insertText true, delete true, forwardDelete true, print true, findString true, indent true, justifyLeft true, transpose true, nothing false",
+        "the commands that are not built: see editing/exec.rs",
+    )];
+    check_apart("commands-nested", &MODES, APART);
+}
+
+#[test]
+fn commands_write_in_a_field_as_in_chrome() {
+    const GONE: &str = "steps in a field that is gone, of which Chrome counts two";
+    const ALL: &str =
+        "a selection of the whole document, which Chrome keeps when all in it is another";
+    const APART: Apart = &[
+        (
+            r#"<textarea>abcd</textarea> 1,1 undo undefined true false "" true "abcd" 1,1,forward textarea "#,
+            GONE,
+        ),
+        (
+            r#"<textarea>abcd</textarea> 1,3 undo undefined true false "" true "abcd" 1,3,forward textarea "#,
+            GONE,
+        ),
+        (
+            r#"<input disabled value=abcd> 1,3 unselect undefined true false "" true "abcd" 1,3,forward body "#,
+            ALL,
+        ),
+        (
+            r#"<input type=checkbox> 1,3 unselect undefined true false "" true "on" ,, input "#,
+            ALL,
+        ),
+    ];
+    check_apart("commands-fields", &MODES, APART);
+}
+
+#[test]
+fn a_line_of_a_field_is_deleted_as_in_chrome() {
+    check("field-lines");
 }

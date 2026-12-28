@@ -3,28 +3,32 @@
 
 use crate::bigint;
 use crate::object::{Class, Object, ObjectValue, tag};
+use crate::said;
 use math::power_of_two;
 use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 
 record! {
     /// The bytes of a buffer, eight to a word.
     pub struct Bytes = 32 {
-        /// 1 once they were given to another buffer, 2 where the length may change, 4 for those of a memory of WebAssembly.
+        /// 1 once they were given to another buffer, 2 where the length may change, 4 for those of a memory of WebAssembly, 8 for those that
+        /// agents share, which are never given away and never fewer.
         flags: u16,
         length: u32,
         /// The most it may be made.
         pub most: u32,
-                gap: u32,
+        gap: u32,
         words: List<u64>,
-        /// The text whose units these bytes are, as long as nobody wrote to them, of which something is unknown; or a hole. Who reads the
-        /// bytes as a text finds by it where that came from.
-        pub said: Value,
+        /// The `said::Said`s of texts whose units stand here, in the order of their places, of which none lies over another.
+        pub texts: List<Value>,
+        /// The `atomics::Waiter`s at places of them, those that began first before the others.
+        pub waiters: List<Value>,
     }
 }
 
 const DETACHED: u16 = 1;
 const RESIZABLE: u16 = 2;
 const MEMORY: u16 = 4;
+const SHARED: u16 = 8;
 
 /// Bytes a buffer may have.
 ///
@@ -56,7 +60,6 @@ impl Bytes {
         let words = List::with_room(mem, room).lengthened(length.div_ceil(8));
         let (r, new) = mem.make::<Bytes>(0);
         (new.flags, new.length, new.most, new.words) = (MEMORY, length, length, words);
-        new.said = Value::HOLE;
         r
     }
 
@@ -68,7 +71,6 @@ impl Bytes {
         let words = words.lengthened(length.div_ceil(8));
         let (new, of) = mem.make::<Bytes>(0);
         (of.flags, of.length, of.most, of.words) = (flags, length, length, words);
-        of.said = Value::HOLE;
         Bytes::detach(mem, r);
         new
     }
@@ -83,8 +85,37 @@ impl Bytes {
     /// Whether the length may change, up to `most`.
     pub fn be_resizable(mem: &mut Mem, r: Ref<Bytes>, most: Option<u32>) {
         let of = mem.edit(r);
-        of.most = most.unwrap_or(of.length);
+        let now = if of.is_shared() { of.most } else { of.length };
+        of.most = most.unwrap_or(now);
         of.flags = of.flags & !RESIZABLE | if most.is_some() { RESIZABLE } else { 0 };
+    }
+
+    /// They are shared from here on.
+    pub fn share(mem: &mut Mem, r: Ref<Bytes>) {
+        mem.edit(r).flags |= SHARED;
+    }
+
+    pub fn is_shared(&self) -> bool {
+        self.flags & SHARED != 0
+    }
+
+    /// Whether the buffer's own length may change: of two over the bytes that agents share, one may be of a fixed length.
+    pub fn may_change(mem: &Mem, buffer: Ref<Object>) -> bool {
+        let own = mem.get(buffer);
+        match own.is(Class::SharedBuffer) {
+            true => own.own_cell(1) == Value::HOLE,
+            false => mem.get(Bytes::at(mem, buffer)).is_resizable(),
+        }
+    }
+
+    /// How many bytes the buffer has: one of a fixed length over a memory that agents share has no more once that grew.
+    pub fn length_of(mem: &Mem, buffer: Ref<Object>) -> u32 {
+        let own = mem.get(buffer);
+        let fixed = own
+            .is(Class::SharedBuffer)
+            .then(|| own.own_cell(1).as_number());
+        let whole = mem.get(Bytes::at(mem, buffer)).length();
+        fixed.flatten().map_or(whole, |fixed| fixed as u32)
     }
 
     /// Whether they are a memory of WebAssembly, whose buffer nobody but that detaches: the [[ArrayBufferDetachKey]] of WebAssembly JavaScript
@@ -135,9 +166,10 @@ impl Bytes {
     /// ECMAScript §25.1.3.5 DetachArrayBuffer ( arrayBuffer [ , key ] ).
     pub fn detach(mem: &mut Mem, r: Ref<Bytes>) {
         let bytes = mem.edit(r);
+        debug_assert!(!bytes.is_shared(), "what agents share is taken from none");
         bytes.flags |= DETACHED;
         (bytes.length, bytes.most, bytes.words) = (0, 0, List::default());
-        bytes.said = Value::HOLE;
+        bytes.texts = List::default();
     }
 
     /// The bytes with what else holds of them, which `r` has no longer: it is detached.
@@ -145,10 +177,10 @@ impl Bytes {
         let old = mem.edit(r);
         let (flags, length, most) = (old.flags, old.length, old.most);
         let words = std::mem::take(&mut old.words);
-        let said = old.said;
+        let texts = std::mem::take(&mut old.texts);
         let (new, of) = mem.make::<Bytes>(0);
         (of.flags, of.length, of.most, of.words) = (flags & RESIZABLE, length, most, words);
-        of.said = said;
+        of.texts = texts;
         Bytes::detach(mem, r);
         new
     }
@@ -164,7 +196,7 @@ impl Bytes {
             words = words.extend(mem, more.map(|_| 0));
         }
         let bytes = mem.edit(r);
-        (bytes.words, bytes.length, bytes.said) = (words, length, Value::HOLE);
+        (bytes.words, bytes.length, bytes.texts) = (words, length, List::default());
         // What was cut off comes back as zeros.
         for at in length..old.min(length.next_multiple_of(8)) {
             Bytes::write(mem, r, at, 1, 0);
@@ -186,8 +218,8 @@ impl Bytes {
 
     /// Writes a row of them, which lies inside.
     pub fn set_row(mem: &mut Mem, r: Ref<Bytes>, from: u32, row: &[u8]) {
-        if mem.get(r).said != Value::HOLE {
-            mem.edit(r).said = Value::HOLE;
+        if !mem.get(r).texts.is_empty() {
+            said::forget(mem, r, from, row.len() as u32);
         }
         let words = *mem.get(r).words;
         let mut at = u64::from(from);
@@ -221,9 +253,9 @@ impl Bytes {
 
     #[inline]
     pub fn write(mem: &mut Mem, r: Ref<Bytes>, at: u32, size: u32, bits: u64) {
-        let (words, said) = (*mem.get(r).words, mem.get(r).said);
-        if said != Value::HOLE {
-            mem.edit(r).said = Value::HOLE;
+        let words = *mem.get(r).words;
+        if !mem.get(r).texts.is_empty() {
+            said::forget(mem, r, at, size);
         }
         let mask = if size == 8 {
             u64::MAX
@@ -241,8 +273,16 @@ impl Bytes {
         }
     }
 
-    /// Copies bytes as if through a third place, as far as they do not lie in the same buffer one over the other.
+    /// Copies bytes as if through a third place, as far as they do not lie in the same buffer one over the other. What they say goes with them.
     pub fn copy(mem: &mut Mem, from: Ref<Bytes>, at: u32, into: Ref<Bytes>, to: u32, count: u32) {
+        let says = (!mem.get(from).texts.is_empty()).then(|| said::copied(mem, from, at, count));
+        Bytes::copy_bytes(mem, from, at, into, to, count);
+        if let Some(says) = says {
+            says(mem, into, to);
+        }
+    }
+
+    fn copy_bytes(mem: &mut Mem, from: Ref<Bytes>, at: u32, into: Ref<Bytes>, to: u32, count: u32) {
         let step = |i: u32| {
             // Whole words where both lie alike.
             let whole = (at + i).is_multiple_of(8) && (to + i).is_multiple_of(8) && i + 8 <= count;
@@ -264,13 +304,6 @@ impl Bytes {
             let bits = Bytes::read(mem, from, at + i, size);
             Bytes::write(mem, into, to + i, size, bits);
             i += size;
-        }
-        let of = mem.get(from);
-        let is_whole = count == of.length && count == mem.get(into).length;
-        // Instructions of WebAssembly write to a memory and tell nobody.
-        if of.said != Value::HOLE && is_whole && !mem.get(into).is_memory() {
-            let said = of.said;
-            mem.edit(into).said = said;
         }
     }
 }
@@ -357,6 +390,11 @@ impl Element {
             Element::Float32 => Value::number(f64::from(f32::from_bits(bits as u32))),
             Element::Float64 => Value::number(f64::from_bits(bits)),
         }
+    }
+
+    /// Whether an element is a byte whose number is that of a unit.
+    pub fn is_byte(self) -> bool {
+        matches!(self, Element::Uint8 | Element::Uint8Clamped)
     }
 
     /// §25.1.3.17 NumericToRawBytes ( type, value, isLittleEndian ) of a value that was converted.
@@ -461,7 +499,8 @@ impl Window {
             return true;
         }
         let window = Window::of(mem, r);
-        window.length.is_some() && !mem.get(Bytes::at(mem, window.buffer)).is_resizable()
+        let bytes = mem.get(Bytes::at(mem, window.buffer));
+        window.length.is_some() && (!bytes.is_resizable() || bytes.is_shared())
     }
 
     pub fn cells(self) -> [Value; 4] {
@@ -478,11 +517,10 @@ impl Window {
     /// ) and §10.4.5.13 IsTypedArrayOutOfBounds ( taRecord ).
     #[inline]
     pub fn now(&self, mem: &Mem) -> Option<u32> {
-        let bytes = mem.get(Bytes::at(mem, self.buffer));
-        if bytes.is_detached() {
+        if mem.get(Bytes::at(mem, self.buffer)).is_detached() {
             return None;
         }
-        let room = bytes.length().checked_sub(self.offset)?;
+        let room = Bytes::length_of(mem, self.buffer).checked_sub(self.offset)?;
         let size = self.element.size();
         match self.length {
             None => Some(room / size),

@@ -1,8 +1,8 @@
 //! HTML §4.10.21 Constraints: which controls take part, what each suffers from, the texts that say so, and the events of
 //! validation. The texts are those of Chrome 159 in English.
 //!
-//! Residual: `tooLong`, `tooShort` and `badInput` ask for a value that the person typed, which no control has until input events are
-//! built; until then none of the three is ever true.
+//! Residual. Not covered: `tooLong`, `tooShort`, and `badInput` of a number. The next diff builds: whether the value is one that the person
+//! typed, and the text in a field of a number that is none. Absence shows as: a form that is sent with a name shorter than its `minlength`.
 
 use crate::control::{number, of_number, stepped_near, to_number};
 use crate::event;
@@ -33,10 +33,11 @@ pub mod flag {
     pub const RANGE_OVERFLOW: u16 = 1 << 4;
     pub const STEP_MISMATCH: u16 = 1 << 5;
     pub const CUSTOM_ERROR: u16 = 1 << 6;
+    pub const BAD_INPUT: u16 = 1 << 7;
 }
 
 /// §4.10.5.1.5 "valid email address", without the anchors, and that of one label of what follows the `@`.
-const EMAIL: &str = "^[a-zA-Z0-9.!#$%&'*+\\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$";
+pub const EMAIL: &str = "^[a-zA-Z0-9.!#$%&'*+\\/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$";
 
 impl States<'_> {
     /// Whether it is a "candidate for constraint validation". Chrome 159 leaves an image button out.
@@ -51,7 +52,7 @@ impl States<'_> {
     }
 
     /// Whether `readonly` holds the control.
-    fn is_locked(self, r: Ref<Node>) -> bool {
+    pub fn is_locked(self, r: Ref<Node>) -> bool {
         const FREE: [&str; 9] = [
             "hidden", "range", "color", "checkbox", "radio", "file", "submit", "reset", "button",
         ];
@@ -75,6 +76,7 @@ impl States<'_> {
             return all;
         }
         let (kind, value) = (self.input_type(r), self.input_value(r));
+        put(flag::BAD_INPUT, self.is_half_written(r));
         if value.is_empty() {
             return all;
         }
@@ -164,26 +166,30 @@ impl States<'_> {
             && self.parent(option) == Some(select)
     }
 
-    /// §4.10.5.3.6 The pattern attribute, which says nothing where it is no pattern.
+    /// §4.10.5.3.6 The pattern attribute of a control of this type, where it is a pattern.
+    pub fn own_pattern(self, r: Ref<Node>, kind: &str) -> Option<String> {
+        const KINDS: [&str; 6] = ["text", "search", "tel", "url", "email", "password"];
+        if !self.is_one(r, &["input"]) || !KINDS.contains(&kind) {
+            return None;
+        }
+        let given = self.text(r, "pattern")?;
+        let made = self
+            .store
+            .pattern(pattern::ready(self.store, &given, "v"))
+            .made();
+        made.is_some_and(|made| made.program.is_ok())
+            .then_some(given)
+    }
+
+    /// Whether the value is none that the pattern takes.
     ///
     /// Residual: the match runs in one go, whatever the page's pattern asks of it. The diff that gives the members of validation a
     /// machine for it lets it rest; until then a pattern that tries without end holds the page.
     fn mismatches(self, r: Ref<Node>, kind: &str, value: &str) -> bool {
-        const KINDS: [&str; 6] = ["text", "search", "tel", "url", "email", "password"];
-        let Some(given) = self.text(r, "pattern").filter(|_| KINDS.contains(&kind)) else {
+        let Some(given) = self.own_pattern(r, kind) else {
             return false;
         };
-        let whole = |source: &str| pattern::ready(self.store, source, "v");
-        let is_one = |id| {
-            self.store
-                .pattern(id)
-                .made()
-                .is_some_and(|made| made.program.is_ok())
-        };
-        if !is_one(whole(&given)) {
-            return false;
-        }
-        let id = whole(&format!("^(?:{given})$"));
+        let id = pattern::ready(self.store, &format!("^(?:{given})$"), "v");
         let matches = |value: &str| matching::at_once(self.store, id, &value.into(), 0);
         match kind == "email" && self.has(r, "multiple") {
             true => !value.split(',').all(matches),
@@ -254,6 +260,11 @@ impl States<'_> {
         }
         let (kind, value) = (self.input_type(r), self.input_value(r));
         let is_input = self.is_one(r, &["input"]);
+        if has(flag::BAD_INPUT) {
+            const TEXT: &str =
+                "Please enter a valid value. The field is incomplete or has an invalid date.";
+            return TEXT.to_owned();
+        }
         if has(flag::VALUE_MISSING) {
             let text = match &kind[..] {
                 _ if self.is_one(r, &["select"]) => "Please select an item in the list.",
@@ -508,7 +519,7 @@ pub const STATE: &[Built] = &[
     says!("customError", flag::CUSTOM_ERROR),
     does("tooLong", |_| Ok(Value::FALSE)),
     does("tooShort", |_| Ok(Value::FALSE)),
-    does("badInput", |_| Ok(Value::FALSE)),
+    says!("badInput", flag::BAD_INPUT),
     does("valid", |call| {
         Ok(Value::boolean(states(call).problems(of(call)) == 0))
     }),

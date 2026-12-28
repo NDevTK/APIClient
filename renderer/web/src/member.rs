@@ -3,6 +3,7 @@
 
 use crate::animation;
 use crate::convert::{self, Now};
+use crate::editing::text_finder;
 use crate::remote;
 use crate::request::ImageFile;
 use crate::security_policy;
@@ -11,9 +12,9 @@ use crate::style::Blocks;
 use crate::trusted_types::{self, Takes};
 use crate::visit::Noted;
 use crate::{
-    BUILT, canvas, collection, custom_elements, event, handler, intersection, iterable, module,
-    named, platform, popover, reflect, rendering, resize, script, search_params, sheets, storage,
-    svg, tasks, toggling, url_record, window,
+    BUILT, canvas, collection, context_menu, custom_elements, event, file_chooser, handler,
+    intersection, iterable, module, named, picker, platform, popover, reflect, rendering, resize,
+    script, search_params, sheets, storage, svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_base::Text;
@@ -144,10 +145,10 @@ struct Bound {
     promises: bool,
 }
 
-/// Whether what a member does is for the document whose script called it, and not for that of its own window: it posts, or it navigates.
+/// Whether what a member does is for the document whose script called it, and not for that of its own window: it posts, navigates, closes or gives the focus.
 fn asks_caller(of: &Bound) -> bool {
     match (of.home, of.name) {
-        (Home::Window, "postMessage") => true,
+        (Home::Window, "postMessage" | "close" | "focus") => true,
         (Home::Window | Home::Document, "location") => of.side == Side::Set,
         (Home::Location, "assign" | "replace") => true,
         (Home::Location, _) => of.side == Side::Set,
@@ -193,6 +194,10 @@ pub struct Web {
     pub keyframe: Machine,
     pub keyframes: Machine,
     pub comes_near: Machine,
+    pub paints: Machine,
+    pub largest: Machine,
+    pub shifts: Machine,
+    pub buffer_full: Machine,
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
@@ -204,6 +209,9 @@ pub struct Web {
     pub frame_shows: Machine,
     pub frame_loads: Machine,
     pub retires: Machine,
+    pub is_closing: Machine,
+    pub stop: Machine,
+    pub ends_load: Machine,
     pub frame_told: Machine,
     /// Those of `url_record` and `search_params`.
     pub parse_address: Machine,
@@ -231,6 +239,28 @@ pub struct Web {
     pub refocus: Machine,
     pub choice_tells: Machine,
     pub choice_shows: Machine,
+    /// See `picker`.
+    /// See `editing::text_finder`.
+    pub finds: Machine,
+    pub searches: Machine,
+    pub finds_next: Machine,
+    pub shows_found: Machine,
+    /// See `context_menu`.
+    pub menu_opens: Machine,
+    pub menu_by_key: Machine,
+    pub menu_does: Machine,
+    pub picker_opens: Machine,
+    pub picker_fits: Machine,
+    pub picker_shows: Machine,
+    pub picker_chosen: Machine,
+    pub picker_chose: Machine,
+    pub picker_draws: Machine,
+    pub files_chosen: Machine,
+    pub picker_offers: Machine,
+    pub picker_suggests: Machine,
+    pub picker_reads: Machine,
+    pub picker_sets: Machine,
+    pub picker_closed: Machine,
     pub attends: Machine,
     pub loses_focus: Machine,
     pub gets_focus: Machine,
@@ -299,8 +329,26 @@ pub struct Web {
     pub nears: Machine,
     /// `image::decode`.
     pub decode: Machine,
-    /// `selection::tell`.
+    /// `editing::frame_selection::tell`.
     pub selection_changed: Machine,
+    pub field_selection_changed: Machine,
+    /// `editing::frame_selection::tell_select`.
+    pub selected: Machine,
+    /// `editing::frame_selection::selects_all` and `editing::selection_controller::selects`.
+    pub selects_all: Machine,
+    pub selects: Machine,
+    /// `editing::edits`: has the tree have the changes of a command, and does one.
+    pub edits: Machine,
+    pub does_edit: Machine,
+    /// `editing::field_commands`, and `editing::exec`: does a command of a script.
+    pub does_in_field: Machine,
+    pub executes: Machine,
+    pub turns_back: Machine,
+    /// `editing::clipboard`.
+    pub copies: Machine,
+    pub pastes: Machine,
+    /// `editing::selection_controller::autoscrolls`.
+    pub selection_scrolls: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -322,10 +370,14 @@ pub struct Web {
     pub worker_failed: Machine,
     pub message: Machine,
     pub clicked: Machine,
+    pub fills: Machine,
     /// `uncalled::call`.
     pub calls: Machine,
+    /// `uncalled::in_place`.
+    pub calls_in_place: Machine,
     pub points: Machine,
     pub turns: Machine,
+    pub slides: Machine,
     pub types: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
@@ -342,6 +394,7 @@ pub struct Web {
     pub raised: toggling::Machines,
     /// Those of `unload` and of `refresh`.
     pub ask_to_leave: Machine,
+    pub saves: Machine,
     pub hide: Machine,
     pub refresh: Machine,
     /// Those of `submission` and of `validity`.
@@ -402,6 +455,8 @@ pub struct Thread {
     pub missed: Vec<&'static str>,
     /// Whether what a page did is noted for who runs it, and what was since that one took it: see `visit`.
     pub notes: bool,
+    /// Whether a person has the page before them, who answers its dialogs.
+    pub has_person: bool,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -854,6 +909,11 @@ fn does_judged(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Resul
 /// Web IDL §3.7.7.1.1 Default toJSON operation: a new object with the attributes of the interface and of those it inherits from, by
 /// their getters, which run no code of the page. An interface that has the operation has no attribute of a type without a JSON form.
 pub fn to_json(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    to_json_of(call, |_| true)
+}
+
+/// The same of the attributes alone that `has` says.
+pub fn to_json_of(call: &mut Call<'_, '_>, has: fn(&str) -> bool) -> Result<Value, Stop> {
     let web = web(call.interpreter.store);
     let mut chain = vec![web.home(call.data())];
     while let Some(above) = chain[chain.len() - 1].interface().parent {
@@ -867,7 +927,7 @@ pub fn to_json(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         .object_of(call.mem, Class::Ordinary, above, &[]);
     for home in chain.into_iter().rev() {
         let getters = web.bound.iter();
-        for bound in getters.filter(|of| of.home == home && of.side == Side::Get) {
+        for bound in getters.filter(|of| of.home == home && of.side == Side::Get && has(of.name)) {
             let value = does_judged(call, bound, &[])?;
             let key = Key::of(
                 call.interpreter.store,
@@ -1013,6 +1073,10 @@ pub fn tables(is_asked: bool) -> Tables {
     let canvas_commits = machine(&mut tables, "canvas commits", 1, canvas::commits);
     let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
+    let buffer_full = machine(&mut tables, "buffer full", 2, crate::performance::full);
+    let paints = machine(&mut tables, "paints", 2, crate::paint_timing::marks);
+    let largest = machine(&mut tables, "largest", 2, crate::largest_paint::looks);
+    let shifts = machine(&mut tables, "shifts", 4, crate::layout_shift::looks);
     let comes_near = machine(
         &mut tables,
         "comes_near",
@@ -1051,9 +1115,12 @@ pub fn tables(is_asked: bool) -> Tables {
     let worker_failed = machine(&mut tables, "worker failed", 1, crate::worker::failed);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
     let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
+    let calls_in_place = machine(&mut tables, "calls_in_place", 3, crate::uncalled::in_place);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
-    let points = machine(&mut tables, "points", 6, crate::pointer::points);
+    let fills = machine(&mut tables, "fills", 4, crate::filling::fills);
+    let points = machine(&mut tables, "points", 7, crate::pointer::points);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
+    let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
@@ -1091,6 +1158,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let validate = machine(&mut tables, "validate", 3, crate::validity::validate);
     let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);
     let hide = machine(&mut tables, "hide", 2, crate::unload::hide);
+    let saves = machine(&mut tables, "saves", 4, crate::saving::saves);
     let refresh = machine(&mut tables, "refresh", 0, crate::refresh::refresh);
     let toggle = machine(&mut tables, "toggle", 0, crate::details::toggle);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
@@ -1146,16 +1214,38 @@ pub fn tables(is_asked: bool) -> Tables {
         1,
         crate::select_type::shows_end,
     );
+    let finds = machine(&mut tables, "finds", 4, text_finder::finds);
+    let searches = machine(&mut tables, "searches", 2, text_finder::searches);
+    let finds_next = machine(&mut tables, "finds_next", 1, text_finder::finds_next);
+    let shows_found = machine(&mut tables, "shows_found", 2, text_finder::shows_found);
+    let menu_opens = machine(&mut tables, "menu_opens", 0, context_menu::opens);
+    let menu_by_key = machine(&mut tables, "menu_by_key", 4, context_menu::by_key);
+    let menu_does = machine(&mut tables, "menu_does", 0, context_menu::does);
+    let picker_opens = machine(&mut tables, "picker_opens", 0, picker::opens);
+    let picker_fits = machine(&mut tables, "picker_fits", 0, picker::fits);
+    let picker_shows = machine(&mut tables, "picker_shows", 1, picker::shows_chosen);
+    let picker_chosen = machine(&mut tables, "picker_chosen", 2, picker::brings_chosen);
+    let picker_chose = machine(&mut tables, "picker_chose", 1, picker::chose);
+    let picker_draws = machine(&mut tables, "picker_draws", 1, picker::draws);
+    let picker_offers = machine(&mut tables, "picker_offers", 0, picker::offers);
+    let picker_suggests = machine(&mut tables, "picker_suggests", 2, picker::suggests);
+    let files_chosen = machine(&mut tables, "files_chosen", 1, file_chooser::has_chosen);
+    let picker_reads = machine(&mut tables, "picker_reads", 0, picker::reads);
+    let picker_sets = machine(&mut tables, "picker_sets", 1, picker::sets);
+    let picker_closed = machine(&mut tables, "picker_closed", 1, picker::closed);
     let attends = machine(&mut tables, "attends", 1, crate::page_focus::attends);
     let loses_focus = machine(&mut tables, "loses_focus", 1, crate::page_focus::loses);
     let gets_focus = machine(&mut tables, "gets_focus", 1, crate::page_focus::gains);
     let shows_focus = machine(&mut tables, "shows_focus", 1, crate::page_focus::shows);
-    let views_focus = machine(&mut tables, "views_focus", 1, crate::page_focus::views);
+    let views_focus = machine(&mut tables, "views_focus", 2, crate::page_focus::views);
     let tabs = machine(&mut tables, "tabs", 2, crate::page_focus::tabs);
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
     let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
+    let is_closing = machine(&mut tables, "is_closing", 1, crate::auxiliary::is_closing);
+    let stop = machine(&mut tables, "stop", 0, crate::stopping::stop);
+    let ends_load = machine(&mut tables, "ends_load", 0, crate::stopping::ends_load);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
     let applied = machine(&mut tables, "applied", 4, crate::fragment::applied);
@@ -1233,7 +1323,7 @@ pub fn tables(is_asked: bool) -> Tables {
     );
     let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
     let player = machine(&mut tables, "player", 2, crate::player::run);
-    let fill = machine(&mut tables, "fill", 1, crate::own_page::fill);
+    let fill = machine(&mut tables, "fill", 2, crate::own_page::fill);
     let nears = machine(&mut tables, "nears", 2, crate::own_page::nears);
     let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
     let drawn = machine(&mut tables, "drawn", 1, crate::svg_files::drawn);
@@ -1241,7 +1331,59 @@ pub fn tables(is_asked: bool) -> Tables {
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
         crate::node::clone(s, false)
     });
-    let selection_changed = machine(&mut tables, "selection_changed", 0, crate::selection::tell);
+    let selection_changed = machine(
+        &mut tables,
+        "selection_changed",
+        0,
+        crate::editing::frame_selection::tell,
+    );
+    let field_selection_changed = machine(
+        &mut tables,
+        "field_selection_changed",
+        0,
+        crate::editing::frame_selection::tell_field,
+    );
+    let selected = machine(
+        &mut tables,
+        "selected",
+        0,
+        crate::editing::frame_selection::tell_select,
+    );
+    let selects_all = machine(
+        &mut tables,
+        "selects_all",
+        1,
+        crate::editing::frame_selection::selects_all,
+    );
+    let selects = machine(
+        &mut tables,
+        "selects",
+        1,
+        crate::editing::selection_controller::selects,
+    );
+    let edits = machine(&mut tables, "edits", 2, crate::editing::edits::applies);
+    let does_edit = machine(&mut tables, "does_edit", 3, crate::editing::edits::does);
+    let does_in_field = machine(
+        &mut tables,
+        "does_in_field",
+        2,
+        crate::editing::field_commands::does,
+    );
+    let executes = machine(&mut tables, "executes", 2, crate::editing::exec::executes);
+    let turns_back = machine(
+        &mut tables,
+        "turns_back",
+        2,
+        crate::editing::edits::turns_back,
+    );
+    let copies = machine(&mut tables, "copies", 2, crate::editing::clipboard::copies);
+    let pastes = machine(&mut tables, "pastes", 1, crate::editing::clipboard::pastes);
+    let selection_scrolls = machine(
+        &mut tables,
+        "selection_scrolls",
+        0,
+        crate::editing::selection_controller::autoscrolls,
+    );
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let raised =
         toggling::Machines::new(&mut |name, own, run| machine(&mut tables, name, own, run));
@@ -1356,6 +1498,10 @@ pub fn tables(is_asked: bool) -> Tables {
         canvas_commits,
         placeholder,
         comes_near,
+        paints,
+        largest,
+        shifts,
+        buffer_full,
         tells,
         fire,
         becomes,
@@ -1367,6 +1513,9 @@ pub fn tables(is_asked: bool) -> Tables {
         frame_shows,
         frame_loads,
         retires,
+        is_closing,
+        stop,
+        ends_load,
         frame_told,
         parse_address,
         encode,
@@ -1388,6 +1537,25 @@ pub fn tables(is_asked: bool) -> Tables {
         refocus,
         choice_tells,
         choice_shows,
+        finds,
+        searches,
+        finds_next,
+        shows_found,
+        menu_opens,
+        menu_by_key,
+        menu_does,
+        picker_opens,
+        picker_fits,
+        picker_shows,
+        picker_chosen,
+        picker_chose,
+        picker_draws,
+        files_chosen,
+        picker_offers,
+        picker_suggests,
+        picker_reads,
+        picker_sets,
+        picker_closed,
         attends,
         loses_focus,
         gets_focus,
@@ -1438,6 +1606,18 @@ pub fn tables(is_asked: bool) -> Tables {
         tell_abort,
         proceed,
         selection_changed,
+        field_selection_changed,
+        selected,
+        selects_all,
+        selects,
+        edits,
+        does_edit,
+        does_in_field,
+        executes,
+        turns_back,
+        copies,
+        pastes,
+        selection_scrolls,
         streams,
         settings,
         idle,
@@ -1457,9 +1637,12 @@ pub fn tables(is_asked: bool) -> Tables {
         worker_failed,
         message,
         clicked,
+        fills,
         calls,
+        calls_in_place,
         points,
         turns,
+        slides,
         types,
         notify,
         observe,
@@ -1472,6 +1655,7 @@ pub fn tables(is_asked: bool) -> Tables {
         toggle,
         raised,
         ask_to_leave,
+        saves,
         hide,
         refresh,
         submit,
@@ -1518,6 +1702,7 @@ pub fn tables(is_asked: bool) -> Tables {
             listens: Vec::new(),
             curves: HashMap::default(),
             notes: false,
+            has_person: false,
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),

@@ -9,9 +9,10 @@
 //! is in. Absence shows as: a panel that opens at once where another browser has it slide.
 
 use super::members::part;
+use super::timeline;
 use super::timing::{Fill, Phase, Timing};
 use super::{
-    State, all_of, cell, effect, effects, item, items, keyframes, members, of, playback, row, set,
+    PLAYS, State, all_of, cell, effect, effects, item, items, keyframes, of, playback, row, set,
     word,
 };
 use crate::boxes;
@@ -25,7 +26,7 @@ use renderer_base::{Text, Work};
 use renderer_css::block::Of;
 use renderer_css::keyframes::{Frame, with_ends};
 use renderer_css::keywords::kw;
-use renderer_css::motion::{self, Named};
+use renderer_css::motion::{self, Line, Named};
 use renderer_css::properties::{LONGHANDS, Property, longhand};
 use renderer_css::recalc::Moved;
 use renderer_css::style::{Computed, Style};
@@ -182,7 +183,15 @@ fn settle(interpreter: &mut Interpreter<'_>, mem: &mut Mem, styled: &Styled, mov
         }
     }
     let mut begun: HashSet<Ref<Node>> = HashSet::new();
-    for moved in ordered(mem, styled, document, moved) {
+    for moved in ordered(
+        States {
+            store: interpreter.store,
+            mem,
+        },
+        styled,
+        document,
+        moved,
+    ) {
         let parent = |r: &Ref<Node>| shadow::around(interpreter.store, mem, *r);
         let mut around = std::iter::successors(parent(&moved.element), parent);
         if around.any(|r| begun.contains(&r)) {
@@ -253,20 +262,22 @@ fn came_back(mem: &Mem, styled: &Styled, left: &[Ref<Node>], mut moved: Vec<Move
 }
 
 /// Those that changed, and what is in one that is shown from now on, in the order of the tree.
-fn ordered(mem: &Mem, styled: &Styled, document: Ref<Node>, mut moved: Vec<Moved>) -> Vec<Moved> {
+fn ordered(
+    States { store, mem }: States<'_>,
+    styled: &Styled,
+    document: Ref<Node>,
+    mut moved: Vec<Moved>,
+) -> Vec<Moved> {
     let mut has: HashSet<Ref<Node>> = moved.iter().map(|moved| moved.element).collect();
     let (mut others, mut shown) = (Vec::new(), HashSet::new());
     for one in &mut moved {
-        let was_none = |moved: &Moved| {
-            let before = moved.before.as_ref();
-            before.is_some_and(|before| motion::is_none(before))
-        };
-        if was_none(one) {
-            one.before = None;
-            if !motion::is_none(&one.after) {
-                shown.insert(one.element);
-                others.extend(styled.animated_in(mem, one.element));
-            }
+        let is_none = |before: &Arc<Style>| motion::is_none(before);
+        if let Some(before) = one.before.take_if(|before| is_none(before))
+            && !is_none(&one.after)
+            && motion::hides(store, mem, one.element, &before)
+        {
+            shown.insert(one.element);
+            others.extend(styled.animated_in(mem, one.element));
         }
     }
     for one in moved.iter_mut().filter(|_| !shown.is_empty()) {
@@ -366,6 +377,7 @@ fn animations(
             }
             let says = written(mem, &says);
             super::set_item(mem, row, began::SAYS, says);
+            timeline::changed(interpreter, mem, animation, &named.line);
             playback::effect_changed(interpreter, mem, effect);
             changed = true;
         }
@@ -399,10 +411,14 @@ fn effect_cells(
 ) -> Vec<(u32, Value)> {
     let name = |of: &str| Value::name(store.name(of).0);
     let keyframes = keyframes::of_rule(store, mem, frames, &named.timing.easing);
+    let duration = match named.is_auto {
+        true => name("auto"),
+        false => Value::number(named.timing.duration),
+    };
     vec![
         (effect::KEYFRAMES, keyframes),
         (effect::COMPOSITE, name(named.composite)),
-        (effect::DURATION, Value::number(named.timing.duration)),
+        (effect::DURATION, duration),
         (effect::DELAY, Value::number(named.timing.delay)),
         (effect::ITERATIONS, Value::number(named.iterations)),
         (effect::DIRECTION, name(named.direction)),
@@ -430,7 +446,7 @@ fn begin(
         element,
         Home::CSSAnimation,
         (name, place as f64),
-        cells,
+        (cells, &named.line),
     );
     if named.is_paused {
         playback::pause(interpreter, mem, animation).expect("its rate is 1");
@@ -445,7 +461,7 @@ fn start(
     element: Ref<Node>,
     home: Home,
     (name, order): (Value, f64),
-    with: Vec<(u32, Value)>,
+    (with, line): (Vec<(u32, Value)>, &Line),
 ) -> Value {
     let mut cells = effects::defaults(interpreter.store);
     cells[effect::TARGET as usize] = Value::object(element);
@@ -454,16 +470,25 @@ fn start(
         cells[at as usize] = v;
     }
     let effect = effects::made(interpreter, mem, cells);
-    let timeline = members::timeline(interpreter, mem);
+    let (timeline, is_linked) = timeline::first(interpreter, mem, line);
     let is_transition = Value::boolean(home == Home::CSSTransition);
     let own = [
         (of::NAME, name),
         (of::OWNER, Value::object(element)),
         (of::IS_TRANSITION, is_transition),
         (of::ORDER, Value::number(order)),
+        (of::LINKED, Value::boolean(is_linked)),
     ];
     let animation = playback::make(interpreter, mem, home, (effect, timeline), &own);
-    playback::play(interpreter, mem, animation, true).expect("its rate is 1");
+    match is_linked {
+        // Its times come with a frame.
+        true => {
+            set(mem, animation, of::PENDING, PLAYS);
+            rendering::ask(interpreter, mem);
+            playback::update(interpreter, mem, animation, false, false);
+        }
+        false => playback::play(interpreter, mem, animation, true).expect("its rate is 1"),
+    }
     // Chrome 159 tells of the first phase at once, so one that ends before a frame is told of all the same.
     tell(interpreter, mem, animation);
     animation
@@ -658,7 +683,14 @@ fn go(
     ];
     let name = Value::name(name.0);
     let of = (name, generation);
-    let animation = start(interpreter, mem, element, Home::CSSTransition, of, cells);
+    let animation = start(
+        interpreter,
+        mem,
+        element,
+        Home::CSSTransition,
+        of,
+        (cells, &Line::Document),
+    );
     let [end, start] = [&way.to, &way.start].map(|value| text::of_units(mem, value));
     row(
         mem,

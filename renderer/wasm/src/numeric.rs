@@ -21,6 +21,15 @@ pub enum Trap {
     Signature,
     SegmentAccess,
     NullException,
+    Null,
+    Cast,
+    ArrayIndex,
+    ArrayLength,
+    DataAccess,
+    /// The threads proposal: an address that is no multiple of the size.
+    Unaligned,
+    /// The same: the agent may not stand still.
+    Wait,
 }
 
 impl Trap {
@@ -37,6 +46,13 @@ impl Trap {
             Trap::Signature => "function signature mismatch",
             Trap::SegmentAccess => "element segment out of bounds",
             Trap::NullException => "rethrowing null value",
+            Trap::Null => "dereferencing a null pointer",
+            Trap::Cast => "illegal cast",
+            Trap::ArrayIndex => "array element access out of bounds",
+            Trap::ArrayLength => "requested new array is too large",
+            Trap::DataAccess => "data segment out of bounds",
+            Trap::Unaligned => "operation does not support unaligned accesses",
+            Trap::Wait => "Atomics.wait cannot be called in this context",
         }
     }
 }

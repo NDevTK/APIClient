@@ -2515,6 +2515,29 @@ fn a_module_rests_at_every_instruction() {
     );
 }
 
+/// Structures, arrays, casts and what initializes globals, tables and segments; made by Chrome 159, which printed the lines of
+/// `texts/wasm_gc.txt`.
+#[test]
+fn a_module_keeps_structures_and_arrays() {
+    let expected: Vec<&str> = include_str!("texts/wasm_gc.txt").lines().collect();
+    check(include_str!("texts/wasm_gc.js"), &expected);
+}
+
+/// Buffers that agents share and the operations on them; made by Chrome 159, which printed the lines of `texts/atomics.txt`.
+#[test]
+fn agents_share_bytes() {
+    let expected: Vec<&str> = include_str!("texts/atomics.txt").lines().collect();
+    check(include_str!("texts/atomics.js"), &expected);
+}
+
+/// The threads proposal: its instructions, and memories that agents share; made by Chrome 159, which printed the lines of
+/// `texts/wasm_threads.txt`.
+#[test]
+fn modules_share_a_memory() {
+    let expected: Vec<&str> = include_str!("texts/wasm_threads.txt").lines().collect();
+    check(include_str!("texts/wasm_threads.js"), &expected);
+}
+
 /// The frames of a call that is deeper than what lies outside of the records at once. Chrome 159 has no room for the first: how deep calls go is
 /// left to each engine.
 #[test]

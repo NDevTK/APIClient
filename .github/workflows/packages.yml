@@ -1,0 +1,178 @@
+# The browser as a person downloads it, for Linux, Windows and macOS: built, opened on a system of its own, and made the newest release
+# (testing/ci/release.mjs). Once a night after a change to what is shipped. By hand it does the same for any revision, and releases only
+# one that main holds.
+name: packages
+run-name: "packages ${{ inputs.ref || github.sha }}"
+
+on:
+  schedule:
+    - cron: "37 5 * * *"
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision to package (branch, tag or full SHA)"
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  ask:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      run: ${{ steps.ask.outputs.run }}
+      sha: ${{ steps.ask.outputs.sha }}
+      on_main: ${{ steps.ask.outputs.on_main }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
+      - name: New since the last packages
+        id: ask
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          {
+            echo "sha=$sha"
+            git merge-base --is-ancestor "$sha" origin/main && echo "on_main=true" || echo "on_main=false"
+            [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && echo "run=true" || node testing/ci/release.mjs ask "$sha"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: ask
+    if: needs.ask.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, platform: linux-x64 }
+          - { os: windows-latest, platform: windows-x64 }
+          - { os: macos-latest, platform: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ask.outputs.sha }}
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      - name: Build
+        run: bash testing/ci/build_host.sh "$RUNNER_TEMP/build.md" "$RUNNER_TEMP/built"
+      - name: What the build said
+        if: always()
+        run: tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/build.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: built-${{ matrix.platform }}
+          path: ${{ runner.temp }}/built
+          retention-days: 2
+
+  package:
+    needs: [ask, build]
+    if: ${{ !cancelled() && needs.ask.outputs.run == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ask.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: built-*
+          path: ${{ runner.temp }}
+      - name: Packages
+        run: |
+          for built in "$RUNNER_TEMP"/built-*; do bash testing/ci/package.sh "${built##*/built-}" "$built" "$RUNNER_TEMP/packages"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            ${{ runner.temp }}/packages/*.tar.gz
+            ${{ runner.temp }}/packages/*.zip
+          compression-level: 0
+          retention-days: 5
+
+  # Each package on a runner of its own system that built nothing, as README.md tells a person to run it.
+  opens:
+    needs: [ask, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, platform: linux-x64 }
+          - { os: windows-latest, platform: windows-x64 }
+          - { os: macos-latest, platform: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ask.outputs.sha }}
+      # The window's X11 keyboard library, which a desktop install has.
+      - name: Xvfb
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0 xclip
+      # smoke_package.sh stops each run with GNU timeout, which macOS does not ship.
+      - name: GNU coreutils
+        if: runner.os == 'macOS'
+        run: brew install coreutils && echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+      - name: Run
+        run: |
+          cd "$RUNNER_TEMP/packages"
+          case "${{ matrix.platform }}" in windows-*) powershell -Command "Expand-Archive apiclient-${{ matrix.platform }}.zip ." ;; *) tar -xzf apiclient-${{ matrix.platform }}.tar.gz ;; esac
+          cd "$GITHUB_WORKSPACE"
+          bash testing/ci/smoke_package.sh "$RUNNER_TEMP/packages/apiclient-${{ matrix.platform }}" https://example.com/ 60 "$RUNNER_TEMP/result/opens.md"
+      - name: What it said
+        if: always()
+        run: tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/opens.md"
+      - name: It opens
+        if: always()
+        id: opens
+        run: '[ -f "$RUNNER_TEMP/result/opens" ]'
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.opens.outcome == 'success'
+        with:
+          name: opened-${{ matrix.platform }}
+          path: ${{ runner.temp }}/packages/apiclient-${{ matrix.platform }}.*
+          compression-level: 0
+          retention-days: 5
+
+  release:
+    needs: [ask, opens]
+    if: ${{ !cancelled() && needs.ask.outputs.run == 'true' && needs.ask.outputs.on_main == 'true' && needs.opens.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # One release after the other. Not so the run: of those that wait in one group, GitHub keeps the last alone and cancels the others.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write   # the release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ask.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: opened-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/opened
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node testing/ci/release.mjs publish "${{ needs.ask.outputs.sha }}" "$RUNNER_TEMP/opened"

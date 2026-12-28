@@ -1,12 +1,10 @@
 //! WebAssembly §2.3 Types.
-//!
-//! Residual. Not covered: the types that a module defines but for its functions. The next diff builds them with their instructions. Absence shows as: a CompileError that calls the type invalid.
 
+use crate::defined::{Composite, Types};
 use std::sync::Arc;
 
-/// §2.3.4 "Heap Types" that need no definition.
+/// §2.3.4 "Heap Types".
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-#[repr(u8)]
 pub enum Heap {
     Func,
     NoFunc,
@@ -20,9 +18,11 @@ pub enum Heap {
     None,
     Exn,
     NoExn,
+    /// One that a module defines, by its number in the `Types`. While its recursive group is read, those of that are `WITHIN` it.
+    Of(u32),
 }
 
-/// Each with its byte in the binary format and its name.
+/// Each that needs no definition with its byte in the binary format and its name.
 const HEAPS: [(Heap, u8, &str); 12] = [
     (Heap::Func, 0x70, "func"),
     (Heap::NoFunc, 0x73, "nofunc"),
@@ -44,22 +44,37 @@ impl Heap {
         of.map(|(heap, ..)| *heap)
     }
 
-    fn name(self) -> &'static str {
-        HEAPS[self as usize].2
+    /// Where it stands among the `HEAPS`.
+    fn place(self) -> Option<usize> {
+        HEAPS.iter().position(|(heap, ..)| *heap == self)
     }
 
     /// §3.3.3 "Heap Types": whether each of these is one of those.
-    fn is(self, of: Heap) -> bool {
-        use Heap::{Any, Array, Eq, Exn, Extern, Func, I31, NoExn, NoExtern, NoFunc, None, Struct};
+    pub fn is(self, of: Heap, types: &Types) -> bool {
+        use Heap::{
+            Any, Array, Eq, Exn, Extern, Func, I31, NoExn, NoExtern, NoFunc, None, Of, Struct,
+        };
+        let above = |number| match types.kind(number) {
+            Composite::Func(_) => Func,
+            Composite::Struct(_) => Struct,
+            Composite::Array(_) => Array,
+        };
         self == of
-            || match of {
-                Func => self == NoFunc,
-                Extern => self == NoExtern,
-                Any => matches!(self, Eq | I31 | Struct | Array | None),
-                Eq => matches!(self, I31 | Struct | Array | None),
-                I31 | Struct | Array => self == None,
-                Exn => self == NoExn,
-                NoFunc | NoExtern | None | NoExn => false,
+            || match (self, of) {
+                (Of(one), Of(other)) => types.is(one, other),
+                (Of(one), _) => above(one).is(of, types),
+                (None, Of(other)) => above(other) != Func,
+                (NoFunc, Of(other)) => above(other) == Func,
+                (_, Of(_)) => false,
+                _ => match of {
+                    Func => self == NoFunc,
+                    Extern => self == NoExtern,
+                    Any => matches!(self, Eq | I31 | Struct | Array | None),
+                    Eq => matches!(self, I31 | Struct | Array | None),
+                    I31 | Struct | Array => self == None,
+                    Exn => self == NoExn,
+                    NoFunc | NoExtern | None | NoExn | Of(_) => false,
+                },
             }
     }
 }
@@ -98,9 +113,9 @@ impl Type {
     }
 
     /// §3.3.4 "Reference Types" and §3.3.5 "Value Types": whether each value of this type is one of that.
-    pub fn is(self, of: Type) -> bool {
+    pub fn is(self, of: Type, types: &Types) -> bool {
         match (self, of) {
-            (Type::Ref(a, may), Type::Ref(b, null)) => a.is(b) && may <= null,
+            (Type::Ref(a, may), Type::Ref(b, null)) => a.is(b, types) && may <= null,
             _ => self == of,
         }
     }
@@ -110,8 +125,15 @@ impl Type {
         !matches!(self, Type::Ref(_, false))
     }
 
-    /// As V8 writes it.
-    pub fn name(self) -> String {
+    /// As V8 writes it in a module whose types have these numbers.
+    pub fn name(self, numbers: &[u32]) -> String {
+        let of = |heap: Heap| match heap {
+            Heap::Of(number) => {
+                let place = numbers.iter().position(|of| *of == number);
+                place.map_or_else(|| "of another module".to_owned(), |place| place.to_string())
+            }
+            _ => HEAPS[heap.place().expect("one of these")].2.to_owned(),
+        };
         match self {
             Type::I32 => "i32".to_owned(),
             Type::I64 => "i64".to_owned(),
@@ -123,39 +145,54 @@ impl Type {
                 Heap::NoExtern => "nullexternref".to_owned(),
                 Heap::None => "nullref".to_owned(),
                 Heap::NoExn => "nullexnref".to_owned(),
-                _ => format!("{}ref", heap.name()),
+                Heap::Of(_) => format!("(ref null {})", of(heap)),
+                _ => format!("{}ref", of(heap)),
             },
-            Type::Ref(heap, false) => format!("(ref {})", heap.name()),
+            Type::Ref(heap, false) => format!("(ref {})", of(heap)),
         }
     }
 
     /// A number for a record that has the type.
-    pub fn number(self) -> u16 {
+    pub fn number(self) -> u32 {
         match self {
             Type::I32 => 0,
             Type::I64 => 1,
             Type::F32 => 2,
             Type::F64 => 3,
             Type::V128 => 4,
-            Type::Ref(heap, null) => 5 + heap as u16 * 2 + u16::from(null),
+            Type::Ref(heap, null) => {
+                let place = match heap {
+                    Heap::Of(number) => HEAPS.len() as u32 + number,
+                    _ => heap.place().expect("one of these") as u32,
+                };
+                NUMBERS + place * 2 + u32::from(null)
+            }
         }
     }
 
-    pub fn of_number(number: u16) -> Type {
+    pub fn of_number(number: u32) -> Type {
         match number {
             0 => Type::I32,
             1 => Type::I64,
             2 => Type::F32,
             3 => Type::F64,
             4 => Type::V128,
-            _ => Type::Ref(HEAPS[usize::from(number - 5) / 2].0, number % 2 == 0),
+            _ => {
+                let place = (number - NUMBERS) / 2;
+                let heap = HEAPS.get(place as usize).map(|(heap, ..)| *heap);
+                let heap = heap.unwrap_or_else(|| Heap::Of(place - HEAPS.len() as u32));
+                Type::Ref(heap, (number - NUMBERS) % 2 == 1)
+            }
         }
     }
 }
 
+/// How many types that are no references have a number.
+const NUMBERS: u32 = 5;
+
 /// Whether the values of the first row are, one by one, of the types of the second.
-pub(crate) fn are(all: &[Type], of: &[Type]) -> bool {
-    all.len() == of.len() && all.iter().zip(of).all(|(one, of)| one.is(*of))
+pub(crate) fn are(all: &[Type], of: &[Type], types: &Types) -> bool {
+    all.len() == of.len() && all.iter().zip(of).all(|(one, of)| one.is(*of, types))
 }
 
 /// §2.3.9 "Composite Types", those of functions.
@@ -170,6 +207,8 @@ pub struct Signature {
 pub struct Limits {
     pub least: u32,
     pub most: Option<u32>,
+    /// The threads proposal, "Memory Types": whether agents share it.
+    pub is_shared: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -199,14 +238,17 @@ pub enum External {
 #[cfg(test)]
 mod tests {
     use super::{HEAPS, Heap, Type};
+    use crate::defined::Types;
 
     #[test]
     fn a_type_comes_back_from_its_number() {
-        for (i, (heap, byte, _)) in HEAPS.iter().enumerate() {
-            assert_eq!(*heap as usize, i, "in the order of their numbers");
-            assert_eq!(Heap::of_byte(*byte), Some(*heap));
+        for (heap, byte, _) in HEAPS {
+            assert_eq!(Heap::of_byte(byte), Some(heap));
+        }
+        let heaps = HEAPS.iter().map(|(heap, ..)| *heap);
+        for heap in heaps.chain([Heap::Of(0), Heap::Of(7)]) {
             for null in [false, true] {
-                let of = Type::Ref(*heap, null);
+                let of = Type::Ref(heap, null);
                 assert_eq!(Type::of_number(of.number()), of);
             }
         }
@@ -215,11 +257,13 @@ mod tests {
 
     #[test]
     fn a_null_is_of_each_type_of_its_own_kind() {
+        let types = Types::default();
+        let is = |one: Type, other| one.is(other, &types);
         let null = Type::Ref(Heap::None, true);
-        assert!(null.is(Type::Ref(Heap::Eq, true)));
-        assert!(!null.is(Type::Ref(Heap::Eq, false)));
-        assert!(!null.is(Type::EXTERN));
-        assert!(Type::Ref(Heap::I31, false).is(Type::Ref(Heap::Any, true)));
-        assert!(!Type::Ref(Heap::Any, true).is(Type::Ref(Heap::Eq, true)));
+        assert!(is(null, Type::Ref(Heap::Eq, true)));
+        assert!(!is(null, Type::Ref(Heap::Eq, false)));
+        assert!(!is(null, Type::EXTERN));
+        assert!(is(Type::Ref(Heap::I31, false), Type::Ref(Heap::Any, true)));
+        assert!(!is(Type::Ref(Heap::Any, true), Type::Ref(Heap::Eq, true)));
     }
 }

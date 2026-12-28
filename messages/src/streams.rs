@@ -23,7 +23,8 @@ choice! {
         Head = 1,
         /// The next bytes. The visit's are told no further ahead of `ToHost::Taken` than `host/net/src/stream.rs` has room.
         Bytes { bytes: Bytes<{ ToRenderer::BODY }>, } = 2,
-        Ends { how: Ends, } = 3,
+        /// `length`: how long the body was before its codings, 0 where nobody may know.
+        Ends { how: Ends, length: u64, } = 3,
     }
 }
 

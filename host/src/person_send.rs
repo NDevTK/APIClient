@@ -8,11 +8,11 @@ use std::time::Instant;
 
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Asker, Body, Bytes, Driven, Pinned, Reach};
-use apiclient_zone::forbidden_header::forbidden_request_header;
 use fetch_metadata::{Destination, Mode};
 
-use crate::fetch::{DocumentRecord, FetchRequest};
+use crate::fetch::{DocumentRecord, FetchRequest, ZoneFetch, serialized_origin};
 use crate::send_form::Filled;
+use request_headers::forbidden_request_header;
 
 /// A document a send can speak as: the zone's record of it, and its top-level traversable's site, which keys the cookies'
 /// and the connections' partition.
@@ -37,6 +37,52 @@ impl Speaker {
             && self.record.origin == other.record.origin
             && self.top_level_site == other.top_level_site
     }
+}
+
+/// What the browser has beside what the page states in a request of a document, as the zone would send it for the person now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Adds {
+    /// The document's address and its origin.
+    pub page: String,
+    pub page_origin: String,
+    /// The headers by these names, where the request has one.
+    pub origin: Option<String>,
+    pub referer: Option<String>,
+    /// Whether it goes with cookies, and the names of those that there are for it.
+    pub is_credentialed: bool,
+    pub cookies: Vec<String>,
+}
+
+/// See `Adds`. None where nobody could send such a request.
+pub fn adds(
+    zone: &mut ZoneFetch,
+    s: &Speaker,
+    (method, address): (&str, &str),
+    is_credentialed: bool,
+) -> Option<Adds> {
+    let stated = Filled {
+        method: method.to_owned(),
+        address: address.to_owned(),
+        headers: Vec::new(),
+        body: None,
+    };
+    let request = request(&stated, s, is_credentialed).ok()?;
+    let sent = zone.preview(request, s.top_level_site.clone()).ok()?;
+    let mut headers = sent.headers();
+    let mut take = |of: &str| {
+        let at = headers
+            .iter()
+            .position(|(name, _)| name.eq_ignore_ascii_case(of))?;
+        Some(headers.swap_remove(at).1)
+    };
+    Some(Adds {
+        page: stripped(&s.record.url).to_owned(),
+        page_origin: serialized_origin(&s.record.origin),
+        origin: take("origin"),
+        referer: take("referer"),
+        is_credentialed,
+        cookies: sent.cookies,
+    })
 }
 
 /// The request `f` states, spoken by `s`, with the cookies the store answers it where `cookies`. Err says which part no
@@ -97,7 +143,6 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         driven: Driven::Undriven,
         address: Bytes::Concrete,
         actor: Actor::Tool,
-        unsafe_request: false,
         use_cors_preflight: false,
         integrity: String::new(),
         cache_mode: CacheMode::Default,
@@ -121,6 +166,7 @@ mod tests {
     use super::*;
     use apiclient_zone::egress_policy::DocRecord;
     use apiclient_zone::request_referrer::ReferrerPolicy;
+    use csp::sandbox::Flags;
 
     pub fn speaker(url: &str, site: &str) -> Speaker {
         let u = url::Url::parse(url, None).expect("a URL");
@@ -137,6 +183,10 @@ mod tests {
                 },
                 is_worker: false,
                 is_cross_site: false,
+                sandbox: Flags::NONE,
+                embedder: crate::embedder_policy::Policy::UnsafeNone,
+                is_secure: true,
+                permissions: Arc::default(),
             },
             top_level_site: site.to_owned(),
             place: "the page".to_owned(),

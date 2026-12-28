@@ -6,9 +6,10 @@
 use crate::document::gap;
 use crate::requests::credentials_mode;
 use apiclient_messages::records::{
-    About, At, Behind, Bound, Class, CodePlace, Content, Finding, HeaderOf, Held, Kept, Key,
-    LONGEST, Left, Long, Named, PartOf, Place, Question, Record, Run, Runs, Sighting, SourceOf,
-    Step, Text, TextsOf, What, Words,
+    About, At, Behind, Bound, Class, CodePlace, ComposeInput, Composed, Content, Entry, Finding,
+    Form, HeaderOf, Held, Holds, Hole, Kept, Key, Kind, LONGEST, Left, Long, Named, Node, Place,
+    Question, Record, Renewed, Run, Runs, Sighting, SourceOf, Step, Tag, Text, TextsOf, Value,
+    What, Why, Wire, Wired, Words,
 };
 use apiclient_messages::{
     Bytes, Document as Number, Field, List, Request, Str, ToHost, ToRenderer,
@@ -139,23 +140,120 @@ fn place(of: &solver::Place) -> Option<Place> {
     })
 }
 
+fn kind_of(of: solver::Kind) -> Kind {
+    match of {
+        solver::Kind::Text => Kind::Text,
+        solver::Kind::Number => Kind::Number,
+        solver::Kind::Truth => Kind::Truth,
+        solver::Kind::Null => Kind::Null,
+        solver::Kind::Json => Kind::Json,
+    }
+}
+
+fn hole(of: &solver::Hole) -> Option<Hole> {
+    Some(Hole {
+        run: of.run,
+        kind: kind_of(of.kind),
+        called: maybe(of.called.as_ref(), |of| text(of))?,
+        optional: of.is_optional,
+        text: text(&of.stands.text)?,
+        why: match &of.stands.why {
+            solver::Why::Elsewhere(said) => Why::Elsewhere { said: text(said)? },
+            solver::Why::Asked => Why::Asked,
+            solver::Why::Page(said) => Why::Page { said: text(said)? },
+            solver::Why::Server(list) => Why::Server {
+                list: maybe(list.as_ref(), |of| text(of))?,
+            },
+            solver::Why::Made => Why::Made,
+        },
+    })
+}
+
+pub fn better(of: &solver::Better) -> Option<Long> {
+    let (record, hole) = (of.record, hole(&of.hole)?);
+    Some(Long::Better { record, hole })
+}
+
 fn body(of: &solver::Body) -> Option<Content> {
     Some(match of {
         solver::Body::Text { kind, runs: of } => Content::Text {
             kind: text(kind)?,
             runs: runs(of)?,
         },
-        solver::Body::Parts(parts) => Content::Parts {
-            parts: list(parts.iter().map(|part| {
-                Some(PartOf {
-                    name: runs(&part.name)?,
-                    file: maybe(part.file.as_ref(), |of| runs(of))?,
-                    value: runs(&part.value)?,
+        solver::Body::Json { kind, nodes } => Content::Json {
+            kind: text(kind)?,
+            nodes: list(nodes.iter().map(|node| {
+                Some(Node {
+                    depth: node.depth,
+                    name: maybe(node.name.as_ref(), |of| runs(of))?,
+                    value: match &node.value {
+                        solver::Value::Object { count, is_open } => Value::Object {
+                            count: *count,
+                            open: *is_open,
+                        },
+                        solver::Value::List(count) => Value::List { count: *count },
+                        solver::Value::Leaf { kind, runs: of } => Value::Leaf {
+                            kind: kind.map(kind_of),
+                            runs: runs(of)?,
+                        },
+                    },
+                })
+            }))?,
+        },
+        solver::Body::Form { kind, entries } => Content::Form {
+            kind: text(kind)?,
+            entries: list(entries.iter().map(|of| {
+                Some(Entry {
+                    name: runs(&of.name)?,
+                    value: runs(&of.value)?,
+                    file: maybe(of.file.as_ref(), |of| runs(of))?,
+                    kind: maybe(of.kind.as_ref(), |of| text(of))?,
                 })
             }))?,
         },
         solver::Body::Bytes { length } => Content::Bytes {
             length: u32::try_from(*length).ok()?,
+        },
+        solver::Body::Wire { kind, form, fields } => Content::Wire {
+            kind: text(kind)?,
+            form: match form {
+                solver::Form::Protobuf => Form::Protobuf,
+                solver::Form::Grpc => Form::Grpc,
+                solver::Form::GrpcText => Form::GrpcText,
+            },
+            fields: list(fields.iter().map(field))?,
+        },
+    })
+}
+
+fn field(of: &solver::Field) -> Option<Wired> {
+    Some(Wired {
+        depth: of.depth,
+        tag: match of.tag {
+            solver::Tag::Whole => Tag::Whole,
+            solver::Tag::Frame { flags } => Tag::Frame {
+                flags: flags.into(),
+            },
+            solver::Tag::Field { number, wire } => Tag::Field {
+                number,
+                wire: match wire {
+                    solver::Wire::Varint => Wire::Varint,
+                    solver::Wire::I64 => Wire::I64,
+                    solver::Wire::Len => Wire::Len,
+                    solver::Wire::Group => Wire::Group,
+                    solver::Wire::I32 => Wire::I32,
+                },
+            },
+        },
+        name: maybe(of.name.as_ref(), |of| text(of))?,
+        value: match &of.value {
+            solver::Wired::Message(count) => Holds::Message { count: *count },
+            solver::Wired::Frames(count) => Holds::Frames { count: *count },
+            solver::Wired::Leaf { kind, runs: of } => Holds::Leaf {
+                kind: kind_of(*kind),
+                runs: runs(of)?,
+            },
+            solver::Wired::Bytes(of) => Holds::Bytes { runs: runs(of)? },
         },
     })
 }
@@ -230,6 +328,64 @@ pub fn said(document: Number, long: Option<Long>) -> Vec<ToHost> {
 
 /// `asked`: the number that the zone has for the record's `Ask`.
 pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Option<Long> {
+    let record = told(of, asked, texts)?;
+    Some(Long::Record { record })
+}
+
+/// What came of a request that was made again.
+pub fn composed(number: u32, of: &renderer_solver::Composed, texts: &mut Texts) -> Option<Long> {
+    use renderer_solver::Composed as Of;
+    let end = match of {
+        Of::Same { record, changed } => told(record, None, texts).and_then(|record| {
+            let changed = List::new(changed.clone())?;
+            Some(Composed::Same { record, changed })
+        }),
+        Of::Other { record } => told(record, None, texts).map(|record| Composed::Other { record }),
+        Of::Left { question } => Some(Composed::Left {
+            question: *question,
+        }),
+        Of::Ended { needs } => Some(Composed::Ended { needs: *needs }),
+        Of::Gone => Some(Composed::Gone),
+    };
+    let end = end.unwrap_or(Composed::Gone);
+    Some(Long::Composed { number, end })
+}
+
+/// What a server answers now, in the solver's terms.
+pub fn renewed(of: &Renewed) -> renderer_solver::Renewed {
+    let headers = of.headers.iter();
+    renderer_solver::Renewed {
+        record: of.record,
+        reply: renderer_solver::Reply {
+            url: of.address.to_string(),
+            status: u16::try_from(of.status).expect("the zone has a status of three digits"),
+            headers: headers
+                .map(|of| (of.name.to_string(), of.value.to_string()))
+                .collect(),
+            body: of.body.to_vec(),
+            ..renderer_solver::Reply::default()
+        },
+    }
+}
+
+/// What a person set, in the solver's terms.
+pub fn set(of: &ComposeInput) -> renderer_solver::ComposeInput {
+    let kind = match of.kind {
+        Kind::Text => solver::Kind::Text,
+        Kind::Number => solver::Kind::Number,
+        Kind::Truth => solver::Kind::Truth,
+        Kind::Null => solver::Kind::Null,
+        Kind::Json => solver::Kind::Json,
+    };
+    let path = of.path.as_ref();
+    renderer_solver::ComposeInput {
+        source: of.source.to_string(),
+        path: path.map(|path| (path.to_string(), kind)),
+        text: of.text.to_string(),
+    }
+}
+
+fn told(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Option<Record> {
     let record = Record {
         number: of.number,
         asked: asked.map(|request| request.0),
@@ -240,6 +396,7 @@ pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) ->
                     SourceClass::Attacker => Class::Attacker,
                     SourceClass::Address => Class::Address,
                     SourceClass::Other => Class::Other,
+                    SourceClass::Person => Class::Person,
                 },
                 is_visits: of.is_visits,
                 texts: of.texts.as_ref().map(|(visit, held)| TextsOf {
@@ -251,6 +408,7 @@ pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) ->
                     solver::Bound::Something => Bound::Something,
                     solver::Bound::Exact => Bound::Exact,
                 },
+                reply_to: of.reply_to,
             })
         }))?,
         method: runs(&of.method)?,
@@ -262,6 +420,7 @@ pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) ->
             })
         }))?,
         body: maybe(of.body.as_ref(), body)?,
+        holes: list(of.holes.iter().map(hole))?,
         at: maybe(of.at.as_ref(), |at| {
             Some(CodePlace {
                 script: text(&at.script)?,
@@ -275,7 +434,17 @@ pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) ->
         made_up: list(of.made_up.iter().map(|of| text(of)))?,
         uncalled: maybe(of.uncalled.as_ref(), |of| text(of))?,
     };
-    Some(Long::Record { record })
+    debug_assert!(
+        {
+            let runs = record.runs().into_iter().zip(0..);
+            let holes = runs.filter(|(run, _)| run.text.is_none());
+            holes
+                .map(|(_, i)| i)
+                .eq(record.holes.iter().map(|of| of.run))
+        },
+        "something stands for each run of a record without a text, by the number that both sides count"
+    );
+    Some(record)
 }
 
 pub fn sighting(of: &solver::Sighting, texts: &mut Texts) -> Option<Long> {
@@ -317,6 +486,14 @@ pub fn finding(of: &renderer_solver::Finding) -> Option<Long> {
                 from: text(from)?,
             },
             renderer_solver::Step::Click { on } => Step::Click { on: text(on)? },
+            renderer_solver::Step::Type { on, text: typed } => Step::Type {
+                on: text(on)?,
+                text: text(typed)?,
+            },
+            renderer_solver::Step::Choose { on, text: value } => Step::Choose {
+                on: text(on)?,
+                text: text(value)?,
+            },
             renderer_solver::Step::Press { on, key } => Step::Press {
                 on: text(on)?,
                 key: match key {
@@ -338,7 +515,7 @@ pub fn finding(of: &renderer_solver::Finding) -> Option<Long> {
             })
         })?,
         not_asked: of.not_asked,
-        policies: list(of.policies.iter().map(|of| text(of)))?,
+        sandbox: of.sandbox.into(),
     };
     Some(Long::Finding { finding })
 }

@@ -2,8 +2,9 @@
 
 use crate::images::Files;
 use crate::sockets::Socket;
+use crate::visit::timing;
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
-use apiclient_messages::visit::{Owner, Size};
+use apiclient_messages::visit::{Owner, Size, Zoom};
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, End, Filter, FrameOf, Mode, Policy,
@@ -11,7 +12,7 @@ use apiclient_messages::{
 };
 use renderer_solver::{
     Answer, Ask, Came, Client as From, Comes, Destination as For, Ends, Filter as Seen, Heard,
-    Reply, Says, Sent, Wants, fragment_of,
+    Load, Reply, Says, Sent, Sizes, Wants, fragment_of,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -55,6 +56,10 @@ pub struct Requests {
 pub enum News {
     Came(Came),
     Heard(Comes, f64),
+    /// What the page may know of how it came, before the last of it, or its head: see `Explorer::loaded`.
+    Loaded(Load),
+    /// The end of what was heard, and how long its body was before its codings.
+    Ends(Ends, f64, u64),
 }
 
 /// What is known of a document in another renderer.
@@ -170,7 +175,7 @@ impl Requests {
         &self,
         page: Document,
         number: u32,
-        (size, owner): (Size, Owner),
+        (size, zoom, owner): (Size, Zoom, Owner),
     ) -> Option<ToHost> {
         let request = self.number(page, number - 1)?;
         let document = *self.askers.get(&request)?;
@@ -178,6 +183,7 @@ impl Requests {
             document,
             request,
             size,
+            zoom,
             owner,
         })
     }
@@ -264,16 +270,33 @@ impl Requests {
                     self.open.remove(&request);
                     Comes::Forbidden(violates)
                 }
-                Told::Ends { how } => {
+                Told::Ends { how, length } => {
                     self.open.remove(&request);
-                    Comes::Ends(match how {
+                    let how = match how {
                         Ended::Whole => Ends::Whole,
                         Ended::Failed => Ends::Failed,
                         Ended::Refused => Ends::Refused,
-                    })
+                    };
+                    return Some((document, number, News::Ends(how, took.into(), length)));
                 }
             };
             return Some((document, number, News::Heard(comes, took.into())));
+        }
+        if let ToRenderer::Loaded { request, load } = message {
+            let open = self
+                .open
+                .get(&request)
+                .expect("it has its answer behind this");
+            let load = Load {
+                timing: load.timing.as_ref().map(timing),
+                kind: load.kind.to_string(),
+                status: load.status,
+                sizes: Sizes {
+                    encoded: load.length,
+                    decoded: open.reply.body.len() as u64,
+                },
+            };
+            return Some((open.document, open.number, News::Loaded(load)));
         }
         if let ToRenderer::Socket {
             request,
@@ -419,6 +442,7 @@ fn names(message: &ToRenderer) -> Option<(Request, bool)> {
         | ToRenderer::AnswerHeader { request, .. }
         | ToRenderer::AnswerBytes { request, .. }
         | ToRenderer::Violates { request, .. }
+        | ToRenderer::Loaded { request, .. }
         | ToRenderer::FrameIs { request, .. } => Some((*request, false)),
         ToRenderer::Ended { request, .. } => Some((*request, true)),
         ToRenderer::Stream { request, comes, .. } => {
@@ -469,9 +493,7 @@ fn asking(
         by: _,
         policy,
         is_prefetch,
-        // Residual: the zone is not told, so what is under way ends with the page. The message that says it comes with those of a page's
-        // end; until then what a page sends as it is left may not arrive.
-        keepalive: _,
+        keepalive,
         document: _,
         client,
         frame,
@@ -483,11 +505,10 @@ fn asking(
         Some(of) => Some(FrameOf {
             window: Navigable(of.window),
             name: Str::new(&of.name[..])?,
-            sandbox: match &of.sandbox {
-                Some(words) => Some(Str::new(&words[..])?),
-                None => None,
-            },
+            sandbox: of.sandbox.into(),
             allow: Str::new(&of.allow[..])?,
+            allows_full_screen: of.allows_full_screen,
+            declared: Str::new(&of.declared[..])?,
             replaces: of.replaces,
             goes: of.goes,
         }),
@@ -576,6 +597,7 @@ fn asking(
             policy => unreachable!("no referrer policy is {policy}"),
         },
         is_prefetch: *is_prefetch,
+        keepalive: *keepalive,
         frame,
         integrity: Str::new(integrity)?,
         guards: guards.len() as u32,

@@ -8,7 +8,8 @@ use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::others::{Does, To};
 use renderer_page::{
-    Aim, Area, Around, Became, Changed, Entry, Happened, How, Leaves, Pages, Rest, Visit,
+    Aim, Area, Around, Became, Changed, Disposition, Entry, Flags, Happened, How, Inherited,
+    Leaves, Navigated, NavigationType, Pages, Rest, Sizes, TextPiece, Timing, Visit,
 };
 
 const ADDRESS: &str = "https://a.test/one/page?q=1#f";
@@ -121,6 +122,59 @@ fn a_visit_finds_what_it_is_given_and_nothing_of_it_is_unknown() {
         "b=3",
     ];
     assert_eq!(found, expected);
+}
+
+/// The time of a page begins with the navigation to it, and what is said of its request is counted from a tenth of a millisecond behind that. The metrics of its server are
+/// those that Chrome 159 reads of the same header.
+#[test]
+fn a_page_has_the_times_of_its_request() {
+    let sources = [("location.href", "https://a.test/#b"), ("window.name", "")];
+    let server = r#"a;dur=1.5;desc=x, b;desc="q\"z";dur=y;dur=3, c d;dur=2,,e;x;dur=4"#;
+    let timing = Timing {
+        redirects: 2,
+        redirect: [10.0, 40.0],
+        fetch: 40.0,
+        lookup: [41.0, 45.25],
+        connect: [45.25, 60.0],
+        secure: 50.0,
+        request: 61.0,
+        response: 100.0,
+        head: 100.0,
+        protocol: "h2".to_owned(),
+        server: server.to_owned(),
+        ..Timing::default()
+    };
+    let visit = Visit {
+        time: Some(1e6),
+        status: 201,
+        by: Navigated {
+            lead: 120.5,
+            how: NavigationType::Reloads,
+            timing: Some(&timing),
+        },
+        ..plain(&sources)
+    };
+    let came = run(
+        &visit,
+        "<script>
+        const [nav] = performance.getEntriesByType('navigation'), { timing, navigation } = performance;
+        print(performance.timeOrigin, performance.now(), nav.name);
+        print(nav.type, nav.redirectCount, nav.responseStatus, nav.nextHopProtocol, nav.contentType, nav.deliveryType === '', nav.transferSize);
+        print(['redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupEnd', 'secureConnectionStart', 'connectEnd', 'requestStart', 'responseStart',
+          'firstInterimResponseStart', 'finalResponseHeadersStart'].map((of) => nav[of]).join());
+        print(navigation.type, navigation.redirectCount, timing.navigationStart, timing.redirectStart, timing.domLoading, timing.unloadEventStart);
+        print(JSON.stringify(nav.serverTiming));
+        </script>",
+        &[],
+    );
+    let expected = [
+        "999879.5 120.5 https://a.test/#b",
+        "reload 2 201 h2 text/html true 300",
+        "10.1,40.1,40.1,45.3,50.1,60.1,61.1,100.1,0,100.1",
+        "1 2 999879 999889 1000000 0",
+        r#"[{"name":"a","duration":1.5,"description":"x"},{"name":"b","duration":0,"description":"q\"z"},{"name":"c","duration":2,"description":""}]"#,
+    ];
+    assert_eq!(came.printed[..], expected);
 }
 
 #[test]
@@ -354,7 +408,7 @@ fn what_leaves_the_page_is_told() {
             "one/y",
             Aim {
                 is_alone: true,
-                is_behind: true,
+                stands: Disposition::Behind,
                 ..window("_blank")
             },
         ),
@@ -386,16 +440,22 @@ fn a_page_hears_what_changed_outside() {
         ..plain(&sources)
     };
     let script = "<script>addEventListener('storage', function (event) { print(event.key, event.oldValue, event.newValue, event.url, event.storageArea === localStorage, event.isTrusted, localStorage.length); });
-        document.cookie = 'b=2'; localStorage.mine = 1; onload = function () { print(document.cookie, localStorage.length); setTimeout(function () { print(document.cookie, localStorage.k, localStorage.mine); }, 1000); };</script>";
+        document.cookie = 'b=2'; document.cookie = 'd=4'; localStorage.mine = 1; onload = function () { print(document.cookie, localStorage.length); setTimeout(function () { print(document.cookie, localStorage.k, localStorage.mine); }, 1000); };</script>";
     let stored = |key, value, by| Changed::Stored {
+        window: 0,
         kind: Area::Local,
         key,
         value,
         by,
     };
+    let all = ["c=3".to_string()];
     let other = Some("https://a.test/other");
     let changes = [
-        Changed::Cookies(&["c=3"]),
+        Changed::Cookies {
+            window: 0,
+            all: &all,
+            written: 1,
+        },
         stored(Some("k"), Some("new"), other),
         stored(Some("mine"), Some("refused"), None),
         stored(Some("gone"), None, other),
@@ -420,11 +480,11 @@ fn a_page_hears_what_changed_outside() {
         }
     }
     let expected = [
-        "a=1; b=2 3",
+        "a=1; b=2; d=4 3",
         "k v new https://a.test/other true true 0",
         "gone x null https://a.test/other true true 0",
         "null null null https://a.test/last true true 0",
-        "c=3 undefined undefined",
+        "c=3; d=4 undefined undefined",
     ];
     assert_eq!(pages.interpreter.printed, expected);
 }
@@ -436,23 +496,37 @@ fn a_page_is_asked_before_it_goes() {
     let run = |script: &str| {
         let store = renderer_page::asked_store();
         let mut pages = Pages::new(&store);
+        pages.notes = true;
         let mut world = World::new(&renderer_page::heap(1 << 30));
         pages.open(&mut world, &plain(&sources));
         feed(&mut world, &store, script);
-        let mut asks = None;
+        // Nobody is asked before they did something in the page.
+        let mut asks = Vec::new();
         loop {
             match pages.run(&mut world, &mut Work::new(1 << 20)) {
-                Rest::Done => pages.asks_to_leave(&mut world),
-                Rest::MayLeave(is_asked) => {
-                    asks = Some(is_asked);
-                    pages.hides(&mut world);
+                Rest::Done => {
+                    let said = pages.happened(&mut world).into_iter();
+                    asks.extend(said.filter_map(|of| match of.what {
+                        Happened::MayLeave(is_asked) => Some(is_asked),
+                        _ => None,
+                    }));
+                    if asks.len() == 2 {
+                        pages.hides(&mut world);
+                        continue;
+                    }
+                    if asks.len() == 1 {
+                        pages.interpreter.printed.clear();
+                        pages.changed(&mut world, &Changed::Touched);
+                    }
+                    pages.changed(&mut world, &Changed::AsksToLeave(0));
                 }
                 Rest::Left => break,
                 rest => goes_on(&store, &mut world, rest),
             }
         }
         assert_eq!(pages.run(&mut world, &mut Work::new(1 << 20)), Rest::Left);
-        (asks, std::mem::take(&mut pages.interpreter.printed))
+        assert!(!asks[0]);
+        (asks[1], std::mem::take(&mut pages.interpreter.printed))
     };
     let hears = "<script>['beforeunload', 'pagehide', 'unload'].forEach(function (kind) { addEventListener(kind, function (event) { print(kind, event.target === document, event.constructor.name, event.cancelable, event.returnValue === '', document.visibilityState); Promise.resolve().then(function () { print('a job'); }); }); });
         document.addEventListener('visibilitychange', function () { print('visibilitychange', document.visibilityState, document.hidden); });";
@@ -466,7 +540,7 @@ fn a_page_is_asked_before_it_goes() {
     let (asks, printed) = run(&format!("{hears}</script>"));
     assert_eq!(
         (asks, &printed[..]),
-        (Some(false), &expected.map(str::to_owned)[..])
+        (false, &expected.map(str::to_owned)[..])
     );
     for (script, expected) in [
         ("onbeforeunload = function () { return 'text'; }", true),
@@ -486,13 +560,68 @@ fn a_page_is_asked_before_it_goes() {
             false,
         ),
         ("onbeforeunload = function () { throw 1; }", false),
+        (
+            "document.documentElement.append(document.createElement('iframe')); frames[0].onbeforeunload = function () { return 'x'; }",
+            true,
+        ),
+        // Nothing is said by a dialog then.
+        (
+            "onbeforeunload = function () { return confirm('?') ? 'x' : undefined; }",
+            false,
+        ),
     ] {
         assert_eq!(
             run(&format!("<script>{script}</script>")).0,
-            Some(expected),
+            expected,
             "{script}"
         );
     }
+}
+
+/// CSSOM View §4 `moveTo()` and the others, as Chrome 159: a script reads what it asked for at once, and then what became of it. A tab stays.
+#[test]
+fn a_popup_goes_where_a_script_has_it_and_a_tab_stays() {
+    let sources = [("location.href", ADDRESS)];
+    let visit = Visit {
+        opens_freely: true,
+        ..plain(&sources)
+    };
+    let script = "<script>
+        const has = (of) => [of.innerWidth, of.innerHeight, of.outerWidth, of.outerHeight, of.screenX, of.screenTop, of.toolbar.visible].join();
+        const small = open('', '', 'width=300,height=200,left=40,top=30');
+        print(has(small)); small.onresize = () => print('resized', has(small));
+        const later = () => new Promise((then) => setTimeout(then, 40));
+        (async () => {
+            for (const [name, ...given] of [['moveTo', 100, 120], ['moveBy', 10, -20], ['moveTo', 5000, 5000], ['resizeTo', 400, 300.9], ['resizeTo', 10, 10], ['resizeBy', 50, 20]]) {
+                small[name](...given); print(name, has(small)); await later(); print(has(small));
+            }
+            resizeTo(500, 400); moveTo(5, 6); print(has(window)); await later(); print(has(window));
+        })();
+    </script>";
+    let printed = run(&visit, script, &[]).printed;
+    assert_eq!(
+        printed,
+        [
+            "300,200,300,234,40,30,false",
+            "moveTo 300,200,300,234,100,120,false",
+            "300,200,300,234,100,120,false",
+            "moveBy 300,200,300,234,110,100,false",
+            "300,200,300,234,110,100,false",
+            "moveTo 300,200,300,234,1620,846,false",
+            "300,200,300,234,1620,846,false",
+            "resizeTo 300,200,400,300,1520,780,false",
+            "resized 400,266,400,300,1520,780,false",
+            "400,266,400,300,1520,780,false",
+            "resizeTo 400,266,100,100,1520,780,false",
+            "resized 180,66,180,100,1520,780,false",
+            "180,66,180,100,1520,780,false",
+            "resizeBy 180,66,230,120,1520,780,false",
+            "resized 230,86,230,120,1520,780,false",
+            "230,86,230,120,1520,780,false",
+            "1280,720,500,400,5,6,true",
+            "1280,720,1280,807,0,0,true",
+        ]
+    );
 }
 
 /// HTML §4.2.5.3 the refresh state, and `window.open()`.
@@ -574,11 +703,12 @@ fn a_framed_page_finds_what_is_around_it() {
     let around = Around {
         origins: &["https://b.test", "https://top.test"],
         windows: &[OTHERS, OTHERS + 1],
-        others: &[],
-        sandbox: None,
+        sandbox: Flags::NONE,
         base: "",
         own: "",
+        withheld: Inherited::default(),
         is_cross_site: true,
+        opens_alone: false,
         site: "https://top.test",
     };
     let sources = [("location.href", ADDRESS)];
@@ -611,7 +741,7 @@ fn a_framed_page_finds_what_is_around_it() {
         "null",
         "1",
     ];
-    assert_eq!(run(&visit(None), script, &[]).printed, expected);
+    assert_eq!(run(&visit(Flags::NONE), script, &[]).printed, expected);
     let [document, href] = blocked("null");
     let without = "The document is sandboxed and lacks the 'allow-same-origin' flag.";
     let expected = [
@@ -628,11 +758,11 @@ fn a_framed_page_finds_what_is_around_it() {
         "1",
     ];
     assert_eq!(
-        run(&visit(Some("allow-scripts")), script, &[]).printed,
+        run(&visit(Flags::of(Some("allow-scripts"))), script, &[]).printed,
         expected
     );
     assert_eq!(
-        run(&visit(Some("allow-same-origin")), script, &[]).printed,
+        run(&visit(Flags::of(Some("allow-same-origin"))), script, &[]).printed,
         [""; 0]
     );
 }
@@ -658,24 +788,27 @@ fn windows_of_other_renderers_are_seen_and_told_of() {
         place,
         name: name.to_owned(),
     };
+    let others = &[
+        enters(OTHERS + 1, OTHERS, 0, "first"),
+        enters(OTHERS + 2, OTHERS, 2, "last"),
+        enters(OTHERS + 3, OTHERS + 2, 0, "deep"),
+        enters(OTHERS + 4, OTHERS + 9, 0, "nowhere"),
+    ];
     let around = Around {
         origins: &["https://b.test"],
         windows: &[OTHERS],
-        others: &[
-            enters(OTHERS + 1, OTHERS, 0, "first"),
-            enters(OTHERS + 2, OTHERS, 2, "last"),
-            enters(OTHERS + 3, OTHERS + 2, 0, "deep"),
-            enters(OTHERS + 4, OTHERS + 9, 0, "nowhere"),
-        ],
-        sandbox: None,
+        sandbox: Flags::NONE,
         base: "",
         own: "",
+        withheld: Inherited::default(),
         is_cross_site: true,
+        opens_alone: false,
         site: "https://top.test",
     };
     let sources = [("location.href", ADDRESS)];
     let visit = Visit {
         within: Some(around),
+        others,
         ..plain(&sources)
     };
     let script = "<iframe name=mine></iframe><script>
@@ -731,11 +864,12 @@ fn a_port_goes_to_another_renderer() {
     let around = Around {
         origins: &["https://b.test"],
         windows: &[OTHERS],
-        others: &[],
-        sandbox: None,
+        sandbox: Flags::NONE,
         base: "",
         own: "",
+        withheld: Inherited::default(),
         is_cross_site: true,
+        opens_alone: false,
         site: "https://top.test",
     };
     let sources = [("location.href", ADDRESS)];
@@ -792,24 +926,27 @@ fn documents_beside_each_other_are_in_one_world() {
         Joins(u32, u32, &'static str),
         Retires(u32),
     }
+    let others = &[Became::Enters {
+        window: OTHERS + 1,
+        around: OTHERS,
+        place: 1,
+        name: "two".to_owned(),
+    }];
     let around = Around {
         origins: &["https://b.test"],
         windows: &[OTHERS],
-        others: &[Became::Enters {
-            window: OTHERS + 1,
-            around: OTHERS,
-            place: 1,
-            name: "two".to_owned(),
-        }],
-        sandbox: None,
+        sandbox: Flags::NONE,
         base: "",
         own: "",
+        withheld: Inherited::default(),
         is_cross_site: true,
+        opens_alone: false,
         site: "https://b.test",
     };
     let sources = [("location.href", ADDRESS)];
     let visit = Visit {
         within: Some(around),
+        others,
         local: &[("k", "v")],
         ..plain(&sources)
     };
@@ -847,7 +984,8 @@ fn documents_beside_each_other_are_in_one_world() {
             Rest::Waits { .. } | Rest::Done => match does.next() {
                 Some(Does::Joins(window, number, markup)) => {
                     pages.joins(&mut world, [window, number], &visit);
-                    for text in [Some(Value::name(store.name(markup).0)), None] {
+                    let text = TextPiece::Text(Value::name(store.name(markup).0));
+                    for text in [text, TextPiece::End(Sizes::default())] {
                         pages.feed(&mut world, number, text);
                     }
                 }
@@ -872,4 +1010,110 @@ fn documents_beside_each_other_are_in_one_world() {
     ];
     assert_eq!(pages.interpreter.printed, expected);
     assert_eq!(loaded, [0, 7, 8]);
+}
+
+/// A script stands still for each until it is answered, and what the page does behind it comes then.
+#[test]
+fn the_bytes_of_a_page_are_kept_in_pieces() {
+    let store = renderer_page::asked_store();
+    let mut pages = Pages::new(&store);
+    (pages.notes, pages.has_person) = (true, true);
+    let mut world = World::new(&renderer_page::heap(1 << 30));
+    let sources = [("location.href", ADDRESS)];
+    pages.open(&mut world, &plain(&sources));
+    let script =
+        "<body><script>const all = Array(1500).fill(new Uint8Array(1024).map((_, i) => i));
+        for (const [name, of] of [['a.csv', all], ['', []]]) {
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob(of, { type: 'text/csv' }));
+            a.download = name;
+            a.click();
+            URL.revokeObjectURL(a.href);
+        }</script>";
+    feed(&mut world, &store, script);
+    let mut pieces = Vec::new();
+    loop {
+        let rest = pages.run(&mut world, &mut Work::new(1 << 20));
+        for of in pages.happened(&mut world) {
+            if let Happened::Saves(piece) = of.what {
+                assert!(piece.address.starts_with("blob:https://a.test/"));
+                assert_eq!(piece.kind, "text/csv");
+                assert!(piece.bytes.iter().enumerate().all(|(i, b)| *b == i as u8));
+                let count = piece.bytes.len();
+                pieces.push((piece.number, piece.name, piece.from, count, piece.whole));
+            }
+        }
+        if rest == Rest::Done {
+            break;
+        }
+        goes_on(&store, &mut world, rest);
+    }
+    let one = |from, count| (1, "a.csv".to_owned(), from, count, 1_536_000);
+    let expected = [
+        one(0, 1 << 20),
+        one(1 << 20, 487_424),
+        (2, String::new(), 0, 0, 0),
+    ];
+    assert_eq!(pieces, expected);
+}
+
+#[test]
+fn a_dialog_is_answered_before_the_script_goes_on() {
+    let store = renderer_page::asked_store();
+    let mut pages = Pages::new(&store);
+    (pages.notes, pages.has_person) = (true, true);
+    let mut world = World::new(&renderer_page::heap(1 << 30));
+    let sources = [("location.href", ADDRESS)];
+    pages.open(&mut world, &plain(&sources));
+    let script = "<script>setTimeout(() => print('a task'), 0);
+        print(alert('one'), confirm(2), confirm(), prompt('three', 'x'), prompt(), prompt('', 'y'));</script>";
+    feed(&mut world, &store, script);
+    let answers = [
+        (true, ""),
+        (true, ""),
+        (false, ""),
+        (true, "z"),
+        (false, "w"),
+        (true, ""),
+    ];
+    let (mut asked, mut stood) = (Vec::new(), 0);
+    loop {
+        let rest = pages.run(&mut world, &mut Work::new(1 << 20));
+        for of in pages.happened(&mut world) {
+            if let Happened::Asks {
+                number,
+                kind,
+                said,
+                first,
+            } = of.what
+            {
+                asked.push((number, format!("{kind:?} {said} {first}")));
+            }
+        }
+        if rest == Rest::Done {
+            break;
+        }
+        // It stands there for a while, and one that is over is answered by nobody.
+        stood += 1;
+        if let Some((number, _)) = asked.last()
+            && stood % 5 == 0
+        {
+            pages.answers_dialog(&mut world, number - 1, true, "late");
+            let (is_ok, text) = answers[asked.len() - 1];
+            pages.answers_dialog(&mut world, *number, is_ok, text);
+        }
+        goes_on(&store, &mut world, rest);
+    }
+    let asked: Vec<&str> = asked.iter().map(|(_, of)| &of[..]).collect();
+    let expected = [
+        "Alert one ",
+        "Confirm 2 ",
+        "Confirm  ",
+        "Prompt three x",
+        "Prompt  ",
+        "Prompt  y",
+    ];
+    assert_eq!(asked, expected);
+    let printed = std::mem::take(&mut pages.interpreter.printed);
+    assert_eq!(printed, ["undefined true false z null ", "a task"]);
 }

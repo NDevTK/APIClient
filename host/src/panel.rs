@@ -4,6 +4,7 @@
 use std::sync::mpsc::Receiver;
 
 use apiclient_net_stack::json_object;
+use apiclient_view::endpoint::GroupKey;
 use apiclient_view::surface::Feed;
 use apiclient_window::Key;
 use apiclient_zone::record_store::RecordStore;
@@ -14,9 +15,9 @@ use crate::fetch::{
     FetchRequest, Grant, Outcome, Paused, Preview, Response, ZoneFetch, isomorphic,
 };
 use crate::gap_list::GapList;
-use crate::panel_state::{PanelIntent, PanelState, RowRef, Section, Solver, Tab};
+use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
 use crate::person_send::Speaker;
-use crate::record_list::RecordList;
+use crate::record_list::{Copied, RecordList};
 use crate::send_form::{Reply, Sent};
 use crate::text_edit::TextEdit;
 use crate::text_filter::TextFilter;
@@ -104,6 +105,8 @@ pub struct PanelView {
     sent: u64,
     /// The redirect the form's send stopped at, which the person can follow.
     stopped: Option<Box<Paused>>,
+    /// What of a record the person had put on the clipboard last, for the window's own surface to say.
+    noted: Option<Copied>,
 }
 
 /// The one request a send is.
@@ -152,7 +155,13 @@ impl PanelView {
             sends: Vec::new(),
             sent: 0,
             stopped: None,
+            noted: None,
         }
+    }
+
+    /// Whether the person is asked to confirm something in this window.
+    pub fn asks(&self) -> bool {
+        self.asked.is_some() || self.asked_send.is_some()
     }
 
     /// What follows from the person's acts and answers since the last turn, and what is new in the store and of the solver.
@@ -186,11 +195,23 @@ impl PanelView {
         if let Some((endpoint, part, split)) = self.api.take_split() {
             store.split(&endpoint, part, split);
         }
+        let adds = self.api.adds_to_copy(store, zone, speakers);
         let feed = store.feed();
-        turned |= self.findings.copied(feed) | self.api.copied(feed);
+        for copied in [
+            self.findings.copied(feed, None),
+            self.api.copied(feed, adds),
+        ] {
+            turned |= copied.is_some();
+            self.noted = copied.flatten().or(self.noted.take());
+        }
         turned |= page.is_some_and(|url| self.api.on_page(url));
         turned |= self.findings.fold(feed) | self.api.fold(feed);
         turned | self.egress.fold(feed) | self.gaps.fold(feed)
+    }
+
+    /// What was copied since this was asked last.
+    pub fn take_copied(&mut self) -> Option<Copied> {
+        self.noted.take()
     }
 
     /// The address that the person asked to open, of a finding's proof.
@@ -236,8 +257,8 @@ impl PanelView {
         );
     }
 
-    /// `request` sent, or shown to the person on the window's own surface first: where it spends their session or may change
-    /// something, and where a server chose its target.
+    /// Shows `request` to the person on the window's own surface, by whose answer there it leaves: the panel, whose page may be anybody's by the
+    /// words in it, has none leave.
     fn send(&mut self, zone: &mut ZoneFetch, request: Result<Leaving, String>) {
         let Some(form) = self.api.form_mut() else {
             return;
@@ -261,11 +282,6 @@ impl PanelView {
                 return;
             }
         };
-        if matches!(send.request, Leaving::First(..)) && !send.shown.confirmed_first() {
-            form.sent = Sent::Out(n);
-            self.sends.push(send);
-            return;
-        }
         form.sent = Sent::Asked;
         self.asks += 1;
         let c = Confirmation {
@@ -378,21 +394,41 @@ impl PanelView {
         true
     }
 
-    /// What the window is to show: the tab's state, with a detail read from `feed` and a refusal group's release from `zone`'s
-    /// policy.
-    pub fn state(&mut self, feed: &Feed, zone: &ZoneFetch, speakers: &[Speaker]) -> PanelState {
-        let mut state = match self.tab {
-            Tab::Findings => self.findings.view(feed, speakers),
-            Tab::Api => self.api.view(feed, speakers),
-            Tab::NotSent => self.egress.view(&|o, s, v| zone.grant(o, s, v)),
-            Tab::Gaps => self.gaps.view(),
-        };
-        state.counts = [
+    /// How many rows each tab has, in TABS' order.
+    pub fn counts(&self) -> [Count; 4] {
+        [
             self.findings.count(Section::Proven),
             self.api.count(Section::Requests),
             self.egress.count(),
             self.gaps.count(),
-        ];
+        ]
+    }
+
+    pub fn solver(&self) -> Solver {
+        self.solver
+    }
+
+    /// What the window is to show: the tab's state, with a detail read from `store` and a refusal group's release from `zone`'s
+    /// policy.
+    pub fn state(
+        &mut self,
+        store: &RecordStore,
+        zone: &mut ZoneFetch,
+        speakers: &[Speaker],
+    ) -> PanelState {
+        let adds = match self.tab {
+            Tab::Api => self.api.adds(store, zone, speakers),
+            _ => None,
+        };
+        let feed = store.feed();
+        let list_of = |key: &GroupKey, at| store.list_of(key, at).cloned();
+        let mut state = match self.tab {
+            Tab::Findings => self.findings.view(feed, (speakers, None), &list_of),
+            Tab::Api => self.api.view(feed, (speakers, adds), &list_of),
+            Tab::NotSent => self.egress.view(&|o, s, v| zone.grant(o, s, v)),
+            Tab::Gaps => self.gaps.view(),
+        };
+        state.counts = self.counts();
         state.filter = self.filter.text().to_owned();
         let halves = |e: &TextEdit| {
             let (before, after) = e.halves();

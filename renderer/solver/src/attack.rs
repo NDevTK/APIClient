@@ -23,7 +23,7 @@ use renderer_js::store::Name;
 use renderer_js::unknown;
 use renderer_js::{interpret, text};
 use renderer_page::source::Class;
-use renderer_page::{Behind, Gives, Reads, Sent};
+use renderer_page::{Behind, Flags, Gives, Reads, Sent};
 use renderer_string_domain::Place;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -268,8 +268,8 @@ pub struct Finding {
     pub request: Option<Sent>,
     /// Whether one of them is an address that the server was not asked for, which may answer another document there.
     pub not_asked: bool,
-    /// See `Pages::policies`: a browser may block what ran.
-    pub policies: Vec<String>,
+    /// What a sandbox forbids the document that it ran in.
+    pub sandbox: Flags,
 }
 
 /// The address of the page with the parts that the sources hold.
@@ -562,7 +562,7 @@ impl Explorer<'_> {
         Some(Finding {
             sink,
             request: None,
-            policies: self.pages.policies(&self.world),
+            sandbox: self.pages.sandbox(&self.world),
             not_asked: of.iter().any(|of| of.class == Class::Address),
             set,
             steps,

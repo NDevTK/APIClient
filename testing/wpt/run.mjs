@@ -9,10 +9,11 @@
  * result), with how many of its subtests passed. A crash test has one, which passes where nothing ended, and so has one that is compared
  * with another page, as pictures of the first 800 by 600 pixels of each in a window with no screen: it passes where it is like one of
  * those it names as like it, within the difference it allows, and unlike each that it names so. The last line counts what this runner does
- * not run: what a person has to look at or drive, and pages as printed. The browser runs without its solver (--disable-solver).
+ * not run: what a person has to look at or drive, and pages as printed. The browser runs without its solver (--disable-solver)
+ * and opens a page's windows without a click, as wptrunner has Chrome do (--disable-popup-blocking).
  * What a test asks for as of a person is done in that window, by driver.js. */
 import { spawn } from 'node:child_process';
-import { copyFileSync, createWriteStream, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createWriteStream, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createServer as createSecure } from 'node:https';
 import { connect } from 'node:net';
@@ -131,24 +132,22 @@ setInterval(watch, 200).unref();
 
 /* The size of the pictures, which begin below the host's toolbar. */
 const [WIDTH, HEIGHT] = [800, 600];
-const WINDOW = ['--scripted-window', '-'];
+const WINDOW = ['--scripted-window', '-', `--window-size=${WIDTH},${TOP + HEIGHT}`];
 const SECONDS = { short: 10, long: 60 };
 /* The browser at `url` in a profile of its own, until it ends: `heard` is given each record of the host's log and what it may do then, and
  * `ended` the profile before it is deleted. */
 function browse(url, long, args, heard, ended = () => {}) {
   return new Promise((done) => {
     const profile = mkdtempSync(join(own, 'p-')), home = homes.shift();
-    const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', profile, '--disable-solver', '--host-resolver-rules', `MAP * ${home}`,
-      '--additional-trust-anchors', join(resolve(wpt), 'tools/certs/cacert.pem'), ...args, '--seed', address(url)], { stdio: ['pipe', 'ignore', 'pipe'] });
+    const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', profile, '--disable-solver', '--disable-popup-blocking', '--host-resolver-rules',
+      `MAP * ${home}`, '--additional-trust-anchors', join(resolve(wpt), 'tools/certs/cacert.pem'), ...args, '--seed', address(url)], { stdio: ['pipe', 'ignore', 'pipe'] });
     let last = '', end = null, why;
     const close = (as, because) => { if (end) return; end = as; why = because; host.kill('SIGKILL'); };
     open.set(host.pid, close);
     const limit = setTimeout(() => close('TIMEOUT'), SECONDS[long ? 'long' : 'short'] * 1000);
     const settled = [];
     const page = { close, later: (ms, act) => settled.push(setTimeout(act, ms)), profile, act: (line) => { if (!end) host.stdin.write(line + '\n'); } };
-    // The panel beside the page closes, so that the page has the window's whole width.
     pages.set(home, page);
-    if (args.length) for (const act of ['key F12 F12 123', `resize ${WIDTH} ${TOP + HEIGHT}`, `look 0 ${TOP} ${WIDTH} ${HEIGHT}`]) page.act(act);
     host.stdin.on('error', () => { /* it ended, which `close` reads */ });
     host.stderr.on('data', (d) => {
       const lines = (last + d).split('\n');
@@ -190,31 +189,21 @@ async function visit(test) {
 
 /* How long a page has after its load where no script of ours says that it is drawn: what is no HTML gets none, and of HTML some cannot. */
 const DRAWN = 300, SILENT = 1500;
-/* A page that is ready is drawn a little later, by a thread of its own: its picture is taken when the window has shown nothing new for STILL,
- * or for BLANK where it showed nothing yet, and of one that always moves after MOVES. */
-const STILL = 120, BLANK = 600, MOVES = 1500;
 /* The picture of a page, as `pixels`, or how else its visit ended. */
 async function pictured(url, long) {
   const isHtml = /\.html?$/.test(url.split(/[?#]/)[0]);
-  let asked = false, waits = false, changed = 0, picture = null;
+  let asked = false, waits = false, picture = null;
   const { end, why } = await browse(url, long, WINDOW, (record, rest, page) => {
+    // The page is drawn a little later, by a thread of its own, and its images are decoded there.
     const take = () => {
       if (asked) return;
       asked = true;
-      const from = Date.now();
-      const look = () => {
-        const now = Date.now();
-        if (now - Math.max(from, changed) < (changed ? STILL : BLANK) && now - from < MOVES) { page.later(20, look); return; }
-        page.act(`picture ${join(page.profile, 'picture')}`);
-        page.act('close');
-      };
-      look();
+      for (const act of ['drawn', `picture ${join(page.profile, 'picture')}`, 'close']) page.act(act);
     };
-    if (record === 'CHANGED') changed = Date.now();
     if (record === 'THREW' && rest.includes('WPT-WAITS')) waits = true;
     if (record === 'THREW' && rest.includes('WPT-READY')) take();
     if (record === 'LOADED') page.later(isHtml ? SILENT : DRAWN, () => { if (!waits) take(); });
-  }, (profile) => { if (asked) picture = readFileSync(join(profile, 'picture')); });
+  }, (profile) => { const file = join(profile, 'picture'); if (existsSync(file)) picture = readFileSync(file); });
   if (end !== 'SILENT' || !picture) return { end, why };
   return { pixels: picture.subarray(picture.length - WIDTH * HEIGHT * 3) };
 }

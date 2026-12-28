@@ -14,16 +14,18 @@ use crate::loading;
 use crate::member::{Act, Built, does, web};
 use crate::others;
 use crate::others::Posting;
+use crate::permissions_policy;
+use crate::picker::Picker;
 use crate::platform;
 use crate::rendering;
 use crate::request::Client;
-use crate::root::{self, Partition, Root};
+use crate::root::{self, Root};
 use crate::scheme;
 use crate::security_policy::Container;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
 use crate::visibility;
-use crate::visit::{Browser, Framing, Window as Sizes};
+use crate::visit::{Bounds, Framing, Visit, Window as Sizes};
 use crate::worker::{self, Worker};
 use renderer_dom::custom::Agent;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
@@ -106,13 +108,14 @@ record! {
 record! {
     /// What the windows of one origin in one agent have together. What lies in it is made when it is first asked for.
     pub struct Site = 125 {
-        gap: u16,
+        /// 1 behind a key that a picker took from the page: what goes up until the next one does is not the page's either.
+        pub mutes: u16,
         /// HTML §6.4.1 "sticky activation": how often the person did something with it.
         pub touched: u32,
         /// When that was last.
         pub touched_at: f64,
-        /// By `Root::is_cross_site`, once there is such a tree.
-        pub partitions: [Ref<Partition>; 2],
+        /// A `Partition` for each key that a tree of documents had: see `root::begin`.
+        pub partitions: List<Value>,
         /// See `custom_elements`.
         pub agent: Ref<Agent>,
         /// File API §8 "blob URL store": see `blob`.
@@ -143,7 +146,25 @@ record! {
         pub order: f64,
         /// How often something was drawn on a canvas.
         pub drawn: u32,
-        gap3: u32,
+        /// How many pickers were opened.
+        pub picked: u32,
+        /// How many dialogs were asked for: see `simple_dialog`.
+        pub dialogs: u32,
+        /// How many documents hear at this moment that they are left: see `unload`.
+        pub leaving: u32,
+        /// How many files the page had the person keep: see `saving`.
+        pub saved: u32,
+        /// How often the person was asked for files, and the field that they are asked for now: see `file_chooser`.
+        pub chosen: u32,
+        pub chooses: Ref<Node>,
+        /// The picker that is open.
+        pub picker: Ref<Picker>,
+        /// What the menu of the browser was asked for last: see `context_menu`.
+        pub menu: Ref<Node>,
+        /// How many cookies its scripts set: see `cookie::sets`.
+        pub baked: u32,
+        /// `ISOLATED`, see `is_isolated`, and `FREE`, see `may_open`.
+        grants: u32,
     }
 }
 
@@ -158,14 +179,22 @@ record! {
         pub measured: u32,
         view: [u32; 2],
         outer: [u32; 2],
+        at: [i32; 2],
+        /// What these are but for what a script asked for since: see `is_asked`.
+        stood: [u32; 2],
+        stood_at: [i32; 2],
         screen: [u32; 2],
         /// How large the first was at the last frame, which told the page of it.
-        pub framed: [u32; 2],
+        framed: [u32; 2],
         /// See `Framing`, of one whose container is in another renderer: each one more, or 0.
         margins: [u32; 2],
         /// 1 while the tab that it is in is behind another, whatever its document is.
         pub is_hidden: u32,
-        gap: u32,
+        is_popup: u32,
+        /// `visit::Window::zoom`, and what it was at the last frame.
+        zoom: f64,
+        framed_zoom: f64,
+        scale: f64,
     }
 }
 
@@ -194,11 +223,42 @@ pub fn is_touched(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     mem.get(site(interpreter, mem)).touched != 0
 }
 
+/// §6.4.2 "consume user activation" of the transient one.
+pub fn is_used(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let site = site(interpreter, mem);
+    mem.edit(site).touched_at = f64::NEG_INFINITY;
+}
+
+/// The document whose realm runs, which `begin` just gave its window, is the browser's own: the outermost of a tree of its own, and none of the
+/// policies of the page that it was made for is about it.
+pub fn is_own_document(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    root::begin(interpreter, mem, None, root::Flags::default());
+    let own = window(interpreter, mem);
+    let of = mem.edit(own);
+    (of.container, of.policy) = (Ref::NONE, 0);
+    permissions_policy::begin(interpreter, mem, Default::default(), None);
+}
+
 /// §6.4.1 "transient activation", which Chrome 159 lets last for five seconds.
 pub fn is_active(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     let site = mem.get(site(interpreter, mem));
     site.touched != 0 && tasks::now(interpreter, mem) - site.touched_at < 5000.0
 }
+
+/// Whether a script opens a window now: behind an act of the person (Chrome 159's PopupBlocker), or always in a browser that was started so.
+pub fn may_open(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    is_active(interpreter, mem) || mem.get(site(interpreter, mem)).grants & FREE != 0
+}
+
+/// §6.4.2 "consume user activation".
+pub fn spends(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let site = site(interpreter, mem);
+    mem.edit(site).touched_at = f64::NEG_INFINITY;
+}
+
+/// Bits of `Site::grants`.
+const ISOLATED: u32 = 1;
+const FREE: u32 = 2;
 
 /// What a window reads from outside, by the names the solver has for them, and what each holds in a document of no address. The
 /// scheme and the host of its address are those of the visit on every path, and `location.href` is made of its parts.
@@ -226,7 +286,7 @@ pub const MEMBERS: &[Built] = &[
     does("frames", global),
     does("top", |call| {
         let own = call.mem.get(window(call.interpreter, call.mem)).frame;
-        if !frames::is_alive(call.mem, own) {
+        if frames::is_gone(call.mem, own) {
             return Ok(Value::NULL);
         }
         let top = frames::outermost(call.interpreter, call.mem);
@@ -234,7 +294,7 @@ pub const MEMBERS: &[Built] = &[
     }),
     does("parent", |call| {
         let own = call.mem.get(window(call.interpreter, call.mem)).frame;
-        if !frames::is_alive(call.mem, own) {
+        if frames::is_gone(call.mem, own) {
             return Ok(Value::NULL);
         }
         let above = frames::parent(call.mem, own);
@@ -352,17 +412,15 @@ pub fn fixed<const SOURCE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop
 }
 
 /// Makes the interpreter's realm, which was just made, one of a Window with a new document of a type, whose container is in another renderer
-/// if it has one. `sources`: what is held outside, by the names of `SOURCES`. `at`: its navigable, with what the renderer's documents share,
-/// or none for the first.
+/// if it has one. `at`: its navigable, with what the renderer's documents share, or none for the first.
 pub fn open(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     at: Option<(Ref<Frame>, Ref<Site>)>,
-    sources: &[(&str, &str)],
-    of: &Browser<'_>,
-    sizes: Sizes,
+    visit: &Visit<'_>,
     kind: &str,
 ) -> Ref<Node> {
+    let (sources, of, sizes) = (visit.sources, &visit.browser, visit.window);
     let document = loading::document(interpreter, mem, kind);
     for (name, _) in sources {
         assert!(
@@ -394,6 +452,8 @@ pub fn open(
         let agent = custom_elements::agent(interpreter, mem);
         let (site, new) = mem.make::<Site>(0);
         (new.focus, new.posting, new.agent) = (frame, posting, agent);
+        new.grants =
+            (u32::from(visit.is_isolated) * ISOLATED) | (u32::from(visit.opens_freely) * FREE);
         (frame, site)
     });
     mem.edit(frame).realm = interpreter.realm;
@@ -464,6 +524,8 @@ pub fn begin(
         mem,
         Sizes {
             view: FRAME,
+            zoom: mem.get(mem.get(above).extent).zoom,
+            scale: mem.get(mem.get(above).extent).scale,
             ..Sizes::default()
         },
     );
@@ -528,9 +590,7 @@ pub fn begin_worker(
         let key = Key::Name(interpreter.store.name(name));
         interpreter.delete(mem, global, key);
     }
-    if !is_secure(interpreter, mem) {
-        crate::member::hide_secure(interpreter, mem);
-    }
+    hides(interpreter, mem);
 }
 
 /// HTML §7.5.1 "create and initialize a Document object", step 2 of its window: the interpreter's window shows no more than its
@@ -561,7 +621,7 @@ pub fn begin_again(
     (of.creator, of.fonts, of.container) = (creator, Ref::NONE, container);
     of.policy = policy;
     let tasks = of.tasks;
-    tasks::begins_again(mem, tasks);
+    tasks::begins_again(interpreter.store, mem, tasks);
     if text::has_parts(interpreter.store, mem, address) {
         set_address(interpreter, mem, address);
     }
@@ -662,9 +722,7 @@ fn make(
         Home::Window,
         Value::handle::<{ tag::STATE }, _>(state),
     );
-    if !is_secure(interpreter, mem) {
-        crate::member::hide_secure(interpreter, mem);
-    }
+    hides(interpreter, mem);
     state
 }
 
@@ -870,18 +928,26 @@ pub fn of_realm(mem: &Mem, realm: Ref<Realm>) -> Ref<Window> {
     state.expect("the global object is a Window")
 }
 
+/// How large what a container shows is in pixels of the screen, and its `visit::Window::zoom`.
+pub type Framed = ([u32; 2], f64);
+
 impl Extent {
     fn new(mem: &mut Mem, sizes: Sizes) -> Ref<Extent> {
         let (r, new) = mem.make::<Extent>(0);
         new.set(sizes);
-        new.framed = sizes.view;
+        new.is_framed();
         r
     }
 
     pub fn sizes(&self) -> Sizes {
         Sizes {
             view: self.view,
-            outer: self.outer,
+            zoom: self.zoom,
+            scale: self.scale,
+            bounds: Bounds {
+                at: self.at,
+                size: self.outer,
+            },
             screen: self.screen,
             prefers_dark: self.scheme & scheme::ASKED != 0,
             owner: Framing {
@@ -890,12 +956,17 @@ impl Extent {
                 margins: self.margins.map(|margin| margin.checked_sub(1)),
             },
             is_hidden: self.is_hidden != 0,
+            is_popup: self.is_popup != 0,
         }
     }
 
     fn set(&mut self, of: Sizes) {
         self.is_hidden = of.is_hidden.into();
-        (self.view, self.outer, self.screen) = (of.view, of.outer, of.screen);
+        (self.zoom, self.scale) = (of.zoom, of.scale);
+        self.is_popup = of.is_popup.into();
+        (self.view, self.screen) = (of.view, of.screen);
+        (self.at, self.outer) = (of.bounds.at, of.bounds.size);
+        (self.stood_at, self.stood) = (self.at, self.outer);
         self.scheme = u16::from(of.prefers_dark) * scheme::ASKED;
         self.scheme |= u16::from(of.owner.is_dark) * scheme::AROUND;
         self.scheme |= u16::from(!of.owner.has_bars) * scheme::BARE;
@@ -905,15 +976,25 @@ impl Extent {
 
     /// The window of a frame, whose container was looked at with this count, is so large inside, and its document is of an element of this
     /// scheme. Whether it was looked at before and had another size or scheme, which a frame of its own tells it.
-    pub fn measure(&mut self, view: Option<[u32; 2]>, scheme: u16, count: u32) -> bool {
-        let (is_first, was) = (self.measured == 0, self.view);
+    pub fn measure(&mut self, view: Option<Framed>, scheme: u16, count: u32) -> bool {
+        let (is_first, was) = (self.measured == 0, (self.view, self.zoom));
         let is_other = self.scheme != scheme;
-        (self.view, self.measured) = (view.unwrap_or(was), count);
+        if let Some((view, zoom)) = view {
+            (self.view, self.zoom) = (view, zoom);
+        }
+        self.measured = count;
         self.scheme = scheme;
         if is_first {
-            self.framed = self.view;
+            self.is_framed();
         }
-        !is_first && (self.view != was || is_other)
+        !is_first && ((self.view, self.zoom) != was || is_other)
+    }
+
+    /// Whether it is another than at the last frame. It is not from now on.
+    pub fn is_framed(&mut self) -> bool {
+        let (now, was) = ((self.view, self.zoom), (self.framed, self.framed_zoom));
+        (self.framed, self.framed_zoom) = now;
+        now != was
     }
 }
 
@@ -926,6 +1007,7 @@ pub fn sizes(interpreter: &Interpreter<'_>, mem: &Mem) -> Sizes {
         true => sizes,
         false => Sizes {
             view: sizes.view,
+            zoom: sizes.zoom,
             prefers_dark: sizes.prefers_dark,
             owner: sizes.owner,
             ..mem.get(mem.get(of_realm(mem, top.realm)).extent).sizes()
@@ -943,24 +1025,35 @@ pub fn scheme(interpreter: &Interpreter<'_>, mem: &Mem) -> u16 {
 pub fn resizes(s: &mut Step<'_, '_>) -> Next {
     let cells = *s.mem.get(s.row(A)).cells;
     let side = |i| cells.get(s.mem, i).and_then(Value::as_number);
-    let pair = |i| [i, i + 1].map(|i| side(i).expect("a number for each side") as u32);
+    let number = |i| side(i).expect("a number for each side");
+    let pair = |i| [i, i + 1].map(|i| number(i) as u32);
     let extent = s.mem.get(window(s.interpreter, s.mem)).extent;
     let was = s.mem.get(extent).sizes();
     let new = Sizes {
         view: pair(0),
-        outer: pair(2),
-        screen: pair(4),
-        prefers_dark: side(6) == Some(1.0),
+        zoom: side(13).expect("a number"),
+        scale: side(14).expect("a number"),
+        bounds: Bounds {
+            at: [2, 3].map(|i| number(i) as i32),
+            size: pair(4),
+        },
+        screen: pair(6),
+        prefers_dark: side(8) == Some(1.0),
         owner: Framing {
-            is_dark: side(7) == Some(1.0),
-            has_bars: side(8) == Some(1.0),
+            is_dark: side(9) == Some(1.0),
+            has_bars: side(10) == Some(1.0),
             ..was.owner
         },
-        is_hidden: side(9) == Some(1.0),
+        is_hidden: side(11) == Some(1.0),
+        is_popup: side(12) == Some(1.0),
     };
     visibility::set(s.interpreter, s.mem, new.is_hidden);
     s.mem.edit(extent).set(new);
-    let look = |of: &Sizes| (of.view, of.screen, of.prefers_dark, of.owner);
+    if was.zoom != new.zoom {
+        let document = document(s.interpreter, s.mem);
+        rendering::zoomed(s.interpreter, s.mem, document);
+    }
+    let look = |of: &Sizes| (of.view, of.zoom, of.screen, of.prefers_dark, of.owner);
     if look(&was) != look(&new) {
         is_resized(s.interpreter, s.mem);
     }
@@ -989,14 +1082,28 @@ pub fn resize(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
         to.owner.is_dark,
         to.owner.has_bars,
         to.is_hidden,
+        to.is_popup,
     ];
-    let schemes = schemes.map(u32::from);
-    let sides = [to.view, to.outer, to.screen].into_iter().flatten();
-    let sides = sides.chain(schemes);
-    let sides = sides.map(|side| Value::number(side.into()));
+    let sizes = [to.bounds.size, to.screen].into_iter().flatten();
+    let sides = to.view.into_iter().map(f64::from);
+    let sides = sides.chain(to.bounds.at.map(f64::from));
+    let sides = sides.chain(sizes.map(f64::from));
+    let sides = sides.chain(schemes.map(|is| f64::from(u8::from(is))));
+    let sides = sides.chain([to.zoom, to.scale]).map(Value::number);
     let sides = List::default().extend(mem, sides);
     let given = Row::value(Row::of(mem, sides));
     tasks::queue(interpreter, mem, web(interpreter.store).resizes, [given]);
+}
+
+/// A script reads that the window stands so, before that is said of it. How it stands until then.
+pub fn is_asked(interpreter: &Interpreter<'_>, mem: &mut Mem, bounds: Bounds) -> Bounds {
+    let extent = mem.get(window(interpreter, mem)).extent;
+    let of = mem.edit(extent);
+    (of.at, of.outer) = (bounds.at, bounds.size);
+    Bounds {
+        at: of.stood_at,
+        size: of.stood,
+    }
 }
 
 /// Something was drawn on a canvas, which changes what the page shows and no box of it.
@@ -1036,6 +1143,24 @@ pub fn is_secure(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
         // A page of no address is one of the engine's own.
         "https:" | "file:" | "about:" => true,
         _ => cookie::is_local(&of("location.hostname")),
+    }
+}
+
+/// HTML §8.1.3.5 "cross-origin isolated capability": whether the scripts of its origin may share memory.
+pub fn is_isolated(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    mem.get(site(interpreter, mem)).grants & ISOLATED != 0
+}
+
+/// Takes from the global object that is made what only a secure context has, and what only an isolated one: Chrome 159 has there no
+/// SharedArrayBuffer without that, though the memories of WebAssembly are over them.
+fn hides(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    if !is_secure(interpreter, mem) {
+        crate::member::hide_secure(interpreter, mem);
+    }
+    if !is_isolated(interpreter, mem) {
+        let global = interpreter.intrinsic(mem, Intrinsic::Global);
+        let name = interpreter.store.name("SharedArrayBuffer");
+        interpreter.delete(mem, global, Key::Name(name));
     }
 }
 

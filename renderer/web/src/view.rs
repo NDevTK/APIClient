@@ -1,16 +1,19 @@
 //! cssom-view-1 §4 to §8: what a script asks of the boxes of its document, and what scrolls them.
 //!
-//! Residual. Not covered: a smooth scroll, which is there with the next frame; `scroll-margin`, `scroll-padding` and snapping; and `zoom`.
+//! Residual. Not covered: a smooth scroll, which is there with the next frame; and snapping.
 //! The next diffs build: the positions between, with the animations; and the rest at `target`. Absence shows as: a carousel that ends
 //! beside its slide.
 
 use crate::boxes::{self, Port, Rect, View, client_size, corner, scroll_size};
+use crate::frames;
 use crate::given::Given;
 use crate::member::thread;
 use crate::member::{Built, attribute_of_steps, does, steps};
 use crate::state::{States, is_disabled_control};
 use crate::tree::{is_connected, or_null};
-use crate::{document, geometry, node, platform, range, rendering, svg_geometry, window};
+use crate::{
+    document, geometry, node, platform, range, rendering, scroll_bar, svg_geometry, window,
+};
 use renderer_base::Work;
 use renderer_css::style::Style;
 use renderer_dom::Node;
@@ -111,7 +114,7 @@ pub fn asked_with<R>(
 }
 
 /// The same with how wide each letter of a text is, for what is asked of a place within one.
-fn asked_with_faces<R>(
+pub fn asked_with_faces<R>(
     s: &mut Step<'_, '_>,
     r: Ref<Node>,
     ask: impl FnOnce(&View<'_>, Advances<'_>) -> R,
@@ -131,11 +134,15 @@ fn asked_with_faces<R>(
     found
 }
 
-/// A member whose value is a whole number, 0 for an element without a box.
+/// A member whose value is a whole number of the element's own pixels, 0 for one without a box.
 fn whole(s: &mut Step<'_, '_>, ask: impl FnOnce(&View<'_>, Ref<Node>) -> LayoutUnit) -> Next {
     let r = s.this_node();
-    let found = need!(asked(s, r, |view| ask(view, r)));
-    Next::Return(Value::number(found.unwrap_or_default().round().pixels()))
+    let found = need!(asked(s, r, |view| view.own_pixels(r, ask(view, r))));
+    Next::Return(Value::number(rounded(found.unwrap_or_default())))
+}
+
+fn rounded(pixels: f64) -> f64 {
+    (pixels + 0.5).floor()
 }
 
 /// Whose box scrolls for an element: the window for the root, and in quirks mode for the body, unless that scrolls by itself.
@@ -186,9 +193,10 @@ fn client_corner<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
 }
 
 fn client<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
-    whole(s, |view, r| {
+    let r = s.this_node();
+    let found = need!(asked(s, r, |view| {
         let Some(own) = view.own(r) else {
-            return LayoutUnit::ZERO;
+            return 0.0;
         };
         let mem = view.mem();
         let of = match view.is_quirky() {
@@ -196,26 +204,32 @@ fn client<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
             false => node::document_element(mem, mem.get(r).owner()),
         };
         if of == r {
-            return view.window().size[AXIS];
+            return boxes::whole_side(view.window().size[AXIS].pixels() as f32, view.zoom());
         }
         // Of a table Chrome 159 has it with the borders.
-        match own.style.inner {
-            Inner::Table => own.fragment.size[AXIS],
-            _ => client_size(&own)[AXIS],
-        }
-    })
+        rounded(view.own_pixels(
+            r,
+            match own.style.inner {
+                Inner::Table => own.fragment.size[AXIS],
+                _ => client_size(&own)[AXIS],
+            },
+        ))
+    }));
+    Next::Return(Value::number(found.unwrap_or_default()))
 }
 
 /// §6 `scrollWidth` and `scrollHeight`.
 fn scroll_side<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
-    whole(s, |view, r| {
+    let r = s.this_node();
+    let found = need!(asked(s, r, |view| {
         if let Scrolls::Window = scrolls(view, r) {
-            return view.window().whole()[AXIS];
+            return boxes::whole_side(view.window().whole()[AXIS].pixels() as f32, view.zoom());
         }
         let own = view.laid().inside_of(r);
         let size = own.map(|(own, _)| scroll_size(&own)[AXIS]);
-        size.unwrap_or_default()
-    })
+        rounded(view.own_pixels(r, size.unwrap_or_default()))
+    }));
+    Next::Return(Value::number(found.unwrap_or_default()))
 }
 
 /// §7 `offsetWidth` and `offsetHeight`.
@@ -314,14 +328,14 @@ fn scrolled(s: &mut Step<'_, '_>, r: Ref<Node>, axis: usize) -> Next {
     if port.was != port.at {
         boxes::keep(s.interpreter, s.mem, of, port.at);
     }
-    Next::Return(Value::number(port.at[axis].pixels()))
+    Next::Return(Value::number(port.at[axis].pixels() / port.own))
 }
 
 fn finite(v: f64) -> f64 {
     if v.is_finite() { v } else { 0.0 }
 }
 
-/// Where a scroll goes, each axis or none for one that stays.
+/// Where a scroll goes in pixels of the screen, each axis or none for one that stays.
 type Goal = [Option<f64>; 2];
 
 /// Scrolls the window to a place, or to its beginning.
@@ -330,17 +344,54 @@ pub fn go_to(s: &mut Step<'_, '_>, to: [f64; 2], behavior: &str) -> Early<()> {
     if to == [0.0; 2] && !boxes::is_scrolled(s.interpreter, s.mem, document) {
         return Ok(());
     }
-    scroll(s, document, |_| to.map(Some), behavior)?;
+    scroll(
+        s,
+        document,
+        |port| to.map(|to| Some(to * port.zoom)),
+        behavior,
+    )?;
     Ok(())
 }
 
 /// §3.1 "perform a scroll" of what an element scrolls, or of the window for the document: whether there is somewhere to go.
-fn scroll(
+pub fn scroll(
     s: &mut Step<'_, '_>,
     r: Ref<Node>,
     goal: impl FnOnce(&Port) -> Goal,
     behavior: &str,
 ) -> Early<Option<Value>> {
+    let Some((of, to, is_smooth)) = goes_to(s, r, goal, behavior)? else {
+        return Ok(None);
+    };
+    let promise = s.interpreter.new_promise(s.mem);
+    if !is_smooth {
+        boxes::keep(s.interpreter, s.mem, of, to);
+    }
+    rendering::scrolled(s.interpreter, s.mem, of, to, promise);
+    Ok(Some(promise))
+}
+
+/// The same for a drag that selects beyond an edge, at once. Chrome 159 tells of no end of these: no `scrollend`.
+pub fn scroll_on(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    goal: impl FnOnce(&Port) -> Goal,
+) -> Early<bool> {
+    let Some((of, to, _)) = goes_to(s, r, goal, "instant")? else {
+        return Ok(false);
+    };
+    boxes::keep(s.interpreter, s.mem, of, to);
+    rendering::scrolled(s.interpreter, s.mem, of, to, Value::UNDEFINED);
+    Ok(true)
+}
+
+/// What a scroll moves, where to and whether smoothly, if that is somewhere else.
+fn goes_to(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    goal: impl FnOnce(&Port) -> Goal,
+    behavior: &str,
+) -> Early<Option<(Ref<Node>, renderer_layout::fragment::Point, bool)>> {
     let document = window::document(s.interpreter, s.mem);
     let found = asked(s, r, |view| {
         let (of, port) = match r == document {
@@ -357,18 +408,8 @@ fn scroll(
         };
         Some((of, port.at, port.within(to), is_smooth))
     })?;
-    let Some((of, at, to, is_smooth)) = found.flatten() else {
-        return Ok(None);
-    };
-    if at == to {
-        return Ok(None);
-    }
-    let promise = s.interpreter.new_promise(s.mem);
-    if !is_smooth {
-        boxes::keep(s.interpreter, s.mem, of, to);
-    }
-    rendering::scrolled(s.interpreter, s.mem, of, to, promise);
-    Ok(Some(promise))
+    let found = found.flatten().filter(|(_, at, to, _)| at != to);
+    Ok(found.map(|(of, _, to, is_smooth)| (of, to, is_smooth)))
 }
 
 /// What a scroll gives a script: the promise of its end, or one that is kept already where nothing moves.
@@ -404,8 +445,10 @@ fn scroll_to(s: &mut Step<'_, '_>, r: Ref<Node>, is_by: bool) -> Next {
         return promised(s, None);
     }
     let goal = |port: &Port| match is_by {
-        true => [0, 1].map(|axis: usize| goal[axis].map(|by| by + port.at[axis].pixels())),
-        false => goal,
+        true => {
+            [0, 1].map(|axis: usize| goal[axis].map(|by| by * port.own + port.at[axis].pixels()))
+        }
+        false => goal.map(|to| to.map(|to| to * port.own)),
     };
     let promise = need!(scroll(s, r, goal, &behavior));
     promised(s, promise)
@@ -418,9 +461,12 @@ fn text_of(s: &Step<'_, '_>, i: usize, field: u32) -> String {
 
 fn set_scrolled<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     let to = s.given(0).as_number().map(finite);
-    let goal = move |_: &Port| match AXIS {
-        0 => [to, None],
-        _ => [None, to],
+    let goal = move |port: &Port| {
+        let to = to.map(|to| to * port.own);
+        match AXIS {
+            0 => [to, None],
+            _ => [None, to],
+        }
     };
     let r = s.this_node();
     need!(scroll(s, r, goal, "auto"));
@@ -435,6 +481,16 @@ fn around(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
     let mut all = std::iter::successors(above(&r), above);
     let is_one = |r: &Ref<Node>| view.scroller(*r).is_some();
     all.find(is_one).unwrap_or(document)
+}
+
+/// The same around a text: the element that it is in may scroll it.
+fn scroller_of(view: &View<'_>, text: Ref<Node>) -> Ref<Node> {
+    let of = shadow::flat_parent(view.laid().store, view.mem(), text);
+    match of {
+        Some(of) if view.scroller(of).is_some() => of,
+        Some(of) => around(view, of),
+        None => view.mem().get(text).owner(),
+    }
 }
 
 /// The side that a keyword names: of a text that goes from the right the beginning is at the right.
@@ -573,7 +629,7 @@ fn seen(view: &View<'_>, r: Ref<Node>, place: Rect) -> Option<Rect> {
         ]
     };
     let window = view.window();
-    let [[x, y], size] = [window.start, window.size].map(|of| of.map(LayoutUnit::pixels));
+    let [[x, y], size] = [window.start, window.size].map(|of| of.map(|side| view.pixels(side)));
     let mut left = cut(of(place), of([x, y, size[0], size[1]]));
     let mut around = std::iter::successors(view.container(r), |r| view.container(*r));
     while let Some((_, port)) = around.find_map(|r| view.port_of(r)) {
@@ -582,34 +638,86 @@ fn seen(view: &View<'_>, r: Ref<Node>, place: Rect) -> Option<Rect> {
     (left[2] > left[0] && left[3] > left[1]).then_some(left)
 }
 
+/// What is seen of an element, or of a part of what a container shows: its sides from the corner of the window.
+pub fn part_seen(s: &mut Step<'_, '_>, r: Ref<Node>, part: Option<Rect>) -> Early<Option<Rect>> {
+    let place = match part {
+        Some([left, top, right, bottom]) => {
+            let corner = content_corner(s, r)?;
+            corner.map(|[x, y]| [left + x, top + y, right - left, bottom - top])
+        }
+        None => rect_of(s, r)?,
+    };
+    let Some(place) = place else {
+        return Ok(None);
+    };
+    Ok(asked(s, r, |view| seen(view, r, place))?.flatten())
+}
+
 /// How far the window is scrolled.
 pub fn window_at(s: &mut Step<'_, '_>) -> Early<[f64; 2]> {
     let document = window::document(s.interpreter, s.mem);
     if !boxes::is_scrolled(s.interpreter, s.mem, document) {
         return Ok([0.0; 2]);
     }
-    let found = asked(s, document, |view| view.window().at.map(LayoutUnit::pixels))?;
+    let found = asked(s, document, |view| {
+        view.window().at.map(|side| view.pixels(side))
+    })?;
     Ok(found.unwrap_or_default())
 }
 
-/// The element that is on top at this point of the window, or none outside of it, and css-ui-4 §6.1 `cursor` of the pointer there.
-pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<(Ref<Node>, &'static str)>> {
+/// What the pointer is on.
+#[derive(Clone, Copy)]
+pub struct Top {
+    pub element: Ref<Node>,
+    /// css-ui-4 §6.1 `cursor` of the pointer there.
+    pub cursor: &'static str,
+    /// Which part of a control it is: `fields::Part::number`.
+    pub part: u32,
+    /// The scroll bar of the element or of the window that it is on.
+    pub bar: Option<scroll_bar::Place>,
+}
+
+/// Whether a point is on a text of what was found there.
+pub fn is_text(at: &renderer_layout::hit::At) -> bool {
+    matches!(at.on, On::Text)
+}
+
+/// The element that is on top at this point of the window, or none outside of it.
+pub fn on_top(s: &mut Step<'_, '_>, point: [f64; 2]) -> Early<Option<Top>> {
     let document = window::document(s.interpreter, s.mem);
     let mut looked = Work::new(u32::MAX);
     let found = asked_with(s, document, |view, faces| {
+        let on_bar = |element: Ref<Node>, bar| Top {
+            element,
+            cursor: "default",
+            part: 0,
+            bar: Some(bar),
+        };
         if !view.window().sees(point) {
-            return None;
+            let root = node::document_element(view.mem(), document).some()?;
+            return Some(on_bar(root, scroll_bar::of_window(view, point)?));
         }
         let hits = view.hits(&mut looked);
         let first = view.at_point(&hits, point, faces, &mut looked).next();
+        if let Some(bar) = first.as_ref().and_then(|at| scroll_bar::of_box(view, at)) {
+            return Some(on_bar(bar.of, bar));
+        }
         let is_text = first.is_some_and(|at| matches!(at.on, On::Text));
+        let part = first.map_or(0, |at| at.part);
         let first = first.map(|at| at.element);
         let r = first.or_else(|| node::document_element(view.mem(), document).some())?;
         // Its images, each before a comma, are not looked at.
         let words = words(view.style(r).named("cursor"));
-        Some(match words.last().copied() {
-            Some("auto") | None => (r, if is_text { "text" } else { "default" }),
-            Some(word) => (r, word.strip_prefix("-webkit-").unwrap_or(word)),
+        let cursor = match words.last().copied() {
+            Some("auto") | None if is_text => "text",
+            Some("auto") | None => "default",
+            Some(word) => word.strip_prefix("-webkit-").unwrap_or(word),
+        };
+        Some(Top {
+            element: r,
+            cursor,
+            part,
+            bar: None,
         })
     })?;
     s.work.charge(looked.charged());
@@ -624,7 +732,7 @@ pub fn turn(s: &mut Step<'_, '_>, over: Ref<Node>, by: [f64; 2]) -> Early<bool> 
     let found = asked(s, document, |view| {
         let mem = view.mem();
         let goes = |port: &Port, by: [f64; 2]| {
-            let to = [0, 1].map(|axis: usize| port.at[axis].pixels() + by[axis]);
+            let to = [0, 1].map(|axis: usize| port.at[axis].pixels() + by[axis] * port.zoom);
             port.within(to) != port.at
         };
         let shut = |style: &Style| WAYS.map(|axis| matches!(word(style, axis), "hidden" | "clip"));
@@ -662,7 +770,8 @@ pub fn turn(s: &mut Step<'_, '_>, over: Ref<Node>, by: [f64; 2]) -> Early<bool> 
     let Some((r, by)) = found.flatten() else {
         return Ok(false);
     };
-    let goal = |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis]));
+    let goal =
+        |port: &Port| [0, 1].map(|axis: usize| Some(port.at[axis].pixels() + by[axis] * port.zoom));
     scroll(s, r, goal, "instant").map(|_| true)
 }
 
@@ -701,7 +810,7 @@ fn caret_at(s: &mut Step<'_, '_>, roots: &[Ref<Node>]) -> Early<Option<Point>> {
     let document = s.this_node();
     let mut looked = Work::new(u32::MAX);
     let found = asked_with_faces(s, document, |view, advances| {
-        let size = view.window().size.map(LayoutUnit::pixels);
+        let size = view.window().size.map(|side| view.pixels(side));
         let mut axes = [0, 1].into_iter();
         if !axes.all(|axis: usize| (0.0..size[axis]).contains(&point[axis])) {
             return None;
@@ -791,7 +900,7 @@ fn edges(view: &View<'_>, r: Ref<Node>, name: &str, whole: [LayoutUnit; 2]) -> R
     let style = view.style(r);
     let of = |(side, axis): (&str, usize)| {
         let length = length(style.named(&format!("{name}-{side}")));
-        length.map_or(0.0, |length| length.get(whole[axis]).pixels())
+        length.map_or(0.0, |length| view.pixels(length.get(whole[axis])))
     };
     [("left", 0), ("top", 1), ("right", 0), ("bottom", 1)].map(of)
 }
@@ -804,12 +913,45 @@ pub fn bring(
     how: [&str; 2],
     is_nearest: bool,
 ) -> Next {
+    bring_part(s, (r, None), behavior, how, is_nearest)
+}
+
+/// The boxes of an element, or those of a part of a text.
+fn boxes_of(
+    view: &View<'_>,
+    (r, part): (Ref<Node>, Option<[u32; 2]>),
+    faces: &mut dyn Faces,
+) -> Option<Vec<Rect>> {
+    let Some(part) = part else {
+        return rects_of(view, r, faces);
+    };
+    let mut advances = |style: &_, text: &[u16], units| {
+        let mut to = Vec::new();
+        faces.advances(style, text, units, &mut to);
+        to
+    };
+    let corner = view.window().at;
+    let all = view.laid().text_rects(r, part, corner, &mut advances);
+    (!all.is_empty()).then_some(all)
+}
+
+/// The same of the units of a text from the one to before the other, where `part` has them.
+pub fn bring_part(
+    s: &mut Step<'_, '_>,
+    (r, part): (Ref<Node>, Option<[u32; 2]>),
+    behavior: &str,
+    how: [&str; 2],
+    is_nearest: bool,
+) -> Next {
     /// The scroller whose turn it is, or null once the window had its, and the promise of the last scroll.
     const NEXT: usize = OWN;
     const PROMISE: usize = NEXT + 1;
     if s.stage() == 0 {
         let next = need!(asked_with(s, r, |view, faces| {
-            rects_of(view, r, faces).map(|_| around(view, r))
+            boxes_of(view, (r, part), faces).map(|_| match part {
+                Some(_) => scroller_of(view, r),
+                None => around(view, r),
+            })
         }));
         let Some(next) = next.flatten() else {
             return promised(s, None);
@@ -824,14 +966,21 @@ pub fn bring(
     };
     let document = window::document(s.interpreter, s.mem);
     let found = need!(asked_with(s, r, |view, faces| {
-        let own = boxes::around(&rects_of(view, r, faces).unwrap_or_default());
-        let margin = edges(view, r, "scroll-margin", [LayoutUnit::ZERO; 2]);
+        let own = boxes::around(&boxes_of(view, (r, part), faces).unwrap_or_default());
+        let r = match part {
+            Some(_) => view.mem().get(r).parent(),
+            None => r,
+        };
+        let margin = match part {
+            Some(_) => [0.0; 4],
+            None => edges(view, r, "scroll-margin", [LayoutUnit::ZERO; 2]),
+        };
         let own = [0, 1].map(|axis: usize| {
             let from = own[axis] - margin[axis];
             [from, own[axis] + own[axis + 2] + margin[axis + 2]]
         });
         let corner = match scroller == document {
-            true => view.window().start.map(LayoutUnit::pixels),
+            true => view.window().start.map(|side| view.pixels(side)),
             false => {
                 let (_, port) = view.port_of(scroller).expect("it scrolls");
                 [port[0], port[1]]
@@ -853,9 +1002,9 @@ pub fn bring(
             let (how, own) = (from_side(how[axis], axis == 0 && is_rtl), own[axis]);
             let seen = [
                 corner[axis] + padding[axis],
-                corner[axis] + port.size[axis].pixels() - padding[axis + 2],
+                corner[axis] + port.size[axis].pixels() / port.zoom - padding[axis + 2],
             ];
-            Some(port.at[axis].pixels() + aligned(how, own, seen))
+            Some(port.at[axis].pixels() + aligned(how, own, seen) * port.zoom)
         })
     };
     if let Some(promise) = need!(scroll(s, scroller, goal, behavior)) {
@@ -930,7 +1079,21 @@ pub const ELEMENT: &[Built] = &[
     steps("clientTop", 0, client_corner::<1>),
     steps("clientWidth", 0, client::<0>),
     steps("clientHeight", 0, client::<1>),
-    does("currentCSSZoom", |_| Ok(Value::int(1))),
+    steps("currentCSSZoom", 0, |s| {
+        let r = s.this_node();
+        let zoom = need!(asked(s, r, |view| {
+            let own = |r| {
+                view.style(r)
+                    .named("zoom")
+                    .number()
+                    .map_or(1.0, |own| own.0)
+            };
+            let all = std::iter::once(r).chain(view.around(r));
+            let is_there = view.is_shown(r) || is_drawn(view.mem(), r);
+            is_there.then(|| all.map(own).product())
+        }));
+        Next::Return(Value::number(zoom.flatten().unwrap_or(1.0)))
+    }),
 ];
 
 pub const HTML: &[Built] = &[
@@ -965,11 +1128,20 @@ pub const WINDOW: &[Built] = &[
     steps("scrollBy", 0, scroll_window::<true>),
 ];
 
-/// A side of what the window shows, without its scroll bars.
+/// A side of what the window shows, without its scroll bars: whole pixels of a frame's, as in Chrome 159.
 fn seen_side<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     let document = window::document(s.interpreter, s.mem);
-    let side = need!(asked(s, document, |view| view.window().size[AXIS].pixels()));
-    let whole = f64::from(window::sizes(s.interpreter, s.mem).view[AXIS]);
+    let own = window::window(s.interpreter, s.mem);
+    let own = s.mem.get(own).frame;
+    let is_outer = frames::parent(s.mem, own) == own;
+    let side = need!(asked(s, document, |view| {
+        let side = view.window().size[AXIS];
+        match is_outer {
+            true => view.pixels(side),
+            false => boxes::whole_side(side.pixels() as f32, view.zoom()),
+        }
+    }));
+    let whole = window::sizes(s.interpreter, s.mem).viewport()[AXIS];
     Next::Return(Value::number(side.unwrap_or(whole)))
 }
 
@@ -993,12 +1165,14 @@ pub const DOCUMENT: &[Built] = &[does("scrollingElement", |call| {
     }))
 })];
 
-/// §8 `x` and `y` of an image, whose part of a pixel Chrome 159 leaves out.
+/// §8 `x` and `y` of an image, which Chrome 159 has in whole pixels of the screen at any zoom.
 pub fn image_at<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
-    whole(s, |view, r| {
+    let r = s.this_node();
+    let found = need!(asked(s, r, |view| {
         let first = view.resting_rects(r).first().copied();
-        LayoutUnit::of(first.unwrap_or_default()[AXIS] as f32).floor()
-    })
+        LayoutUnit::of(first.unwrap_or_default()[AXIS] as f32)
+    }));
+    Next::Return(Value::number(found.unwrap_or_default().floor().pixels()))
 }
 
 /// The corner of an element's content box in the window.
@@ -1008,7 +1182,7 @@ pub fn content_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 
         let (at, border) = (view.rect(r), corner(own.style));
         let [top, _, _, left] = own.fragment.padding;
         let inner = [border[0] + left, border[1] + top];
-        Some([0, 1].map(|axis| at[axis] + inner[axis].pixels()))
+        Some([0, 1].map(|axis| at[axis] + view.pixels(inner[axis])))
     })?;
     Ok(found.flatten())
 }
@@ -1025,7 +1199,7 @@ pub fn padding_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 
         }
         if let Some(own) = view.own(r) {
             let (at, border) = (view.rect(r), corner(own.style));
-            return Some([0, 1].map(|axis| at[axis] + border[axis].pixels()));
+            return Some([0, 1].map(|axis| at[axis] + view.pixels(border[axis])));
         }
         let mut around = view.around(r);
         let around = around.find(|r| view.own(*r).is_some())?;
@@ -1069,7 +1243,9 @@ pub fn range_rects(s: &mut Step<'_, '_>, [start, end]: [Point; 2]) -> Early<Vec<
             } else if matches!(node.kind(), Kind::Text | Kind::CDataSection) {
                 let from = if r == start.0 { start.1 } else { 0 };
                 let to = if r == end.0 { end.1 } else { u32::MAX };
-                all.extend(view.laid().text_rects(r, [from, to], corner, advances));
+                let texts = view.laid().text_rects(r, [from, to], corner, advances);
+                let texts = texts.into_iter();
+                all.extend(texts.map(|rect| rect.map(|side| side / view.zoom())));
             }
             count += 1;
             next = dom::after(mem, Ref::NONE, r).map(|next| next.0);
@@ -1084,7 +1260,7 @@ pub fn range_rects(s: &mut Step<'_, '_>, [start, end]: [Point; 2]) -> Early<Vec<
 pub fn layer_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 2]>> {
     let is_document = s.mem.get(r).is_a(Kind::Document);
     let found = asked(s, r, |view| {
-        let scrolled = view.window().at.map(LayoutUnit::pixels);
+        let scrolled = view.window().at.map(|side| view.pixels(side));
         if is_document {
             return Some(scrolled);
         }
@@ -1124,7 +1300,7 @@ pub fn image_side(s: &mut Step<'_, '_>, axis: usize) -> Early<Option<f64>> {
                 0 => left + right + own.fragment.padding[1] + own.fragment.padding[3],
                 _ => top + bottom + own.fragment.padding[0] + own.fragment.padding[2],
             };
-            (own.area[1][axis] - around).round().pixels()
+            view.own_pixels(r, own.area[1][axis] - around).round()
         })
     })?;
     Ok(found.flatten())

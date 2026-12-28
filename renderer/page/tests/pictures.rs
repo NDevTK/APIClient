@@ -2,7 +2,7 @@
 //! What is drawn here is written to the file that the environment names `PICTURE`, to be looked at beside Chrome's.
 
 use raster::Tile;
-use raster::list::{List, Picture};
+use raster::list::{Item, List, Paint, Picture};
 use raster::path::Area;
 use renderer_base::Work;
 use renderer_faces::{Ask, Font, Question, Shared};
@@ -11,7 +11,7 @@ use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::picture::{Painting, Parts};
-use renderer_page::{Pages, Rest, Visit};
+use renderer_page::{Answer, Changed, Happened, ImageFile, Pages, Rest, Visit, Window};
 use std::task::Poll;
 
 /// As large as `pictures.mjs` has them, in a window of its size.
@@ -54,15 +54,30 @@ struct Opened<'s> {
     world: World,
     faces: Shared,
     parts: Parts,
+    /// The requests that wait for an answer.
+    asks: Vec<u32>,
 }
 
 impl<'s> Opened<'s> {
     fn new(store: &'s Store, markup: &str) -> Opened<'s> {
+        Opened::at(store, markup, 1.0)
+    }
+
+    /// One that the person has so many times as large.
+    fn at(store: &'s Store, markup: &str, zoom: f64) -> Opened<'s> {
         let mut pages = Pages::new(store);
         let faces = Shared::default();
         pages.measures_with(Box::new(faces.clone()));
         let mut world = World::new(&renderer_page::heap(1 << 32));
-        pages.open(&mut world, &Visit::of(&[]));
+        let window = Window {
+            zoom,
+            ..Window::default()
+        };
+        let visit = Visit {
+            window,
+            ..Visit::of(&[])
+        };
+        pages.open(&mut world, &visit);
         let parser = Pages::parser(&world);
         Parser::feed(&mut world.mem, parser, Value::name(store.name(markup).0));
         Parser::close(&mut world.mem, parser);
@@ -71,6 +86,7 @@ impl<'s> Opened<'s> {
             world,
             faces,
             parts: Parts::default(),
+            asks: Vec::new(),
         }
     }
 
@@ -80,6 +96,7 @@ impl<'s> Opened<'s> {
             pages,
             world,
             faces,
+            asks,
             ..
         } = self;
         loop {
@@ -92,9 +109,13 @@ impl<'s> Opened<'s> {
                 Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                     renderer_js::read(store, world, text, entry, u32::MAX).expect("built")
                 }
+                Rest::Script(interpret::Rest::Pattern(id)) => {
+                    renderer_js::pattern::make(store, id, u32::MAX >> 1)
+                }
                 Rest::Script(interpret::Rest::Outside) => answer(faces),
                 // What comes later is no part of the picture.
-                Rest::Done | Rest::Waits { requests: 0, .. } => break,
+                Rest::Done | Rest::Waits { .. } => break,
+                Rest::Ask(of) => asks.push(of.id),
                 rest => panic!("{rest:?}"),
             }
         }
@@ -107,6 +128,7 @@ impl<'s> Opened<'s> {
             world,
             faces,
             parts,
+            ..
         } = self;
         let next = world.fork();
         let old = world.switch(next);
@@ -134,8 +156,16 @@ impl<'s> Opened<'s> {
 
 /// Each colour is off by so much at most.
 fn check(markup: &str, expected: &str, most: u8) {
+    let wrong = wrong_at(markup, expected, most, 1.0);
+    let first = wrong[..wrong.len().min(20)].join("\n");
+    assert!(wrong.is_empty(), "{} pixels\n{first}", wrong.len());
+}
+
+/// The pixels that are another, of a page that the person has so many times as large.
+fn wrong_at(markup: &str, expected: &str, most: u8, zoom: f64) -> Vec<String> {
+    let mut wrong = Vec::new();
     let store = renderer_page::asked_store();
-    let mut opened = Opened::new(&store, markup);
+    let mut opened = Opened::at(&store, markup, zoom);
     opened.run(&store);
     for quantum in [1 << 20, 1] {
         let area = Area {
@@ -147,7 +177,6 @@ fn check(markup: &str, expected: &str, most: u8) {
         let mut tile = Tile::new(area);
         tile.pixels.fill([255; 4]);
         Picture::new(&opened.painted(quantum), area).draw(&mut tile);
-        let mut wrong = Vec::new();
         let rows = tile.pixels.chunks(SIZE[0] as usize);
         for (y, (ours, theirs)) in rows.zip(expected.lines().skip(1)).enumerate() {
             for (x, (ours, theirs)) in ours.iter().zip(row(theirs)).enumerate() {
@@ -161,9 +190,46 @@ fn check(markup: &str, expected: &str, most: u8) {
             let head = format!("P6 {} {} 255\n", SIZE[0], SIZE[1]).into_bytes();
             std::fs::write(to, [head, bytes].concat()).expect("written");
         }
-        let first = wrong[..wrong.len().min(20)].join("\n");
-        assert!(wrong.is_empty(), "{} pixels\n{first}", wrong.len());
     }
+    wrong
+}
+
+/// A page that the person has larger, whose lines end at pixels of the screen and whose controls grow with it. With each picture: how far a
+/// color may be from Chrome's, and how many pixels are further. These are edges a pixel or a part of one away, and no more of them may come.
+#[test]
+fn a_larger_page_is_drawn_as_in_chrome() {
+    let read = |name: &str| {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pictures");
+        std::fs::read_to_string(folder.join(name)).expect("a case")
+    };
+    let all = [
+        ("canvas", 1, 2160),
+        ("colours", 14, 12),
+        ("controls", 14, 1324),
+        ("cut-fields", 0, 0),
+        ("dates", 14, 848),
+        ("fieldsets", 20, 0),
+        ("frame-bars", 5, 54),
+        ("frames", 5, 8),
+        ("front", 0, 76),
+        ("gauges", 28, 0),
+        ("layers", 0, 0),
+        ("listed", 14, 360),
+        ("made-faces", 7, 2498),
+        ("parts", 14, 40),
+        ("schemes", 5, 42),
+        ("selected", 1, 32),
+    ];
+    let mut others = String::new();
+    for (name, most, count) in all {
+        let markup = read(&format!("{name}.html"));
+        let wrong = wrong_at(&markup, &read(&format!("{name}@1.25.txt")), most, 1.25);
+        if wrong.len() > count {
+            let first = wrong[..wrong.len().min(12)].join("\n  ");
+            others += &format!("{name}: {} pixels, not {count}\n  {first}\n", wrong.len());
+        }
+    }
+    assert!(others.is_empty(), "{others}");
 }
 
 /// A focus that moves changes the tiles that its ring leaves and those that it comes to, and no other.
@@ -196,7 +262,7 @@ fn a_focus_that_moves_draws_two_rings_again() {
             right: (column + 1) * TILE,
             bottom: (row + 1) * TILE,
         };
-        if new.0.is_changed(&old.0, &changes, tile) {
+        if changes.is_in(tile) {
             changed.push([column, row]);
         }
     }
@@ -224,8 +290,8 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "t.append('x')",
         "document.body.style.color = 'navy'",
         "g.firstElementChild.setAttribute('fill', 'lime')",
-        "stop.setAttribute('stop-color', 'yellow')",
-        "stop.style.stopColor = 'blue'",
+        "end.setAttribute('stop-color', 'yellow')",
+        "end.style.stopColor = 'blue'",
         "s.firstElementChild.setAttribute('x', '3')",
         "s.append(s.firstElementChild.cloneNode())",
         "s.id = 'other'",
@@ -253,7 +319,13 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "cut.style.cssText = 'background: linear-gradient(red, blue); background-clip: text; color: transparent'",
         "cut.firstChild.data = 'xx '",
         "faded.firstElementChild.style.background = 'text blue'",
+        "h.focus()",
+        "getSelection().collapse(h.firstChild, 1)",
+        "getSelection().collapse(e, 0)",
+        "getSelection().collapse(h, 2)",
         "f.remove()",
+        "over.style.opacity = '.5'",
+        "over.style.opacity = ''",
     ];
     let markup = format!(
         "<!doctype html><style>
@@ -263,13 +335,15 @@ fn parts_of_a_picture_are_those_of_the_next() {
             #cut {{ width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }}
         </style>
         <svg width=0 height=0><symbol id=s viewBox='0 0 9 9'><rect width=5 height=5 fill=url(#grad) /></symbol>
-            <linearGradient id=grad><stop stop-color=red /><stop id=stop offset=1 stop-color=lime /></linearGradient></svg>
+            <linearGradient id=grad><stop stop-color=red /><stop id=end offset=1 stop-color=lime /></linearGradient></svg>
         <p><u id=u>xx <a id=a href=#>x x</a> x<b style='display: inline-block; width: 9px; border: 1px solid'>x</b> x</u> <span id=t>x</span></p>
         <p id=cut>xxxxx <i>xx</i> xx</p>
         <svg id=g width=20 height=20><rect width=9 height=9 /><use href=#s /></svg><svg width=20 height=20><use href=#s /></svg>
         <input type=checkbox id=c><input id=f size=5>
         <div id=scroller><p style='height: 50px'>x</p></div><div id=faded>x <u>x</u></div>
         <div class=q id=wide><i>x x x</i></div><canvas id=canvas width=9 height=9></canvas>
+        <div id=h contenteditable>xx<br><div id=e style='height: 9px'></div></div>
+        <div id=over style='position: relative; z-index: 1'><p>x</p><b>x</b></div>
         <script>[{}].forEach((change, at) => setTimeout(change, at * 100 + 50))</script>",
         changes.map(|change| format!("() => {{ {change}; document.body.offsetWidth }}")).join(","),
     );
@@ -323,6 +397,18 @@ fn the_parts_of_controls_are_drawn_in_both_schemes() {
 }
 
 #[test]
+fn colours_have_their_swatches() {
+    let markup = include_str!("pictures/colours.html");
+    check(markup, include_str!("pictures/colours.txt"), 14);
+}
+
+#[test]
+fn dates_and_times_have_their_fields() {
+    let markup = include_str!("pictures/dates.html");
+    check(markup, include_str!("pictures/dates.txt"), 14);
+}
+
+#[test]
 fn ranges_and_progresses_are_drawn_in_both_schemes() {
     let markup = include_str!("pictures/gauges.html");
     // Their round ends.
@@ -340,6 +426,21 @@ fn a_fieldset_has_its_legend_in_its_border() {
 fn the_text_of_a_field_is_cut_while_it_has_no_focus() {
     let markup = include_str!("pictures/cut-fields.html");
     check(markup, include_str!("pictures/cut-fields.txt"), 0);
+}
+
+#[test]
+fn what_a_box_or_a_select_cuts_is_cut_where_chrome_does() {
+    let markup = include_str!("pictures/clips.html");
+    check(markup, include_str!("pictures/clips.txt"), 14);
+    let markup = include_str!("pictures/cut-choices.html");
+    check(markup, include_str!("pictures/cut-choices.txt"), 14);
+}
+
+#[test]
+fn what_is_selected_has_the_ground_and_the_colour_of_that() {
+    let markup = include_str!("pictures/selected.html");
+    // What is half seen, whose group is rounded apart.
+    check(markup, include_str!("pictures/selected.txt"), 1);
 }
 
 #[test]
@@ -362,9 +463,239 @@ fn the_top_layer_is_painted_over_all_else() {
     check(markup, include_str!("pictures/layers.txt"), 0);
 }
 
+/// An element out of the document asked for the file first, so that the style has no request of its own. The page is painted before that comes,
+/// and before the style asks or behind it.
+#[test]
+fn a_background_is_seen_when_the_image_of_an_element_comes() {
+    for asks_first in [true, false] {
+        background_of_an_element(asks_first);
+    }
+}
+
+fn background_of_an_element(asks_first: bool) {
+    let markup = "<!doctype html><style>div { background: url(https://a.test/i); height: 9px }</style><div></div>
+        <script>new Image().src = 'https://a.test/i'</script>";
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, markup);
+    opened.run(&store);
+    let frame = |opened: &mut Opened<'_>| {
+        opened.pages.pass(&mut opened.world, 17.0);
+        opened.run(&store);
+    };
+    if asks_first {
+        frame(&mut opened);
+    }
+    let images = |opened: &mut Opened<'_>| {
+        let list = opened.painted(1 << 20);
+        let is_image =
+            |of: &(_, &Item)| matches!(of.1.paint, Paint::Image(..) | Paint::Repeated(..));
+        list.items().filter(is_image).count()
+    };
+    assert_eq!(images(&mut opened), 0);
+    let [id] = opened.asks[..] else {
+        panic!("asked for {:?}", opened.asks);
+    };
+    let file = Answer::Image(ImageFile::of([200, 9], 1));
+    opened.pages.answer(&mut opened.world, id, id, file);
+    opened.run(&store);
+    if !asks_first {
+        frame(&mut opened);
+    }
+    assert_eq!(images(&mut opened), 1);
+}
+
+/// As Chrome 159, whose page is white then.
+#[test]
+fn a_page_without_a_box_is_blank() {
+    let markup = "<!doctype html><style>html { background: red; display: none }</style><p>x";
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, markup);
+    opened.run(&store);
+    assert_eq!(opened.painted(1 << 20).items().count(), 0);
+}
+
 /// Of a box that a sibling's background is over: what a replaced element shows is in front of that, and its own background is not.
 #[test]
 fn what_replaced_elements_show_is_before_backgrounds() {
     let markup = include_str!("pictures/front.html");
     check(markup, include_str!("pictures/front.txt"), 0);
+}
+
+/// As Chrome 159's bar goes through a page of these words. Most of a `p` of this font shows the ground.
+#[test]
+fn the_words_of_a_person_are_found_and_drawn_over() {
+    const YELLOW: [u8; 3] = [255, 255, 0];
+    const ORANGE: [u8; 3] = [255, 150, 50];
+    let markup = "<!doctype html><style>* { margin: 0 } body { font: 10px/16px Ahem; color: #060; width: 200px }</style>
+        <p>pox word and pox <i>p\u{f6}x</i> <b>P</b>ox <span style='display: none'>pox</span><s style='visibility: hidden'>pox</s></p>
+        <p style='user-select: none'>spoxe</p><p>the last pox<input value='pox x' style='font: inherit; border: 0; padding: 0; width: 60px'></p>
+        <p id=below style='margin-top: 900px'>po</p><p>x</p>";
+    let store = renderer_page::asked_store();
+    let mut opened = Opened::new(&store, markup);
+    opened.pages.notes = true;
+    opened.run(&store);
+    let mut found = |what: Changed<'_>| {
+        opened.pages.changed(&mut opened.world, &what);
+        opened.run(&store);
+        let all = opened.pages.happened(&mut opened.world).into_iter();
+        let mut said = all.filter_map(|of| match of.what {
+            Happened::Found { count, active, .. } => Some([active, count]),
+            _ => None,
+        });
+        said.next()
+    };
+    let goes = |is_on, is_anew, wraps| Changed::FindsNext {
+        window: 0,
+        number: 1,
+        how: [is_on, is_anew, wraps],
+    };
+    let pox = Changed::Finds {
+        window: 0,
+        number: 1,
+        text: "pox",
+    };
+    assert_eq!(found(pox), Some([0, 7]));
+    assert_eq!(found(goes(false, false, false)), Some([7, 7]));
+    assert_eq!(found(goes(true, false, false)), Some([0, 7]));
+    assert_eq!(found(goes(true, true, false)), Some([1, 7]));
+    assert_eq!(found(goes(false, false, true)), Some([7, 7]));
+    assert_eq!(found(goes(true, false, true)), Some([1, 7]));
+    let list = opened.painted(1 << 20);
+    let area = Area {
+        left: 0,
+        top: 0,
+        right: SIZE[0],
+        bottom: SIZE[1],
+    };
+    let mut tile = Tile::new(area);
+    tile.pixels.fill([255; 4]);
+    Picture::new(&list, area).draw(&mut tile);
+    let at = |x: i32, y: i32| {
+        let [r, g, b, _] = tile.pixels[(y * SIZE[0] + x) as usize];
+        [r, g, b]
+    };
+    assert_eq!([at(5, 4), at(5, 12), at(35, 8)], [ORANGE, [0; 3], [255; 3]]);
+    assert_eq!([at(135, 4), at(135, 1)], [YELLOW, [255; 3]]);
+}
+
+#[test]
+fn a_field_with_suggestions_has_its_arrow() {
+    let markup = include_str!("pictures/listed.html");
+    check(markup, include_str!("pictures/listed.txt"), 14);
+}
+
+/// The lines of a tile's pixels that show something else than those of another, by their edges, and the first colour.
+fn differs(ours: &[[u8; 4]], without: &[[u8; 4]]) -> String {
+    let width = SIZE[0] as usize;
+    let all = (0..ours.len()).filter(|at| ours[*at] != without[*at]);
+    let all: Vec<[usize; 2]> = all.map(|at| [at % width, at / width]).collect();
+    let Some(first) = all.first() else {
+        return "none".to_owned();
+    };
+    let ends = |axis: usize| {
+        let of = all.iter().map(|at| at[axis]);
+        (of.clone().min().expect("some"), of.max().expect("some"))
+    };
+    let ((left, right), (top, bottom)) = (ends(0), ends(1));
+    let [r, g, b, _] = ours[first[1] * width + first[0]];
+    let size = [right - left + 1, bottom - top + 1];
+    let parts = if size[0] * size[1] == all.len() {
+        ""
+    } else {
+        " in parts"
+    };
+    format!(
+        "{left} {top} {} {} {r:02x}{g:02x}{b:02x}{parts}",
+        size[0], size[1]
+    )
+}
+
+/// What a caret changes of each case of `carets.html`: pictures.mjs asked Chrome with --carets.
+#[test]
+fn carets_stand_where_they_do_in_chrome() {
+    let markup = include_str!("pictures/carets.html");
+    let area = Area {
+        left: 0,
+        top: 0,
+        right: SIZE[0],
+        bottom: SIZE[1],
+    };
+    let store = renderer_page::asked_store();
+    let mut wrong = Vec::new();
+    for (which, theirs) in include_str!("pictures/carets.txt")
+        .lines()
+        .skip(1)
+        .enumerate()
+    {
+        let [ours, without] = [false, true].map(|hides| {
+            let own = format!("which = {which}, hides = {hides}");
+            let markup = markup.replace("which = 0, hides = false", &own);
+            let mut opened = Opened::new(&store, &markup);
+            opened.run(&store);
+            let mut tile = Tile::new(area);
+            tile.pixels.fill([255; 4]);
+            Picture::new(&opened.painted(1 << 20), area).draw(&mut tile);
+            tile.pixels.clone()
+        });
+        let ours = differs(&ours, &without);
+        // What is seen through twice is off by the least that there is.
+        let is_near = |ours: &str, theirs: &str| {
+            let of = |text: &str| u32::from_str_radix(text, 16).ok().map(u32::to_be_bytes);
+            let all = of(ours).zip(of(theirs));
+            all.is_some_and(|(ours, theirs)| (0..4).all(|i| ours[i].abs_diff(theirs[i]) <= 2))
+        };
+        let (own, their) = (ours.split(' '), theirs.split(' '));
+        let is_alike = ours.split(' ').count() == theirs.split(' ').count()
+            && own
+                .zip(their)
+                .enumerate()
+                .all(|(i, (a, b))| a == b || i == 4 && is_near(a, b));
+        if !is_alike {
+            wrong.push(format!("{which}: ours {ours}, not {theirs}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A caret is seen and is not by turns of 500 ms from when it came, with no painting between. `caret-animation: manual` has it stay.
+#[test]
+fn a_caret_blinks_by_the_picture_of_its_first_moment() {
+    for (style, turns) in [("auto", true), ("manual", false)] {
+        let markup = format!(
+            "<!doctype html><div id=h contenteditable style='caret-animation: {style}'>x</div><script>h.focus()</script>"
+        );
+        let store = renderer_page::asked_store();
+        let mut opened = Opened::new(&store, &markup);
+        opened.run(&store);
+        opened.painted(1 << 20);
+        let mut painting = Painting::default();
+        let Opened {
+            pages,
+            world,
+            faces,
+            ..
+        } = &mut opened;
+        let shown = pages.paint(world, 0, &mut painting, faces, &mut Work::new(1 << 20));
+        let Poll::Ready(Some(shown)) = shown else {
+            panic!("the faces are there");
+        };
+        let group = shown.painted.caret.expect("it has the focus") as usize;
+        assert_eq!(shown.painted.list.groups[group].opacity, 1.0);
+        let (next, motion) = painting.moves();
+        assert_eq!(
+            next.is_some_and(|next| (next - 500.0).abs() < 0.01),
+            turns,
+            "{next:?}"
+        );
+        let mut motion = motion.expect("it is whole");
+        for is_lit in [0.0, 1.0] {
+            pages.pass(world, 500.0);
+            let (further, next) = pages
+                .follows(world, 0, &mut motion, faces)
+                .expect("nothing changed");
+            let opacities = further.map(|further| further.moves.opacities);
+            assert_eq!(opacities, turns.then(|| vec![(group as u32, is_lit)]));
+            assert_eq!(next.is_some(), turns);
+        }
+    }
 }

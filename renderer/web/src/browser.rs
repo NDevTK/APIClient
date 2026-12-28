@@ -1,15 +1,17 @@
-//! What a page asks of the browser it is in and of the machine: HTML §7.2.2.5 Accessing browser interface elements and §8.9.1 Simple dialogs,
+//! What a page asks of the browser it is in and of the machine: HTML §7.2.2.5 Accessing browser interface elements,
 //! User-Agent Client Hints §4, Device Memory, Network Information, Battery Status, Screen Orientation, Permissions, Storage §8, CSSOM View
 //! §11 VisualViewport, and Navigation Timing's PerformanceNavigation.
 //!
 //! What no part of this browser measures is what a machine at rest says: power at the wall, a fast connection, no permission given.
 //!
-//! Residual. Not covered: a dialog that a person answers, and a permission that a person gives. The next diff builds: the message for
-//! each, which the page waits for. Absence shows as: confirm() that is false whatever a page asks.
+//! Residual. Not covered: a permission that a person gives. The next diff builds: the message for it, as `simple_dialog` has one, and the question that
+//! the zone draws. Absence shows as: a page that asks where the person is and hears that it may not.
 
 use crate::given::{Given, GivenText};
+use crate::load_timing;
 use crate::member::{Built, attribute, does, next_type_error, steps, web};
-use crate::{ambient, exception, media, platform, tasks, window};
+use crate::{ambient, auxiliary, exception, frames, media, platform, root, tasks, window};
+use csp::sandbox::Flags;
 use renderer_heap::{List, Mem, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -18,7 +20,7 @@ use renderer_js::machine::{A, B, Machine, Next, OWN, Step, operands};
 use renderer_js::object::{Class, ObjectValue, Row};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
-use renderer_js::store::PLAIN;
+use renderer_js::store::{Name, PLAIN};
 use renderer_js::text;
 
 pub fn word(call: &Call<'_, '_>, word: &str) -> Value {
@@ -55,8 +57,11 @@ pub fn object(
     Value::object(r)
 }
 
-/// HTML §7.2.2.5: each of the bars, which a window that a person opened has.
-pub const BAR: &[Built] = &[does("visible", |_| Ok(Value::TRUE))];
+/// HTML §7.2.2.5: each of the bars, which a popup has not.
+pub const BAR: &[Built] = &[does("visible", |call| {
+    let sizes = window::sizes(call.interpreter, call.mem);
+    Ok(Value::boolean(!sizes.is_popup))
+})];
 
 macro_rules! bars {
     ($($name:literal,)*) => { &[$(does($name, |call| platform::same(call, $name, Home::BarProp)),)*] };
@@ -72,17 +77,21 @@ pub const BARS: &[Built] = bars![
 ];
 
 pub const WINDOW: &[Built] = &[
-    // §7.2.2.2: no page opened this one, as far as the visit says.
     attribute(
         "opener",
-        |_| Ok(Value::NULL),
+        |call| {
+            let own = frames::current(call.interpreter, call.mem);
+            Ok(auxiliary::opener(call.interpreter, call.mem, own))
+        },
+        // Chrome 159 defines the property for null too (dom_window.cc, setOpenerForBindings).
         |call| {
             let (this, given) = (call.this_node(), call.given(0));
-            if given != Value::NULL {
-                let key = Key::Name(call.interpreter.store.name("opener"));
-                call.interpreter
-                    .define_own(call.mem, this, key, given, PLAIN);
+            if given == Value::NULL {
+                auxiliary::disowns(call.interpreter, call.mem);
             }
+            let key = Key::Name(call.interpreter.store.name("opener"));
+            call.interpreter
+                .define_own(call.mem, this, key, given, PLAIN);
             Ok(Value::UNDEFINED)
         },
     ),
@@ -113,7 +122,10 @@ pub const WINDOW: &[Built] = &[
         )))
     }),
     does("originAgentCluster", |_| Ok(Value::TRUE)),
-    does("crossOriginIsolated", |_| Ok(Value::FALSE)),
+    does("crossOriginIsolated", |call| {
+        let is = window::is_isolated(call.interpreter, call.mem);
+        Ok(Value::boolean(is))
+    }),
     does("offscreenBuffering", |_| Ok(Value::TRUE)),
     does("styleMedia", |call| {
         platform::same(call, "styleMedia", Home::StyleMedia)
@@ -124,10 +136,6 @@ pub const WINDOW: &[Built] = &[
     does("visualViewport", |call| {
         platform::same(call, "visualViewport", Home::VisualViewport)
     }),
-    // §8.9.1: what they are where nobody is asked.
-    does("alert", |_| Ok(Value::UNDEFINED)),
-    does("confirm", |_| Ok(Value::FALSE)),
-    does("prompt", |_| Ok(Value::NULL)),
 ];
 
 pub const EXTERNAL: &[Built] = &[
@@ -146,15 +154,19 @@ pub const DOCUMENT: &[Built] = &[
     attribute(
         "domain",
         |call| {
-            Ok(window::visited_value(
-                call.interpreter,
-                call.mem,
-                "location.hostname",
-            ))
+            let (interpreter, mem) = (&*call.interpreter, &*call.mem);
+            Ok(match root::has_origin(interpreter, mem) {
+                true => window::visited_value(interpreter, mem, "location.hostname"),
+                false => Value::name(Name::EMPTY.0),
+            })
         },
         |call| {
             if call.this_node() != window::document(call.interpreter, call.mem) {
                 let why = "A browsing context is required to set a domain.";
+                return Err(exception::throw(call, "SecurityError", why));
+            }
+            if frames::flags(call.interpreter, call.mem) != Flags::NONE {
+                let why = "Assignment is forbidden for sandboxed iframes.";
                 return Err(exception::throw(call, "SecurityError", why));
             }
             let host = window::visited(call.interpreter, call.mem, "location.hostname");
@@ -358,10 +370,15 @@ pub const MEMORY: &[Built] = &[
 ];
 
 pub const NAVIGATION: &[Built] = &[
-    does("type", |_| Ok(Value::int(0))),
-    does("redirectCount", |_| Ok(Value::int(0))),
+    does("type", |call| {
+        Ok(load_timing::navigation(call.interpreter, call.mem)[0])
+    }),
+    does("redirectCount", |call| {
+        Ok(load_timing::navigation(call.interpreter, call.mem)[1])
+    }),
     does("toJSON", |call| {
-        let all = [("type", Value::int(0)), ("redirectCount", Value::int(0))];
+        let [kind, count] = load_timing::navigation(call.interpreter, call.mem);
+        let all = [("type", kind), ("redirectCount", count)];
         Ok(object(call.interpreter, call.mem, all))
     }),
 ];

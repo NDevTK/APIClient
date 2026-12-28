@@ -3,8 +3,9 @@
 
 use std::ops::{Index, IndexMut};
 
+/// Its number is given by `browser_list`, and is its own as long as the session is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub struct TabId(u32);
+pub struct TabId(pub(crate) u32);
 
 /// How a tab came to be.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,13 +28,12 @@ struct Held<T> {
 pub struct TabStripModel<T> {
     tabs: Vec<Held<T>>,
     active: usize,
-    last: u32,
 }
 
 impl<T> TabStripModel<T> {
-    pub fn new(tab: T) -> TabStripModel<T> {
+    pub fn new(id: TabId, tab: T) -> TabStripModel<T> {
         let first = Held {
-            id: TabId(0),
+            id,
             opener: None,
             is_glance: false,
             tab,
@@ -41,7 +41,6 @@ impl<T> TabStripModel<T> {
         TabStripModel {
             tabs: vec![first],
             active: 0,
-            last: 0,
         }
     }
 
@@ -63,14 +62,16 @@ impl<T> TabStripModel<T> {
         Some(&mut self.tabs[at].tab)
     }
 
-    fn place(&self, id: TabId) -> Option<usize> {
+    pub fn has(&self, id: TabId) -> bool {
+        self.place(id).is_some()
+    }
+
+    pub fn place(&self, id: TabId) -> Option<usize> {
         self.tabs.iter().position(|of| of.id == id)
     }
 
     /// AddWebContents and DetermineInsertionIndex.
-    pub fn add(&mut self, tab: T, opened: Opened) -> TabId {
-        self.last += 1;
-        let id = TabId(self.last);
+    pub fn add(&mut self, id: TabId, tab: T, opened: Opened) {
         let (opener, is_front) = match opened {
             Opened::ByPerson => (self.active(), true),
             Opened::ByTab { opener, is_front } => (opener, is_front),
@@ -96,7 +97,6 @@ impl<T> TabStripModel<T> {
         if is_front {
             self.goes_to(at);
         }
-        id
     }
 
     /// Behind the last of the tabs beside this one that it opened, or that one of these did.
@@ -192,6 +192,11 @@ impl<T> TabStripModel<T> {
         Some(own.tab)
     }
 
+    /// The one before the person, of a window that goes.
+    pub fn into_last(mut self) -> T {
+        self.tabs.swap_remove(self.active).tab
+    }
+
     /// DetermineNewSelectedIndex: who comes to the front as this one goes.
     fn next_of(&self, at: usize) -> TabId {
         let (left, right) = (&self.tabs[..at], &self.tabs[at + 1..]);
@@ -227,6 +232,16 @@ impl<T> IndexMut<TabId> for TabStripModel<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Adds one with the next number.
+    fn add(of: &mut TabStripModel<&'static str>, name: &'static str, opened: Opened) -> TabId {
+        let id = TabId(COUNT.fetch_add(1, Ordering::Relaxed));
+        of.add(id, name, opened);
+        id
+    }
+
+    static COUNT: AtomicU32 = AtomicU32::new(1);
 
     fn names(of: &TabStripModel<&'static str>) -> String {
         let active = of.active();
@@ -254,16 +269,16 @@ mod tests {
     /// TabStripModelTest.TestInsertionIndexDetermination and TestSelectOnClose.
     #[test]
     fn a_tab_that_another_opened_stands_behind_it() {
-        let mut all = TabStripModel::new("page");
+        let mut all = TabStripModel::new(TabId(0), "page");
         let page = all.active();
-        all.add("other", Opened::ByPerson);
+        add(&mut all, "other", Opened::ByPerson);
         all.select(page);
-        all.add("a", behind(page));
-        let b = all.add("b", behind(page));
-        all.add("of b", behind(b));
-        all.add("c", behind(page));
+        add(&mut all, "a", behind(page));
+        let b = add(&mut all, "b", behind(page));
+        add(&mut all, "of b", behind(b));
+        add(&mut all, "c", behind(page));
         assert_eq!(names(&all), "[page] a b of b c other");
-        all.add("front", before(page));
+        add(&mut all, "front", before(page));
         assert_eq!(names(&all), "page [front] a b of b c other");
         // The front one closed, its opener comes again.
         all.close(all.active());
@@ -272,13 +287,13 @@ mod tests {
 
     #[test]
     fn those_that_one_opened_come_before_it_comes_again() {
-        let mut all = TabStripModel::new("page");
+        let mut all = TabStripModel::new(TabId(0), "page");
         let page = all.active();
-        all.add("other", Opened::ByPerson);
+        add(&mut all, "other", Opened::ByPerson);
         all.select(page);
-        let a = all.add("a", behind(page));
-        all.add("b", behind(page));
-        all.add("c", behind(page));
+        let a = add(&mut all, "a", behind(page));
+        add(&mut all, "b", behind(page));
+        add(&mut all, "c", behind(page));
         all.select(a);
         all.close(a);
         assert_eq!(names(&all), "page [b] c other");
@@ -297,17 +312,17 @@ mod tests {
     /// TabStripModelTest.AddWebContents_NewTabAtEndOfStripInheritsOpener: a look at something else, and back.
     #[test]
     fn a_tab_of_the_persons_goes_back_to_where_they_were() {
-        let mut all = TabStripModel::new("a");
+        let mut all = TabStripModel::new(TabId(0), "a");
         let a = all.active();
-        all.add("b", Opened::ByPerson);
-        all.add("c", Opened::ByPerson);
+        add(&mut all, "b", Opened::ByPerson);
+        add(&mut all, "c", Opened::ByPerson);
         all.select(a);
-        let new = all.add("new", Opened::ByPerson);
+        let new = add(&mut all, "new", Opened::ByPerson);
         all.navigates(new, true);
         all.close(new);
         assert_eq!(names(&all), "[a] b c");
         // Once they were elsewhere, the next one beside it comes.
-        let new = all.add("new", Opened::ByPerson);
+        let new = add(&mut all, "new", Opened::ByPerson);
         let b = all.at(Some(1)).expect("the second");
         all.select(b);
         all.select(new);
@@ -319,10 +334,10 @@ mod tests {
 
     #[test]
     fn a_tab_that_is_moved_stays_before_the_person() {
-        let mut all = TabStripModel::new("a");
+        let mut all = TabStripModel::new(TabId(0), "a");
         let a = all.active();
-        let b = all.add("b", Opened::ByPerson);
-        all.add("c", Opened::ByPerson);
+        let b = add(&mut all, "b", Opened::ByPerson);
+        add(&mut all, "c", Opened::ByPerson);
         all.moves(a, 9);
         assert_eq!(names(&all), "b [c] a");
         all.select(b);

@@ -1,17 +1,21 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
 use crate::images::{Asked, Files};
-use crate::records::Texts;
-use crate::visit::{Found, Told, did, done, filled, posted};
-use apiclient_messages::visit::{Content, Input as Given, Opens};
+use crate::records::{Texts, renewed, set};
+use crate::visit::{Found, Told, did, done, filled, posted, stored};
+use apiclient_messages::records::Compose;
+use apiclient_messages::visit::{Content, Input as Given, Opens, Size, Stores};
 use apiclient_messages::windows::Posted;
 use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use encoding::{Decoder, Encoding};
 use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
-use renderer_solver::record::{Question, Record, Sighting};
-use renderer_solver::{Ask, Came, Comes, Explorer, Finding, Finds, Input, Shown, Visit};
+use renderer_solver::record::{Better, Question, Record, Sighting};
+use renderer_solver::{
+    Ask, Came, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds, Input, Load, Present,
+    Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -21,8 +25,8 @@ enum Coming {
     Opens(Vec<u8>),
     /// So many of its bytes came, and not enough yet to know their encoding, or a picture whole.
     Bytes { opens: Box<Opens>, body: Vec<u8> },
-    /// What makes the text of the bytes that are still to come.
-    Text(Box<Decoder>),
+    /// What makes the text of the bytes that are still to come, behind so many.
+    Text(Box<Decoder>, u64),
     /// All is there.
     Whole,
 }
@@ -31,7 +35,8 @@ enum Coming {
 enum Next {
     /// It begins, with the first of its text, or its file where that is a picture.
     Begins(Box<Begun>, String),
-    Text(String),
+    /// `Sizes`: once that is the last.
+    Text(String, Option<Sizes>),
 }
 
 /// What a document finds.
@@ -39,12 +44,14 @@ struct Begun {
     opens: Box<Opens>,
     file: Vec<u8>,
     encoding: Encoding,
+    /// How large it was, where all of it is there.
+    sizes: Option<Sizes>,
 }
 
 impl Finds for Begun {
     fn visit(&self, run: &mut dyn FnMut(&Visit<'_>)) {
         let found = Found::new(&self.opens, &self.file);
-        run(&found.visit(true, self.encoding));
+        run(&found.visit(true, self.encoding, self.sizes.unwrap_or_default()));
     }
 }
 
@@ -63,24 +70,27 @@ impl Coming {
         }
     }
 
-    /// None where too few came by now.
-    fn body(&mut self, bytes: &[u8], last: bool) -> Option<Next> {
+    /// None where too few came by now. `last`: how long the last of them have all been before their codings.
+    fn body(&mut self, bytes: &[u8], last: Option<u64>) -> Option<Next> {
+        let sizes = |decoded: u64| last.map(|encoded| Sizes { encoded, decoded });
         let (opens, body) = match self {
-            Coming::Text(decoder) => {
-                let text = decoded(decoder, bytes, last);
-                if last {
+            Coming::Text(decoder, count) => {
+                *count += bytes.len() as u64;
+                let (text, sizes) = (decoded(decoder, bytes, last.is_some()), sizes(*count));
+                if last.is_some() {
                     *self = Coming::Whole;
                 }
-                return Some(Next::Text(text));
+                return Some(Next::Text(text, sizes));
             }
             Coming::Bytes { opens, body } => (opens, body),
             _ => panic!("bytes of a document came before what it finds, or behind its last"),
         };
         body.extend_from_slice(bytes);
+        let (count, whole) = (body.len() as u64, last.is_some());
         let of = mime_sniff::Comes::of(&opens.kind).expect("the zone gives what is shown");
         let is_picture = of == mime_sniff::Comes::Picture;
         let header = Encoding::of_label(&opens.charset);
-        if !last && (is_picture || !sniffed::is_settled(body, of.into(), header)) {
+        if !whole && (is_picture || !sniffed::is_settled(body, of.into(), header)) {
             return None;
         }
         let (encoding, mark) = match is_picture {
@@ -90,11 +100,11 @@ impl Coming {
         let mut decoder = Decoder::new(encoding);
         let (text, file) = match is_picture {
             true => (String::new(), std::mem::take(body)),
-            false => (decoded(&mut decoder, &body[mark..], last), Vec::new()),
+            false => (decoded(&mut decoder, &body[mark..], whole), Vec::new()),
         };
-        let rest = match last {
+        let rest = match whole {
             true => Coming::Whole,
-            false => Coming::Text(Box::new(decoder)),
+            false => Coming::Text(Box::new(decoder), count),
         };
         let Coming::Bytes { opens, .. } = std::mem::replace(self, rest) else {
             unreachable!("it was just looked at");
@@ -103,6 +113,7 @@ impl Coming {
             opens,
             file,
             encoding,
+            sizes: sizes(count),
         };
         Some(Next::Begins(Box::new(begun), text))
     }
@@ -134,6 +145,10 @@ pub struct Document<'s> {
     threw: Known,
     /// So many bytes of the next `Content` or `Posted` came: none of one stands between those of another.
     content: Vec<u8>,
+    /// And of a text that the person pastes.
+    pasted: Vec<u8>,
+    /// The files that the person chose, until they are the page's: `Input::Chosen` of the messages.
+    files: Vec<renderer_solver::File>,
     /// How many inputs it was given.
     pub inputs: u32,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
@@ -201,6 +216,8 @@ impl<'s> Document<'s> {
             texts: Texts::default(),
             threw: Known::default(),
             content: Vec::new(),
+            pasted: Vec::new(),
+            files: Vec::new(),
             inputs: 0,
             runs: false,
             moves: None,
@@ -219,6 +236,25 @@ impl<'s> Document<'s> {
         assert!(was.is_none(), "{document:?} stands here already");
     }
 
+    /// The picker that it said by the number `picker` is shown as a document beside it: see `ToRenderer::Picker`.
+    pub fn picks(&mut self, document: Number, (picker, number): (u32, u32), at: u32, size: &Size) {
+        let window = picker::WINDOWS | document.0;
+        let beside = Beside {
+            window,
+            number,
+            coming: Coming::Whole,
+        };
+        let was = self.beside.insert(document, beside);
+        assert!(was.is_none(), "{document:?} stands here already");
+        let shown = Input::Picker {
+            number: picker,
+            window,
+            document: number,
+            size: [size.width, size.height],
+        };
+        self.does(at, shown);
+    }
+
     /// Takes the next bytes of what it finds, or what one beside it does.
     pub fn opens(&mut self, document: Number, bytes: &[u8], last: bool) {
         let beside = self.beside.get_mut(&document);
@@ -232,20 +268,20 @@ impl<'s> Document<'s> {
         store: &'s Store,
         (faces, files): (&Shared, &Arc<Files>),
         (bytes, at): (&[u8], u32),
-        last: bool,
+        last: Option<u64>,
     ) {
         let Some(next) = self.coming.body(bytes, last) else {
             return;
         };
         let (begun, markup) = match next {
             Next::Begins(begun, markup) => (begun, markup),
-            Next::Text(text) => {
+            Next::Text(text, sizes) => {
                 let explorer = self.solver();
                 if !text.is_empty() {
-                    explorer.reads(Some(&text), at.into());
+                    explorer.reads(TextPiece::Text(&text), at.into());
                 }
-                if last {
-                    explorer.reads(None, at.into());
+                if let Some(sizes) = sizes {
+                    explorer.reads(TextPiece::End(sizes), at.into());
                 }
                 self.runs = self.work > 0;
                 return;
@@ -253,12 +289,12 @@ impl<'s> Document<'s> {
         };
         let is_visit = self.paths == Paths::Visit;
         let found = Found::new(&begun.opens, &begun.file);
-        let visit = found.visit(is_visit, begun.encoding);
-        let mut explorer = match last {
+        let visit = found.visit(is_visit, begun.encoding, begun.sizes.unwrap_or_default());
+        let mut explorer = match last.is_some() {
             true => Explorer::within(self.memory, store, &markup, &visit),
             false => {
                 let mut explorer = Explorer::in_pieces(self.memory, store, &visit);
-                explorer.reads(Some(&markup), at.into());
+                explorer.reads(TextPiece::Text(&markup), at.into());
                 explorer
             }
         };
@@ -276,7 +312,7 @@ impl<'s> Document<'s> {
     }
 
     /// The same of a document beside it, which begins at a moment of the page.
-    pub fn body_beside(&mut self, document: Number, (bytes, at): (&[u8], u32), last: bool) {
+    pub fn body_beside(&mut self, document: Number, (bytes, at): (&[u8], u32), last: Option<u64>) {
         let beside = self.beside.get_mut(&document);
         let Beside {
             window,
@@ -287,8 +323,9 @@ impl<'s> Document<'s> {
         let Some(next) = coming.body(bytes, last) else {
             return;
         };
-        let text = match next {
+        let (text, sizes) = match next {
             Next::Begins(finds, text) => {
+                let sizes = finds.sizes;
                 let kind = mime_sniff::Comes::of(&finds.opens.kind);
                 let is_picture = kind == Some(mime_sniff::Comes::Picture);
                 let joins = Input::Joins {
@@ -301,13 +338,16 @@ impl<'s> Document<'s> {
                 if is_picture {
                     return;
                 }
-                text
+                (text, sizes)
             }
-            Next::Text(text) => text,
+            Next::Text(text, sizes) => (text, sizes),
         };
         let text = Some(text).filter(|text| !text.is_empty());
-        let last = last.then_some(None);
-        for text in text.map(Some).into_iter().chain(last) {
+        for text in text
+            .map(TextPiece::Text)
+            .into_iter()
+            .chain(sizes.map(TextPiece::End))
+        {
             self.tells(at, Input::Reads { number, text });
         }
     }
@@ -340,6 +380,14 @@ impl<'s> Document<'s> {
         Some((number, at as u32, shown))
     }
 
+    /// The documents that are painted as `Input::Draws` wants them, by the number of each, with that of the asking and the moment of it.
+    pub fn is_drawn(&mut self) -> Vec<(u32, u32, u32)> {
+        let all = self.explorer.as_mut().map(|of| of.is_drawn());
+        let all = all.unwrap_or_default().into_iter();
+        all.map(|(of, number, at)| (of, number, at.ceil() as u32))
+            .collect()
+    }
+
     /// The document at rest goes on for as much work, so many milliseconds after the page began.
     ///
     /// Its paths may take `memory` bytes from now on. A person's visit has one path, which is not to be made again.
@@ -362,6 +410,21 @@ impl<'s> Document<'s> {
         }
     }
 
+    /// A file that the person chose, and the next bytes of the last one.
+    pub fn file(&mut self, name: &str, kind: &str, modified: u64) {
+        self.files.push(renderer_solver::File {
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            modified: modified as f64,
+            bytes: Vec::new(),
+        });
+    }
+
+    pub fn file_bytes(&mut self, bytes: &[u8]) {
+        let file = self.files.last_mut().expect("the zone names it before");
+        file.bytes.extend_from_slice(bytes);
+    }
+
     /// The next bytes of a message from a document of another renderer.
     pub fn posted(&mut self, at: u32, bytes: &[u8], last: bool) {
         self.content.extend_from_slice(bytes);
@@ -372,13 +435,98 @@ impl<'s> Document<'s> {
         }
     }
 
+    /// The next bytes of what the stores of a document have by another, this one or one beside it.
+    pub fn stores(&mut self, (document, at): (Number, u32), bytes: &[u8], last: bool) {
+        self.content.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.content);
+            let stores = Stores::of(&bytes).expect("the zone says what they have");
+            let window = self.beside.get(&document).map_or(0, |of| of.window);
+            self.does(at, stored(window, stores));
+        }
+    }
+
+    /// The next bytes of a text that the person pastes.
+    pub fn pasted(&mut self, at: u32, bytes: &[u8], last: bool) {
+        self.pasted.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.pasted);
+            let text = String::from_utf8(bytes).expect("the zone brings a text");
+            self.does(at, Input::Pastes(text));
+        }
+    }
+
+    /// The next bytes of a request that is to be made again.
+    pub fn composes(&mut self, bytes: &[u8], last: bool) {
+        self.content.extend_from_slice(bytes);
+        if last {
+            let bytes = std::mem::take(&mut self.content);
+            let of = Compose::of(&bytes).expect("the zone says what is set");
+            let inputs: Vec<ComposeInput> = of.inputs.iter().map(set).collect();
+            let replies: Vec<Renewed> = of.replies.iter().map(renewed).collect();
+            let cookies: Vec<&str> = of.cookies.iter().map(|of| &**of).collect();
+            let present = Present {
+                time: of.time as f64,
+                seed: of.seed,
+                cookies: &cookies,
+            };
+            self.solver()
+                .compose(of.number, of.record, (&inputs, &replies), &present);
+            self.runs = self.work > 0;
+        }
+    }
+
+    pub fn stops_composing(&mut self, number: u32) {
+        self.solver().stops_composing(number);
+        self.runs = self.work > 0;
+    }
+
+    /// What came of these since this was asked last.
+    pub fn composed(&mut self) -> Vec<(u32, Composed)> {
+        std::mem::take(&mut self.solver().composed)
+    }
+
     /// The person does this now to the document, this one or one beside it. It goes on with it once it has work.
     pub fn person(&mut self, document: Number, at: u32, input: &Given) {
         let window = self.beside.get(&document).map_or(0, |of| of.window);
         if *input == Given::Retires {
             self.beside.remove(&document);
         }
-        self.does(at, done(window, input));
+        let input = match input {
+            Given::Chosen { number, is_left } => {
+                let files = std::mem::take(&mut self.files);
+                renderer_solver::Input::Chosen(*number, (!is_left).then_some(files))
+            }
+            Given::Draws { number } => Input::Draws {
+                document: self.beside.get(&document).map_or(0, |of| of.number),
+                number: *number,
+            },
+            input => done(window, input),
+        };
+        self.does(at, input);
+    }
+
+    /// The `about:blank` in the window that one of the documents opened is one beside them from now on: see `Input::Stands` of the messages.
+    pub fn stands(
+        &mut self,
+        (document, number): (Number, u32),
+        at: u32,
+        (window, sizes): (u32, Window),
+    ) {
+        let coming = Coming::Whole;
+        let beside = Beside {
+            window,
+            number,
+            coming,
+        };
+        let was = self.beside.insert(document, beside);
+        assert!(was.is_none(), "{document:?} stands here already");
+        let input = Input::Stands {
+            window,
+            number,
+            sizes,
+        };
+        self.does(at, input);
     }
 
     fn does(&mut self, at: u32, input: Input) {
@@ -404,16 +552,25 @@ impl<'s> Document<'s> {
         self.solver().asks()
     }
 
-    /// What the solver says of the requests that the paths made, since this was asked last: the questions that led there, records, and records
-    /// again with other texts.
-    pub fn records(&mut self) -> (Vec<Question>, Vec<Record>, Vec<Sighting>) {
+    /// What the solver says of the requests that the paths made, since this was asked last: the questions that led there, records, and what may
+    /// stand better in the holes of records.
+    pub fn records(&mut self) -> (Vec<Question>, Vec<Record>, Vec<Better>) {
         let solver = self.solver();
         let questions = std::mem::take(&mut solver.questions);
         let records = std::mem::take(&mut solver.records);
-        let sightings = std::mem::take(&mut solver.sightings);
+        let better = std::mem::take(&mut solver.better);
         match self.paths {
             Paths::Visit => (Vec::new(), Vec::new(), Vec::new()),
-            Paths::All => (questions, records, sightings),
+            Paths::All => (questions, records, better),
+        }
+    }
+
+    /// Records again with other texts, since this was asked last.
+    pub fn sightings(&mut self) -> Vec<Sighting> {
+        let sightings = std::mem::take(&mut self.solver().sightings);
+        match self.paths {
+            Paths::Visit => Vec::new(),
+            Paths::All => sightings,
         }
     }
 
@@ -452,6 +609,17 @@ impl<'s> Document<'s> {
     pub fn heard(&mut self, number: u32, comes: Comes, took: f64) {
         self.solver().heard(number, comes, took);
         self.runs = self.work > 0;
+    }
+
+    /// Says what the page may know of how the answer to a request came, before that.
+    pub fn loaded(&mut self, number: u32, load: Load) {
+        self.solver().loaded(number, load);
+    }
+
+    /// Says how one that was heard in pieces ended, and how long its body was before its codings.
+    pub fn ends(&mut self, number: u32, (how, took): (Ends, f64), length: u64) {
+        self.solver().measured(number, length);
+        self.heard(number, Comes::Ends(how), took);
     }
 
     /// Goes on for as much work and says what came of it. What waits behind that.

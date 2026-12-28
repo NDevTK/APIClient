@@ -3,9 +3,12 @@
 use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
+use crate::protobuf;
 use crate::record::{
-    At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What,
+    self, At, Body, Bound, Kept, Place, Question, Record, Run, Runs, Sighting, Source, What, Why,
 };
+use crate::stands::{self, Knows};
+use crate::structure;
 use crate::units::{self, Part, Stretch};
 use crate::way::Way;
 use renderer_base::{Text, json};
@@ -16,7 +19,8 @@ use renderer_js::reads;
 use renderer_js::spot::Sort;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_page::Asked;
+use renderer_page::source::replied_to;
+use renderer_page::{Asked, RequestParts as Parts};
 use renderer_string_domain::{Place as Stands, Test};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -40,21 +44,59 @@ enum Bit {
 }
 
 struct Said {
-    /// The number of the record that was said last of it, and how the paths came to be of which one was said, each with whether a value
-    /// in JSON was made a text there that has none.
+    /// The number of the record that was said last of it, and what the paths rest on of which one was said.
     number: u32,
-    paths: Vec<(Marks, bool)>,
+    paths: Vec<RestsOn>,
     /// What the sources of its texts held.
     held: HashSet<Vec<Text>>,
 }
 
+impl Said {
+    fn of(number: u32) -> Said {
+        Said {
+            number,
+            paths: Vec::new(),
+            held: HashSet::new(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RestsOn {
+    marks: Marks,
+    /// Whether a value in JSON was made a text there that has none.
+    lacks: bool,
+    /// Whether it began with a call that nothing in the page was seen to do.
+    is_called: bool,
+    /// How many of its sources hold another text than on the visit: what one has there is no example where the visit's own leads here too.
+    changed: u32,
+}
+
+impl RestsOn {
+    /// Whether a request of a path that rests on `other` says nothing that one of this has not.
+    fn covers(&self, other: &RestsOn) -> bool {
+        self.marks.are_of(other.marks)
+            && self.lacks <= other.lacks
+            && self.is_called <= other.is_called
+            && self.changed <= other.changed
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Recorder {
-    said: HashMap<Shape, Said>,
+    said: HashMap<Rc<Shape>, Said>,
     count: u32,
-    /// Where requests went, each with the names in them: see [`names`].
+    /// Where requests went, each with the names in them: see [`Told::names`].
     names: HashSet<(String, String)>,
     questions: Questions,
+    /// The record that was said of each `Ask`.
+    asked: HashMap<u32, u32>,
+}
+
+impl Recorder {
+    pub fn record_of(&self, asked: u32) -> Option<u32> {
+        self.asked.get(&asked).copied()
+    }
 }
 
 /// What the path was asked, as it keeps that.
@@ -113,10 +155,12 @@ fn plain(runs: &Runs) -> String {
     runs.iter().map(of).collect()
 }
 
-/// The names of the members of JSON in a text, one text or many: each string before a colon. Of a member that says which operation of its
-/// server a request is for, as host/view/src/endpoint.rs has them, the value too.
+/// The members that say which operation of its server a request is for, as host/view/src/endpoint.rs has them.
+const OPERATIONS: [&str; 4] = ["operationName", "query", "sha256Hash", "method"];
+
+/// The names of the members of JSON in a text, one text or many: each string before a colon. Of one of the
+/// [`OPERATIONS`] the value too.
 fn members(text: &str) -> Vec<String> {
-    const OPERATIONS: [&str; 4] = ["operationName", "query", "sha256Hash", "method"];
     let mut found = Vec::new();
     let mut operation = None;
     let mut rest = text;
@@ -143,33 +187,6 @@ fn members(text: &str) -> Vec<String> {
     found
 }
 
-/// Where a request goes, without its parameters, and the names of these, of its headers and of the members of its body: what a request
-/// says of the API beside its values.
-fn names(
-    method: &Runs,
-    address: &Runs,
-    headers: &[(String, Runs)],
-    body: Option<&Body>,
-) -> (String, Vec<String>) {
-    let address = plain(address);
-    let address = address.split('#').next().unwrap_or_default();
-    let (path, query) = address.split_once('?').unwrap_or((address, ""));
-    let pairs = |text: &str| -> Vec<String> {
-        let name = |pair: &str| pair.split('=').next().unwrap_or_default().to_owned();
-        text.split('&').map(name).collect()
-    };
-    let mut all = pairs(query);
-    all.extend(headers.iter().map(|(name, _)| name.to_ascii_lowercase()));
-    if let Some(Body::Text { kind, runs }) = body {
-        let text = plain(runs);
-        all.extend(match kind.contains("urlencoded") {
-            true => pairs(&text),
-            false => members(&text),
-        });
-    }
-    (format!("{} {path}", plain(method)), all)
-}
-
 fn spelled(runs: Vec<Run<Text>>) -> Runs {
     let spelled = |run: Run<Text>| Run {
         text: run.text.map(|text| text.to_string()),
@@ -194,6 +211,107 @@ struct Named<'w> {
     lacks: bool,
     /// Where each source that is a value in JSON stands in the one that has it: a text may have thousands of them, and each fact about it.
     inside: HashMap<Name, Option<Rc<Inside>>>,
+    /// Of each run without a text that is of one source, that one, by where it is from.
+    holes: HashMap<Vec<Place>, Name>,
+}
+
+/// The texts of a request, each with where its parts are from.
+struct Told<'w> {
+    named: Named<'w>,
+    method: Runs,
+    address: Runs,
+    headers: Vec<(String, Runs)>,
+    body: Option<Body>,
+    /// Of a body with parts the text of each that the path has.
+    texts: Option<Vec<Option<String>>>,
+}
+
+impl<'w> Told<'w> {
+    /// Where the request goes, without its parameters, and the names of these, of its headers and of the members of its body: what it says of
+    /// the API beside its values.
+    fn names(&self) -> (String, Vec<String>) {
+        let address = plain(&self.address);
+        let address = address.split('#').next().unwrap_or_default();
+        let (path, query) = address.split_once('?').unwrap_or((address, ""));
+        let name = |pair: &str| pair.split('=').next().unwrap_or_default().to_owned();
+        let mut all: Vec<String> = query.split('&').map(name).collect();
+        let headers = self.headers.iter();
+        all.extend(headers.map(|(name, _)| name.to_ascii_lowercase()));
+        match &self.body {
+            Some(Body::Text { runs, .. }) => all.extend(members(&plain(runs))),
+            Some(Body::Form { entries, .. }) => {
+                all.extend(entries.iter().map(|entry| plain(&entry.name)));
+            }
+            Some(Body::Json { nodes, .. }) => {
+                for node in nodes {
+                    let Some(name) = node.name.as_ref().map(plain) else {
+                        continue;
+                    };
+                    if let record::Value::Leaf { runs, .. } = &node.value
+                        && OPERATIONS.contains(&&name[..])
+                    {
+                        all.push(format!("{name}={}", plain(runs)));
+                    }
+                    all.push(name);
+                }
+            }
+            _ => {}
+        }
+        (format!("{} {path}", plain(&self.method)), all)
+    }
+
+    /// What it has in common with others that are one record with it.
+    fn shape(&self) -> Shape {
+        let bits = |runs: &Runs| self.named.bits(runs);
+        let mark = |mark: &str| Bit::Known(Some(mark.to_owned()));
+        Shape {
+            method: bits(&self.method),
+            address: bits(&self.address),
+            headers: (self.headers.iter())
+                .map(|(name, runs)| (name.clone(), bits(runs)))
+                .collect(),
+            body: self.body.as_ref().map(|body| match body {
+                Body::Text { kind, runs } => (kind.clone(), bits(runs)),
+                Body::Bytes { length } => (length.to_string(), Vec::new()),
+                Body::Json { kind, nodes } => {
+                    let mut all = Vec::new();
+                    for node in nodes {
+                        all.extend(node.name.iter().flat_map(bits));
+                        match &node.value {
+                            record::Value::Object { is_open, .. } => {
+                                let open = if *is_open { "{ and more" } else { "{" };
+                                all.push(mark(&format!("{} {open}", node.depth)));
+                            }
+                            record::Value::List(_) => all.push(mark(&format!("{} [", node.depth))),
+                            record::Value::Leaf { kind, runs } => {
+                                all.push(mark(&format!("{} {kind:?}", node.depth)));
+                                all.extend(bits(runs));
+                            }
+                        }
+                    }
+                    (kind.clone(), all)
+                }
+                Body::Form { .. } | Body::Wire { .. } => {
+                    unreachable!("a request is told apart by the text of such a body")
+                }
+            }),
+        }
+    }
+
+    /// The same with its body read as what its type says it is.
+    fn structured(mut self, way: &Way) -> Told<'w> {
+        let texts = self.texts.take();
+        let body = self.body.take().map(|body| match body {
+            Body::Text { kind, runs } => {
+                let is_wire = protobuf::form_of(&kind).is_some();
+                let bytes = texts.as_deref().or(is_wire.then_some(&[]));
+                structure::read(kind, runs, bytes)
+            }
+            body => body,
+        });
+        self.body = body.map(|body| structure::with_open(body, &self.named.names, way));
+        self
+    }
 }
 
 /// Where a value in JSON stands in what the page read.
@@ -229,6 +347,7 @@ impl<'w> Named<'w> {
             bounds: HashMap::new(),
             lacks: false,
             inside: HashMap::new(),
+            holes: HashMap::new(),
         }
     }
 
@@ -277,6 +396,10 @@ impl<'w> Named<'w> {
             }
             of.source = inside.source;
             path = path.or_else(|| Some(inside.path.clone()));
+        }
+        let at = path.as_deref().unwrap_or_default();
+        if is_built && self.way.composing.is_set(of.source, at) {
+            is_built = false;
         }
         // Of the whole text of a reply that was made up, nothing is anybody's but what the page asked for.
         let whole = self.way.source(of.source).filter(|_| path.is_none());
@@ -341,10 +464,12 @@ impl<'w> Named<'w> {
             let is_absent = read.iter().any(|of| of.is_absent);
             self.lacks |= is_absent;
             let is_built = is_absent || read.iter().any(|of| of.is_built);
-            Run {
-                text: part.text.filter(|_| !is_built),
-                from: read.iter().map(|of| self.place(of)).collect(),
+            let text = part.text.filter(|_| !is_built);
+            let from: Vec<Place> = read.iter().map(|of| self.place(of)).collect();
+            if let ([of], None) = (&part.from[..], &text) {
+                self.holes.insert(from.clone(), of.source);
             }
+            Run { text, from }
         };
         parts.into_iter().map(run).collect()
     }
@@ -400,6 +525,7 @@ impl<'w> Named<'w> {
                 is_visits: of.held == of.visit,
                 texts,
                 bound: *self.bounds.get(name).unwrap_or(&Bound::Nothing),
+                reply_to: None,
             }
         });
         sources.collect()
@@ -597,6 +723,35 @@ fn what_of_value(what: &Asks) -> What {
     What::Other(words)
 }
 
+/// What the path knows of a run without a text.
+fn knows(named: &Named<'_>, run: &Run) -> Knows {
+    let mut of = match named.holes.get(&run.from) {
+        Some(name) => stands::knows(named.way, *name),
+        None => Knows::default(),
+    };
+    let [place] = &run.from[..] else {
+        return of;
+    };
+    let Some(pointer) = &place.path else {
+        return of;
+    };
+    let (store, source) = (named.store, named.names[place.source as usize]);
+    let called = named.way.called().filter(|of| of.source == source);
+    let Some(called) = called else {
+        let parts = pointer.rsplit('/').filter(|part| !part.is_empty());
+        let mut names = parts.skip_while(|part| part.parse::<u32>().is_ok());
+        of.called = names.next().map(str::to_owned);
+        return of;
+    };
+    let (script, number) = store.source_of(called.closure.code);
+    let parameter = stands::parameter(store, &script.tree, number, pointer);
+    of.called = parameter.called;
+    let default = parameter.default;
+    let default = default.map(|(kind, text)| (kind, text, Why::Page(called.words(store))));
+    of.asked = of.asked.or(default);
+    of
+}
+
 impl Explorer<'_> {
     /// Says the request that the path asks for, unless one like it was said: then only the values that are new in it, if the page
     /// asked for them. One is said again of a path that needed less for it. `number` is that of the `Ask`. Whether it goes where none went,
@@ -609,6 +764,112 @@ impl Explorer<'_> {
             // Its texts are markup, and what they lead to was asked for before.
             return false;
         }
+        let (way, parts, made) = self.reads_request(here, asked);
+        let way = &way;
+        let told = self.told(way, parts, &made);
+        let shape = Rc::new(told.shape());
+        let held = told.named.held();
+        let rests = RestsOn {
+            marks: Marks::of(way),
+            lacks: told.named.lacks,
+            is_called: way.called().is_some(),
+            changed: way.sources.count_changed(),
+        };
+        let next = self.recorder.count;
+        let said = self
+            .recorder
+            .said
+            .entry(shape.clone())
+            .or_insert(Said::of(next));
+        let is_new = said.held.insert(held.clone());
+        if let Some(number) = number {
+            self.recorder.asked.insert(number, said.number);
+        }
+        if said.paths.iter().any(|of| of.covers(&rests)) {
+            let mut facts = told.named.names.iter().filter_map(|name| way.source(*name));
+            let is_found = way.found.len() > 0;
+            let is_sought = facts.any(|of| of.is_sought);
+            if is_new && (is_sought || is_found) {
+                self.sightings.push(Sighting {
+                    record: said.number,
+                    held: (0..).zip(held).collect(),
+                });
+            }
+            return false;
+        }
+        said.paths.push(rests);
+        // Two bodies that differ in what is no field alone are one.
+        let told = told.structured(way);
+        let mut number_of_it = next;
+        if let Some(Body::Json { .. }) = &told.body {
+            let of = self.recorder.said.entry(Rc::new(told.shape()));
+            let of = of.or_insert(Said::of(next));
+            if of.paths.iter().any(|of| of.covers(&rests)) {
+                number_of_it = of.number;
+            } else {
+                of.paths.push(rests);
+                of.number = next;
+            }
+        }
+        let said = self.recorder.said.get_mut(&shape);
+        said.expect("it was put there").number = number_of_it;
+        if let Some(number) = number {
+            self.recorder.asked.insert(number, number_of_it);
+        }
+        if number_of_it != next {
+            return false;
+        }
+        self.recorder.count += 1;
+        let (to, all) = told.names();
+        let known = &mut self.recorder.names;
+        let mut brings = false;
+        for name in all {
+            brings |= known.insert((to.clone(), name));
+        }
+        let record = self.states(way, told, (next, number), true);
+        self.keeps_recipe(here, asked, &record);
+        self.records.push(record);
+        brings
+    }
+
+    /// What the path was asked, each said unless it was: the number of the last, and how many of the answers were given.
+    fn chain(&mut self, named: &mut Named<'_>, way: &Way) -> (Option<u32>, u32) {
+        let facts = way.sources.iter().flat_map(|of| of.facts.iter());
+        let facts = facts.map(|fact| Kind::Text(fact.clone()));
+        let values = way.values.iter().map(|of| Kind::Value(of.clone()));
+        let mut asked: Vec<Kind> = facts.chain(values).collect();
+        asked.retain(|of| matches!(of, Kind::Value(_)) || of.number().is_some());
+        asked.sort_by_key(Kind::number);
+        // A fact about two sources is in the list of each.
+        asked.dedup_by(|a, b| a.address() == b.address());
+        let given = asked.iter().filter(|of| of.given()).count() as u32;
+        let mut needs = None;
+        for of in asked {
+            let (known, new) = self.recorder.questions.of(named, needs, of);
+            self.questions.extend(new);
+            named.takes(&known);
+            needs = Some(known.number);
+        }
+        (needs, given)
+    }
+
+    /// Says what the path was asked: the number of the last question.
+    pub(crate) fn says_questions(&mut self, way: &Way) -> Option<u32> {
+        let mut named = Named::of(self.store, way);
+        self.chain(&mut named, way).0
+    }
+
+    /// The request that the path asks for, whatever was said before, and nothing is learned of it.
+    pub(crate) fn states_again(&mut self, here: &Here, asked: Asked) -> Record {
+        let (way, parts, made) = self.reads_request(here, asked);
+        let told = self.told(&way, parts, &made).structured(&way);
+        let next = self.recorder.count;
+        self.recorder.count += 1;
+        self.states(&way, told, (next, None), false)
+    }
+
+    /// The path with the values in JSON that the texts of the request are made of as sources, and what each of these texts is made of.
+    fn reads_request(&self, here: &Here, asked: Asked) -> (Way, Parts, HashMap<Value, Vec<Part>>) {
         let (store, mem) = (self.store, &self.world.mem);
         let parts = self.pages.parts(&self.world, asked);
         // The values in JSON that the texts of the request are made of are sources of the path from here on.
@@ -622,7 +883,14 @@ impl Explorer<'_> {
         }
         let mut way = here.way.clone();
         values.all.iter().for_each(|value| way.know(value));
-        let way = &way;
+        (way, parts, made)
+    }
+
+    fn told<'w>(&self, way: &'w Way, parts: Parts, made: &HashMap<Value, Vec<Part>>) -> Told<'w>
+    where
+        Self: 'w,
+    {
+        let (store, mem) = (self.store, &self.world.mem);
         let mut named = Named::of(store, way);
         let mut runs = |v: Value| spelled(named.runs(made[&v].clone()));
         let (method, address) = (runs(parts.method), runs(parts.address));
@@ -630,6 +898,7 @@ impl Explorer<'_> {
         let headers =
             headers.map(|(name, value)| (text::whole(store, mem, name).to_string(), runs(value)));
         let headers: Vec<(String, Runs)> = headers.collect();
+        let mut texts: Option<Vec<Option<String>>> = None;
         let body = parts.body.map(|body| {
             let kind = headers
                 .iter()
@@ -638,6 +907,8 @@ impl Explorer<'_> {
                 kind.map(|(_, runs)| runs.iter().filter_map(|run| run.text.as_deref()).collect());
             let kind = kind.unwrap_or_default();
             if text::has_parts(store, mem, body) {
+                let own = |part: &Part| part.text.as_ref().map(ToString::to_string);
+                texts = Some(made[&body].iter().map(own).collect());
                 return Body::Text {
                     kind,
                     runs: runs(body),
@@ -649,74 +920,48 @@ impl Explorer<'_> {
                 .map(|unit| *unit as u8)
                 .collect();
             let length = bytes.len() as u64;
-            String::from_utf8(bytes).map_or(Body::Bytes { length }, |text| Body::Text {
+            let text = match protobuf::form_of(&kind) {
+                Some(_) => Some(bytes.iter().map(|byte| char::from(*byte)).collect()),
+                None => String::from_utf8(bytes).ok(),
+            };
+            let from = Vec::new();
+            text.map_or(Body::Bytes { length }, |text| Body::Text {
                 kind,
                 runs: vec![Run {
                     text: Some(text),
-                    from: Vec::new(),
+                    from,
                 }],
             })
         });
-        let shape = Shape {
-            method: named.bits(&method),
-            address: named.bits(&address),
-            headers: headers
-                .iter()
-                .map(|(name, runs)| (name.clone(), named.bits(runs)))
-                .collect(),
-            body: body.as_ref().map(|body| match body {
-                Body::Text { kind, runs } => (kind.clone(), named.bits(runs)),
-                Body::Bytes { length } => (length.to_string(), Vec::new()),
-                Body::Parts(_) => unreachable!("no body is made of parts yet"),
-            }),
-        };
-        let (to, all) = names(&method, &address, &headers, body.as_ref());
-        let known = &mut self.recorder.names;
-        let mut brings = false;
-        for name in all {
-            brings |= known.insert((to.clone(), name));
+        Told {
+            named,
+            method,
+            address,
+            headers,
+            body,
+            texts,
         }
-        let (marks, lacks, held) = (Marks::of(way), named.lacks, named.held());
-        let next = self.recorder.count;
-        let said = self.recorder.said.entry(shape).or_insert(Said {
-            number: next,
-            paths: Vec::new(),
-            held: HashSet::new(),
-        });
-        let is_new = said.held.insert(held.clone());
-        let covers = |of: &(Marks, bool)| of.0.are_of(marks) && of.1 <= lacks;
-        if said.paths.iter().any(covers) {
-            let mut facts = named.names.iter().filter_map(|name| way.source(*name));
-            let is_found = way.found.len() > 0;
-            let is_sought = facts.any(|of| of.is_sought);
-            if is_new && (is_sought || is_found) {
-                self.sightings.push(Sighting {
-                    record: said.number,
-                    held: (0..).zip(held).collect(),
-                });
-            }
-            return brings;
-        }
-        said.paths.push((marks, lacks));
-        said.number = next;
-        self.recorder.count += 1;
-        let facts = way.sources.iter().flat_map(|of| of.facts.iter());
-        let facts = facts.map(|fact| Kind::Text(fact.clone()));
-        let values = way.values.iter().map(|of| Kind::Value(of.clone()));
-        let mut asked: Vec<Kind> = facts.chain(values).collect();
-        asked.retain(|of| matches!(of, Kind::Value(_)) || of.number().is_some());
-        asked.sort_by_key(Kind::number);
-        // A fact about two sources is in the list of each.
-        asked.dedup_by(|a, b| a.address() == b.address());
-        let given = asked.iter().filter(|of| of.given()).count() as u32;
-        let mut needs = None;
-        for of in asked {
-            let (known, new) = self.recorder.questions.of(&mut named, needs, of);
-            self.questions.extend(new);
-            named.takes(&known);
-            needs = Some(known.number);
-        }
-        self.records.push(Record {
+    }
+
+    /// The record of the request, by its number and that of its `Ask`. `learns`: what it holds is an example for others from now on.
+    fn states(
+        &mut self,
+        way: &Way,
+        told: Told<'_>,
+        (next, number): (u32, Option<u32>),
+        learns: bool,
+    ) -> Record {
+        let store = self.store;
+        let Told {
+            mut named,
+            method,
+            address,
+            headers,
+            body,
+            texts: _,
+        } = told;
+        let (needs, given) = self.chain(&mut named, way);
+        let mut record = Record {
             number: next,
             asked: number,
             sources: named.sources(),
@@ -724,6 +969,7 @@ impl Explorer<'_> {
             address,
             headers,
             body,
+            holes: Vec::new(),
             at: None,
             needs,
             given: way.given(),
@@ -736,8 +982,17 @@ impl Explorer<'_> {
                 .take(MADE_SAID)
                 .map(|of| of.words())
                 .collect(),
-        });
-        brings
+        };
+        for of in &mut record.sources {
+            let to = replied_to(&of.name).map(|(id, _)| id);
+            let mut given = way.requests.given.iter();
+            let given = given.find(|given| Some(given.id()) == to);
+            of.reply_to = given.and_then(|given| self.recorder.record_of(given.entry()));
+        }
+        let knows = |run: &Run| knows(&named, run);
+        let better = (self.examples).says(store, &mut record, knows, learns);
+        self.better.extend(better);
+        record
     }
 }
 

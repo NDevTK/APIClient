@@ -2,8 +2,10 @@
 //! keeps the list, reports what is violated, and blocks where the policy is enforced.
 
 mod framing;
+pub mod permissions;
 pub mod sandbox;
 mod source;
+mod structured;
 
 pub use framing::{Framing, Stated, Violated};
 pub use source::{Algorithm, Keyword, Source};
@@ -171,11 +173,6 @@ impl Policy {
     pub fn governs(&self, effective: &str) -> Option<&Directive> {
         let list = fallbacks(effective);
         list.iter().find_map(|name| self.directive(name))
-    }
-
-    /// Whether it says something that no part of the renderer applies: `sandbox`.
-    pub fn is_ahead(&self) -> bool {
-        self.directive("sandbox").is_some()
     }
 
     /// §6.7.2.1 "Does request violate policy?", or the response to it where `load` has its address. `own`: the address of the policy's

@@ -1,16 +1,16 @@
 //! Explores a saved document as the solver does and says how its paths ended:
-//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [visit] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
+//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [%<cookie>]... [!<gone>] [visit] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
 //! millions of units, in turns as long as the product's. What the list does not name fails, and what is only a forced path's does not leave.
 //! With a directory, the document's origin serves the files of that to every path, or with `visit` to the visit alone, and refuses whatever else the visit asks for with a 401.
-//! The memory is in megabytes. `json` has each record as a line of JSON: the work until it, and of each run of its method, address and body what it says and the
-//! sources that it is from.
+//! The memory is in megabytes, and a cookie is as `Set-Cookie` has it. `json` has each record as a line of JSON: the work until it, of each run of its method, address, headers and body what it says
+//! and the sources that it is from, and what may stand in those that say nothing; and what may stand there better, once that is known.
 
 #[path = "../../layout/tests/common/ahem.rs"]
 mod ahem;
 
 use renderer_js::store::Store;
 use renderer_page::Visit;
-use renderer_solver::record::{Body, Record, Runs};
+use renderer_solver::record::{Body, Field, Hole, Node, Record, Runs, Value, Why, Wired};
 use renderer_solver::{Answer, Came, Destination, Explorer, Reply, Waits};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -46,23 +46,95 @@ fn runs_in_json(record: &Record, runs: &Runs) -> String {
     }))
 }
 
-fn in_json(record: &Record, at: u64) -> String {
-    let body = match &record.body {
-        Some(Body::Text { runs, .. }) => runs_in_json(record, runs),
-        Some(Body::Parts(parts)) => {
-            let runs = parts
-                .iter()
-                .flat_map(|part| part.name.iter().chain(&part.value));
-            runs_in_json(record, &runs.cloned().collect())
+fn body_in_json(record: &Record, body: &Body) -> String {
+    let runs = |of: &Runs| runs_in_json(record, of);
+    match body {
+        Body::Text { kind, runs: of } => {
+            format!("{{\"type\":{},\"text\":{}}}", quoted(kind), runs(of))
         }
-        Some(Body::Bytes { .. }) | None => "null".to_owned(),
+        Body::Json { kind, nodes } => {
+            let node = |of: &Node| {
+                let name = of.name.as_ref().map_or("null".to_owned(), runs);
+                let value = match &of.value {
+                    Value::Object { count, is_open } => {
+                        format!("\"is\":\"object\",\"count\":{count},\"open\":{is_open}")
+                    }
+                    Value::List(count) => format!("\"is\":\"list\",\"count\":{count}"),
+                    Value::Leaf { kind, runs: of } => {
+                        let kind = kind.map_or("null".to_owned(), |kind| format!("\"{kind:?}\""));
+                        format!("\"is\":{kind},\"runs\":{}", runs(of))
+                    }
+                };
+                format!("{{\"depth\":{},\"name\":{name},{value}}}", of.depth)
+            };
+            let nodes = listed(nodes.iter().map(node));
+            format!("{{\"type\":{},\"nodes\":{nodes}}}", quoted(kind))
+        }
+        Body::Form { kind, entries } => {
+            let entries = listed(entries.iter().map(|of| {
+                let file = of.file.as_ref().map_or("null".to_owned(), runs);
+                let (name, value) = (runs(&of.name), runs(&of.value));
+                format!("{{\"name\":{name},\"runs\":{value},\"file\":{file}}}")
+            }));
+            format!("{{\"type\":{},\"entries\":{entries}}}", quoted(kind))
+        }
+        Body::Bytes { length } => format!("{{\"length\":{length}}}"),
+        Body::Wire { kind, form, fields } => {
+            let field = |of: &Field| {
+                let name = of.name.as_deref().map_or("null".to_owned(), quoted);
+                let value = match &of.value {
+                    Wired::Message(count) => format!("\"is\":\"message\",\"count\":{count}"),
+                    Wired::Frames(count) => format!("\"is\":\"frames\",\"count\":{count}"),
+                    Wired::Leaf { kind, runs: of } => {
+                        format!("\"is\":\"{kind:?}\",\"runs\":{}", runs(of))
+                    }
+                    Wired::Bytes(of) => format!("\"is\":\"bytes\",\"runs\":{}", runs(of)),
+                };
+                let (depth, tag) = (of.depth, of.tag);
+                format!("{{\"depth\":{depth},\"tag\":\"{tag:?}\",\"name\":{name},{value}}}")
+            };
+            let fields = listed(fields.iter().map(field));
+            format!(
+                "{{\"type\":{},\"form\":\"{form:?}\",\"fields\":{fields}}}",
+                quoted(kind)
+            )
+        }
+    }
+}
+
+/// What may stand in the place of a run without a text: its number, its kind, its name in the page's code, and why.
+fn hole_in_json(of: &Hole) -> String {
+    let (why, said) = match &of.stands.why {
+        Why::Elsewhere(said) => ("elsewhere", quoted(said)),
+        Why::Asked => ("asked", "null".to_owned()),
+        Why::Page(said) => ("page", quoted(said)),
+        Why::Server(list) => ("server", list.as_deref().map_or("null".to_owned(), quoted)),
+        Why::Made => ("made", "null".to_owned()),
     };
+    let called = of.called.as_deref().map_or("null".to_owned(), quoted);
+    let (run, kind, text) = (of.run, of.kind, quoted(&of.stands.text));
+    format!(
+        "{{\"run\":{run},\"kind\":\"{kind:?}\",\"called\":{called},\"optional\":{},\"text\":{text},\"why\":\"{why}\",\"said\":{said}}}",
+        of.is_optional
+    )
+}
+
+fn in_json(record: &Record, at: u64) -> String {
+    let body = record.body.as_ref();
+    let body = body.map_or("null".to_owned(), |body| body_in_json(record, body));
+    let holes = listed(record.holes.iter().map(hole_in_json));
     let uncalled = record.uncalled.as_deref();
     let uncalled = uncalled.map_or("null".to_owned(), quoted);
     let made_up = listed(record.made_up.iter().map(|of| quoted(of)));
     let [method, address] = [&record.method, &record.address].map(|of| runs_in_json(record, of));
+    let headers = record.headers.iter();
+    let headers = listed(headers.map(|(name, value)| {
+        let value = runs_in_json(record, value);
+        format!("[{},{value}]", quoted(name))
+    }));
+    let number = record.number;
     format!(
-        "{{\"at\":{at},\"method\":{method},\"address\":{address},\"body\":{body},\"uncalled\":{uncalled},\"made_up\":{made_up}}}"
+        "{{\"at\":{at},\"number\":{number},\"method\":{method},\"address\":{address},\"headers\":{headers},\"body\":{body},\"holes\":{holes},\"uncalled\":{uncalled},\"made_up\":{made_up}}}"
     )
 }
 
@@ -118,7 +190,7 @@ fn main() {
     let file = given.next().expect("a file");
     let (mut sources, mut files, mut most) = (Vec::new(), HashMap::new(), u64::MAX);
     let (mut directory, mut memory, mut says_json) = (None, None, false);
-    let mut is_visits_alone = false;
+    let (mut is_visits_alone, mut cookies, mut gone) = (false, Vec::new(), None);
     for given in given {
         if let Some(list) = given.strip_prefix('@') {
             let list = std::fs::read_to_string(list).expect("a list that is read");
@@ -128,6 +200,10 @@ fn main() {
             directory = Some(PathBuf::from(of));
         } else if let Some(megabytes) = given.strip_prefix('+') {
             memory = Some(megabytes.parse::<usize>().expect("a number") << 20);
+        } else if let Some(millions) = given.strip_prefix('!') {
+            gone = Some(millions.parse::<u64>().expect("a number") * 1_000_000);
+        } else if let Some(cookie) = given.strip_prefix('%') {
+            cookies.push(cookie.to_owned());
         } else if given == "json" {
             says_json = true;
         } else if given == "visit" {
@@ -150,7 +226,10 @@ fn main() {
     let mut explorer = Explorer::new(
         &store,
         &String::from_utf8_lossy(&markup),
-        &Visit::of(&sources),
+        &Visit {
+            cookies: &cookies.iter().map(String::as_str).collect::<Vec<_>>(),
+            ..Visit::of(&sources)
+        },
     );
     explorer.measures_with(Box::new(ahem::Ahem::read()));
     if let Some(memory) = memory {
@@ -159,9 +238,16 @@ fn main() {
     let (mut came, mut gaps) = (BTreeMap::new(), BTreeMap::new());
     let mut asked = BTreeSet::new();
     let (mut ended, mut thrown) = (0, 0);
-    let (mut taken, mut done, mut count) = (0, 0, 0);
+    let (mut taken, mut done, mut count, mut times) = (0, 0, 0, 0);
+    let mut end = "the work that it was given is done";
     while done < most {
         taken += 1;
+        if gone.is_some_and(|each| done >= each * (times + 1)) {
+            times += 1;
+            // No world has room in so little, so each that waits is made again.
+            explorer.limit(1);
+            explorer.limit(memory.unwrap_or(usize::MAX));
+        }
         let waits = explorer.turn(QUANTUM);
         done += explorer.spent();
         let asks = explorer.asks();
@@ -176,7 +262,7 @@ fn main() {
             *gaps.entry(end.gap.unwrap_or("none")).or_insert(0) += 1;
         }
         if waits == Waits::Full {
-            println!("its paths take all memory at {done}");
+            end = "its paths take all memory";
             break;
         }
         for ask in asks {
@@ -204,12 +290,13 @@ fn main() {
                 _ if is_shown => Answer::Failed,
                 Some(file) => {
                     let body = std::fs::read(&file).expect("a file that is read");
+                    let kind = file.to_string_lossy().into_owned();
                     let path = address.split('?').next().unwrap_or_default();
                     asked.insert(path.to_owned());
                     if is_sent {
                         came.insert(path.to_owned(), file);
                     }
-                    reply(200, kind_of(path), body)
+                    reply(200, kind_of(&kind), body)
                 }
                 None if directory.is_some() && address.starts_with(&origin) => {
                     let says = b"{\"detail\":\"Not authenticated\"}".to_vec();
@@ -230,6 +317,7 @@ fn main() {
             println!("threw {threw}, on the visit: {is_visits}");
         }
         if is_idle {
+            end = "nothing is left that leads anywhere";
             break;
         }
         explorer.questions.clear();
@@ -242,6 +330,10 @@ fn main() {
             let needs = record.needs.map_or(0, |last| last + 1);
             let (method, address) = (whole(&record.method), whole(&record.address));
             println!("record at {done}: {method} {address}, {needs} questions so far");
+        }
+        for better in explorer.better.drain(..).filter(|_| says_json) {
+            let (record, hole) = (better.record, hole_in_json(&better.hole));
+            println!("{{\"better\":{record},\"at\":{done},\"hole\":{hole}}}");
         }
     }
     println!(
@@ -261,5 +353,6 @@ fn main() {
     if says_json {
         say_functions(&store, &explorer.called, &came);
     }
+    println!("it ended as {end}");
     println!("{count} records, {done} work");
 }

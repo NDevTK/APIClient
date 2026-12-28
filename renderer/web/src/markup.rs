@@ -18,6 +18,7 @@ use crate::svg_load;
 use crate::tree::{self, Mode, PIECE};
 use crate::window;
 use crate::xml_markup;
+use renderer_base::Work;
 use renderer_content::store::Name;
 use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
@@ -200,6 +201,36 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// The same of what the browser itself writes into an element of its own document: a short text without scripts, which nobody else is told of.
+pub fn of_browser(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    context: Ref<Node>,
+    text: &str,
+) -> Ref<Node> {
+    let store = interpreter.store;
+    let start = Start {
+        document: mem.get(context).owner(),
+        scripting: false,
+        keeps_mode: true,
+        shadow_roots: false,
+    };
+    let parser = html(interpreter).fragment(store, mem, context, start);
+    let text = text::of_str(mem, text);
+    Parser::feed(mem, parser, text);
+    Parser::close(mem, parser);
+    let work = &mut Work::new(u32::MAX);
+    let rest = html(interpreter).parse(store, mem, parser, work);
+    debug_assert!(
+        matches!(rest, Rest::Done),
+        "the text is short and has no script"
+    );
+    for new in Parser::take_made(mem, parser) {
+        element::made(interpreter, mem, new);
+    }
+    Parser::root(mem, parser)
+}
+
 /// HTML §8.5.1 The DOMParser interface.
 pub const PARSES: &[Built] = &[
     does(NEW, |call| {
@@ -345,6 +376,14 @@ pub fn contextual(
         node::element(s.interpreter.store, s.mem, document, name, Ref::NONE, 0)
     });
     fragment(s, Gives::Contextual, [context, r], 0, into, false)
+}
+
+/// What the argument `given` of `execCommand` makes for `insertHTML`, in the context of a body: CreateFragmentFromMarkup. Its scripts do not run.
+pub fn for_edits(s: &mut Step<'_, '_>, given: usize, into: usize) -> Next {
+    let document = window::document(s.interpreter, s.mem);
+    let name = QName::html(Name::BODY);
+    let context = node::element(s.interpreter.store, s.mem, document, name, Ref::NONE, 0);
+    fragment(s, Gives::Inner, [context, document], given, into, false)
 }
 
 /// The body element that stands for a context that markup cannot have.

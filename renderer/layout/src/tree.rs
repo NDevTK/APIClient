@@ -14,7 +14,7 @@ mod parts;
 
 use crate::counters::{Begun, Counters, Passed};
 use crate::drawing::{self, Port};
-use crate::fields::{self, Control, Drawn, Field, Held, Part as ControlPart, PartName, Rows, Wide};
+use crate::fields::{self, Control, Drawn, Field, Held, Part as ControlPart, Rows, Wide};
 use crate::flow::Layouter;
 use crate::fragment::Way;
 use crate::lines::{Faces, There};
@@ -22,8 +22,8 @@ use crate::lists;
 use crate::stops::TAB;
 use crate::store::{BoxId, Contents, One};
 use crate::style::{
-    BoxStyle, Collapse, Family, Float, Inner, Length, Outer, Overflow, PageFace, PageFaces, Side,
-    Size, Styled, TextStyle, ellipsis, word,
+    BoxStyle, Collapse, Family, Float, Inner, ItemStyle, Length, Outer, Overflow, PageFace,
+    PageFaces, Side, Size, Styled, TextStyle, ellipsis, word,
 };
 use crate::table::model::{Span, Table};
 use crate::unit::LayoutUnit;
@@ -33,6 +33,7 @@ use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use renderer_css::counter_style::{CounterStyles, Mark};
+use renderer_css::motion;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolver::rows;
 use renderer_css::style::Style;
@@ -165,6 +166,19 @@ impl Natural {
         }
     }
 
+    /// That of an element with this zoom.
+    pub fn times(self, zoom: f64) -> Natural {
+        let times = |side: LayoutUnit| match zoom == 1.0 {
+            true => side,
+            false => LayoutUnit::of(side.float() * zoom as f32),
+        };
+        Natural {
+            size: self.size.map(|side| side.map(times)),
+            above: self.above.map(times),
+            ..self
+        }
+    }
+
     /// The sign that an image is missing.
     pub fn broken() -> Natural {
         Natural {
@@ -270,10 +284,18 @@ pub trait Source {
     fn has_letter(&mut self, element: Ref<Node>) -> bool;
     /// The style of that, whose text is in an element that has the other style.
     fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style>;
-    /// The style of a part of a control, by the name of its pseudo-element, in a box that has the other style.
-    fn part(&mut self, element: Ref<Node>, name: PartName, around: &Arc<Style>) -> Arc<Style>;
+    /// The style of a part of a control in a box that has the other style.
+    fn part(&mut self, element: Ref<Node>, part: &ControlPart, around: &Arc<Style>) -> Arc<Style>;
+    /// What is in the box of a control that is `Control::Parts`, or beside the text of one that is written in.
+    fn holds(&mut self, _: Ref<Node>) -> Vec<Held> {
+        Vec::new()
+    }
     /// The size of what an element that is replaced shows.
     fn natural(&mut self, element: Ref<Node>) -> Natural;
+    /// Whether a line stands in an element though it has none: LayoutBlock::HasLineIfEmpty of a host of edits.
+    fn has_line(&self, _: Ref<Node>) -> bool {
+        false
+    }
     /// None for an element that shows an image or waits for one, or is no `img`.
     fn missing(&mut self, _: Ref<Node>) -> Option<Missing> {
         None
@@ -297,6 +319,8 @@ pub struct Shown {
     pub kids: Vec<Option<ShownId>>,
     /// What the part of a control is drawn as, where that is not what the element is.
     pub drawn: Option<Drawn>,
+    /// See `Part::number`.
+    pub number: u32,
 }
 
 /// The name of a `Shown`: an element, and which of those that are made with its box, its own the first.
@@ -947,6 +971,8 @@ pub fn places(units: &[u16], style: &TextStyle, count: u32) -> Vec<u32> {
 /// What was found of a drawing, and the node in it that is next.
 struct Looks {
     next: Option<Ref<Node>>,
+    /// Where the walk is in an element that hides what is in it (`motion::hides`): the node behind it, if there is one in the drawing.
+    hidden: Option<Option<Ref<Node>>>,
     texts: Vec<(One<TextStyle>, Vec<u16>)>,
     foreign: Vec<(Ref<Node>, Port)>,
 }
@@ -987,6 +1013,12 @@ const REPLACED: [&str; 12] = [
     "audio", "canvas", "embed", "iframe", "img", "input", "meter", "object", "progress", "select",
     "textarea", "video",
 ];
+
+/// See `Builder::editing`: the box with its lines, and the style of the placeholder where that is seen.
+struct Editing {
+    lines: (BoxId, Vec<Option<ShownId>>),
+    placeholder: Option<Arc<Style>>,
+}
 
 impl Builder {
     /// Makes those of a document, all but those that stand among `boxes`, whom each change was told of.
@@ -1130,6 +1162,7 @@ impl Builder {
             of,
             kids: Vec::new(),
             drawn: None,
+            number: 0,
         });
         ShownId {
             of,
@@ -1142,9 +1175,10 @@ impl Builder {
         Arc::make_mut(&mut row.shown)[shown.part as usize].kids = kids;
     }
 
-    fn set_drawn(&mut self, shown: ShownId, drawn: Option<Drawn>) {
+    fn is_part(&mut self, shown: ShownId, drawn: Option<Drawn>, number: u32) {
         let row = self.boxes.rows.entry(shown.of, Row::default);
-        Arc::make_mut(&mut row.shown)[shown.part as usize].drawn = drawn;
+        let own = &mut Arc::make_mut(&mut row.shown)[shown.part as usize];
+        (own.drawn, own.number) = (drawn, number);
     }
 
     /// Whether it is the body that says how the window scrolls: the first of the root.
@@ -1207,7 +1241,7 @@ impl Builder {
         };
         let mut foreign = Vec::new();
         if source.mem().get(r).name() == QName::svg(Name::SVG) {
-            match self.drawing(source, contents, r, work) {
+            match self.drawing(source, contents, (r, &style), work) {
                 Poll::Ready(found) => foreign = found,
                 Poll::Pending => return Poll::Pending,
             }
@@ -1284,7 +1318,7 @@ impl Builder {
             _ if has_foreign => {
                 let mut listed: Vec<_> = foreign.iter().rev().map(|(of, _)| *of).collect();
                 let drawing = Drawing {
-                    natural: source.natural(r),
+                    natural: source.natural(r).times(style.zoom),
                     styled,
                     ports: foreign,
                     kids: Vec::new(),
@@ -1324,6 +1358,17 @@ impl Builder {
                         natural
                     }
                     Some(Control::Text { units, field }) => {
+                        let is_written = matches!(field.wide, Wide::Columns(_));
+                        let held = match is_written {
+                            true => source.holds(r),
+                            false => Vec::new(),
+                        };
+                        if !held.is_empty() {
+                            contents.styles.block(&mut styled);
+                            let of = (r, &style, &styled);
+                            self.beside((source, contents), of, (units, field), held);
+                            return Poll::Ready(());
+                        }
                         self.field(source, contents, (r, &style, &styled), units, field);
                         return Poll::Ready(());
                     }
@@ -1332,13 +1377,19 @@ impl Builder {
                         self.file((source, contents), of, (button, names));
                         return Poll::Ready(());
                     }
+                    Some(Control::Parts) => {
+                        let held = source.holds(r);
+                        contents.styles.block(&mut styled);
+                        self.parts((source, contents), (r, &style, &styled), held);
+                        return Poll::Ready(());
+                    }
                     Some(Control::Choice(all)) => {
                         self.choice(contents, (r, &style, &styled), all);
                         return Poll::Ready(());
                     }
                 };
                 let shown = self.show(Some(&style), r);
-                let content = Content::Replaced(natural, Vec::new());
+                let content = Content::Replaced(natural.times(style.zoom), Vec::new());
                 self.deliver(contents, content, &styled, shown, r);
                 return Poll::Ready(());
             }
@@ -1384,11 +1435,7 @@ impl Builder {
         if name.is_html() && tag == "optgroup" {
             let label = fields::attribute(source.store(), source.mem(), r, "label");
             let label = Held::Text(label.unwrap_or_default().encode_utf16().collect());
-            let label = ControlPart {
-                name: (Pseudo::OptgroupLabel, ""),
-                drawn: None,
-                holds: vec![label],
-            };
+            let label = ControlPart::new((Pseudo::OptgroupLabel, ""), vec![label]);
             self.hold((source, contents), vec![Held::Part(label)]);
         }
         Poll::Ready(())
@@ -1402,18 +1449,19 @@ impl Builder {
         }
     }
 
-    /// Notes the texts in an `svg`, whose faces are asked for with those of the lines. Who paints them places them: `renderer-svg`. Gives the
-    /// `foreignObject`s in it that are rendered.
+    /// Has the elements in an `svg` have their styles, by which their animations begin, and notes the texts, whose faces are asked for with
+    /// those of the lines. Who paints them places them: `renderer-svg`. Gives the `foreignObject`s in it that are rendered.
     fn drawing(
         &mut self,
         source: &mut dyn Source,
         contents: &mut Contents,
-        r: Ref<Node>,
+        (r, style): (Ref<Node>, &Style),
         work: &mut Work,
     ) -> Poll<Vec<(Ref<Node>, Port)>> {
         let begins = || {
             Box::new(Looks {
                 next: node::after(source.mem(), r, r).map(|next| next.0),
+                hidden: motion::hides(source.store(), source.mem(), r, style).then_some(None),
                 texts: Vec::new(),
                 foreign: Vec::new(),
             })
@@ -1450,6 +1498,7 @@ impl Builder {
         let mem = source.mem();
         let of = mem.get(at);
         let foreign = QName::svg(source.store().name("foreignObject"));
+        looks.hidden = looks.hidden.filter(|behind| *behind != Some(at));
         if of.is_a(Kind::Element) && of.name() == foreign {
             let next = node::behind(mem, root, at).map(|next| next.0);
             let Poll::Ready(port) = self.stands(source, contents, (root, at), work) else {
@@ -1461,6 +1510,17 @@ impl Builder {
         }
         let next = node::after(mem, root, at).map(|next| next.0);
         let parent = of.parent();
+        if of.is_a(Kind::Element) {
+            if looks.hidden.is_none() {
+                let Poll::Ready(style) = source.style(at, work) else {
+                    return Poll::Pending;
+                };
+                let behind = || node::behind(source.mem(), root, at).map(|next| next.0);
+                looks.hidden = motion::hides(source.store(), source.mem(), at, &style).then(behind);
+            }
+            looks.next = next;
+            return Poll::Ready(());
+        }
         let name = mem.get(parent).name();
         let tag = source.store().text(name.local()).to_string();
         let is_text = matches!(of.kind(), Kind::Text | Kind::CDataSection)
@@ -1640,9 +1700,7 @@ impl Builder {
         );
         let shown = self.show(Some(&style), r);
         if is_inline || word(&item, "list-style-position") == "inside" {
-            let own = contents
-                .styles
-                .own(lists::inside(mark, text.font.size.get()));
+            let own = contents.styles.own(lists::inside(mark, &text));
             let run = self.run();
             run.put(Item::Open(own, text.clone()), Some(shown), Ref::NONE);
             run.put_marker(&shows, &text, shown);
@@ -1678,7 +1736,7 @@ impl Builder {
         of: Missing,
     ) {
         /// The sides of the least frame that has the sign in it.
-        const FRAMED: i32 = 18;
+        const FRAMED: f32 = 18.0;
         let mut own = BoxStyle::clone(&styled.own);
         let is_said = |size: &Size| *size != Size::Auto;
         if self.is_quirky {
@@ -1692,7 +1750,7 @@ impl Builder {
         let has_size = said == 2 || said == 1 && own.ratio.is_some();
         let is_framed = has_size && (self.is_quirky || !of.has_alt);
         let is_less = |size: &Size| match size {
-            Size::Of(Length::Of(size)) => *size < LayoutUnit::whole(FRAMED),
+            Size::Of(Length::Of(size)) => *size < LayoutUnit::of(FRAMED * styled.own.zoom.get()),
             _ => false,
         };
         let is_small = own.size.iter().any(is_less);
@@ -1718,7 +1776,7 @@ impl Builder {
             let sign = contents.put(BoxNode {
                 style: own,
                 text: styled.text.clone(),
-                content: Content::Replaced(Natural::broken(), Vec::new()),
+                content: Content::Replaced(Natural::broken().times(style.zoom), Vec::new()),
                 field: None,
                 span: None,
             });
@@ -1761,15 +1819,30 @@ impl Builder {
         self.deliver(contents, content, &styled, shown, r);
     }
 
-    /// A control with a text in it, which is that of the page or its placeholder.
+    /// A control with a text in it.
     fn field(
         &mut self,
         source: &mut dyn Source,
         contents: &mut Contents,
-        (r, style, styled): (Ref<Node>, &Arc<Style>, &Styled),
-        mut units: Vec<u16>,
+        of: (Ref<Node>, &Arc<Style>, &Styled),
+        units: Vec<u16>,
         field: Field,
     ) {
+        let (r, style, styled) = of;
+        let shown = self.show(Some(style), r);
+        let made = self.editing((source, contents), of, units, &field);
+        let held = (styled, made.placeholder);
+        self.put_field(contents, (made.lines, field), held, shown, r);
+    }
+
+    /// The box with the text of a control, which is that of the page or its placeholder.
+    fn editing(
+        &mut self,
+        (source, contents): (&mut dyn Source, &mut Contents),
+        (r, style, styled): (Ref<Node>, &Arc<Style>, &Styled),
+        mut units: Vec<u16>,
+        field: &Field,
+    ) -> Editing {
         let shown = self.show(Some(style), r);
         let (mut own, mut text) = (shown, styled.text.clone());
         // One that is written in shows its text as far as it goes, and so does its placeholder.
@@ -1789,7 +1862,10 @@ impl Builder {
             }
         }
         if field.rows == Rows::Own {
-            text = contents.styles.text(fields::in_line(&text));
+            text = contents.styles.text(match field.wide {
+                Wide::Columns(_) => fields::written(&text),
+                _ => fields::in_line(&text),
+            });
         }
         // What is written in goes under its padding, in a line of its own, and the label of a button does not.
         let cuts = match field {
@@ -1803,10 +1879,18 @@ impl Builder {
         let inside = contents.styles.own(BoxStyle {
             ellipsis: sign,
             overflow: [cuts; 2],
+            // Where it stands in a row it has what the others leave, and is no wider for a long text.
+            least: [Size::Of(Length::ZERO), Size::Auto],
+            item: ItemStyle {
+                grow: Float::of(1.0),
+                ..ItemStyle::default()
+            },
             ..BoxStyle::anonymous()
         });
-        let new = self.lines_of(contents, inside, &text, &[&units], own);
-        self.put_field(contents, (new, field), (styled, held), shown, r);
+        Editing {
+            lines: self.lines_of(contents, inside, &text, &[&units], own),
+            placeholder: held,
+        }
     }
 
     /// A select, which shows the first of the texts.
@@ -1830,8 +1914,11 @@ impl Builder {
         let new = self.lines_of(contents, inside, &text, &[first], shown);
         let field = Field {
             wide: Wide::As(widest),
+            rows: match word(style, "appearance") {
+                "none" => Rows::Own,
+                _ => Rows::Letters(2),
+            },
             is_middle: true,
-            ..Field::default()
         };
         self.put_field(contents, (new, field), (styled, None), shown, r);
     }
@@ -1991,8 +2078,14 @@ impl Builder {
         (mut filled, placed): (Filled, Ref<Node>),
         mut field: Option<Field>,
     ) {
-        let is_empty = filled.kids.is_empty() && !filled.run.is_lines();
-        if filled.marker.is_some() && is_empty && filled.run.lines.items.is_empty() {
+        let is_item = filled.marker.is_some() && filled.run.lines.items.is_empty();
+        let has_line = || {
+            let is_table = filled.styled.own.inner == Inner::Table;
+            !is_table && !placed.is_none() && source.has_line(element)
+        };
+        // An inline box alone has a line, but none with a height.
+        let is_empty = filled.kids.is_empty() && !filled.run.is_filled;
+        if is_empty && (is_item || has_line()) {
             // As in Chrome 159 an item without anything in it has a line that its marker stands on.
             filled.run.put_break(shown, Ref::NONE, [false; 2]);
         }
@@ -2085,7 +2178,7 @@ impl Builder {
         let mut style = styled.own.clone();
         // As in Chrome 159 a button that scrolls goes by its last line all the same, and a text area only where it does not.
         let source = field.as_ref().map(|field| match field.rows {
-            Rows::Own => style.source.or(Some(1)),
+            Rows::Own | Rows::Letters(_) => style.source.or(Some(1)),
             Rows::Lines(_) => (!style.scrolls()).then_some(1),
             Rows::Items(_) => style.source,
         });

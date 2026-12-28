@@ -1,30 +1,32 @@
 //! What a renderer says of a page, as the solver panel's rows. The renderer states facts; what class a record is of, whose part in
 //! it an attacker has, and what its address names, is read from them here.
-//!
-//! Residual: the parts of a body that a source gave are shown as their examples, without what they are. The reader of a body's
-//! structure (zone/src/sent_body.rs) is to say which units each value stands for. It shows as a field of a JSON body that a send
-//! does not offer to fill from its source.
-//! Residual: what a path was asked is shown as whether its texts give all the answers, and not as the questions. The panel's detail
-//! of a record gets them as a list of its own. It shows as a record that says "forced" and not what for.
 
 use apiclient_messages::Credentials;
 use apiclient_messages::records::{
-    Bound, Class, Content, Finding, Kept, Key, Record, Run, SourceOf, Step,
+    self, Bound, Class, Content, Finding, Form, Holds, Key, Place, Record, Run, SourceOf, Step,
+    Tag, Value,
 };
 use apiclient_view::attack;
+use apiclient_view::body::{
+    ByteSpan, Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue, Wire, WireKind,
+};
 use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
 use apiclient_view::surface::{
-    ApiRow, AttackerPart, AttackerRoots, Construct, Domain, Example, FindingRow, Header,
-    InputClass, LeftRequest, Location, Param, PartKind, Provenance, RecordClass, RequestPart,
-    SentHere, SourceInput, UrlAuthority,
+    ApiRow, AttackerPart, AttackerRoots, Body, BodyContent, Construct, Domain, Example, FindingRow,
+    Header, InputClass, LeftRequest, Location, Param, PartKind, Provenance, RecordClass, RequestOf,
+    RequestPart, SentHere, SourceInput, UrlAuthority,
 };
-use apiclient_view::unknown::{How, Read, Span, Unknown, spelled};
+use apiclient_view::unknown::{Read, Span, Stands, Unknown, Why, spelled};
 use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{groups, operation, sent_body};
 use crypto::digest::EvpMd;
+use csp::sandbox::Flags;
 use fetch_metadata::Destination;
 use std::collections::BTreeSet;
+
+use super::questions::{Told, how};
+use crate::wire_body;
 
 /// The page that is solved, by the zone's record of it.
 pub struct Solved<'a> {
@@ -97,6 +99,8 @@ fn step(of: &Step) -> attack::Step {
             }
         }
         Step::Click { on } => act(attack::Gesture::Click, on),
+        Step::Type { on, text } => act(attack::Gesture::Type(Some(text.to_string())), on),
+        Step::Choose { on, text } => act(attack::Gesture::Choose(text.to_string()), on),
         Step::Press { on, key } => {
             let key = match key {
                 Key::Enter => attack::Key::Enter,
@@ -120,6 +124,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         Step::Open { address, name, .. } => Some(name.as_ref().unwrap_or(address).to_string()),
         _ => None,
     });
+    let sandbox = Flags::held(finding.sandbox);
     FindingRow {
         partition: page.partition.to_owned(),
         identity: identity(Kind::Finding, &fields),
@@ -147,21 +152,41 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         } else {
             Vec::new()
         },
-        policies: finding.policies.iter().map(|of| of.to_string()).collect(),
+        is_apart: sandbox.is_alone(),
+        is_silent: !sandbox.may_show_dialogs(),
         attack,
     }
 }
 
 fn is_attackers(source: &SourceOf) -> bool {
-    source.class != Class::Other
+    matches!(source.class, Class::Attacker | Class::Address)
 }
 
 /// The names on the way that a JSON pointer (RFC 6901) goes.
-fn way(pointer: &str) -> Vec<String> {
+pub fn way(pointer: &str) -> Vec<String> {
     let names = pointer.split('/').skip(1);
     names
         .map(|name| name.replace("~1", "/").replace("~0", "~"))
         .collect()
+}
+
+/// The name of the cookie that the place is in, where the source is the page's cookies: RFC 6265 §4.2.1 has a `;` between two.
+fn cookie_at(source: &SourceOf, place: &Place) -> Option<String> {
+    let held = source.texts.as_ref().map(|of| &of.held)?;
+    let units: Vec<u16> = held.begin.encode_utf16().collect();
+    let (from, to) = (place.from as usize, place.to as usize);
+    if &*source.name != "document.cookie" || held.behind.is_some() || to > units.len() || from > to
+    {
+        return None;
+    }
+    let is_end = |unit: &u16| *unit == u16::from(b';');
+    let begin = units[..from]
+        .iter()
+        .rposition(is_end)
+        .map_or(0, |at| at + 1);
+    let pair = String::from_utf16_lossy(&units[begin..to]);
+    let (name, value) = pair.split_once('=')?;
+    (!value.contains(';')).then(|| name.trim_start().to_owned())
 }
 
 /// What a part that is not the page's own was read from.
@@ -177,12 +202,11 @@ fn unknown(record: &Record, run: &Run) -> Option<Unknown> {
         of.add(Read {
             source: source.name.to_string(),
             is_attackers: is_attackers(source),
-            path: place.path.as_deref().map(way).unwrap_or_default(),
-            how: match place.kept {
-                Kept::Same => How::Same,
-                Kept::Decoded => How::Decoded,
-                Kept::Made => How::Made,
+            path: match &place.path {
+                Some(path) => way(path),
+                None => cookie_at(source, place).into_iter().collect(),
             },
+            how: how(&place.kept),
         });
     }
     Some(of)
@@ -210,9 +234,24 @@ fn attackers<'r>(record: &'r Record, runs: impl IntoIterator<Item = &'r Run>) ->
 /// The text as one part: the page's own, or what was read from all that its unknown parts were.
 fn one(spans: &[Span]) -> Span {
     let unknowns: Vec<&Unknown> = spans.iter().filter_map(|of| of.unknown.as_ref()).collect();
+    let text: Option<String> = spans.iter().map(|of| of.text.as_deref()).collect();
+    let stands = || {
+        let part = |of: &Span| {
+            let own = of.text.clone();
+            own.or_else(|| Some(of.stands.as_ref()?.text.clone()))
+        };
+        let why = spans.iter().filter_map(|of| of.stands.as_ref());
+        Some(Stands {
+            text: spans.iter().map(part).collect::<Option<String>>()?,
+            why: why.map(|of| of.why.clone()).max()?,
+        })
+    };
     Span {
-        text: spans.iter().map(|of| of.text.as_deref()).collect(),
+        stands: text.is_none().then(stands).flatten(),
+        text,
         unknown: (!unknowns.is_empty()).then(|| Unknown::of(unknowns)),
+        called: spans.iter().find_map(|of| of.called.clone()),
+        is_optional: spans.iter().any(|of| of.is_optional),
     }
 }
 
@@ -222,14 +261,13 @@ struct Address {
     params: Vec<Param>,
 }
 
-fn address(record: &Record, provenance: Provenance) -> Address {
+fn address(all: &[Span], provenance: Provenance) -> Address {
     let mut spans = Vec::new();
     // The query cut into its fields.
     let mut query: Option<Vec<Vec<Span>>> = None;
     // An unknown that holds the `?` says no more of what is behind it: all of the address stands as it is.
     let mut is_whole = false;
-    for run in record.address.iter() {
-        let of = span(record, run);
+    for of in all.iter().cloned() {
         if query.is_none() {
             let cut = of.text.as_deref().and_then(|text| text.split_once('?'));
             let Some((path, behind)) = cut.filter(|_| of.unknown.is_none() && !is_whole) else {
@@ -300,6 +338,7 @@ fn without_values(spans: Vec<Span>) -> Vec<Span> {
             all.push(Span {
                 text: None,
                 unknown: Some(Unknown::default()),
+                ..Span::default()
             });
         }
         if !own.is_empty() {
@@ -323,6 +362,7 @@ fn put(fields: &mut Vec<Vec<Span>>, text: &str, unknown: Option<&Unknown>) -> bo
         field.push(Span {
             text: Some(part.to_owned()),
             unknown: unknown.cloned(),
+            ..Span::default()
         });
     }
     is_last
@@ -336,6 +376,14 @@ fn param(field: &[Span], provenance: Provenance) -> Option<Param> {
     (!name.is_empty()).then(|| Param {
         name: name.to_owned(),
         location: Location::Query,
+        is_optional: of.is_optional,
+        stands: of.stands.map(|of| Stands {
+            text: of
+                .text
+                .split_once('=')
+                .map_or(String::new(), |(_, value)| value.to_owned()),
+            why: of.why,
+        }),
         unknown: of.unknown,
         examples: vec![Example {
             text: value.to_owned(),
@@ -371,7 +419,25 @@ fn credentials(of: &Credentials) -> &'static str {
     }
 }
 
-pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> ApiRow {
+/// The requests that values of it came of the replies to.
+fn replies(record: &Record, told: &Told) -> Vec<(String, RequestOf)> {
+    let runs = record.runs();
+    let read: BTreeSet<u32> = (runs.iter())
+        .flat_map(|run| run.from.iter().map(|place| place.source))
+        .collect();
+    let read = read
+        .into_iter()
+        .filter_map(|source| record.sources.get(source as usize));
+    let of = read.filter_map(|of| {
+        let record = of.reply_to?;
+        let row = told.row_of(record)?;
+        Some((of.name.to_string(), RequestOf { record, row }))
+    });
+    of.collect()
+}
+
+/// `told`: what the paths of its document were asked.
+pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told: &Told) -> ApiRow {
     let is_forced = record.given > 0;
     let is_own = record.sources.iter().all(|of| of.is_visits);
     let provenance = match (is_forced, is_own) {
@@ -379,35 +445,28 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
         (false, false) => Provenance::Derived,
         (false, true) => Provenance::Observed,
     };
-    let mut address = address(record, provenance);
+    let mut parts = spans(record).into_iter();
+    let mut take = |runs: &[Run]| -> Vec<Span> { parts.by_ref().take(runs.len()).collect() };
+    let method = one(&take(&record.method));
+    let whole_address = take(&record.address);
+    let headers = record.headers.iter().map(|of| Header {
+        name: of.name.to_string(),
+        value: take(&of.value),
+    });
+    let headers: Vec<Header> = headers.collect();
+    let body_spans: Vec<Span> = parts.collect();
+    let mut address = address(&whole_address, provenance);
     if provenance == Provenance::Forced {
         address.spans = without_values(address.spans);
     }
-    let spans = |runs: &[Run]| -> Vec<Span> { runs.iter().map(|run| span(record, run)).collect() };
-    let method = one(&spans(&record.method));
     // One that is not known may be any.
     let is_safe = method.unknown.is_none() && method_is_safe(&method.spelled());
-    let headers = record.headers.iter().map(|of| Header {
-        name: of.name.to_string(),
-        value: spans(&of.value),
-    });
-    let body = record.body.as_ref().map(|body| match body {
-        Content::Text { kind, runs } => sent_body::read(
-            Some(&**kind).filter(|of| !of.is_empty()),
-            whole(runs).as_bytes(),
-        ),
-        Content::Parts { .. } => sent_body::read(Some("multipart/form-data"), b""),
-        Content::Bytes { .. } => sent_body::read(None, b"\0"),
-    });
-    let body_runs: Vec<&Run> = match &record.body {
-        Some(Content::Text { runs, .. }) => runs.iter().collect(),
-        Some(Content::Parts { parts }) => {
-            let of = parts.iter();
-            of.flat_map(|part| part.name.iter().chain(part.value.iter()))
-                .collect()
-        }
-        _ => Vec::new(),
-    };
+    let body = record
+        .body
+        .as_ref()
+        .map(|body| read_body(record, body, &body_spans));
+    let runs = record.runs();
+    let body_runs = &runs[runs.len() - body_spans.len()..];
     let in_headers = record.headers.iter().filter_map(|of| {
         let names = attackers(record, of.value.iter());
         (!names.is_empty()).then(|| (of.name.to_string(), names))
@@ -450,8 +509,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
     let is_same = resolved
         .as_ref()
         .map(|url| url.origin().to_string() == page.partition);
-    let shape = spelled(&spans(&record.address));
-    let body_spans: Vec<Span> = body_runs.iter().map(|run| span(record, run)).collect();
+    let shape = spelled(&whole_address);
     let (spelled_method, body_shape) = (method.spelled(), spelled(&body_spans));
     let mut names: Vec<&[u8]> = record.headers.iter().map(|of| of.name.as_bytes()).collect();
     names.sort_unstable();
@@ -484,6 +542,10 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
         provenance,
         made_up: record.made_up.iter().map(|of| of.to_string()).collect(),
         uncalled: record.uncalled.as_ref().map(|of| of.to_string()),
+        strays: record.sources.iter().filter(|of| !of.is_visits).count() as u32 + record.given,
+        asked: told.trail(record.needs),
+        made: None,
+        replies: replies(record, told),
         door: match asked.map(|asked| asked.destination) {
             Some(Destination::None) | None => "fetch".to_owned(),
             Some(destination) => destination.name().to_owned(),
@@ -513,7 +575,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
                 .collect(),
         ),
         params: address.params,
-        headers: headers.collect(),
+        headers,
         body,
         sent_here: SentHere::default(),
         sightings: 1,
@@ -524,10 +586,196 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
     row
 }
 
-fn span(record: &Record, run: &Run) -> Span {
-    Span {
-        text: run.text.as_ref().map(|text| text.to_string()),
-        unknown: unknown(record, run),
+/// Its runs by their numbers, those that no path had with what may stand there.
+fn spans(record: &Record) -> Vec<Span> {
+    let mut holes = record.holes.iter().peekable();
+    let span = |(i, run): (u32, &Run)| {
+        while holes.next_if(|of| of.run < i).is_some() {}
+        let hole = holes.next_if(|of| of.run == i && run.text.is_none());
+        Span {
+            text: run.text.as_ref().map(|text| text.to_string()),
+            unknown: unknown(record, run),
+            is_optional: hole.is_some_and(|of| of.optional),
+            called: hole.and_then(|of| of.called.as_ref().map(|name| name.to_string())),
+            stands: hole.map(|of| Stands {
+                text: of.text.to_string(),
+                why: match &of.why {
+                    records::Why::Elsewhere { said } => Why::Elsewhere(said.to_string()),
+                    records::Why::Asked => Why::Asked,
+                    records::Why::Page { said } => Why::Page(said.to_string()),
+                    records::Why::Server { list } => {
+                        Why::Server(list.as_ref().map(|list| list.to_string()))
+                    }
+                    records::Why::Made => Why::Made,
+                },
+            }),
+        }
+    };
+    (0..).zip(record.runs()).map(span).collect()
+}
+
+fn leaf_kind(of: &records::Kind) -> LeafKind {
+    match of {
+        records::Kind::Text => LeafKind::String,
+        records::Kind::Number => LeafKind::Number,
+        records::Kind::Truth => LeafKind::Boolean,
+        records::Kind::Null => LeafKind::Null,
+        records::Kind::Json => LeafKind::Json,
+    }
+}
+
+/// The structure of a body, of whose runs these are the parts.
+fn read_body(record: &Record, body: &Content, parts: &[Span]) -> Body {
+    let first = record.runs().len() - parts.len();
+    let kind_at = |at: usize| {
+        let of = record.holes.iter().find(|of| of.run as usize == at);
+        of.map(|of| leaf_kind(&of.kind))
+    };
+    let mut at = 0;
+    let mut take = |runs: &[Run]| {
+        at += runs.len();
+        (first + at - runs.len(), parts[at - runs.len()..at].to_vec())
+    };
+    let node = |depth: usize, name: Option<Name>, value: NodeValue| Node {
+        depth,
+        name,
+        wire: None,
+        member: None,
+        packed: Vec::new(),
+        may_be_text: None,
+        value,
+        is_open: false,
+        submitter: false,
+        filename: None,
+        content_type: None,
+    };
+    let leaf = |kind, example_kind, spans| {
+        NodeValue::Leaf(Box::new(Leaf {
+            kind,
+            example_kind,
+            spans,
+            domain: Domain::default(),
+            others: Vec::new(),
+        }))
+    };
+    let named = |(_, spans): (usize, Vec<Span>)| {
+        let is_own = spans.iter().all(|of| of.unknown.is_none());
+        Name {
+            text: spans.iter().filter_map(|of| of.text.as_deref()).collect(),
+            spans: if is_own { Vec::new() } else { spans },
+        }
+    };
+    let bytes = |spans: Vec<Span>| {
+        let span = |of: Span| {
+            // Each unit of what is known is a byte.
+            let known = of
+                .text
+                .as_deref()
+                .map(|of| of.chars().map(|c| c as u8).collect::<Vec<u8>>());
+            ByteSpan {
+                length: known.as_ref().map_or(0, |of| of.len() as u64),
+                bytes: known,
+                unknown: of.unknown,
+                domain: Domain::default(),
+            }
+        };
+        spans.into_iter().map(span).collect::<Vec<_>>()
+    };
+    let (kind, encoding, nodes) = match body {
+        Content::Text { kind, runs } => {
+            return sent_body::read(
+                Some(&**kind).filter(|of| !of.is_empty()),
+                whole(runs).as_bytes(),
+            );
+        }
+        Content::Bytes { .. } => return sent_body::read(None, b"\0"),
+        Content::Json { kind, nodes } => {
+            let nodes = nodes.iter().map(|of| {
+                let name = of.name.as_ref().map(|name| named(take(name)));
+                let value = match &of.value {
+                    Value::Object { count, .. } => NodeValue::Object(*count as usize),
+                    Value::List { count } => NodeValue::Array(*count as usize),
+                    Value::Leaf { kind, runs } => {
+                        let (at, spans) = take(runs);
+                        match kind {
+                            Some(kind) => leaf(leaf_kind(kind), None, spans),
+                            None => leaf(LeafKind::Unknown, kind_at(at), spans),
+                        }
+                    }
+                };
+                Node {
+                    is_open: matches!(of.value, Value::Object { open: true, .. }),
+                    ..node(of.depth as usize, name, value)
+                }
+            });
+            (kind, Encoding::Json, nodes.collect())
+        }
+        Content::Form { kind, entries } => {
+            let whole = node(0, None, NodeValue::Fields(entries.len()));
+            let entries = entries.iter().map(|of| {
+                let name = named(take(&of.name));
+                let (_, value) = take(&of.value);
+                let file = of.file.as_ref().map(|name| named(take(name)).text);
+                let kind = match file {
+                    Some(_) => LeafKind::File,
+                    None => LeafKind::String,
+                };
+                Node {
+                    filename: file,
+                    content_type: of.kind.as_ref().map(|of| of.to_string()),
+                    ..node(1, Some(name), leaf(kind, None, value))
+                }
+            });
+            let nodes = std::iter::once(whole).chain(entries).collect();
+            let encoding = match kind.starts_with("multipart/") {
+                true => Encoding::Multipart,
+                false => Encoding::Form,
+            };
+            (kind, encoding, nodes)
+        }
+        Content::Wire { kind, form, fields } => {
+            let encoding = match form {
+                Form::Protobuf => Encoding::Protobuf,
+                Form::Grpc => Encoding::Grpc,
+                Form::GrpcText => Encoding::GrpcText,
+            };
+            let fields = fields.iter().map(|of| {
+                let wire = match of.tag {
+                    Tag::Whole => None,
+                    Tag::Frame { flags } => Some(Wire::Frame { flags: flags as u8 }),
+                    Tag::Field { number, wire } => Some(Wire::Field {
+                        number,
+                        kind: match wire {
+                            records::Wire::Varint => WireKind::Varint,
+                            records::Wire::I64 => WireKind::I64,
+                            records::Wire::Len => WireKind::Len,
+                            records::Wire::Group => WireKind::Group,
+                            records::Wire::I32 => WireKind::I32,
+                        },
+                    }),
+                };
+                let value = match &of.value {
+                    Holds::Message { count } => NodeValue::Message(*count as usize),
+                    Holds::Frames { count } => NodeValue::Frames(*count as usize),
+                    Holds::Leaf { kind, runs } => leaf(leaf_kind(kind), None, take(runs).1),
+                    Holds::Bytes { runs } => NodeValue::Bytes(bytes(take(runs).1)),
+                };
+                Node {
+                    wire,
+                    member: of.name.as_ref().map(|of| of.to_string()),
+                    ..node(of.depth as usize, None, value)
+                }
+            });
+            (
+                kind,
+                encoding,
+                fields.map(wire_body::with_readings).collect(),
+            )
+        }
+    };
+    Body {
+        mime: Some(kind.to_string()).filter(|of| !of.is_empty()),
+        content: BodyContent::Composed(Composed { encoding, nodes }),
     }
 }
 
@@ -547,12 +795,51 @@ fn operations(body: Option<&apiclient_view::surface::Body>, params: &[Param]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_messages::Str;
+    use apiclient_messages::records::{Kept, TextsOf, Words};
+
+    #[test]
+    fn a_part_of_the_cookies_has_its_cookies_name() {
+        let held = "a=1; xsrf=tok=41; b=2";
+        let words = || Words {
+            begin: Str::new(held).unwrap(),
+            length: held.len() as u32,
+            behind: None,
+        };
+        let source = SourceOf {
+            name: Str::new("document.cookie").unwrap(),
+            class: Class::Other,
+            is_visits: true,
+            texts: Some(TextsOf {
+                visit: words(),
+                held: words(),
+            }),
+            bound: Bound::Nothing,
+            reply_to: None,
+        };
+        let of = |text: &str| {
+            let from = held.find(text).unwrap() as u32;
+            let place = Place {
+                source: 0,
+                from,
+                to: from + text.len() as u32,
+                kept: Kept::Same,
+                path: None,
+            };
+            cookie_at(&source, &place)
+        };
+        assert_eq!(of("tok=41").as_deref(), Some("xsrf"));
+        assert_eq!(of("1").as_deref(), Some("a"));
+        assert_eq!(of("41; b=2"), None);
+        assert_eq!(of(held), None);
+    }
 
     #[test]
     fn the_text_of_no_value_is_no_segment() {
         let id = || Span {
             text: None,
             unknown: Some(Unknown::default()),
+            ..Span::default()
         };
         let own = |text: &str| Span::own(text);
         let host = "https://a.test";

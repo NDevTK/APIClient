@@ -9,45 +9,11 @@ use crate::paint::pixels;
 use crate::style::has;
 use raster::image::{Source, Stretched};
 use raster::path::Rect;
-use renderer_css::style::{Computed, Style};
+use renderer_css::style::Style;
 use renderer_layout::fragment::Point;
+use renderer_layout::pictures::fitted;
 use renderer_layout::tree::Natural;
 use renderer_layout::unit::LayoutUnit;
-
-/// §5.5 `object-fit` and §5.6 `object-position`: the place of what has this size in the content box.
-fn fitted(style: &Style, natural: Point, [at, size]: [Point; 2]) -> [Point; 2] {
-    let is = |word: &str| has(style, "object-fit", word);
-    let fit = |grows: bool| {
-        let height = size[0].scaled(natural[1], natural[0]);
-        let is_less = if grows {
-            height < size[1]
-        } else {
-            height > size[1]
-        };
-        match is_less {
-            true => [size[1].scaled(natural[0], natural[1]), size[1]],
-            false => [size[0], height],
-        }
-    };
-    let own = match () {
-        _ if natural.iter().any(|side| *side <= LayoutUnit::ZERO) => return [at, size],
-        () if is("contain") => fit(false),
-        () if is("cover") => fit(true),
-        () if is("none") => natural,
-        () if is("scale-down") => {
-            let less = fit(false);
-            if less[0] <= natural[0] { less } else { natural }
-        }
-        () => size,
-    };
-    let place = style.named("object-position");
-    let place = [0, 1].map(|axis| {
-        let free = size[axis] - own[axis];
-        let lengths = Computed::lengths_of(place.values(), place.items(), free.pixels());
-        at[axis] + LayoutUnit::of(lengths.get(axis).copied().unwrap_or(0.0) as f32)
-    });
-    [place, own]
-}
 
 /// The picture, and the whole pixels that it is drawn over. None where nothing of it shows.
 pub fn placed(
@@ -81,6 +47,8 @@ pub fn part(
     whole: Rect,
     shown: Rect,
 ) -> Stretched {
+    // A picture is as large as at no zoom, by which one of vectors is drawn with its own pixels.
+    let size = size.map(|side| side / style.zoom as f32);
     // gfx::MapRect of what is seen, from where it is drawn to the picture.
     let by = [
         size[0] / (whole.right - whole.left),

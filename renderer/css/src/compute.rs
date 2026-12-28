@@ -131,6 +131,10 @@ impl Fonts {
 pub struct Environment {
     /// In CSS pixels.
     pub viewport: [f64; 2],
+    /// How many pixels of the screen a CSS pixel is wide, but for what `zoom` says, and the part of that which is the screen's own: what is as
+    /// large at any zoom goes by it.
+    pub zoom: f64,
+    pub scale: f64,
     pub quirks: bool,
     /// The sizes of `medium`, and of that for `monospace` alone.
     pub sizes: [f64; 2],
@@ -144,6 +148,8 @@ impl Default for Environment {
     fn default() -> Environment {
         Environment {
             viewport: [1280.0, 720.0],
+            zoom: 1.0,
+            scale: 1.0,
             quirks: false,
             sizes: [16.0, 13.0],
             base: None,
@@ -170,6 +176,8 @@ pub struct Context<'a> {
     pub root_font: &'a dyn Fn() -> Shares,
     /// The colours are those of the dark scheme.
     pub dark: bool,
+    /// The element's `Style::zoom`.
+    pub zoom: f64,
     /// The element's place among its siblings from 1, and how many they are.
     pub place: &'a dyn Fn() -> (u32, u32),
     /// The sizes of the containers around it.
@@ -213,6 +221,7 @@ impl Context<'_> {
             font: &Shares::default,
             root_font: &Shares::default,
             dark: false,
+            zoom: environment.zoom,
             place: &|| (1, 1),
             containers: &|| [None; 2],
             vertical: false,

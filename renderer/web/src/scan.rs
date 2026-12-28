@@ -8,9 +8,10 @@
 //! Absence shows as: of a page whose script writes others, those behind the first are asked for one by one.
 
 use crate::address::{self, Resolved};
+use crate::document;
 use crate::links;
 use crate::referrer;
-use crate::request::{self, How, Use};
+use crate::request::{self, Ahead, How, Use};
 use crate::script::{self, Sort};
 use crate::security_policy;
 use crate::sheets;
@@ -75,7 +76,7 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
         if mem.get(r).name() == QName::html(Name::META) {
             let policy = referrer::stated(interpreter, mem, r);
             if policy != 0 {
-                mem.edit(all).scouted_policy = policy as u16;
+                mem.edit(all).scouted_policy = policy as u8;
             }
             continue;
         }
@@ -92,10 +93,34 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
             let integrity = attributes::get(mem, r, integrity).filter(|_| purpose != Use::Image);
             let integrity = integrity.unwrap_or(Value::name(Name::EMPTY.0));
             let nonce = security_policy::nonce_of(interpreter, mem, r).unwrap_or(Value::HOLE);
-            let policy = referrer::ahead(interpreter, mem, r, mem.get(all).scouted_policy);
+            let policy =
+                referrer::ahead(interpreter, mem, r, u16::from(mem.get(all).scouted_policy));
             let given = ([integrity, nonce, policy], true);
-            request::ask_ahead(interpreter, mem, purpose, to, how, given);
+            let out = request::ask_ahead(interpreter, mem, purpose, to, how, given);
+            if let Some(out) = out {
+                let what = is_for(interpreter, mem, r, purpose);
+                request::is_ahead_for(mem, out, what);
+            }
         }
+    }
+}
+
+fn is_for(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>, purpose: Use) -> Ahead {
+    let has = |name| {
+        let name = QName::plain(interpreter.store.name(name));
+        attributes::get(mem, r, name).is_some()
+    };
+    let of = mem.get(r);
+    if links::may_load(mem, r) {
+        let is_first = document::body(mem, of.owner()).is_none();
+        return match purpose.is_style() && is_first {
+            true => Ahead::BlockingLink,
+            false => Ahead::Link,
+        };
+    }
+    match purpose == Use::Async && !has("async") && !has("defer") {
+        true => Ahead::BlockingScript,
+        false => Ahead::Other,
     }
 }
 
@@ -116,7 +141,7 @@ fn imported(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, give
         if let Resolved::Is(to) = address::resolve_with(interpreter, mem, base, address) {
             let how = How::of_element(None);
             let meta = mem.get(tasks::of(interpreter, mem)).scouted_policy;
-            let policy = referrer::ahead(interpreter, mem, r, meta);
+            let policy = referrer::ahead(interpreter, mem, r, u16::from(meta));
             let given = ([empty, Value::HOLE, policy], true);
             request::ask_ahead(interpreter, mem, Use::Import, to, how, given);
         }

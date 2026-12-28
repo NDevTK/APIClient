@@ -21,8 +21,41 @@ window, over two sessions that share a profile, and keeps pictures of the window
 node testing/window_native.mjs --host out/apiclient-host
 ```
 
+`--window-size=<width>,<height>` gives that window its size, the toolbar in it, before the first page loads; a `resize` comes behind that. The
+solver panel is shut where `--disable-solver` leaves it nothing to show, and else as the profile has it. `testing/window_size_native.mjs` starts
+the host many times, with the panel open and shut, and has a page say in its first script how wide it is, which has to be so ever after.
+
+`testing/window_omnibox_native.mjs` does what the address bar is for: addresses, words that are looked for, what it proposes from the history, and
+the text in it by keys and the pointer. It goes on to the list of the history (Ctrl+H) and, in the sessions after that on the profile, to the tabs and
+the windows of the one before (Ctrl+Shift+T, which `--restore-last-session` does as the window opens).
+
+`testing/window_acts_native.mjs` has a row for each act of docs/spec/host.md "What a person does in the window", on a page of its own each. A
+row that does not hold yet says with `lacks` what is missing, and fails once it holds, so who builds it takes the word away.
+
+`testing/window_sends_native.mjs` finds a request of the solver panel by the filter, opens it, writes a value into its Send form, takes the send
+back once and confirms it once, and compares what the server was asked with that.
+
 `testing/window_tabs_native.mjs` does the same with several pages in one window: it opens, switches, moves and closes them, and looks which one
 stands before the person, what the server was asked and what each page knows of whether it is seen.
+
+`testing/window_popups_native.mjs` has a page open popups, move, size, raise and close them, and does with each window what a person does, so that
+one goes on when another is closed and the session ends with the last. `testing/window_browsers_native.mjs` opens windows as the person does, takes a tab
+off its strip and into that of another window, and looks that its page goes on as it stood.
+
+`testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
+another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before
+that in each of these ways, and closes the window over it.
+
+`testing/window_downloads_native.mjs` follows links to files, of a server, of `data:` and of `blob:`, and compares what is in the directory for
+downloads, and the names of it, with what Chrome 159 has there.
+
+`testing/window_files_native.mjs` chooses files for the controls of a page, by a path, by the keys and several at once, and compares what the page
+hears and reads with what Chrome 159 gives it for the same files.
+
+`testing/window_sign_in_native.mjs` gives a server that asks for credentials wrong ones, the right ones and none, and compares what it heard.
+
+`testing/window_leaves_native.mjs` goes from page to page and closes the window, and compares what the pages send, keep and store as they are left
+with what Chrome has of them.
 
 `testing/page_acts_native.mjs` clicks, points and turns the wheel in a page, and compares what its listeners ask the server for and what the
 window shows with what Chrome does.
@@ -31,24 +64,28 @@ window shows with what Chrome does.
 goes on.
 
 `testing/saved_pages_native.mjs` serves pages kept on disk and says of each what the solver found, what it came to that is not
-built, and whether its renderer lived. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
+built, and whether its renderer lived. `testing/orb_native.mjs` has a script, an image and a style sheet each load files of another
+origin, of many types and contents, and compares which of them load with Chrome. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
 and compares each answer with Chrome's. `testing/style_requests_native.mjs` compares what a page's style sheets have it ask for, the
 sheets that they import, faces and images, with what Chrome does. `testing/solving_sends_native.mjs` compares what a server is asked with what the page does
 on a visit, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
 Chrome sent for the same acts, and what a page finds of the cookies, the storage and the history state that another left.
 
-Thirteen more read what a server is asked by a session without a window, each run as
+Eighteen more read what a server is asked by a session without a window, each run as
 `node testing/<name>.mjs --host <apiclient-host>`, all but the first two with `--chrome <binary>` too.
 `cors_preflight_native` counts the preflights of a page's cross-origin requests, and `observed_repeat_native` the sends of a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
 `cookie_h2_native` compares the HTTP/2 frames of a page's cookies with Chrome's, and `wire_h1_native` the HTTP/1.1 bytes of a page's
-requests. `connections_native` compares over how many connections they go. `wire_websocket_native` compares a page's WebSockets over either,
+requests. `connections_native` compares over how many connections they go, and `wire_timing_native` what the page is told of
+when each part of its loads was done and how large they were. `wire_websocket_native` compares a page's WebSockets over either,
 `wire_events_native` its event streams, its cache modes and the requests that it gives up, `wire_pieces_native` what it sees of itself and of
 replies as they come, `wire_scripts_native` what its modules and its workers ask for and see, `wire_frames_native` what documents of
 other origins in its frames find and ask for, `wire_frame_goes_native` where such documents go and have others go, `wire_clusters_native` how
 those of one origin reach each other, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
-where the focus and the keys go among them, and `frame_pictures_native`, on Linux, the pixels of the window that shows them and what each hears of
-the pointer. `testing/ci/wire_beside_chrome.sh` runs these thirteen, as each night does in
+where the focus and the keys go among them, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
+window without a screen, and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
+the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
+them, and `window_zoom_native` what a page has of the zoom that the person gives it. `testing/ci/wire_beside_chrome.sh` runs these seventeen, as each night does in
 `.github/workflows/wpt.yml`.
 
 ## The host against who it cannot trust
@@ -83,13 +120,17 @@ node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/
 
 `testing/apps.mjs` measures how much of an app's API the solver learns logged out: it fetches published apps whose archive holds the built front
 end and the server's endpoints, serves the files and refuses everything else with 401, and says after 20, 60 and 200 million units of work how
-many of the endpoints it named, how many of them with usable values, and which requests no endpoint takes. The archives, by their addresses and
+many of the endpoints it named, how many of them with usable values, how many requests are whole without a value that the tool made up, and
+which requests no endpoint takes. The archives, by their addresses and
 hashes, stand in the file, and stay in the directory that `--dir` names.
 
 ```
 cargo build --release -p renderer-solver --example explore
 node testing/apps.mjs --explore <target directory>/release/examples/explore --dir <directory> [--list] [open-webui]
 ```
+
+`.github/workflows/apps.yml` does so each day for one of them in turn, for 500 million units and once more with the worlds of all paths let go
+every 27 million, and puts the table on the `ci-results` branch. It is red where the program ended early.
 
 `testing/apps_window.mjs` opens the same apps in the window as a person does, clicks, types and scrolls, and fails where a process ended or
 nothing is shown. Each build of `programs.yml` runs it, so it reads every landing on real pages:

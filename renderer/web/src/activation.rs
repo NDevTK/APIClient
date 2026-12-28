@@ -4,14 +4,17 @@ use crate::address::{self, Resolved};
 use crate::command;
 use crate::control;
 use crate::details;
+use crate::editing::key_bindings;
 use crate::event;
+use crate::file_chooser;
 use crate::focus;
 use crate::frames;
 use crate::history;
+use crate::javascript;
 use crate::member::{Built, steps, web};
 use crate::mouse;
 use crate::picture_document;
-use crate::request::Aim;
+use crate::request::{Aim, Disposition};
 use crate::smil;
 use crate::state::{self, States};
 use crate::window;
@@ -41,7 +44,7 @@ fn click(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// Where a link leads: the `href` of an HTML or SVG `a`, or of an `area`.
-fn link(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
+pub fn link(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
     let of = mem.get(r);
     if !of.is_node() || !of.is_a(Kind::Element) {
         return None;
@@ -50,7 +53,7 @@ fn link(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
     let is = |space, local: &str| name.space() == space && name.local() == store.name(local);
     let own = || attributes::get(mem, r, QName::plain(href));
     if is(Space::Svg, "a") {
-        let old = || attributes::get(mem, r, QName::new(Space::XLink, href));
+        let old = || Some(attributes::linked(store, mem, r)?.1);
         return attributes::animated(store, mem, r, href)
             .or_else(own)
             .or_else(old);
@@ -79,6 +82,8 @@ enum Does {
     Pops,
     /// HTML §4.11.2: opens or closes this details element.
     Unfolds(Ref<Node>),
+    /// Opens the picker of a field of a colour or of files.
+    Opens,
     /// Shows all of a picture that is a document of its own, or as much as fits the window.
     Zooms,
 }
@@ -111,6 +116,10 @@ fn does(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>, target: Ref<Node
         Some(Does::Checks)
     } else if states.is_input(r, &["radio"]) {
         Some(Does::Chooses)
+    } else if states.is_input(r, &["color"]) && !states.is_disabled(r)
+        || file_chooser::has(states, r)
+    {
+        Some(Does::Opens)
     } else if (is_reset() || states.submits(r)) && states.form(r).is_some() {
         let form = states.form(r).filter(|_| !states.is_disabled(r));
         form.map(if is_reset() {
@@ -283,7 +292,7 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
                 if !need!(focus::is_focusable(s, control)) {
                     return s.to(FOLLOWS);
                 }
-                let is_seen = focus::takes_text(States { store, mem: s.mem }, control);
+                let is_seen = focus::is_always_seen(States { store, mem: s.mem }, control);
                 let flags = Value::int(if is_seen { 0 } else { focus::UNSEEN });
                 s.run(
                     web(store).refocus,
@@ -291,6 +300,18 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
                     OWN,
                     FOLLOWS,
                 )
+            }
+            // ColorInputType::HandleDOMActivateEvent.
+            Some(Does::Opens) => {
+                if !window::is_active(s.interpreter, s.mem) {
+                    return Next::Return(Value::UNDEFINED);
+                }
+                window::is_used(s.interpreter, s.mem);
+                if file_chooser::has(States { store, mem: s.mem }, this) {
+                    file_chooser::opens(s.interpreter, s.mem, this);
+                    return Next::Return(Value::UNDEFINED);
+                }
+                s.run_last(web(store).picker_opens, [Value::object(this)])
             }
             Some(Does::Zooms) => s.run_last(
                 web(store).zooms,
@@ -375,12 +396,17 @@ fn click_on(s: &mut Step<'_, '_>, r: Ref<Node>, event: Ref<Object>, then: i32) -
 fn go(s: &mut Step<'_, '_>, this: Ref<Node>, event: Ref<Object>) -> Next {
     let store: &Store = s.interpreter.store;
     let member = |name| event::member(s.mem, event, Home::MouseEvent, name);
-    let keys = ["ctrlKey", "metaKey", "shiftKey"].map(|key| member(key) == Value::TRUE);
-    let [control, meta, shift] = keys;
+    let keys = ["ctrlKey", "metaKey", "shiftKey", "altKey"].map(|key| member(key) == Value::TRUE);
+    let [control, meta, shift, alt] = keys;
     let is_middle = button(store, s.mem, event) == Some(1);
+    let is_tab = key_bindings::opens_beside(control, meta) || is_middle;
     // Blink's NavigationPolicyFromEventModifiers.
-    let is_behind = (control || meta || is_middle) && !shift;
-    let is_elsewhere = is_behind || shift;
+    let stands = match (is_tab, shift) {
+        (true, true) => Some(Disposition::Front),
+        (true, false) => Some(Disposition::Behind),
+        (false, true) => Some(Disposition::Window),
+        (false, false) => None,
+    };
     let Some(href) = link(store, s.mem, this) else {
         return Next::Return(Value::UNDEFINED);
     };
@@ -397,9 +423,13 @@ fn go(s: &mut Step<'_, '_>, this: Ref<Node>, event: Ref<Object>) -> Next {
         return Next::Return(Value::UNDEFINED);
     };
     let mut aim = aim_of(s, this, None);
-    if is_elsewhere {
+    if alt && javascript::is_one(s.interpreter, s.mem, to) {
+        // As in Chrome 159, with Ctrl too: such an address is no file, and runs.
+    } else if let Some(stands) = stands {
         (aim.window, aim.is_alone) = ("_blank".to_owned(), true);
-        aim.is_behind = is_behind;
+        aim.stands = stands;
+    } else if alt {
+        aim.download.get_or_insert_default();
     }
     let is_persons = event::flags(s.mem, event) & event::flag::TRUSTED != 0;
     history::follow(s, to, aim, (Value::object(this), is_persons))
@@ -437,7 +467,8 @@ pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
     Aim {
         replaces: false,
         is_alone: has("noopener") || has("noreferrer") || window == "_blank" && !has("opener"),
-        is_behind: false,
+        stands: Disposition::Front,
+        popup: None,
         window,
         policy,
         download: get(r, "download"),

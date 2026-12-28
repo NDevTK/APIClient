@@ -78,10 +78,12 @@ impl<L: Deref<Target = List>> Picture<L> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        let filters = Self::filters_of(&list, self.area);
+        let backdrops = Self::behind_all(&list, self.area);
         Picture {
-            filters: Self::filters_of(&list),
-            backdrops: Self::behind_all(&list, self.area),
-            extents: list.extents(&around),
+            extents: list.extents(&around, &filters, &backdrops),
+            filters,
+            backdrops,
             bounds: around,
             list,
             area: self.area,

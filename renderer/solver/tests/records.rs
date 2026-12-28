@@ -1,7 +1,9 @@
 //! What is said of the requests that a page's paths make.
 
 use renderer_base::Text;
-use renderer_solver::record::{At, Body, Kept, Question, Record, Run, Source, What};
+use renderer_solver::record::{
+    At, Body, Kept, Question, Record, Run, Source, Tag, What, Wired, json,
+};
 use renderer_solver::{Answer, Came, Explorer, Reply, Visit, Waits};
 use std::fmt::{Display, Write};
 
@@ -154,6 +156,28 @@ fn requests(script: &str) -> Vec<String> {
             Some(Body::Text { kind, runs }) => {
                 write!(out, " = {kind} {}", spelled(&record.sources, runs)).unwrap();
             }
+            Some(Body::Json { kind, nodes }) => {
+                let mut run = |run: &Run| Some(spelled(&record.sources, std::slice::from_ref(run)));
+                let text = json(nodes, &mut run).unwrap();
+                write!(out, " = {kind} {text}").unwrap();
+            }
+            Some(Body::Wire { kind, fields, .. }) => {
+                write!(out, " = {kind}").unwrap();
+                for field in &fields[1..] {
+                    let name = field.name.as_deref().unwrap_or("-");
+                    let value = match &field.value {
+                        Wired::Leaf { runs, .. } | Wired::Bytes(runs) => {
+                            spelled(&record.sources, runs)
+                        }
+                        Wired::Message(count) => format!("{count} fields"),
+                        Wired::Frames(count) => format!("{count} frames"),
+                    };
+                    let Tag::Field { number, .. } = field.tag else {
+                        unreachable!("one message")
+                    };
+                    write!(out, " {}:{number} {name} {value}", field.depth).unwrap();
+                }
+            }
             Some(body) => write!(out, " = {body:?}").unwrap(),
         }
         out
@@ -171,6 +195,32 @@ fn a_frame_that_no_server_is_asked_for_has_no_record() {
         .iter()
         .map(|record| spelled(&record.sources, &record.address));
     assert_eq!(addresses.collect::<Vec<_>>(), ["https://b.test/f"]);
+}
+
+/// What encoders do with the values of an object, and the texts and numbers of it in the bytes. protobuf-es puts texts together of `TextEncoder`,
+/// google-protobuf numbers of an array, and protobuf.js writes the code of each unit.
+#[test]
+fn a_message_says_whose_its_fields_are() {
+    const ENCODERS: [&str; 3] = [
+        "m => { const chunks = [], text = (n, t) => { const c = new TextEncoder().encode(t); chunks.push(new Uint8Array([n << 3 | 2, c.length]), c) };
+            text(1, m.a); chunks.push(new Uint8Array([16, m.b.length])); text(3, m.c.d);
+            const out = new Uint8Array(chunks.reduce((all, c) => all + c.length, 0)); let at = 0;
+            for (const c of chunks) { out.set(c, at); at += c.length } return out }",
+        "m => { const out = [], text = (n, t) => { const c = new TextEncoder().encode(t); out.push(n << 3 | 2, c.length, ...c) };
+            text(1, m.a); out.push(16, m.b.length); text(3, m.c.d); return new Uint8Array(out) }",
+        "m => { const out = new Uint8Array(64); let at = 0;
+            const text = (n, t) => { out[at++] = n << 3 | 2; out[at++] = t.length; for (let i = 0; i < t.length; i++) out[at++] = t.charCodeAt(i) };
+            text(1, m.a); out[at++] = 16; out[at++] = m.b.length; text(3, m.c.d); return out.subarray(0, at) }",
+    ];
+    for encoder in ENCODERS {
+        let script = format!(
+            "const all = {{ a: location.hash.slice(1, 2), b: [1, 2], c: {{ d: name }} }};
+            fetch('u', {{ method: 'POST', headers: {{ 'content-type': 'application/x-protobuf' }}, body: ({encoder})(all) }})"
+        );
+        let all = requests(&script);
+        let is = "POST u content-type: application/x-protobuf = application/x-protobuf 1:1 - {a: location.hash 1..2} 1:2 - 2 1:3 - {n: window.name 0..1}";
+        assert!(all.iter().any(|of| of == is), "{all:#?}");
+    }
 }
 
 #[test]
@@ -384,4 +434,17 @@ fn another_reply_leads_to_another_request() {
         let admin = "{admin: reply 1 to GET me /role} is \"admin\"";
         assert_eq!(needs.last().map(|need| &need[..]), Some(admin), "{script}");
     }
+}
+
+/// The path that comes to it first has other texts than the visit, and the one behind it those of the visit.
+#[test]
+fn a_record_has_what_the_visit_held() {
+    let script = "const go = () => fetch('/r', { headers: { h: location.hash } });
+        if (location.hash === '#z' && location.search === '?z') go();
+        else if (name[0] === 'a' && name[1] === 'b' && name[2] === 'c' && name[3] === 'd') go()";
+    let (records, _) = records(script, "{}");
+    let of = |said: &Said| spelled(&said.sources, &said.headers[0].1);
+    let all: Vec<String> = records.iter().map(of).collect();
+    let [first, last] = ["{#z: location.hash 0..2}", "{#a%20b: location.hash 0..6}"];
+    assert_eq!(all, [first, last]);
 }

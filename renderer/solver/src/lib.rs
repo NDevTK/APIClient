@@ -6,19 +6,26 @@
 mod act;
 mod attack;
 mod breakout;
+mod compose;
 mod explorer;
 mod fact;
+mod in_place;
+mod kept;
+mod literals;
 mod network;
 mod person;
 mod pictures;
 mod plan;
 mod program;
+mod protobuf;
 mod queue;
 pub mod record;
 mod recorder;
 mod sources;
 mod stand;
+mod stands;
 mod step;
+mod structure;
 mod table;
 mod tally;
 mod trail;
@@ -28,6 +35,7 @@ mod way;
 
 pub use attack::{Finding, Sink};
 pub use breakout::breakouts;
+pub use compose::{Composed, Input as ComposeInput, Present, Renewed};
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
 pub use network::{Ask, Came, Left, Marks};
 pub use person::{Finds, Input, Sender, Typed};
@@ -35,8 +43,9 @@ pub use pictures::Shown;
 pub use renderer_heap::{Counting, taken};
 pub use renderer_page::picture::{Further, Picture, ScrollArea};
 pub use renderer_page::{
-    Act, Aim, Answer, Area, Around, Became, Browser, Client, Comes, Destination, Ends, Entry,
-    Filter, Framing, Happened, Heard, Hints, How, Images, Keys, Noted, Pointer, Post, Reply, Says,
-    Sent, Visit, Wants, Window, fragment_of, others,
+    Act, Aim, Answer, Area, Around, Asks, Became, Bounds, Browser, Choice, Client, Comes,
+    Destination, Disposition, Edit, Ends, Entry, File, Filter, Flags, Framing, Happened, Heard,
+    Hints, How, Images, Inherited, Keys, Load, Navigated, NavigationType, Noted, Pointer, Post,
+    Reply, Says, Sent, Sizes, TextPiece, Timing, Visit, Wants, Window, fragment_of, others, picker,
 };
 pub use step::{Key, Step};

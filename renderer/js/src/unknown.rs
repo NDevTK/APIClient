@@ -115,6 +115,10 @@ record! {
         pub handled_late: Ref<crate::object::Row>,
         /// A `Row` of the arrays whose elements are being joined, the innermost last.
         pub joining: Ref<crate::object::Row>,
+        /// ECMAScript §9.9 AgentCanSuspend ( ): 1 for an agent that may stand still in `Atomics.wait`.
+        pub can_suspend: u32,
+        /// 1 once the agent is no more, so that nobody wakes what waits there.
+        pub is_over: u32,
         /// What was thrown last, the page's own function that ran then, and its instruction: see `Interpreter::thrown_place`.
         pub thrown: Value,
         pub thrown_in: Value,
@@ -574,6 +578,15 @@ fn of_word(mem: &Mem, word: Value, with: Value) -> Option<Question> {
     (asked.how == WORD).then_some(Question::Is(asked.a, sort))
 }
 
+/// Whether the text is one that `typeof` says of no value that JSON has, as `function`, and the word what it says of such a one.
+fn is_no_word(mem: &Mem, word: Value, with: Value) -> bool {
+    let asked = as_unknown(word).and_then(|r| mem.get(r).asked.some());
+    let is_word = asked.is_some_and(|r| mem.get(r).how == WORD);
+    let with = known(mem, with).filter(|_| is_word);
+    let name = with.and_then(|with| with.as_name());
+    name.is_some_and(|name| Sort::of_word(Name(name)).is_none())
+}
+
 /// The unknown number that a text was made of by ToString, if it was.
 pub fn number_of(mem: &Mem, text: Value) -> Option<Value> {
     let asked = mem.get(mem.get(as_unknown(text)?).asked.some()?);
@@ -652,6 +665,15 @@ pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
             && (a || b)
         {
             return Some((a && b) == (compare == Compare::Equal));
+        }
+    }
+    if let Question::Compare(compare, a, b) = question
+        && (is_no_word(mem, a, b) || is_no_word(mem, b, a))
+    {
+        match compare {
+            Compare::Equal | Compare::StrictEqual => return Some(false),
+            Compare::NotEqual | Compare::StrictNotEqual => return Some(true),
+            _ => {}
         }
     }
     if let Question::Compare(Compare::StrictEqual | Compare::StrictNotEqual, a, b) = question {

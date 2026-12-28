@@ -1,16 +1,17 @@
 //! What a key writes in a field, and where it leaves the caret: Input Events 2 §4.1.2 "inputType values" for `input` and `textarea`.
 
-use crate::control::{self, place};
+use crate::control;
+use crate::editing::edits::{self, Kind};
+use crate::editing::frame_selection;
 use crate::event;
-use crate::focus;
 use crate::state::States;
 use crate::visit::Keys;
 use renderer_dom::Tree;
-use renderer_dom::control::flag;
 use renderer_dom::focus as kept;
-use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::node::Node;
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
+use renderer_js::interpret::Interpreter;
 use renderer_js::machine::Step;
 use renderer_js::object::ObjectValue;
 use renderer_js::realm::Intrinsic;
@@ -28,15 +29,8 @@ pub struct Write {
 }
 
 /// Whether the person writes in the element.
-fn is_field(states: States<'_>, r: Ref<Node>) -> bool {
-    const DATES: [&str; 5] = ["date", "datetime-local", "month", "time", "week"];
-    let is_one = states.is_one(r, &["textarea"])
-        || states.is_one(r, &["input"]) && !states.is_input(r, &DATES);
-    is_one && focus::takes_text(states, r)
-}
-
-fn is_open(states: States<'_>, r: Ref<Node>) -> bool {
-    is_field(states, r) && !states.has(r, "readonly") && !states.is_disabled(r)
+pub fn is_open(states: States<'_>, r: Ref<Node>) -> bool {
+    frame_selection::takes(states, r) && !states.has(r, "readonly") && !states.is_disabled(r)
 }
 
 fn is_low(unit: u16) -> bool {
@@ -78,6 +72,20 @@ fn word(units: &[u16], at: usize, is_on: bool) -> usize {
     at
 }
 
+fn is_of_number(c: char) -> bool {
+    "+-.0123456789Ee".contains(c)
+}
+
+/// HTML §4.10.5.3.1 The maxlength and minlength attributes: what is written goes no further than there is room beside what stays.
+fn shorten(states: States<'_>, r: Ref<Node>, stays: usize, new: &mut Vec<u16>) {
+    let most = states
+        .text(r, "maxlength")
+        .filter(|_| !states.is_input(r, &["number"]));
+    if let Some(most) = most.and_then(|most| most.trim().parse::<usize>().ok()) {
+        new.truncate(most.saturating_sub(stays));
+    }
+}
+
 /// What the key writes in the element, or none for one that writes nothing there.
 pub fn write_of(
     states: States<'_>,
@@ -93,14 +101,25 @@ pub fn write_of(
     let (from, to) = states.chosen(r, units.len() as u32);
     let (from, to) = (from as usize, to as usize);
     let is_word = keys.control;
+    // Residual. Not covered: a line that the field's width breaks, whose part before it goes too. The next diff builds: the lines of
+    // `layout/fields.rs` asked here. Absence shows as: more than a line gone by Ctrl+Shift+Backspace in a textarea.
+    let is_line = keys.control && keys.shift;
     let gone = |kinds: [&'static str; 2], is_on: bool| {
         let end = match (from == to, is_word) {
             (false, _) => to,
+            (true, _) if is_line => {
+                let start = units[..from].iter().rposition(|unit| *unit == 0x0A);
+                start.map_or(0, |start| start + 1)
+            }
             (true, false) => beside(&units, from, is_on),
             (true, true) => word(&units, from, is_on),
         };
         Write {
-            kind: kinds[usize::from(is_word && from == to)],
+            kind: match from == to {
+                true if is_line => "deleteSoftLineBackward",
+                true if is_word => kinds[1],
+                _ => kinds[0],
+            },
             data: None,
             from: from.min(end),
             to: to.max(end),
@@ -108,8 +127,13 @@ pub fn write_of(
         }
     };
     match key {
-        "Backspace" => return Some(gone(["deleteContentBackward", "deleteWordBackward"], false)),
-        "Delete" => return Some(gone(["deleteContentForward", "deleteWordForward"], true)),
+        "Delete" if is_line => return None,
+        "Backspace" => {
+            return Some(gone(["deleteContentBackward", "deleteWordBackward"], false));
+        }
+        "Delete" => {
+            return Some(gone(["deleteContentForward", "deleteWordForward"], true));
+        }
         _ if text.is_empty() || keys.control => return None,
         _ => {}
     }
@@ -123,15 +147,11 @@ pub fn write_of(
         });
     }
     let is_number = states.is_input(r, &["number"]);
-    if is_number && !text.chars().all(|c| "+-.0123456789Ee".contains(c)) {
+    if is_number && !text.chars().all(is_of_number) {
         return None;
     }
     let mut new: Vec<u16> = text.encode_utf16().collect();
-    // HTML §4.10.5.3.1 The maxlength and minlength attributes.
-    let most = states.text(r, "maxlength").filter(|_| !is_number);
-    if let Some(most) = most.and_then(|most| most.trim().parse::<usize>().ok()) {
-        new.truncate(most.saturating_sub(units.len() - (to - from)));
-    }
+    shorten(states, r, units.len() - (to - from), &mut new);
     Some(Write {
         kind: "insertText",
         data: Some(text.to_owned()),
@@ -141,7 +161,95 @@ pub fn write_of(
     })
 }
 
+/// What of a text a field takes at a place, where so many units of its own stay. One that is a line has spaces for line feeds.
+fn taken(states: States<'_>, r: Ref<Node>, given: &str, stays: usize) -> Vec<u16> {
+    let is_number = states.is_input(r, &["number"]);
+    let is_line = !states.is_one(r, &["textarea"]);
+    let of = |c: char| if is_line && c == '\n' { ' ' } else { c };
+    let text = given.chars().map(of);
+    let text = text.filter(|c| !is_number || is_of_number(*c));
+    let mut new: Vec<u16> = text.collect::<String>().encode_utf16().collect();
+    shorten(states, r, stays, &mut new);
+    new
+}
+
 impl Write {
+    /// What a command does by a script. Its text is told of as the field took it.
+    pub fn by_command(states: States<'_>, r: Ref<Node>, kind: Kind, given: &str) -> Write {
+        let key = match kind {
+            Kind::DeleteBack => "Backspace",
+            Kind::DeleteOn => "Delete",
+            _ => "",
+        };
+        if !key.is_empty() {
+            let write = write_of(states, r, key, "", Keys::default());
+            return write.expect("the field is open");
+        }
+        let length = states.written_in(r).len();
+        let (from, to) = states.chosen(r, length as u32);
+        let (from, to) = (from as usize, to as usize);
+        let has_lines = states.is_one(r, &["textarea"]);
+        let of = |kind, data, new| Write {
+            kind,
+            data,
+            from,
+            to,
+            new,
+        };
+        match kind {
+            Kind::InsertParagraph => of("insertParagraph", None, vec![0x0A]),
+            Kind::InsertLineBreak => of("insertLineBreak", None, vec![0x0A]),
+            _ => {
+                let new = taken(states, r, given, length - (to - from));
+                let data = String::from_utf16_lossy(&new);
+                match kind {
+                    Kind::InsertHtml if has_lines => of("", None, new),
+                    _ if has_lines && given == "\n" => of("insertText", None, new),
+                    _ => of("insertText", Some(data), new),
+                }
+            }
+        }
+    }
+
+    /// What is selected in the field goes to the clipboard.
+    pub fn cut(states: States<'_>, r: Ref<Node>) -> Write {
+        let length = states.written_in(r).len() as u32;
+        let (from, to) = states.chosen(r, length);
+        Write {
+            kind: "deleteByCut",
+            data: None,
+            from: from as usize,
+            to: to as usize,
+            new: Vec::new(),
+        }
+    }
+
+    /// A text comes from there, as far as the field takes it.
+    pub fn pasted(states: States<'_>, r: Ref<Node>, given: &str) -> Write {
+        let units = states.written_in(r);
+        let (from, to) = states.chosen(r, units.len() as u32);
+        let (from, to) = (from as usize, to as usize);
+        let text = given.replace("\r\n", "\n").replace('\r', "\n");
+        let text = match states.is_one(r, &["textarea"]) {
+            true => &text[..],
+            false => text.trim_end_matches('\n'),
+        };
+        let new = taken(states, r, text, units.len() - (to - from));
+        Write {
+            kind: "insertFromPaste",
+            data: Some(given.to_owned()),
+            from,
+            to,
+            new,
+        }
+    }
+
+    /// Has the event for what was written say that, and not what was to be.
+    pub fn says_written(&mut self) {
+        let written = String::from_utf16_lossy(&self.new);
+        self.data = Some(written).filter(|written| !written.is_empty());
+    }
+
     pub fn is_line(&self) -> bool {
         self.kind == "insertLineBreak"
     }
@@ -169,19 +277,30 @@ impl Write {
     }
 
     /// Writes it. Whether it changes anything.
-    pub fn goes_into(&self, store: &Store, mem: &mut Mem, r: Ref<Node>) -> bool {
+    pub fn goes_into(
+        &self,
+        interpreter: &mut Interpreter<'_>,
+        mem: &mut Mem,
+        r: Ref<Node>,
+    ) -> bool {
+        let store: &Store = interpreter.store;
         if self.from == self.to && self.new.is_empty() {
             return false;
         }
         let page = mem.get(r).owner();
         let before = control::value(store, mem, r);
         kept::note_before(mem, page, Some(before));
+        let ([from, to], is_back) = frame_selection::in_field(store, mem, r);
+        let was = if is_back { [to, from] } else { [from, to] };
         let mut units = States { store, mem }.written_in(r);
-        units.splice(self.from..self.to, self.new.iter().copied());
+        let new = self.new.iter().copied();
+        let old: Vec<u16> = units.splice(self.from..self.to, new).collect();
         let value = text::of_units(mem, &units);
         control::set_value(mem, r, value);
         let at = (self.from + self.new.len()) as u32;
-        place(mem, r, Some((at, at)));
+        frame_selection::choose(interpreter, mem, r, (at, at), false);
+        let change = (self.from, &old[..], &self.new[..]);
+        edits::note_field(interpreter, mem, (r, self.kind), change, [was, [at; 2]]);
         true
     }
 }
@@ -193,67 +312,4 @@ pub fn is_changed(store: &Store, mem: &mut Mem, page: Ref<Node>, r: Ref<Node>) -
     };
     let now = control::value(store, mem, r);
     text::whole(store, mem, now) != text::whole(store, mem, before)
-}
-
-/// Has the key move the caret of the field, or the end of its selection with Shift. Whether it is one that does so.
-pub fn moves(store: &Store, mem: &mut Mem, r: Ref<Node>, key: &str, keys: Keys) -> bool {
-    let states = States { store, mem };
-    if !is_field(states, r) || keys.alt {
-        return false;
-    }
-    let units = states.written_in(r);
-    let length = units.len();
-    let (from, to) = states.chosen(r, length as u32);
-    let (from, to) = (from as usize, to as usize);
-    if key.eq_ignore_ascii_case("a") && (keys.control || keys.meta) {
-        place(mem, r, Some((0, length as u32)));
-        return true;
-    }
-    let is_back = node::control(mem, r).is_some_and(|held| held.has(flag::BACKWARD));
-    let (stays, goes) = if is_back { (to, from) } else { (from, to) };
-    const LINE: u16 = b'\n' as u16;
-    let line = |at: usize| units[..at].iter().rposition(|unit| *unit == LINE);
-    let start = |at: usize| line(at).map_or(0, |at| at + 1);
-    let end = |at: usize| {
-        let rest = units[at..].iter().position(|unit| *unit == LINE);
-        rest.map_or(length, |more| at + more)
-    };
-    let is_open = from != to && !keys.shift;
-    let now = match key {
-        "ArrowLeft" if is_open => from,
-        "ArrowRight" if is_open => to,
-        "ArrowLeft" | "ArrowRight" => {
-            let is_on = key == "ArrowRight";
-            let step = if keys.control { word } else { beside };
-            step(&units, goes, is_on)
-        }
-        "Home" if keys.control => 0,
-        "End" if keys.control => length,
-        "Home" => start(goes),
-        "End" => end(goes),
-        // Residual: the lines are those of the text and not those that its box breaks it into. The next diff has the field's own boxes.
-        // It shows as a caret that jumps over a long paragraph.
-        "ArrowUp" => match line(goes) {
-            None => 0,
-            Some(last) => (start(last) + goes - start(goes)).min(last),
-        },
-        "ArrowDown" => match end(goes) {
-            at if at == length => length,
-            at => (at + 1 + goes - start(goes)).min(end(at + 1)),
-        },
-        _ => return false,
-    };
-    let anchor = if keys.shift { stays } else { now };
-    Changes::note(mem, r);
-    let at = (anchor.min(now) as u32, anchor.max(now) as u32);
-    place(mem, r, Some(at));
-    if anchor != now {
-        let way = if now < anchor {
-            flag::BACKWARD
-        } else {
-            flag::FORWARD
-        };
-        node::control_mut(mem, r).set(way, true);
-    }
-    true
 }

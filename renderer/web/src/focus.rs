@@ -9,6 +9,7 @@
 //! button of a group.
 
 use crate::computed;
+use crate::editing::{edits, frame_selection, steps};
 use crate::event;
 use crate::frames;
 use crate::given::Given;
@@ -20,6 +21,7 @@ use crate::select::Answers;
 use crate::sheets;
 use crate::state::States;
 use crate::tasks;
+use crate::temporal;
 use crate::tree::is_connected;
 use crate::typing;
 use crate::{boxes, document, window};
@@ -33,6 +35,7 @@ use renderer_dom::shadow::{self, Fold};
 use renderer_dom::{Kind, QName, Space, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
+use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Early, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
@@ -88,7 +91,11 @@ pub const SCOPE: &[Built] = &[does("activeElement", |call| {
 pub const WINDOW: &[Built] = &[
     steps("focus", 0, |s| {
         let own = frames::value(frames::current(s.interpreter, s.mem));
-        s.run_last(web(s.interpreter.store).views_focus, [own])
+        let caller = s.interpreter.caller;
+        let by = frames::within(s.interpreter, s.mem, caller, |interpreter, mem| {
+            frames::value(frames::current(interpreter, mem))
+        });
+        s.run_last(web(s.interpreter.store).views_focus, [own, by])
     }),
     does("blur", |_| Ok(Value::UNDEFINED)),
 ];
@@ -128,10 +135,10 @@ impl States<'_> {
 
     /// Whether the element is an `a` or an `area` that leads somewhere.
     pub fn is_link(self, r: Ref<Node>) -> bool {
-        let xlink = QName::new(Space::XLink, self.store.name("href"));
+        let is_linked = || attributes::linked(self.store, self.mem, r).is_some();
         let is_named = || self.has(r, "href");
         self.is_one(r, &["a", "area"]) && is_named()
-            || self.is_svg_link(r) && (is_named() || attributes::get(self.mem, r, xlink).is_some())
+            || self.is_svg_link(r) && (is_named() || is_linked())
     }
 
     /// Whether `tabIndex` is 0 without the attribute. Chrome 159 has it so of audio and video too, and of any `a`.
@@ -186,8 +193,15 @@ impl States<'_> {
             || is(&["embed"]) && (has("src") || has("type"))
             || is(&["audio", "video"]) && has("controls")
             || self.is_summary(r)
-            || self.is_host_of_edits(r);
+            || self.is_host_of_edits(r)
+            || self.is_root_of_design(r);
         if is_able { Able::Shown } else { Able::Scrolls }
+    }
+
+    /// Whether the element is the root of a document whose `designMode` is on.
+    fn is_root_of_design(self, r: Ref<Node>) -> bool {
+        let page = self.mem.get(r).owner();
+        node::is_designed(self.mem, page) && crate::node::document_element(self.mem, page) == r
     }
 
     /// Whether Tab stops at the element where it can have the focus: §6.6.3 "sequential focus navigation".
@@ -436,7 +450,12 @@ pub fn area(s: &mut Step<'_, '_>) -> Next {
     Next::More
 }
 
-/// Whether the person types into the element once it has the focus, so that this is to be seen however it came to that.
+/// HTMLElement::MayTriggerVirtualKeyboard: whether it is to be seen that the element has the focus, however it came to that.
+pub fn is_always_seen(states: States<'_>, r: Ref<Node>) -> bool {
+    takes_text(states, r) || states.is_one(r, &["select"])
+}
+
+/// Whether the person types into the element once it has the focus.
 pub fn takes_text(states: States<'_>, r: Ref<Node>) -> bool {
     const OTHERS: [&str; 10] = [
         "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset",
@@ -494,6 +513,31 @@ pub const UNSEEN: i32 = 1;
 pub const SCROLLS: i32 = 2;
 /// A script moves the focus: see `kept::is_pointed`.
 pub const SCRIPTED: i32 = 4;
+/// It came by a press of the pointer, which says itself where the caret is.
+pub const PRESSED: i32 = 16;
+/// It came by its key, for which the text of an input is chosen as a whole.
+pub const TABBED: i32 = 8;
+
+/// What `refocus` is asked once the selection went elsewhere, as Blink's FrameSelection::SetFocusedNodeIfNeeded: a host of edits takes the
+/// focus from another when the selection comes into it, also from a control that stands in it.
+pub fn follows(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<[Value; 2]> {
+    if !page_focus::has(interpreter, mem) {
+        return None;
+    }
+    let host = edits::host(interpreter, mem)?;
+    let states = States {
+        store: interpreter.store,
+        mem,
+    };
+    let page = window::document(interpreter, mem);
+    // The body of a document that is edited as a whole takes none, and then nothing has it, and what is outside of the body has the root do.
+    let takes =
+        |host: &Ref<Node>| states.is_host_of_edits(*host) || states.is_root_of_design(*host);
+    let to = Some(host).filter(takes);
+    let is_new = to != kept::focused(mem, page);
+    let to = to.map_or(Value::HOLE, Value::object);
+    is_new.then_some([to, Value::int(SCRIPTED | PRESSED)])
+}
 
 /// §6.6.6 focus ( options ), whose members lie in the order of their names.
 fn focus(s: &mut Step<'_, '_>) -> Next {
@@ -583,7 +627,8 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             kept::set(s.mem, page, Ref::NONE, false);
             // §6.6.4 "focus update steps", step 2: what the person typed is committed.
             let store: &Store = s.interpreter.store;
-            let is_changed = typing::is_changed(store, s.mem, page, old);
+            let is_changed =
+                temporal::leaves(store, s.mem, old) || typing::is_changed(store, s.mem, page, old);
             kept::note_before(s.mem, page, None);
             if !is_changed {
                 return s.to(CHANGED);
@@ -616,8 +661,20 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
             let is_seen = flags & UNSEEN == 0
                 && (flags & SCRIPTED == 0
                     || !kept::is_pointed(s.mem, page)
-                    || takes_text(states, new));
+                    || is_always_seen(states, new));
+            // Blink's Element::UpdateSelectionOnFocus: a selection that is in it stays.
+            let is_given = flags & PRESSED == 0
+                && states.is_host_of_edits(new)
+                && edits::host(s.interpreter, s.mem) != Some(new);
+            let caret = match is_given {
+                true => Some(need!(steps::canonical(s, steps::Place::Tree((new, 0))))),
+                false => None,
+            };
             kept::set(s.mem, page, new, is_seen);
+            if let Some(caret) = caret {
+                let state = frame_selection::of_page(s.interpreter, s.mem);
+                frame_selection::put(s.interpreter, s.mem, state, [caret; 2]);
+            }
             navigation::focus_moves(s.interpreter, s.mem);
             kept::see(s.mem, page);
             if flags & SCROLLS == 0 {
@@ -634,7 +691,30 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
         SHOWS => tell(s, new, "focus", old, GOT, HAS),
         HAS => tell(s, new, "focusin", old, GOT, HAS_OLD),
         HAS_OLD => tell(s, new, "DOMFocusIn", old, GOT, LAST),
-        _ => end(s),
+        _ => {
+            let states = States {
+                store: s.interpreter.store,
+                mem: s.mem,
+            };
+            let is_line = states.is_one(new, &["input"]);
+            if !new.is_none() && flags & PRESSED != 0 {
+                if frame_selection::takes(states, new) {
+                    frame_selection::leaves(s.interpreter, s.mem, new);
+                }
+            } else if !new.is_none() && frame_selection::takes(states, new) {
+                let length = states.written_in(new).len() as u32;
+                frame_selection::enters(s.interpreter, s.mem, new);
+                let is_new = flags & TABBED != 0 && is_line && {
+                    let all = (0, length);
+                    frame_selection::choose(s.interpreter, s.mem, new, all, false)
+                };
+                if is_new && length > 0 {
+                    end(s);
+                    return s.run_last(web(s.interpreter.store).selected, [Value::object(new)]);
+                }
+            }
+            end(s)
+        }
     }
 }
 
@@ -682,6 +762,8 @@ pub fn framed(s: &mut Step<'_, '_>) -> Next {
     let ends = Next::Return(Value::UNDEFINED);
     if s.at(A) != Value::TRUE {
         let Some(found) = kept::focused(s.mem, page) else {
+            // It left without a word, and no later frame has more to say of it.
+            kept::see(s.mem, page);
             return ends;
         };
         let is_able = need!(is_focusable(s, found));

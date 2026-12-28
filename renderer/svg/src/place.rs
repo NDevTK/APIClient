@@ -60,17 +60,14 @@ impl Stands {
         }
         let root = way.pop()?;
         // As if there were no view box where that has no area.
-        let (map, around) = outermost(tree, root, inner).unwrap_or_else(|| {
-            let around = Around {
-                used: None,
-                port: inner,
-            };
-            (Matrix::IDENTITY, around)
-        });
+        let style = tree.style(root);
+        let first = outermost(tree, root, &style, inner);
+        let Outermost { zoom, map, around } =
+            first.unwrap_or_else(|| Outermost::plain(&style, inner));
         let mut stands = Stands {
             around,
-            style: tree.style(root),
-            matrix: map,
+            style,
+            matrix: zoom.after(&map),
             own: map,
         };
         let mut fresh = None;
@@ -103,18 +100,50 @@ impl Stands {
     }
 }
 
-/// §8.2 The initial viewport: the map from the content box of an outermost `svg`, which is so large, to what is in it, and what that stands in.
-/// None where nothing of it is rendered.
-pub fn outermost(tree: &Tree<'_>, root: Ref<Node>, inner: [f32; 2]) -> Option<(Matrix, Around)> {
-    let (mut map, mut port) = (Matrix::IDENTITY, inner);
+/// §8.2 The initial viewport.
+pub struct Outermost {
+    /// From the pixels of the `svg` to those of the screen: what is in a drawing has no zoom but this.
+    pub zoom: Matrix,
+    /// From what is in the `svg` to its content box, and what that stands in.
+    pub map: Matrix,
+    pub around: Around,
+}
+
+impl Outermost {
+    fn plain(style: &Style, inner: [f32; 2]) -> Outermost {
+        let zoom = style.zoom as f32;
+        Outermost {
+            zoom: Matrix {
+                a: zoom,
+                d: zoom,
+                ..Matrix::IDENTITY
+            },
+            map: Matrix::IDENTITY,
+            around: Around {
+                used: None,
+                port: inner.map(|side| side / zoom),
+            },
+        }
+    }
+}
+
+/// That of an outermost `svg` whose content box is so large on the screen. None where nothing of it is rendered.
+pub fn outermost(
+    tree: &Tree<'_>,
+    root: Ref<Node>,
+    style: &Style,
+    inner: [f32; 2],
+) -> Option<Outermost> {
+    let mut first = Outermost::plain(style, inner);
     if let Some(view) = view_box(tree, root) {
         if view[2] == 0.0 || view[3] == 0.0 {
             return None;
         }
-        map = matrix(&fitted(tree, root, view, inner.map(f64::from)));
-        port = [view[2] as f32, view[3] as f32];
+        let port = first.around.port.map(f64::from);
+        first.map = matrix(&fitted(tree, root, view, port));
+        first.around.port = [view[2] as f32, view[3] as f32];
     }
-    Some((map, Around { used: None, port }))
+    Some(first)
 }
 
 /// What the style of an element does to its coordinates.
@@ -218,9 +247,10 @@ fn used(
     let Some(address) = tree.attribute(r, "href") else {
         return Ok(None);
     };
-    let of = match address.starts_with('#') {
-        true => tree.named(r, &address),
-        false => (tree.laid.file)(r).and_then(|file| tree.in_file(file, &address)),
+    let file = || (tree.laid.file)(r).and_then(|file| tree.in_file(file, &address));
+    let of = match tree.fragment(r, &address) {
+        Some(_) => tree.named(r, &address),
+        None => file(),
     };
     let Some((of, tag)) = of.and_then(|of| Some((of, tree.tag(of)?))) else {
         return Ok(None);

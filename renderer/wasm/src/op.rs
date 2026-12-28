@@ -132,6 +132,15 @@ macro_rules! whats {
             /// `c` at the address `b`.
             VectorStore,
             VectorStoreLane,
+            /// `a` is what lay where the number `b` says, and the numbers behind that are what goes there: `k` has the offset in its lower half and the
+            /// number of the instruction above it (`atomic::Access`).
+            Atomic,
+            /// The same of one that gives nothing.
+            AtomicStore,
+            /// `a` is how many woke of the number behind `b` that wait there, or how the wait there ended. `k` has the offset, and above it the size of
+            /// what is compared.
+            AtomicNotify,
+            AtomicWait,
             /// The global `k` is `c`.
             SetGlobalVector,
             /// `b` where the register `k` is not zero, and else `c`.
@@ -149,9 +158,12 @@ macro_rules! whats {
             Call,
             /// The same of the function that the element `b` of the table in the upper half of `k` is, which has the signature in the lower.
             CallIndirect,
+            /// The same of the function that the reference `b` is.
+            CallReference,
             /// The same, in the place of this function's own frame, to whose first registers the arguments go.
             TailCall,
             TailCallIndirect,
+            TailCallReference,
             Trap,
             /// An exception of the tag `k`, whose values are the numbers from `a` on and the references from `c` on.
             Throw,
@@ -191,6 +203,53 @@ macro_rules! whats {
             TableCopy,
             TableInit,
             ElementDrop,
+            /// A structure of the type `k`, whose fields are the numbers from `b` on and the references from `c` on, or their defaults.
+            Struct,
+            StructOfDefaults,
+            /// A field of the structure `b`, which `k` says where lies: see `body::cell`.
+            GetCell,
+            GetWord,
+            GetVector,
+            GetReference,
+            /// The same field is `c`.
+            SetCell,
+            SetWord,
+            SetVector,
+            SetReference,
+            /// An array of `c` times `b`, or of `b` defaults, of the type `k`.
+            Array,
+            ArrayOfDefaults,
+            /// One of the type in the lower half of `k`: of so many registers as the upper half says, as `Struct` has them, or of `c` elements from
+            /// `b` on of the data or the elements of the module that the upper half names.
+            ArrayOf,
+            ArrayOfData,
+            ArrayOfElements,
+            ArrayLength,
+            /// The element `c` of the array `b`, whose type is in the lower half of `k`, with its sign where the upper one is 1.
+            ArrayGet,
+            ArrayGetVector,
+            ArrayGetReference,
+            /// The element `b` of the array `a` is `c`.
+            ArraySet,
+            /// The table `k` has the registers of these: the array, the place, the value and the count; into which array, where, from which, where and how
+            /// many; or the array, the place, that among the data or the elements of the module and the count. Behind them stands the type, and the
+            /// number of the data or the elements.
+            ArrayFill,
+            ArrayCopy,
+            ArrayInitData,
+            ArrayInitElements,
+            /// Whether `b` is of the type of the number `k`, and `b` if it is.
+            Tests,
+            Casts,
+            /// `b` if it is no null.
+            NoNull,
+            /// Whether the references `b` and `c` are one.
+            Same,
+            /// The number `b` as a reference, and one as a number, with its sign where `k` is 1.
+            Small,
+            GetSmall,
+            /// `b` for WebAssembly and for a script, which are one but for a small number.
+            Internal,
         }
 
         /// The one of a byte of the binary format.
@@ -254,7 +313,20 @@ impl What {
             | What::SelectReference
             | What::GetGlobalReference
             | What::FunctionReference
-            | What::TableGet => Some(Row::References),
+            | What::TableGet
+            | What::Struct
+            | What::StructOfDefaults
+            | What::GetReference
+            | What::Array
+            | What::ArrayOfDefaults
+            | What::ArrayOf
+            | What::ArrayOfData
+            | What::ArrayOfElements
+            | What::ArrayGetReference
+            | What::Casts
+            | What::NoNull
+            | What::Small
+            | What::Internal => Some(Row::References),
             What::Constant
             | What::Move
             | What::Select
@@ -263,7 +335,17 @@ impl What {
             | What::IsNull
             | What::VectorExtract
             | What::VectorTest
-            | What::TableSize => Some(Row::Numbers),
+            | What::TableSize
+            | What::GetCell
+            | What::GetWord
+            | What::ArrayLength
+            | What::ArrayGet
+            | What::Tests
+            | What::Same
+            | What::Atomic
+            | What::AtomicNotify
+            | What::AtomicWait
+            | What::GetSmall => Some(Row::Numbers),
             _ if self.is_branch() || self as u16 >= What::I32Store as u16 => None,
             _ => Some(Row::Numbers),
         }
@@ -285,6 +367,8 @@ impl What {
                 | What::VectorShuffle
                 | What::VectorLoad
                 | What::VectorLoadLane
+                | What::GetVector
+                | What::ArrayGetVector
         )
     }
 }

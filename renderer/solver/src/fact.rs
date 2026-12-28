@@ -41,6 +41,8 @@ pub(crate) struct Held {
     pub steps: Rc<[Step]>,
     /// RFC 6901 JSON Pointer.
     pub pointer: String,
+    /// Whether it is a member that the page asked for by no name, as one more than those that it knows.
+    pub is_further: bool,
 }
 
 impl Held {
@@ -76,6 +78,18 @@ pub(crate) enum Asks {
     Is(Sort),
     /// Compared with a value that is no text, or that is one where none stands there: as JSON, or `None` for undefined.
     Compare(Compare, Option<Text>),
+}
+
+impl Wanted {
+    /// Whether the value is one that the page has, and not none.
+    pub fn is_literal(&self) -> bool {
+        let Asks::Compare(compare, Some(other)) = &self.what else {
+            return false;
+        };
+        let equal = matches!(compare, Compare::Equal | Compare::StrictEqual);
+        let unequal = matches!(compare, Compare::NotEqual | Compare::StrictNotEqual);
+        (self.yes && equal || !self.yes && unequal) && *other != Text::from("null")
+    }
 }
 
 /// What a path learns from an answer.
@@ -213,6 +227,11 @@ pub(crate) struct Fact {
 }
 
 impl Fact {
+    /// Whether the text is one that the page has.
+    pub fn is_literal(&self) -> bool {
+        self.yes && matches!(self.test, Test::Equal(_))
+    }
+
     /// Whether no text of any source has the answer, since the page's own units that the text begins with decide it.
     pub fn is_refuted(&self) -> bool {
         let is_whole = |step: &Step| {
@@ -624,6 +643,8 @@ impl Named {
                 name: store.name(&format!("{of} {pointer}")),
                 steps,
                 pointer,
+                is_further: unknown::as_unknown(mem.get(spot).key).is_some()
+                    && !mem.get(spot).above.is_none(),
             });
             self.all.push(held.clone());
             self.of.insert(spot, held);

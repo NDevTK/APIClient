@@ -2,23 +2,30 @@
 
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
+use apiclient_messages::timing as told_timing;
 use apiclient_messages::visit::{
-    self as told, Area, Delta, Did, Header, How, Input as Given, Item, Opens, Owner, Place, Size,
-    Target, Window as Sizes,
+    self as told, Area, Bounds, Choice, DIALOG, Delta, Dialog, Did, Disposition, Header, How,
+    Input as Given, Item, Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes, Zoom,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Became, Browser, Did as Done, Entry, Framing, Happened, Hints,
-    How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed, Visit, Window,
-    others,
+    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done,
+    Disposition as Stands, Edit, Entry, Flags, Framing, Happened, Hints, How as Entered, Inherited,
+    Input, Keys, Left, Navigated, NavigationType, Noted, Pointer, Says, Sender, Sent,
+    Sizes as Lengths, Timing, Typed, Visit, Window, others,
 };
+
+/// Units of UTF-16 of a text that a dialog shows, as in Chrome 159.
+const SHOWN: usize = 2000;
 
 /// What the page finds, with what of it the solver borrows.
 pub struct Found<'a> {
     of: &'a Opens,
     file: &'a [u8],
+    /// None of one that no response brought.
+    timing: Option<Timing>,
     sources: [(&'static str, &'a str); 3],
     cookies: Vec<&'a str>,
     local: Vec<(&'a str, &'a str)>,
@@ -38,6 +45,7 @@ impl<'a> Found<'a> {
         Found {
             of,
             file,
+            timing: (of.status != 0).then(|| timing(&of.timing)),
             // By their names in the renderer (renderer/page/src/source.rs).
             sources: [
                 ("location.href", &of.address),
@@ -60,10 +68,7 @@ impl<'a> Found<'a> {
                 Some(within) => within.windows.iter().map(|of| of.0).collect(),
                 None => Vec::new(),
             },
-            others: match &of.within {
-                Some(within) => within.others.iter().map(became).collect(),
-                None => Vec::new(),
-            },
+            others: of.others.iter().map(became).collect(),
             languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
             brands: of
                 .browser
@@ -76,7 +81,7 @@ impl<'a> Found<'a> {
     }
 
     /// `is_plain`: nothing of it is unknown. `encoding`: what the document's bytes were in.
-    pub fn visit(&'a self, is_plain: bool, encoding: Encoding) -> Visit<'a> {
+    pub fn visit(&'a self, is_plain: bool, encoding: Encoding, lengths: Lengths) -> Visit<'a> {
         Visit {
             sources: &self.sources,
             kind: &self.of.kind,
@@ -112,22 +117,68 @@ impl<'a> Found<'a> {
             refresh: &self.of.refresh,
             status: self.of.status,
             policies: &self.policies,
+            permissions: &self.of.permissions,
             seed: Some(self.of.seed),
             secret: Some(self.of.secret),
             is_plain,
             is_apart: self.of.apart,
+            is_isolated: self.of.isolated,
+            opens_freely: self.of.popups,
             encoding,
+            others: &self.others,
+            by: self.navigated(),
+            sizes: lengths,
             within: self.of.within.as_ref().map(|of| Around {
                 origins: &self.origins,
                 windows: &self.windows,
-                others: &self.others,
-                sandbox: of.sandbox.as_deref(),
+                sandbox: Flags::held(of.sandbox),
+                withheld: Inherited::of_parts(of.withheld),
                 base: &of.base,
                 own: &of.own,
                 is_cross_site: of.is_cross_site,
+                opens_alone: of.opens_alone,
                 site: &of.site,
             }),
         }
+    }
+}
+
+impl<'a> Found<'a> {
+    fn navigated(&'a self) -> Navigated<'a> {
+        Navigated {
+            lead: tenths(self.of.lead),
+            how: match self.of.how {
+                told::NavigationType::Navigates => NavigationType::Navigates,
+                told::NavigationType::Reloads => NavigationType::Reloads,
+                told::NavigationType::Traverses => NavigationType::Traverses,
+            },
+            timing: self.timing.as_ref(),
+        }
+    }
+}
+
+fn tenths(of: u32) -> f64 {
+    f64::from(of) / 10.0
+}
+
+/// When the parts of a request were done, as the page has it.
+pub fn timing(of: &told_timing::Timing) -> Timing {
+    let span = |of: &told_timing::Span| [tenths(of.start), tenths(of.end)];
+    Timing {
+        redirects: of.redirects,
+        redirect: span(&of.redirect),
+        fetch: tenths(of.fetch),
+        lookup: span(&of.lookup),
+        connect: span(&of.connect),
+        secure: tenths(of.secure),
+        request: tenths(of.request),
+        response: tenths(of.response),
+        interim: tenths(of.interim),
+        head: tenths(of.head),
+        protocol: of.protocol.to_string(),
+        is_cached: of.is_cached,
+        encoding: of.encoding.to_string(),
+        server: of.server.to_string(),
     }
 }
 
@@ -135,13 +186,19 @@ fn size(of: &Size) -> [u32; 2] {
     [of.width, of.height]
 }
 
-fn sizes(of: &Sizes) -> Window {
+pub fn sizes(of: &Sizes) -> Window {
     Window {
         view: size(&of.page),
-        outer: size(&of.whole),
+        zoom: of.zoom.get(),
+        scale: of.scale.get(),
+        bounds: renderer_solver::Bounds {
+            at: [of.whole.left, of.whole.top],
+            size: [of.whole.width, of.whole.height],
+        },
         screen: size(&of.screen),
         prefers_dark: of.owner.asks_dark,
         is_hidden: of.is_hidden,
+        is_popup: of.is_popup,
         owner: Framing {
             is_dark: of.owner.is_dark,
             has_bars: of.owner.has_bars,
@@ -154,7 +211,36 @@ fn sizes(of: &Sizes) -> Window {
 pub fn done(own: u32, input: &Given) -> Input {
     match input {
         Given::Window { window } => Input::Window(own, sizes(window)),
+        Given::AsksToLeave => Input::AsksToLeave(own),
         Given::Retires => Input::Retires(own),
+        Given::Finds { number, text } => Input::Finds {
+            window: own,
+            number: *number,
+            text: text.to_string(),
+        },
+        Given::FindsNext {
+            number,
+            is_on,
+            is_anew,
+            wraps,
+        } => Input::FindsNext {
+            window: own,
+            number: *number,
+            how: [*is_on, *is_anew, *wraps],
+        },
+        Given::EndsFind { selects } => Input::EndsFind {
+            window: own,
+            selects: *selects,
+        },
+        Given::Menu { choice } => Input::Menu(match choice {
+            Choice::Copies => Chosen::Copies,
+            Choice::Cuts => Chosen::Cuts,
+            Choice::SelectsAll => Chosen::SelectsAll,
+            Choice::OpensLink => Chosen::OpensLink,
+            Choice::OpensImage => Chosen::OpensImage,
+            Choice::OpensLinkApart => Chosen::OpensLinkApart,
+        }),
+        Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
         Given::Windows { change } => Input::Windows(became(change)),
@@ -186,7 +272,22 @@ pub fn done(own: u32, input: &Given) -> Input {
             delta: [by.0, by.1],
         },
         Given::Touches => Input::Touched,
+        Given::Stops => Input::Stops(own),
+        Given::Answers {
+            number,
+            is_ok,
+            text,
+        } => Input::Answers {
+            number: *number,
+            is_ok: *is_ok,
+            text: text.to_string(),
+        },
+        Given::Stands { .. } => unreachable!("the document takes it: `Document::stands`"),
+        Given::Chosen { .. } | Given::Draws { .. } => {
+            unreachable!("the document takes it: `Document::person`")
+        }
         Given::Key { key } => Input::Key(Typed {
+            act: key.act,
             is_down: key.is_down,
             key: key.key.to_string(),
             code: key.code.to_string(),
@@ -221,6 +322,31 @@ fn became(of: &Change) -> Became {
             window: window.0,
             origin: origin.to_string(),
         },
+        Change::Opens {
+            window,
+            opener,
+            name,
+            popup: _,
+        } => Became::Opens {
+            window: window.0,
+            opener: opener.map(|of| of.0),
+            name: name.to_string(),
+            popup: None,
+        },
+        Change::Opener { window, opener } => Became::Opener {
+            window: window.0,
+            opener: opener.map(|of| of.0),
+        },
+    }
+}
+
+fn bounds(of: &renderer_solver::Bounds) -> Bounds {
+    let ([left, top], [width, height]) = (of.at, of.size);
+    Bounds {
+        left,
+        top,
+        width,
+        height,
     }
 }
 
@@ -244,6 +370,21 @@ fn change(of: Became) -> Change {
         },
         Became::Leaves { window } => Change::Leaves {
             window: Navigable(window),
+        },
+        Became::Opens {
+            window,
+            opener,
+            name,
+            popup,
+        } => Change::Opens {
+            window: Navigable(window),
+            opener: opener.map(Navigable),
+            name: Str::cut(&name),
+            popup: popup.as_ref().map(bounds),
+        },
+        Became::Opener { window, opener } => Change::Opener {
+            window: Navigable(window),
+            opener: opener.map(Navigable),
         },
         Became::Shows { .. } => unreachable!("a renderer says no origin"),
     }
@@ -269,10 +410,42 @@ pub fn posted(of: Posted) -> Input {
     }
 }
 
+/// What the stores of the document in this window have by another.
+pub fn stored(window: u32, stores: Stores) -> Input {
+    match stores {
+        Stores::Cookies { all, written } => Input::Cookies {
+            window,
+            all: all.iter().map(|cookie| cookie.to_string()).collect(),
+            written,
+        },
+        Stores::Stored {
+            area,
+            key,
+            value,
+            by,
+        } => Input::Stored {
+            window,
+            kind: match area {
+                Area::Local => Kind::Local,
+                Area::Session => Kind::Session,
+            },
+            key: key.map(|key| key.to_string()),
+            value: value.map(|value| value.to_string()),
+            by: by.to_string(),
+        },
+    }
+}
+
 /// What a page of the browser's own holds.
 pub fn filled(of: &told::Content) -> Input {
+    let edits = of.edits.iter().map(|of| Edit {
+        of: of.of.to_string(),
+        at: of.at,
+        drops: of.drops,
+        puts: of.puts.to_string(),
+    });
     Input::Content {
-        markup: of.markup.to_string(),
+        edits: edits.collect(),
         seen: of.seen.to_string(),
     }
 }
@@ -299,6 +472,9 @@ fn points(of: &told::Pointer) -> Pointer {
         act: match of.act {
             told::Act::Move => Act::Move,
             told::Act::Leave => Act::Leave,
+            // Residual. Not covered: a document that hears where the pointer is and of no move. The next diff builds: that act in the page's own.
+            // Absence shows as: a move behind a drag out of a frame that Chrome has none of.
+            told::Act::Over => Act::Move,
             told::Act::Press { button, clicks } => Act::Press(button, clicks),
             told::Act::Release { button, clicks } => Act::Release(button, clicks),
             told::Act::Wheel { by } => Act::Wheel(pair(by)),
@@ -318,7 +494,7 @@ pub enum Told {
     /// No frame shows any more what the request of this number led to.
     Gone(u32),
     /// The content box of that frame is so large and of this owner.
-    Sized(u32, (Size, Owner)),
+    Sized(u32, (Size, Zoom, Owner)),
     /// With the request of this number, at this moment: a socket, or one that it gives up.
     Says {
         at: f64,
@@ -338,7 +514,7 @@ pub fn did((at, did): (f64, Done)) -> Told {
             ..
         }) => return Told::Gone(number),
         Done::Here(Noted {
-            what: Happened::FrameSized(number, [width, height], (of, asks_dark)),
+            what: Happened::FrameSized(number, ([width, height], zoom), (of, asks_dark)),
             ..
         }) => {
             let owner = Owner {
@@ -348,7 +524,7 @@ pub fn did((at, did): (f64, Done)) -> Told {
                 margin_width: of.margins[0],
                 margin_height: of.margins[1],
             };
-            return Told::Sized(number, (Size { width, height }, owner));
+            return Told::Sized(number, (Size { width, height }, Zoom::near(zoom), owner));
         }
         Done::Here(of) => (of.document, happened(of.what)),
         Done::Left(of) => {
@@ -376,6 +552,19 @@ pub fn did((at, did): (f64, Done)) -> Told {
     Told::Did(document, did.map(|did| Box::new(Long::Did { at, did })))
 }
 
+/// As much of a text as a dialog shows.
+fn shown(mut of: String) -> Str<DIALOG> {
+    let units = of.char_indices().scan(0, |units, (at, c)| {
+        *units += c.len_utf16();
+        Some((at, *units))
+    });
+    let end = units.into_iter().find(|(_, units)| *units > SHOWN);
+    if let Some((at, _)) = end {
+        of.truncate(at);
+    }
+    Str::new(of).expect("no unit of UTF-16 takes more than 3 bytes")
+}
+
 fn happened(of: Happened) -> Option<Did> {
     Some(match of {
         Happened::Title(title) => Did::Title {
@@ -383,6 +572,62 @@ fn happened(of: Happened) -> Option<Did> {
         },
         Happened::Cursor(name) => Did::Cursor {
             name: Str::new(name)?,
+        },
+        Happened::Asks {
+            number,
+            kind,
+            said,
+            first,
+        } => Did::Asks {
+            number,
+            kind: match kind {
+                Asks::Alert => Dialog::Alert,
+                Asks::Confirm => Dialog::Confirm,
+                Asks::Prompt => Dialog::Prompt,
+            },
+            said: shown(said),
+            first: shown(first),
+        },
+        Happened::Saves(of) => Did::Saves {
+            file: told::Saved {
+                number: of.number,
+                from: of.from,
+                whole: of.whole,
+                name: Str::new(of.name)?,
+                address: Str::new(of.address)?,
+                kind: Str::new(of.kind)?,
+                bytes: Bytes::new(of.bytes)?,
+            },
+        },
+        Happened::MayLeave(asks) => Did::MayLeave { asks },
+        Happened::Found {
+            number,
+            count,
+            active,
+        } => Did::Found {
+            number,
+            count,
+            active,
+        },
+        Happened::Menu(of) => {
+            // One whose address is longer than any may be is none here.
+            let address = |of: Option<String>| of.and_then(Str::new);
+            Did::Menu {
+                asked: Menu {
+                    at: Place(of.at[0], of.at[1]),
+                    is_by_key: of.is_by_key,
+                    link: address(of.link),
+                    image: address(of.image),
+                    has_text: of.has_text,
+                    field: of.field,
+                },
+            }
+        }
+        Happened::Copies(text) => Did::Copies {
+            text: Str::new(text)?,
+        },
+        Happened::Places(to) => Did::Places {
+            bounds: bounds(&to),
         },
         Happened::Icon(address) => Did::Icon {
             address: Str::new(address)?,
@@ -417,6 +662,12 @@ fn happened(of: Happened) -> Option<Did> {
                 value: Bytes::new(of.value)?,
             },
         },
+        Happened::Closes(window) => Did::Closes {
+            window: Navigable(window),
+        },
+        Happened::LeavesKey(act) => Did::LeavesKey { act },
+        Happened::LeavesWheel(act) => Did::LeavesWheel { act },
+        Happened::Stops => Did::Stops,
         Happened::Focuses { window, is_left } => Did::Focuses {
             window: Navigable(window),
             is_left,
@@ -451,6 +702,38 @@ fn happened(of: Happened) -> Option<Did> {
                 },
             },
         },
+        Happened::Picks {
+            number,
+            field: [left, top, right, bottom],
+            size: [width, height],
+            bar,
+            is_rtl,
+            is_loose,
+        } => Did::Picks {
+            picker: told::Picks {
+                number,
+                field: told::Sides {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                },
+                size: Size { width, height },
+                bar,
+                is_rtl,
+                is_loose,
+            },
+        },
+        Happened::Chooses {
+            number,
+            accept,
+            is_several,
+        } => Did::Chooses {
+            number,
+            accept: Str::cut(&accept),
+            is_several,
+        },
+        Happened::PickerGone(picker) => Did::PickerGone { picker },
         Happened::ContentLoaded => Did::ContentLoaded,
         Happened::Loaded => Did::Loaded,
         Happened::Cookie(cookie) => Did::Cookie {
@@ -500,9 +783,17 @@ fn target(sent: Sent, aim: Aim) -> Option<Target> {
         },
         replaces: aim.replaces,
         window: Str::new(aim.window)?,
-        is_behind: aim.is_behind,
+        stands: match aim.stands {
+            Stands::Front => Disposition::Front,
+            Stands::Behind => Disposition::Behind,
+            Stands::Window => Disposition::Window,
+        },
+        popup: aim.popup.as_ref().map(bounds),
         policy: Str::new(aim.policy)?,
-        is_download: aim.download.is_some(),
+        download: match aim.download {
+            Some(name) => Some(Str::new(name)?),
+            None => None,
+        },
         other: (aim.other != 0).then_some(Navigable(aim.other)),
     })
 }

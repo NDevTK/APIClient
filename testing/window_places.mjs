@@ -4,6 +4,11 @@
 export const TOP = 80;
 const PANEL = 640;
 
+// What the browser's own keys and its links are pressed with: Command on a Mac, and Ctrl elsewhere.
+export const IS_MAC = process.platform === 'darwin';
+const COMMAND = IS_MAC ? 'Meta MetaLeft 91' : 'Control ControlLeft 17';
+export const command = (...acts) => [`down ${COMMAND}`, ...acts, `up ${COMMAND}`];
+
 export const click = (x, y) => [`move ${x} ${y}`, 'press', 'release'];
 const bar = (x) => click(x, 58);
 export const BACK = bar(25), RELOAD = bar(93), ADDRESS = bar(300);

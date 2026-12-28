@@ -91,7 +91,9 @@ impl<'s> Calls<'s> {
                     }
                 }
                 Rest::Script(Script::Pattern(id)) => renderer_js::pattern::make(store, id, 1 << 20),
-                Rest::Script(Script::Source { source, example }) => {
+                Rest::Script(Script::Source {
+                    source, example, ..
+                }) => {
                     if *store.text(source).to_string() == *"goes" {
                         before = Some(self.world.fork());
                         (self.asked, self.turns) = (0, 0);

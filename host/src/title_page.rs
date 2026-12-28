@@ -5,17 +5,17 @@ use apiclient_sandbox::pump::Pump;
 use unicode::bidi::strong;
 
 use crate::own_page::{OwnPage, Plain, Written};
-use crate::solving::{PageId, Solving};
+use crate::solving::{Root, Solving};
 
 const DOCUMENT: &str = include_str!("title_page/title.html");
 
 pub struct TitlePage {
     pub own: OwnPage,
     /// The lines as they were given last, and those that wait until that was drawn.
-    given: String,
-    late: Option<String>,
-    /// The pages that had such a title last.
-    of: Vec<PageId>,
+    given: Vec<String>,
+    late: Option<Vec<String>>,
+    /// The documents that had such a title last.
+    of: Vec<Root>,
 }
 
 /// One of them.
@@ -23,7 +23,7 @@ pub struct Line {
     pub title: String,
     /// It is that of the tab before the person, whose ground is another.
     pub is_front: bool,
-    pub of: Option<PageId>,
+    pub of: Option<Root>,
 }
 
 impl Default for TitlePage {
@@ -34,7 +34,7 @@ impl Default for TitlePage {
                 address: "https://title.invalid/",
                 document: DOCUMENT,
             }),
-            given: String::new(),
+            given: Vec::new(),
             late: None,
             of: Vec::new(),
         }
@@ -48,9 +48,9 @@ impl TitlePage {
         self.given.clear();
     }
 
-    /// No title of these pages, which are those of all tabs, needs it. Its process stays while one that had such a title is there, and else it
+    /// No title of these, which are those of all tabs, needs it. Its process stays while one that had such a title is there, and else it
     /// ends. Whether it did.
-    pub fn is_idle(&mut self, solving: &mut Solving, pages: &[PageId]) -> bool {
+    pub fn is_idle(&mut self, solving: &mut Solving, pages: &[Root]) -> bool {
         if self.of.iter().any(|of| pages.contains(of)) {
             return false;
         }
@@ -59,7 +59,7 @@ impl TitlePage {
         self.own.leaves(solving)
     }
 
-    /// Has it show these titles in letters of this size, one below the other, each in so many pixels. Whether it can.
+    /// Has it show these titles in letters of this size, one below the other, each in so many pixels, both of the screen. Whether it can.
     pub fn show(
         &mut self,
         (pump, solving): (&Pump, &mut Solving),
@@ -68,11 +68,11 @@ impl TitlePage {
         [wide, high]: [u32; 2],
     ) -> bool {
         let whole = high.saturating_mul(u32::try_from(lines.len()).unwrap_or(u32::MAX));
-        if !self.own.stands((pump, solving), [wide, whole]) {
+        if !self.own.stands((pump, solving), ([wide, whole], 1.0)) {
             return false;
         }
         self.of = lines.iter().filter_map(|of| of.of).collect();
-        let all: String = lines.iter().map(|of| line(of, letters, high)).collect();
+        let all: Vec<String> = lines.iter().map(|of| line(of, letters, high)).collect();
         self.late = (all != self.given).then_some(all);
         self.goes_on(solving);
         true
@@ -82,7 +82,7 @@ impl TitlePage {
     pub fn goes_on(&mut self, solving: &mut Solving) {
         if self.late.is_some() && self.own.is_ready(solving) {
             self.given = self.late.take().expect("it waits");
-            self.own.fill(solving, &self.given, "");
+            self.own.fill(solving, vec![("", self.given.clone())], "");
         }
     }
 }

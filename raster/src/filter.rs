@@ -8,9 +8,11 @@
 
 mod color;
 mod effect;
+mod plane;
 
 pub use color::Coloring;
 pub use effect::Mix;
+pub use plane::Plane;
 
 use crate::list::{Node, Shape};
 use crate::matrix::Matrix;
@@ -46,12 +48,14 @@ pub enum Filter {
     Shadow([f32; 2], f32, [u8; 4]),
     /// That of an element, whose last picture is what comes of it. None where nothing does.
     Element(Arc<[Step]>),
+    /// Seen where its plane is.
+    Plane(Box<Plane>),
 }
 
 impl Filter {
     /// Whether it is of a function of CSS, and not of an element.
     pub fn is_function(&self) -> bool {
-        !matches!(self, Filter::Element(_))
+        !matches!(self, Filter::Element(_) | Filter::Plane(_))
     }
 }
 
@@ -103,6 +107,8 @@ enum On {
     Merge,
     Spread(bool, [i32; 2]),
     Tile(Area),
+    /// None where nothing of it is seen.
+    Plane(Option<plane::Seen>),
 }
 
 /// A picture that is there where it is needed, and what its colours go through behind it.
@@ -178,7 +184,39 @@ impl On {
             On::Offset(by) => beside(area, *by),
             On::Spread(_, by) => around(area, *by),
             On::Tile(of) => *of,
+            On::Plane(of) => of.as_ref().map_or(Area::default(), |of| of.reads(area)),
         }
+    }
+
+    /// Where it may show something, of pictures that show nothing outside of these: none where that is anywhere.
+    fn shows(&self, from: &[Option<Rect>]) -> Option<Rect> {
+        let around = |of: Rect, [x, y]: [i32; 2]| {
+            let [x, y] = [x, y].map(|by| by as f32);
+            Rect::new(of.left - x, of.top - y, of.right + x, of.bottom + y)
+        };
+        let beside = |of: Rect, [x, y]: [f32; 2]| {
+            Rect::new(of.left + x, of.top + y, of.right + x, of.bottom + y)
+        };
+        let reach = |of: &[Blur; 2]| [of[0].reach(), of[1].reach()];
+        if self.fills() {
+            return None;
+        }
+        if let On::Plane(of) = self {
+            let of = of.as_ref().map(|of| of.around);
+            return Some(of.map_or(Rect::NOTHING, Rect::from));
+        }
+        let mut all = from.iter().copied();
+        let of = all.try_fold(Rect::NOTHING, |all, of| Some(all.with(of?)))?;
+        Some(match self {
+            On::Colors(_) | On::Mix(_) | On::Merge | On::Flood(_) | On::Plane(_) => of,
+            On::Blur(by) => around(of, reach(by)),
+            On::Shadow(by, blur, _) => {
+                of.with(around(beside(of, *by), reach(blur).map(|by| by + 1)))
+            }
+            On::Offset(by) => beside(of, by.map(|by| by as f32)),
+            On::Spread(_, by) => around(of, *by),
+            On::Tile(_) => return None,
+        })
     }
 
     /// Whether it makes something of nothing.
@@ -247,6 +285,10 @@ impl On {
                 of.settle();
                 of.tile = effect::repeated(&of.tile, *source, area);
             }
+            On::Plane(seen) => {
+                of.settle();
+                of.tile = seen.as_ref()?.make(&of.tile, area);
+            }
             On::Merge => {}
             On::Flood(_) | On::Mix(_) => unreachable!("it was made above"),
         }
@@ -306,8 +348,13 @@ impl Value {
 }
 
 impl Made {
-    /// `matrix` leads to the screen.
+    /// `matrix` leads to the screen. None of the steps is a plane.
     pub fn new(steps: &[Filter], matrix: &Matrix) -> Made {
+        Made::of(steps, matrix, Area::default())
+    }
+
+    /// The same of any steps, for a picture of this area.
+    pub(crate) fn of(steps: &[Filter], matrix: &Matrix, picture: Area) -> Made {
         let zero = matrix.map(Point::default());
         let along = |x: f32, y: f32| matrix.map(Point::new(x, y)) - zero;
         let long = |by: Point| (by.x * by.x + by.y * by.y).sqrt();
@@ -360,6 +407,7 @@ impl Made {
                     let color = color.map(|v| f32::from(v) / 255.0);
                     put(shadow(*by, [*sigma; 2], color));
                 }
+                Filter::Plane(of) => put(On::Plane(plane::Seen::new(of, matrix, picture))),
                 Filter::Element(own) => all.extend(own.iter().map(|step| {
                     Drawn {
                         on: effect(&step.effect),
@@ -412,6 +460,21 @@ impl Made {
         self.wanted(area).1.unwrap_or(nothing)
     }
 
+    /// Where something of it may be, for a picture that has nothing outside of a rectangle: none where that is anywhere.
+    pub(crate) fn shows(&self, of: Rect) -> Option<Rect> {
+        let mut all: Vec<Option<Rect>> = Vec::with_capacity(self.0.len());
+        for step in &self.0 {
+            let from = step.from.iter();
+            let from = from.map(|from| from.map_or(Some(of), |from| all[from as usize]));
+            let own = step.on.shows(&from.collect::<Vec<_>>());
+            all.push(match (own, step.within.map(Rect::from)) {
+                (Some(own), Some(within)) => Some(own.meet(within)),
+                (own, within) => own.or(within),
+            });
+        }
+        all.pop().unwrap_or(Some(of))
+    }
+
     /// Whether something of it is in an area, whatever its picture is.
     pub(crate) fn fills(&self, area: Area) -> bool {
         let within = self.0.last().and_then(|last| last.within);
@@ -462,10 +525,10 @@ impl Made {
         }
     }
 
-    /// Lays what becomes of a picture in an area on another, which has a part of its own.
-    pub(crate) fn lay(&self, tile: Tile, below: &mut Tile, within: Area) {
-        let area = below.area.meet(within);
-        if let Some(of) = self.run(tile, below.area)
+    /// Lays what becomes of a picture in an area on another, in a part of that.
+    pub(crate) fn lay(&self, tile: Tile, own: Area, below: &mut Tile, within: Area) {
+        let area = own.meet(below.area).meet(within);
+        if let Some(of) = self.run(tile, own)
             && !area.is_empty()
         {
             lay(&of, below, area);

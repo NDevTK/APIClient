@@ -227,10 +227,12 @@ impl EgressList {
                     value: g.2.clone(),
                 }),
                 copies: Vec::new(),
+                lists: Vec::new(),
                 send: None,
                 form: false,
                 open: false,
                 said: String::new(),
+                warning: None,
             }
         });
         PanelState {

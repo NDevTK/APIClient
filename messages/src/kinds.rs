@@ -10,7 +10,8 @@ use crate::requests::{
 };
 use crate::sockets::{Hears, Says};
 use crate::streams::{Comes, Wants};
-use crate::visit::{Input, Owner, Size};
+use crate::timing::Load;
+use crate::visit::{Input, Owner, Size, Zoom};
 use crate::windows::Navigable;
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
@@ -47,6 +48,9 @@ choice! {
         /// in another renderer: HTML §8.1.2 "agent clusters" has the two reach each other. What it finds and its bytes follow as behind `Commit`,
         /// and its paths, its work and its rest are those of `page`.
         Joins { document: Document, page: Document, window: Navigable, } = 20,
+        /// The picker of this number, which `page` said, is shown in a window of this size from now on, and has this number as a document. What the
+        /// person does in it comes as the inputs of that, and its pictures are said of it. It ends with `Input::Retires`.
+        Picker { document: Document, page: Document, at: u32, picker: u32, size: Size, } = 21,
         /// The next bytes of the `visit::Opens` of a document, before any of its own, and whether they are the last.
         Opens {
             document: Document,
@@ -60,6 +64,8 @@ choice! {
             at: u32,
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
+            /// With the last: how long all of them were before their codings.
+            length: u64,
         } = 2,
         /// A document that rests goes on for as much work.
         Solve {
@@ -152,9 +158,34 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 19,
+        /// The next bytes of a `visit::Stores` for the document, and whether they are the last, as `Content` has them.
+        Stores {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 40,
+        /// The next bytes of a `records::Compose` for the document, and whether they are the last, as `Content` has them. It causes no send.
+        Compose { document: Document, bytes: Bytes<{ ToRenderer::BODY }>, last: bool, } = 44,
+        /// Nobody waits any more for the request of the `Compose` of this number. How far it came is said, if it was not made by now.
+        ComposeStops { document: Document, number: u32, } = 45,
+        /// The next bytes of a text that the person pastes into the document, and whether they are the last. Nothing else brings a page what is on
+        /// the system's clipboard.
+        Pasted {
+            document: Document,
+            at: u32,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 23,
+        /// What is said of the request beside its answer: before the `Ended` of one, or the head of one that comes in pieces.
+        Loaded { request: Request, load: Load, } = 43,
         /// An address that a redirect led the request to did not match the `AskGuard` of this place among its own, from 0 on. The answer comes
         /// behind these: that it failed where the guard is one to enforce. The address itself is not told.
         Violates { request: Request, guard: u32, } = 18,
+        /// A file that the person chose for a control of this document, of this name and type, changed last so many milliseconds after 1970 began. Its
+        /// bytes follow, and behind the last file `Input::Chosen`.
+        File { document: Document, name: Str<1024>, kind: Str<256>, modified: u64, } = 41,
+        FileBytes { document: Document, bytes: Bytes<{ ToRenderer::BODY }>, } = 42,
     }
 }
 
@@ -201,35 +232,57 @@ choice! {
         } = 4,
         /// A path of the document asks for something, and every path that asks the same has the answer. So many `AskHeader`s and so
         /// many bytes in `AskBytes` follow, and nothing else before them.
+        ///
+        /// What the zone makes of each part stands at it. Checked: a renderer that says what no page comes to is ended (`solving::shapes` of the
+        /// host). Derived: the zone has it from its own record. Trusted: a page of that origin may choose it freely, so a lie wins nothing.
         Ask {
+            /// Checked: one of this renderer's. Who asks, its address and its origin are derived from it.
             document: Document,
+            /// Trusted: the others have less than `Itself`.
             client: Client,
+            /// Checked: the number behind the last.
             request: Request,
+            /// Trusted: it only has the egress decision refuse more. Checked of a visit, which has neither.
             way: Way,
             /// When the path asked, in milliseconds since the page began, by the page's own clock, which may be ahead of the
-            /// zone's: the request leaves no sooner.
+            /// zone's. Trusted: the request leaves no sooner.
             at: u32,
+            /// Checked, by the destination and the mode. Whether a preflight goes before it is derived from it, the headers and the mode.
             method: Str<256>,
+            /// Checked: its scheme.
             address: Str<{ ToRenderer::ADDRESS }>,
+            /// Checked, by the destination. What of the answer the renderer has goes by it and by where the answer came from.
             mode: Mode,
+            /// Trusted: which cookies there are for the origin is derived, and Fetch §4.10 CORS check asks the server for more with "include".
             credentials: Credentials,
+            /// Checked: "only-if-cached" is for the page's own origin. Else trusted.
             cache: Cache,
+            /// Trusted: what comes of a redirect is the zone's to say, whichever it is.
             redirect: Redirect,
+            /// Checked: it goes with this method, these headers and this mode. `Sec-Fetch-Dest` says it.
             destination: Destination,
-            /// The renderer's earlier request that brought the style sheet or the module script which names this one, whose address the zone has.
+            /// The renderer's earlier request that brought the style sheet or the module script which names this one. Checked: such a one came, and
+            /// a sheet or a script can name what has this destination. Its address, which `Referer` says, is derived.
             by: Option<Request>,
-            /// What the page states for this request.
+            /// What the page states for this request. Trusted.
             policy: Policy,
-            /// Fetch §2.2.5 "initiator" is "prefetch".
+            /// Fetch §2.2.5 "initiator" is "prefetch". Checked: it is a GET with nothing else.
             is_prefetch: bool,
-            /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer.
+            /// Fetch §2.2.5 "keepalive": it goes on when the document that asks is left. Derived where its body is
+            /// longer than Fetch §4.6 has for all such: it ends then. Else trusted.
+            keepalive: bool,
+            /// Of a request for a frame's document alone. Its number then names what the frame shows, where that is in another renderer. Checked: it
+            /// is there where the destination and the mode are a frame's. What it says of the document that comes only takes from what that may.
             frame: Option<FrameOf>,
+            /// Trusted: with one, less comes.
             integrity: Str<{ 8 * 1024 }>,
-            /// So many `AskGuard`s follow before the headers.
+            /// So many `AskGuard`s follow before the headers. Trusted: they only narrow.
             guards: u32,
+            /// Checked, as the method.
             headers: u32,
-            /// None for a request without a body.
+            /// None for a request without a body. Checked: none goes with GET and HEAD.
             bytes: Option<u32>,
+            /// Checked, by the destination: who has the answer as it comes.
             wants: Wants,
         } = 5,
         /// Content Security Policy Level 3 §4.1.2: what a policy of who asks still has to say of the addresses that redirects lead to. The
@@ -279,7 +332,7 @@ choice! {
         FrameGone { document: Document, request: Request, } = 12,
         /// The frame of the visit that shows what this request led to in another renderer has a content box of this size and this owner from now
         /// on. The first comes behind the word that it is there, and before that the document does not begin.
-        FrameSized { document: Document, request: Request, size: Size, owner: Owner, } = 17,
+        FrameSized { document: Document, request: Request, size: Size, zoom: Zoom, owner: Owner, } = 17,
         /// The visit does this with the socket that the request opens.
         Socket { request: Request, says: Says, } = 13,
         /// Fetch §4 "terminate" of a fetch controller: the visit wants no answer to the request any more. What the zone says of it until it
@@ -290,6 +343,8 @@ choice! {
         /// Something that the person sees of the visit is another at this moment, in milliseconds since the page began, by itself. One that
         /// rests until later goes on then. Where that is late its clock does not stand for it.
         Moves { document: Document, at: u32, } = 18,
+        /// To an `Input::Draws` of this number: the frame of this number, or one behind it, shows the document as it was when that came to it.
+        IsDrawn { document: Document, number: u32, frame: u32, } = 19,
     }
 }
 

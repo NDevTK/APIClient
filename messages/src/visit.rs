@@ -3,12 +3,22 @@
 
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
+use crate::timing::Timing;
 use crate::windows::{Change, Navigable, Post};
-use crate::{Bytes, Field, List, Piece, Str, ToRenderer, Wrong};
+use crate::{Bytes, Document, Field, List, Piece, Str, ToRenderer, Wrong};
 
 /// The most bytes of one thing that a page did, and so of a text in it: an item that fills Chrome's quota of 5 Mi units
 /// (renderer/web/src/storage.rs), three bytes each.
 pub const LONGEST: usize = 16 * 1024 * 1024;
+
+/// The longest name that a page gives a file, and how much of the file it says at once.
+pub const NAME: usize = 4096;
+pub const PIECE: usize = 1 << 20;
+/// The most bytes of what a person looks for in a page.
+pub const WORDS: usize = 4096;
+
+/// The most bytes of a text that a page puts on the system's clipboard or gets from there.
+pub const CLIPBOARD: usize = 1 << 20;
 
 type Text = Str<LONGEST>;
 
@@ -36,17 +46,29 @@ record! {
         pub window: Window,
         /// When the page begins, in milliseconds since 1970, which its clock counts from.
         pub time: u64,
+        /// How much earlier the navigation began that led to it, in tenths of a millisecond, how that did, and what is said of its request.
+        pub lead: u32,
+        pub how: NavigationType,
+        pub timing: Timing,
         /// The value of the response's header `Refresh`, or empty.
         pub refresh: Text,
         /// The status of its response, and 0 where none brought it.
         pub status: u32,
         pub policies: List<Policy, 1024>,
+        /// The values of its header `Permissions-Policy`, or nothing.
+        pub permissions: Text,
         /// The parameter `charset` of its Content-Type, or empty.
         pub charset: Str<64>,
         /// Whether who opens the page has no hold on its window: no message is posted to it, and nobody gave it a name.
         pub apart: bool,
+        /// Whether its scripts may share memory: HTML §8.1.3.5 "cross-origin isolated capability".
+        pub isolated: bool,
+        /// Whether they open windows without an act of the person: the host's `--disable-popup-blocking`.
+        pub popups: bool,
         /// Of a document that a frame shows what is around it, or none of the page's own.
         pub within: Option<Within>,
+        /// The other windows that it can reach, each as it is there, and who opened its own.
+        pub others: List<Change, WINDOWS>,
         /// What its random numbers are drawn from, another one at each visit: `Math.random`'s, and `crypto`'s, whose key no number
         /// of the former tells.
         pub seed: u64,
@@ -54,8 +76,21 @@ record! {
     }
 }
 
+choice! {
+    /// Navigation Timing §4.4 "navigation type".
+    pub enum NavigationType {
+        Navigates = 1,
+        Reloads = 2,
+        /// To an entry of the session history.
+        Traverses = 3,
+    }
+}
+
 /// How many documents a frame may be in, one in the other.
 pub const DEEPEST: usize = 1000;
+
+/// How many changes tell a document of all windows that it can reach.
+pub const WINDOWS: usize = 1 << 16;
 
 record! {
     /// What a document in a frame knows of the documents around it, which are none of its renderer's.
@@ -64,12 +99,15 @@ record! {
         pub around: List<Str<1024>, DEEPEST>,
         /// Their windows, in the same order.
         pub windows: List<Navigable, DEEPEST>,
-        /// The other windows of the page, each as it is there.
-        pub others: List<Change, DEEPEST>,
-        /// HTML §7.1.5 Sandboxing: the words that all sandboxes around it allow, or none where it is in none.
-        pub sandbox: Option<Str<1024>>,
+        /// HTML §7.1.5 Sandboxing: what the sandboxes around it forbid, as the number of `csp::sandbox::Flags`.
+        pub sandbox: u32,
+        /// Permissions Policy §4.3: which features they withhold from it, as the numbers of `csp::permissions::Inherited`.
+        pub withheld: [u32; 4],
         /// Whether it, or a document around it, is of another site than the page: it is no "same-site" one to cookies.
         pub is_cross_site: bool,
+        /// HTML §7.3.1.7 "The rules for choosing a navigable": the windows that it opens are as if by `noopener`, since its origin is another than
+        /// that of the page, whose opener policy is "same-origin".
+        pub opens_alone: bool,
         /// The site of the page, as a scheme and a host.
         pub site: Str<1024>,
         /// "Fallback base URL", for a document whose address is none that others are resolved by, or empty.
@@ -129,16 +167,32 @@ record! {
 }
 
 record! {
-    /// What the person has the page in, in CSS pixels.
+    /// What the person has the page in.
     pub struct Window {
-        /// `innerWidth` and `innerHeight`.
+        /// What shows the page, in pixels of the screen, and how many of these a CSS pixel is wide there.
         pub page: Size,
-        /// `outerWidth` and `outerHeight`.
-        pub whole: Size,
+        pub zoom: Zoom,
+        /// What of that is the screen's own.
+        pub scale: Zoom,
+        /// `screenX`, `screenY`, `outerWidth` and `outerHeight`, which with the screen's are in CSS pixels at no zoom.
+        pub whole: Bounds,
         pub screen: Size,
         pub owner: Owner,
         /// HTML §6.2 "Page visibility": it is in a tab behind the one that the person has before them.
         pub is_hidden: bool,
+        /// HTML §7.2.2.5 "Script access to browser interface elements": it is a popup, which has none of the bars.
+        pub is_popup: bool,
+    }
+}
+
+record! {
+    /// A window's place on the screen and its size, in CSS pixels.
+    #[derive(Copy)]
+    pub struct Bounds {
+        pub left: i32,
+        pub top: i32,
+        pub width: u32,
+        pub height: u32,
     }
 }
 
@@ -156,6 +210,51 @@ record! {
         pub has_bars: bool,
         pub margin_width: Option<u32>,
         pub margin_height: Option<u32>,
+    }
+}
+
+/// `devicePixelRatio`, and of a frame that of the page times what `zoom` says of its container: css-viewport-1 §6.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Zoom(f32);
+
+// None that there is is a NaN.
+impl Eq for Zoom {}
+
+impl Zoom {
+    pub const ONE: Zoom = Zoom(1.0);
+    /// What `zoom` may say has no end, and lengths have one.
+    const ENDS: [f32; 2] = [0.01, 1000.0];
+
+    /// The nearest one that there is.
+    pub fn near(zoom: f64) -> Zoom {
+        let [least, most] = Zoom::ENDS;
+        let zoom = zoom as f32;
+        Zoom(if zoom.is_nan() {
+            1.0
+        } else {
+            zoom.clamp(least, most)
+        })
+    }
+
+    pub fn get(self) -> f64 {
+        self.0.into()
+    }
+}
+
+impl Field for Zoom {
+    const MOST: usize = u32::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.0.to_bits().write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<Zoom, Wrong> {
+        let zoom = f32::from_bits(u32::read(from)?);
+        let [least, most] = Zoom::ENDS;
+        (least..=most)
+            .contains(&zoom)
+            .then_some(Zoom(zoom))
+            .ok_or(Wrong::Infinite)
     }
 }
 
@@ -184,7 +283,11 @@ impl Window {
             width: 1280,
             height: 720,
         },
-        whole: Size {
+        zoom: Zoom::ONE,
+        scale: Zoom::ONE,
+        whole: Bounds {
+            left: 0,
+            top: 0,
             width: 1280,
             height: 807,
         },
@@ -194,6 +297,7 @@ impl Window {
         },
         owner: Owner::NONE,
         is_hidden: false,
+        is_popup: false,
     };
 }
 
@@ -206,10 +310,23 @@ record! {
 }
 
 record! {
-    /// What a page of the browser's own holds in its body from now on.
+    /// Another content of an element of a page of the browser's own.
+    pub struct Edit {
+        /// The id of the element, a child of the body, or nothing for the body itself.
+        pub of: Str<16>,
+        /// Behind so many of its children, so many go, and these come in their place.
+        pub at: u32,
+        pub drops: u32,
+        /// Whole elements, written by the zone, in which every text that a site wrote is no markup.
+        pub puts: Text,
+    }
+}
+
+record! {
+    /// What a page of the browser's own holds from now on.
     pub struct Content {
-        /// Written by the zone, in which every text that a site wrote is no markup.
-        pub markup: Text,
+        /// One after the other, each of what those before left.
+        pub edits: List<Edit, { 1 << 16 }>,
         /// The id of the element that is to be seen of it, or nothing.
         pub seen: Text,
     }
@@ -247,11 +364,34 @@ choice! {
         /// Whether the document that another renderer has in this window may have a use for the wheel: something in it goes, or a script of it hears
         /// of turns and may cancel them. It may until this is said.
         Holds { window: Navigable, is_held: bool, } = 15,
+        /// Nobody shows the picker of this number that the page asked for: see `Did::Picks`.
+        PickerRefused { picker: u32, } = 16,
+        /// They answer the dialog of this number, by OK or not, with this in the field of a prompt.
+        Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
+        /// They look for these words in the documents that are here of this one's window and of those in it. The answers have the number.
+        Finds { number: u32, text: Str<WORDS>, } = 45,
+        /// They go to the next place of that search, or to the one before: from the end of these documents, and from their last place to the first.
+        FindsNext { number: u32, is_on: bool, is_anew: bool, wraps: bool, } = 46,
+        /// They are done with it, and the place that they were at is selected, or nothing.
+        EndsFind { selects: bool, } = 47,
+        /// They chose this in the menu for what `Did::Menu` had last.
+        Menu { choice: Choice, } = 44,
+        /// The window that one of the documents opened is a tab, of these sizes, and the `about:blank` that it shows has this number.
+        Stands { document: Document, window: Navigable, sizes: Window, } = 40,
+        /// Another document is to take the place of this one: HTML §7.5.9 Unloading documents, "steps to fire beforeunload". `Did::MayLeave` says what
+        /// came of it.
+        AsksToLeave = 18,
+        /// They stop the document, HTML §7.2.2.1 `window.stop()`.
+        Stops = 41,
+        /// Blink's InsertVisualStateCallback: who runs the page wants to know when it is drawn as it is now, with the pictures in it that are there.
+        Draws { number: u32, } = 48,
+        /// They chose the files that came by `ToRenderer::File` before this, or left without any, where `Did::Chooses` asked under this number.
+        Chosen { number: u32, is_left: bool, } = 19,
     }
 }
 
 record! {
-    /// Pointer Events 4 §11.1 MouseEvent interface, in CSS pixels.
+    /// Pointer Events 4 §11.1 MouseEvent interface. `at` and a wheel's way are in pixels of the screen, the other two in CSS pixels at no zoom.
     pub struct Pointer {
         /// By this the page names it: see `Did::Passes`.
         pub number: u32,
@@ -277,12 +417,16 @@ choice! {
         Release { button: u32, clicks: u32, } = 4,
         /// How far the wheel turns, to the right and down.
         Wheel { by: Place, } = 5,
+        /// It is there though it did not move, since another document had it until now: what it comes into or goes out of by that hears of it.
+        Over = 6,
     }
 }
 
 record! {
     /// UI Events §3.5.1 Interface KeyboardEvent.
     pub struct Key {
+        /// Greater than that of the act before it. By this a page says what it left of it: `Did::LeavesKey`.
+        pub act: u32,
         pub is_down: bool,
         pub key: Str<32>,
         pub code: Str<32>,
@@ -331,6 +475,17 @@ impl Field for Place {
     }
 }
 
+/// Bytes of a text that a dialog shows, and of what a person writes there.
+pub const DIALOG: usize = 8000;
+
+choice! {
+    pub enum Dialog {
+        Alert = 1,
+        Confirm = 2,
+        Prompt = 3,
+    }
+}
+
 choice! {
     /// What the page did on the path that is the visit.
     pub enum Did {
@@ -371,6 +526,112 @@ choice! {
         /// The pointer is over a container whose document another renderer has, at this place of its content box, so that the act of this number
         /// is for that document: it comes there first, or leaves where `leaves`.
         Passes { act: u32, window: Navigable, at: Place, enters: bool, leaves: bool, } = 18,
+        /// A field opens its picker, HTML §4.10.5.4 "show the picker, if applicable", which is a document of its own that the window shows above
+        /// all others. The answer is `ToRenderer::Picker` or `Input::PickerRefused`.
+        Picks { picker: Picks, } = 19,
+        /// The picker of this number is closed. Its document stands until `Input::Retires`.
+        PickerGone { picker: u32, } = 20,
+        /// HTML §8.9.1 Simple dialogs: a script of the document stands still until the dialog of this number is answered. `said` is its text, and `first`
+        /// what is in the field of a prompt at first.
+        Asks { number: u32, kind: Dialog, said: Str<{ DIALOG }>, first: Str<{ DIALOG }>, } = 21,
+        /// The document that the last press of the pointer went to has all that it does until its last button is let go, wherever that is, or no more
+        /// than what is over it: Pointer Events §4 "pointer capture", and what Chrome does by itself for a press in a frame.
+        Captures { is_held: bool, } = 40,
+        /// A script closes the window of a tab, its own or another: HTML §7.2.2.1 `close()`.
+        Closes { window: Navigable, } = 41,
+        /// To an `Input::Finds`, and then to each `Input::FindsNext`: how many places there are, and at which the person is, from 1 on, or 0.
+        Found { number: u32, count: u32, active: u32, } = 46,
+        /// A script moves or resizes the window that its page is in, which it may where that is a popup.
+        Places { bounds: Bounds, } = 49,
+        /// The person asked for the menu of the browser, and the page kept nothing back.
+        Menu { asked: Menu, } = 44,
+        /// A text is to go to the system's clipboard, which it does for something that the person did in the page just now.
+        Copies { text: Str<CLIPBOARD>, } = 45,
+        /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
+        MayLeave { asks: bool, } = 22,
+        /// A control asks for files of the person's, or for one, under this number: HTML §4.10.5.1.17 File Upload state. `accept`: its attribute of
+        /// that name. The answer is `Input::Chosen`.
+        Chooses { number: u32, accept: Str<{ DIALOG }>, is_several: bool, } = 47,
+        /// The document has the person keep a file whose bytes it has itself.
+        Saves { file: Saved, } = 23,
+        /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
+        LeavesKey { act: u32, } = 42,
+        /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: the browser zooms by it.
+        LeavesWheel { act: u32, } = 48,
+        /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.
+        Stops = 43,
+    }
+}
+
+record! {
+    /// A piece of a file: those bytes of `whole` that begin at `from`, after all before them.
+    pub struct Saved {
+        /// Which of the document's files it is of.
+        pub number: u32,
+        pub from: u32,
+        pub whole: u32,
+        /// What it is called by the element, or empty.
+        pub name: Str<{ NAME }>,
+        /// It begins with `blob:`.
+        pub address: Text,
+        pub kind: Str<1024>,
+        pub bytes: Bytes<PIECE>,
+    }
+}
+
+record! {
+    /// What is there that the menu of the browser may be for.
+    pub struct Menu {
+        /// Where it was asked for, in the window of the document that says this, and whether by a key.
+        pub at: Place,
+        pub is_by_key: bool,
+        /// Where a link leads, and the address of an image, if the menu is on one.
+        pub link: Option<Text>,
+        pub image: Option<Text>,
+        /// It is on a text that is selected and that may be copied.
+        pub has_text: bool,
+        /// It is on a field that the person writes in, with whether there is anything in it.
+        pub field: Option<bool>,
+    }
+}
+
+choice! {
+    /// What of the menu a page does itself.
+    #[derive(Copy)]
+    pub enum Choice {
+        Copies = 1,
+        Cuts = 2,
+        SelectsAll = 3,
+        /// Each of these two in a tab behind the one before the person, as a link by the button in the middle.
+        OpensLink = 4,
+        OpensImage = 5,
+        /// In a window of its own.
+        OpensLinkApart = 6,
+    }
+}
+
+record! {
+    pub struct Picks {
+        /// Greater than those before it.
+        pub number: u32,
+        /// What is seen of its field, in the pixels of the window of the document that says this.
+        pub field: Sides,
+        /// How large it is as a whole, and how much wider where the window has less room below and above the field than it is high.
+        pub size: Size,
+        pub bar: u32,
+        /// It begins at the field's right side.
+        pub is_rtl: bool,
+        /// The keys and what the pointer does elsewhere are the page's while it is open: the suggestions of a field that is written in.
+        pub is_loose: bool,
+    }
+}
+
+record! {
+    pub struct Sides {
+        pub left: u32,
+        pub top: u32,
+        pub right: u32,
+        pub bottom: u32,
     }
 }
 
@@ -407,6 +668,42 @@ choice! {
     }
 }
 
+choice! {
+    /// What the stores of a document's origin have that it did not do itself.
+    pub enum Stores {
+        /// The cookies that a script of it may see, from now on: `Opens::cookies`. So many of the `Did::Cookie` that its page said are in it.
+        Cookies { all: List<Text, 4096>, written: u32, } = 1,
+        /// `Did::Stored` of the document at the address `by`, which another renderer has.
+        Stored { area: Area, key: Option<Text>, value: Option<Text>, by: Text, } = 2,
+    }
+}
+
+impl Stores {
+    /// The bytes that its parts carry.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.write(&mut bytes);
+        bytes
+    }
+
+    pub fn of(bytes: &[u8]) -> Result<Stores, Wrong> {
+        Piece::whole(bytes)
+    }
+}
+
+choice! {
+    /// Where a navigable stands that a navigation makes: Blink's NavigationPolicy, by the keys and the button that the person followed a link with.
+    #[derive(Copy)]
+    pub enum Disposition {
+        /// In a tab in front of the page's, and a popup in its window.
+        Front = 1,
+        /// In a tab behind the page's.
+        Behind = 2,
+        /// In a window of its own, with tabs.
+        Window = 3,
+    }
+}
+
 record! {
     /// HTML §7.4.2.2 "navigate", as far as the page decides it.
     pub struct Target {
@@ -418,12 +715,14 @@ record! {
         pub replaces: bool,
         /// The name of the navigable that gets the document, `_blank` for a new one, or empty for the page's own.
         pub window: Text,
-        /// A new one stands behind the page: the person followed a link with Ctrl, or by the button in the middle.
-        pub is_behind: bool,
+        /// Where a new one stands.
+        pub stands: Disposition,
+        /// It is a popup, which is to stand so.
+        pub popup: Option<Bounds>,
         /// The referrer policy that the element states, or empty.
         pub policy: Str<64>,
-        /// HTML §4.6.6 Downloading resources: the document is to be kept as a file.
-        pub is_download: bool,
+        /// HTML §4.6.6 Downloading resources: the document is to be kept as a file, with the name that the element has for it, or empty.
+        pub download: Option<Str<{ NAME }>>,
         /// The window that gets the document, where that is not the page's own and its container is in another renderer.
         pub other: Option<Navigable>,
     }
@@ -454,6 +753,9 @@ impl Opens {
             before: 0,
             behind: 0,
             time: 0,
+            lead: 0,
+            how: NavigationType::Navigates,
+            timing: Timing::none(),
             browser: Browser {
                 user_agent: Str::new("")?,
                 platform: Str::new("")?,
@@ -476,9 +778,13 @@ impl Opens {
             refresh: none(),
             status: 0,
             policies: List::new(Vec::new())?,
+            permissions: none(),
             charset: Str::new("")?,
             apart: false,
+            isolated: false,
+            popups: false,
             within: None,
+            others: List::new(Vec::new())?,
             seed: 0,
             secret: [0; 4],
         })

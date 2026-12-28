@@ -13,8 +13,8 @@ pub const CAPACITY: usize = 512 * 1024;
 pub enum FromStream {
     /// The next bytes, decoded through the body's content codings.
     Bytes(Vec<u8>),
-    /// All of it was told, or what ended it. Nothing follows.
-    Ended(Result<(), SendError>),
+    /// All of it was told, which was so long before its codings, or what ended it. Nothing follows.
+    Ended(Result<u64, SendError>),
 }
 
 const BYTES: u8 = 0;
@@ -28,7 +28,10 @@ impl FromStream {
                 w.u8(BYTES);
                 w.bytes(bytes);
             }
-            Self::Ended(Ok(())) => w.u8(WHOLE),
+            Self::Ended(Ok(length)) => {
+                w.u8(WHOLE);
+                w.u64(*length);
+            }
             Self::Ended(Err(error)) => {
                 w.u8(BROKEN);
                 w.error(error);
@@ -39,7 +42,7 @@ impl FromStream {
     pub(crate) fn read(r: &mut Reader<'_>) -> Result<Self, Malformed> {
         Ok(match r.u8()? {
             BYTES => Self::Bytes(r.bytes()?),
-            WHOLE => Self::Ended(Ok(())),
+            WHOLE => Self::Ended(Ok(r.u64()?)),
             BROKEN => Self::Ended(Err(r.error()?)),
             k => return Err(Malformed(format!("a body's message kind {k}"))),
         })

@@ -144,6 +144,21 @@ fn say_moves(document: Number, of: &mut Document<'_>) {
     }
 }
 
+/// Has the drawing thread say when it is done with what somebody waits for: `Input::Draws`.
+fn asks_drawn(
+    requests: &Requests,
+    page: Number,
+    of: &mut Document<'_>,
+    draw: Option<&Sender<Draws>>,
+) {
+    for (document, number, at) in of.is_drawn() {
+        let told = Draws::Asks(requests.document(page, document), number, at);
+        let draw = draw.expect("a visit is given memory to draw in");
+        draw.send(told)
+            .expect("the drawing thread never ends first");
+    }
+}
+
 /// Runs the documents within `most` bytes of memory.
 fn solves(
     from: &Receiver<Hears>,
@@ -198,6 +213,22 @@ fn solves(
                 of.joins(document, window.0, number);
                 beside.insert(document, page);
             }
+            Some(ToRenderer::Picker {
+                document,
+                page,
+                at,
+                picker,
+                size,
+            }) => {
+                let number = requests.joins(page, document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                let was = of.runs;
+                of.picks(document, (picker, number), at, &size);
+                beside.insert(document, page);
+                if of.runs && !was {
+                    running.push_back(page);
+                }
+            }
             Some(ToRenderer::Opens {
                 document,
                 bytes,
@@ -212,7 +243,9 @@ fn solves(
                 at,
                 bytes,
                 last,
+                length,
             }) => {
+                let last = last.then_some(length);
                 let page = *beside.get(&document).unwrap_or(&document);
                 let of = documents.get_mut(&page);
                 let of = of.expect("it was committed");
@@ -249,7 +282,19 @@ fn solves(
                     draw.send(Draws::Gone(document))
                         .expect("the drawing thread never ends first");
                 }
-                of.person(document, at, &input);
+                if let Given::Stands {
+                    document,
+                    window,
+                    sizes,
+                } = &input
+                {
+                    let number = requests.joins(page, *document);
+                    beside.insert(*document, page);
+                    let window = (window.0, visit::sizes(sizes));
+                    of.stands((*document, number), at, window);
+                } else {
+                    of.person(document, at, &input);
+                }
                 if of.runs && !was {
                     running.push_back(page);
                 }
@@ -267,6 +312,35 @@ fn solves(
                     running.push_back(document);
                 }
             }
+            Some(ToRenderer::Stores {
+                document,
+                at,
+                bytes,
+                last,
+            }) => {
+                let page = *beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                let was = of.runs;
+                of.stores((document, at), &bytes, last);
+                if of.runs && !was {
+                    running.push_back(page);
+                }
+            }
+            Some(ToRenderer::File {
+                document,
+                name,
+                kind,
+                modified,
+            }) => {
+                let page = *beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                of.file(&name, &kind, modified);
+            }
+            Some(ToRenderer::FileBytes { document, bytes }) => {
+                let page = *beside.get(&document).unwrap_or(&document);
+                let of = documents.get_mut(&page).expect("it was committed");
+                of.file_bytes(&bytes);
+            }
             Some(ToRenderer::Posted {
                 document,
                 at,
@@ -276,6 +350,39 @@ fn solves(
                 let of = documents.get_mut(&document).expect("it was committed");
                 let was = of.runs;
                 of.posted(at, &bytes, last);
+                if of.runs && !was {
+                    running.push_back(document);
+                }
+            }
+            Some(ToRenderer::Pasted {
+                document,
+                at,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                let was = of.runs;
+                of.pasted(at, &bytes, last);
+                if of.runs && !was {
+                    running.push_back(document);
+                }
+            }
+            Some(ToRenderer::Compose {
+                document,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                let was = of.runs;
+                of.composes(&bytes, last);
+                if of.runs && !was {
+                    running.push_back(document);
+                }
+            }
+            Some(ToRenderer::ComposeStops { document, number }) => {
+                let of = documents.get_mut(&document).expect("it was committed");
+                let was = of.runs;
+                of.stops_composing(number);
                 if of.runs && !was {
                     running.push_back(document);
                 }
@@ -295,6 +402,8 @@ fn solves(
                     match news {
                         News::Came(came) => of.came(number, came),
                         News::Heard(comes, took) => of.heard(number, comes, took),
+                        News::Loaded(load) => of.loaded(number, load),
+                        News::Ends(how, took, length) => of.ends(number, (how, took), length),
                     }
                     if of.runs && !was {
                         running.push_back(document);
@@ -312,6 +421,7 @@ fn solves(
                             .expect("the drawing thread never ends first");
                         say_moves(*number, of);
                     }
+                    asks_drawn(&requests, *number, of, draw);
                 }
                 let Some(document) = running.pop_front() else {
                     faces::asks(&mut faces.table()).iter().for_each(say);
@@ -320,6 +430,7 @@ fn solves(
                 let of = documents.get_mut(&document).expect("it was committed");
                 let quantum = if of.is_visits() { VISITS } else { QUANTUM };
                 let waits = of.turn(quantum, &mut |said| say(&said.of(document)));
+                asks_drawn(&requests, document, of, draw);
                 // Each request behind what the page did before it: a cookie that it set, or an address that it took.
                 let asks = of.asks();
                 let mut did = of.did().into_iter();
@@ -341,7 +452,7 @@ fn solves(
                 did.for_each(|did| say_did(&mut requests, document, of, did));
                 faces::asks(&mut faces.table()).iter().for_each(say);
                 // Behind the requests, whose numbers they name.
-                let (questions, records, sightings) = of.records();
+                let (questions, records, better) = of.records();
                 let mut say_long = |long| records::said(document, long).iter().for_each(say);
                 for question in &questions {
                     let long = records::question(question, &mut of.texts);
@@ -353,8 +464,13 @@ fn solves(
                     let long = records::record(record, asked, &mut of.texts);
                     of.texts.before(long).for_each(&mut say_long);
                 }
-                for sighting in &sightings {
+                better.iter().map(records::better).for_each(&mut say_long);
+                for sighting in &of.sightings() {
                     let long = records::sighting(sighting, &mut of.texts);
+                    of.texts.before(long).for_each(&mut say_long);
+                }
+                for (number, composed) in &of.composed() {
+                    let long = records::composed(*number, composed, &mut of.texts);
                     of.texts.before(long).for_each(&mut say_long);
                 }
                 let findings = of.findings();

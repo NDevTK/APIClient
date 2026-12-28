@@ -5,7 +5,7 @@
 use crate::address::{self, Resolved};
 use crate::member::web;
 use crate::referrer;
-use crate::request::{self, How, Request, Use};
+use crate::request::{self, Ahead, How, Request, Use};
 use crate::security_policy;
 use crate::tree::is_connected;
 use crate::{document, module, script, sheets, source_set, tasks, window};
@@ -20,7 +20,7 @@ use renderer_js::text;
 use url::Url;
 
 /// The types of images, behind `image/`, that Chrome 159 knows.
-pub const IMAGES: &str = "avif bmp gif jpeg jpg png svg+xml vnd.microsoft.icon webp x-icon x-png";
+pub const IMAGES: &str = "apng avif bmp gif jpeg jpg jxl pjpeg png svg+xml vnd.microsoft.icon webp x-icon x-png x-xbitmap";
 
 /// What a link names, to be asked for.
 pub struct Wanted {
@@ -258,6 +258,7 @@ fn fetch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
             ),
         );
         if let Some(out) = out {
+            request::is_ahead_for(mem, out, Ahead::Link);
             hear(interpreter, mem, r, out);
         }
     }

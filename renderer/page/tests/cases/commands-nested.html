@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- Commands while a command is at work, those of the keys beside them, and what is selected by them. -->
+<!-- person size 600x500; move 30 215; press; release; move 30 15; press; release; down Control; down a; up a; down c; up c; down x; up x; up Control; move 30 95; press; release; down Control; down a; up a; down c; up c; down x; up x; up Control; move 30 135; press; release; down Control; down c; up c; down x; up x; up Control -->
+<style>button { position: absolute; top: 200px; left: 0; width: 100px; height: 30px } #area, #host, #said { font: 20px/20px Ahem; position: absolute; margin: 0; top: 0; left: 0; width: 200px; height: 30px } #host { top: 80px } #said { top: 120px }</style>
+<textarea id=area>one two</textarea><div id=host contenteditable>eight</div><p id=said>text</p>
+<button>go</button>
+<script>
+/*print*/
+  const of = getSelection(), says = [];
+  const place = () => of.rangeCount ? `${of.anchorNode.nodeName}${of.anchorOffset} ${of.focusNode.nodeName}${of.focusOffset}` : 'none';
+  let does;
+  for (const kind of ['beforecopy', 'beforecut', 'beforepaste', 'copy', 'cut', 'beforeinput', 'input', 'select', 'selectstart', 'focus', 'blur']) document.addEventListener(kind, (e) => {
+    says.push(`${kind} ${e.target.id ?? e.target.nodeName}`);
+    const own = does;
+    if (own?.[0] === kind) { does = undefined; says.push(`in ${kind} ${own[1]}: ${document.queryCommandEnabled(own[1])} ${document.execCommand(own[1], false, own[2])}`); }
+  }, true);
+  const shown = () => `${document.activeElement.id || document.activeElement.localName} ${place()} ${JSON.stringify([area.value, area.selectionStart, area.selectionEnd, host.innerHTML])}`;
+  const tries = (name, command, value, nested) => { says.length = 0; does = nested; const got = document.execCommand(command, false, value); does = undefined; print(name, command, got, shown(), says.splice(0).join('; ')); };
+  document.querySelector('button').addEventListener('click', () => {
+    for (const kind of ['beforecopy', 'beforecut', 'beforepaste', 'copy', 'cut', 'paste']) print(kind, `on${kind}` in document, `on${kind}` in document.body, `on${kind}` in window);
+    area.select(); tries('nested', 'copy', '', ['copy', 'copy']);
+    area.select(); tries('nested before', 'copy', '', ['beforecopy', 'copy']);
+    area.select(); tries('nested text', 'insertText', 'x', ['input', 'insertText', 'y']);
+    of.collapse(host.firstChild, 2); tries('nested in the host', 'insertText', 'x', ['input', 'insertText', 'y']);
+    of.collapse(host.firstChild, 2); tries('nested look', 'insertText', 'x', ['input', 'selectAll']);
+    tries('again', 'insertText', 'z');
+    of.collapse(host.firstChild, 1); tries('all of the host', 'selectAll'); tries('none of it', 'unselect');
+    of.collapse(said.firstChild, 1); tries('all', 'selectAll'); tries('none', 'unselect'); tries('all of nothing', 'selectAll');
+    area.focus(); tries('all of a field', 'selectAll'); area.blur(); tries('all of a field that has no focus', 'selectAll'); tries('none of a field', 'unselect');
+    print(['copy', 'cut', 'paste', 'selectAll', 'unselect', 'insertText', 'delete', 'forwardDelete', 'print', 'findString', 'indent', 'justifyLeft', 'transpose', 'nothing'].map((of) => `${of} ${document.queryCommandSupported(of)}`).join(', '));
+    print(document.queryCommandValue('copy') === '', document.queryCommandState('copy'), document.queryCommandIndeterm('copy'));
+    of.removeAllRanges(); says.length = 0;
+  });
+  addEventListener('keyup', (e) => print(e.key, shown(), says.splice(0).join('; ')));
+</script>

@@ -5,11 +5,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::asked::Trail;
 use crate::attack::Step;
 use crate::body::Composed;
 use crate::endpoint::{GroupKey, GroupRow, ObservedRow, Operation, RequestKind};
 use crate::identity::Identity;
-use crate::unknown::{Span, Unknown};
+use crate::unknown::{Span, Stands, Unknown};
 
 /// How the engine came to know a value.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -161,6 +162,10 @@ pub struct Param {
     /// What its value was read from, or None where the page's code wrote it.
     pub unknown: Option<Unknown>,
     pub examples: Vec<Example>,
+    /// What may stand there, where the one example is empty since no path had a value.
+    pub stands: Option<Stands>,
+    /// The page leaves it out where there is none for it: so may the person.
+    pub is_optional: bool,
     pub domain: Domain,
 }
 
@@ -201,6 +206,14 @@ pub struct ApiRow {
     pub made_up: Vec<String>,
     /// The function of the page whose call its path began with, where nothing in the page was seen to call it.
     pub uncalled: Option<String>,
+    /// How many of the texts that its path read were not the visit's, and how many answers the path was told that no text of it has.
+    pub strays: u32,
+    /// What its path was asked on its way.
+    pub asked: Trail,
+    /// The path that said it last, where a page of this session did.
+    pub made: Option<MadeBy>,
+    /// The requests whose replies it has values of, by the names of those sources (`Read::source`): a person who wants new ones sends these first.
+    pub replies: Vec<(String, RequestOf)>,
     pub door: String,
     pub attacker: Option<AttackerRoots>,
     /// Each Fetch credentials mode a sighting's producer stated; None for one whose producer stated none.
@@ -223,6 +236,29 @@ pub struct ApiRow {
     pub sent_here: SentHere,
     /// How many times the runs asked for it, as of the row's last statement: at least so many.
     pub sightings: u64,
+}
+
+/// A request of the same page: its number there, and what it is known as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RequestOf {
+    pub record: u32,
+    pub row: Identity,
+}
+
+/// Where a request can be made again: a page, a document of its solver, and the number of the record there. It names nothing to anybody else.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MadeBy {
+    pub page: u64,
+    pub document: u32,
+    pub record: u32,
+}
+
+impl ApiRow {
+    /// What its path rests on that is not the visit's, the less the nearer: a call that nobody made, replies that no server sent, and other
+    /// texts and answers. Of two that come to one request the nearer has the examples.
+    pub fn rests_on(&self) -> (bool, usize, u32) {
+        (self.uncalled.is_some(), self.made_up.len(), self.strays)
+    }
 }
 
 /// A header of a recorded request, its value's unknowns apart from the page's bytes.
@@ -269,8 +305,10 @@ pub struct FindingRow {
     /// with this page is claimed and was not observed.
     /// Empty where the attack opens what this visit fetched.
     pub not_asked: Vec<RequestPart>,
-    /// The Content Security Policies that hold where it ran and of which not all was applied: with one it is not proven, since a browser may block it.
-    pub policies: Vec<String>,
+    /// Whether a sandbox gives the document where it ran an origin that is no one else's, so that it has nothing of the site's.
+    pub is_apart: bool,
+    /// Whether one keeps that document from showing a dialog, so that nobody sees the one that the payload opens.
+    pub is_silent: bool,
     pub attack: Vec<Step>,
 }
 

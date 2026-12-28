@@ -115,6 +115,11 @@ NodeFilter.acceptNode
 Notification.navigate
 Performance.measureUserAgentSpecificMemory
 PerformanceEntry.id
+PerformanceEventTiming.targetSelector
+PerformanceLongTaskTiming.duration
+PerformanceLongTaskTiming.entryType
+PerformanceLongTaskTiming.name
+PerformanceLongTaskTiming.startTime
 Permissions.request
 Permissions.revoke
 ReadableStream.from
@@ -173,6 +178,10 @@ SVGSVGElement.onunhandledrejection
 SVGSVGElement.onunload
 SVGScriptElement.crossOrigin
 SVGUseElementShadowRoot
+TaskAttributionTiming.duration
+TaskAttributionTiming.entryType
+TaskAttributionTiming.name
+TaskAttributionTiming.startTime
 Text.convertPointFromNode
 Text.convertQuadFromNode
 Text.convertRectFromNode
@@ -183,6 +192,10 @@ Touch.altitudeAngle
 Touch.azimuthAngle
 Touch.touchType
 TouchEvent.getModifierState
+VisibilityStateEntry.duration
+VisibilityStateEntry.entryType
+VisibilityStateEntry.name
+VisibilityStateEntry.startTime
 Window.fence
 Window.getDigitalGoodsService
 Window.maximize

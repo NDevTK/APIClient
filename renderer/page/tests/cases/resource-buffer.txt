@@ -1,0 +1,9 @@
+# Google Chrome for Testing 159.0.8154.112
+true null 1 true
+1,2  true [object PerformanceResourceTiming] true fetch
+connectEnd,connectStart,contentEncoding,contentType,decodedBodySize,deliveryType,domainLookupEnd,domainLookupStart,duration,encodedBodySize,entryType,fetchStart,finalResponseHeadersStart,firstInterimResponseStart,initiatorType,name,navigationId,nextHopProtocol,redirectEnd,redirectStart,renderBlockingStatus,requestStart,responseEnd,responseStart,responseStatus,secureConnectionStart,serverTiming,startTime,transferSize,workerCacheLookupStart,workerFinalRouterSource,workerFinalSourceType,workerMatchedRouterSource,workerMatchedSourceType,workerRouterEvaluationStart,workerStart
+full 1,2,3 resourcetimingbufferfull true false false 1,2,3; resourcetimingbufferfull true false false 1,2,3
+cleared 9 1,2,3; 6,7,8
+larger 9,10,11,12,13 9,10,11
+heard 1,2,3,4,5,6,7,8,9,10,11,12,13
+buffered 9,10,11,12,13

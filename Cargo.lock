@@ -84,6 +84,7 @@ dependencies = [
  "mime_sniff",
  "public_suffix",
  "raster",
+ "request_headers",
  "unicode",
  "url",
 ]
@@ -93,6 +94,7 @@ name = "apiclient-images"
 version = "0.0.0"
 dependencies = [
  "apiclient-compression",
+ "math",
 ]
 
 [[package]]
@@ -189,7 +191,11 @@ version = "0.0.0"
 name = "apiclient-window"
 version = "0.0.0"
 dependencies = [
+ "objc2 0.5.3",
+ "objc2-app-kit",
+ "objc2-foundation 0.2.2",
  "softbuffer",
+ "windows-sys 0.61.2",
  "winit",
  "x11rb",
 ]
@@ -203,6 +209,8 @@ dependencies = [
  "crypto",
  "fetch_metadata",
  "mime_sniff",
+ "public_suffix",
+ "request_headers",
  "url",
 ]
 
@@ -1519,6 +1527,7 @@ dependencies = [
  "renderer-layout",
  "renderer-svg",
  "renderer-xml",
+ "request_headers",
  "unicode",
  "url",
 ]
@@ -1533,6 +1542,13 @@ dependencies = [
  "renderer-heap",
  "renderer-html",
  "renderer-js",
+]
+
+[[package]]
+name = "request_headers"
+version = "0.0.0"
+dependencies = [
+ "mime_sniff",
 ]
 
 [[package]]

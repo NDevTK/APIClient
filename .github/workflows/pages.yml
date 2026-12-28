@@ -1,10 +1,13 @@
-# The results site (testing/ci/results_site.mjs) on GitHub Pages, rebuilt from the ci-results branch once a day,
-# after the daily runs. The repository's Pages source must be "GitHub Actions".
+# The project's page (testing/ci/results_site.mjs) on GitHub Pages: the nightly downloads and the test results of the ci-results branch,
+# made again once a day, after the daily runs, and after each run of packages.yml. The repository's Pages source must be "GitHub Actions".
 name: pages
 
 on:
   schedule:
     - cron: "17 9 * * *"
+  workflow_run:
+    workflows: [packages]
+    types: [completed]
   workflow_dispatch:
 
 concurrency:

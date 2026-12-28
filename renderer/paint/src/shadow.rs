@@ -4,7 +4,6 @@
 //! next diff builds: clips of a shape beside those of boxes. Absence shows as: a few pixels at such corners that are off by up to 4 of 255.
 
 use crate::corners::Rounded;
-use crate::gradient::between_commas;
 use crate::style::{Color, color_of};
 use raster::list::{Paint, Shape};
 use raster::matrix::Matrix;
@@ -14,7 +13,7 @@ use renderer_css::color::is_of_colors;
 use renderer_css::keywords::kw;
 use renderer_css::style::Style;
 use renderer_css::value::{Item, Values};
-use renderer_css::value_text::behind;
+use renderer_css::value_text::{behind, between_commas};
 
 /// §6.1.1 Layering, Layout, and Other Details: a shadow of the list.
 pub(crate) struct Cast {

@@ -93,6 +93,10 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
   copied for a fork nor written to disk.
 - One driver runs all of them, charges work and yields at the quantum. Built-ins, parsers, layout and the interpreter have no
   driver of their own.
+- A park waits for the end of a layout that has begun. Boxes are derived, so a park has none, and one between two pieces of a layout would
+  have the path begin it anew each time and never come to its end. Each piece ends a turn all the same, so other paths and the person's acts
+  come between, and a layout ends. The boxes beside the park would need a second form, written and read, of all that layout has. Who parks
+  asks `Pages::may_park`, and `Pages::beside` asserts it.
 - The journal is one list per path from the start (`docs/spec/time-travel-resume.md`); no log of a kind of input exists.
 - A member of a web interface is its algorithm and nothing else. What it takes and gives, and how an attribute reflects, stands in
   tables written from the Web IDL files (`renderer/idl`), and one machine does Web IDL's part for all: the check of `this`, the
@@ -201,6 +205,9 @@ texts, the CSS tokenizer and the parser of a sheet. One that walks page-sized in
   the calls are. A call of script or of another instance is a call of the one stack of section 3, so a fork inside an imported function is a fork.
 - Two instructions are one unit of work. A branch, a call and a return look at what is left; an instruction over many bytes or elements goes on
   in pieces, and says in the activation how far it is.
+- The agents of a page have turns inside one world, so memory that they share is the same words, and an atomic instruction is an ordinary one.
+  One that waits is a record at the bytes that it waits for (`js/src/builtins/atomics.rs`), and its agent has no turn until another wakes it
+  or its own clock has passed the time.
 - Where the standard leaves the bits of a NaN open they are those that V8 gives on x86-64, on every machine.
 - An unknown that reaches a number is its example, and the path says that it assumed so (`Assumed`).
   Residual. Not covered: questions about unknowns inside a module. The next diff builds: a second form of the loop in which a register, a
@@ -331,7 +338,8 @@ is in its world (section 3).
 - The frame's document is the response's, so the zone decides where it runs once the last redirect is answered: `Answered` and `FrameIs`
   where its cluster is the asker's, and else `Joins` in the renderer of its cluster, or `Commit` in a new one where there is none, and
   `Opens` behind either. Its container hears that it is elsewhere. A frame that navigates to another origin changes its renderer in the same
-  way, and the document that it had gets `Retires`: it hears `pagehide`, and its renderer ends with the last of its documents.
+  way, and the document that it had gets `Retires`: it hears `pagehide`, and its renderer ends once the last of its documents
+  has heard it, or half a second later. Of what that one does then only its requests, its cookies and its stored items count.
 - The documents of one origin have one storage area only where each has the same place in the page: in one bit of the storage key Chrome 159
   tells one that a document of another site is around from one that none is (measured), and the areas, the databases, the caches, the locks and
   the channels of the two are apart in the same world.
@@ -376,6 +384,14 @@ another process:
 
 None of these is a synchronous read of the other side, so none is a suspend point. A `javascript:` address never crosses.
 
+**Windows that a page opens.** Such a window is that of a tab, and the tabs that one opened the other of are one group (HTML 7.3.2.3): their trees
+are in reach of each other by the same copies, names and messages, and all documents of one origin in the group are in one renderer. The one that
+opens a window has it at once, with an `about:blank` that is its own, by a number that it gives it. The zone makes a tab of it where the person
+just did something in that document, and else says that it is gone; the renderer goes by the same rule. The first document that a tab shows, and
+each that comes into it, leaves the group where its `Cross-Origin-Opener-Policy` says so, and is closed for the others. `opener`, its loss, and
+who may close a window and have it go are the zone's to judge as Chromium does (`LocalFrame::CanNavigate`, `DOMWindow::Close`). A tab has its own
+session storage, which begins as that of the opener's.
+
 A change of the tree goes to every renderer of the page, so the zone keeps for each of them what it has not sent by navigable and not by
 change: a later one takes the place of the one that waits. What waits is never more than the tree, however often a page changes it.
 
@@ -418,6 +434,13 @@ renderer always reads its channel, whatever it has not sent, so two that send ea
   act beside these to the frame itself while the container is busy; and from a press to its release all to the document that had the press.
 - One document of a page has the keys. A press gives it them, and the zone tells each ancestor that the element of the frame has the focus. What
   the person does is noted in the record of that document and its ancestors (HTML 6.4.3), and each renderer hears it for its own documents.
+
+**What a control drops down.** The renderer of a field draws its list as a document of its own beside the page, as Blink does with its page
+popup, and asks the zone to show it (`Did::Picks`, with the field's sides in its document and the size). The zone does so only for a document in
+which the person did something in the last five seconds, one in a window, and lays it below the field or above it: within the part of the
+window that pages have, over the frames of other documents, and never over the browser's own bar. While it is there it takes the pointer, and a
+press beside it, a turn of the wheel, the focus going elsewhere or the end of its document closes it. The keys stay with the field. What the
+person chose reaches the page in the field's renderer alone, and is an input of the path as every act is.
 
 **Time.**
 
@@ -582,12 +605,10 @@ this list in the commit that brings it back.
 |---|---|---|
 | The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | a renderer for the zone's own documents |
 | Drags in a page, the text of an input method, and a page's own image as the pointer | `page_cursor.rs` | input and `Took` |
-| The menu of a right click | `context_menu.rs`, `menu_surface.rs` | input, menu |
-| Copy, cut, paste and X11's selection in a page and in the panel | `clipboard_access.rs` | input, the ask for the clipboard |
+| X11's selection, that the middle button pastes | `clipboard_access.rs` | the window's part for each |
 | The scroll place of an entry whose document loads again, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
 | "Leave site?" and a page's last requests as it ends | `confirmation.rs`, `quit_watch.rs` | leaving a page |
 | What became of a proof opened in the person's own page | `poc_page.rs`, `record_detail.rs` | the solver's payload known on the visit |
-| What a frame may use, as Permissions Policy hands it down from the page around it (not seen, but it guards the person) | `permissions_policy.rs`, `registry.rs` | the record the zone keeps of each frame's document |
 | Solving that goes on in a later session | `park_store.rs` | parks |
 | Events that others can cause, what an input reached without a proof, the acts that lead to a request | `record_row.rs`, `record_detail.rs` | the solver's records of each |
 
@@ -648,8 +669,10 @@ The list is made of parts, each of the items of one place in the trees, as Blink
 between two boxes in them, or a drawing. A part is found again by all that it was painted from: the box's style and its fragment, for
 lines and drawings the stamp of their element, which is another behind each change that reaches something in it (`Boxes::stamp`), and
 for a drawing the stamps of what it names besides. All boxes, or all lines, of a span of blocks in a row are one part as well, found
-by the span, which the walk over the boxes makes anew where the stamp of its box is another. So a hover paints the link's lines, and
-the others are put there as they are. What makes a part stale stands in one place, `renderer/paint/src/parts.rs`, and a build with
+by the span, which the walk over the boxes makes anew where the stamp of its box is another; what is painted by itself in it, an item of
+a grid or a box in a line, stands in the span too. So a hover paints the link's lines, and the others are put there as they are. A span
+that is far from the window, 4000 pixels as in Blink, is not painted, unless something in it is drawn far from its box or shows another
+document; once the window went half of that, a further picture is painted. What makes a part stale stands in one place, `renderer/paint/src/parts.rs`, and a build with
 asserts paints each part anew all the same and ends where the two differ. Two lists are compared by their parts, and of a tile that
 was drawn only the rectangle is drawn again in which something differs.
 

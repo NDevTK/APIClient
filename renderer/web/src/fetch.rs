@@ -24,6 +24,7 @@ use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use request_headers::no_cors_safelisted;
 use url::Url;
 
 /// The members of a RequestInit by their places in what one is converted to.
@@ -138,7 +139,7 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         call.mem.edit(r).policy = policy;
     }
     if let Some(keepalive) = of(call.mem, Init::Keepalive) {
-        call.mem.edit(r).keepalive = u32::from(keepalive == Value::TRUE);
+        call.mem.edit(r).keepalive = u16::from(keepalive == Value::TRUE);
     }
     if let Some(integrity) = of(call.mem, Init::Integrity) {
         call.mem.edit(r).integrity = integrity;
@@ -439,14 +440,9 @@ pub const BEACON: &[Built] = &[steps("sendBeacon", 1, |s| {
     if bytes != Value::NULL && text::len(store, s.mem, bytes) > MOST {
         return Next::Return(Value::FALSE);
     }
-    // Fetch §2.2.2 "CORS-safelisted request-header" of the type: any other asks the server first.
-    const FREE: [&str; 3] = [
-        "application/x-www-form-urlencoded",
-        "multipart/form-data",
-        "text/plain",
-    ];
-    let essence = kind.as_deref().and_then(mime_sniff::MimeType::parse);
-    let is_free = essence.is_none_or(|kind| FREE.contains(&&kind.essence()[..]));
+    // Any other type asks the server first.
+    let is_free = |kind: &String| no_cors_safelisted(b"content-type", kind.as_bytes());
+    let is_free = kind.as_ref().is_none_or(is_free);
     let how = How {
         mode: if is_free { How::NO_CORS } else { How::CORS },
         credentials: 2,

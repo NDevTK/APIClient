@@ -8,6 +8,7 @@ pub mod ambient;
 pub mod animation;
 pub mod attr;
 pub mod audio;
+pub mod auxiliary;
 pub mod base64;
 pub mod blob;
 pub mod body;
@@ -24,6 +25,7 @@ pub mod collection;
 pub mod coming;
 mod command;
 pub mod computed;
+pub mod context_menu;
 pub mod control;
 pub mod convert;
 pub mod cookie;
@@ -37,14 +39,18 @@ pub mod devices;
 mod dialog;
 mod direction;
 pub mod document;
+pub mod editing;
 pub mod element;
 pub mod encoding;
 pub mod event;
 pub mod event_source;
+pub mod event_timing;
 pub mod exception;
 pub mod exchange;
 pub mod fetch;
+pub mod file_chooser;
 pub mod file_reader;
+pub mod filling;
 pub mod focus;
 pub mod fonts;
 pub mod form_data;
@@ -71,10 +77,14 @@ pub mod javascript;
 pub mod kept;
 pub mod keyboard;
 mod keys;
+pub mod largest_paint;
 pub mod layout_map;
+pub mod layout_shift;
 pub mod links;
+pub mod load_timing;
 pub mod loading;
 pub mod locks;
+pub mod long_task;
 pub mod markup;
 pub mod matrix;
 pub mod media;
@@ -91,15 +101,17 @@ pub mod observer;
 pub mod others;
 pub mod own_page;
 mod page_focus;
+mod paint_timing;
 pub mod parent;
 pub mod performance;
+mod permissions_policy;
 pub mod person;
+pub mod picker;
 pub mod picture_document;
 pub mod platform;
 mod player;
 pub mod plugins;
 mod pointer;
-pub mod policy;
 mod popover;
 pub mod range;
 pub mod referrer;
@@ -111,10 +123,12 @@ pub mod reopen;
 pub mod request;
 pub mod resize;
 pub mod root;
+pub mod saving;
 pub mod scan;
 pub mod scheduler;
 pub mod scheme;
 pub mod script;
+pub mod scroll_bar;
 pub mod search_params;
 pub mod security_policy;
 pub mod select;
@@ -124,10 +138,12 @@ mod sensors;
 pub mod shadow;
 pub mod sheets;
 mod shown;
+pub mod simple_dialog;
 pub mod smil;
 pub mod source_set;
 pub mod speech;
 pub mod state;
+pub mod stopping;
 pub mod storage;
 pub mod streams;
 pub mod style;
@@ -142,6 +158,7 @@ pub mod svg_load;
 pub mod tables;
 pub mod target;
 pub mod tasks;
+mod temporal;
 pub mod timeline;
 mod toggling;
 pub mod tokens;
@@ -158,9 +175,11 @@ pub mod validity;
 pub mod view;
 mod visibility;
 pub mod visit;
+pub mod vitals;
 pub mod wasm;
 pub mod web_socket;
 pub mod window;
+mod window_features;
 pub mod worker;
 pub mod xml_markup;
 pub mod xpath;
@@ -191,6 +210,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
     Kind::of::<rendering::Frames>(),
+    Kind::of::<vitals::Vitals>(),
     Kind::of::<smil::Moving>(),
     Kind::of::<request::Request>(),
     Kind::of::<module::Script>(),
@@ -218,12 +238,17 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<worker::Worker>(),
     Kind::of::<root::Root>(),
     Kind::of::<root::Partition>(),
+    Kind::of::<picker::Picker>(),
+    Kind::of::<picker::Dates>(),
+    Kind::of::<picker::Colours>(),
+    Kind::of::<picker::Suggested>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
     Kind::of::<security_policy::Policy>(),
     Kind::of::<security_policy::Container>(),
+    Kind::of::<simple_dialog::Dialog>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),
@@ -305,6 +330,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Blob, &[blob::BLOB]),
     (Home::BroadcastChannel, &[broadcast::CHANNEL]),
     (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
+    (Home::Clipboard, &[editing::clipboard::CLIPBOARD]),
     (Home::CaretPosition, &[view::CARET]),
     (Home::Cache, &[caches::CACHE]),
     (Home::CacheStorage, &[caches::STORAGE]),
@@ -375,7 +401,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::LockManager, &[locks::MANAGER]),
     (Home::MediaDevices, &[devices::DEVICES]),
     (Home::Notification, &[notification::MEMBERS]),
-    (Home::PermissionsPolicy, &[policy::MEMBERS]),
+    (Home::PermissionsPolicy, &[permissions_policy::MEMBERS]),
     (Home::Scheduler, &[scheduler::SCHEDULER]),
     (Home::SpeechSynthesis, &[speech::SYNTHESIS]),
     (Home::SpeechSynthesisErrorEvent, &[event::NEW_ONE]),
@@ -424,8 +450,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
                 range::DOCUMENT,
                 fonts::SOURCE,
                 player::DOCUMENT,
-                policy::DOCUMENT,
+                permissions_policy::DOCUMENT,
         selection::DOCUMENT,
+        editing::exec::DOCUMENT,
         focus::SCOPE,
         view::SCOPE,
         view::DOCUMENT,
@@ -476,6 +503,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         parent::CHILD,
     ]),
     (Home::Event, &[event::MEMBERS]),
+    (Home::EventCounts, &[event_timing::COUNTS]),
     (Home::EventSource, &[event_source::MEMBERS]),
     (Home::EventTarget, &[target::MEMBERS]),
         (Home::External, &[browser::EXTERNAL]),
@@ -504,7 +532,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
     (Home::HTMLFrameElement, &[frames::CONTENT]),
-    (Home::HTMLIFrameElement, &[frames::CONTAINER, frames::CONTENT]),
+    (Home::HTMLIFrameElement, &[frames::CONTAINER, frames::CONTENT, permissions_policy::FRAME]),
     (Home::HTMLImageElement, &[image::MEMBERS]),
     (Home::HTMLAudioElement, &[player::AUDIO]),
     (Home::HTMLMediaElement, &[player::MEMBERS]),
@@ -541,6 +569,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::IntersectionObserver, &[intersection::OBSERVER]),
     (Home::IntersectionObserverEntry, &[intersection::ENTRY]),
         (Home::KeyboardEvent, &[event::NEW_ONE, keyboard::KEYBOARD]),
+    (Home::LargestContentfulPaint, &[largest_paint::ENTRY]),
+    (Home::LayoutShift, &[layout_shift::ENTRY]),
+    (Home::LayoutShiftAttribution, &[layout_shift::SOURCE]),
     (Home::Location, &[history::LOCATION]),
     (Home::MathMLElement, &[named::DATASET, style::INLINE, focus::ELEMENT, html_element::NONCE]),
     (Home::MediaQueryList, &[media::LIST]),
@@ -564,7 +595,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NavigationHistoryEntry, &[navigation::ENTRY]),
     (Home::NavigationPrecommitController, &[navigation::CONTROLLER]),
     (Home::NavigationTransition, &[navigation::TRANSITION]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_session::NAVIGATOR]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR, media_session::NAVIGATOR, editing::clipboard::NAVIGATOR]),
     (Home::NavigatorUAData, &[browser::HINTS]),
     (Home::NetworkInformation, &[browser::CONNECTION]),
     (Home::Node, &[node::MEMBERS]),
@@ -573,14 +604,21 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         (Home::NodeList, &[collection::NODE_LIST]),
         (Home::NodeRange, &[range::NODES]),
     (Home::Path2D, &[canvas::PATH_2D, canvas::PATH]),
-    (Home::Performance, &[performance::PERFORMANCE, browser::PERFORMANCE]),
+    (Home::Performance, &[performance::PERFORMANCE, browser::PERFORMANCE, event_timing::PERFORMANCE]),
     (Home::PerformanceEntry, &[performance::ENTRY]),
     (Home::PerformanceMark, &[performance::MARK]),
     (Home::PerformanceMeasure, &[performance::MEASURE]),
         (Home::PerformanceNavigation, &[browser::NAVIGATION]),
+    (Home::PerformanceNavigationTiming, &[load_timing::NAVIGATION, load_timing::NAVIGATION_TOO]),
     (Home::PerformanceObserver, &[timeline::OBSERVER]),
     (Home::PerformanceObserverEntryList, &[performance::ENTRIES]),
+    (Home::PerformanceEventTiming, &[event_timing::ENTRY]),
+    (Home::PerformanceLongTaskTiming, &[long_task::ENTRY]),
+    (Home::PerformancePaintTiming, &[performance::PAINT]),
+    (Home::PerformanceResourceTiming, &[load_timing::RESOURCE, load_timing::RESOURCE_TOO]),
+    (Home::PerformanceServerTiming, &[load_timing::METRIC]),
     (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
+    (Home::PerformanceTimingConfidence, &[load_timing::CONFIDENCE]),
         (Home::Permissions, &[browser::PERMISSION_LIST]),
     (Home::PermissionStatus, &[browser::PERMISSION]),
     (Home::Plugin, &[plugins::LIST, plugins::PLUGIN]),
@@ -647,6 +685,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGTransform, &[svg::TRANSFORM]),
     (Home::SVGTransformList, &[svg::LIST, svg::TRANSFORMS]),
     (Home::SVGUnitTypes, &[]),
+    (Home::TaskAttributionTiming, &[long_task::PLACE]),
     (Home::TaskController, &[scheduler::CONTROLLER]),
     (Home::TaskPriorityChangeEvent, &[event::NEW_ONE]),
     (Home::TaskSignal, &[scheduler::SIGNAL]),
@@ -668,7 +707,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::URLSearchParams, &[search_params::PARAMS]),
         (Home::UserActivation, &[browser::ACTIVATION]),
     (Home::ValidityState, &[validity::STATE]),
-        (Home::VisualViewport, &[view::VIEWPORT]),
+        (Home::VisibilityStateEntry, &[]),
+    (Home::VisualViewport, &[view::VIEWPORT]),
     (Home::Window, &[
         window::MEMBERS,
         storage::WINDOW,
@@ -686,6 +726,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         custom_elements::WINDOW,
         base64::WINDOW,
                 ambient::WINDOW,
+                simple_dialog::WINDOW,
         browser::WINDOW,
         frames::WINDOW,
                 browser::BARS,
@@ -694,8 +735,10 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         media::WINDOW,
         computed::WINDOW,
         history::WINDOW,
+        stopping::WINDOW,
         navigation::WINDOW,
                 ambient::VIEWS,
+        window_features::WINDOW,
         focus::WINDOW,
         view::WINDOW,
     ]),

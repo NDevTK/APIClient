@@ -1,0 +1,57 @@
+# Google Chrome for Testing 159.0.8154.112
+70 15 0 0:2 0 0:2 div null undefined undefined "ab<button>cd</button>ef" click button 
+95 15 0 0:2 0 0:2 button "" undefined undefined "ab<button>cd</button>ef" click button 
+115 15 0 1.0:1 0 1.0:1 div null undefined undefined "ab<button>cd</button>ef" click button 
+150 15 0 1.0:1 0 1.0:1 button "" undefined undefined "ab<button>cd</button>ef" click button 
+z 0 1.0:2 0 1.0:2 div null undefined undefined "ab<button>czd</button>ef" beforeinput button insertText; input div insertText
+ArrowRight 0 1.0:3 0 1.0:3 div null undefined undefined "ab<button>czd</button>ef" 
+ArrowRight 0 2:1 0 2:1 div null undefined undefined "ab<button>czd</button>ef" 
+550 480 none body null undefined undefined null click html 
+30 65 1 0.0:0 1 0.0:0 div null undefined undefined "<button>cd</button>" click button 
+55 65 1 0.0:0 1 0.0:0 button "" undefined undefined "<button>cd</button>" click button 
+75 65 1 0.0:1 1 0.0:1 div null undefined undefined "<button>cd</button>" click button 
+110 65 1 0.0:1 1 0.0:1 button "" undefined undefined "<button>cd</button>" click button 
+z 1 0.0:2 1 0.0:2 div null undefined undefined "<button>czd</button>" beforeinput button insertText; input div insertText
+ArrowRight 1 0.0:3 1 0.0:3 div null undefined undefined "<button>czd</button>" 
+ArrowRight 1 0.0:3 1 0.0:3 div null undefined undefined "<button>czd</button>" 
+550 480 none body null undefined undefined null click html 
+70 115 2 0:2 2 0:2 div null undefined undefined "ab<button>cd</button>" click button 
+95 115 2 0:2 2 0:2 button "" undefined undefined "ab<button>cd</button>" click button 
+115 115 2 1.0:1 2 1.0:1 div null undefined undefined "ab<button>cd</button>" click button 
+150 115 2 1.0:1 2 1.0:1 button "" undefined undefined "ab<button>cd</button>" click button 
+z 2 1.0:2 2 1.0:2 div null undefined undefined "ab<button>czd</button>" beforeinput button insertText; input div insertText
+ArrowRight 2 1.0:3 2 1.0:3 div null undefined undefined "ab<button>czd</button>" 
+ArrowRight 2 1.0:3 2 1.0:3 div null undefined undefined "ab<button>czd</button>" 
+550 480 none body null undefined undefined null click html 
+30 165 3 0.0:0 3 0.0:0 div null undefined undefined "<button>cd</button>ef" click button 
+55 165 3 0.0:0 3 0.0:0 button "" undefined undefined "<button>cd</button>ef" click button 
+75 165 3 0.0:1 3 0.0:1 div null undefined undefined "<button>cd</button>ef" click button 
+110 165 3 0.0:1 3 0.0:1 button "" undefined undefined "<button>cd</button>ef" click button 
+z 3 0.0:2 3 0.0:2 div null undefined undefined "<button>czd</button>ef" beforeinput button insertText; input div insertText
+ArrowRight 3 0.0:3 3 0.0:3 div null undefined undefined "<button>czd</button>ef" 
+ArrowRight 3 1:1 3 1:1 div null undefined undefined "<button>czd</button>ef" 
+550 480 none body null undefined undefined null click html 
+30 235 4 1.0.0:0 4 1.0.0:0 div null undefined undefined "<p>ab</p><p><button>cd</button></p>" click button 
+55 235 4 1.0.0:0 4 1.0.0:0 button "" undefined undefined "<p>ab</p><p><button>cd</button></p>" click button 
+75 235 4 1.0.0:1 4 1.0.0:1 div null undefined undefined "<p>ab</p><p><button>cd</button></p>" click button 
+110 235 4 1.0.0:1 4 1.0.0:1 button "" undefined undefined "<p>ab</p><p><button>cd</button></p>" click button 
+z 4 1.0.0:2 4 1.0.0:2 div null undefined undefined "<p>ab</p><p><button>czd</button></p>" beforeinput button insertText; input div insertText
+ArrowRight 4 1.0.0:3 4 1.0.0:3 div null undefined undefined "<p>ab</p><p><button>czd</button></p>" 
+ArrowRight 4 1.0.0:3 4 1.0.0:3 div null undefined undefined "<p>ab</p><p><button>czd</button></p>" 
+550 480 none body null undefined undefined null click html 
+70 315 none button "" undefined undefined "ab<button contenteditable=\"false\">cd</button>ef" click button 
+95 315 none button "" undefined undefined "ab<button contenteditable=\"false\">cd</button>ef" click button 
+115 315 none button "" undefined undefined "ab<button contenteditable=\"false\">cd</button>ef" click button 
+150 315 none button "" undefined undefined "ab<button contenteditable=\"false\">cd</button>ef" click button 
+z none button "" undefined undefined "ab<button contenteditable=\"false\">cd</button>ef" 
+ArrowRight none button "" undefined undefined "ab<button contenteditable=\"false\">cd</button>ef" 
+ArrowRight none button "" undefined undefined "ab<button contenteditable=\"false\">cd</button>ef" 
+550 480 none body null undefined undefined null click html 
+70 365 7 0:2 7 0:2 div null undefined undefined "ab<button tabindex=\"-1\"><b>cd</b></button>ef" click button 
+95 365 7 0:2 7 0:2 button "" undefined undefined "ab<button tabindex=\"-1\"><b>cd</b></button>ef" click b 
+115 365 7 1.0.0:1 7 1.0.0:1 div null undefined undefined "ab<button tabindex=\"-1\"><b>cd</b></button>ef" click b 
+150 365 7 1.0.0:1 7 1.0.0:1 button "" undefined undefined "ab<button tabindex=\"-1\"><b>cd</b></button>ef" click button 
+z 7 1.0.0:2 7 1.0.0:2 div null undefined undefined "ab<button tabindex=\"-1\"><b>czd</b></button>ef" beforeinput button insertText; input div insertText
+ArrowRight 7 1.0.0:3 7 1.0.0:3 div null undefined undefined "ab<button tabindex=\"-1\"><b>czd</b></button>ef" 
+ArrowRight 7 2:1 7 2:1 div null undefined undefined "ab<button tabindex=\"-1\"><b>czd</b></button>ef" 
+550 480 none body null undefined undefined null click html 

@@ -14,6 +14,7 @@ use crate::headers::{Guard, Headers};
 use crate::image;
 use crate::imports;
 use crate::links;
+use crate::load_timing;
 use crate::member::{Played, Thread, web};
 use crate::module;
 use crate::picture_document;
@@ -24,10 +25,11 @@ use crate::security_policy;
 use crate::sheets;
 use crate::svg_files;
 use crate::tasks;
+use crate::visit::{Bounds, TextPiece};
 use crate::web_socket::{self, Heard};
 use crate::window;
 use crate::worker;
-use csp::sandbox::{Flags, both};
+use csp::sandbox::Flags;
 use encoding::Encoding;
 use mime_sniff::MimeType;
 use renderer_dom::node::{self, Node};
@@ -67,7 +69,8 @@ record! {
         says: u32,
         /// The promise of `fetch()`, the XMLHttpRequest that sent it, or a hole.
         pub promise: Value,
-        /// The module script that waits for it, or the classic one that came of it: `module::Script`, or a hole.
+        /// The module script that waits for it, or the classic one that came of it: `module::Script`, or a hole. Of one whose answer comes in
+        /// pieces the row that `load_timing` made as that began.
         pub module: Value,
         pub method: Value,
         /// The serialized URL.
@@ -82,7 +85,7 @@ record! {
         /// 1 for one that nobody is told of: the browser answers it itself (`here`), or it has the answer of another (`joins`), and
         /// `JOINED` while it waits for that.
         is_here: u32,
-        /// 1 while it was asked for ahead of its element: `ask_ahead`.
+        /// Of one that was asked for ahead of its element (`ask_ahead`) what asked, an `Ahead`, and else 0.
         is_ahead: u32,
         /// Those that get this one's answer too.
         followers: List<Value>,
@@ -91,7 +94,9 @@ record! {
         /// The promises of decode() that an image keeps with its answer.
         pub decodes: List<Value>,
         /// "Keepalive": 1 for one that goes on where the page ends.
-        pub keepalive: u32,
+        pub keepalive: u16,
+        /// 1 for that of an element's image which a style came to name as well.
+        pub is_in_style: u16,
         /// `How`, packed.
         how: u32,
         /// The referrer policy that is stated for it, as a text, or a hole where what its element says is.
@@ -104,10 +109,9 @@ record! {
         /// 1 for one of a module worker before that runs, which its owner asks for: HTML §8.1.4.2 "fetch a module worker script graph".
         is_owners: u16,
         /// 1 for an image that nobody waits for any more: its answer is for others that ask for the same.
-        is_left: u32,
+        is_left: u16,
         /// 1 for a script that a parser put in the document: "parser metadata" is "parser-inserted".
-        pub is_parsers: u32,
-        gap: u32,
+        pub is_parsers: u16,
         /// "Cryptographic nonce metadata", or a hole.
         pub nonce: Value,
         pub integrity: Value,
@@ -119,6 +123,8 @@ record! {
         pub answer: Value,
         /// The body of its answer, where the head came before the rest.
         pub coming: Ref<Coming>,
+        /// When it was sent, by the clock of the path.
+        pub asked: f64,
     }
 }
 
@@ -338,6 +344,8 @@ impl How {
     pub const NAVIGATE: u8 = 0;
     pub const NO_CORS: u8 = 2;
     pub const CORS: u8 = 3;
+    /// A cache mode, of a reload.
+    pub const NO_CACHE: u8 = 3;
     /// What `fetch()` begins with.
     pub const FETCH: How = How {
         mode: How::CORS,
@@ -448,6 +456,18 @@ impl Request {
     }
 }
 
+/// Where a window stands that a navigation makes: `NavigationPolicy` of Blink.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Disposition {
+    /// In a tab in front of this one.
+    #[default]
+    Front,
+    /// In a tab behind this one.
+    Behind,
+    /// In a window with tabs of its own.
+    Window,
+}
+
 /// What of a navigation its request does not say: HTML §7.4.2.2 "navigate" and §7.3.1.7 "choose a navigable".
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Aim {
@@ -457,8 +477,10 @@ pub struct Aim {
     pub window: String,
     /// HTML §4.6.5 `noopener`: the new window does not know of this one.
     pub is_alone: bool,
-    /// The new window stands behind this one.
-    pub is_behind: bool,
+    /// Where the new window stands.
+    pub stands: Disposition,
+    /// The new window is a popup, which is to stand so.
+    pub popup: Option<Bounds>,
     /// The referrer policy that the element states, or nothing.
     pub policy: String,
     /// HTML §4.6.6 Downloading resources: the document is kept as a file, of this name if it is one.
@@ -478,9 +500,14 @@ impl Aim {
             text(&self.policy),
             self.download.as_deref().map_or(Value::NULL, text),
             Value::number(self.other.into()),
-            Value::boolean(self.is_behind),
+            Value::int(self.stands as i32),
         ];
+        let bounds = self.popup.into_iter().flat_map(|of| {
+            let size = of.size.map(f64::from);
+            of.at.map(f64::from).into_iter().chain(size)
+        });
         let cells = List::default().extend(mem, cells);
+        let cells = cells.extend(mem, bounds.map(Value::number));
         let aim = Row::value(Row::of(mem, cells));
         mem.edit(r).aim = aim;
     }
@@ -493,7 +520,18 @@ impl Aim {
             replaces: at(0) == Value::TRUE,
             window: text(at(1)),
             is_alone: at(2) == Value::TRUE,
-            is_behind: at(6) == Value::TRUE,
+            stands: match at(6).as_int().expect("where it stands") {
+                0 => Disposition::Front,
+                1 => Disposition::Behind,
+                _ => Disposition::Window,
+            },
+            popup: cells.get(mem, 7).map(|_| {
+                let side = |i| at(i).as_number().expect("a side of a window");
+                Bounds {
+                    at: [7, 8].map(|i| side(i) as i32),
+                    size: [9, 10].map(|i| side(i) as u32),
+                }
+            }),
             policy: text(at(3)),
             download: Some(at(4)).filter(|v| *v != Value::NULL).map(text),
             other: at(5).as_number().expect("the number of a window") as u32,
@@ -565,8 +603,8 @@ pub enum Comes {
     Head(Reply),
     Bytes(Vec<u8>),
     Ends(Ends),
-    /// The next piece of the text of the page's own document, or none for its end. No request of the page waits for it.
-    Markup(Option<Name>),
+    /// Of the text of the page's own document. No request of the page waits for it.
+    Markup(TextPiece<Name>),
     /// It is a network error since an address behind a redirect did not match these of [`Sent::guards`].
     Forbidden(Vec<u32>),
 }
@@ -576,7 +614,7 @@ impl Comes {
     pub fn is_last(&self) -> bool {
         match self {
             Comes::Socket(heard) => heard.is_last(),
-            Comes::Ends(_) | Comes::Forbidden(_) | Comes::Markup(None) => true,
+            Comes::Ends(_) | Comes::Forbidden(_) | Comes::Markup(TextPiece::End(_)) => true,
             Comes::Head(_) | Comes::Bytes(_) | Comes::Markup(_) => false,
         }
     }
@@ -675,7 +713,7 @@ pub fn ask_ahead(
     if let Some(place) = place_ahead(interpreter, mem, r) {
         return mem.get(all).ahead.get(mem, place).map(request);
     }
-    mem.edit(r).is_ahead = 1;
+    mem.edit(r).is_ahead = Ahead::Other as u32;
     match is_scanned {
         true if security_policy::blocks_ahead(interpreter, mem, r) => return None,
         true => send(interpreter, mem, r, false),
@@ -684,6 +722,35 @@ pub fn ask_ahead(
     let ahead = std::mem::take(&mut mem.edit(all).ahead).push(mem, value(r));
     mem.edit(all).ahead = ahead;
     Some(r)
+}
+
+/// What a request was made for that was sent ahead, as Resource Timing §4.3 asks: another thing, a link, or one of these for which the page is
+/// not painted, a link or a script.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum Ahead {
+    Other = 1,
+    Link,
+    BlockingLink,
+    BlockingScript,
+}
+
+/// This is what the request that `ask_ahead` gave is for, where it was not made before for something else.
+pub fn is_ahead_for(mem: &mut Mem, r: Ref<Request>, what: Ahead) {
+    if mem.get(r).is_ahead == Ahead::Other as u32 {
+        mem.edit(r).is_ahead = what as u32;
+    }
+}
+
+pub fn ahead_for(mem: &Mem, r: Ref<Request>) -> Option<Ahead> {
+    let all = [
+        Ahead::Other,
+        Ahead::Link,
+        Ahead::BlockingLink,
+        Ahead::BlockingScript,
+    ];
+    all.into_iter()
+        .find(|what| *what as u32 == mem.get(r).is_ahead)
 }
 
 /// Where among those that were asked for ahead the one stands that asks for the same as this.
@@ -762,6 +829,7 @@ pub fn client(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Ref<
 pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_blocked: bool) {
     let site = window::site(interpreter, mem);
     let id = mem.get(site).requests.len() + 1;
+    mem.edit(r).asked = interpreter.now(mem);
     mem.edit(r).id = id;
     let me = value(r);
     let is_image = is_image(mem.get(r).purpose());
@@ -904,7 +972,8 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
         Some(reply) if purpose.gets() == Gets::Image => {
             let drawn = reply.is_drawing().then(|| fragment_of(&address));
             let file = reads.and_then(|reads| reads.read(reply.body, drawn));
-            file.map_or(Value::NULL, |file| image(mem, &file))
+            let now = mem.get(interpreter.path).time;
+            file.map_or(Value::NULL, |file| image(mem, &file, now))
         }
         // Chrome 159 has no words of a decoder for a file of no bytes.
         Some(reply) if purpose.gets() == Gets::Media && reply.body.is_empty() => Value::NULL,
@@ -982,6 +1051,10 @@ pub fn is_said(mem: &mut Mem, r: Ref<Request>) {
 /// Nobody waits for the answer of the request any more, and who sends it is told so. The answer of an image is for others that ask for
 /// the same.
 pub fn cancel(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let is_out = is_open(mem, r) && mem.get(r).id != 0 && is_told(mem, r);
+    if is_out && mem.get(r).purpose() != Use::Image {
+        load_timing::gives_up(interpreter, mem, r);
+    }
     if is_left(interpreter, mem, r) {
         does(interpreter, mem, r, Says::Drops, Value::NULL);
     }
@@ -992,6 +1065,29 @@ pub fn orphans(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>
     if is_left(interpreter, mem, r) && mem.get(r).keepalive == 0 {
         does(interpreter, mem, r, Says::Drops, Value::NULL);
     }
+}
+
+/// Whether the page waits for its answer.
+pub fn is_open(mem: &Mem, r: Ref<Request>) -> bool {
+    let of = mem.get(r);
+    // One that waits for another's of the same address has what that comes to.
+    is_heard(mem, r) && of.answer == Value::HOLE && of.is_left == 0 && of.is_here != JOINED
+}
+
+/// It ends as if the network had failed, though its reply had begun, and who sends it is told so.
+pub fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let of = mem.get(r);
+    let (id, is_out) = (of.id, of.id != 0 && is_told(mem, r));
+    let is_images = matches!(of.purpose(), Use::Image | Use::LazyImage);
+    if is_out && !is_images {
+        does(interpreter, mem, r, Says::Drops, Value::NULL);
+    }
+    let how = match mem.get(r).purpose() {
+        Use::Events => Ends::Refused,
+        Use::Fetch if !mem.get(r).coming.is_none() => Ends::Failed,
+        _ => return answer(interpreter, mem, id, Value::NULL),
+    };
+    hears(interpreter, mem, id, &Comes::Ends(how));
 }
 
 /// Its answer is taken by nobody any more. Whether who sends it is to end it.
@@ -1260,6 +1356,9 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
         }
         Use::Image | Use::LazyImage => {
             mem.edit(r).answer = answer;
+            if mem.get(r).is_in_style != 0 {
+                image::is_in_style(interpreter, mem);
+            }
             if mem.get(r).is_left == 0 {
                 image::answered(interpreter, mem, r);
                 tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
@@ -1432,11 +1531,13 @@ pub struct FrameOf {
     pub window: u32,
     /// §7.3.1 "target name".
     pub name: String,
-    /// The words that its attribute `sandbox` and those of the containers around it allow, as far as these are of this renderer, or none where
-    /// none has one.
-    pub sandbox: Option<String>,
-    /// The attribute `allow`.
+    /// What its attribute `sandbox` forbids the document, and what stands around it in this renderer.
+    pub sandbox: Flags,
+    /// The attribute `allow`, whether there is one `allowfullscreen`, and the "declared origin" of Permissions Policy, or nothing for one that is
+    /// no one else's.
     pub allow: String,
+    pub allows_full_screen: bool,
+    pub declared: String,
     pub replaces: bool,
     /// The number by which who runs the page has the navigation, where one of another renderer began it, and else 0: see `frames::goes`.
     pub goes: u32,
@@ -1445,24 +1546,23 @@ pub struct FrameOf {
 impl FrameOf {
     fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> FrameOf {
         let (store, element) = (interpreter.store, mem.get(r).element);
-        let of = |element, name| {
+        let attribute = |name| {
             let v = script::attribute_of(interpreter, mem, element, name)?;
             Some(text::whole(store, mem, v).to_string())
         };
-        let attribute = |name| of(element, name);
         let aim = Aim::of(store, mem, r);
         let frame = frames::of_element(interpreter, mem, element);
-        let above = |frame: &Ref<frames::Frame>| frames::above(mem, *frame);
-        let way = std::iter::successors(frame.and_then(|frame| above(&frame)), above);
-        let around = way.filter_map(|frame| mem.get(frame).element.some());
-        let sandbox = around.fold(attribute("sandbox"), |own, element| {
-            both(of(element, "sandbox").as_deref(), own.as_deref())
-        });
+        let given = |frame| frames::given(interpreter, mem, frame);
         FrameOf {
             window: frame.map_or(0, |frame| mem.get(frame).number),
             name: aim.window,
-            sandbox,
+            sandbox: frame.map_or(Flags::NONE, given),
             allow: attribute("allow").unwrap_or_default(),
+            allows_full_screen: attribute("allowfullscreen").is_some(),
+            declared: match frame.map_or(Value::HOLE, |frame| mem.get(frame).declared) {
+                Value::HOLE => String::new(),
+                declared => text::whole(store, mem, declared).to_string(),
+            },
             replaces: aim.replaces,
             goes: aim.other,
         }
@@ -1500,13 +1600,13 @@ impl Sent {
     /// Whether the document that a frame asks for is none for the renderer of a page at this address: it is of another origin, or `sandbox`
     /// gives it one of its own. It is said by who runs the page, and this is for one that has no zone beside it.
     pub fn is_far(&self, page: &str) -> bool {
-        let sandbox = self.frame.as_ref().and_then(|of| of.sandbox.as_deref());
+        let sandbox = self.frame.as_ref().map_or(Flags::NONE, |of| of.sandbox);
         let origin = |address: &str| {
             let url = Url::parse(address, None)?;
             Some(url.origin().to_string()).filter(|origin| origin != "null")
         };
         let own = origin(&self.address);
-        Flags::of(sandbox).is_alone() || own.is_none() || own != origin(page)
+        sandbox.is_alone() || own.is_none() || own != origin(page)
     }
 
     pub fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Sent {
@@ -1638,6 +1738,7 @@ pub struct ImageFile {
     pub size: [f64; 2],
     /// By which who draws the page knows it.
     pub name: u32,
+    pub bytes: u64,
     /// Of one that is drawn in any size.
     pub sides: Option<Sides>,
 }
@@ -1654,6 +1755,7 @@ impl ImageFile {
         ImageFile {
             size: size.map(f64::from),
             name,
+            bytes: 0,
             sides: None,
         }
     }
@@ -1677,22 +1779,49 @@ impl ImageFile {
         ImageFile {
             size: [0, 1].map(|i| number(i).expect("an image has a size")),
             name: number(2).expect("an image has a name") as u32,
-            sides: (cells.len() > 3).then(|| Sides {
-                size: [said(3), said(4)],
-                ratio: said(5),
+            bytes: number(3).expect("its file has a length") as u64,
+            sides: (cells.len() > 5).then(|| Sides {
+                size: [said(5), said(6)],
+                ratio: said(7),
             }),
         }
     }
+
+    /// What an element shows that has the answer to this request: the image of its file, or for a video no picture as large as that. None
+    /// while there is no answer, or for a file that is no image.
+    pub fn of_answer(mem: &Mem, r: Ref<Request>) -> Option<ImageFile> {
+        let answer = mem.get(r.some()?).answer;
+        let cells = *mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
+        if mem.get(r).purpose() != Use::Media {
+            return Some(ImageFile::read(mem, cells));
+        }
+        let side = |i| cells.get(mem, i).and_then(Value::as_number);
+        Some(ImageFile {
+            size: [side(0)?, side(1)?],
+            name: 0,
+            bytes: 0,
+            sides: None,
+        })
+    }
+
+    /// When it was there, by the clock of the path that had it.
+    pub fn loaded(mem: &Mem, cells: Cells<Value>) -> f64 {
+        let time = cells.get(mem, 4).and_then(Value::as_number);
+        time.expect("it came at some time")
+    }
 }
 
-/// The value of an image as `answer` takes it: its size and its name, and of a drawing its natural dimensions, null for one that it has not.
-pub fn image(mem: &mut Mem, file: &ImageFile) -> Value {
+/// The value of an image as `answer` takes it: its size, its name, how many bytes its file has and when it came, and of a drawing its natural
+/// dimensions, null for one that it has not.
+pub fn image(mem: &mut Mem, file: &ImageFile, loaded: f64) -> Value {
     let ImageFile {
         size: [width, height],
         name,
+        bytes,
         sides,
     } = *file;
-    let mut all = [width, height, name.into()].map(Value::number).to_vec();
+    let all = [width, height, name.into(), bytes as f64, loaded];
+    let mut all = all.map(Value::number).to_vec();
     if let Some(Sides {
         size: [width, height],
         ratio,

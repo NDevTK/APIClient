@@ -1,15 +1,28 @@
 /* How much of an app's API the solver learns logged out, against what the app's own archive says of it: published apps whose front end is
- * built and whose server states its endpoints, each explored as from a server that gives its files to anyone and refuses the rest with 401.
- *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--defaults] [--read] [--list] [<app>...]
+ * built and whose server states its endpoints, each explored as from a server that gives its files, and what it says before anybody signs in,
+ * to anyone and refuses the rest with 401.
+ *   node testing/apps.mjs --explore <program> --dir <directory> [--at 20,60,200] [--memory <MB>] [--gone <M>] [--defaults] [--read] [--list] [<app>...]
  * <program> is the solver's example `explore`; <directory> keeps the archives, each fetched once, and what each run said. A run is as long as
  * the last of --at, in millions of units of work, and is read at each. Of the endpoints that the server states:
  *   in scripts   those whose path and method the front end's files spell, the most that a run can come to
  *   named        those that a request of some path goes to, its method and its path
  *   usable       those of them with an example for each unknown of one such request, and with a body where the server takes one
- *   wrong        requests to the app's API that no endpoint takes: another path, or the path with another method
+ *   with an id   those that are, or would be once somebody took a value for each unknown part of the path from a list that is named: a GET of
+ *                the path before that part
+ *   wrong        requests to the app's API that no endpoint takes, another path or the path with another method, and that the scripts do not
+ *                spell either: what they spell is no invention, whatever the archive says of it
  * The others in scripts are counted by where they are spelled, and those not usable by what their best request lacks. */
 
-/* --defaults gives the app's files to the visit alone, as the product does where nobody allowed more: a request of a forced path, for a further
+/* Of the request of each endpoint that says the most: how many are whole but for identifiers that the server gives, which nobody
+ * has while logged out: the number to raise; how many of its
+ * bodies are JSON as they are written with what the record puts where no path had a value, and how many of them have members that only the
+ * function's caller knows, which is no empty body; and of each value of a body and each part of an address that a path computed whether it is
+ * `known`, an `example` (another request or a reply had it, the page compares it with that, or its code has it there), `optional` (a parameter
+ * of the query that the page leaves out where it has none), an `identifier` of the server, or `made up`. */
+
+/* --gone lets the worlds of all paths go each time so many millions of units were done, as where memory is short: each is made again, and a run
+ * where one went another way than before ends early. The program exits with 1 where a run ended early.
+ * --defaults gives the app's files to the visit alone, as the product does where nobody allowed more: a request of a forced path, for a further
  * file of the app too, is recorded and not sent. --read reads what the last run said without a new one. --list names each endpoint that is
  * counted, and the wrong requests. Where one in scripts that no request went to is spelled:
  *   called       some path called the function, and did not come to the request
@@ -17,7 +30,7 @@
  *   not come     no path had the file */
 
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { APPS, die, filesOf, prepared } from './published_apps.mjs';
 
@@ -27,7 +40,11 @@ const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /* Where the scripts spell an endpoint: the own parts of its path, an expression or a name in braces for each parameter, behind the base
  * that they put before it, with its method beside that: that of the function of a client which takes it, or a member, and GET where they say none. */
-function spelledAt([method, path], scripts) {
+function spelledAt([method, path], scripts, spells) {
+  if (spells) {
+    const found = spells(path).map((of) => scripts.flatMap(({ file, text }) => [...text.matchAll(escaped(of))].map(({ index }) => ({ file, at: index }))));
+    return found.find((all) => all.length) ?? [];
+  }
   const segments = path.split('/').slice(1);
   const own = segments.findIndex((of) => !/^(api|v\d+)$/.test(of));
   const spelled = segments.slice(Math.max(own, 0))
@@ -113,8 +130,9 @@ function lacking(record, segments, takesBody) {
     if (names.some((name) => name.startsWith('reply'))) return 'a reply';
     return names.length ? names[0] : 'what the page made of nothing';
   };
-  const runs = (record.body ?? []).filter((of) => of.from.length && !of.text);
-  const isWhole = record.body?.length === 1 && runs.length === 1;
+  const all = runsOf(record.body);
+  const runs = all.filter((of) => of.from.length && !of.text);
+  const isWhole = all.length === 1 && runs.length === 1;
   const path = segments.filter((of) => !of.isKnown);
   const from = record.address.filter((of) => of.from.length && !of.text);
   return [
@@ -124,18 +142,83 @@ function lacking(record, segments, takesBody) {
   ];
 }
 
+/* The runs of a body, a name's before its value's and that before a file's name. */
+function runsOf(body) {
+  if (body?.nodes) return body.nodes.flatMap((of) => [...of.name ?? [], ...of.runs ?? []]);
+  if (body?.entries) return body.entries.flatMap((of) => [...of.name, ...of.runs, ...of.file ?? []]);
+  return body?.text ?? [];
+}
+
+/* What stands in the parts of a request that a path computed or did not have, and in the values of its body, each `known`, `example` or `made up`;
+ * its body as JSON, with that in it, where it is such a one; and the fields of the body, by their names. A member that an object of a caller's has
+ * for no more than that something asked for it, whose value nobody had, is no field. */
+function written(record) {
+  const holes = new Map(record.holes.map((of) => [of.run, of]));
+  const worst = (runs, first) => {
+    const all = runs.map((of, i) => (of.text !== null ? 'known' : holes.get(first + i).optional ? 'optional' : { made: 'made up', server: 'identifier' }[holes.get(first + i).why] ?? 'example'));
+    return ['made up', 'optional', 'identifier', 'example', 'known'].find((of) => all.includes(of)) ?? 'known';
+  };
+  const text = (runs, first) => runs.map((of, i) => of.text ?? holes.get(first + i).text).join('');
+  let at = record.method.length;
+  const address = record.address.flatMap((of, i) => (of.from.length ? [worst([of], at + i)] : []));
+  at += record.address.length + record.headers.reduce((sum, [, runs]) => sum + runs.length, 0);
+  const [values, fields] = [[], []];
+  const named = (runs) => runs.every((run) => run.text !== null) && runs.map((run) => run.text).join('');
+  const key = (path) => path?.split('/').at(-1).replaceAll('~1', '/').replaceAll('~0', '~');
+  if (record.body?.entries) {
+    for (const { name, runs, file } of record.body.entries) {
+      fields.push(named(name));
+      values.push(worst(runs, at + name.length));
+      at += name.length + runs.length + (file?.length ?? 0);
+    }
+  }
+  if (!record.body?.nodes) return { address, values, fields: fields.filter(Boolean), json: null, isOpen: false };
+  let json = '';
+  const open = [];
+  for (const { name, is, runs, count, open: isOpen } of record.body.nodes) {
+    const holder = open.at(-1);
+    const own = name && named(name);
+    if (holder?.isBehind) json += ',';
+    if (holder) [holder.left, holder.isBehind] = [holder.left - 1, true];
+    if (name) json += `${JSON.stringify(text(name, at))}:`;
+    at += name?.length ?? 0;
+    if (runs) {
+      const [kind, value] = [is ?? holes.get(at).kind, text(runs, at)];
+      json += kind === 'Text' ? JSON.stringify(value) : value;
+      const how = worst(runs, at);
+      values.push(how);
+      const isAsked = holder?.isOpen && how === 'made up' && runs.some((run) => run.from.some(([, place]) => key(place) === own));
+      if (!isAsked) fields.push(own);
+      at += runs.length;
+    } else {
+      if (!(holder?.isOpen && isOpen && !count)) fields.push(own);
+      json += is === 'list' ? '[' : '{';
+      open.push({ end: is === 'list' ? ']' : '}', left: count, isBehind: false, isOpen });
+    }
+    while (open.at(-1)?.left === 0) json += open.pop().end;
+  }
+  const [root] = record.body.nodes;
+  /* An argument that is sent as it is, or an object that has members of a caller's. */
+  return { address, values, fields: fields.filter(Boolean), json, isOpen: record.body.nodes.some((of) => of.open) || (root.is === null && json === '{}') };
+}
+
+/* The numbers of a table, by what they are of. */
+const listed = (of) => Object.entries(of).map(([name, count]) => `${count} ${name}`).join(', ');
+
 /* What a run said until so much work. */
-function read(records, endpoints, app, most) {
+function read(records, endpoints, app, scripts, most) {
   const [named, usable, wrong, bodies, lacks] = [new Map(), new Set(), new Set(), new Set(), new Map()];
+  const [lists, picked, bestOf, fields] = [new Set(), [], new Map(), new Map()];
   const takes = new Set(endpoints.filter((of) => of[2]).map((of) => `${of[0]} ${of[1]}`));
   for (const record of records.filter((of) => of.at <= most)) {
     const segments = pathOf(record);
     const method = record.method.map((of) => of.text ?? '').join('');
     const path = segments && '/' + segments.map((of) => (of.isUnknown ? '{}' : of.text)).join('/');
     if (!segments || !app.api.test(path)) continue;
+    if (method === 'GET') lists.add(path.replace(/\/$/, ''));
     let [best, most] = [null, -1];
     for (const of of endpoints) {
-      const same = of[0] === method ? fits(of[1], segments) : -1;
+      const same = of[0] === method || of[0] === '*' ? fits(of[1], segments) : -1;
       if (same > most) [best, most] = [`${of[0]} ${of[1]}`, same];
     }
     if (!best) {
@@ -143,16 +226,53 @@ function read(records, endpoints, app, most) {
       continue;
     }
     if (!named.has(best)) named.set(best, record.at);
-    const values = [...segments, ...(record.body ?? []).map((of) => ({ isKnown: !of.from.length || !!of.text }))];
     if (record.body) bodies.add(best);
-    if (values.every((of) => of.isKnown) && (record.body || !takes.has(best))) usable.add(best);
+    const says = written(record);
+    if (record.body?.nodes || record.body?.entries) fields.set(best, new Set([...fields.get(best) ?? [], ...says.fields]));
+    /* The one whose body has the most values, and of those the one with the fewest that are made up. */
+    const madeUp = (of) => [...of.address, ...of.values].filter((how) => how === 'made up').length;
+    const saysMost = (of) => [of.record.body ? 1 + of.says.values.length : 0, -madeUp(of.says)];
+    const was = bestOf.has(best) ? saysMost(bestOf.get(best)) : [-1, 0];
+    const now = saysMost({ record, says });
+    if (now[0] > was[0] || (now[0] === was[0] && now[1] > was[1])) bestOf.set(best, { record, says });
+    if ((record.body ?? !takes.has(best)) && runsOf(record.body).every((of) => !of.from.length || !!of.text)) {
+      if (segments.every((of) => of.isKnown)) usable.add(best);
+      const parts = path.split('/');
+      const from = segments.flatMap((of, i) => (of.isKnown ? [] : [parts.slice(0, i + 1).join('/')]));
+      picked.push([best, from]);
+    }
     const lacked = lacking(record, segments, takes.has(best));
     /* A body whose members have names says more than one that is all unknown, and that more than none. */
     const rank = (of) => of.length + (of.includes('a body at all') ? 1000 : 0) + (of.some((one) => one.startsWith('the whole body')) ? 100 : 0);
     if (!lacks.has(best) || rank(lacks.get(best)) > rank(lacked)) lacks.set(best, lacked);
   }
   const bodiless = [...named.keys()].filter((of) => takes.has(of) && !bodies.has(of)).length;
-  return { named, usable, wrong, bodiless, lacks };
+  const withId = new Set(picked.filter(([, from]) => from.every((of) => lists.has(of))).map(([best]) => best));
+  const isSpelled = (of) => {
+    const [method, path] = of.split(' ');
+    return /\/[^{/]/.test(path.replace(/^(\/(api|v\d+))+(?=\/)/, '')) && spelledAt([method, path], scripts, app.spells).length > 0;
+  };
+  const unstated = new Set([...wrong].filter(isSpelled));
+  for (const of of unstated) wrong.delete(of);
+  const count = (all) => all.reduce((sum, how) => ({ ...sum, [how]: sum[how] + 1 }), { known: 0, example: 0, optional: 0, identifier: 0, 'made up': 0 });
+  const says = [...bestOf.values()].map((of) => of.says);
+  const isJson = (text) => {
+    try {
+      return [JSON.parse(text)].length > 0;
+    } catch {
+      return false;
+    }
+  };
+  const json = says.filter((of) => of.json !== null);
+  const holds = {
+    json: json.length, isJson: json.filter((of) => isJson(of.json)).length, open: says.filter((of) => of.isOpen).length, empty: says.filter((of) => of.json === '{}' && !of.isOpen).length,
+    whole: says.filter((of) => !of.isOpen && ![...of.address, ...of.values].includes('made up')).length,
+    sure: says.filter((of) => !of.isOpen && [...of.address, ...of.values].every((how) => ['known', 'example', 'optional'].includes(how))).length,
+    fields: [...fields.values()].filter((of) => of.size).length, bodied: fields.size, names: [...fields.values()].reduce((sum, of) => sum + of.size, 0),
+    forms: [...bestOf.values()].filter((of) => of.record.body?.entries).length,
+    address: count(says.flatMap((of) => of.address)), values: count(says.flatMap((of) => of.values)),
+  };
+  return { named, usable, withId, wrong, unstated, bodiless, lacks, holds };
 }
 
 const given = process.argv.slice(2);
@@ -168,6 +288,7 @@ const explore = isRead ? '' : resolve(option('--explore') ?? die('--explore <pro
 const dir = resolve(option('--dir') ?? die('--dir <directory> is needed'));
 const marks = option('--at', '20,60,200').split(',').map(Number);
 const memory = option('--memory', '4000');
+const gone = option('--gone', null);
 const names = given.length ? given : Object.keys(APPS);
 if (!marks.every((of) => of > 0)) die('--at wants numbers of millions of units');
 mkdirSync(dir, { recursive: true });
@@ -180,26 +301,48 @@ for (const name of names) {
   const endpoints = [...stated.values()].filter((of) => app.api.test(of[1] + '/'));
   const files = filesOf(site).filter((of) => of.endsWith('.js'));
   const scripts = files.map((of) => ({ file: `${ORIGIN}/${relative(site, of)}`, text: readFileSync(of, 'utf8') }));
-  const all = endpoints.map((of) => [`${of[0]} ${of[1]}`, spelledAt(of, scripts)]);
+  const all = endpoints.map((of) => [`${of[0]} ${of[1]}`, spelledAt(of, scripts, app.spells)]);
   const spelled = new Map(all.filter(([, places]) => places.length));
   const said = join(own, 'said.txt');
   const page = app.page ?? '/';
   const sources = { href: ORIGIN + page, protocol: 'https:', host: 'app.test', hostname: 'app.test', origin: ORIGIN, pathname: page, search: '', hash: '' };
   const given = Object.entries(sources).map(([of, text]) => `location.${of}=${text}`);
+  const list = join(own, 'open.list');
+  const open = Object.entries(app.open ?? {}).map(([path, reply], i) => {
+    const file = join(own, `open-${i}.json`);
+    writeFileSync(file, JSON.stringify(reply));
+    return `${ORIGIN}${path}\t${file}\n`;
+  });
+  writeFileSync(list, open.join(''));
   const run = isRead ? { status: 'unknown' } : spawnSync('/bin/sh', ['-c', 'exec "$@" > "$0" 2>&1', said, explore, join(site, page, 'index.html'), ...given,
-    'document.referrer=', 'window.name=', `^${site}`, `+${memory}`, ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
+    'document.referrer=', 'window.name=', `@${list}`, `^${site}`, `+${memory}`, ...(gone ? [`!${gone}`] : []), ...(isDefault ? ['visit'] : []), 'json', String(Math.max(...marks))]);
   const lines = readFileSync(said, 'utf8').split('\n');
   const records = lines.filter((line) => line.startsWith('{"at":')).map((line) => JSON.parse(line));
+  const numbered = new Map(records.map((of) => [of.number, of]));
+  for (const { better, at, hole } of lines.filter((line) => line.startsWith('{"better":')).map((line) => JSON.parse(line))) {
+    if (at > Math.max(...marks) * 1e6) continue;
+    const { holes } = numbered.get(better);
+    holes[holes.findIndex((of) => of.run === hole.run)] = hole;
+  }
   const work = lines.map((line) => /^\d+ records, (\d+) work$/.exec(line)).find((of) => of)?.[1];
-  const end = work ? `${Math.floor(work / 1e6)}M units` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
+  const why = lines.map((line) => /^it ended as (.+)$/.exec(line)?.[1]).find((of) => of);
+  const end = work ? `${Math.floor(work / 1e6)}M units${why ? `, where ${why}` : ''}` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
   console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}${isDefault ? ', its files for the visit alone' : ''}, in ${said}`);
+  if (!work && !isRead) process.exitCode = 1;
   let last;
   for (const most of marks) {
-    last = read(records, endpoints, app, most * 1e6);
+    last = read(records, endpoints, app, scripts, most * 1e6);
     const known = [...last.named.keys()].filter((of) => spelled.has(of)).length;
     const share = Math.round((known / spelled.size) * 1000) / 10;
-    console.log(`  ${most}M: ${last.named.size} named, ${known} of those in scripts (${share}%), ${last.usable.size} usable, ${last.bodiless} without the body that they take, ${last.wrong.size} wrong`);
+    console.log(`  ${most}M: ${last.named.size} named, ${known} of those in scripts (${share}%), ${last.usable.size} usable, ${last.withId.size} with an id from a list, ${last.bodiless} without the body that they take, ${last.wrong.size} wrong, ${last.unstated.size} that only the scripts state`);
   }
+  const { holds } = last;
+  console.log(`  bodies: ${holds.json} of JSON, ${holds.isJson} valid, ${holds.open} with members that only the caller knows, ${holds.empty} that the page makes empty; ${holds.forms} forms`);
+  console.log(`  fields of bodies: ${holds.fields} of ${holds.bodied} bodies name one, ${holds.names} in all`);
+  const { size } = last.named;
+  const share = (of) => `${of} of ${size} named (${Math.round((of / size) * 1000) / 10}%)`;
+  console.log(`  whole but for identifiers of the server: ${share(holds.whole)}; without those too: ${share(holds.sure)}`);
+  console.log(`  values of bodies: ${listed(holds.values)}; parts of addresses: ${listed(holds.address)}`);
   const functions = lines.filter((line) => line.startsWith('{"came":')).map((line) => JSON.parse(line));
   const came = new Map(functions.map((of) => [of.came, of.functions]));
   const missed = [...spelled].filter(([of]) => !last.named.has(of)).map(([of, places]) => [reached(places, came), of]);
@@ -218,5 +361,6 @@ for (const name of names) {
   if (isListed) {
     for (const [how, of] of missed.sort()) console.log(`  ${how}: ${of}`);
     for (const of of [...last.wrong].sort()) console.log(`  wrong: ${of}`);
+    for (const of of [...last.unstated].sort()) console.log(`  only in the scripts: ${of}`);
   }
 }

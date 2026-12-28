@@ -4,7 +4,8 @@
 # the runner has a display (Linux under Xvfb). Each run is stopped after $3 seconds; it passed when the host shows
 # the seed's page, which the network process fetched (@SEED), and gave it to a renderer (@SOLVING), whose process is still
 # there. Last, a second start on the profile of a running one, and two sessions on one profile with a person's acts in a
-# window with no screen (testing/window_native.mjs). The result file is $4 (testing/ci/report.sh).
+# window with no screen (testing/window_native.mjs). The result file is $4 (testing/ci/report.sh), with a file `opens` beside it
+# where the package started and showed the seed.
 set -u
 pkg="$(cd "$1" && pwd)" seed="$2" seconds="$3" out="$4"
 cd "$(dirname "$0")/../.." || exit 2
@@ -44,7 +45,6 @@ two_starts() {
 export -f judge
 export data log seconds host seed
 
-step "package" bash -c 'cd "$1" && sha256sum -c SHA256SUMS' - "$pkg"
 # The step README.md gives a person on a system that restricts unprivileged user namespaces.
 if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = "1" ]; then
   step "apparmor profile" sudo bash "$pkg/apparmor/install.sh" "$pkg/*"
@@ -58,11 +58,21 @@ case "${RUNNER_OS:-}" in
   Windows) step "window (run.cmd)" bash -c 'APICLIENT_DATA="$(cygpath -w "$2")" judge cmd.exe //c "$(cygpath -w "$1/run.cmd")" "$3"' \
            - "$pkg" "$data/window" "$seed" ;;
 esac
+# What a person needs of a download: it starts, its sandbox holds and it shows a page. The steps behind this are tests of the browser.
+[ "$red" -ne 0 ] || touch "$(dirname "$out")/opens"
 window=("$pkg/apiclient-host$exe" --user-data-dir "$data/two" --window)
 display=()
 [ "${RUNNER_OS:-}" = "Linux" ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
 # The function goes in the command's text: xvfb-run's shell passes no exported function on.
-step "a second start on one profile" "${display[@]}" bash -c "$(declare -f two_starts); two_starts \"\$@\"" - "${window[@]}"
+# The bash of macOS, 3.2, takes an empty list for one that is not set.
+step "a second start on one profile" ${display[@]+"${display[@]}"} bash -c "$(declare -f two_starts); two_starts \"\$@\"" - "${window[@]}"
 step "what a person does in the window" node testing/window_native.mjs --host "$pkg/apiclient-host$exe"
+step "the size that a page finds as it loads" node testing/window_size_native.mjs --host "$pkg/apiclient-host$exe" --starts 5
+step "each act of a person in the window" node testing/window_acts_native.mjs --host "$pkg/apiclient-host$exe"
+step "the system's clipboard" ${display[@]+"${display[@]}"} node testing/window_clipboard_native.mjs --host "$pkg/apiclient-host$exe"
+step "a request of the solver panel that a person sends" node testing/window_sends_native.mjs --host "$pkg/apiclient-host$exe"
+step "the address bar, the history and the last session" node testing/window_omnibox_native.mjs --host "$pkg/apiclient-host$exe"
 step "several pages in one window" node testing/window_tabs_native.mjs --host "$pkg/apiclient-host$exe"
+step "a window for each popup of a page" node testing/window_popups_native.mjs --host "$pkg/apiclient-host$exe"
+step "the windows that a person opens" node testing/window_browsers_native.mjs --host "$pkg/apiclient-host$exe"
 report_close

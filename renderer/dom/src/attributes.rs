@@ -155,7 +155,7 @@ pub fn set(store: &Store, mem: &mut Mem, element: Ref<Node>, name: QName, value:
         Some(at) => Attributes::changed(mem, old, at, value),
         None => Attributes::with(mem, old, name, value),
     };
-    node::set_attributes(mem, element, new);
+    node::set_attributes(mem, element, new, name);
     if name == QName::plain(store.name("style")) {
         Changes::is_of_style(mem, element);
     }
@@ -175,7 +175,7 @@ pub fn remove(mem: &mut Mem, element: Ref<Node>, name: QName) -> Option<Value> {
     let value = Attributes::get(mem, old, at).map(|attribute| attribute.1);
     observe::changes(mem, element, Some(name), value.unwrap_or(Value::HOLE));
     let new = Attributes::without(mem, old, at);
-    node::set_attributes(mem, element, new);
+    node::set_attributes(mem, element, new, name);
     if let Some(r) = known_node(mem, element, name) {
         node::set_attribute_value(mem, r, value.unwrap_or(Value::HOLE));
         leave(mem, element, r);
@@ -241,6 +241,11 @@ pub fn value_of(mem: &Mem, r: Ref<Node>) -> Value {
 
 pub fn get(mem: &Mem, element: Ref<Node>, name: QName) -> Option<Value> {
     Attributes::find(mem, node::attributes(mem, element), name)
+}
+
+/// SVG 2 §16.1.6 "Deprecated XLink URL reference attributes": that of an element with the name it was set by.
+pub fn linked(store: &Store, mem: &Mem, element: Ref<Node>) -> Option<(QName, Value)> {
+    Attributes::all(mem, node::attributes(mem, element)).find(|(name, _)| name.is_link(store))
 }
 
 /// The key under which an element keeps a `Row` of what SMIL animations make of its attributes, names and values by turns.

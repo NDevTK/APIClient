@@ -30,7 +30,6 @@ pub const TABS: [(Tab, &str); 4] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Section {
     Proven,
-    Unproven,
     Requests,
     Pages,
     Undetermined,
@@ -58,10 +57,6 @@ pub struct Heading {
 pub fn section_words(s: Section) -> (&'static str, &'static str) {
     match s {
         Section::Proven => ("Proven", "the solver ran each of these in this browser"),
-        Section::Unproven => (
-            "Under a policy",
-            "each ran here, where a part of the page's Content Security Policy is not applied: Chrome may block it",
-        ),
         Section::Requests => ("Requests", "what the page's code asks its own site"),
         Section::Pages => ("Pages", "documents the page was or can be taken to"),
         Section::Undetermined => (
@@ -82,7 +77,7 @@ pub enum Sort {
 
 /// What a row shows: a row of the store, the refused requests at one origin that one signal value refused, a gap
 /// construct runs crossed, or a section's heading.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RowRef {
     Row(RowKey),
     Refusal {
@@ -114,6 +109,12 @@ pub struct Field {
     pub name: String,
     pub example: Option<String>,
     pub is_attackers: bool,
+    /// Nobody has that value: see `unknown::Why::Made`.
+    pub is_made: bool,
+    /// It is an object of which nothing else is known.
+    pub is_open: bool,
+    /// The page leaves it out where it has none.
+    pub is_left_out: bool,
 }
 
 /// What an attacker can do with a request, and through what. Nothing of it was proven by a run of an attack.
@@ -160,6 +161,8 @@ pub struct RowView {
 pub struct Detail {
     pub title: String,
     pub lines: Vec<DetailLine>,
+    /// The rows that `Act::List` lines go to.
+    pub lists: Vec<RowKey>,
     /// Whether the record has left the store since it was selected.
     pub gone: bool,
     /// The refusal group whose grant the detail's Grant control asks the zone to confirm; None hides it.
@@ -174,6 +177,8 @@ pub struct Detail {
     pub open: bool,
     /// What the last copy did, or empty.
     pub said: String,
+    /// What is wrong with a request that the person may send all the same.
+    pub warning: Option<&'static str>,
 }
 
 /// How many rows a tab holds, and how many of them the filter passes.

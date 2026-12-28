@@ -119,6 +119,7 @@ pub enum Next {
     Source {
         source: Name,
         example: Value,
+        patterns: Value,
     },
     /// Rests, so that the driver can have a text read: the cell that `INTO` names gets the number of its code, or a text that
     /// says why it is wrong. `given`: the text as the path has it.
@@ -175,6 +176,8 @@ machines! {
     Constructed = constructed, 1;
     /// Runs a machine in another realm.
     InRealm = crate::realm::in_realm, 2;
+    /// Ends what waits by `Atomics.waitAsync`.
+    WaitEnds = crate::builtins::atomics::wait_ends, 0;
     /// Constructs with a constructor whose prototype a getter or a proxy gives.
     ConstructWith = construct_with, 2;
     /// ECMAScript §7.1.1 ToPrimitive ( input, preferredType ), by the number of a `Hint`.
@@ -1192,8 +1195,8 @@ fn compare_texts(step: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::boolean(holds(how, order)))
 }
 
-/// What comes from outside of the page. A driver that asked for it is asked first, and keeps the world as it stands then: the
-/// same read goes on from there with another example.
+/// What comes from outside of the page: the source that `A` names, with the example in `B`, and in `C` the patterns of its texts or a hole.
+/// A driver that asked for it is asked first, and keeps the world as it stands then: the same read goes on from there with another example.
 fn read_source(step: &mut Step<'_, '_>) -> Next {
     let source = step.frame[A]
         .as_name()
@@ -1207,6 +1210,7 @@ fn read_source(step: &mut Step<'_, '_>) -> Next {
         return Next::Source {
             source,
             example: step.frame[B],
+            patterns: step.frame[C],
         };
     }
     Next::Return(unknown::from_outside(

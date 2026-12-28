@@ -9,7 +9,7 @@
 //! page and then jumps back, as a person scrolls whose machine is slow.
 
 use crate::corners::Rounded;
-use crate::gradient::{self, between_commas};
+use crate::gradient;
 use crate::image::part;
 use crate::paint::Images;
 use crate::style::Color;
@@ -19,10 +19,11 @@ use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::Rect;
 use raster::repeat::{Motif, Repeated};
-use renderer_css::grammar::Grammar;
 use renderer_css::keywords::kw;
 use renderer_css::style::{Computed, Style};
 use renderer_css::value::Item;
+use renderer_css::value_text::between_commas;
+use renderer_layout::pictures::{first_word as word, layer_size as size, of_layer};
 use renderer_layout::stacking::is;
 use renderer_layout::tree::{Pictured, ShownId};
 use std::collections::BTreeSet;
@@ -62,19 +63,6 @@ pub struct Attached {
     pub texts: Option<ShownId>,
 }
 
-/// What a longhand has for a layer: its list goes around.
-fn of_layer(value: &Computed, layer: usize) -> &[Item] {
-    let lists = between_commas(value.items());
-    lists[layer % lists.len()]
-}
-
-fn word(items: &[Item]) -> &'static str {
-    match items.first() {
-        Some(Item::Keyword(own)) => Grammar::get().keywords.name(*own),
-        _ => "",
-    }
-}
-
 /// How a layer is repeated along an axis: §2.4.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Repeat {
@@ -95,47 +83,6 @@ fn repeats(items: &[Item]) -> [Repeat; 2] {
         "repeat-x" => [Repeat::Always, Repeat::Never],
         "repeat-y" => [Repeat::Never, Repeat::Always],
         _ => [one(items), one(items.get(1..2).unwrap_or(items))],
-    }
-}
-
-/// §2.9 background-size, of what has this size of its own or none.
-fn size(value: &Computed, layer: usize, area: [f32; 2], natural: Option<[f32; 2]>) -> [f32; 2] {
-    let items = of_layer(value, layer);
-    let by = natural.map(|own| [0, 1].map(|axis| area[axis] / own[axis]));
-    match (word(items), natural, by) {
-        ("contain" | "cover", Some(own), Some(by)) => {
-            let is_first = (by[0] < by[1]) == (word(items) == "contain");
-            // The side that does not go by the area is a whole number of pixels.
-            return match is_first {
-                true => [area[0], (own[1] * by[0]).round().max(1.0)],
-                false => [(own[0] * by[1]).round().max(1.0), area[1]],
-            };
-        }
-        ("contain" | "cover", ..) => return area,
-        _ => {}
-    }
-    let mut sizes = Vec::new();
-    let mut at = 0;
-    while at < items.len() {
-        let end = renderer_css::value_text::behind(items, at);
-        sizes.push(&items[at..end]);
-        at = end;
-    }
-    let said = [0, 1].map(|axis| match sizes.get(axis) {
-        None | Some([Item::Keyword(_)]) => None,
-        Some(items) => {
-            let own = Computed::length_of(value.values(), items, f64::from(area[axis])) as f32;
-            Some(own.max(0.0))
-        }
-    });
-    let Some(own) = natural else {
-        return [0, 1].map(|axis| said[axis].unwrap_or(area[axis]));
-    };
-    match said {
-        [None, None] => own,
-        [Some(width), None] => [width, width / own[0] * own[1]],
-        [None, Some(height)] => [height / own[1] * own[0], height],
-        [Some(width), Some(height)] => [width, height],
     }
 }
 
@@ -303,7 +250,7 @@ pub fn layers(
                 if natural.shows == Pictured::Nothing {
                     continue;
                 }
-                Some(natural)
+                Some(natural.times(style.zoom))
             }
             _ => None,
         };

@@ -79,3 +79,23 @@ fn an_input_has_its_moment_among_timers_and_answers() {
     ];
     assert_eq!(printed[..], expected);
 }
+
+/// How long an answer took is said in whole milliseconds, and what was done before it came stays before it.
+#[test]
+fn an_answer_comes_behind_what_was_told_before() {
+    let store = renderer_page::asked_store();
+    let sources = [("location.href", "https://a.test/"), ("window.name", "")];
+    let visit = Visit {
+        is_plain: true,
+        ..Visit::of(&sources)
+    };
+    let page = "<!doctype html><script>fetch('/a').then(() => print(innerWidth))</script>";
+    let mut page = Explorer::new(&store, page, &visit);
+    runs(&mut page);
+    page.does(30.6, wide(500));
+    page.came(0, answer());
+    page.clock(500.0);
+    assert_eq!(runs(&mut page), Waits::Nothing);
+    let printed = &page.ended.last().expect("it rested").printed;
+    assert_eq!(printed[..], ["500"]);
+}

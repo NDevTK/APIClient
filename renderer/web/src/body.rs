@@ -22,6 +22,7 @@ use crate::request::{Filter, Reply, Request};
 use crate::search_params;
 use crate::streams::body as stream;
 use crate::tasks;
+use crate::url_record;
 use crate::window;
 use ::encoding::{Decoder, Encoding};
 use mime_sniff::MimeType;
@@ -65,6 +66,8 @@ record! {
         coming: Ref<Coming>,
         /// The status as a script reads it: a hole until then where that is another source, by `status_of`.
         status_read: Value,
+        /// The row of `load_timing` of the request that brought it, of one that is the document of a frame, or none.
+        pub load: Ref<Row>,
     }
 }
 
@@ -428,6 +431,7 @@ pub fn extracted(
         let cells = *mem.get(row).cells;
         let [text, kind] = [0, 1].map(|i| cells.get(mem, i).expect("a text and its type"));
         let kind = TYPES[kind.as_int().expect("a number of a type") as usize];
+        let text = url_record::text_of(store, mem, text);
         return Ok((encoded(store, mem, text), Some(kind.to_owned())));
     }
     if stream::is_stream(store, mem, v) {

@@ -1,24 +1,34 @@
 //! What who shows a page gives it when it opens, and what of it that one hears: Chromium's `CommitNavigationParams` and
 //! `LocalFrameHost`, as far as they are built.
 
+use crate::auxiliary;
 use crate::channel;
+use crate::context_menu;
 use crate::cookie;
+use crate::editing::{clipboard, text_finder};
+use crate::file_chooser;
 use crate::frames::{self, Frame};
 use crate::history;
 use crate::kept;
 use crate::keys;
+use crate::load_timing;
 use crate::loading;
 use crate::member::{thread, web};
 use crate::others::{self, Became, Does, From, Post};
 use crate::own_page;
 use crate::page_focus;
+use crate::permissions_policy;
+use crate::picker;
 use crate::pointer;
 use crate::refresh;
 use crate::root::{self, Around};
+use crate::saving::Piece;
 use crate::security_policy;
+use crate::simple_dialog;
 use crate::storage::{self, Kind};
 use crate::tasks;
 use crate::window::{self, Site};
+use csp::sandbox::Flags;
 use encoding::Encoding;
 use renderer_dom::node::{self, Node};
 use renderer_heap::{Mem, Ref, Value};
@@ -47,6 +57,8 @@ pub struct Visit<'a> {
     pub status: u32,
     /// Its headers that state Content Security Policies, each with whether it is one to enforce.
     pub policies: &'a [(bool, &'a str)],
+    /// The value of its header `Permissions-Policy`, or nothing.
+    pub permissions: &'a str,
     pub browser: Browser<'a>,
     pub window: Window,
     /// When it opens, in milliseconds since 1970, or none for the interpreter's own time.
@@ -59,10 +71,93 @@ pub struct Visit<'a> {
     pub is_plain: bool,
     /// Whether who opened the page has no hold on its window, for whoever says what a page of another origin can do to it.
     pub is_apart: bool,
+    /// See `window::is_isolated`.
+    pub is_isolated: bool,
+    /// See `window::may_open`.
+    pub opens_freely: bool,
     /// What its bytes were in.
     pub encoding: Encoding,
     /// What is around it, where a frame of another renderer shows it.
     pub within: Option<Around<'a>>,
+    /// The other windows that it can reach, each as it is there, and who opened its own.
+    pub others: &'a [Became],
+    pub by: Navigated<'a>,
+    /// How large its text was, where all of it is there.
+    pub sizes: Sizes,
+}
+
+/// The navigation that led to a document.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Navigated<'a> {
+    /// How many milliseconds it began before the document did.
+    pub lead: f64,
+    pub how: NavigationType,
+    /// None where no request brought it.
+    pub timing: Option<&'a Timing>,
+}
+
+/// Navigation Timing §4.4 "NavigationTimingType".
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(u8)]
+pub enum NavigationType {
+    #[default]
+    Navigates = 0,
+    Reloads,
+    Traverses,
+}
+
+/// When the parts of a request were done, in milliseconds since it was asked for, and 0 for what a page has as 0: see `load_timing`.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Timing {
+    pub redirects: u32,
+    pub redirect: [f64; 2],
+    pub fetch: f64,
+    pub lookup: [f64; 2],
+    pub connect: [f64; 2],
+    pub secure: f64,
+    pub request: f64,
+    pub response: f64,
+    pub interim: f64,
+    pub head: f64,
+    pub protocol: String,
+    pub is_cached: bool,
+    /// The headers `Content-Encoding` and `Server-Timing`.
+    pub encoding: String,
+    pub server: String,
+}
+
+/// What the page may know of how the answer to a request of its came.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Load {
+    /// None of one that its server does not allow it to.
+    pub timing: Option<Timing>,
+    /// The essence of its type and its status, or nothing.
+    pub kind: String,
+    pub status: u32,
+    pub sizes: Sizes,
+}
+
+/// How many bytes a body had before its codings, and behind them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Sizes {
+    pub encoded: u64,
+    pub decoded: u64,
+}
+
+/// The next of a text that comes in pieces, or its end.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TextPiece<T> {
+    Text(T),
+    End(Sizes),
+}
+
+impl<T> TextPiece<T> {
+    pub fn map<U>(self, of: impl FnOnce(T) -> U) -> TextPiece<U> {
+        match self {
+            TextPiece::Text(text) => TextPiece::Text(of(text)),
+            TextPiece::End(sizes) => TextPiece::End(sizes),
+        }
+    }
 }
 
 /// What the page can ask of the browser and the machine, which is also what the browser's requests say.
@@ -128,17 +223,31 @@ impl Default for Browser<'_> {
     }
 }
 
-/// How large the page's window, the browser's around it and the screen are, in CSS pixels.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// How large the page's window is, in pixels of the screen, and the browser's around it and the screen, in CSS pixels at no zoom.
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Window {
     pub view: [u32; 2],
-    pub outer: [u32; 2],
+    /// `devicePixelRatio`: how many pixels of the screen a CSS pixel is wide, by the screen's own scale and what the person zoomed to.
+    pub zoom: f64,
+    /// The first of these alone: how many pixels of the screen one of its own is wide.
+    pub scale: f64,
+    /// Those of the browser's window.
+    pub bounds: Bounds,
     pub screen: [u32; 2],
     /// mediaqueries-5 §11.5: the person asks for the dark scheme.
     pub prefers_dark: bool,
     pub owner: Framing,
     /// See `visibility`.
     pub is_hidden: bool,
+    /// HTML §7.2.2.5 "Script access to browser interface elements": it has no bars.
+    pub is_popup: bool,
+}
+
+/// A window's place on the screen and its size, in CSS pixels.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Bounds {
+    pub at: [i32; 2],
+    pub size: [u32; 2],
 }
 
 /// What a document in a frame has of its container: Blink's FrameOwnerProperties.
@@ -160,23 +269,37 @@ impl Framing {
     };
 }
 
+impl Window {
+    /// How large what shows the page is in its own pixels.
+    pub fn viewport(&self) -> [f64; 2] {
+        self.view.map(|side| f64::from(side) / self.zoom)
+    }
+}
+
 impl Default for Window {
     fn default() -> Window {
         Window {
             view: [1280, 720],
-            outer: [1280, 807],
+            zoom: 1.0,
+            scale: 1.0,
+            bounds: Bounds {
+                at: [0, 0],
+                size: [1280, 807],
+            },
             screen: [1920, 1080],
             prefers_dark: false,
             owner: Framing::NONE,
             is_hidden: false,
+            is_popup: false,
         }
     }
 }
 
-/// Pointer Events 4 §11.1 MouseEvent interface, of what the person does: places are in CSS pixels, of the window and of the screen.
+/// Pointer Events 4 §11.1 MouseEvent interface, of what the person does. `at` and a wheel's way come in pixels of the screen, and the window that hears of it
+/// has them in its own: see `pointer::held`. The other two are in CSS pixels at no zoom.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Pointer {
-    /// Who runs the page knows it by this: see `Happened::Passes`.
+    /// Who runs the page knows it by this: see `Happened::Passes` and `Happened::LeavesWheel`.
     pub number: u32,
     pub act: Act,
     pub at: [f64; 2],
@@ -212,6 +335,8 @@ pub struct Keys {
 /// UI Events §3.5.1 Interface KeyboardEvent, of a key that the person presses or lets go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Key<'a> {
+    /// See `Happened::LeavesKey`.
+    pub act: u32,
     pub is_down: bool,
     pub key: &'a str,
     pub code: &'a str,
@@ -277,8 +402,32 @@ pub enum Happened {
     Loaded,
     /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`. Said at each act of it.
     Cursor(&'static str),
+    /// A script has the window of its popup stand so: see `window_features`.
+    Places(Bounds),
+    /// A text goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
+    /// page just now.
+    Copies(String),
+    /// To the search of this number: how many places there are, and which the person is at, from 1 on, or 0.
+    Found {
+        number: u32,
+        count: u32,
+        active: u32,
+    },
+    /// The menu of the browser is asked for: see `context_menu`.
+    Menu(context_menu::Asked),
     /// A script set a cookie by this set-cookie-string.
     Cookie(String),
+    /// A script stands still for the person's answer to a dialog with this text, and of a prompt with what is written there at first.
+    Asks {
+        number: u32,
+        kind: simple_dialog::Kind,
+        said: String,
+        first: String,
+    },
+    /// The page has the person keep a file whose bytes it has itself.
+    Saves(Piece),
+    /// The answer to `Changed::AsksToLeave`: whether the person is to be asked first.
+    MayLeave(bool),
     /// A script wrote an item, or took it away where there is no value, or all items where there is no key.
     Stored {
         kind: Kind,
@@ -287,9 +436,9 @@ pub enum Happened {
     },
     /// No frame shows any more what the request of this number led to in another renderer.
     FrameGone(u32),
-    /// The frame that shows it has a content box of this size from now on, and gives what it shows this, with whether the dark scheme is asked
+    /// The frame that shows it has a content box of this size and with this `Window::zoom` from now on, and gives what it shows this, with whether the dark scheme is asked
     /// for: first as it begins to.
-    FrameSized(u32, [u32; 2], (Framing, bool)),
+    FrameSized(u32, window::Framed, (Framing, bool)),
     /// A window of a frame is there, or gone, or a window of the page has another name.
     Windows(Became),
     /// A message goes to a window of another renderer.
@@ -299,6 +448,14 @@ pub enum Happened {
         window: u32,
         is_left: bool,
     },
+    /// A script closes this window, which is a tab's.
+    Closes(u32),
+    /// The page let the keydown of this `Key::act` go, and had no use of its own for it.
+    LeavesKey(u32),
+    /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: nothing in the page goes by it.
+    LeavesWheel(u32),
+    /// The document of the page's own window, or of one whose container is in another renderer, is loaded no further.
+    Stops,
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
     Turns([f64; 2]),
     /// The act of this number is for the document that another renderer has in this window, at this place of the container's content box.
@@ -317,6 +474,26 @@ pub enum Happened {
     },
     /// What a script did with a port whose other end is in another renderer.
     Port(Does),
+    /// A field has a picker of this number, for what is seen of it: see `picker`.
+    Picks {
+        number: u32,
+        /// Its sides, in the window of the document.
+        field: [u32; 4],
+        size: [u32; 2],
+        /// How much wider it is where it has to be lower than that.
+        bar: u32,
+        is_rtl: bool,
+        /// The page has the keys all the while, and the pointer where that is elsewhere.
+        is_loose: bool,
+    },
+    /// The one of this number is there no more.
+    PickerGone(u32),
+    /// A control asks for files of the person's, or for one, under this number: see `file_chooser`. `accept`: the attribute of that name.
+    Chooses {
+        number: u32,
+        accept: String,
+        is_several: bool,
+    },
     /// So many more bytes of what comes of the request of this number, by the page's own count, were read.
     Took {
         request: u32,
@@ -331,14 +508,52 @@ pub struct Noted {
     pub what: Happened,
 }
 
+/// A file of the person's.
+#[derive(Clone, PartialEq, Debug)]
+pub struct File {
+    pub name: String,
+    /// Its media type, by its name, or nothing.
+    pub kind: String,
+    /// When it was changed last, in milliseconds since 1970.
+    pub modified: f64,
+    pub bytes: Vec<u8>,
+}
+
 /// What changed outside of the page.
 #[derive(Clone, Copy, Debug)]
 pub enum Changed<'a> {
-    /// The cookies that a script may see are these from now on, as [`Visit::cookies`] has them, whatever the page wrote.
-    Cookies(&'a [&'a str]),
+    /// The person pastes this text.
+    Pastes(&'a str),
+    /// They look for this text in the documents of this window that are here: see `text_finder`. The answer has the number.
+    Finds {
+        window: u32,
+        number: u32,
+        text: &'a str,
+    },
+    /// They go to another place of it: whether on or back, from the end of these documents, and from the last to the first.
+    FindsNext {
+        window: u32,
+        number: u32,
+        how: [bool; 3],
+    },
+    /// They are done, and what they were at is selected, or not.
+    EndsFind {
+        window: u32,
+        selects: bool,
+    },
+    /// They chose this in the menu that `Happened::Menu` had last.
+    Menu(context_menu::Choice),
+    /// The cookies that a script of the document in this window may see are these from now on, as [`Visit::cookies`] has them. So many of the
+    /// `Happened::Cookie` of the page are in it.
+    Cookies {
+        window: u32,
+        all: &'a [String],
+        written: u32,
+    },
     /// An item has this value now, or is gone, or all are where there is no key. `by`: the address of the other document that did
     /// it, of which the page hears by the event `storage`, or none for a write of its own that the store changed or refused.
     Stored {
+        window: u32,
         kind: Kind,
         key: Option<&'a str>,
         value: Option<&'a str>,
@@ -394,11 +609,34 @@ pub enum Changed<'a> {
     Key(Key<'a>),
     /// The person made the browser's window larger or smaller, or its container is of another size, or what is around the page in it.
     Window(u32, Window),
+    /// The picker of this number is seen in a window of this size, which has the number `window`, and the picker `document` as a document. Its
+    /// acts and its end are `Pointer`, `Key` and `Retires`.
+    Picker {
+        number: u32,
+        window: u32,
+        document: u32,
+        size: [u32; 2],
+    },
+    /// Nobody shows it.
+    PickerRefused(u32),
+    /// The window of this number, which one of the documents opened, is that of a tab with these sizes, and the `about:blank` in it is of this
+    /// number: see `frames::number`.
+    Stands {
+        window: u32,
+        number: u32,
+        sizes: Window,
+    },
+    /// Another document is to take the place of the one of this window, which is asked whether it wants the person to be asked before that: `unload`.
+    AsksToLeave(u32),
+    /// The person stops the document of this window: see `stopping`.
+    Stops(u32),
+    /// The person chose these files, or left without any, where `Happened::Chooses` asked under this number.
+    Chosen(u32, Option<&'a [File]>),
     /// The document of this window, whose container is in another renderer, is to go: another renderer has the next, or none is left.
     Retires(u32),
-    /// A page of the browser's own holds this markup in its body, of which the element of this id is seen: see `own_page`.
+    /// A page of the browser's own holds something else, of which the element of this id is seen: see `own_page`.
     Content {
-        markup: &'a str,
+        edits: &'a [own_page::Edit],
         seen: &'a str,
     },
 }
@@ -406,13 +644,22 @@ pub enum Changed<'a> {
 /// Lets the page find what changed.
 pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<'_>) {
     match *what {
-        Changed::Cookies(found) => cookie::renew(interpreter, mem, found),
+        Changed::Cookies {
+            window,
+            all,
+            written,
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            cookie::renew(interpreter, mem, all, written);
+        }),
         Changed::Stored {
+            window,
             kind,
             key,
             value,
             by,
-        } => storage::changed(interpreter, mem, kind, [key, value, by]),
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            storage::changed(interpreter, mem, kind, [key, value, by]);
+        }),
         Changed::Windows(what) => others::changed(interpreter, mem, what),
         Changed::FrameGoes { window, number } => frames::goes(interpreter, mem, window, number),
         Changed::Moves {
@@ -438,35 +685,89 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             pointer::queue(interpreter, mem, &what);
         }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
+        Changed::Pastes(text) => clipboard::queue_paste(interpreter, mem, text),
+        Changed::Finds {
+            window,
+            number,
+            text,
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            text_finder::queue(interpreter, mem, number, text);
+        }),
+        Changed::FindsNext {
+            window,
+            number,
+            how,
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            text_finder::queue_next(interpreter, mem, number, how);
+        }),
+        Changed::EndsFind { window, selects } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                text_finder::ends_search(interpreter, mem, selects);
+            });
+        }
+        Changed::Menu(choice) => context_menu::queue(interpreter, mem, choice),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
             window::resize(interpreter, mem, sizes);
+        }),
+        Changed::Picker {
+            number,
+            window,
+            document,
+            size,
+        } => picker::is_shown(interpreter, mem, number, (window, document), size),
+        Changed::PickerRefused(number) => picker::is_refused(interpreter, mem, number),
+        Changed::Stops(window) => at_root(interpreter, mem, window, |interpreter, mem| {
+            tasks::queue(interpreter, mem, web(interpreter.store).stop, []);
+        }),
+        Changed::Chosen(number, files) => file_chooser::chosen(interpreter, mem, number, files),
+        Changed::Retires(window @ picker::WINDOWS..) => picker::retires(interpreter, mem, window),
+        Changed::Stands {
+            window,
+            number,
+            sizes,
+        } => auxiliary::stands(interpreter, mem, (window, number), sizes),
+        Changed::AsksToLeave(window) => at_root(interpreter, mem, window, |interpreter, mem| {
+            let own = frames::value(frames::current(interpreter, mem));
+            tasks::queue(interpreter, mem, web(interpreter.store).ask_to_leave, [own]);
         }),
         Changed::Retires(window) => at_root(interpreter, mem, window, |interpreter, mem| {
             let own = frames::value(frames::current(interpreter, mem));
             tasks::queue(interpreter, mem, web(interpreter.store).retires, [own]);
         }),
-        Changed::Content { markup, seen } => own_page::queue(interpreter, mem, markup, seen),
+        Changed::Content { edits, seen } => own_page::queue(interpreter, mem, edits, seen),
     }
 }
 
-/// Runs this in the document of the window of this number, whose container is in another renderer, if it is here still.
+/// Runs this in the document of the window of this number, whose container is in another renderer or which is that of a picker, if it is here
+/// still.
 fn at_root(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     window: u32,
     run: impl FnOnce(&mut Interpreter<'_>, &mut Mem),
 ) {
-    let frame = others::find(interpreter, mem, window);
+    let frame = match window {
+        picker::WINDOWS.. => picker::find(interpreter, mem, window),
+        _ => others::find(interpreter, mem, window),
+    };
     if let Some(realm) = frame.and_then(|frame| frames::realm_here(mem, frame)) {
         frames::within(interpreter, mem, realm, run);
     }
 }
 
-/// Notes it for who runs the page, if that one asks for it.
+/// Notes it for who runs the page, if that one asks for it. What a picker does in its own document is nothing of the page's. Places in the
+/// window of the document go out in pixels of the screen.
 pub fn happened(interpreter: &mut Interpreter<'_>, mem: &Mem, what: impl FnOnce() -> Happened) {
-    if thread(interpreter).notes {
+    if thread(interpreter).notes && !picker::is_own(interpreter, mem) {
         let document = frames::number(interpreter, mem);
-        let what = what();
+        let mut what = what();
+        if let Happened::Turns(at)
+        | Happened::Passes { at, .. }
+        | Happened::Menu(context_menu::Asked { at, .. }) = &mut what
+        {
+            let zoom = window::sizes(interpreter, mem).zoom;
+            *at = at.map(|side| side * zoom);
+        }
         thread(interpreter).happened.push(Noted { document, what });
     }
 }
@@ -484,12 +785,12 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     let document = finds(interpreter, mem, None, visit);
     let around = visit.within.unwrap_or_default();
     others::begin(interpreter, mem, around.windows);
-    if visit.within.is_some() {
+    if visit.within.is_some() || !visit.others.is_empty() {
         // Who runs the page says which window has the focus.
         let site = window::site(interpreter, mem);
         mem.edit(site).focus = Ref::NONE;
     }
-    for of in around.others {
+    for of in visit.others {
         others::changed(interpreter, mem, of);
     }
     document
@@ -522,28 +823,26 @@ fn finds(
         "" => loading::HTML,
         kind => kind,
     };
-    let document = window::open(
-        interpreter,
-        mem,
-        at,
-        visit.sources,
-        &visit.browser,
-        visit.window,
-        kind,
-    );
-    let is_new = root::begin(interpreter, mem, visit.within.as_ref());
+    let document = window::open(interpreter, mem, at, visit, kind);
+    let policies = visit.policies.iter();
+    let enforced = policies.filter(|(is_enforced, _)| *is_enforced);
+    let stated = Flags::stated(enforced.map(|(_, header)| *header));
+    root::begin(interpreter, mem, visit.within.as_ref(), stated);
     cookie::fill(interpreter, mem, visit.cookies);
-    // What the documents that are there have of it is what they wrote by now.
-    if is_new {
-        storage::fill(interpreter, mem, Kind::Local, visit.local);
-        storage::fill(interpreter, mem, Kind::Session, visit.session);
-    }
+    storage::fill(interpreter, mem, Kind::Local, visit.local);
+    storage::fill(interpreter, mem, Kind::Session, visit.session);
     let state = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     history::stands(interpreter, mem, [state, given], visit.entry);
     node::set_encoding(mem, document, visit.encoding);
     let own = visit.within.map_or("", |of| of.own);
     security_policy::begin(interpreter, mem, (visit.policies, own), visit.status);
+    let withheld = visit.within.map_or(Default::default(), |of| of.withheld);
+    let header = Some(visit.permissions).filter(|of| !of.is_empty());
+    permissions_policy::begin(interpreter, mem, withheld, header);
     refresh::plan(interpreter, mem, visit.refresh);
+    let address = visit.sources.iter().find(|of| of.0 == "location.href");
+    let address = address.map(|of| of.1);
+    load_timing::begins(interpreter, mem, &visit.by, (address, kind, visit.status));
     document
 }

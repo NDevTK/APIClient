@@ -31,6 +31,7 @@ pub mod proxy;
 pub mod questions;
 pub mod reads;
 pub mod realm;
+pub mod said;
 pub mod show;
 pub mod spot;
 pub mod store;
@@ -77,6 +78,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<access::Lexical>(),
     Kind::of::<bigint::BigInt>(),
     Kind::of::<bytes::Bytes>(),
+    Kind::of::<said::Said>(),
     Kind::of::<modules::Module>(),
     Kind::of::<wasm::Instance>(),
     Kind::of::<wasm::Function>(),
@@ -86,6 +88,9 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<wasm::Activation>(),
     Kind::of::<wasm::Tag>(),
     Kind::of::<wasm::Exception>(),
+    Kind::of::<wasm::Struct>(),
+    Kind::of::<wasm::Array>(),
+    Kind::of::<builtins::atomics::Waiter>(),
 ];
 
 /// A heap of the records of this crate, of so many bytes at most.

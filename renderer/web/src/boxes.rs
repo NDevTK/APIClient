@@ -12,6 +12,7 @@ use crate::frames;
 use crate::gauges;
 use crate::hits::{Drawings, Hits};
 use crate::member::thread;
+use crate::picker::suggestions;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::shown;
@@ -21,8 +22,10 @@ use crate::{image, platform, rendering, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
+use renderer_css::matching::Elements;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::pseudo::State;
 use renderer_css::resolved::Used;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
@@ -38,7 +41,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::Question;
 use renderer_layout::caret::{self, Caret};
-use renderer_layout::fields::{self, Drawn, Look, PartName};
+use renderer_layout::fields::{self, Drawn, Held, Look, Part, Touch};
 use renderer_layout::flow::{Asked, Layouter, Run, Window, left_of};
 use renderer_layout::fragment::{Extent, Point};
 use renderer_layout::hit::On;
@@ -48,8 +51,8 @@ pub use renderer_layout::place::Rect;
 use renderer_layout::place::{self, Advances, Laid, Own};
 use renderer_layout::store::{BoxId, Contents};
 use renderer_layout::style::{
-    BOTTOM, BoxStyle, Float, Holds, LEFT, Length, Outer, Overflow, PageFaces, Position, RIGHT, TOP,
-    word,
+    BAR, BOTTOM, BoxStyle, Float, Holds, LEFT, Length, Outer, Overflow, PageFaces, Position, RIGHT,
+    TOP, bar_width, word,
 };
 use renderer_layout::tree::{
     self, Asking, Boxes, Builder, InnerSize, Natural, Pictured, Source, Wants,
@@ -115,6 +118,8 @@ pub struct Making {
     before: Mutex<Option<Boxes>>,
     /// It went by examples that the path has not settled: it serves for the faces that it asks for and for nothing else.
     by_examples: AtomicBool,
+    /// The last step was a piece of the work, and the next one goes on from it.
+    is_between: AtomicBool,
     /// All was asked for that they want.
     asked: AtomicBool,
     /// Where they stand, as they were scrolled when a point of the window was asked for last, among those of others, by this.
@@ -139,8 +144,10 @@ const NO_FONT: &str = "a font, without which nothing has a size";
 /// What a change costs behind which a place is asked for: the boxes that it reaches, their fragments and their lines.
 const CHANGE: u64 = 64;
 
-fn pixels(size: InnerSize) -> containers::Size {
-    size.map(|side| side.map(LayoutUnit::pixels))
+/// How large the inside of a container is in its own pixels.
+fn inside(source: &Sized<'_>, of: Ref<Node>, size: InnerSize) -> containers::Size {
+    let zoom = source.styled.whole_style(source.answers, of, None).zoom;
+    size.map(|side| side.map(|side| side.pixels() / zoom))
 }
 
 fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -169,8 +176,25 @@ impl Making {
             stage: Mutex::default(),
             before: Mutex::new(boxes),
             by_examples: AtomicBool::new(false),
+            is_between: AtomicBool::new(false),
             asked: AtomicBool::new(false),
             places,
+            this: Arc::default(),
+        }
+    }
+
+    /// Those of the same document in another world, which has yet to make them and has the same of before.
+    pub fn apart(&self) -> Making {
+        // Who goes on with one holds its stage first.
+        let _stage = held(&self.stage);
+        Making {
+            layouts: self.layouts.clone(),
+            stage: Mutex::default(),
+            before: Mutex::new(held(&self.before).clone()),
+            by_examples: AtomicBool::new(false),
+            is_between: AtomicBool::new(false),
+            asked: AtomicBool::new(self.asked.load(Ordering::Relaxed)),
+            places: self.places.clone(),
             this: Arc::default(),
         }
     }
@@ -237,6 +261,7 @@ impl Making {
                     }
                     let window = Window {
                         size: source.view.map(|side| LayoutUnit::whole(side as i32)),
+                        bar: bar_width(BAR, source.scale),
                         overflow: match source.has_bars {
                             true => boxes.window,
                             false => [Overflow::Hidden; 2],
@@ -244,7 +269,6 @@ impl Making {
                         is_quirky: mem.get(document).has(flag::QUIRKS),
                         is_rtl: boxes.is_rtl,
                         is_bar_left: boxes.is_rtl && !source.is_top,
-                        ..Window::default()
                     };
                     match boxes.root {
                         Some(root) => Stage::Lines(Run::new(root, window), boxes),
@@ -319,7 +343,7 @@ impl Making {
                         now = Stage::Fits(run, boxes, left);
                         continue;
                     }
-                    source.styled.resize(r, Some(pixels(size)));
+                    source.styled.resize(r, Some(inside(source, r, size)));
                     let asked = Asked { of: r, id, size };
                     Stage::Sized(
                         boxes,
@@ -343,7 +367,8 @@ impl Making {
                             now = Stage::Lines(run, boxes);
                             break Poll::Pending;
                         };
-                        source.styled.resize(asked.of, Some(pixels(asked.size)));
+                        let size = inside(source, asked.of, asked.size);
+                        source.styled.resize(asked.of, Some(size));
                         let fits = None;
                         now = Stage::Sized(boxes, Rests { run, asked, fits });
                         continue;
@@ -359,6 +384,7 @@ impl Making {
             };
         };
         *stage = Some(now);
+        self.is_between.store(done.is_pending(), Ordering::Relaxed);
         done
     }
 
@@ -383,8 +409,17 @@ impl Making {
         self.by_examples.store(true, Ordering::Relaxed);
     }
 
+    /// Whether they are made, and by nothing that the path has not settled.
+    pub fn is_whole(&self) -> bool {
+        self.is_done() && !self.took_examples()
+    }
+
     pub fn took_examples(&self) -> bool {
         self.by_examples.load(Ordering::Relaxed)
+    }
+
+    pub fn is_between(&self) -> bool {
+        self.is_between.load(Ordering::Relaxed)
     }
 
     pub fn is_done(&self) -> bool {
@@ -402,6 +437,7 @@ struct Sized<'a> {
     image: Name,
     /// The size of the document's window, and whether that is the page's own.
     view: [u32; 2],
+    scale: f64,
     is_top: bool,
     /// See `frames::has_bars`.
     has_bars: bool,
@@ -417,13 +453,14 @@ impl Source for Sized<'_> {
     }
 
     fn style(&mut self, element: Ref<Node>, work: &mut Work) -> Poll<Arc<Style>> {
-        self.styled.style(self.answers, element, None, work)
+        let style = self.styled.style(self.answers, element, None, work);
+        style.map(|style| style.laid())
     }
 
     fn pseudo(&mut self, element: Ref<Node>, pseudo: Pseudo) -> Option<Arc<Style>> {
         let work = &mut Work::new(u32::MAX);
         match self.styled.style(self.answers, element, Some(pseudo), work) {
-            Poll::Ready(style) => Some(style),
+            Poll::Ready(style) => Some(style.laid()),
             Poll::Pending => unreachable!("the element has its style"),
         }
     }
@@ -432,12 +469,34 @@ impl Source for Sized<'_> {
         self.styled.has_letter(element)
     }
 
-    fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style> {
-        self.styled.letter(self.answers, element, around)
+    fn has_line(&self, element: Ref<Node>) -> bool {
+        self.answers.states.is_host_of_edits(element)
     }
 
-    fn part(&mut self, element: Ref<Node>, name: PartName, around: &Arc<Style>) -> Arc<Style> {
-        self.styled.part(self.answers, element, name, around)
+    fn letter(&mut self, element: Ref<Node>, around: &Arc<Style>) -> Arc<Style> {
+        let around = around.computed();
+        self.styled.letter(self.answers, element, around).laid()
+    }
+
+    fn part(&mut self, element: Ref<Node>, part: &Part, around: &Arc<Style>) -> Arc<Style> {
+        let states = self.answers.states.of_part(element, part.number);
+        let around = around.computed();
+        let part = self
+            .styled
+            .part(self.answers, element, (part, states), around);
+        part.laid()
+    }
+
+    fn holds(&mut self, element: Ref<Node>) -> Vec<Held> {
+        let states = self.answers.states;
+        match states.temporal(element) {
+            Some(kind) => states.holds_of_temporal(element, kind),
+            None if states.is_input(element, &["color"]) => {
+                fields::swatch(&states.input_value(element))
+            }
+            None if suggestions::takes(states, element) => fields::arrow(),
+            None => Vec::new(),
+        }
     }
 
     fn natural(&mut self, element: Ref<Node>) -> Natural {
@@ -508,7 +567,8 @@ impl Source for Sized<'_> {
         if count != 1 && states.has(element, "multiple") {
             return format!("{count} selected").encode_utf16().collect();
         }
-        let place = selected.iter().position(|is| *is);
+        let looked_at = states.looked_at(element).filter(|at| *at < options.len());
+        let place = looked_at.or_else(|| selected.iter().position(|is| *is));
         let label = |place: usize| fields::label(states.store, states.mem, options[place]);
         place.map_or(Vec::new(), label)
     }
@@ -615,10 +675,16 @@ pub fn for_picture(
     }
 }
 
-/// Has a world that was forked from another make its own boxes, unless those of that one are made: the other's go on by its answers.
+/// Has a world that was forked from another make its own boxes, unless those of that one are made: the other's go on by its answers. Both go
+/// on from the boxes of before the last changes.
 pub fn part_for_picture(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    if !sheets::styled(interpreter, mem).boxes.is_done() {
-        mem.forget_derived();
+    let styled = sheets::styled(interpreter, mem);
+    if styled.boxes.is_done() {
+        return;
+    }
+    match styled.boxes.took_examples() {
+        true => mem.forget_derived(),
+        false => sheets::part(mem, &styled),
     }
 }
 
@@ -665,7 +731,7 @@ fn go_on(
     work: &mut Work,
 ) -> Result<Poll<There>, Question> {
     let document = window::document(interpreter, mem);
-    let view = window::sizes(interpreter, mem).view;
+    let sizes = window::sizes(interpreter, mem);
     let is_top = frames::is_top(interpreter, mem);
     let has_bars = frames::has_bars(interpreter, mem);
     let of = thread(interpreter);
@@ -677,7 +743,8 @@ fn go_on(
         answers: &answers,
         document,
         image,
-        view,
+        view: sizes.view,
+        scale: sizes.scale,
         is_top,
         has_bars,
     };
@@ -779,12 +846,14 @@ fn used_of(own: &Own<'_>) -> Used {
         })),
         Position::Absolute | Position::Fixed => out.map(|(insets, _)| insets.map(Some)),
     };
-    let inset = inset.map(|sides| sides.map(|side| side.map(LayoutUnit::pixels)));
+    let zoom = f64::from(style.zoom.get());
+    let pixels = |side: LayoutUnit| side.pixels() / zoom;
+    let inset = inset.map(|sides| sides.map(|side| side.map(pixels)));
     Used {
-        size: size.map(LayoutUnit::pixels),
-        whole: whole.map(LayoutUnit::pixels),
-        margin: margin.map(LayoutUnit::pixels),
-        padding: padding.map(LayoutUnit::pixels),
+        size: size.map(pixels),
+        whole: whole.map(pixels),
+        margin: margin.map(pixels),
+        padding: padding.map(pixels),
         inset,
         tracks: style
             .grid
@@ -793,7 +862,7 @@ fn used_of(own: &Own<'_>) -> Used {
             .map(|(grid, drawn)| {
                 [0, 1].map(|axis| {
                     let listed = drawn.listed(grid, axis).into_iter();
-                    let listed = listed.map(|(names, size)| (names, size.map(LayoutUnit::pixels)));
+                    let listed = listed.map(|(names, size)| (names, size.map(pixels)));
                     listed.collect()
                 })
             }),
@@ -833,8 +902,19 @@ pub fn missed(interpreter: &mut Interpreter<'_>, gap: &'static str) {
     }
 }
 
-/// The boxes of a document that are made, and how far each is scrolled on this path.
+/// A side of the window that is whole in pixels of the screen, as Chrome 159 has it whole in those of CSS too: the next one by half a
+/// pixel of the screen where the page is larger, and the one below where it is smaller.
+pub fn whole_side(side: f32, zoom: f64) -> f64 {
+    let more = if zoom > 1.0 { 0.5 } else { 0.0 };
+    ((side + more) / zoom as f32).floor().into()
+}
+
+/// The boxes of a document that are made, and how far each is scrolled on this path. They are laid out in pixels of the screen, which each
+/// `LayoutUnit` is of. What is told as a number is in CSS pixels: a place in the window in those of the document, whatever `zoom` says of
+/// the element, and what an element says of itself in its own, by `own_pixels`.
 pub struct View<'a> {
+    /// `visit::Window::zoom`.
+    zoom: f64,
     laid: Laid<'a>,
     store: &'a Store,
     document: Ref<Node>,
@@ -851,6 +931,7 @@ pub fn view<R>(
     ask: impl FnOnce(Option<View<'_>>) -> R,
 ) -> R {
     let document = window::document(interpreter, mem);
+    let zoom = window::sizes(interpreter, mem).zoom;
     let scrolled = thread(interpreter).scrolled;
     let store = interpreter.store;
     let stage = held(&styled.boxes.stage);
@@ -863,14 +944,15 @@ pub fn view<R>(
         contents, layouter, ..
     } = &*held(&styled.boxes.layouts);
     let answers = Answers::new(store, mem);
-    let style = |r| styled.whole_style(&answers, r, None);
-    let style_in = |r, around: &Arc<Style>| styled.style_in(&answers, r, around);
-    let kept = |r| kept(store, mem, scrolled, r);
+    let style = |r| styled.whole_style(&answers, r, None).laid();
+    let style_in = |r, around: &Arc<Style>| styled.style_in(&answers, r, around.computed()).laid();
+    let kept = |r| kept(store, mem, (scrolled, zoom), r);
     let (image, drawing) = (thread(interpreter).image, thread(interpreter).drawing);
     let file = |r| svg_files::document(store, mem, r, drawing);
     let named = |near, id: &str| styled.named(&answers, near, id);
     let natural = |r| image::in_drawing(store, mem, r, image);
     let view = View {
+        zoom,
         laid: Laid {
             store,
             mem,
@@ -897,15 +979,19 @@ pub fn view<R>(
     ask(Some(view))
 }
 
-/// How far the box of an element is scrolled, or the window for the document, as a script or a person left it.
-fn kept(store: &Store, mem: &Mem, key: Name, r: Ref<Node>) -> Point {
+/// How far the box of an element is scrolled, or the window for the document, as a script or a person left it, in the pixels of the zoom that it
+/// has now.
+fn kept(store: &Store, mem: &Mem, (key, zoom): (Name, f64), r: Ref<Node>) -> Point {
     let Some(kept) = property::kept(store, mem, r, key) else {
         return Point::default();
     };
     let cells = *mem.get(Row::at(kept)).cells;
-    [0, 1].map(|axis| {
-        let side = cells.get(mem, axis).and_then(Value::as_number);
-        LayoutUnit::of(side.expect("a number") as f32)
+    let number = |at| cells.get(mem, at).and_then(Value::as_number);
+    let number = |at| number(at).expect("a number");
+    let was = number(2);
+    [0, 1].map(|axis| match was == zoom {
+        true => LayoutUnit::of(number(axis) as f32),
+        false => LayoutUnit::of((number(axis) * zoom / was) as f32).round(),
     })
 }
 
@@ -914,15 +1000,15 @@ pub fn scrolled_at<'a, 'm>(
     interpreter: &mut Interpreter<'a>,
     mem: &'m Mem,
 ) -> impl Fn(Ref<Node>) -> Point + use<'a, 'm> {
+    let zoom = window::sizes(interpreter, mem).zoom;
     let (store, key) = (interpreter.store, thread(interpreter).scrolled);
-    move |r| kept(store, mem, key, r)
+    move |r| kept(store, mem, (key, zoom), r)
 }
 
 /// How far the window was scrolled last, which may be more than there is to scroll by now.
 pub fn window_at(interpreter: &mut Interpreter<'_>, mem: &Mem) -> Point {
-    let key = thread(interpreter).scrolled;
-    let document = window::document(interpreter, mem);
-    kept(interpreter.store, mem, key, document)
+    let at = scrolled_at(interpreter, mem);
+    at(window::document(interpreter, mem))
 }
 
 /// Whether the box of an element was ever scrolled, or the window for the document.
@@ -936,13 +1022,10 @@ pub fn caret(store: &Store, mem: &Mem, document: Ref<Node>) -> Option<(Ref<Node>
     let states = States { store, mem };
     let field = renderer_dom::focus::focused(mem, document)?;
     let is_one = states.is_one(field, &["input", "textarea"]) && focus::takes_text(states, field);
-    is_one.then(|| {
-        let length = states.written_in(field).len() as u32;
-        let (from, to) = states.chosen(field, length);
-        let is_back = node::control(mem, field)
-            .is_some_and(|held| held.has(renderer_dom::control::flag::BACKWARD));
-        (field, if is_back { from } else { to })
-    })
+    let is_one = is_one && states.temporal(field).is_none();
+    let length = states.written_in(field).len() as u32;
+    let (from, to) = states.chosen(field, length);
+    (is_one && from == to).then_some((field, to))
 }
 
 /// What an upload control says of the files that are chosen: FileInputType::FileStatusText.
@@ -961,7 +1044,7 @@ fn files(states: States<'_>, r: Ref<Node>) -> Vec<u16> {
 /// What a control is drawn as by itself.
 fn own_kind(states: States<'_>, r: Ref<Node>) -> Option<Drawn> {
     // The round corners that the browser's sheet gives a list box leave it to its style: ThemePainterDefault::PaintTextField.
-    const OTHERS: [&str; 4] = ["color", "file", "hidden", "image"];
+    const OTHERS: [&str; 3] = ["file", "hidden", "image"];
     Some(match () {
         () if states.is_one(r, &["button"]) => Drawn::Button,
         () if states.is_one(r, &["select"]) && states.is_menu(r) => Drawn::Select,
@@ -972,7 +1055,7 @@ fn own_kind(states: States<'_>, r: Ref<Node>) -> Option<Drawn> {
         () if states.is_input(r, &["checkbox"]) => Drawn::Checkbox,
         () if states.is_input(r, &["radio"]) => Drawn::Radio,
         () if states.is_input(r, &["range"]) => Drawn::Range,
-        () if states.is_input(r, &["button", "reset", "submit"]) => Drawn::Button,
+        () if states.is_input(r, &["button", "color", "reset", "submit"]) => Drawn::Button,
         () => Drawn::Field,
     })
 }
@@ -989,7 +1072,13 @@ pub fn look(store: &Store, mem: &Mem, r: Ref<Node>, part: Option<Drawn>) -> Opti
         kind,
         is_on: is_marked && states.is_checked(r),
         is_mixed: kind == Drawn::Checkbox && states.is_indeterminate(r),
-        is_disabled: states.is_disabled(r),
+        touch: match () {
+            () if states.is_disabled(r) => Touch::Disabled,
+            () if states.is(r, State::Active) => Touch::Pressed,
+            () if states.is(r, State::Hover) => Touch::Hovered,
+            () => Touch::None,
+        },
+        is_open: kind == Drawn::Select && states.has_open_picker(r),
         share: match kind {
             Drawn::Range => Some(states.share(r) as f32),
             Drawn::Progress => gauges::position(states, r).map(|share| share as f32),
@@ -1014,7 +1103,9 @@ pub fn image(store: &Store, mem: &Mem, images: Ref<Map>, address: (&str, bool)) 
 
 /// Has the box of an element be scrolled so far, or the window for the document.
 pub fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: Point) {
-    let to = to.map(|side| Value::number(side.pixels()));
+    let zoom = window::sizes(interpreter, mem).zoom;
+    let [left, top] = to.map(LayoutUnit::pixels);
+    let to = [left, top, zoom].map(Value::number);
     rendering::cross_again(interpreter, mem);
     let frames = rendering::of(interpreter, mem);
     let frames = mem.edit(frames);
@@ -1042,6 +1133,9 @@ pub struct Port {
     /// How far it is scrolled, and how far it was before what is in it became smaller. To the left and upwards it is less than nothing.
     pub at: Point,
     pub was: Point,
+    /// How many pixels of the screen one of the document is wide, and one of what scrolls.
+    pub zoom: f64,
+    pub own: f64,
 }
 
 impl Port {
@@ -1054,7 +1148,7 @@ impl Port {
     pub fn sees(&self, point: [f64; 2]) -> bool {
         (0..2).all(|axis| {
             let (from, size) = (self.start[axis].pixels(), self.size[axis].pixels());
-            (from..from + size).contains(&point[axis])
+            (from..from + size).contains(&(point[axis] * self.zoom))
         })
     }
 
@@ -1068,7 +1162,7 @@ impl Port {
         [0, 1].map(|axis: usize| self.area.to[axis] - self.area.from[axis])
     }
 
-    /// Whole pixels between the first and the last place that it goes to.
+    /// Whole pixels of the screen, which the place is in, between the first and the last place that it goes to.
     pub fn within(&self, to: [f64; 2]) -> Point {
         let [first, last] = self.ends();
         [0, 1].map(|axis: usize| {
@@ -1083,6 +1177,22 @@ impl<'a> View<'a> {
         self.laid
     }
 
+    /// Where an element is along an axis from the corner of what is seen of a box that scrolls it, or of the window for the document, and how long,
+    /// as if nothing were scrolled.
+    pub fn resting_in(&self, r: Ref<Node>, scroller: Ref<Node>, axis: usize) -> Option<[f64; 2]> {
+        let own = self.resting_rects(r);
+        let own = (!own.is_empty()).then(|| around(&own))?;
+        let from = match self.mem().get(scroller).is_a(renderer_dom::Kind::Document) {
+            true => 0.0,
+            false => {
+                let (box_of, by) = self.laid.inside_of(scroller)?;
+                let corner = around(&self.resting_rects(scroller))[axis];
+                corner + (by[axis] + client_corner(&box_of)[axis]).pixels()
+            }
+        };
+        Some([own[axis] - from, own[axis + 2]])
+    }
+
     /// See `Laid::is_resting`.
     pub fn resting(&self) -> Laid<'a> {
         Laid {
@@ -1091,7 +1201,21 @@ impl<'a> View<'a> {
         }
     }
 
-    /// `rects` as if nothing were scrolled.
+    pub fn zoom(&self) -> f64 {
+        self.zoom
+    }
+
+    /// A length in the window.
+    pub fn pixels(&self, of: LayoutUnit) -> f64 {
+        of.pixels() / self.zoom
+    }
+
+    /// One that an element says of itself: css-viewport-1 §6 has it in the pixels that its own styles are in.
+    pub fn own_pixels(&self, r: Ref<Node>, of: LayoutUnit) -> f64 {
+        of.pixels() / self.style(r).zoom
+    }
+
+    /// `rects` in pixels of the screen, as if nothing were scrolled.
     pub fn resting_rects(&self, r: Ref<Node>) -> Vec<Rect> {
         self.resting().rects(r, Point::default())
     }
@@ -1154,15 +1278,21 @@ impl<'a> View<'a> {
         let (own, by) = self.laid.inside_of(r)?;
         (own.style.overflow != [Overflow::Visible; 2]).then(|| {
             let (at, border, size) = (self.rect(r), client_corner(&own), client_size(&own));
-            let at = [0, 1].map(|axis: usize| at[axis] + (by[axis] + border[axis]).pixels());
-            let port = [at[0], at[1], size[0].pixels(), size[1].pixels()];
+            let at = [0, 1].map(|axis: usize| at[axis] + self.pixels(by[axis] + border[axis]));
+            let port = [at[0], at[1], self.pixels(size[0]), self.pixels(size[1])];
             (own, port)
         })
     }
 
     /// cssom-view-1 §6 getClientRects(): from the corner of what the window shows.
     pub fn rects(&self, r: Ref<Node>) -> Vec<Rect> {
-        self.laid.rects(r, self.window().at)
+        let all = self.laid.rects(r, self.window().at).into_iter();
+        if self.zoom == 1.0 {
+            return all.collect();
+        }
+        // In single floats, as Chrome 159 has them.
+        let less = |side: f64| f64::from((side / self.zoom) as f32);
+        all.map(|rect| rect.map(less)).collect()
     }
 
     /// "Getting the bounding box".
@@ -1196,9 +1326,10 @@ impl<'a> View<'a> {
         hits
     }
 
+    /// Where a point of the window is on the page, in pixels of the screen.
     pub fn on_page(&self, point: [f64; 2]) -> [f64; 2] {
         let at = self.window().at;
-        [0, 1].map(|axis: usize| point[axis] + at[axis].pixels())
+        [0, 1].map(|axis: usize| point[axis] * self.zoom + at[axis].pixels())
     }
 
     /// The place in the document that is next to a point of the window: `renderer_layout::caret`.
@@ -1239,13 +1370,18 @@ impl<'a> View<'a> {
     }
 
     fn port(&self, r: Ref<Node>, area: Extent, [start, size]: [Point; 2]) -> Port {
-        let at = kept(self.store, self.laid.mem, self.scrolled, r);
+        let at = kept(self.store, self.laid.mem, (self.scrolled, self.zoom), r);
         let mut port = Port {
             area,
             start,
             size,
             at,
             was: at,
+            zoom: self.zoom,
+            own: match r == self.document {
+                true => self.zoom,
+                false => self.style(r).zoom,
+            },
         };
         let [first, last] = port.ends();
         port.at = [0, 1].map(|axis: usize| at[axis].min(last[axis]).max(first[axis]));

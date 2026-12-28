@@ -5,20 +5,22 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::streams::{Ends, Wants};
+use apiclient_messages::timing::Load;
 use apiclient_messages::{
-    Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect, Request,
+    Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect, Request, Str,
 };
 use apiclient_renderer::{Answer, Asked, Comes, Reply};
 use apiclient_zone::chrome_request::{CacheMode, SUBPROTOCOLS};
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
-use apiclient_zone::forbidden_header::forbidden_request_header;
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
 use fetch_metadata::Origin;
+use request_headers::forbidden_request_header;
 
 use url::Url;
 
+use super::shapes;
 use super::streams::{Begun, is_sniffed};
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response, origin_of_url, stated_policy};
 use apiclient_net::Header;
@@ -35,6 +37,12 @@ fn is_value(bytes: &[u8]) -> bool {
     let is_bad = |byte: &u8| b"\0\r\n".contains(byte);
     !bytes.iter().any(is_bad) && !is_blank(bytes.first()) && !is_blank(bytes.last())
 }
+
+/// The most "inflight keepalive bytes": Fetch §4.6 HTTP-network-or-cache fetch.
+///
+/// Residual. Not covered: all that a document has under way together, of which each alone is measured here. The next diff builds: their sum, in the
+/// record of the document. Absence shows as: many requests of 64 KiB that go on behind a page, where Chrome 159 has all but the first fail.
+const KEPT: usize = 64 * 1024;
 
 /// The fields by which a page has its request answered with less than the whole.
 const CONDITIONAL: [&str; 5] = [
@@ -105,6 +113,13 @@ pub fn request(
     }
     if asked.body.is_some() && matches!(&asked.method[..], "GET" | "HEAD") {
         return Err(format!("a body with the method {}", asked.method));
+    }
+    if let Some(why) = shapes::lie(asked) {
+        let (method, address, mode) = (&asked.method, &asked.address, &asked.mode);
+        return Err(format!(
+            "{why}: {method} {address:?} for {:?}, {mode:?}",
+            asked.destination
+        ));
     }
     let guards = asked.guards.iter();
     let guards: Arc<[_]> = guards
@@ -178,7 +193,6 @@ pub fn request(
         driven: Driven::Undriven,
         address: bytes,
         actor: Actor::Page,
-        unsafe_request: asked.destination == Destination::None,
         use_cors_preflight: false,
         integrity: asked.integrity.clone(),
         cache_mode: match asked.cache {
@@ -204,7 +218,9 @@ pub fn request(
         asks_redirects: asked.redirect != Redirect::Follow,
         is_prefetch: asked.is_prefetch,
         guards,
-        keepalive: false,
+        keepalive: asked.keepalive
+            && is_visits
+            && asked.body.as_ref().is_none_or(|of| of.len() <= KEPT),
     })
 }
 
@@ -254,7 +270,7 @@ pub fn is_far(asked: &Asked, page: &DocumentRecord) -> bool {
     let Some(frame) = &asked.frame else {
         return false;
     };
-    let is_alone = Flags::of(frame.sandbox.as_deref()).is_alone();
+    let is_alone = Flags::held(frame.sandbox).is_alone();
     let is_near = |url: Url| origin_of_url(&url) == page.origin;
     is_alone || !Url::parse(&asked.address, None).is_some_and(is_near)
 }
@@ -307,14 +323,13 @@ impl Namer {
     }
 }
 
-/// The referrer policy of the document that this is.
-pub fn policy_of(reply: &Reply) -> ReferrerPolicy {
+/// The headers of the document that this is.
+pub fn headers_of(reply: &Reply) -> Vec<Header> {
     let header = |(name, value): &(String, Vec<u8>)| Header {
         name: name.clone().into_bytes(),
         value: value.clone(),
     };
-    let headers: Vec<Header> = reply.headers.iter().map(header).collect();
-    stated_policy(&headers).unwrap_or_default()
+    reply.headers.iter().map(header).collect()
 }
 
 /// The destinations that a page's own requests have, among the standard's.
@@ -377,7 +392,7 @@ fn redirected(asked: &Asked, response: &Response) -> Option<Reply> {
 /// The same of an answer that is wanted as it comes: all that comes.
 fn ends_at(asked: &Asked, response: &Response) -> (Comes, Option<u64>, Vec<u8>) {
     let first = redirected(asked, response);
-    let first = first.map_or(Comes::Ends(Ends::Refused), Comes::Head);
+    let first = first.map_or(Comes::Ends(Ends::Refused, 0), Comes::Head);
     (first, response.stream, Vec::new())
 }
 
@@ -386,8 +401,8 @@ fn ends_at(asked: &Asked, response: &Response) -> (Comes, Option<u64>, Vec<u8>) 
 pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
     let (first, stream, body) = match outcome {
         Outcome::Declined(_) => return None,
-        Outcome::NetworkError { .. } => (Comes::Ends(Ends::Refused), None, Vec::new()),
-        Outcome::Lost { .. } => (Comes::Ends(Ends::Failed), None, Vec::new()),
+        Outcome::NetworkError { .. } => (Comes::Ends(Ends::Refused, 0), None, Vec::new()),
+        Outcome::Lost { .. } => (Comes::Ends(Ends::Failed, 0), None, Vec::new()),
         Outcome::Forbidden(violates) => (Comes::Forbidden(violates), None, Vec::new()),
         Outcome::Redirect(paused) => ends_at(asked, &paused.response),
         Outcome::Response(response) if stops_at(asked, &response) => ends_at(asked, &response),
@@ -434,6 +449,30 @@ fn nothing() -> Reply {
         body: Vec::new(),
         violates: Vec::new(),
         referrer: String::new(),
+        load: Box::new(Load::none()),
+    }
+}
+
+/// What a page may know of how the response came: Resource Timing §4.3.
+fn load(response: &Response, is_navigation: bool) -> Load {
+    let is_kept = response.timing.is_kept();
+    // No status and no type of an opaque response is told, though its server allows its times.
+    let is_opaque = response.tainting == "opaque";
+    let kinds = response.headers.iter();
+    let kinds = kinds.filter(|of| of.name.eq_ignore_ascii_case(b"content-type"));
+    let kinds: Vec<&[u8]> = kinds.map(|of| &of.value[..]).collect();
+    let kind = mime_sniff::supplied(&kinds)
+        .0
+        .filter(|_| !is_opaque)
+        .map(|kind| kind.minimized());
+    Load {
+        timing: (!is_kept).then(|| {
+            let timing = &response.timing;
+            timing.told(&response.url_list, &response.headers, is_navigation)
+        }),
+        kind: Str::cut(&kind.unwrap_or_default()),
+        status: if is_opaque { 0 } else { response.status.into() },
+        length: if is_kept { 0 } else { response.length },
     }
 }
 
@@ -442,6 +481,7 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
     let address = response.url_list.last();
     let address = address.expect("a response's URL list is never empty");
     let whole = Reply {
+        load: Box::new(load(&response, asked.destination == Destination::Frame)),
         address: address.clone(),
         redirected: response.url_list.len() > 1,
         filter: Filter::Basic,
@@ -471,7 +511,6 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
                 ..whole
             }
         }
-        // No script reads it, and an element uses its status and its body.
         "opaque" if asked.destination == Destination::None => Reply {
             violates: whole.violates,
             ..nothing()
@@ -484,13 +523,18 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
             },
             redirected: false,
             filter: Filter::Opaque,
-            // Whether a text is a script or a style sheet, and in what encoding.
+            // Whether a text is a script or a style sheet, and in what encoding, and whether an image is a drawing.
             headers: match asked.destination {
-                Destination::Script | Destination::Style => all
+                Destination::Script | Destination::Style | Destination::Image => all
                     .filter(|of| of.name.eq_ignore_ascii_case(b"content-type"))
                     .map(|of| (text(&of.name), of.value.clone()))
                     .collect(),
                 _ => Vec::new(),
+            },
+            // What is only asked for ahead is there or not, and a report has no answer.
+            body: match shapes::uses_opaque(&asked.destination) {
+                true => whole.body,
+                false => Vec::new(),
             },
             ..whole
         },
@@ -532,6 +576,10 @@ pub mod tests {
             },
             is_worker: false,
             is_cross_site: false,
+            sandbox: Flags::NONE,
+            embedder: crate::embedder_policy::Policy::UnsafeNone,
+            is_secure: true,
+            permissions: Arc::default(),
         }
     }
 
@@ -555,6 +603,7 @@ pub mod tests {
             by: None,
             policy: Policy::Unstated,
             is_prefetch: false,
+            keepalive: false,
             frame: None,
             integrity: String::new(),
             guards: Vec::new(),
@@ -587,6 +636,9 @@ pub mod tests {
             computed_type: String::new(),
             referrer: None,
             violates: Box::default(),
+            is_posted: false,
+            timing: crate::fetch_timing::FetchTiming::now(),
+            length: 0,
         }
     }
 
@@ -636,6 +688,7 @@ pub mod tests {
             let named = Asked {
                 destination,
                 body: None,
+                headers: Vec::new(),
                 method: "GET".to_owned(),
                 ..asked()
             };
@@ -759,7 +812,6 @@ pub mod tests {
     #[test]
     fn a_far_document_is_none_for_this_renderer() {
         let goes = |address: &str, sandbox: Option<&str>| {
-            let sandbox = sandbox.map(|of| Str::new(of).expect("it is short"));
             let asked = Asked {
                 address: address.to_owned(),
                 destination: Destination::Frame,
@@ -767,8 +819,10 @@ pub mod tests {
                 frame: Some(FrameOf {
                     window: apiclient_messages::windows::Navigable(1),
                     name: Str::new("").expect("it is short"),
-                    sandbox,
+                    sandbox: Flags::of(sandbox).into(),
                     allow: Str::new("").expect("it is short"),
+                    allows_full_screen: false,
+                    declared: Str::new("").expect("it is short"),
                     replaces: true,
                     goes: 0,
                 }),

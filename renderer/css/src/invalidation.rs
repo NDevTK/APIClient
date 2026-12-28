@@ -2,8 +2,8 @@
 //! element whose own facts changed is matched again in any case, so a rule that asks its subject alone stands in none of these sets.
 
 use crate::pseudo::State;
-use crate::rules::Key;
-use crate::selector::{Combinator, ListId, Selectors, Simple};
+use crate::rules::{Counts, Key};
+use crate::selector::{Combinator, Complex, ListId, Selectors, Simple};
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use std::collections::{HashMap, HashSet};
@@ -18,14 +18,16 @@ pub(crate) struct Subjects {
     pub keys: HashSet<Key, Seeded>,
 }
 
-/// Those next to where the change was and those further in.
+/// Those at some depth below where the change was and those anywhere in it.
 #[derive(Clone, Default, Debug)]
 pub(crate) struct Reach {
-    /// Of the elements one step away alone.
-    pub near: Arc<Subjects>,
-    /// Of those and of all that is in them.
+    /// By how many levels they are below it, from one on: those that nothing but `>` and siblings stand between.
+    pub near: [Arc<Subjects>; NEAR],
     pub deep: Arc<Subjects>,
 }
+
+/// Those that are further below count as being anywhere in it.
+pub(crate) const NEAR: usize = 4;
 
 /// Where the subjects stand that a fact of an element decides about.
 #[derive(Clone, Default, Debug)]
@@ -41,6 +43,88 @@ pub(crate) struct Above {
     /// The element itself, where it is one of these.
     pub itself: Arc<Subjects>,
     pub ways: Ways,
+    pub asks: Asks,
+}
+
+/// Of what a change has to be for the answer of a `:has()` to be another.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub(crate) struct Asks {
+    /// Of anything.
+    pub any: bool,
+    /// Of which children an element has, or of their order.
+    pub places: bool,
+    /// Of an element that has one of these, before or behind it.
+    pub keys: HashSet<Key, Seeded>,
+}
+
+impl Asks {
+    fn anything() -> Asks {
+        Asks {
+            any: true,
+            ..Asks::default()
+        }
+    }
+
+    /// Whether what changed may be of these.
+    pub fn meets(&self, changed: &Asks) -> bool {
+        let (few, many) = match self.keys.len() < changed.keys.len() {
+            true => (&self.keys, &changed.keys),
+            false => (&changed.keys, &self.keys),
+        };
+        self.any
+            || changed.any
+            || self.places && changed.places
+            || few.iter().any(|key| many.contains(key))
+    }
+
+    /// What the list of a `:has()` asks. An element that comes to match one of its compounds, or no longer does, has the compound's key.
+    fn of(ask: &Ask<'_>, list: ListId) -> Asks {
+        let mut asks = Asks::default();
+        for one in ask.all.of(list) {
+            let parts = ask.all.parts(*one);
+            let is_end = |part: &Simple| matches!(part, Simple::Combinator(_));
+            for compound in parts.split_inclusive(is_end) {
+                let own = compound.iter().filter(|part| !is_end(part));
+                if own.clone().all(|part| *part == Simple::Anchor) {
+                    continue;
+                }
+                match own_keys(ask, compound) {
+                    Some(keys) => asks.keys.extend(keys),
+                    None => asks.any = true,
+                }
+                let mut open = compound.to_vec();
+                while let Some(part) = open.pop() {
+                    asks.part(part);
+                    let inner = part.list(ask.all).map(|list| ask.all.of(list));
+                    let inner = inner.into_iter().flatten();
+                    open.extend(inner.flat_map(|one| ask.all.parts(*one)));
+                }
+            }
+        }
+        asks
+    }
+
+    /// What a part asks by itself, without what is in its list.
+    fn part(&mut self, part: Simple) {
+        match part {
+            Simple::Combinator(Combinator::NextSibling) | Simple::Nth(_) => self.places = true,
+            // What is around the element says these.
+            Simple::Lang(_) | Simple::Dir(_) | Simple::Host => self.any = true,
+            Simple::State(state) => match state {
+                State::FirstChild | State::LastChild | State::OnlyChild | State::Empty => {
+                    self.places = true;
+                }
+                State::FirstOfType | State::LastOfType | State::OnlyOfType => self.places = true,
+                State::Default | State::Indeterminate | State::Valid | State::Invalid => {
+                    self.any = true;
+                }
+                State::UserValid | State::UserInvalid | State::FocusWithin => self.any = true,
+                State::ReadOnly | State::ReadWrite => self.any = true,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
 }
 
 #[derive(Default, Debug)]
@@ -52,7 +136,9 @@ pub(crate) struct Invalidation {
     /// The children of the element are others or stand in another order: its children, and all that is in it.
     pub children: Reach,
     /// By what an element that has the key is through any change of what is in it: `:has()` and `:focus-within`.
-    pub above: HashMap<Key, Above, Seeded>,
+    pub above: HashMap<Key, Vec<Above>, Seeded>,
+    /// The same of the siblings before it and before what it is in: a `:has()` that looks beside its element.
+    pub before: HashMap<Key, Vec<Above>, Seeded>,
     /// Wherever they are in the document.
     pub anywhere: Arc<Subjects>,
     /// The same by a change of a form or a control, whose states others of the form decide.
@@ -65,8 +151,14 @@ pub(crate) struct Invalidation {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum To {
     Itself,
-    Below { near: bool },
-    Beside { near: bool },
+    /// So many levels below it, or none where that is not said.
+    Below(Option<usize>),
+    /// The same below its parent, behind it.
+    Beside(Option<usize>),
+}
+
+fn deeper(levels: Option<usize>) -> Option<usize> {
+    levels.map(|levels| levels + 1)
 }
 
 impl Subjects {
@@ -84,8 +176,11 @@ impl Subjects {
 }
 
 impl Reach {
-    fn at(&mut self, near: bool) -> &mut Arc<Subjects> {
-        if near { &mut self.near } else { &mut self.deep }
+    fn at(&mut self, levels: Option<usize>) -> &mut Arc<Subjects> {
+        match levels {
+            Some(levels @ 1..=NEAR) => &mut self.near[levels - 1],
+            _ => &mut self.deep,
+        }
     }
 }
 
@@ -93,8 +188,8 @@ impl Ways {
     fn add(&mut self, to: To, subject: Option<&[Key]>) {
         let reach = match to {
             To::Itself => return,
-            To::Below { near } => self.below.at(near),
-            To::Beside { near } => self.beside.at(near),
+            To::Below(levels) => self.below.at(levels),
+            To::Beside(levels) => self.beside.at(levels),
         };
         Subjects::add(reach, subject);
     }
@@ -103,6 +198,7 @@ impl Ways {
 /// One rule being looked through.
 pub(crate) struct Ask<'a> {
     pub all: &'a Selectors,
+    pub counts: &'a Counts,
     /// Its subject has one of these, or none is known.
     pub subject: Option<&'a [Key]>,
 }
@@ -110,27 +206,31 @@ pub(crate) struct Ask<'a> {
 impl Invalidation {
     /// Takes in what a selector asks from its part `parts.start` on.
     pub fn put(&mut self, ask: &Ask<'_>, parts: Range<u32>) {
-        let mut open = vec![(parts, To::Itself, Key::Any)];
-        while let Some((parts, mut to, mut key)) = open.pop() {
+        let mut open = vec![(parts, To::Itself, vec![Key::Any])];
+        while let Some((parts, mut to, mut keys)) = open.pop() {
             let parts = &ask.all.parts[parts.start as usize..parts.end as usize];
             for compound in parts.split_inclusive(|part| matches!(part, Simple::Combinator(_))) {
-                key = own_key(ask.all, compound).unwrap_or(key);
+                keys = own_keys(ask, compound).unwrap_or(keys);
                 for part in compound {
-                    if let Some(list) = self.part(ask, *part, to, key) {
+                    if let Some(list) = self.part(ask, *part, to, &keys) {
                         let each = ask.all.of(list).iter();
-                        open.extend(each.map(|one| (one.start..one.end, to, key)));
+                        open.extend(each.map(|one| (one.start..one.end, to, keys.clone())));
                     }
                 }
                 to = match compound[compound.len() - 1] {
-                    Simple::Combinator(Combinator::Descendant) => To::Below { near: false },
-                    Simple::Combinator(Combinator::Child) => To::Below {
-                        near: to == To::Itself,
-                    },
+                    Simple::Combinator(Combinator::Descendant) => To::Below(None),
+                    Simple::Combinator(Combinator::Child) => To::Below(match to {
+                        To::Itself => Some(1),
+                        To::Below(levels) => deeper(levels),
+                        To::Beside(levels) => levels,
+                    }),
                     Simple::Combinator(Combinator::NextSibling | Combinator::SubsequentSibling) => {
                         self.places(ask, to);
-                        To::Beside {
-                            near: to == To::Itself,
-                        }
+                        To::Beside(match to {
+                            To::Itself => Some(1),
+                            To::Below(levels) => deeper(levels),
+                            To::Beside(levels) => levels,
+                        })
                     }
                     _ => to,
                 };
@@ -138,7 +238,7 @@ impl Invalidation {
                     compound.last(),
                     Some(Simple::Combinator(Combinator::Pseudo))
                 ) {
-                    key = Key::Any;
+                    keys = vec![Key::Any];
                 }
             }
         }
@@ -146,15 +246,19 @@ impl Invalidation {
 
     /// The place of an element among its siblings is asked, where the subject is from there on.
     fn places(&mut self, ask: &Ask<'_>, to: To) {
-        let near = matches!(to, To::Itself | To::Beside { near: true });
-        Subjects::add(self.children.at(near), ask.subject);
+        let levels = match to {
+            To::Itself => Some(1),
+            To::Below(levels) => deeper(levels),
+            To::Beside(levels) => levels,
+        };
+        Subjects::add(self.children.at(levels), ask.subject);
     }
 
     /// What one part asks, or the list in it that is asked of the same element.
-    fn part(&mut self, ask: &Ask<'_>, part: Simple, to: To, key: Key) -> Option<ListId> {
+    fn part(&mut self, ask: &Ask<'_>, part: Simple, to: To, keys: &[Key]) -> Option<ListId> {
         let inherited = |this: &mut Invalidation, name: Name| {
             let ways = this.facts.entry(Key::Attribute(name)).or_default();
-            ways.add(To::Below { near: false }, ask.subject);
+            ways.add(To::Below(None), ask.subject);
             ways.add(to, ask.subject);
             if !this.inherited.contains(&name) {
                 this.inherited.push(name);
@@ -167,13 +271,11 @@ impl Invalidation {
             Simple::Attribute(_) => self.fact(ask, part, to),
             Simple::Is(list) | Simple::Where(list) | Simple::WebkitAny(list) => return Some(list),
             Simple::Not(list) | Simple::Nesting(list) => return Some(list),
-            Simple::Has(list) => {
-                if looks_within(ask.all, list) {
-                    self.above(ask, to, key);
-                } else {
-                    Subjects::add(&mut self.anywhere, ask.subject);
-                }
-            }
+            Simple::Has(list) => match looks(ask.all, list) {
+                Looks::Within => above(&mut self.above, ask, to, (keys, Asks::of(ask, list))),
+                Looks::Beside => above(&mut self.before, ask, to, (keys, Asks::of(ask, list))),
+                Looks::Around => Subjects::add(&mut self.anywhere, ask.subject),
+            },
             Simple::Nth(at) => {
                 self.places(ask, to);
                 if ask.all.nths[at as usize].of.is_some() {
@@ -194,14 +296,14 @@ impl Invalidation {
                     Subjects::add(&mut self.forms, ask.subject);
                 }
                 // It goes up from the element that has the focus, which the change is noted of.
-                State::FocusWithin => self.above(ask, to, key),
+                State::FocusWithin => above(&mut self.above, ask, to, (keys, Asks::anything())),
                 State::ReadOnly | State::ReadWrite => {
                     inherited(self, Name::CONTENTEDITABLE);
-                    self.state(ask, to, key);
+                    self.state(ask, to, keys);
                 }
-                _ => self.state(ask, to, key),
+                _ => self.state(ask, to, keys),
             },
-            Simple::Custom(_) => self.state(ask, to, key),
+            Simple::Custom(_) => self.state(ask, to, keys),
             _ => {}
         }
         None
@@ -214,58 +316,92 @@ impl Invalidation {
         }
     }
 
-    fn above(&mut self, ask: &Ask<'_>, to: To, key: Key) {
-        let above = self.above.entry(key).or_default();
-        if to == To::Itself {
-            Subjects::add(&mut above.itself, ask.subject);
-        } else {
-            above.ways.add(to, ask.subject);
-        }
-    }
-
-    fn state(&mut self, ask: &Ask<'_>, to: To, key: Key) {
-        if to != To::Itself {
-            self.states.entry(key).or_default().add(to, ask.subject);
+    fn state(&mut self, ask: &Ask<'_>, to: To, keys: &[Key]) {
+        for key in keys.iter().filter(|_| to != To::Itself) {
+            self.states.entry(*key).or_default().add(to, ask.subject);
         }
     }
 }
 
-/// Whether all that the list of a `:has()` asks stands in its element. One that looks beside it is changed from there, and a list in it
-/// that has a combinator may ask what is around the element.
-fn looks_within(all: &Selectors, list: ListId) -> bool {
+/// By a change of what is asked, an element that has one of these keys is another.
+fn above(
+    all: &mut HashMap<Key, Vec<Above>, Seeded>,
+    ask: &Ask<'_>,
+    to: To,
+    (keys, asks): (&[Key], Asks),
+) {
+    for key in keys {
+        let all = all.entry(*key).or_default();
+        let at = all.iter().position(|above| above.asks == asks);
+        let at = at.unwrap_or_else(|| {
+            all.push(Above {
+                asks: asks.clone(),
+                ..Above::default()
+            });
+            all.len() - 1
+        });
+        if to == To::Itself {
+            Subjects::add(&mut all[at].itself, ask.subject);
+        } else {
+            all[at].ways.add(to, ask.subject);
+        }
+    }
+}
+
+/// Where all stands that the list of a `:has()` asks, seen from its element.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Looks {
+    Within,
+    /// Among the siblings behind it, or in them.
+    Beside,
+    /// A list in it that has a combinator may ask what is around the element.
+    Around,
+}
+
+fn looks(all: &Selectors, list: ListId) -> Looks {
     let is_combined = |list: ListId| {
         let mut parts = all.of(list).iter().flat_map(|one| all.parts(*one));
         parts.any(|part| matches!(part, Simple::Combinator(_)) || part.list(all).is_some())
     };
-    all.of(list).iter().all(|one| {
+    let one = |one: &Complex| {
         let parts = all.parts(*one);
-        let leads = parts
+        if parts
             .iter()
-            .rfind(|part| matches!(part, Simple::Combinator(_)));
-        let within = [Combinator::Descendant, Combinator::Child].map(Simple::Combinator);
-        leads.is_none_or(|leads| within.contains(leads))
-            && !parts
-                .iter()
-                .filter_map(|part| part.list(all))
-                .any(is_combined)
-    })
+            .filter_map(|part| part.list(all))
+            .any(is_combined)
+        {
+            return Looks::Around;
+        }
+        let mut leads = parts.iter().rev();
+        match leads.find(|part| matches!(part, Simple::Combinator(_))) {
+            Some(Simple::Combinator(Combinator::NextSibling | Combinator::SubsequentSibling)) => {
+                Looks::Beside
+            }
+            Some(Simple::Combinator(Combinator::Pseudo)) => Looks::Around,
+            _ => Looks::Within,
+        }
+    };
+    all.of(list).iter().map(one).max().unwrap_or(Looks::Within)
 }
 
-/// What an element that the compound matches has, and few others.
-fn own_key(all: &Selectors, compound: &[Simple]) -> Option<Key> {
+/// Of these an element that the compound matches has one, and few others do.
+fn own_keys(ask: &Ask<'_>, compound: &[Simple]) -> Option<Vec<Key>> {
+    let (all, cost) = (ask.all, |keys: &[Key]| ask.counts.cost(keys));
+    let is_said = |key: &Key| !matches!(key, Key::State(_) | Key::Host);
     let of = |part: &Simple| match *part {
         Simple::Is(list) | Simple::Where(list) | Simple::Nesting(list) => {
-            let [one] = all.of(list) else { return None };
-            let mut parts = all.parts(*one).iter();
-            // The names that its own subject has, and no list in it.
-            let own = parts.by_ref();
-            let own = own.take_while(|part| !matches!(part, Simple::Combinator(_)));
-            own.filter_map(|part| Key::of(all, *part))
-                .min_by_key(|key| key.rank())
+            let each = all.of(list).iter().map(|one| {
+                // The names that its own subject has, and no list in it.
+                let own = all.parts(*one).iter();
+                let own = own.take_while(|part| !matches!(part, Simple::Combinator(_)));
+                let own = own.filter_map(|part| Key::of(all, *part)).filter(is_said);
+                own.min_by_key(|key| cost(&[*key]))
+            });
+            each.collect::<Option<Vec<Key>>>()
+                .filter(|all| !all.is_empty())
         }
-        part => Key::of(all, part),
+        part => Key::of(all, part).filter(is_said).map(|key| vec![key]),
     };
-    let keys = compound.iter().filter_map(of);
-    let keys = keys.filter(|key| !matches!(key, Key::State(_) | Key::Host));
-    keys.min_by_key(|key| key.rank())
+    let each = compound.iter().filter_map(of);
+    each.min_by_key(|keys| cost(keys))
 }

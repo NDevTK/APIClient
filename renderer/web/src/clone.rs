@@ -4,18 +4,19 @@
 use crate::canvas::{self, Stays};
 use crate::member::web;
 use crate::platform;
-use crate::{blob, exception};
+use crate::{blob, exception, window};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::bytes::{Bytes, Window};
 use renderer_js::keys;
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
-use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
+use renderer_js::object::{Class, Object, ObjectValue, Row, flag, tag};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{HIDDEN, Name, PLAIN};
 use renderer_js::trace::Trace;
+use renderer_js::wasm;
 
 /// What is still to be copied into an object that was made, its first cell.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,7 +39,7 @@ const ITEMS: u32 = 3;
 const PLACE: u32 = 4;
 
 /// StructuredSerializeWithTransfer and StructuredDeserialize of the value in `A`, for the member whose context `B` has. `C` is a
-/// `Map` of objects to those that stand for them, which are what was transferred, or a hole.
+/// `Map` of objects to those that stand for them, which are what was transferred, or a hole where the copy is kept: StructuredSerializeForStorage.
 pub fn clone(s: &mut Step<'_, '_>) -> Next {
     /// A `Map` of the objects that were copied to their copies.
     const SEEN: usize = OWN;
@@ -288,8 +289,20 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             let new = s.interpreter.object_of(s.mem, Class::Ordinary, above, &[]);
             (new, Some(Filling::Properties), Value::HOLE)
         }
-        Class::Buffer => return buffer(s, seen, r).map(Value::object),
+        Class::Buffer | Class::SharedBuffer => return buffer(s, seen, r).map(Value::object),
+        // The threads proposal, of a memory that agents share.
+        Class::WasmMemory if wasm::Memory::is_shared(s.mem, own(s)) => {
+            shares(s)?;
+            let above = intrinsic(s, Intrinsic::WasmMemoryPrototype);
+            let same = wasm::Memory::shared(s.mem, own(s));
+            let new = wasm::object_under(s, same, class, above);
+            (new.as_object().expect("a memory"), None, Value::HOLE)
+        }
         // WebAssembly Web API §3 Serialization, of a module that stays in its agent cluster.
+        Class::WasmModule if s.at(C) == Value::HOLE => {
+            let why = "A WebAssembly.Module can not be serialized for storage.";
+            return Err(refuse_by(s, why));
+        }
         Class::WasmModule => {
             let above = intrinsic(s, Intrinsic::WasmModulePrototype);
             let new = s.interpreter.object_of(s.mem, class, above, &[own(s)]);
@@ -451,6 +464,19 @@ fn buffer(s: &mut Step<'_, '_>, seen: Ref<Map>, r: Ref<Object>) -> Result<Ref<Ob
         return Ok(entry.value.as_object().expect("a copy is an object"));
     }
     let old = Bytes::at(s.mem, r);
+    if s.mem.get(r).is(Class::SharedBuffer) {
+        shares(s)?;
+        let above = s
+            .interpreter
+            .intrinsic(s.mem, Intrinsic::SharedBufferPrototype);
+        let own = [0, 1].map(|cell| s.mem.get(r).own_cell(cell));
+        let new = (s.interpreter).object_of(s.mem, Class::SharedBuffer, above, &own);
+        if s.mem.get(old).is_memory() {
+            s.mem.edit(new).raise(flag::FIXED);
+        }
+        Map::add(store, s.mem, seen, me, Value::object(new), Value::HOLE);
+        return Ok(new);
+    }
     let of = s.mem.get(old);
     if of.is_detached() {
         let why = "An ArrayBuffer is detached and could not be cloned.";
@@ -464,6 +490,16 @@ fn buffer(s: &mut Step<'_, '_>, seen: Ref<Map>, r: Ref<Object>) -> Result<Ref<Ob
     let new = s.interpreter.buffer_under(s.mem, new, above);
     Map::add(store, s.mem, seen, me, Value::object(new), Value::HOLE);
     Ok(new)
+}
+
+/// HTML §2.7.3 StructuredSerializeInternal, step 13.1.1 for a SharedArrayBuffer.
+fn shares(s: &mut Step<'_, '_>) -> Result<(), Next> {
+    let why = match s.at(C) {
+        Value::HOLE => "A SharedArrayBuffer can not be serialized for storage.",
+        _ if window::is_isolated(s.interpreter, s.mem) => return Ok(()),
+        _ => "SharedArrayBuffer transfer requires self.crossOriginIsolated.",
+    };
+    Err(refuse_by(s, why))
 }
 
 fn refuse(s: &mut Step<'_, '_>, what: &str) -> Next {
