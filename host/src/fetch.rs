@@ -49,8 +49,9 @@ use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch_timing::FetchTiming;
 use crate::grant_store::GrantStore;
+use crate::site::Site;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
-use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
+use cookie_jar::{Host, Jar, Partition, Place, Retrieval, Source, Uri};
 use csp::permissions::Policy as Permissions;
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
@@ -258,17 +259,21 @@ impl Stop {
 /// Storage Access Headers, the `Sec-Fetch-Storage-Access` header: whether the hop of `f` to `current` would carry the cookies of a third
 /// party (CookieSettingsBase::GetStorageAccessStatus). Chrome 159's default settings give it all of them: "active".
 fn is_third_party(f: &Fetch, current: &Url) -> bool {
+    f.r.credentials == Credentials::Include && is_within_another(f, current)
+}
+
+/// Whether the hop of `f` to `current` is no top-level navigation, and a document around who asks, or whom it is for, is of another site than the page.
+fn is_within_another(f: &Fetch, current: &Url) -> bool {
     let (Some(client), Some(top_level)) = (&f.r.client, &f.top_level) else {
         return false;
     };
-    let is_other = |site: String| site != *top_level;
+    let is_other = |site: Site| site != *top_level;
     // The document that has a frame go somewhere need not be one that the frame is in: testing/wire_frame_goes_native.mjs.
     let is_frames = f.r.destination.is_navigation();
-    f.r.credentials == Credentials::Include
-        && f.r.destination != Destination::Document
+    f.r.destination != Destination::Document
         && (client.is_cross_site
-            || is_other(site_of_url(current))
-            || !is_frames && is_other(site_of_origin(client.origin())))
+            || is_other(Site::of_url(current))
+            || !is_frames && is_other(Site::of_origin(client.origin())))
 }
 
 /// Isomorphic decode (Infra §4.6 Strings), the text form a header's bytes cross as.
@@ -319,46 +324,6 @@ fn nosniff(headers: &[Header]) -> bool {
     })
 }
 
-/// The site a cookie's same-site question compares (HTML §7.1.1.1 Sites' obtain a site, schemeful) of a URL a
-/// request is sent to: the scheme and the host's registrable domain, or the host where it has none. URL §3.2
-/// gives only a domain a public suffix, so an IP address is its own registrable-domain-less host. A WebSocket's is that of the
-/// address with the HTTP scheme, as net::SchemefulSite::ConvertWebSocketToHttp has it.
-pub fn site_of_url(u: &Url) -> String {
-    let host = site_host(u).unwrap_or_else(|| {
-        panic!("the site of {u}, which has no host, was asked; a client's site is its origin's")
-    });
-    let scheme = match u.scheme() {
-        "ws" => "http",
-        "wss" => "https",
-        scheme => scheme,
-    };
-    format!("{scheme}://{host}")
-}
-
-/// That site's host, whatever the scheme; None for a URL that has none.
-pub fn site_host(u: &Url) -> Option<&str> {
-    let host = u.host_str()?;
-    match u.host()? {
-        url::Host::Domain(_) | url::Host::Opaque(_) => {
-            Some(public_suffix::registrable_domain(host).unwrap_or(host))
-        }
-        url::Host::V4(_) | url::Host::V6(_) => Some(host),
-        url::Host::Empty => None,
-    }
-}
-
-/// HTML §7.1.1.1 Sites' site of an origin, as site_of_url states a tuple origin's; an opaque origin is spelled
-/// as a page reads it (`null`).
-pub fn site_of_origin(o: &Origin) -> String {
-    match o {
-        Origin::Tuple { scheme, host, .. } => site_of_url(
-            &Url::parse(&format!("{scheme}://{host}/"), None)
-                .unwrap_or_else(|| panic!("the tuple origin {o:?} is not a URL's")),
-        ),
-        Origin::Opaque(_) => "null".to_owned(),
-    }
-}
-
 pub fn origin_of_url(u: &Url) -> Origin {
     match u.origin() {
         url::Origin::Tuple { scheme, host, port } => Origin::Tuple { scheme, host, port },
@@ -381,6 +346,15 @@ fn cookie_url(document: &DocumentRecord) -> Option<Url> {
     let url = Url::parse(document.url(), None).expect("the zone's record has a URL");
     let is_brought = matches!(url.scheme(), "http" | "https");
     Some(if is_brought { url } else { own })
+}
+
+/// CHIPS §2.2: where the cookies are that are kept by the page too, of a document or for a request. `is_within_another`: one around it is of another
+/// site than the page.
+fn cookie_partition(top_level: &Site, is_within_another: bool) -> Partition {
+    Partition {
+        site: top_level.key(),
+        is_within_another,
+    }
 }
 
 fn jar_uri(u: &Url) -> Uri<'_> {
@@ -515,15 +489,15 @@ enum Leg {
 }
 
 /// The HTTP cache key of a request from `r` for `wire` in `partition` (net::HttpCache::GenerateCacheKey's
-/// inputs), or None where Fetch §2.7 makes its network partition key transient: an opaque request origin, which
-/// Chromium keys no cache entry by.
+/// inputs), or None where Fetch §2.7 makes its network partition key transient: an opaque request origin or a page that
+/// has one, which Chromium keys no cache entry by.
 fn cache_key(
     r: &FetchRequest,
     request_origin: &Origin,
     wire: &Url,
-    partition: &str,
+    partition: &Site,
 ) -> Option<Key> {
-    if r.client.is_some() && matches!(request_origin, Origin::Opaque(_)) {
+    if partition.is_alone() || r.client.is_some() && matches!(request_origin, Origin::Opaque(_)) {
         return None;
     }
     let mut u = wire.clone();
@@ -532,16 +506,16 @@ fn cache_key(
     u.set_password("");
     let subframe = matches!(r.destination, Destination::IFrame | Destination::Frame);
     // The client's site is its origin's: an initial about:blank document has the creator's origin and no host.
-    let client_site = r.client.as_ref().map(|c| site_of_origin(c.origin()));
+    let client_site = r.client.as_ref().map(|c| Site::of_origin(c.origin()));
     let frame_site = match &client_site {
         Some(s) if !subframe => s.clone(),
-        _ => site_of_url(wire),
+        _ => Site::of_url(wire),
     };
     let cross_site_navigation = r.destination == Destination::Document
-        && client_site.is_some_and(|s| s != site_of_url(wire));
+        && client_site.is_some_and(|s| s != Site::of_url(wire));
     Some(Key::new(
-        partition,
-        &frame_site,
+        &partition.key(),
+        &frame_site.key(),
         subframe,
         cross_site_navigation,
         u.as_str(),
@@ -676,7 +650,7 @@ fn refusal_of(d: &Decision, hop: usize, facts: &Facts<'_>) -> Option<Refusal> {
 pub struct SentBy {
     pub record: DocumentRecord,
     /// Its top-level traversable's site; None for a request that loads one, which is keyed by its own.
-    pub top_level_site: Option<String>,
+    pub top_level_site: Option<Site>,
 }
 
 /// One request of the person's world and its answer: Passive discovery, shown beside the solver's rows and never merged
@@ -759,7 +733,9 @@ struct Hop {
     current: Url,
     /// The URL sent: the current URL without its fragment.
     wire: Url,
+    /// Its site's `Site::key`.
     partition: String,
+    cookie_partition: Partition,
     pairs: Vec<(Vec<u8>, Vec<u8>)>,
     include_credentials: bool,
     serialized_origin: String,
@@ -789,7 +765,11 @@ impl Hop {
             && !metadata.any(|(name, value)| *name == NAME && value == "cross-site")
     }
 
-    /// How the cookie store is asked for this hop's cookies (RFC 6265bis-22 §5.8.3 Retrieval Algorithm).
+    /// Where the cookie store has this hop's cookies, and how it is asked for them (RFC 6265bis-22 §5.8.3 Retrieval Algorithm).
+    fn place(&self) -> Place<'_> {
+        (jar_uri(&self.current), &self.cookie_partition)
+    }
+
     fn retrieval(&self) -> Retrieval {
         Retrieval::Http {
             same_site: self.same_site,
@@ -804,7 +784,7 @@ impl Hop {
 #[derive(Clone)]
 struct Fetch {
     r: FetchRequest,
-    top_level: Option<String>,
+    top_level: Option<Site>,
     request_origin: Origin,
     doc: DocRecord,
     navigation: bool,
@@ -864,7 +844,7 @@ impl Fetch {
     }
 
     /// `r`, whose URL is `first`, before its first hop.
-    fn new(r: FetchRequest, top_level: Option<String>, first: Url) -> Fetch {
+    fn new(r: FetchRequest, top_level: Option<Site>, first: Url) -> Fetch {
         let navigation = r.destination.is_navigation();
         let request_origin = r
             .client
@@ -965,7 +945,7 @@ impl Fetch {
     fn send_cookie(&self, jar: &mut Jar) -> Option<Vec<u8>> {
         let h = self.hop();
         h.include_credentials
-            .then(|| jar.cookie_string(jar_uri(&h.current), h.retrieval(), now()))
+            .then(|| jar.cookie_string(h.place(), h.retrieval(), now()))
             .filter(|c| !c.is_empty())
     }
 
@@ -975,7 +955,7 @@ impl Fetch {
         if !h.include_credentials {
             return Vec::new();
         }
-        jar.cookie_names(jar_uri(&h.current), h.retrieval(), now())
+        jar.cookie_names(h.place(), h.retrieval(), now())
     }
 
     /// Whether the store has fewer of them for the same request of another site's page.
@@ -987,7 +967,7 @@ impl Fetch {
             top_level_navigation: h.top_level_navigation,
         };
         let has = self.cookie_names(jar).len();
-        has > 0 && jar.cookie_names(jar_uri(&h.current), other, now()).len() < has
+        has > 0 && jar.cookie_names(h.place(), other, now()).len() < has
     }
 
     fn composed(&self, cookie: Option<&[u8]>, validators: &[Field]) -> Composed {
@@ -1235,7 +1215,7 @@ impl ZoneFetch {
         &mut self,
         net: &mut NetProcess,
         r: FetchRequest,
-        top_level: Option<String>,
+        top_level: Option<Site>,
     ) -> FetchId {
         let id = FetchId(self.next);
         self.next += 1;
@@ -1265,7 +1245,7 @@ impl ZoneFetch {
     }
 
     /// What `begin` would send first for the person's send `r`, with nothing sent: Err says why nothing would leave.
-    pub fn preview(&mut self, r: FetchRequest, top_level: String) -> Result<Preview, String> {
+    pub fn preview(&mut self, r: FetchRequest, top_level: Site) -> Result<Preview, String> {
         assert!(
             r.asker == Asker::PersonSend,
             "a request nobody is shown was previewed"
@@ -1370,7 +1350,7 @@ impl ZoneFetch {
             top_level_navigation: h.top_level_navigation,
         };
         // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
-        let _ignored = self.jar.receive(jar_uri(&h.current), cookie, source, now());
+        let _ignored = self.jar.receive(h.place(), cookie, source, now());
     }
 
     /// The observed world's exchanges after the first `n` it recorded, in the order they ended.
@@ -1795,12 +1775,15 @@ impl ZoneFetch {
 
     /// HTML §3.1.4 `document.cookie` as the document reads it: a set-cookie-string for each cookie that it may see. None of one whose origin
     /// is no one else's.
-    pub fn document_cookies(&mut self, document: &DocumentRecord) -> Vec<String> {
+    /// `site`: that of the page that it is in.
+    pub fn document_cookies(&mut self, (document, site): (&DocumentRecord, &Site)) -> Vec<String> {
         let Some(url) = cookie_url(document) else {
             return Vec::new();
         };
         let same_site = !document.is_cross_site;
-        let view = self.jar.document_view(jar_uri(&url), same_site, now());
+        let partition = cookie_partition(site, document.is_cross_site);
+        let place = (jar_uri(&url), &partition);
+        let view = self.jar.document_view(place, same_site, now());
         view.iter()
             .map(|cookie| String::from_utf8_lossy(cookie).into_owned())
             .collect()
@@ -1812,20 +1795,24 @@ impl ZoneFetch {
     }
 
     /// The document sets a cookie by this set-cookie-string.
-    pub fn document_sets_cookie(&mut self, document: &DocumentRecord, cookie: &str) {
+    pub fn document_sets_cookie(
+        &mut self,
+        (document, site): (&DocumentRecord, &Site),
+        cookie: &str,
+    ) {
         let Some(url) = cookie_url(document) else {
             return;
         };
         let source = Source::NonHttp {
             same_site: !document.is_cross_site,
         };
+        let partition = cookie_partition(site, document.is_cross_site);
+        let place = (jar_uri(&url), &partition);
         // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
-        let _ignored = self
-            .jar
-            .receive(jar_uri(&url), cookie.as_bytes(), source, now());
+        let _ignored = self.jar.receive(place, cookie.as_bytes(), source, now());
     }
 
-    /// The number of one more origin that is no one else's. Below these are those of the workers that a renderer names.
+    /// The number of one more origin that is no one else's. None is so small, which `origin_of_url` has for each address that no server has.
     pub fn opaque(&mut self) -> u64 {
         self.opaque += 1;
         (1 << 32) + self.opaque
@@ -2469,22 +2456,25 @@ impl ZoneFetch {
             (Some(c), t) => {
                 let reference = match t {
                     Some(t) if !top_level_navigation => t.clone(),
-                    _ => site_of_origin(c.origin()),
+                    _ => Site::of_origin(c.origin()),
                 };
-                site_of_origin(c.origin()) == reference
-                    && f.url_list.iter().all(|u| site_of_url(u) == reference)
+                Site::of_origin(c.origin()) == reference
+                    && f.url_list.iter().all(|u| Site::of_url(u) == reference)
             }
         };
         let safe_method = method_is_safe(&f.method);
         let mut wire = current.clone();
         wire.set_fragment(None);
-        let partition = f.top_level.clone().unwrap_or_else(|| site_of_url(&current));
+        let top_level = f.top_level.clone();
+        let top_level = top_level.unwrap_or_else(|| Site::of_url(&current));
         // No cache answers a WebSocket, nor a request that says so.
         let key = match r.mode {
             Mode::Websocket => None,
             _ if r.cache_mode == CacheMode::NoStore => None,
-            _ => cache_key(r, &f.request_origin, &wire, &partition),
+            _ => cache_key(r, &f.request_origin, &wire, &top_level),
         };
+        let partition = top_level.key();
+        let cookie_partition = cookie_partition(&top_level, is_within_another(f, &current));
         // Fetch §4.4 HTTP fetch: a preflight unless the CORS-preflight cache already permits the method (a
         // CORS-safelisted one needs no entry unless the use-CORS-preflight flag is set) and every CORS-unsafe
         // request-header name.
@@ -2568,6 +2558,7 @@ impl ZoneFetch {
                 current,
                 wire,
                 partition,
+                cookie_partition,
                 pairs,
                 include_credentials,
                 serialized_origin,
@@ -3082,13 +3073,16 @@ pub(crate) mod tests {
     #[test]
     fn a_redirect_of_a_send_is_shown_before_it_is_followed() {
         let mut z = zone_fetch();
+        let partition = Partition::default();
         let at = Url::parse("https://b.test/x", None).expect("a URL");
         let from = Source::Http {
             same_site: true,
             top_level_navigation: true,
         };
         let cookie = b"b=1; SameSite=None; Secure";
-        let _ = z.jar.receive(jar_uri(&at), cookie, from, now());
+        let _ = z
+            .jar
+            .receive((jar_uri(&at), &partition), cookie, from, now());
         let mut p = paused_at("https://b.test/x");
         let seen = "https://a.test/";
         let mut r = typed(seen);
@@ -3111,11 +3105,7 @@ pub(crate) mod tests {
             is_secure: true,
             permissions: Arc::default(),
         });
-        p.f = Fetch::new(
-            r,
-            Some("https://a.test".to_owned()),
-            p.f.url_list[0].clone(),
-        );
+        p.f = Fetch::new(r, Some(site("https://a.test")), p.f.url_list[0].clone());
         p.f.url_list.push(at.clone());
         let shown = z.preview_next(&p).expect("it would leave");
         assert_eq!((shown.method(), shown.url()), ("GET", "https://b.test/x"));
@@ -3124,17 +3114,43 @@ pub(crate) mod tests {
         assert!(z.preview_next(&p).is_err());
     }
 
+    fn site(of: &str) -> Site {
+        Site::of_url(&Url::parse(of, None).expect("a URL"))
+    }
+
+    /// Two pages whose origins are null have nothing of the network's together, and nothing that they load is kept.
+    #[test]
+    fn a_page_with_a_null_origin_has_a_partition_of_its_own() {
+        let mut z = zone_fetch();
+        let at = Url::parse("https://a.test/x", None).expect("a URL");
+        let mut asked = |top_level: Site| {
+            let mut f = Fetch::new(typed(at.as_str()), Some(top_level), at.clone());
+            let (hop, _) = z.hop_facts(&mut f).expect("it leaves");
+            (hop.partition, hop.key.is_some())
+        };
+        let alone = |number| Site::of_origin(&Origin::Opaque(number));
+        let (one, other) = (asked(alone(1)), asked(alone(2)));
+        assert!(one.0 != other.0 && !one.1 && !other.1);
+        assert_eq!(
+            asked(site("https://b.test")),
+            ("https://b.test".into(), true)
+        );
+    }
+
     /// Who opens a finding sends what the person of the attack sends, who follows a link of another site's page: that is no typed address.
     #[test]
     fn a_finding_is_opened_from_another_site() {
         let mut z = zone_fetch();
+        let partition = Partition::default();
         let at = Url::parse("https://a.test/x", None).expect("a URL");
         let from = Source::Http {
             same_site: true,
             top_level_navigation: true,
         };
         for cookie in [&b"strict=1; SameSite=Strict"[..], b"lax=1; SameSite=Lax"] {
-            let _ = z.jar.receive(jar_uri(&at), cookie, from, now());
+            let _ = z
+                .jar
+                .receive((jar_uri(&at), &partition), cookie, from, now());
         }
         let vary = [Header {
             name: b"Vary".to_vec(),
@@ -3362,7 +3378,8 @@ pub(crate) mod tests {
                 same_site: true,
                 top_level_navigation: true,
             };
-            let _ = z.jar.receive(jar_uri(&at), c, from, now());
+            let partition = Partition::default();
+            let _ = z.jar.receive((jar_uri(&at), &partition), c, from, now());
         };
         store(&mut z, b"strict=s1; SameSite=Strict; Secure");
         store(&mut z, b"open=o1; SameSite=None; Secure");
@@ -3372,7 +3389,7 @@ pub(crate) mod tests {
         r.mode = Mode::Cors;
         r.method = "DELETE".to_owned();
         r.asker = Asker::PersonSend;
-        let mut sent_by = |url: &str, credentials: Credentials, site: &str| {
+        let mut sent_by = |url: &str, credentials: Credentials, of: &str| {
             let u = Url::parse(url, None).expect("a URL");
             let mut r = r.clone();
             r.credentials = credentials;
@@ -3393,7 +3410,7 @@ pub(crate) mod tests {
                 is_secure: true,
                 permissions: Arc::default(),
             });
-            z.preview(r, site.to_owned()).expect("it would leave")
+            z.preview(r, site(of)).expect("it would leave")
         };
         let own = sent_by(
             "https://app.test/a",

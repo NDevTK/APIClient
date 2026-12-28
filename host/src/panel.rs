@@ -19,6 +19,7 @@ use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver
 use crate::person_send::Speaker;
 use crate::record_list::{Copied, RecordList};
 use crate::send_form::{Reply, Sent};
+use crate::site::Site;
 use crate::text_edit::TextEdit;
 use crate::text_filter::TextFilter;
 
@@ -112,7 +113,7 @@ pub struct PanelView {
 /// The one request a send is.
 pub enum Leaving {
     /// The form's, in the partition of a top-level site.
-    First(Box<FetchRequest>, String),
+    First(Box<FetchRequest>, Site),
     /// The target of the redirect the last one stopped at.
     Next(Box<Paused>),
 }
@@ -578,7 +579,9 @@ mod tests {
         }
         let speakers = [Speaker {
             record: crate::visit::attackers_page(),
-            top_level_site: "https://attacker.test".to_owned(),
+            top_level_site: Site::of_url(
+                &url::Url::parse("https://attacker.test", None).expect("a URL"),
+            ),
             place: String::new(),
         }];
         let mut before: Vec<PanelState> = Vec::new();
