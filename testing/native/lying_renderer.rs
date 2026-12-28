@@ -521,6 +521,7 @@ fn goes_round(
                 policy: Str::new("").expect("it is short"),
                 download: None,
                 is_behind: false,
+                popup: None,
                 other: None,
             },
         };

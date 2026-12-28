@@ -57,8 +57,11 @@ pub fn object(
     Value::object(r)
 }
 
-/// HTML §7.2.2.5: each of the bars, which a window that a person opened has.
-pub const BAR: &[Built] = &[does("visible", |_| Ok(Value::TRUE))];
+/// HTML §7.2.2.5: each of the bars, which a popup has not.
+pub const BAR: &[Built] = &[does("visible", |call| {
+    let sizes = window::sizes(call.interpreter, call.mem);
+    Ok(Value::boolean(!sizes.is_popup))
+})];
 
 macro_rules! bars {
     ($($name:literal,)*) => { &[$(does($name, |call| platform::same(call, $name, Home::BarProp)),)*] };

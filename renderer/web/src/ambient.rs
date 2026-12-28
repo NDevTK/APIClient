@@ -115,23 +115,31 @@ const fn pixels<const N: u32>(name: &'static str) -> Built {
     does(name, |_| Ok(Value::int(N as i32)))
 }
 
+fn left(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    Ok(Value::int(sizes(call).bounds.at[0]))
+}
+
+fn top(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    Ok(Value::int(sizes(call).bounds.at[1]))
+}
+
 pub const VIEWS: &[Built] = &[
     steps("innerWidth", 0, inner::<0>),
     steps("innerHeight", 0, inner::<1>),
     does("outerWidth", |call| {
-        Ok(Value::int(sizes(call).outer[0] as i32))
+        Ok(Value::int(sizes(call).bounds.size[0] as i32))
     }),
     does("outerHeight", |call| {
-        Ok(Value::int(sizes(call).outer[1] as i32))
+        Ok(Value::int(sizes(call).bounds.size[1] as i32))
     }),
     steps("devicePixelRatio", 0, |s| {
         need!(frames::measures(s));
         Next::Return(Value::number(window::sizes(s.interpreter, s.mem).zoom))
     }),
-    pixels::<0>("screenX"),
-    pixels::<0>("screenY"),
-    pixels::<0>("screenLeft"),
-    pixels::<0>("screenTop"),
+    does("screenX", left),
+    does("screenY", top),
+    does("screenLeft", left),
+    does("screenTop", top),
     does("screen", |call| {
         platform::same(call, "screen", Home::Screen)
     }),
@@ -148,6 +156,8 @@ pub const SCREEN: &[Built] = &[
     does("availHeight", |call| {
         Ok(Value::int(sizes(call).screen[1] as i32))
     }),
+    pixels::<0>("availLeft"),
+    pixels::<0>("availTop"),
     pixels::<24>("colorDepth"),
     pixels::<24>("pixelDepth"),
 ];

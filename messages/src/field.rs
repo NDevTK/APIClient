@@ -80,6 +80,18 @@ impl Field for u32 {
     }
 }
 
+impl Field for i32 {
+    const MOST: usize = u32::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.cast_unsigned().write(to);
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<i32, Wrong> {
+        u32::read(from).map(u32::cast_signed)
+    }
+}
+
 impl Field for u64 {
     const MOST: usize = 2 * u32::MOST;
 
