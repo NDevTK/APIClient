@@ -36,6 +36,10 @@ pub enum Became {
     Leaves {
         window: u32,
     },
+    /// It shows a document that no answer brought, whose number is that of another. Who runs the page alone is told so.
+    Local {
+        window: u32,
+    },
     /// It shows a document of this origin.
     Shows {
         window: u32,
@@ -210,6 +214,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Became) 
                 frames::is_shown_elsewhere(interpreter, mem, frame);
             }
         }
+        Became::Local { .. } => {}
         Became::Leaves { window } => {
             if let Some(frame) = find(interpreter, mem, *window) {
                 frames::leaves(mem, frame);
@@ -281,6 +286,14 @@ pub fn leaves(interpreter: &mut Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) {
     let window = mem.get(frame).number;
     visit::happened(interpreter, mem, || {
         Happened::Windows(Became::Leaves { window })
+    });
+}
+
+/// The document that this frame shows now was brought by no answer: the one before it is gone, which the zone hears of no answer.
+pub fn is_local(interpreter: &mut Interpreter<'_>, mem: &Mem, frame: Ref<Frame>) {
+    let window = mem.get(frame).number;
+    visit::happened(interpreter, mem, || {
+        Happened::Windows(Became::Local { window })
     });
 }
 
