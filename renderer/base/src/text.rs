@@ -47,6 +47,15 @@ impl From<&str> for Text {
 }
 
 /// For messages and output: a lone surrogate is written as U+FFFD.
+impl PartialEq<str> for Text {
+    fn eq(&self, other: &str) -> bool {
+        match self {
+            Text::Latin1(bytes) if other.is_ascii() => **bytes == *other.as_bytes(),
+            _ => self.units().eq(other.encode_utf16()),
+        }
+    }
+}
+
 impl std::fmt::Display for Text {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         char::decode_utf16(self.units())
