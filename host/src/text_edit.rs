@@ -1,7 +1,7 @@
 //! A line of text a person edits with the keyboard, in a surface the zone draws: the omnibox and the solver panel's fields.
 
 use apiclient_window::Key;
-use apiclient_window::clipboard::{self, Selection};
+use apiclient_window::clipboard::{self, Contents, Selection};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextEdit {
@@ -51,7 +51,7 @@ impl TextEdit {
             "c" | "x" if self.all => {
                 let on = Selection::Clipboard;
                 // Where the system has it not, what was chosen stays.
-                if clipboard::write_text(on, &self.text).is_ok() && key == "x" {
+                if clipboard::write(on, Contents::of_text(&*self.text)).is_ok() && key == "x" {
                     *self = TextEdit::default();
                 }
             }

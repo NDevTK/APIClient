@@ -102,6 +102,8 @@ fn act(s: &Step<'_, '_>) -> Act {
 /// Where the pointer is for the selection.
 struct Hit {
     place: Place,
+    /// It is beside a host that the pointer is not on, and the caret goes to a place in none.
+    is_beside: bool,
     /// What cannot be selected in parts and is around it, from its beginning to its end.
     whole: Option<[Place; 2]>,
     /// What hears of `selectstart`: the text that it is on, or the element.
@@ -139,6 +141,7 @@ fn hit(s: &mut Step<'_, '_>, act: &Act, base: Option<Place>) -> Early<Option<Hit
             let unit = renderer_layout::caret::in_field(lined, point, &mut advances);
             return Some(Hit {
                 place: Place::Field(field, unit),
+                is_beside: false,
                 whole: None,
                 on: field,
             });
@@ -165,6 +168,7 @@ fn hit(s: &mut Step<'_, '_>, act: &Act, base: Option<Place>) -> Early<Option<Hit
             let sides = [at + 1, at].map(|at| Place::Tree((mem.get(own).parent(), at)));
             return Some(Hit {
                 place: sides[0],
+                is_beside: false,
                 whole: Some(sides),
                 on: own,
             });
@@ -178,7 +182,17 @@ fn hit(s: &mut Step<'_, '_>, act: &Act, base: Option<Place>) -> Early<Option<Hit
             let own = laid.own(r);
             own.is_none_or(|own| own.style.outer == Outer::Inline)
         };
-        let place = in_host(states, act.at, place, is_far, is_lined);
+        let is_right = |r| {
+            let [left, _, width, _] = view.rect(r);
+            act.point[0] >= left + width / 2.0
+        };
+        let (beside, is_beside) = in_host(states, act.at, place, (is_far, is_right), is_lined);
+        // A drag goes on into the host.
+        let is_beside = is_beside && act.kind != Kind::Drag;
+        let place = match act.kind {
+            Kind::Drag if edits::host_of(states, Place::Tree((act.at, 0))).is_none() => place,
+            _ => beside,
+        };
         let around =
             std::iter::successors(Some(act.at), |r| shadow::flat_parent(laid.store, mem, *r));
         let whole = around
@@ -191,38 +205,55 @@ fn hit(s: &mut Step<'_, '_>, act: &Act, base: Option<Place>) -> Early<Option<Hit
             && shadow::flat_parent(laid.store, mem, place.0) == Some(act.at);
         Some(Hit {
             place: Place::Tree(place),
+            is_beside,
             whole,
             on: if is_text && is_in { place.0 } else { act.at },
         })
     })?;
     s.work.charge(looked.charged());
-    Ok(found.flatten())
+    let mut found = found.flatten();
+    if let Some(hit) = found.as_mut().filter(|hit| hit.is_beside) {
+        // Blink's HandleMousePressEventSingleClick: where that is no place, the first in what was hit.
+        let first = Place::Tree((act.at, 0));
+        let mut to = steps::canonical_outside(s, hit.place)?;
+        if to.is_none() {
+            to = steps::canonical_outside(s, first)?;
+        }
+        hit.place = to.unwrap_or(first);
+    }
+    Ok(found)
 }
 
 /// The place next to the pointer in a host of edits: it stays in that where the pointer is on what is edited, and is beside what is not
 /// edited there, as Blink's PositionForPointRespectingEditingBoundaries has it. On what is not edited, its two ends are places beside it:
-/// AdjustForEditingBoundary. `is_far`: whether the pointer is below a box or in its second half; `is_lined`: whether that is in a line.
+/// AdjustForEditingBoundary. Beside a host that is a block it is in what is around that, which the second of the result says. The two that say
+/// where the pointer is: below a box or in its second half, and in its second half alone. `is_lined`: whether a box is in a line.
 fn in_host(
     states: States<'_>,
     at: Ref<Node>,
     place: Caret,
-    is_far: impl Fn(Ref<Node>) -> bool,
+    (is_far, is_right): (impl Fn(Ref<Node>) -> bool, impl Fn(Ref<Node>) -> bool),
     is_lined: impl Fn(Ref<Node>) -> bool,
-) -> Caret {
+) -> (Caret, bool) {
     let mem = states.mem;
     let host = |r| edits::host_of(states, Place::Tree((r, 0)));
     let own = host(at);
     let mut path = std::iter::successors(Some(place.0), |r| states.parent(*r));
     let shut = match host(place.0) {
         None => path.find_map(|r| states.parent(r).and_then(host).map(|host| (r, host))),
-        of if own.is_none() || own == of => return place,
+        of if own.is_some() && own == of => return (place, false),
+        Some(of) if own.is_none() => {
+            let around = states.parent(of).filter(|_| !is_lined(of));
+            let beside = |around| (around, index(mem, of) + u32::from(is_right(of)));
+            return around.map_or((place, false), |around| (beside(around), true));
+        }
         Some(_) => None,
     };
     let (shut, is_behind) = match (shut, own) {
         (Some((shut, of)), Some(own)) if of == own => (shut, is_far(shut)),
         // It is in none of the host.
-        (_, Some(own)) => return (own, 0),
-        (None, None) => return place,
+        (_, Some(own)) => return ((own, 0), false),
+        (None, None) => return (place, false),
         (Some((shut, _)), None) => {
             let ends = |is_last: bool| {
                 let (r, offset) = place;
@@ -236,15 +267,15 @@ fn in_host(
                     && path.by_ref().take_while(|r| *r != shut).all(is_at)
             };
             match () {
-                () if !is_lined(shut) => return place,
+                () if !is_lined(shut) => return (place, false),
                 () if ends(true) => (shut, true),
                 () if ends(false) => (shut, false),
-                () => return place,
+                () => return (place, false),
             }
         }
     };
     let around = states.parent(shut).expect("it is in the host");
-    (around, index(mem, shut) + u32::from(is_behind))
+    ((around, index(mem, shut) + u32::from(is_behind)), false)
 }
 
 /// The selection that goes from the first that was chosen to another beside it, both as wholes.

@@ -653,6 +653,7 @@ fn run(programs: &Programs, name: &str, changes: &Changes, seed: u64) -> Result<
         solver: !seed.is_multiple_of(3),
         grants: seed.is_multiple_of(2),
         window: seed.is_multiple_of(5),
+        by_hand: false,
     };
     let mut host = Host::start(programs, name, answers, path, has);
     let is_shown = said("--changes").is_some();

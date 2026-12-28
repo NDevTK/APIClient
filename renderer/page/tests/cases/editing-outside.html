@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- person size 600x500; move 100 90; press; release; move 10 90; press; release; move 300 90; press; release; move 100 65; press; release; move 100 145; press; release; move 10 145; press; release; move 100 165; press; release; move 100 210; press; release; move 100 290; press; release; move 10 340; press; release; move 100 340; press; release; move 100 390; press; release; move 100 480; press; release -->
+<style>body { margin: 0; font: 20px/20px Ahem } .a { position: absolute; left: 50px; width: 200px; height: 90px; padding: 20px 0; outline: none } p { margin: 0 }</style>
+<div class=a style="top:20px; padding-left: 20px"><p>one</p><div contenteditable style="margin:10px; width:100px">ab</div></div>
+<div class=a style="top:130px; height: 40px"><div contenteditable style="width:100px">ab</div><p>one</p></div>
+<div class=a style="top:200px"><div contenteditable style="width:100px">ab</div></div>
+<div class=a style="top:320px; height: 100px"><p>one</p><div><div contenteditable style="width:100px"><p>ab</p></div></div></div>
+<script>
+/*print*/
+  const place = (node, at) => { const path = []; for (let r = node; r !== document.body; r = r.parentNode) { if (!r) return 'away'; path.unshift([...r.parentNode.childNodes].indexOf(r)); } return `${path.join('.')}:${at}`; };
+  addEventListener('mouseup', (e) => setTimeout(() => { const of = getSelection(); print(e.clientX, e.clientY, of.rangeCount ? place(of.anchorNode, of.anchorOffset) + ' ' + place(of.focusNode, of.focusOffset) : 'none', document.activeElement.localName); }));
+</script>

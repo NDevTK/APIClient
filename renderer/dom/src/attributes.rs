@@ -243,6 +243,11 @@ pub fn get(mem: &Mem, element: Ref<Node>, name: QName) -> Option<Value> {
     Attributes::find(mem, node::attributes(mem, element), name)
 }
 
+/// SVG 2 §16.1.6 "Deprecated XLink URL reference attributes": that of an element with the name it was set by.
+pub fn linked(store: &Store, mem: &Mem, element: Ref<Node>) -> Option<(QName, Value)> {
+    Attributes::all(mem, node::attributes(mem, element)).find(|(name, _)| name.is_link(store))
+}
+
 /// The key under which an element keeps a `Row` of what SMIL animations make of its attributes, names and values by turns.
 pub fn animated_key(store: &Store) -> Name {
     property::own_key(store, "animated attributes")

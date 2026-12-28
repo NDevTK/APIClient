@@ -85,8 +85,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, n
         of if of == QName::svg(Name::IMAGE) => &["href", "crossorigin"],
         _ => return,
     };
-    // SVG 2 §16.1.5 Deprecated XLink URL reference attributes.
-    let is_old = name == QName::new(Space::XLink, store.name("href")) && names.contains(&"href");
+    let is_old = names.contains(&"href") && name.is_link(store);
     if name == QName::plain(store.name("loading")) && !is_lazy(interpreter, mem, r) {
         // One that waited to come near waits no more.
         let waits = loader(interpreter, mem, r).and_then(|kept| mem.get(kept).content.some());

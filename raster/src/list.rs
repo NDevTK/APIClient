@@ -6,7 +6,7 @@ mod moves;
 mod part;
 
 pub use below::Below;
-pub use changes::{Changes, zdiffer};
+pub use changes::Changes;
 pub use moves::{Moves, all_bounds};
 pub use part::{Part, Place, Run};
 

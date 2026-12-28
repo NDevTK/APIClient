@@ -346,18 +346,3 @@ fn node(own: Node, of: Node, shift: i64, same: &[bool]) -> bool {
         i64::from(own) + shift == i64::from(of) && same[own as usize]
     })
 }
-
-pub fn zdiffer(
-    a: (&List, &Range<usize>),
-    b: (&List, &Range<usize>),
-) -> [(usize, Vec<(usize, usize)>); 2] {
-    differ(a, b).map(|all| {
-        (
-            all.len(),
-            all.iter()
-                .take(6)
-                .map(|of| (of.run, of.items.len()))
-                .collect(),
-        )
-    })
-}

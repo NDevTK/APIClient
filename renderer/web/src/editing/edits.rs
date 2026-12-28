@@ -50,7 +50,6 @@ pub enum Kind {
     DeleteWordBack,
     DeleteWordOn,
     DeleteLineBack,
-    DeleteLineOn,
     Cut,
     Paste,
     Undo,
@@ -73,7 +72,7 @@ pub enum Kind {
     Unlink,
 }
 
-const KINDS: [(Kind, &str); 29] = [
+const KINDS: [(Kind, &str); 28] = [
     (Kind::InsertText, "insertText"),
     (Kind::InsertParagraph, "insertParagraph"),
     (Kind::InsertLineBreak, "insertLineBreak"),
@@ -82,7 +81,6 @@ const KINDS: [(Kind, &str); 29] = [
     (Kind::DeleteWordBack, "deleteWordBackward"),
     (Kind::DeleteWordOn, "deleteWordForward"),
     (Kind::DeleteLineBack, "deleteSoftLineBackward"),
-    (Kind::DeleteLineOn, "deleteSoftLineForward"),
     (Kind::Cut, "deleteByCut"),
     (Kind::Paste, "insertFromPaste"),
     (Kind::Undo, "historyUndo"),
@@ -144,7 +142,6 @@ impl Kind {
             (Kind::DeleteBack, Some(By::Word)) => Kind::DeleteWordBack,
             (Kind::DeleteBack, Some(By::LineEnd)) => Kind::DeleteLineBack,
             (Kind::DeleteOn, Some(By::Word)) => Kind::DeleteWordOn,
-            (Kind::DeleteOn, Some(By::LineEnd)) => Kind::DeleteLineOn,
             _ => self,
         };
         of.input_type()
@@ -163,7 +160,6 @@ impl Kind {
             Kind::DeleteWordBack => (By::Word, false),
             Kind::DeleteWordOn => (By::Word, true),
             Kind::DeleteLineBack => (By::LineEnd, false),
-            Kind::DeleteLineOn => (By::LineEnd, true),
             _ => return None,
         })
     }
@@ -220,7 +216,7 @@ pub fn of_key(key: &str, text: &str, keys: Keys) -> Option<(Kind, String)> {
         "Backspace" if is_far && keys.shift => Kind::DeleteLineBack,
         "Backspace" if is_far => Kind::DeleteWordBack,
         "Backspace" => Kind::DeleteBack,
-        "Delete" if is_far && keys.shift => Kind::DeleteLineOn,
+        "Delete" if is_far && keys.shift => return None,
         "Delete" if is_far => Kind::DeleteWordOn,
         "Delete" if !keys.shift => Kind::DeleteOn,
         "b" | "B" if is_far && !keys.shift => Kind::Bold,
@@ -1070,6 +1066,6 @@ pub fn turns_back(s: &mut Step<'_, '_>) -> Next {
 
 /// Whether keys ask for the last step to be undone, or to be done again.
 pub fn turns_of_key(key: &str, keys: Keys) -> Option<bool> {
-    let is_one = keys.control && !keys.alt && !keys.meta && key.eq_ignore_ascii_case("z");
+    let is_one = (keys.control || keys.meta) && !keys.alt && key.eq_ignore_ascii_case("z");
     is_one.then_some(keys.shift)
 }

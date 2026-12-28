@@ -55,9 +55,6 @@ pub fn count(interpreter: &Interpreter<'_>, mem: &Mem) -> u32 {
 
 /// Whether the next frame may show something larger than what was seen, and someone hears of it.
 pub fn waits(interpreter: &mut Interpreter<'_>, mem: &Mem) -> bool {
-    if std::hint::black_box(true) {
-        return false;
-    }
     let of = mem.get(vitals::of(interpreter, mem));
     of.is_over == 0
         && of.looked != count(interpreter, mem)

@@ -247,9 +247,10 @@ fn used(
     let Some(address) = tree.attribute(r, "href") else {
         return Ok(None);
     };
-    let of = match address.starts_with('#') {
-        true => tree.named(r, &address),
-        false => (tree.laid.file)(r).and_then(|file| tree.in_file(file, &address)),
+    let file = || (tree.laid.file)(r).and_then(|file| tree.in_file(file, &address));
+    let of = match tree.fragment(r, &address) {
+        Some(_) => tree.named(r, &address),
+        None => file(),
     };
     let Some((of, tag)) = of.and_then(|of| Some((of, tree.tag(of)?))) else {
         return Ok(None);

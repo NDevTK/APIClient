@@ -519,7 +519,7 @@ fn changes(mem: &Mem, of: &Collection, filter: Filter) -> u32 {
         Filter::Static | Filter::Children | Filter::ChildElements | Filter::All => false,
         Filter::Qualified | Filter::Named | Filter::HtmlChildren | Filter::Rows => false,
         Filter::Document => false,
-        Filter::Html => of.list.len() != 0,
+        Filter::Html => !of.list.is_empty(),
         Filter::Classes | Filter::ByName | Filter::Global | Filter::DocumentNamed => true,
         // Which form a control is of, and which options are selected, are states as well.
         Filter::Options | Filter::Selected | Filter::Controls => {

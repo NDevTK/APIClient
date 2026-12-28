@@ -48,6 +48,7 @@ use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused, platform};
 use apiclient_view::surface::{ApiRow, Construct, FindingRow};
 use apiclient_window::Cursor;
+use apiclient_window::clipboard::{self, Selection, Stamp};
 use csp::permissions::{Inherited, Policy as Permissions, To};
 use csp::sandbox::Flags;
 use fetch_metadata::{Origin, potentially_trustworthy};
@@ -540,8 +541,25 @@ pub struct Solving {
     hand: VecDeque<Passing>,
     held: Option<Held>,
     picker: Option<Picker>,
-    /// What the browser does by the keys that pages were given last, by the page and the key's `act`, where the page has no use for them.
-    keys: VecDeque<(PageId, u32, Command)>,
+    keys: VecDeque<GivenKey>,
+}
+
+/// What hears the keys that the person presses in the tab of this document: the page, and there a window or a picker's document.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Hearer {
+    tab: Root,
+    page: PageId,
+    at: Result<Navigable, Document>,
+}
+
+/// A key that a page was given, and what the browser does by it where the page has no use for it.
+struct GivenKey {
+    page: PageId,
+    act: u32,
+    command: Command,
+    /// When the person pressed it, and what the clipboard had then.
+    pressed: Instant,
+    clipboard: Stamp,
 }
 
 /// More keys than a page is behind with where it answers at all.
@@ -1701,10 +1719,26 @@ impl Solving {
         Some((page, of.outer_of(document)))
     }
 
-    /// The person pastes a text into the document of a tab: into that which has the focus there.
-    pub fn pastes(&mut self, root: Root, text: &str) {
-        let (id, _) = self.focused(root);
-        self.does(id, |renderer, at| renderer.pastes(DOCUMENT, at, text));
+    /// The person pastes a text into what has their keys.
+    pub fn pastes(&mut self, to: Hearer, text: &str) {
+        self.does(to.page, |renderer, at| renderer.pastes(DOCUMENT, at, text));
+    }
+
+    /// What has the keys in the tab of this document, where the document has them.
+    pub fn hearer(&self, tab: Root) -> Hearer {
+        let (page, at) = match self.picker_with_keys(tab) {
+            Some((page, picker)) => (page, Err(picker)),
+            None => {
+                let (page, window) = self.focused(tab);
+                (page, Ok(window))
+            }
+        };
+        Hearer { tab, page, at }
+    }
+
+    /// Something else has the keys now: what a page says of those that it was given before does nothing any more.
+    pub fn forgets_keys(&mut self) {
+        self.keys.clear();
     }
 
     /// A key of the person's in the tab of this document goes to the one that has the focus. `or`: what the browser does by it where no page has a use
@@ -1714,12 +1748,10 @@ impl Solving {
         let act = self.acts_at;
         key.act = act;
         let input = Input::Key { key };
-        let (page, is_taken) = match self.picker_with_keys(root) {
-            Some((page, picker)) => (page, self.tells(page, picker, input)),
-            None => {
-                let (page, window) = self.focused(root);
-                (page, self.person_at(page, (window, DOCUMENT), input))
-            }
+        let Hearer { page, at, .. } = self.hearer(root);
+        let is_taken = match at {
+            Err(picker) => self.tells(page, picker, input),
+            Ok(window) => self.person_at(page, (window, DOCUMENT), input),
         };
         if !is_taken {
             return or;
@@ -1727,15 +1759,28 @@ impl Solving {
         if self.keys.len() == KEYS {
             self.keys.pop_front();
         }
-        self.keys.extend(or.map(|or| (page, act, or)));
+        self.keys.extend(or.map(|command| GivenKey {
+            page,
+            act,
+            command,
+            pressed: Instant::now(),
+            clipboard: match command {
+                Command::Paste => clipboard::stamp(Selection::Clipboard),
+                _ => Stamp::default(),
+            },
+        }));
         None
     }
 
-    /// The page leaves the key of this number. What the browser does by it, where it was given that one. Those before it are held back.
-    pub fn leaves_key(&mut self, page: PageId, act: u32) -> Option<Command> {
-        let is_it = |of: &(PageId, u32, Command)| (of.0, of.1) == (page, act);
-        let found = self.keys.iter().find(|of| is_it(of)).map(|of| of.2);
-        self.keys.retain(|of| of.0 != page || of.1 > act);
+    /// The page leaves the key of this number. What the browser does by it, and what the clipboard had when it was pressed, where the page was
+    /// given that one and what has the keys was the same all the time: see `forgets_keys`. A page that says so later than the act is the
+    /// person's is not heard. Those before it are held back.
+    pub fn leaves_key(&mut self, page: PageId, act: u32) -> Option<(Command, Stamp)> {
+        let is_it = |of: &&GivenKey| (of.page, of.act) == (page, act);
+        let found = self.keys.iter().find(is_it);
+        let found = found.filter(|of| of.pressed.elapsed() < ACTIVE);
+        let found = found.map(|of| (of.command, of.clipboard));
+        self.keys.retain(|of| of.page != page || of.act > act);
         found
     }
 
