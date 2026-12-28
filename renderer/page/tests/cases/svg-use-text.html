@@ -1,0 +1,8 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<style>body { margin: 0 } svg { display: block }</style>
+<svg width="300" height="100"><use id="word" href="words.svg?20#word" /><use id="both" href="words.svg?20#both" x="10" style="font: 20px/1 Ahem" /><defs><text id="own" y="30">own</text></defs><use id="mine" href="#own" style="font: 30px/1 Ahem" /></svg>
+<script>
+  const box = (id) => { const { x, y, width, height } = document.getElementById(id).getBBox(); return [x, y, width, height].map((v) => +v.toFixed(2)).join(); };
+  addEventListener('load', () => setTimeout(() => { for (const id of ['word', 'both', 'mine']) print(id, box(id)); print(document.elementFromPoint(25, 18).id); }, 100));
+</script>

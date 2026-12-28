@@ -4,7 +4,7 @@
 //! On macOS (chrome/browser/global_keyboard_shortcuts_mac.mm and the menu bar's keys) Command goes with the letters and digits of that table,
 //! and Ctrl with Tab, Page Up and Page Down alone. The page hears of each as it is.
 //!
-//! Residual. Not covered: Command with a comma, H, M and Q, which are the menu bar's, a second window, and the commands of what this browser does not have: bookmarks,
+//! Residual. Not covered: Command with a comma, H, M and Q, which are the menu bar's, and the commands of what this browser does not have: bookmarks,
 //! printing, saving a page, its source, the list of downloads. The next diff builds: each with the thing itself. Absence shows as: a key that does what
 //! the page does with it and nothing more.
 
@@ -15,6 +15,7 @@ use crate::zoom_levels::Zooms;
 /// What the browser does by a key, or by a place in one of its menus.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Command {
+    NewWindow,
     NewTab,
     CloseTab,
     CloseWindow,
@@ -32,6 +33,10 @@ pub enum Command {
     ReloadAnew,
     Stop,
     Location,
+    /// The address bar, for words that are looked for: IDC_FOCUS_SEARCH.
+    Search,
+    /// The list of the pages that were visited.
+    History,
     /// The text of the clipboard into what has the keys: the browser's part of an editing command, since no page reads that.
     Paste,
     /// The bar that finds words in the page, and its next place, or the one before.
@@ -73,6 +78,8 @@ impl Command {
             | (true, false, false, true, "BracketRight") => Command::Beside(1),
             (true, true, false, false, "KeyF") => Command::FullScreen,
             (true, false, true, false, "KeyI") => Command::Panel,
+            (true, false, true, false, "KeyF") => Command::Search,
+            (true, false, false, false, "KeyY") => Command::History,
             // Option writes signs, and Command goes with no key of a table where Ctrl does not stand for it.
             (_, _, true, _, _) | (true, true, ..) | (true, _, _, _, "Tab" | "F4" | "F5") => {
                 return None;
@@ -82,7 +89,9 @@ impl Command {
                 let mut key = key.clone();
                 key.modifiers.control = meta || control;
                 key.modifiers.meta = false;
-                return Command::by_table(&key);
+                // Those with a letter of their own there, whose letters here are the system's and the menu bar's.
+                let own = |of: &Command| !matches!(of, Command::Search | Command::History);
+                return Command::by_table(&key).filter(own);
             }
         };
         Some(own)
@@ -112,10 +121,13 @@ impl Command {
         };
         Some(match (control, alt, shift) {
             (true, false, false) => match (letter, code) {
+                ("n", _) => Command::NewWindow,
                 ("t", _) => Command::NewTab,
                 ("w", _) | (_, "F4") => Command::CloseTab,
                 ("r", _) => Command::Reload,
                 ("l", _) => Command::Location,
+                ("e" | "k", _) => Command::Search,
+                ("h", _) => Command::History,
                 ("v", _) => Command::Paste,
                 ("f", _) => Command::Find,
                 ("g", _) => Command::FindNext(true),
@@ -174,6 +186,7 @@ impl Command {
             Command::Panel => true,
             Command::FullScreen => is_full_screen,
             Command::NewTab
+            | Command::NewWindow
             | Command::CloseTab
             | Command::CloseWindow
             | Command::RestoreTab
@@ -231,6 +244,10 @@ mod tests {
             ("Alt+ArrowLeft", None),
             ("Cmd+Alt+ArrowRight", Some(Command::Beside(1))),
             ("Cmd+Alt+KeyI", Some(Command::Panel)),
+            ("Cmd+Alt+KeyF", Some(Command::Search)),
+            ("Cmd+KeyY", Some(Command::History)),
+            ("Cmd+KeyH", None),
+            ("Cmd+KeyK", None),
             ("Escape", Some(Command::Stop)),
             ("F5", None),
         ];
@@ -242,6 +259,7 @@ mod tests {
     #[test]
     fn a_key_does_what_it_does_in_chrome() {
         let all = [
+            ("Ctrl+KeyN", Some(Command::NewWindow)),
             ("Ctrl+KeyT", Some(Command::NewTab)),
             ("Ctrl+Shift+KeyT", Some(Command::RestoreTab)),
             ("Ctrl+F4", Some(Command::CloseTab)),
@@ -264,6 +282,9 @@ mod tests {
             ("ArrowLeft", None),
             ("Ctrl+Alt+KeyT", None),
             ("Shift+F11", None),
+            ("Ctrl+KeyK", Some(Command::Search)),
+            ("Ctrl+KeyE", Some(Command::Search)),
+            ("Ctrl+KeyH", Some(Command::History)),
             ("KeyT", None),
         ];
         for (chord, does) in all {

@@ -5,6 +5,7 @@
 
 use apiclient_net_stack::base::base64::base64_encode;
 use apiclient_net_stack::base::json::json_writer::quoted;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use apiclient_view::body::{ByteSpan, Composed, Encoding, Leaf, LeafKind, Node, NodeValue, Wire};
@@ -105,12 +106,9 @@ pub fn kind_word(leaf: &Leaf) -> &'static str {
     }
 }
 
-/// Where the parameter of a query begins whose value stands next in the address, with its sign.
-fn parameter(address: &str) -> Option<usize> {
-    let at = address.rfind(['?', '&', '/', '#'])?;
-    let is_one = address[at..].starts_with(['?', '&']) && address.ends_with('=');
-    is_one.then_some(at)
-}
+/// Where the part of the query begins that the page's own bytes began last, with its sign, in the address and in its template, or none where that
+/// is a part of the path or the fragment.
+type Begins = Option<(usize, usize)>;
 
 /// What a text is that stands for a value that is not known.
 fn mark_of(of: &Stands) -> Mark {
@@ -179,6 +177,44 @@ pub enum Payload {
     Bytes(Vec<u8>),
 }
 
+/// What a value is called after `name`, which the page chose as long as it liked and which stands once for each value.
+fn short(name: &str) -> &str {
+    const LONGEST: usize = 80;
+    name.char_indices()
+        .nth(LONGEST)
+        .map_or(name, |(end, _)| &name[..end])
+}
+
+/// The names of the inputs, each another.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+struct Names {
+    /// Of each name that was wanted, the one that each unknown has by it, and how many were tried.
+    wanted: HashMap<String, (HashMap<Unknown, String>, usize)>,
+    taken: HashSet<String>,
+}
+
+impl Names {
+    /// The name of the unknown where it is to be `wanted`, and whether it is a new one.
+    fn of(&mut self, wanted: &str, unknown: &Unknown) -> (String, bool) {
+        let wanted = short(wanted);
+        let (had, count) = self.wanted.entry(wanted.to_owned()).or_default();
+        if let Some(name) = had.get(unknown) {
+            return (name.clone(), false);
+        }
+        loop {
+            *count += 1;
+            let name = match *count {
+                1 => wanted.to_owned(),
+                k => format!("{wanted}-{k}"),
+            };
+            if self.taken.insert(name.clone()) {
+                had.insert(unknown.clone(), name.clone());
+                return (name, true);
+            }
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RequestText {
     pub method: String,
@@ -198,8 +234,7 @@ pub struct RequestText {
     pub adds: Option<Adds>,
     known: Mark,
     origin: String,
-    /// What each input was to be called and what it is, beside `inputs`.
-    asked: Vec<(String, Unknown)>,
+    names: Names,
 }
 
 /// `s` as it stands between a JSON string's quotes.
@@ -256,19 +291,11 @@ impl RequestText {
         unknown: &Unknown,
         make: impl FnOnce(String, String) -> Input,
     ) -> String {
-        let held = |(w, u): &(String, Unknown)| w == wanted && u == unknown;
-        if let Some(k) = self.asked.iter().position(held) {
-            return self.inputs[k].name.clone();
+        let (name, is_new) = self.names.of(wanted, unknown);
+        if is_new {
+            let from = plain_words::unknown(unknown, &self.origin);
+            self.inputs.push(make(name.clone(), from));
         }
-        let mut name = wanted.to_owned();
-        let mut k = 2;
-        while self.inputs.iter().any(|i| i.name == name) {
-            name = format!("{wanted}-{k}");
-            k += 1;
-        }
-        let from = plain_words::unknown(unknown, &self.origin);
-        self.inputs.push(make(name.clone(), from));
-        self.asked.push((wanted.to_owned(), unknown.clone()));
         name
     }
 
@@ -332,10 +359,11 @@ impl RequestText {
     fn name_of(&mut self, n: &Node, holder: &str) -> (Option<String>, String) {
         match &n.name {
             None => (None, holder.to_owned()),
-            Some(m) if m.spans.is_empty() => (Some(m.text.clone()), m.text.clone()),
+            Some(m) if m.spans.is_empty() => (Some(m.text.clone()), short(&m.text).to_owned()),
             Some(m) => {
                 let (s, _) = self.spans(&m.spans, "name", None, as_it_is);
-                (Some(s.clone()), s.trim_matches(['<', '>']).to_owned())
+                let called = short(s.trim_matches(['<', '>'])).to_owned();
+                (Some(s), called)
             }
         }
     }
@@ -779,7 +807,7 @@ impl RequestText {
         let sent = sent.map(|(_, v)| v).filter(|v| fits(&h.value, v));
         let (value, mut mark) = self.spans(&h.value, &h.name, None, as_it_is);
         if mark == Mark::Unknown {
-            for i in self.inputs.iter_mut().filter(|i| i.name == h.name) {
+            for i in self.inputs.iter_mut().filter(|i| i.name == short(&h.name)) {
                 i.example = sent.cloned();
             }
         }
@@ -799,19 +827,23 @@ impl RequestText {
         let mut part = "address";
         // What was before the parameter that was left out last.
         let mut cut: Option<char> = None;
+        let mut begins: Begins = None;
         for (k, s) in a.address.iter().enumerate() {
             if s.unknown.is_none() {
                 let own = s.text.as_deref().expect("the page's own part has a text");
-                let (sign, own) = match (cut.take(), own.strip_prefix('&')) {
-                    (Some(sign), Some(rest)) => (Some(sign), rest),
-                    _ => (None, own),
-                };
-                out.extend(sign);
-                template.extend(sign);
-                out.push_str(own);
-                template.push_str(own);
                 let named = |p: &&str| p.contains(char::is_alphanumeric);
-                part = own.rsplit('/').find(named).unwrap_or(part);
+                part = own.rsplit('/').find(named).map_or(part, short);
+                let sign = cut.take().filter(|_| own.starts_with('&'));
+                let own = match sign {
+                    Some(sign) => format!("{sign}{}", &own[1..]),
+                    None => own.to_owned(),
+                };
+                if let Some(at) = own.rfind(['?', '&', '/', '#']) {
+                    let is_one = own[at..].starts_with(['?', '&']);
+                    begins = is_one.then_some((out.len() + at, template.len() + at));
+                }
+                out.push_str(&own);
+                template.push_str(&own);
                 continue;
             }
             // Where nothing names it, it is called after the part of the path before it.
@@ -820,11 +852,12 @@ impl RequestText {
             let wanted = member.unwrap_or_else(|| format!("{part}-value"));
             let next = a.address.get(k + 1).and_then(|next| next.text.as_deref());
             let is_whole = next.is_none_or(|next| next.starts_with(['&', '#']));
-            let sign = parameter(&out).filter(|_| s.is_optional && s.text.is_none() && is_whole);
-            if let Some(at) = sign {
+            let is_value = out.ends_with('=') && template.ends_with('=');
+            let is_left_out = s.is_optional && s.text.is_none() && is_whole && is_value;
+            if let Some((at, in_template)) = begins.take_if(|_| is_left_out) {
                 cut = out[at..].chars().next();
                 out.truncate(at);
-                template.truncate(parameter(&template).expect("they are of the same parts"));
+                template.truncate(in_template);
                 self.leaves_out(wanted);
                 continue;
             }
@@ -879,7 +912,7 @@ impl RequestText {
             adds: None,
             known,
             origin: origin.to_owned(),
-            asked: Vec::new(),
+            names: Names::default(),
         }
     }
 
@@ -1394,6 +1427,34 @@ mod tests {
         assert_eq!(
             RequestText::new(&a).address,
             "https://a.test/api/users/<id>?limit=20"
+        );
+    }
+
+    /// A parameter is left out as a whole, whatever signs the names and the texts of its other parts have.
+    #[test]
+    fn a_parameter_of_several_parts_is_left_out() {
+        let mut a = record("text/plain", Encoding::Text, Vec::new());
+        a.body = None;
+        let hole = |called: &str, is_optional| Span {
+            unknown: Some(Unknown::default()),
+            called: Some(called.to_owned()),
+            stands: Some(Stands {
+                text: "x/y".to_owned(),
+                why: Why::Made,
+            }),
+            is_optional,
+            ..Span::default()
+        };
+        a.address = vec![
+            Span::own("/i?of="),
+            hole("a/b", false),
+            Span::own("="),
+            hole("c", true),
+        ];
+        let of = RequestText::new(&a);
+        assert_eq!(
+            (&of.address[..], &of.template[..]),
+            ("https://a.test/i", "/i")
         );
     }
 }

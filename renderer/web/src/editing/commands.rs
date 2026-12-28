@@ -1,16 +1,20 @@
 //! The commands that write in what is edited, as Blink's core/editing/commands of Chrome 159: each works on a `Draft`, and says where the
 //! selection is behind it. What is not here Chrome has and this does not do.
 //!
-//! Residual. Not covered: a table that the caret comes by, which Chrome selects first; `smart delete`, by which a word goes with a space beside
-//! it; and quotations of a mail. The next diffs build: those from delete_selection_command.cc and break_blockquote_command.cc. Absence shows
-//! as: a deletion before a table that does nothing.
+//! Residual. Not covered: the places of a caret before and behind a table, by which Chrome selects it first and takes a paragraph behind it out
+//! of its element; `smart delete`, by which a word goes with a space beside it; quotations of a mail; and the blocks that `display: contents` and
+//! an inline flex box or grid make of what is in them. The next diffs build: those from delete_selection_command.cc and
+//! break_blockquote_command.cc, and the boxes in `Draft::show`. Absence shows as: a deletion before a table that does nothing, and a text that
+//! goes into the flex box before it.
 
 use crate::editing::backspace::{backspace, delete};
 use crate::editing::draft::{Draft, Id, Meet, NO_BREAK_SPACE, New, Show, Spot, is_space};
-use crate::editing::style::{Styles, merged};
+use crate::editing::style::{Kinds, Prop, Styles, TEXT_PROPS, lines, merged};
+use renderer_layout::style::word;
+use std::collections::HashSet;
 
 /// What the element of a tab says.
-const TAB_STYLE: &str = "white-space:pre";
+pub const TAB_STYLE: &str = "white-space:pre";
 
 /// The paragraph that a new one is of its own, unless a page says another by `defaultParagraphSeparator`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,6 +39,8 @@ pub struct Command<'a> {
     pub separator: Separator,
     /// What the next text at the caret looks like where that is not as what is around it.
     pub typing: Styles,
+    /// The elements whose kinds it is to have where it is like them: `s`, and not the `strike` of the command.
+    pub kinds: Kinds,
     /// Whether that is by declarations: `styleWithCSS`.
     pub by_css: bool,
     /// Elements that go with what a command takes the look of, and the address of the link that it puts around a text.
@@ -62,6 +68,18 @@ const WHOLE: Deletes = Deletes {
     cleans: true,
     expands: true,
 };
+
+/// What a paragraph that goes into another block says of its spaces: on each of its nodes, or in a `span` around each where the host alone
+/// was around it.
+struct Spaces {
+    own: Option<String>,
+    outer: Option<String>,
+    /// They are the same in what holds the place that it goes to.
+    is_alike: bool,
+}
+
+/// Properties with their values.
+type Says = Vec<(&'static str, String)>;
 
 impl<'a> Command<'a> {
     pub fn is_caret(&self) -> bool {
@@ -93,7 +111,11 @@ impl<'a> Command<'a> {
             return;
         }
         let text = draft.text(id);
-        let is_blank = |unit: &u16| is_space(*unit) || *unit == NO_BREAK_SPACE;
+        let keeps_lines = draft.spaces(id).1;
+        let is_blank = |unit: &u16| match *unit {
+            0x0A => !keeps_lines,
+            unit => is_space(unit) || unit == NO_BREAK_SPACE,
+        };
         let (head, tail) = text.split_at(unit as usize);
         let before = head.iter().rev().take_while(|unit| is_blank(unit)).count();
         let behind = tail.iter().take_while(|unit| is_blank(unit)).count();
@@ -191,11 +213,20 @@ impl<'a> Command<'a> {
         let Some(start) = self.caret() else {
             return;
         };
-        let line = self.draft.break_at(start).filter(|(id, unit)| {
-            self.draft.is_start_of_paragraph(start) && self.draft.holds_open(*id, *unit)
-        });
+        // An inline host has no end of a block, by which Chrome knows such a break.
+        let is_open = |id: Id, unit| {
+            self.draft.is_start_of_paragraph(start)
+                && self.draft.holds_open(id, unit)
+                && !(self.draft.is_inline_host() && self.draft.block(id) == self.draft.host)
+        };
+        let line = self.draft.break_at(start);
+        let line = line.filter(|(id, unit)| is_open(*id, *unit));
         let mut at = self.draft.upstream(start);
         self.trims(&mut [&mut at]);
+        // What held spaces alone that went is no place any more.
+        if matches!(at, Spot::Text(id, _) if self.draft.length(id) == 0) {
+            at = self.draft.downstream(at);
+        }
         at = self.beside_tab(self.beside_link(at));
         if text == [0x09] && self.draft.spaces(self.draft.holder(at)).0 {
             let tab = self.draft.element("span");
@@ -232,21 +263,26 @@ impl<'a> Command<'a> {
                 self.collapses(end);
             }
         }
+        self.kinds.clear();
     }
 
     /// InsertTextCommand::PerformTrivialReplace: a text without spaces is put for what is selected of one text node, whose elements all stay.
     fn takes_place_of(&mut self, text: &[u16]) -> bool {
-        let (Spot::Text(id, from), Spot::Text(other, to)) = (self.at[0], self.at[1]) else {
+        let draft = &self.draft;
+        let at = [draft.downstream(self.at[0]), draft.upstream(self.at[1])];
+        let (Spot::Text(id, from), Spot::Text(other, to)) = (at[0], at[1]) else {
             return false;
         };
         let is_plain = text.iter().all(|unit| !is_space(*unit));
-        if id != other || from == to || !is_plain || self.beside_tab(self.at[0]) != self.at[0] {
+        if id != other || from >= to || !is_plain || self.beside_tab(at[0]) != at[0] {
             return false;
         }
-        let link = self.around(self.at[0], |draft, id| draft.is(id, &["a"]));
+        // A link of one letter could not be edited. As in Chrome that is seen only where the place that stands for its beginning is in it, which
+        // it is at the start of a paragraph.
+        let link = self.around(at[0], |draft, id| draft.is(id, &["a"]));
         if let Some(link) = link.filter(|_| text.len() == 1) {
-            let ends = [self.draft.start_of(link), self.draft.end_of(link)];
-            if (0..2).all(|i| self.draft.is_same(ends[i], self.at[i])) {
+            let ends = [draft.start_of(link), draft.end_of(link)];
+            if (0..2).all(|i| draft.canonical(ends[i]) == Some(at[i])) {
                 return false;
             }
         }
@@ -278,6 +314,13 @@ impl<'a> Command<'a> {
         }
     }
 
+    /// Whether a place between two nodes is beside a block that is not edited: a caret that goes from place to place passes both.
+    fn is_beside_island(&self, at: Spot) -> bool {
+        let is_one = |found: Option<(Meet, Spot)>| matches!(found, Some((Meet::Atom(id, _), _)) if self.draft.is_island(id));
+        let draft = &self.draft;
+        matches!(at, Spot::Gap(..)) && (is_one(draft.goes_back(at)) || is_one(draft.goes_on(at)))
+    }
+
     /// The first place at which a caret stands before another's.
     pub fn previous(&self, at: Spot) -> Option<Spot> {
         let draft = &self.draft;
@@ -289,10 +332,17 @@ impl<'a> Command<'a> {
                     let count = backspace(&text[..=unit as usize]) as u32;
                     return Some(Spot::Text(id, unit + 1 - count));
                 }
+                Meet::Atom(id, _) if draft.is_island(id) => {
+                    match draft.goes_back(before).map(|of| of.0) {
+                        Some(Meet::Unit(..) | Meet::Break(..)) => draft.canonical(before),
+                        _ => None,
+                    }
+                }
                 Meet::Atom(..) => return Some(before),
                 Meet::Break(id, unit) if !draft.holds_open(id, unit) => return Some(before),
                 _ => draft.canonical(before),
             };
+            let found = found.filter(|at| !self.is_beside_island(*at));
             if let Some(found) =
                 found.filter(|found| !draft.is_same(*found, at) && draft.is_before(*found, at))
             {
@@ -314,10 +364,17 @@ impl<'a> Command<'a> {
                     let count = delete(&text[unit as usize..]) as u32;
                     return Some(Spot::Text(id, unit + count));
                 }
+                Meet::Atom(id, _) if draft.is_island(id) => {
+                    match draft.goes_on(behind).map(|of| of.0) {
+                        Some(Meet::Unit(..) | Meet::Break(..)) => draft.canonical(behind),
+                        _ => None,
+                    }
+                }
                 Meet::Atom(..) => return Some(behind),
                 Meet::Break(id, unit) if !draft.holds_open(id, unit) => return Some(behind),
                 _ => draft.canonical(behind),
             };
+            let found = found.filter(|at| !self.is_beside_island(*at));
             if let Some(found) =
                 found.filter(|found| !draft.is_same(*found, at) && draft.is_before(at, *found))
             {
@@ -401,7 +458,8 @@ impl<'a> Command<'a> {
     fn empties(&mut self) -> bool {
         let host = self.draft.host;
         let kids = self.draft.kids(host);
-        if kids.is_empty() || matches!(kids[..], [one] if self.draft.show(one) == Show::Break) {
+        let is_line = matches!(kids[..], [one] if self.draft.show(one) == Show::Break);
+        if kids.is_empty() || is_line && !self.draft.is_inline_host() {
             return false;
         }
         for kid in kids {
@@ -452,12 +510,18 @@ impl<'a> Command<'a> {
     /// DeleteSelectionCommand.
     pub(super) fn deletes(&mut self, how: Deletes) {
         let given = self.draft.downstream(self.at[1]);
-        let is_in_host = self.draft.holder(given) == self.draft.host;
+        let is_in_host = self.draft.holder(given) == self.draft.host || self.draft.is_inline_host();
         let [start, end] = match how.expands {
             true => self.expands(self.at),
             false => self.at,
         };
         let draft = &self.draft;
+        // InitializeStartEnd: a rule that the selection ends before goes with it.
+        let rule = match end {
+            Spot::Gap(_, Some(id)) if draft.is(id, &["hr"]) => Some(id),
+            _ => None,
+        };
+        let end = rule.map_or(end, |id| draft.behind(id));
         let mut from = draft.upstream(start);
         let mut to = draft.downstream(end);
         let first = draft.downstream(start);
@@ -479,9 +543,9 @@ impl<'a> Command<'a> {
             _ => false,
         };
         let starts_empty = !is_line
-            && draft.break_at(from).is_some()
-            && draft.is_start_of_paragraph(from)
-            && !draft.is_end_of_block(from);
+            && matches!(draft.break_at(from), Some((id, None))
+                if draft.is_start_of_paragraph(from)
+                    && !(draft.is_start_of_block(from) && draft.is_end_of_block(draft.behind(id))));
         if is_line && let Some((id, None)) = draft.break_at(from) {
             self.draft.remove(id, &mut [&mut ending, &mut to]);
             return self.ends(ending);
@@ -492,11 +556,24 @@ impl<'a> Command<'a> {
         // SaveTypingStyleState: what is typed in place of it looks as its beginning did.
         let is_of_one = matches!((from, to), (Spot::Text(a, _), Spot::Text(b, _)) if a == b)
             && !is_whole_text(&self.draft, from, to);
-        let look = match is_of_one || self.draft.is_plain_text {
+        // ShouldNotInheritStyleFrom: what holds no text gives none.
+        let is_of_thing = matches!(
+            self.draft.goes_on(first),
+            Some((Meet::Atom(..) | Meet::Break(_, None), _))
+        );
+        let kinds = match is_of_thing || self.draft.is_plain_text {
+            true => Kinds::new(),
+            false => self.kinds_at(first),
+        };
+        let look = match is_of_one && kinds.is_empty() || is_of_thing || self.draft.is_plain_text {
             true => Styles::new(),
-            false => self.look(self.draft.downstream(start)),
+            false => self.look_of_typed(first),
         };
         let mut spaces = [self.space_before(from), self.space_behind(to)];
+        // What the end is told by.
+        let end_of = rule.unwrap_or(match to {
+            Spot::Text(id, _) | Spot::Gap(id, _) => id,
+        });
         let rows = [from, to].map(|at| self.around(at, |draft, id| draft.is(id, &["tr"])));
         self.takes_out(
             &mut from,
@@ -514,7 +591,7 @@ impl<'a> Command<'a> {
                 self.draft.replace(id, unit, 1, &[NO_BREAK_SPACE], &mut []);
             }
         }
-        if merges {
+        if merges && self.draft.is_there(end_of) {
             self.merges(from, to, &mut ending, starts_empty);
         }
         self.clears_rows(rows, &mut ending);
@@ -528,6 +605,10 @@ impl<'a> Command<'a> {
         }
         self.ends(ending);
         self.typing = self.unlike(look, ending);
+        self.kinds = match self.typing.is_empty() {
+            true => Kinds::new(),
+            false => kinds,
+        };
     }
 
     fn ends(&mut self, ending: Spot) {
@@ -638,7 +719,7 @@ impl<'a> Command<'a> {
                 for kid in self.draft.kids(id) {
                     self.draft.remove(kid, &mut places);
                 }
-                if self.draft.is_cell(id) {
+                if self.draft.is_cell(id) && !self.has_height(id) {
                     let line = self.draft.element("br");
                     self.draft.insert(line, Spot::Gap(id, None));
                 }
@@ -649,6 +730,18 @@ impl<'a> Command<'a> {
             }
             at = next.filter(|id| self.draft.is_there(*id));
         }
+    }
+
+    /// Whether a cell with nothing in it is as high as another of its row.
+    fn has_height(&self, cell: Id) -> bool {
+        let row = self
+            .draft
+            .parent(cell)
+            .filter(|id| self.draft.is(*id, &["tr"]));
+        let kids = row.map_or(Vec::new(), |row| self.draft.kids(row));
+        kids.into_iter().any(|id| {
+            self.draft.is_cell(id) && !self.draft.is_start_of_block(self.draft.end_of(id))
+        })
     }
 
     /// An inline box that has nothing any more goes.
@@ -719,7 +812,10 @@ impl<'a> Command<'a> {
         }
         if let Some(first) = there(self, first) {
             let behind = std::iter::successors(self.draft.next(first), |id| self.draft.next(*id));
-            rows.extend(behind.take_while(|id| Some(*id) != last));
+            // The two walks meet where both rows are left.
+            let behind = behind.take_while(|id| Some(*id) != last);
+            let known: HashSet<Id> = rows.iter().copied().collect();
+            rows.extend(behind.filter(|id| !known.contains(id)));
         }
         for row in rows {
             let is_at = self.draft.is_in(self.draft.holder(*ending), row);
@@ -755,7 +851,11 @@ impl<'a> Command<'a> {
         };
         let around = self.draft.block(self.draft.holder(from));
         let target = self.draft.canonical(from);
-        let is_gone = target.is_none_or(|at| !self.draft.is_in(self.draft.holder(at), around));
+        let is_gone = target.is_none_or(|at| {
+            let holder = self.draft.holder(at);
+            !self.draft.is_in(holder, around)
+                || holder == around && self.draft.first(holder).is_none()
+        });
         let is_other = target.is_some_and(|at| !self.draft.is_same(at, origin));
         let mut line = None;
         if is_gone || starts_empty && is_other {
@@ -838,15 +938,21 @@ impl<'a> Command<'a> {
             }
     }
 
-    /// The gap at a place among what is directly in a block around it: what holds the place is split where it is in the middle.
-    pub(super) fn splits_to(&mut self, at: Spot, block: Id) -> Option<Id> {
+    /// The gap at a place among what is directly in a block around it: what holds the place is split where it is in the middle, and these places
+    /// go with what is parted.
+    pub(super) fn splits_to(
+        &mut self,
+        at: Spot,
+        block: Id,
+        places: &mut [&mut Spot],
+    ) -> Option<Id> {
         let mut at = at;
         loop {
             at = match at {
                 Spot::Text(id, 0) => self.draft.before(id),
                 Spot::Text(id, unit) if unit == self.draft.length(id) => self.draft.behind(id),
                 Spot::Text(id, unit) => {
-                    self.draft.split_text(id, unit);
+                    self.draft.split_text(id, unit, places);
                     self.draft.before(id)
                 }
                 Spot::Gap(id, next) if id == block => return next,
@@ -864,11 +970,22 @@ impl<'a> Command<'a> {
     pub(super) fn moves(&mut self, [start, end]: [Spot; 2], target: Spot) -> [Spot; 2] {
         let block = self.draft.block(self.draft.around(start));
         let look = self.look(start);
-        let before = self.previous(start);
-        let after = self.next(end);
-        let line = self.draft.break_at(end);
-        let stop = self.splits_to(end, block);
-        let first = self.splits_to(start, block);
+        // While the block is where it was.
+        let to_block = self.draft.block(self.draft.around(target));
+        let mut spaces = Spaces {
+            own: None,
+            outer: None,
+            is_alike: self.has_same_spaces(block, self.draft.around(target)),
+        };
+        let (mut before, mut after) = (self.previous(start), self.next(end));
+        // The two ends, and what else is told of by its place, may be in one text.
+        let (mut target, mut from, mut to) = (target, start, end);
+        let mut places: Vec<&mut Spot> = vec![&mut target, &mut from, &mut to];
+        places.extend(before.iter_mut().chain(after.iter_mut()));
+        let stop = self.splits_to(end, block, &mut places);
+        let start = *places[1];
+        let first = self.splits_to(start, block, &mut places);
+        let line = self.draft.break_at(to);
         let mut all = Vec::new();
         let mut at = first;
         while let Some(id) = at
@@ -881,18 +998,33 @@ impl<'a> Command<'a> {
         let is_unseen = |of: &Self, id: Id| of.draft.show(id) == Show::Nothing;
         let shown = all.iter().position(|id| !is_unseen(self, *id));
         all.drain(..shown.unwrap_or(0));
-        let first = all.first().and_then(|id| self.draft.previous(*id));
+        // HighestAncestorToWrapMarkup: an element around all of it stays behind, but for those that stand for a look.
+        const LOOKS: [&str; 8] = ["u", "s", "strike", "i", "em", "b", "strong", "a"];
+        let mut wraps: Vec<Id> = Vec::new();
+        while let [one] = all[..]
+            && self.draft.is_element(one)
+            && self.draft.show(one) == Show::Inline
+            && !self.draft.is(one, &LOOKS)
+            && self.draft.first(one).is_some()
+        {
+            wraps.insert(0, one);
+            all = self.draft.kids(one);
+        }
+        let first = wraps.last().or(all.first());
+        let first = first.and_then(|id| self.draft.previous(*id));
         let ahead: Vec<Id> = std::iter::successors(first, |id| self.draft.previous(*id)).collect();
         if ahead.iter().all(|id| is_unseen(self, *id)) {
             for id in ahead {
                 self.draft.remove(id, &mut []);
             }
         }
-        let (mut before, mut after) = (before, after);
-        let mut target = target;
         let mut places: Vec<&mut Spot> = vec![&mut target];
         places.extend(before.iter_mut().chain(after.iter_mut()));
-        for id in &all {
+        let says = self.says_around(&wraps, block, to_block);
+        let innermost = wraps.first().copied().unwrap_or(block);
+        spaces.own = self.spaces_of(innermost, to_block);
+        spaces.outer = self.spaces_of_host(innermost, to_block);
+        for id in all.iter().chain(wraps.last()) {
             self.draft.remove(*id, &mut places);
         }
         match line {
@@ -914,6 +1046,7 @@ impl<'a> Command<'a> {
                 let mut places: Vec<&mut Spot> = vec![&mut target];
                 places.extend(before.iter_mut().chain(after.iter_mut()));
                 self.unwraps_for(&mut at, &mut places);
+                self.draft.prune(self.draft.holder(at), &mut places);
             }
         }
         if self.draft.is_there(block) {
@@ -934,7 +1067,7 @@ impl<'a> Command<'a> {
                 self.draft.insert(new, before);
             }
         }
-        self.arrives(&all, (block, &look), target)
+        self.arrives(&all, (innermost, says, &look, &spaces), target)
     }
 
     fn unwraps_for(&mut self, at: &mut Spot, places: &mut [&mut Spot]) {
@@ -953,6 +1086,7 @@ impl<'a> Command<'a> {
                         **place = behind;
                     }
                 }
+                *at = Spot::Gap(parent, self.draft.next(id));
                 self.draft.unwrap(id, places);
             }
             id = parent;
@@ -960,7 +1094,12 @@ impl<'a> Command<'a> {
     }
 
     /// The nodes stand at the end of the paragraph that the place is in, and look as they did in the block that they come from.
-    fn arrives(&mut self, all: &[Id], (from, look): (Id, &Styles), target: Spot) -> [Spot; 2] {
+    fn arrives(
+        &mut self,
+        all: &[Id],
+        (from, says, look, spaces): (Id, Says, &Styles, &Spaces),
+        target: Spot,
+    ) -> [Spot; 2] {
         let line = self
             .draft
             .break_at(target)
@@ -968,31 +1107,44 @@ impl<'a> Command<'a> {
         let block = self.draft.block(self.draft.around(target));
         // In an element that gives them the look that they had they stay in that.
         let is_alike = self.look_around(target).is_some()
+            && spaces.is_alike
             && self.unlike(look.clone(), target).is_empty()
             && all
                 .iter()
                 .all(|id| self.draft.show(*id) != Show::Block && !self.draft.gives_look(*id));
         let gap = match is_alike {
             true => self.gap_at(target),
-            false => Spot::Gap(block, self.splits_to(target, block)),
+            false => Spot::Gap(block, self.splits_to(target, block, &mut [])),
         };
+        // What it would not have there.
+        let to = self.draft.around(gap);
+        let says = says.into_iter();
+        let says = says.filter(|(name, value)| self.draft.is_new_to(name, value, [from, to]));
+        let says = says.map(|(name, value)| format!("{name}: {value};"));
+        let says: Vec<String> = says.chain(spaces.own.clone()).collect();
+        let style = (!says.is_empty()).then(|| says.join(" "));
         let came: Vec<Id> = all.iter().flat_map(|id| self.elements(*id, *id)).collect();
         for id in came {
             self.draft.rewrites(id);
         }
         let mut last = None;
-        let style = self.style_of(from, block);
         for id in all {
-            match &style {
-                Some(style) if self.draft.is_text(*id) => {
-                    let around = self.draft.element("span");
-                    self.draft.insert(around, gap);
-                    self.draft.says(around, "style", Some(style.clone()));
-                    self.draft.insert(*id, Spot::Gap(around, None));
-                }
-                _ => self.draft.insert(*id, gap),
+            let id = *id;
+            let style_says = |of: &Self| of.draft.attribute(id, "style");
+            let has_own = style_says(self).is_some_and(|says| says.contains("white-space"));
+            if let Some(outer) = spaces.outer.as_ref().filter(|_| !has_own) {
+                let around = self.draft.element("span");
+                self.draft.insert(around, gap);
+                self.draft.says(around, "style", Some(outer.clone()));
+                self.draft.insert(id, Spot::Gap(around, None));
+            } else if let Some(style) = &style {
+                self.draft.insert(id, gap);
+                self.declares_for(id, style);
+            } else {
+                self.draft.insert(id, gap);
+                self.undresses_span(id);
             }
-            last = Some(*id);
+            last = Some(id);
         }
         let mut ending = target;
         let mut behind = last.map(|last| self.draft.end_of_content(self.draft.deepest(last)));
@@ -1036,38 +1188,117 @@ impl<'a> Command<'a> {
             Spot::Text(id, 0) => self.draft.before(id),
             Spot::Text(id, unit) if unit == self.draft.length(id) => self.draft.behind(id),
             Spot::Text(id, unit) => {
-                self.draft.split_text(id, unit);
+                self.draft.split_text(id, unit, &mut []);
                 self.draft.before(id)
             }
             at => at,
         }
     }
 
-    /// What the texts of a block have by its own `style` that they would not have in another.
-    fn style_of(&self, from: Id, to: Id) -> Option<String> {
-        const KEPT: [&str; 9] = [
-            "color",
-            "font-family",
-            "font-size",
-            "font-style",
-            "font-variant",
-            "font-weight",
-            "letter-spacing",
-            "line-height",
-            "text-transform",
-        ];
-        let is_alike = self.draft.attribute(from, "style") == self.draft.attribute(to, "style");
-        if from == to || is_alike || self.draft.is_in(to, from) {
+    /// CreateWrappingStyleForSerialization: what the texts of a block have by the `style` and the names of the elements around them, the innermost
+    /// first.
+    fn says_around(&self, inner: &[Id], from: Id, to: Id) -> Says {
+        let mut found = Says::new();
+        if from == to && inner.is_empty() {
+            return found;
+        }
+        for id in inner.iter().copied().chain(self.draft.path(from)) {
+            for (name, value) in self.draft.says_of_text(id) {
+                match found.iter_mut().find(|of| of.0 == name) {
+                    None => found.push((name, value)),
+                    Some(of) if name == Prop::Lines.name() => {
+                        if !lines(&of.1).any(|line| line == value) {
+                            of.1 = format!("{} {value}", of.1);
+                        }
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        found.sort_by_key(|of| TEXT_PROPS.iter().position(|name| *name == of.0));
+        found
+    }
+
+    /// An inline node has declarations of its own, or a `span` around it that has them where it is a text.
+    fn declares_for(&mut self, id: Id, style: &str) {
+        if self.draft.is_text(id) {
+            let around = self.draft.element("span");
+            self.draft.insert(around, self.draft.before(id));
+            self.draft.says(around, "style", Some(style.to_owned()));
+            self.draft.remove(id, &mut []);
+            self.draft.insert(id, Spot::Gap(around, None));
+        } else if self.draft.show(id) == Show::Inline {
+            let own = self.draft.attribute(id, "style");
+            let own = own.filter(|own| !own.is_empty());
+            let all = own.map_or_else(|| style.to_owned(), |own| format!("{own} {style}"));
+            self.draft.says(id, "style", Some(all));
+        }
+    }
+
+    /// RemoveRedundantStylesAndKeepStyleSpanInline: a `span` that is there for its style goes where elements are in it, which have that then.
+    fn undresses_span(&mut self, id: Id) {
+        let names = self.draft.attribute_names(id);
+        let kids = self.draft.kids(id);
+        if !self.draft.is(id, &["span"])
+            || names != ["style"]
+            || kids.iter().all(|id| self.draft.is_text(*id))
+        {
+            return;
+        }
+        let style = self.draft.attribute(id, "style").expect("it has one");
+        self.draft.unwrap(id, &mut []);
+        for kid in kids {
+            self.declares_for(kid, &style);
+        }
+    }
+
+    /// How the spaces and the lines of an element's texts are kept: the two halves of `white-space`.
+    fn spaces_in(&self, id: Id) -> Option<[String; 2]> {
+        let style = self.draft.computed(id)?;
+        Some(["white-space-collapse", "text-wrap-mode"].map(|name| word(&style, name).to_owned()))
+    }
+
+    fn has_same_spaces(&self, one: Id, other: Id) -> bool {
+        self.spaces_in(one) == self.spaces_in(other)
+    }
+
+    /// What spaces a text of the host itself has, where they are something else in the block that it goes to.
+    fn spaces_of_host(&self, from: Id, to: Id) -> Option<String> {
+        let own = self.spaces_in(from)?;
+        let is_plain = own[0] == "collapse" && own[1] == "wrap";
+        // As in Chrome 159 a `pre` itself gives them its own.
+        let is_pre = self.draft.is(to, &["pre"]);
+        let is_one = from == self.draft.host && from != to && is_plain && !is_pre;
+        (is_one && !self.has_same_spaces(from, to)).then(|| "white-space: normal".to_owned())
+    }
+
+    /// What spaces are in a block by what a page says of it or of one around it, where they are something else in the other: `pre` alone says
+    /// nothing, as its name goes with what is in it.
+    fn spaces_of(&self, from: Id, to: Id) -> Option<String> {
+        let draft = &self.draft;
+        if self.has_same_spaces(from, to) {
             return None;
         }
-        let said = self.draft.attribute(from, "style")?;
-        let own = said.split(';').filter_map(|one| one.split_once(':'));
-        let own = own.map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim()));
-        let kept: Vec<String> = own
-            .filter(|(name, _)| KEPT.contains(&&name[..]))
-            .map(|(name, value)| format!("{name}: {value};"))
-            .collect();
-        (!kept.is_empty()).then(|| kept.join(" "))
+        let own = self.spaces_in(from)?;
+        let says = |id: Id| {
+            let own = draft.attribute(id, "style");
+            let parent = draft.parent(id);
+            own.is_some_and(|own| own.contains("white-space"))
+                || !parent.is_some_and(|parent| self.has_same_spaces(id, parent))
+        };
+        let by = std::iter::successors(Some(from), |id| draft.parent(*id)).find(|id| says(*id))?;
+        if draft.is(by, &["pre", "listing", "xmp"]) || draft.is_in(to, by) {
+            return None;
+        }
+        let word = match [&own[0][..], &own[1][..]] {
+            ["collapse", "wrap"] => "normal",
+            ["collapse", _] => "nowrap",
+            ["preserve-breaks", "wrap"] => "pre-line",
+            ["preserve", "wrap"] => "pre-wrap",
+            ["preserve", _] => "pre",
+            _ => return None,
+        };
+        Some(format!("white-space: {word};"))
     }
 
     /// ShouldUseBreakElement: a `br`, or a line feed in what keeps those and has no elements.
@@ -1206,8 +1437,21 @@ impl<'a> Command<'a> {
 
     /// The elements between a node and a block around it, the nearest first.
     fn between(&self, from: Spot, block: Id) -> Vec<Id> {
-        let path = self.draft.path(self.draft.around(from));
-        path.into_iter().take_while(|id| *id != block).collect()
+        let path = self.draft.path(self.draft.around(from)).into_iter();
+        // GetAncestorsInsideBlock: beside a link the element that has it is where the place is, and none around it.
+        let is_beside = |id: Id| self.draft.is(id, &["a"]);
+        let skipped = match from {
+            Spot::Gap(id, next) => {
+                let beside = match next {
+                    Some(next) => self.draft.previous(next),
+                    None => self.draft.last(id),
+                };
+                usize::from([next, beside].into_iter().flatten().any(is_beside))
+            }
+            Spot::Text(..) => 0,
+        };
+        let path = path.take_while(|id| *id != block);
+        path.skip(skipped).collect()
     }
 
     /// The same elements once more, one in the other, in a new block. The innermost.
@@ -1238,7 +1482,8 @@ impl<'a> Command<'a> {
         let host = self.draft.host;
         let block = self.draft.block(self.draft.around(at));
         let item = self.around(at, |draft, id| {
-            id != host && draft.parent(id).is_some_and(|id| draft.is_list(id))
+            let is_list = |id| draft.is_list(id) || draft.is(id, &["dl"]);
+            id != host && draft.parent(id).is_some_and(is_list)
         });
         let is_apart = matches!(self.draft.goes_back(at), Some((Meet::Atom(id, true), _)) if self.draft.is(id, &["hr"]));
         let is_line = self.is_of_phrases(host)
@@ -1249,7 +1494,9 @@ impl<'a> Command<'a> {
         if is_line {
             return self.insert_line_break();
         }
-        let at = self.beside_link(at);
+        let beside = self.beside_link(at);
+        let is_beside = beside != at;
+        let at = beside;
         if self.breaks_out_of_item(at) {
             return;
         }
@@ -1259,6 +1506,11 @@ impl<'a> Command<'a> {
             && !self.draft.is_plain_text
         {
             self.typing = merged(self.look(at), std::mem::take(&mut self.typing));
+            self.kinds.clear();
+        }
+        // As in Chrome 159 a last line behind a link begins without its look.
+        if is_beside && self.draft.is_end_of_block(at) {
+            self.typing.clear();
         }
         self.breaks(at, block, item, is_plain);
         let typing = std::mem::take(&mut self.typing);
@@ -1361,7 +1613,7 @@ impl<'a> Command<'a> {
         if let Some(Spot::Text(id, unit)) = self.space_before(at) {
             self.draft.replace(id, unit, 1, &[NO_BREAK_SPACE], &mut []);
         }
-        let first = self.splits_to(at, block);
+        let first = self.splits_to(at, block, &mut []);
         let mut rest = Vec::new();
         let mut next = first;
         while let Some(id) = next {
@@ -1374,13 +1626,6 @@ impl<'a> Command<'a> {
             let around = self.draft.copy(item);
             self.draft.insert(around, self.draft.behind(item));
             self.draft.insert(new, Spot::Gap(around, None));
-            // What stands behind the paragraph in its item goes along.
-            let mut next = self.draft.next(block);
-            while let Some(id) = next {
-                next = self.draft.next(id);
-                self.draft.remove(id, &mut []);
-                self.draft.insert(id, Spot::Gap(around, None));
-            }
         } else {
             self.draft.insert(new, self.draft.behind(block));
         }

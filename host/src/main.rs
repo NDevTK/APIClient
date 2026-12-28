@@ -9,6 +9,7 @@
 mod accelerators;
 mod answer_record;
 mod backdrop;
+mod browser_list;
 mod compose;
 mod confirmation;
 mod context_menu;
@@ -16,6 +17,7 @@ mod data_url;
 mod download_box;
 mod download_name;
 mod downloads;
+mod edit_line;
 mod egress_list;
 mod embedder_policy;
 mod embeds;
@@ -26,6 +28,8 @@ mod find_bar;
 mod font_service;
 mod gap_list;
 mod grant_store;
+mod history_page;
+mod history_store;
 mod lettering;
 mod navigation_controller;
 mod opener_policy;
@@ -53,9 +57,12 @@ mod record_row;
 mod request_text;
 mod row_parts;
 mod screen;
+mod search_engine;
 mod send_form;
 mod session;
+mod session_store;
 mod solving;
+mod suggestions;
 mod tab_icon;
 mod tab_strip_model;
 mod text_edit;
@@ -69,6 +76,7 @@ mod wire_body;
 mod zoom_levels;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
@@ -76,8 +84,11 @@ use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
 use apiclient_zone::record_store::RecordStore;
 
+use history_store::HistoryStore;
 use process_singleton::{Asked, ProcessSingleton};
+use search_engine::SearchEngine;
 use session::Session;
+use session_store::SessionStore;
 
 /// The value of an option of the command line.
 fn option(name: &str) -> Option<String> {
@@ -192,20 +203,14 @@ fn profile_once_free(window: bool) -> Option<ProcessSingleton> {
 /// The switch that opens a window with no screen.
 const SCRIPT: &str = "--scripted-window";
 
-/// The host's window, a platform's or a `script`'s, until its loop ends.
-fn open_window<S: apiclient_window::Shell>(
+/// The host's windows, a platform's or a `script`'s, until the last of them closed.
+fn run_windows(
     script: Option<Box<dyn std::io::BufRead + Send>>,
-    make: impl FnOnce(apiclient_window::Waker) -> S,
+    begin: impl FnOnce(apiclient_window::Windows<ui::Ui>),
 ) {
     match script {
-        Some(s) => apiclient_window::run_scripted(s, window_size(), make),
-        None => apiclient_window::run(
-            apiclient_window::Spec {
-                title: "APIClient".to_owned(),
-                size: window_size(),
-            },
-            make,
-        ),
+        Some(s) => apiclient_window::run_scripted(s, begin),
+        None => apiclient_window::run(begin),
     }
 }
 
@@ -229,11 +234,17 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
     let kept = panel_width::PanelWidth::at(&width);
     let (width, is_panel_open) = (kept.read(), panel_opens(&kept));
     let mut zone = None;
-    open_window(script, |waker| {
+    let spec = apiclient_window::Spec {
+        title: "APIClient".to_owned(),
+        at: None,
+        size: window_size(),
+    };
+    let session = |waker: apiclient_window::Waker, system| {
         let closer = waker.clone();
-        let (ui, link, confirm) = ui::ends(waker, width, is_panel_open);
+        let rests = Arc::<quit_watch::Rests>::default();
+        let (ui, link, confirm) = ui::ends(waker, rests.clone(), (width, is_panel_open, false));
         let session = move || {
-            host_main(Some((link, confirm)), held);
+            host_main(Some(((link, confirm), (system, rests))), held);
             // A session that never began has not closed it.
             closer.close();
         };
@@ -244,6 +255,10 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
                 .expect("the OS refused the zone's thread"),
         );
         ui
+    };
+    run_windows(script, |windows| {
+        let system = windows.clone();
+        windows.open(spec, |waker| session(waker, system));
     });
     let zone = zone.expect("the window's loop made the zone's thread");
     zone.join()
@@ -351,15 +366,21 @@ pub fn refused(r: &Refused) -> ! {
     std::process::exit(1);
 }
 
-const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--window-size=<width>,<height>] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
+const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> --seed <url> [--window | --scripted-window <script | ->] [--window-size=<width>,<height>] [--restore-last-session] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
+
+/// What opens another window, and when the zone's thread rests.
+type Windowed = (apiclient_window::Windows<ui::Ui>, Arc<quit_watch::Rests>);
 
 /// `link`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where it has it
 /// already.
-fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessSingleton>) {
+fn host_main(
+    link: Option<((ui::Link, panel::ConfirmLink), Windowed)>,
+    held: Option<ProcessSingleton>,
+) {
     // Nothing starts where no sandbox can: the refusal names what the system withholds.
     apiclient_sandbox::available().unwrap_or_else(|r| refused(&r));
     // What the host keeps across sessions is the profile's (profile.rs).
-    if let (None, Some((link, _))) = (&held, &link) {
+    if let (None, Some(((link, _), _))) = (&held, &link) {
         (link.say)("Waiting for the last window to save its session...");
     }
     let Some(singleton) = held.or_else(|| profile_once_free(link.is_some())) else {
@@ -394,7 +415,11 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
     let downloads = downloads.or_else(apiclient_sandbox::platform::downloads);
     let downloads = downloads.unwrap_or_else(|| Path::new(&dir).join("Downloads"));
     let zooms = zoom_levels::ZoomLevels::at(&profile.zoom_levels());
-    let mut session = Session::new(pump, net, zone, store, fonts, downloads, zooms);
+    let visited = HistoryStore::at(&profile.history(), history_store::now());
+    let windows = SessionStore::at(&profile.session());
+    let engine = SearchEngine::at(&profile.search_engine());
+    let kept = (zooms, visited, windows, engine);
+    let mut session = Session::new(pump, net, zone, store, fonts, downloads, kept);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {
         session.disable_solver();
@@ -404,10 +429,13 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
         session.disable_popup_blocking();
     }
     session.stand_on(singleton);
-    if let Some((link, confirm)) = link {
+    if let Some((link, own)) = link {
         let width = panel_width::PanelWidth::at(&profile.panel_width());
         let is_panel_open = panel_opens(&width);
-        session.show(link, confirm, (width, is_panel_open));
+        session.show(link, own, (width, is_panel_open));
+    }
+    if has("--restore-last-session") {
+        session.restores();
     }
     session.starts(seed);
     session.run();

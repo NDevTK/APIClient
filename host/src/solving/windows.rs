@@ -270,9 +270,14 @@ impl Windows {
         all
     }
 
-    /// Whether the renderer of this container's page said its window, so that another may have its document.
-    pub fn has(&self, container: PageId, window: Navigable) -> bool {
-        window.is_given_here() && self.of(container, window).is_some()
+    /// The window that this page knows by the number, where it is that of a frame in a document which the page shows: the one kind whose document its
+    /// renderer has a say in. Its own, those around it and those of tabs are none.
+    pub fn frame(&self, container: PageId, window: Navigable) -> Option<Id> {
+        let id = self
+            .at(container, window)
+            .filter(|_| window.is_given_here())?;
+        let around = self.all[&id].around?;
+        (self.all[&around].shown == Some(container)).then_some(id)
     }
 
     /// The document of this window, whose container is in a document of `container`, is to be another one.
@@ -689,6 +694,7 @@ impl Windows {
                         window: channel.number(id),
                         opener: openers,
                         name,
+                        popup: None,
                     });
                 };
                 // Those before it that the renderer does not know come later and stand where they are then.
@@ -956,6 +962,23 @@ mod tests {
     }
 
     #[test]
+    fn a_page_has_a_say_in_the_documents_of_its_own_frames_alone() {
+        let (mut windows, pages) = tab();
+        let name = (Navigable(9), Navigable::OWN, name("popup"));
+        windows.opened(pages[0], name).expect("a tab of its own");
+        let its = |window: Navigable| windows.frame(pages[0], window).is_some();
+        assert!([1, 2, 3].into_iter().map(Navigable).all(its));
+        // The tab that it opened, itself, one that nobody has said, and the frame of another page in the third of its own.
+        assert!(
+            ![Navigable(9), Navigable::OWN, Navigable(4), other(0)]
+                .into_iter()
+                .any(its)
+        );
+        // The window around another page is none of that one's.
+        assert!(windows.frame(pages[1], other(0)).is_none());
+    }
+
+    #[test]
     fn each_renderer_hears_of_the_windows_of_the_others() {
         let (mut windows, pages) = tab();
         let own = Navigable::OWN;
@@ -1190,6 +1213,7 @@ mod tests {
                 window,
                 opener: Some(Navigable(3)),
                 name: name("popup"),
+                popup: None,
             },
             shows(window, B),
         ];

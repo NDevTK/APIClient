@@ -2,9 +2,9 @@
 //! and with the one that opened its own. Each is one of `others`, without a container, and begins with an `about:blank` that is here.
 //!
 //! Residual. Not covered: a sandbox that a window would have from its opener, so a document in one that lacks `allow-popups-to-escape-sandbox`
-//! opens none; the size and the bars that the features ask for; and an activation by the person, which here is one of all tabs that this
-//! renderer has a document in. The next diff builds: the words of a sandbox at a tab, and its `popup`. Absence shows as: a sandboxed advertisement
-//! whose link does nothing, and `toolbar.visible` that is true in a small window.
+//! opens none; and an activation by the person, which here is one of all tabs that this
+//! renderer has a document in. The next diff builds: the words of a sandbox at a tab. Absence shows as: a sandboxed advertisement whose link
+//! does nothing.
 
 use crate::frames::{self, Frame};
 use crate::history;
@@ -16,8 +16,8 @@ use crate::root;
 use crate::storage;
 use crate::tasks;
 use crate::visibility;
-use crate::visit::{self, Happened};
-use crate::window;
+use crate::visit::{self, Bounds, Happened};
+use crate::{window, window_features};
 use csp::sandbox::Flags;
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::global;
@@ -27,7 +27,12 @@ use renderer_js::store::Name;
 
 /// §7.2.2.1 "window open steps", step 16, for a script of the realm that runs: a window of this name, whose opener is its own. None without an act
 /// of the person, which opens one: Chrome 159's PopupBlocker.
-pub fn opens(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> Option<Ref<Frame>> {
+pub fn opens(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    name: &str,
+    popup: Option<Bounds>,
+) -> Option<Ref<Frame>> {
     let opener = frames::current(interpreter, mem);
     let may = frames::flags(interpreter, mem).may_open_free();
     if !may || !window::may_open(interpreter, mem) {
@@ -38,6 +43,13 @@ pub fn opens(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> Op
     let frame = others::opens(interpreter, mem, (opener, name));
     let above = window::window(interpreter, mem);
     let sizes = window::sizes(interpreter, mem);
+    let sizes = match popup {
+        Some(bounds) => window_features::stands(sizes, bounds),
+        None => visit::Window {
+            is_popup: false,
+            ..sizes
+        },
+    };
     let realm = interpreter.another_realm(mem, global::WINDOW);
     frames::within(interpreter, mem, realm, |interpreter, mem| {
         let blank = Value::name(interpreter.store.name("about:blank").0);
@@ -58,6 +70,7 @@ pub fn opens(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) -> Op
             window,
             opener,
             name,
+            popup,
         };
         visit::happened(interpreter, mem, || Happened::Windows(opens));
     }

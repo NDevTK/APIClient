@@ -4,17 +4,17 @@ use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
 use apiclient_messages::visit::{
-    self as told, Area, Choice, DIALOG, Delta, Dialog, Did, Header, How, Input as Given, Item,
-    Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes, Zoom,
+    self as told, Area, Bounds, Choice, DIALOG, Delta, Dialog, Did, Disposition, Header, How,
+    Input as Given, Item, Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes, Zoom,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done, Edit,
-    Entry, Flags, Framing, Happened, Hints, How as Entered, Inherited, Input, Keys, Left,
-    Navigated, NavigationType, Noted, Pointer, Says, Sender, Sent, Sizes as Lengths, Timing, Typed,
-    Visit, Window, others,
+    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done,
+    Disposition as Stands, Edit, Entry, Flags, Framing, Happened, Hints, How as Entered, Inherited,
+    Input, Keys, Left, Navigated, NavigationType, Noted, Pointer, Says, Sender, Sent,
+    Sizes as Lengths, Timing, Typed, Visit, Window, others,
 };
 
 /// Units of UTF-16 of a text that a dialog shows, as in Chrome 159.
@@ -191,10 +191,14 @@ pub fn sizes(of: &Sizes) -> Window {
         view: size(&of.page),
         zoom: of.zoom.get(),
         scale: of.scale.get(),
-        outer: size(&of.whole),
+        bounds: renderer_solver::Bounds {
+            at: [of.whole.left, of.whole.top],
+            size: [of.whole.width, of.whole.height],
+        },
         screen: size(&of.screen),
         prefers_dark: of.owner.asks_dark,
         is_hidden: of.is_hidden,
+        is_popup: of.is_popup,
         owner: Framing {
             is_dark: of.owner.is_dark,
             has_bars: of.owner.has_bars,
@@ -234,6 +238,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             Choice::SelectsAll => Chosen::SelectsAll,
             Choice::OpensLink => Chosen::OpensLink,
             Choice::OpensImage => Chosen::OpensImage,
+            Choice::OpensLinkApart => Chosen::OpensLinkApart,
         }),
         Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
@@ -278,7 +283,9 @@ pub fn done(own: u32, input: &Given) -> Input {
             text: text.to_string(),
         },
         Given::Stands { .. } => unreachable!("the document takes it: `Document::stands`"),
-        Given::Chosen { .. } => unreachable!("the document takes it: `Document::person`"),
+        Given::Chosen { .. } | Given::Draws { .. } => {
+            unreachable!("the document takes it: `Document::person`")
+        }
         Given::Key { key } => Input::Key(Typed {
             act: key.act,
             is_down: key.is_down,
@@ -319,15 +326,27 @@ fn became(of: &Change) -> Became {
             window,
             opener,
             name,
+            popup: _,
         } => Became::Opens {
             window: window.0,
             opener: opener.map(|of| of.0),
             name: name.to_string(),
+            popup: None,
         },
         Change::Opener { window, opener } => Became::Opener {
             window: window.0,
             opener: opener.map(|of| of.0),
         },
+    }
+}
+
+fn bounds(of: &renderer_solver::Bounds) -> Bounds {
+    let ([left, top], [width, height]) = (of.at, of.size);
+    Bounds {
+        left,
+        top,
+        width,
+        height,
     }
 }
 
@@ -356,10 +375,12 @@ fn change(of: Became) -> Change {
             window,
             opener,
             name,
+            popup,
         } => Change::Opens {
             window: Navigable(window),
             opener: opener.map(Navigable),
             name: Str::cut(&name),
+            popup: popup.as_ref().map(bounds),
         },
         Became::Opener { window, opener } => Change::Opener {
             window: Navigable(window),
@@ -605,6 +626,9 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Copies(text) => Did::Copies {
             text: Str::new(text)?,
         },
+        Happened::Places(to) => Did::Places {
+            bounds: bounds(&to),
+        },
         Happened::Icon(address) => Did::Icon {
             address: Str::new(address)?,
         },
@@ -759,7 +783,12 @@ fn target(sent: Sent, aim: Aim) -> Option<Target> {
         },
         replaces: aim.replaces,
         window: Str::new(aim.window)?,
-        is_behind: aim.is_behind,
+        stands: match aim.stands {
+            Stands::Front => Disposition::Front,
+            Stands::Behind => Disposition::Behind,
+            Stands::Window => Disposition::Window,
+        },
+        popup: aim.popup.as_ref().map(bounds),
         policy: Str::new(aim.policy)?,
         download: match aim.download {
             Some(name) => Some(Str::new(name)?),

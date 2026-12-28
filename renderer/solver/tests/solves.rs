@@ -1896,3 +1896,26 @@ fn a_setting_that_a_text_covers_is_asked_for() {
         assert!(held.contains("\"admin\":"), "{held}");
     }
 }
+
+/// What comes of a text of JSON is no symbol and no object that the page had before, whatever the text is: React marks what it has not made yet
+/// with a symbol, and looks for that.
+#[test]
+fn a_value_of_json_is_nothing_that_the_page_has() {
+    let script = "const mark = Symbol(), own = {}, { of } = JSON.parse(unknown('s', '{}'));
+        print(of === mark || own === of || of == mark ? 'the same' : of === undefined ? 'none' : 'other');";
+    let (ends, _) = explore_for(script, 1000, 60);
+    let printed: std::collections::BTreeSet<String> =
+        ends.iter().map(|end| end.printed.join(" ")).collect();
+    let expected = ["", "none", "other"].map(str::to_owned);
+    assert_eq!(printed, expected.into());
+}
+
+/// §23.1.3.16 Array.prototype.includes ( searchElement [ , fromIndex ] ) of two values that nobody knows: they may be the same.
+#[test]
+fn a_list_may_have_what_is_looked_for_where_both_are_unknown() {
+    let script = "const { all, one } = JSON.parse(unknown('s', '{\"all\": [1]}')); print(all.includes(one) ? 'has' : 'lacks');";
+    let (ends, _) = explore_for(script, 1000, 80);
+    let has = |text: &str| ends.iter().any(|end| end.printed == [text]);
+    assert!(has("has") && has("lacks"));
+    assert!(ends.iter().all(|end| end.gap.is_none()));
+}

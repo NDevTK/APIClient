@@ -8,11 +8,13 @@ use raster::path::{Area, Rect};
 
 use crate::download_box;
 use crate::downloads;
+use crate::edit_line::{EditLine, Field};
 use crate::find_bar;
 use crate::lettering::{Sheet, plain};
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
 use crate::solving::Root;
+use crate::suggestions;
 use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
@@ -27,6 +29,10 @@ pub struct Shown {
     pub front: Option<Root>,
     /// The address as the person edits it; None while they do not.
     pub editing: Option<TextEdit>,
+    /// It is words that are looked for, by the engine of this name, or by one that is still to be chosen.
+    pub search: Option<String>,
+    /// What is proposed for that.
+    pub suggestions: Option<suggestions::Shown>,
     pub can_back: bool,
     pub can_forward: bool,
     /// What stands in the page's area.
@@ -37,6 +43,8 @@ pub struct Shown {
     pub is_panel_open: bool,
     /// The window has the whole screen, and the page all of it.
     pub is_full: bool,
+    /// It is a popup, whose page has nothing above it but its address.
+    pub is_popup: bool,
     /// Whether its process ended and is not started again by itself.
     pub is_panel_gone: bool,
     /// What the page asks the person.
@@ -82,6 +90,8 @@ pub enum Page {
     None,
     /// It runs, or has run.
     Runs,
+    /// The list of the pages that the person visited.
+    History,
     /// Its renderer ended before its work was done.
     Crashed,
     /// Why the address shows none.
@@ -96,6 +106,8 @@ pub enum Act {
     Reload,
     Stop,
     Address,
+    /// Goes where a row of what is proposed below the address leads.
+    Suggestion(usize),
     Tab(TabId),
     CloseTab(TabId),
     NewTab,
@@ -103,8 +115,8 @@ pub enum Act {
     Zoom(Zooms),
     /// Opens or closes the solver panel, as F12 does.
     TogglePanel,
-    /// Ends the download of this number, or takes the line of one that is over away.
-    EndsDownload(u32),
+    /// Ends the download of this number, or takes the line of one that is over away, or that of a text that was copied.
+    EndsLine(Option<u32>),
     /// Acts in the bar that finds words.
     Find(find_bar::Part),
     /// Answers the dialog over the page, by OK or not.
@@ -137,6 +149,28 @@ pub fn panel_width(window: f64, wanted: Option<f64>) -> f64 {
     wanted.clamp(LEAST_WIDTH.min(most), most)
 }
 
+/// What the window has above its page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Above {
+    /// The tabs and the toolbar.
+    #[default]
+    Tabs,
+    /// The page's address.
+    Address,
+    /// It has the whole screen.
+    Nothing,
+}
+
+impl Shown {
+    pub fn above(&self) -> Above {
+        match (self.is_full, self.is_popup) {
+            (true, _) => Above::Nothing,
+            (false, true) => Above::Address,
+            (false, false) => Above::Tabs,
+        }
+    }
+}
+
 /// Where the parts of a window are, in its pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Parts {
@@ -152,11 +186,11 @@ pub struct Parts {
 }
 
 impl Parts {
-    /// Of a window whose panel the person gave this width. `is_full`: it has the whole screen, and neither the tabs nor the toolbar are seen.
+    /// Of a window whose panel the person gave this width.
     ///
     /// Residual. Not covered: Chrome's words on how to leave it, which stand over the page for a while. The next diff builds: them, over the page as a
     /// dialog is. Absence shows as: a person who does not know of F11.
-    pub fn of([width, height]: [u32; 2], scale: f64, wanted: Option<f64>, is_full: bool) -> Parts {
+    pub fn of([width, height]: [u32; 2], scale: f64, wanted: Option<f64>, above: Above) -> Parts {
         let panel = panel_width(f64::from(width) / scale, wanted) * scale;
         let line = (scale.round() as u32).max(1);
         let edge = (f64::from(width) - panel).round().max(0.0) as u32;
@@ -164,10 +198,7 @@ impl Parts {
             width,
             height,
             scale,
-            top: match is_full {
-                true => 0,
-                false => toolbar::height(scale).min(height),
-            },
+            top: toolbar::height(above, scale).min(height),
             edge: edge.saturating_sub(line),
             line,
         }
@@ -219,10 +250,12 @@ pub struct Screen {
     parts: Parts,
     /// The places of the toolbar.
     bar: toolbar::Places,
+    address: Option<EditLine>,
     sheet: Sheet,
     dialog: Option<page_dialog::Layout>,
     downloads: Option<download_box::Layout>,
     find: Option<find_bar::Layout>,
+    suggestions: Option<suggestions::Layout>,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
 }
@@ -230,14 +263,16 @@ pub struct Screen {
 impl Screen {
     pub fn of(shown: &Shown, parts: Parts) -> Screen {
         let mut sheet = Sheet::default();
-        let bar = toolbar::lay_out(shown, parts.width, parts.scale, &mut sheet);
+        let (bar, address) = toolbar::lay_out(shown, parts.width, parts.scale, &mut sheet);
         let mut screen = Screen {
             parts,
             bar,
+            address,
             sheet,
             dialog: None,
             downloads: None,
             find: None,
+            suggestions: None,
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
@@ -254,9 +289,14 @@ impl Screen {
             width: page.width.saturating_sub(beside),
             ..page
         };
+        let mut bar = screen.bar.iter();
+        let below = bar.find(|(_, act)| *act == Act::Address);
+        let suggestions = shown.suggestions.as_ref().zip(below);
+        screen.suggestions =
+            suggestions.map(|(of, (area, _))| suggestions::Layout::of(of, *area, parts.scale));
         screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale));
         let (title, said) = match &shown.page {
-            Page::None | Page::Runs => ("", String::new()),
+            Page::None | Page::Runs | Page::History => ("", String::new()),
             Page::Crashed => (
                 "This page stopped",
                 "The process that ran it ended. Reload to try again.".to_owned(),
@@ -305,14 +345,16 @@ impl Screen {
 
     /// What the person's act at this window pixel asks.
     pub fn at(&self, (x, y): (f64, f64)) -> Option<Act> {
+        let suggestions = self.suggestions.as_ref();
+        if let Some(suggestions) = suggestions.filter(|of| of.holds((x, y))) {
+            return suggestions.at((x, y)).map(Act::Suggestion);
+        }
         if let Some(find) = self.find.as_ref().filter(|of| of.holds((x, y))) {
             return find.at((x, y)).map(Act::Find);
         }
         if self.is_over_page((x, y)) {
             let downloads = self.downloads.as_ref();
-            return downloads
-                .and_then(|of| of.at((x, y)))
-                .map(Act::EndsDownload);
+            return downloads.and_then(|of| of.at((x, y))).map(Act::EndsLine);
         }
         match self.dialog.as_ref().and_then(|of| of.at((x, y))) {
             Some(Part::Button(is_ok)) => return Some(Act::Answers(is_ok)),
@@ -329,19 +371,41 @@ impl Screen {
         on.map(|(_, act)| *act)
     }
 
+    /// The line that the person writes in at this window pixel.
+    pub fn field_at(&self, at: (f64, f64)) -> Option<Field> {
+        match self.at(at)? {
+            Act::Address => Some(Field::Address),
+            Act::Find(find_bar::Part::Field) => Some(Field::Find),
+            Act::DialogField(place) => Some(Field::Dialog(place)),
+            _ => None,
+        }
+    }
+
+    /// Which char of its text is there.
+    pub fn char_at(&self, field: Field, x: f64) -> Option<usize> {
+        let dialog = self.dialog.iter().flat_map(|of| &of.lines);
+        let find = self.find.iter().filter_map(|of| of.line.as_ref());
+        let mut all = self.address.iter().chain(find).chain(dialog);
+        Some(all.find(|of| of.field == field)?.at(x))
+    }
+
     pub fn has_dialog(&self) -> bool {
         self.dialog.is_some()
     }
 
     /// Whether something of the browser's own stands over the page.
     pub fn covers(&self) -> bool {
-        self.dialog.is_some() || self.downloads.is_some() || self.find.is_some()
+        self.dialog.is_some()
+            || self.downloads.is_some()
+            || self.find.is_some()
+            || self.suggestions.is_some()
     }
 
     /// Whether what is at this place over the page hears nothing of the page's.
     pub fn is_over_page(&self, at: (f64, f64)) -> bool {
         self.downloads.as_ref().is_some_and(|of| of.holds(at))
             || self.find.as_ref().is_some_and(|of| of.holds(at))
+            || self.suggestions.as_ref().is_some_and(|of| of.holds(at))
     }
 
     /// Draws what stands over the page over what is there.
@@ -354,6 +418,9 @@ impl Screen {
         }
         if let Some(find) = &self.find {
             find.paint(target, self.parts.width);
+        }
+        if let Some(suggestions) = &self.suggestions {
+            suggestions.paint(target, self.parts.width);
         }
     }
 
@@ -390,12 +457,13 @@ fn area(of: Place) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tab_strip_model::{Opened, TabStripModel};
+    use crate::browser_list::BrowserList;
+    use crate::tab_strip_model::Opened;
 
     fn shown() -> Shown {
-        let mut tabs = TabStripModel::new(());
-        let active = tabs.active();
-        tabs.add((), Opened::ByPerson);
+        let mut tabs = BrowserList::new(());
+        let active = tabs.active(tabs.front());
+        tabs.adds(tabs.front(), (), Opened::ByPerson);
         let of = |id| TabShown {
             id,
             address: "https://a.test/".to_owned(),
@@ -404,16 +472,19 @@ mod tests {
             is_loading: false,
         };
         Shown {
-            tabs: tabs.ids().map(of).collect(),
+            tabs: tabs.tabs().into_iter().map(of).collect(),
             active,
             front: None,
             editing: None,
+            search: None,
+            suggestions: None,
             can_back: false,
             can_forward: false,
             page: Page::Runs,
             refused: None,
             is_panel_open: true,
             is_full: false,
+            is_popup: false,
             is_panel_gone: false,
             zoom: 100,
             dialog: None,
@@ -427,7 +498,7 @@ mod tests {
 
     #[test]
     fn an_act_finds_what_it_is_on() {
-        let screen = Screen::of(&shown(), Parts::of([1200, 800], 1.0, None, false));
+        let screen = Screen::of(&shown(), Parts::of([1200, 800], 1.0, None, Above::Tabs));
         let bar = |x: f64| screen.at((x, 58.0));
         assert_eq!(bar(20.0), Some(Act::Back));
         assert_eq!(bar(300.0), Some(Act::Address));
@@ -447,7 +518,7 @@ mod tests {
     /// The panel's edge is where the panel begins, and is taken hold of below the toolbar alone.
     #[test]
     fn the_panel_has_an_edge() {
-        let parts = Parts::of([1200, 800], 1.0, Some(480.0), false);
+        let parts = Parts::of([1200, 800], 1.0, Some(480.0), Above::Tabs);
         let (page, panel) = (parts.page(true), parts.panel());
         assert_eq!((page.width, panel.left, panel.width), (719, 720, 480));
         assert_eq!((page.top, page.height), (panel.top, panel.height));
@@ -471,7 +542,7 @@ mod tests {
             let shown = Shown {
                 editing: Some(TextEdit::of("https://b.test/")),
                 downloads: vec![downloads::Line {
-                    number: 1,
+                    number: Some(1),
                     name: "a.txt".to_owned(),
                     said: "1.0 KB".to_owned(),
                     is_running: false,
@@ -489,7 +560,7 @@ mod tests {
                 }),
                 ..shown()
             };
-            let screen = Screen::of(&shown, Parts::of(size, scale, None, false));
+            let screen = Screen::of(&shown, Parts::of(size, scale, None, Above::Tabs));
             let mut target = vec![0; (size[0] * size[1]) as usize];
             screen.paint(&mut target);
             screen.paint_over(&mut target, screen.parts.page(true));

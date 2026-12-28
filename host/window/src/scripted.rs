@@ -1,8 +1,9 @@
-//! A window with no screen, for a test: `run`'s place taken at the `Shell` boundary by a script of what a person does, who may do no more.
+//! Windows with no screen, for a test: `run`'s place taken at the `Shell` boundary by a script of what a person does, who may do no more.
 //! Only who starts the process names a script: one act a line, but for blank lines and those that begin with `#`:
-//!   wait <milliseconds> | drawn          drawn: until the page is in the window, with what is in its frames
+//!   window <number>                      what follows is for this one, by the order that they were opened in, once it is there: the first is 1
+//!   wait <milliseconds> | drawn          drawn: until the page is in the window as it is now, with its images and frames
 //!   resize <width> <height>              the window's inner area, in pixels
-//!   move <x> <y>                         the pointer, in window pixels
+//!   move <x> <y>                         the pointer, in window pixels, be it outside with a button held
 //!   press | release [secondary | auxiliary]   a button of the pointer, the primary one where none is named
 //!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
 //!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms, `\r` for the text of Enter and `\s` for a space
@@ -11,20 +12,21 @@
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   clipboard | copied <text>            from now on, the system's in place of its own | another program puts this there
 //!   close                                as the window's close button asks
-//! The window stands after the last line until the host closes it. On stderr stands each cursor that the
-//! pointer takes (`[window] @CURSOR`), and each painting that changed the pixels looked at (`[window] @CHANGED <how many> of <how many>`).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::BufRead;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use crate::clipboard;
-use crate::{Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Rect, Shell, Wake, Waker};
+use crate::{
+    Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Number, Rect, Shell, Told, Wake,
+    Windows,
+};
 
-#[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
-pub enum Act {
+enum Act {
+    Window(Number),
     Wait(Duration),
     Drawn,
     Resize(f64, f64),
@@ -37,9 +39,8 @@ pub enum Act {
 }
 
 /// The part of the window whose changes are stated, and the pixels it last had: x, y, width and height.
-#[doc(hidden)]
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Look([usize; 4], Vec<u32>);
+struct Look([usize; 4], Vec<u32>);
 
 /// The window's pixels, which stay from one paint to the next as they do in a window that a system shows.
 #[derive(Default)]
@@ -70,6 +71,7 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
         }
         let f: Vec<&str> = line.split_whitespace().collect();
         let n = |k: usize| f[k].parse::<u32>().map_err(|_| line.to_owned());
+        let d = |k: usize| f[k].parse::<i32>().map_err(|_| line.to_owned());
         let button = |pressed| {
             let button = match f.get(1).copied() {
                 None => Button::Primary,
@@ -84,20 +86,20 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
             }))
         };
         match (f[0], f.len()) {
+            ("window", 2) if n(1)? > 0 => acts.push(Act::Window(Number(n(1)?))),
             ("wait", 2) => acts.push(Act::Wait(Duration::from_millis(n(1)?.into()))),
             ("resize", 3) if n(1)? > 0 && n(2)? > 0 => {
                 acts.push(Act::Resize(n(1)?.into(), n(2)?.into()));
             }
             ("move", 3) => acts.push(Act::Input(Input::PointerMoved {
-                x: n(1)?.into(),
-                y: n(2)?.into(),
+                x: d(1)?.into(),
+                y: d(2)?.into(),
                 modifiers: Modifiers::default(),
             })),
             ("drawn", 1) => acts.push(Act::Drawn),
             ("press", 1 | 2) => acts.push(button(true)?),
             ("leave", 1) => acts.push(Act::Input(Input::Left)),
             ("wheel", 3) => {
-                let d = |k: usize| f[k].parse::<i32>().map_err(|_| line.to_owned());
                 acts.push(Act::Input(Input::Wheel {
                     delta: (d(1)?.into(), d(2)?.into()),
                     modifiers: Modifiers::default(),
@@ -163,139 +165,332 @@ fn modified(mut input: Input, down: &mut Modifiers) -> Input {
         Input::Wheel { delta, modifiers } => {
             (*delta, *modifiers) = (crate::way_of(*delta, *down), *down);
         }
-        Input::Left => {}
+        Input::Came | Input::Left => {}
         Input::Key(key) => key.modifiers = *down,
     }
     input
 }
 
-/// The display of a window with that inner area, alone on a monitor of its size, at one device pixel per CSS pixel.
-fn display(width: f64, height: f64) -> Display {
-    let all = Rect {
-        x: 0.0,
-        y: 0.0,
-        width,
-        height,
-    };
-    Display {
-        inner: all,
-        outer: all,
-        monitor: all,
-        work_area: all,
-        scale_factor: 1.0,
-        depth: 24,
+/// How large the first window is where nothing says another size, before any `resize`.
+const OPENED: [u32; 2] = [1400, 900];
+
+/// What the loop is handed: the acts of the script's next line, a line that is no act, or a wake of another thread.
+enum Hears<S> {
+    Acts(Vec<Act>),
+    NoAct(String),
+    Wake(Wake<S>),
+}
+
+struct Open<S> {
+    shell: S,
+    number: Number,
+    /// Its place on the screen, and its size, all of which is its inside.
+    bounds: Rect,
+    pixels: Pixels,
+    look: Look,
+    pointer: Cursor,
+}
+
+impl<S: Shell> Open<S> {
+    /// Tells who wrote the script on stderr, behind `[window]` for the first and `[window <number>]` for another: that it is there with its place
+    /// and size (`@OPENED <x> <y> <width> <height>`, not of the first), where it is moved to (`@STANDS` and the same), that it is brought to the
+    /// front (`@RAISED`) and that it is gone (`@CLOSED`); each cursor that the pointer takes (`@CURSOR`); and each painting that changed the
+    /// pixels looked at (`@CHANGED <how many> of <how many>`).
+    fn says(&self, what: &str) {
+        match self.number.0 {
+            1 => eprintln!("[window] {what}"),
+            number => eprintln!("[window {number}] {what}"),
+        }
+    }
+
+    fn says_bounds(&self, what: &str) {
+        let Rect {
+            x,
+            y,
+            width,
+            height,
+        } = self.bounds;
+        self.says(&format!("{what} {x} {y} {width} {height}"));
+    }
+
+    /// Its display, at one device pixel per CSS pixel. The first has all of the screen.
+    fn display(&self, screen: (f64, f64)) -> Display {
+        let monitor = Rect {
+            x: 0.0,
+            y: 0.0,
+            width: screen.0,
+            height: screen.1,
+        };
+        Display {
+            inner: self.bounds,
+            outer: self.bounds,
+            monitor,
+            work_area: monitor,
+            scale_factor: 1.0,
+            depth: 24,
+        }
+    }
+
+    fn size(&self) -> (f64, f64) {
+        (self.bounds.width, self.bounds.height)
+    }
+
+    fn dresses(&mut self) {
+        let now = self.shell.cursor();
+        if now != self.pointer {
+            self.says(&format!("@CURSOR {}", described(&now)));
+            self.pointer = now;
+        }
+    }
+
+    /// The shell paints, its pixels shown to nobody, and what changed where the script looks is stated.
+    fn paints(&mut self) {
+        let size = self.size();
+        let (w, h) = (size.0 as usize, size.1 as usize);
+        let all = self.pixels.painted(&mut self.shell, size);
+        let Look([x, y, over, down], held) = &mut self.look;
+        let rows = (*y..(*y + *down).min(h)).map(|row| row * w);
+        let seen: Vec<u32> = rows
+            .flat_map(|row| {
+                all[row + (*x).min(w)..row + (*x + *over).min(w)]
+                    .iter()
+                    .copied()
+            })
+            .collect();
+        let changed = match held.len() == seen.len() {
+            true => held.iter().zip(&seen).filter(|(a, b)| a != b).count(),
+            false => 0,
+        };
+        let count = seen.len();
+        *held = seen;
+        if changed > 0 {
+            self.says(&format!("@CHANGED {changed} of {count}"));
+        }
     }
 }
 
-/// The window the script opens on where nothing says another size, before any `resize`.
-const OPENED: [u32; 2] = [1400, 900];
-
-/// What the loop is handed: a wake of another thread, the acts of the script's next line, or a line that is no act.
-#[doc(hidden)]
-pub enum Told {
-    Wake(Wake),
-    Acts(Vec<Act>),
-    NoAct(String),
+/// The windows that the script has, and which of them its acts are for.
+struct Screen<S> {
+    windows: BTreeMap<Number, Open<S>>,
+    front: Number,
+    /// How large the first window is, or was.
+    size: (f64, f64),
+    /// The last that was opened.
+    last: Number,
+    /// The modifier keys that are down.
+    down: Modifiers,
 }
 
-/// `run` with `script` in a platform's place. Each line's acts are made as the line arrives, so a writer that watches what
+impl<S: Shell> Screen<S> {
+    /// A wake. Whether the last window closed by it.
+    fn wakes(&mut self, wake: Wake<S>) -> bool {
+        let (number, told) = match wake {
+            Wake::Opens(number, spec, shell) => {
+                self.last = self.last.max(number);
+                let size = spec.size.map(|size| size.map(f64::from));
+                if number.0 == 1 {
+                    self.size = size.map_or(self.size, <(f64, f64)>::from);
+                }
+                let (x, y) = spec.at.unwrap_or_default();
+                let (width, height) = size.map_or(self.size, <(f64, f64)>::from);
+                let bounds = Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                };
+                let mut open = Open {
+                    shell,
+                    number,
+                    bounds,
+                    pixels: Pixels::default(),
+                    look: Look::default(),
+                    pointer: Cursor::Named(CursorIcon::Default),
+                };
+                if number.0 != 1 {
+                    open.says_bounds("@OPENED");
+                }
+                open.shell.opened(open.display(self.size));
+                open.shell.woken();
+                open.paints();
+                self.windows.insert(number, open);
+                return false;
+            }
+            Wake::Tells(number, told) => (number, told),
+        };
+        let Some(open) = self.windows.get_mut(&number) else {
+            return false;
+        };
+        match told {
+            Told::Shell => {
+                if open.shell.woken() {
+                    open.paints();
+                }
+                open.dresses();
+            }
+            Told::Raise => open.says("@RAISED"),
+            // It has no frame, and its screen is as large as the first is.
+            Told::FillsScreen(_) | Told::Named(_) => {}
+            Told::Stands(bounds) => {
+                open.bounds = bounds;
+                open.says_bounds("@STANDS");
+                open.shell.resized(open.display(self.size));
+                open.paints();
+            }
+            Told::Close => {
+                if number.0 != 1 {
+                    open.says("@CLOSED");
+                }
+                self.windows.remove(&number);
+                return self.windows.is_empty();
+            }
+        }
+        false
+    }
+
+    /// An act, but for what the loop itself does.
+    fn does(&mut self, act: Act) {
+        if let Act::Window(number) = act {
+            if number != self.front {
+                let was = std::mem::replace(&mut self.front, number);
+                self.has_keys(was, Input::Left);
+                self.has_keys(number, Input::Came);
+            }
+            return;
+        }
+        let act = match act {
+            Act::Input(input) => Act::Input(modified(input, &mut self.down)),
+            act => act,
+        };
+        let Some(open) = self.windows.get_mut(&self.front) else {
+            return;
+        };
+        let repaint = match act {
+            Act::Window(_) | Act::Wait(_) | Act::Clipboard | Act::Copied(_) => {
+                unreachable!("they are for no window")
+            }
+            Act::Drawn => false,
+            Act::Resize(width, height) => {
+                (open.bounds.width, open.bounds.height) = (width, height);
+                if self.front.0 == 1 {
+                    self.size = (width, height);
+                }
+                open.shell.resized(open.display(self.size));
+                true
+            }
+            Act::Input(input) => open.shell.input(input),
+            Act::Look(at) => {
+                open.look = at;
+                true
+            }
+            Act::Picture(file) => {
+                let size = open.size();
+                keep(open.pixels.painted(&mut open.shell, size), size, &file);
+                false
+            }
+            Act::Close => {
+                open.shell.closed();
+                false
+            }
+        };
+        if repaint {
+            open.paints();
+        }
+        open.dresses();
+    }
+
+    /// Whether the window has all that `drawn` waits for, or is gone. One that is not there yet has not.
+    fn is_whole(&mut self) -> bool {
+        match self.windows.get_mut(&self.front) {
+            Some(open) => open.shell.is_whole(),
+            None => self.front <= self.last,
+        }
+    }
+
+    fn has_keys(&mut self, number: Number, input: Input) {
+        if let Some(open) = self.windows.get_mut(&number)
+            && open.shell.input(input)
+        {
+            open.paints();
+        }
+    }
+}
+
+/// `run` with `script` in a platform's place, the clipboard one of its own. The windows stand after the last line until the host closes them, on a
+/// screen as large as the first, which has all of it. What is for one that has closed is passed over.
+///
+/// Each line's acts are made as the line arrives, so a writer that watches what
 /// its last act led to makes the next one then.
-pub fn run_scripted<S: Shell>(
+pub fn run_scripted<S: Shell + Send + 'static>(
     script: impl BufRead + Send + 'static,
-    size: Option<[u32; 2]>,
-    make: impl FnOnce(Waker) -> S,
+    begin: impl FnOnce(Windows<S>),
 ) {
     clipboard::is_apart(true);
     let (tx, told) = channel();
-    let mut shell = make(Waker::Scripted(tx.clone()));
+    let wakes = tx.clone();
+    begin(Windows::new(move |wake| {
+        wakes.send(Hears::Wake(wake)).is_ok()
+    }));
     std::thread::spawn(move || {
         for line in script.lines() {
             let line = line.expect("the window's script is unreadable");
-            // The loop ends with the window, which the script may outlast.
+            // The loop ends with the windows, which the script may outlast.
             let _ = tx.send(match parse(&line) {
-                Ok(acts) => Told::Acts(acts),
-                Err(line) => Told::NoAct(line),
+                Ok(acts) => Hears::Acts(acts),
+                Err(line) => Hears::NoAct(line),
             });
         }
     });
-    let mut size = <(f64, f64)>::from(size.unwrap_or(OPENED).map(f64::from));
-    let mut look = Look::default();
-    let mut pixels = Pixels::default();
-    let mut down = Modifiers::default();
-    shell.opened(display(size.0, size.1));
-    paint((&mut shell, &mut pixels), size, &mut look);
+    let mut screen = Screen {
+        windows: BTreeMap::new(),
+        front: Number(1),
+        size: OPENED.map(f64::from).into(),
+        last: Number(0),
+        down: Modifiers::default(),
+    };
     let mut acts = VecDeque::new();
-    let mut until = None;
-    let mut pointer = Cursor::Named(CursorIcon::Default);
+    let mut until: Option<Instant> = None;
     loop {
-        let now = shell.cursor();
-        if now != pointer {
-            eprintln!("[window] @CURSOR {}", described(&now));
-            pointer = now;
-        }
-        if until.is_none_or(|t| Instant::now() >= t) {
+        if until.is_some_and(|t| Instant::now() >= t) {
             until = None;
-            let is_there = |act: &mut Act| *act != Act::Drawn || shell.is_whole();
-            if let Some(act) = acts.pop_front_if(is_there) {
-                let repaint = match act {
-                    Act::Drawn => false,
-                    Act::Wait(d) => {
-                        until = Some(Instant::now() + d);
-                        false
-                    }
-                    Act::Resize(width, height) => {
-                        size = (width, height);
-                        shell.resized(display(width, height));
-                        true
-                    }
-                    Act::Input(input) => shell.input(modified(input, &mut down)),
-                    Act::Look(at) => {
-                        look = at;
-                        true
-                    }
-                    Act::Clipboard => {
-                        clipboard::is_apart(false);
-                        false
-                    }
-                    Act::Copied(text) => {
-                        let contents = clipboard::Contents::of_text(text);
-                        let on = clipboard::Selection::Clipboard;
-                        clipboard::write(on, contents).expect("it is short");
-                        false
-                    }
-                    Act::Picture(file) => {
-                        keep(pixels.painted(&mut shell, size), size, &file);
-                        false
-                    }
-                    Act::Close => {
-                        shell.closed();
-                        false
-                    }
-                };
-                if repaint {
-                    paint((&mut shell, &mut pixels), size, &mut look);
+        }
+        let is_there = match acts.front() {
+            Some(Act::Window(number)) => *number <= screen.last,
+            Some(Act::Drawn) => screen.is_whole(),
+            _ => screen.front <= screen.last,
+        };
+        if until.is_none()
+            && is_there
+            && let Some(act) = acts.pop_front()
+        {
+            match act {
+                Act::Wait(d) => until = Some(Instant::now() + d),
+                Act::Clipboard => clipboard::is_apart(false),
+                Act::Copied(text) => {
+                    let contents = clipboard::Contents::of_text(text);
+                    clipboard::write(clipboard::Selection::Clipboard, contents)
+                        .expect("it is short");
                 }
-                continue;
+                act => screen.does(act),
             }
+            continue;
         }
         let next = match until {
             None => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(t) => told.recv_timeout(t.saturating_duration_since(Instant::now())),
         };
         match next {
-            Ok(Told::Acts(more)) => acts.extend(more),
-            Ok(Told::NoAct(line)) => {
+            Ok(Hears::Acts(more)) => acts.extend(more),
+            Ok(Hears::NoAct(line)) => {
                 panic!("the window's script holds a line that is no act: {line:?}")
             }
-            Ok(Told::Wake(Wake::Shell)) => {
-                if shell.woken() {
-                    paint((&mut shell, &mut pixels), size, &mut look);
+            Ok(Hears::Wake(wake)) => {
+                if screen.wakes(wake) {
+                    return;
                 }
             }
-            // Its screen is as large as it is.
-            Ok(Told::Wake(Wake::Raise | Wake::FillsScreen(_))) | Err(RecvTimeoutError::Timeout) => {
-            }
-            Ok(Told::Wake(Wake::Close)) | Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
@@ -319,32 +514,11 @@ fn keep(pixels: &[u32], (width, height): (f64, f64), file: &str) {
     std::fs::write(file, bytes).unwrap_or_else(|e| panic!("the picture {file} is not kept: {e}"));
 }
 
-/// The shell painted, its pixels shown to nobody, and what changed where the script looks.
-fn paint<S: Shell>(
-    (shell, pixels): (&mut S, &mut Pixels),
-    size: (f64, f64),
-    Look(at, held): &mut Look,
-) {
-    let (w, h) = (size.0 as usize, size.1 as usize);
-    let all = pixels.painted(shell, size);
-    let [x, y, over, down] = *at;
-    let rows = (y..(y + down).min(h)).map(|row| row * w);
-    let seen: Vec<u32> = rows
-        .flat_map(|row| all[row + x.min(w)..row + (x + over).min(w)].iter().copied())
-        .collect();
-    if held.len() == seen.len() {
-        let changed = held.iter().zip(&seen).filter(|(a, b)| a != b).count();
-        if changed > 0 {
-            eprintln!("[window] @CHANGED {changed} of {}", seen.len());
-        }
-    }
-    *held = seen;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Part;
+    use crate::{Part, Spec, Waker};
+    use std::sync::mpsc::Sender;
 
     #[derive(Default)]
     struct Seen(Vec<String>, Option<Waker>);
@@ -380,7 +554,7 @@ mod tests {
         fn cursor(&self) -> Cursor {
             Cursor::Named(crate::CursorIcon::Default)
         }
-        fn is_whole(&self) -> bool {
+        fn is_whole(&mut self) -> bool {
             self.0.len() > 1
         }
         fn closed(&mut self) {
@@ -412,7 +586,105 @@ mod tests {
     fn a_scripts_acts_reach_the_shell_in_order() {
         let script = "# the panel\nkey F12 F12 123\ndrawn\n\nresize 800 600\nmove 5 6\npress\nrelease\npress secondary\nwheel 0 -120\ndown Shift ShiftLeft 16\nkey \\s Space 32 \\s\nup Shift ShiftLeft 16\nwait 1\nclose\n";
         // It returns, so the shell's close reached it: the script's last act was seen.
-        run_scripted(script.as_bytes(), None, |w| Seen(Vec::new(), Some(w)));
+        run_scripted(script.as_bytes(), |windows| {
+            windows.open(spec(None, None), |w| Seen(Vec::new(), Some(w)));
+        });
+    }
+
+    fn spec(at: Option<(f64, f64)>, size: Option<[u32; 2]>) -> Spec {
+        Spec {
+            title: String::new(),
+            at,
+            size,
+        }
+    }
+
+    /// One that says to `to` what it hears, behind its name, and opens another where the pointer comes to 7. The close button closes it.
+    struct Says {
+        name: &'static str,
+        to: Sender<String>,
+        own: Waker,
+        windows: Windows<Says>,
+    }
+
+    impl Shell for Says {
+        fn input(&mut self, input: Input) -> bool {
+            let _ = self.to.send(match input {
+                Input::Key(k) => format!("{} key {} {}", self.name, k.key, k.pressed),
+                Input::PointerMoved { x: 7.0, .. } => {
+                    let (windows, to) = (self.windows.clone(), self.to.clone());
+                    let spec = spec(Some((5.0, 6.0)), Some([30, 20]));
+                    self.windows.open(spec, |own| Says {
+                        name: "b",
+                        to,
+                        own,
+                        windows,
+                    });
+                    return false;
+                }
+                other => format!("{} {other:?}", self.name),
+            });
+            false
+        }
+        fn woken(&mut self) -> bool {
+            false
+        }
+        fn opened(&mut self, d: Display) {
+            let of = d.outer;
+            let _ = self.to.send(format!(
+                "{} {} {} {}",
+                self.name, of.x, of.width, d.monitor.width
+            ));
+        }
+        fn resized(&mut self, d: Display) {
+            self.opened(d);
+        }
+        fn paint(&mut self, _: &mut [u32], _: u32, _: u32, _: bool) -> Vec<Part> {
+            Vec::new()
+        }
+        fn cursor(&self) -> Cursor {
+            Cursor::Named(crate::CursorIcon::Default)
+        }
+        fn is_whole(&mut self) -> bool {
+            true
+        }
+        fn closed(&mut self) {
+            self.own.close();
+        }
+    }
+
+    /// Acts go to the window that the script names, also where that is not open yet, and the loop goes on until the last one closes.
+    #[test]
+    fn a_script_has_several_windows() {
+        let script = "move 7 0\nwindow 2\nkey a KeyA 65\nresize 40 9\nwindow 1\nclose\nwait 50\nkey b KeyB 66\nwindow 2\nkey c KeyC 67\nclose\n";
+        let (to, said) = channel();
+        run_scripted(script.as_bytes(), |windows| {
+            let all = windows.clone();
+            windows.open(spec(None, None), |own| Says {
+                name: "a",
+                to,
+                own,
+                windows: all,
+            });
+        });
+        let said: Vec<String> = said.iter().collect();
+        assert_eq!(
+            said,
+            [
+                "a 0 1400 1400",
+                "b 5 30 1400",
+                "a Left",
+                "b Came",
+                "b key a true",
+                "b key a false",
+                "b 5 40 1400",
+                "b Left",
+                "a Came",
+                "b Came",
+                "b key c true",
+                "b key c false",
+            ]
+        );
     }
 
     #[test]
@@ -427,6 +699,8 @@ mod tests {
             "wheel 5",
             "look 1 2 3",
             "dance",
+            "window",
+            "window 0",
         ] {
             assert_eq!(parse(bad), Err(bad.to_owned()));
         }

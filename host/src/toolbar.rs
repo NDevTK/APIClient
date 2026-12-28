@@ -3,22 +3,21 @@
 
 use raster::path::{Path, Point, Rect};
 
+use crate::edit_line::{EditLine, Field};
 use crate::lettering::{Sheet, Type, plain};
 use crate::page_view::Place;
 use crate::record_row::counted;
-use crate::screen::{Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
-use crate::text_edit::TextEdit;
+use crate::screen::{Above, Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
 use crate::zoom_levels::Zooms;
 
 const STRIP: u32 = 0x00dd_e3ec;
-/// The ground of the address, and of the text in it that is selected.
+/// The ground of the address.
 const FIELD: u32 = 0x00ed_f1f7;
-const SELECTED: u32 = 0x00b9_d6fb;
 /// The ground of what the solver has, once it proved something.
 const ALARM: u32 = 0x00fc_e8e6;
 
 /// In logical pixels: how high the strip and the toolbar are, how far a button is from the next, and how wide a tab may be.
-const STRIP_HEIGHT: f32 = 36.0;
+pub const STRIP_HEIGHT: f32 = 36.0;
 const BAR_HEIGHT: f32 = 44.0;
 const STEP: f32 = 34.0;
 const TAB_WIDTH: f32 = 260.0;
@@ -34,9 +33,18 @@ const BESIDE: [f32; 2] = [32.0, CROSS];
 /// How far a tab is below the window's upper edge.
 const ABOVE: f32 = 6.0;
 
-/// How high both are together, in window pixels.
-pub fn height(scale: f64) -> u32 {
-    (f64::from(STRIP_HEIGHT + BAR_HEIGHT) * scale).round() as u32
+/// How high the address of a popup is, in logical pixels. Chrome 159 on Linux has as much above its page, and so an engine takes it for a window
+/// that nobody has seen yet.
+pub const POPUP: u32 = 34;
+
+/// How high what is above the page is, in window pixels.
+pub fn height(above: Above, scale: f64) -> u32 {
+    let own = match above {
+        Above::Tabs => f64::from(STRIP_HEIGHT + BAR_HEIGHT),
+        Above::Address => f64::from(POPUP),
+        Above::Nothing => 0.0,
+    };
+    (own * scale).round() as u32
 }
 
 /// How wide each of so many tabs is in a window so wide, in logical pixels: beside them is room for the button that opens one.
@@ -83,6 +91,7 @@ pub type Places = Vec<(Rect, Act)>;
 struct Bar<'s> {
     sheet: &'s mut Sheet,
     places: Places,
+    line: Option<EditLine>,
     scale: f32,
 }
 
@@ -108,13 +117,23 @@ const PLUS: Sign = &[&[[0.0, -1.0], [0.0, 1.0]], &[[-1.0, 0.0], [1.0, 0.0]]];
 const HEAD: Sign = &[&[[0.95, -0.95], [0.95, -0.3], [0.3, -0.3]]];
 
 /// Lays both out over a window so many pixels wide.
-pub fn lay_out(shown: &Shown, width: u32, scale: f64, sheet: &mut Sheet) -> Places {
+pub fn lay_out(
+    shown: &Shown,
+    width: u32,
+    scale: f64,
+    sheet: &mut Sheet,
+) -> (Places, Option<EditLine>) {
     let mut bar = Bar {
         sheet,
         places: Vec::new(),
+        line: None,
         scale: scale as f32,
     };
     let right = width as f32 / bar.scale;
+    if shown.above() == Above::Address {
+        bar.origin(shown, right);
+        return (bar.places, None);
+    }
     let bottom = STRIP_HEIGHT + BAR_HEIGHT;
     bar.fill([0.0, 0.0, right, STRIP_HEIGHT], STRIP);
     bar.fill([0.0, STRIP_HEIGHT, right, bottom], PAPER);
@@ -124,7 +143,7 @@ pub fn lay_out(shown: &Shown, width: u32, scale: f64, sheet: &mut Sheet) -> Plac
     let left = bar.zoom(shown.zoom, left);
     bar.address(shown, [8.0 + 3.0 * STEP + 4.0, left - 8.0]);
     bar.fill([0.0, bottom - 1.0, right, bottom], STRIP);
-    bar.places
+    (bar.places, bar.line)
 }
 
 impl Bar<'_> {
@@ -343,6 +362,28 @@ impl Bar<'_> {
         ends[0]
     }
 
+    /// The address of a popup, which nobody edits. The end of its host is always there, since that says whose the page is.
+    fn origin(&mut self, shown: &Shown, right: f32) {
+        let bottom = POPUP as f32;
+        self.fill([0.0, 0.0, right, bottom], PAPER);
+        self.fill([0.0, bottom - 1.0, right, bottom], STRIP);
+        let area = self.area([12.0, 0.0, right - 12.0, bottom - 1.0]);
+        if area.is_empty() {
+            return;
+        }
+        let own = self.of(13.0);
+        let parts = parts(&shown.front_tab().address);
+        let host: f32 = parts[..2].iter().map(|(part, _)| own.width(part)).sum();
+        let mut x = area.left.min(area.right - host);
+        self.sheet.keep_in(Some(area));
+        for (part, ink) in parts {
+            x = self
+                .sheet
+                .text(own, [x, own.baseline(area.top, area.bottom)], part, ink);
+        }
+        self.sheet.keep_in(None);
+    }
+
     fn address(&mut self, shown: &Shown, [left, right]: [f32; 2]) {
         let sides = [
             left,
@@ -359,7 +400,6 @@ impl Bar<'_> {
             right: area.right - 14.0 * self.scale,
             ..area
         };
-        let from = [within.left, own.baseline(area.top, area.bottom)];
         let is_edited = shown.editing.is_some();
         self.sheet
             .fill_round(area, [radius; 2], if is_edited { PAPER } else { FIELD });
@@ -369,51 +409,24 @@ impl Bar<'_> {
         if within.is_empty() {
             return;
         }
-        self.sheet.keep_in(Some(within));
-        match &shown.editing {
-            Some(edit) => edited(self.sheet, self.scale, own, (from, within), edit),
-            None => {
-                let mut x = from[0];
-                for (part, ink) in parts(&shown.front_tab().address) {
-                    x = self.sheet.text(own, [x, from[1]], part, ink);
-                }
-                let why = shown.refused.as_deref().unwrap_or_default();
-                self.sheet
-                    .text(own, [x + 16.0 * self.scale, from[1]], why, RED);
-            }
+        let parts = parts(&shown.front_tab().address);
+        let edit = shown.editing.as_ref().ok_or(&parts[..]);
+        let line = EditLine::draw(Field::Address, (self.sheet, self.scale), own, within, edit);
+        self.line = Some(line);
+        let baseline = own.baseline(area.top, area.bottom);
+        let is_empty = shown.editing.as_ref().is_some_and(|of| of.text.is_empty());
+        if let Some(engine) = shown.search.as_ref().filter(|_| is_empty) {
+            let hint = format!("Search {engine}");
+            let from = [within.left + 6.0 * self.scale, baseline];
+            self.sheet.text(own, from, &hint, MUTED);
         }
-        self.sheet.keep_in(None);
-    }
-}
-
-/// A line as the person edits it, of which the part around the caret is seen.
-pub fn edited(
-    sheet: &mut Sheet,
-    scale: f32,
-    own: Type,
-    ([left, baseline], within): ([f32; 2], Rect),
-    edit: &TextEdit,
-) {
-    let (before, after) = edit.halves();
-    let (caret, whole) = (own.width(before), own.width(&edit.text));
-    let edge = (1.5 * scale).round().max(1.0);
-    let room = within.right - within.left - edge;
-    let left = left - (caret - room).max(0.0);
-    let middle = (within.top + within.bottom) / 2.0;
-    let half = own.size * 0.65;
-    let mark = |left: f32, right: f32| Rect {
-        left: left.round(),
-        top: (middle - half).round(),
-        right: right.round(),
-        bottom: (middle + half).round(),
-    };
-    if edit.all {
-        sheet.fill(mark(left, left + whole), SELECTED);
-    }
-    let x = sheet.text(own, [left, baseline], before, INK);
-    sheet.text(own, [x, baseline], after, INK);
-    if !edit.all {
-        sheet.fill(mark(x, x + edge), BLUE);
+        if let (false, Some(why)) = (is_edited, &shown.refused) {
+            let address: f32 = parts.iter().map(|(part, _)| own.width(part)).sum();
+            let from = [within.left + address + 16.0 * self.scale, baseline];
+            self.sheet.keep_in(Some(within));
+            self.sheet.text(own, from, why, RED);
+            self.sheet.keep_in(None);
+        }
     }
 }
 

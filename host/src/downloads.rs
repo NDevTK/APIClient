@@ -29,10 +29,11 @@ const WAITING: u64 = 512 << 20;
 /// How many bytes a name may have in a directory of the systems that we run on, and what is left of them to a number and the ending.
 const LONGEST: usize = 255 - "2147483647 ().crdownload".len();
 
-/// What the window says of one.
+/// What the window says of one, or of a text that the solver panel put on the clipboard.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Line {
-    pub number: u32,
+    /// None: of a text.
+    pub number: Option<u32>,
     pub name: String,
     pub said: String,
     /// It still comes, and the person may end it.
@@ -290,7 +291,7 @@ impl Downloads {
     pub fn lines(&self) -> Vec<Line> {
         let all = self.all.iter().rev();
         let line = |(number, of): (&u32, &Download)| Line {
-            number: *number,
+            number: Some(*number),
             name: of.name.clone(),
             said: of.said(),
             is_running: of.state == State::Runs,

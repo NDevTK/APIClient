@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<div id=host contenteditable></div>
+<script>
+  let host = document.getElementById('host');
+  // `[` and `]` are the anchor and the focus, in texts or between nodes; `|` is both.
+  const put = (html) => {
+    host.innerHTML = html.replaceAll('|', '[]').replace('[', '<!--[-->').replace(']', '<!--]-->');
+    const ends = {}, walk = document.createTreeWalker(host, NodeFilter.SHOW_COMMENT), all = [];
+    while (walk.nextNode()) all.push(walk.currentNode);
+    for (const of of all) {
+      const before = of.previousSibling, behind = of.nextSibling;
+      let at;
+      if (before?.nodeType === 3 && behind?.nodeType === 3) { at = [before, before.length]; for (const k in ends) if (ends[k][0] === behind) ends[k] = [before, ends[k][1] + before.length]; before.data += behind.data; behind.remove(); }
+      else if (before?.nodeType === 3) at = [before, before.length];
+      else if (behind?.nodeType === 3) at = [behind, 0];
+      else at = [of.parentNode, [...of.parentNode.childNodes].indexOf(of)];
+      ends[of.data] = at;
+      of.remove();
+    }
+    getSelection().setBaseAndExtent(...ends['['], ...ends[']']);
+  };
+  const all = ["<div style=\"L\">abc{</div><div style=\"R\">}def</div>", "<div style=\"L\">abc{</div><div style=\"R\">}def\\nghi</div>", "<div style=\"L\">abc{</div><div style=\"R\">}def<br>ghi</div>", "<div style=\"L\">abc{</div><div style=\"R\"><b>}def\\nghi</b></div>", "<div style=\"L\">abc{</div><div style=\"R\"><b>}def<br>ghi</b></div>", "<div style=\"L\">abc{</div><div style=\"R\"><b>}def</b>ghi\\njkl</div>", "<div style=\"L\">abc{</div><div style=\"R\"><b>}def</b>ghi<br>jkl</div>", "<div style=\"L\">abc{</div><div style=\"R\"><b>}def</b>\\nghi</div>", "<div style=\"L\">abc{</div><div style=\"R\"><b>}def</b><br>ghi</div>", "<div style=\"L\">abc{</div><div style=\"R\"><b>}def\\n</b>ghi</div>", "<div style=\"L\">abc{</div><div style=\"R\"><b>}def<br></b>ghi</div>", "<div style=\"L\">abc{</div><div style=\"R\"><div>}def</div>ghi</div>", "<div style=\"L\">abc{</div><div style=\"R\">}def<div>ghi</div></div>", "<div style=\"L\">abc{</div><div style=\"R\"><div>}def</div>ghi\\njkl</div>", "<div style=\"L\">abc{</div><div style=\"R\"><div>}def</div>ghi<br>jkl</div>", "<div style=\"L\">abc{</div><div style=\"R\">}def<div>ghi</div>jkl\\nmno</div>", "<div style=\"L\">abc{</div><div style=\"R\">}def<div>ghi</div>jkl<br>mno</div>", "<div style=\"L\">abc{</div><div style=\"R\"><div>}def\\nghi</div>jkl</div>", "<div style=\"L\">abc{</div><div style=\"R\"><div>}def<br>ghi</div>jkl</div>", "abc{<div style=\"R\">}def\\nghi</div>", "abc{<div style=\"R\">}def<br>ghi</div>", "abc{<div style=\"R\"><b>}def\\nghi</b></div>", "abc{<div style=\"R\"><b>}def<br>ghi</b></div>", "abc{<div style=\"R\"><b>}def</b>ghi\\njkl</div>", "abc{<div style=\"R\"><b>}def</b>ghi<br>jkl</div>", "abc{<div style=\"R\"><b>}def</b>\\nghi</div>", "abc{<div style=\"R\"><b>}def</b><br>ghi</div>", "abc{<div style=\"R\"><b>}def\\n</b>ghi</div>", "abc{<div style=\"R\"><b>}def<br></b>ghi</div>", "abc{<div style=\"R\"><div>}def</div>ghi</div>", "abc{<div style=\"R\">}def<div>ghi</div></div>", "abc{<div style=\"R\"><div>}def</div>ghi\\njkl</div>", "abc{<div style=\"R\"><div>}def</div>ghi<br>jkl</div>", "abc{<div style=\"R\">}def<div>ghi</div>\\njkl</div>", "abc{<div style=\"R\">}def<div>ghi</div><br>jkl</div>", "abc{<div style=\"R\"><div>}def\\nghi</div>jkl\\nmno</div>", "abc{<div style=\"R\"><div>}def<br>ghi</div>jkl<br>mno</div>", "abc{<div style=\"R\">}def<div>ghi</div>jkl\\nmno</div>", "abc{<div style=\"R\">}def<div>ghi</div>jkl<br>mno</div>", "<span style=\"L\">abc{</span><div style=\"R\">}def\\nghi</div>", "<span style=\"L\">abc{</span><div style=\"R\">}def<br>ghi</div>", "<span style=\"L\">abc{</span><div style=\"R\"><b>}def\\nghi</b></div>", "<span style=\"L\">abc{</span><div style=\"R\"><b>}def<br>ghi</b></div>", "<span style=\"L\">abc{</span><div style=\"R\"><b>}def</b>ghi\\njkl</div>", "<span style=\"L\">abc{</span><div style=\"R\"><b>}def</b>ghi<br>jkl</div>", "<span style=\"L\">abc{</span><div style=\"R\"><b>}def</b>\\nghi</div>", "<span style=\"L\">abc{</span><div style=\"R\"><b>}def</b><br>ghi</div>", "<span style=\"L\">abc{</span><div style=\"R\"><b>}def\\n</b>ghi</div>", "<span style=\"L\">abc{</span><div style=\"R\"><b>}def<br></b>ghi</div>", "<span style=\"L\">abc{</span><div style=\"R\"><div>}def</div>ghi</div>", "<span style=\"L\">abc{</span><div style=\"R\">}def<div>ghi</div></div>", "<span style=\"L\">abc{</span><div style=\"R\"><div>}def</div>ghi\\njkl</div>", "<span style=\"L\">abc{</span><div style=\"R\"><div>}def</div>ghi<br>jkl</div>", "<span style=\"L\">abc{</span><div style=\"R\">}def<div>ghi</div>\\njkl</div>", "<span style=\"L\">abc{</span><div style=\"R\">}def<div>ghi</div><br>jkl</div>", "<span style=\"L\">abc{</span><div style=\"R\"><div>}def\\nghi</div>jkl\\nmno</div>", "<span style=\"L\">abc{</span><div style=\"R\"><div>}def<br>ghi</div>jkl<br>mno</div>", "<span style=\"L\">abc{</span><div style=\"R\">}def<div>ghi</div>jkl\\nmno</div>", "<span style=\"L\">abc{</span><div style=\"R\">}def<div>ghi</div>jkl<br>mno</div>", "<div style=\"L\">abc{</div>}def", "<div style=\"L\">abc{</div>}def<br>ghi", "<div style=\"L\">abc{</div>}def<div>ghi</div>", "<div style=\"L\">abc{</div><b>}def</b>", "<div style=\"L\">abc{</div><b>}def<br>ghi</b>", "<div style=\"L\">abc{</div><b>}def</b><br>ghi", "<div style=\"L\">abc{</div><b>}def<br></b>ghi", "<div style=\"L\">abc{</div><span style=\"R\">}def</span>", "<div style=\"L\">abc{</div><span style=\"R\">}def\\nghi</span>", "<div style=\"L\">abc{</div><span style=\"R\">}def<br>ghi</span>", "<div style=\"L\">abc{</div><span style=\"R\"><b>}def\\nghi</b></span>", "<div style=\"L\">abc{</div><span style=\"R\"><b>}def<br>ghi</b></span>", "<div style=\"L\">abc{</div><span style=\"R\"><b>}def</b>\\nghi</span>", "<div style=\"L\">abc{</div><span style=\"R\"><b>}def</b><br>ghi</span>", "<div style=\"L\">abc{</div><span style=\"R\"><b>}def\\n</b>ghi</span>", "<div style=\"L\">abc{</div><span style=\"R\"><b>}def<br></b>ghi</span>", "<div style=\"L\">abc{</div><span style=\"R\"><b>}def\\nghi</b>jkl</span>", "<div style=\"L\">abc{</div><span style=\"R\"><b>}def<br>ghi</b>jkl</span>", "<pre>abc{</pre><div>}def</div>", "<div>abc{</div><pre>}def</pre>", "<pre>abc{</pre><div>}def<br>ghi</div>", "<pre>abc{</pre><div>}def<div>ghi</div></div>", "<div>abc{</div><pre>}def\\nghi</pre>", "<div>abc{</div><pre>}def<br>ghi</pre>", "<pre>abc{</pre><div><b>}def</b></div>", "<pre>abc{</pre><div><b>}def<br>ghi</b></div>", "<div>abc{</div><pre><b>}def\\nghi</b></pre>", "<div>abc{</div><pre><b>}def<br>ghi</b></pre>", "<div>abc{</div><pre><b>}def</b>\\nghi</pre>", "<div>abc{</div><pre><b>}def</b><br>ghi</pre>", "<div>abc{</div><pre><b>}def\\n</b>ghi</pre>", "<div>abc{</div><pre><b>}def<br></b>ghi</pre>"];
+  const run = (html, how) => {
+    const at = { delete: ['', '|'], forwardDelete: ['|', ''], both: ['[', ']'] }[how];
+    put(html.replace('{', at[0]).replace('}', at[1]));
+    document.execCommand(how === 'both' ? 'delete' : how);
+    const of = getSelection();
+    print(how[0], html.replaceAll('\n', '\\n'), '=>', host.innerHTML.replaceAll('\n', '\\n').replaceAll('white-space: ', 'W '), of.rangeCount ? `${of.anchorNode.nodeName} ${of.anchorOffset}` : 'none');
+  };
+  for (const [one, other] of [['normal', 'pre'], ['pre', 'normal'], ['pre-line', 'nowrap'], ['pre-wrap', 'pre-line']]) {
+    for (const how of ['delete', 'forwardDelete', 'both']) {
+      for (const of of all) run(of.replace('"L"', `"white-space: ${one}"`).replace('"R"', `"white-space: ${other}"`), how);
+    }
+  }
+  // Rows that are left with nothing, and what is not shown.
+  for (const html of ['<table><tr><td>a<td>[b<tr><td>c<td>d]</table>', '<table><tr><td>[a<td>b<tr><td>c<td>d<tr><td>e<td>f]</table>', '<table><tr><td>a[<tr><td>b]</table>', 'x[<table><tr><td>a<tr><td>b]</table>', '<table><tr><td>[a<tr><td>b</table>]x',
+    '<table><tr><td>[a]<tr><td>b</table>', '<table><tr><td>a<tr><td>[b<tr><td>]c</table>', '<span style="display: none">fo[o</span><span style="display: none">b]ar</span>', '<span style="display: none">fo[o</span>b]ar', 'f[oo<span style="display: none">b]ar</span>baz']) run(html, 'delete');
+  // Lines that a kept line feed ends, before a block.
+  for (const [style, end] of [['white-space: pre', '\n'], ['', '<br>']]) {
+    host.style = style;
+    const child = '<div id="child">def<br>ghi</div>', in_child = '<div id="child">|def<br>ghi</div>';
+    for (const [how, html] of [['delete', `${end}${in_child}`], ['forwardDelete', `|${end}${child}`], ['delete', `<b>${end}</b>${in_child}`], ['forwardDelete', `<b>|${end}</b>${child}`],
+      ['delete', `abc${end}${end}${in_child}`], ['forwardDelete', `abc${end}|${end}${child}`], ['delete', `<b>abc${end}${end}</b>${in_child}`], ['forwardDelete', `<b>abc${end}|${end}</b>${child}`],
+      ['delete', `abc${end}[${end}<div id="child">]def<br>ghi</div>`], ['delete', `abc${end}[${end}<div id="child">d]ef<br>ghi</div>`], ['delete', `<b>abc${end}[${end}</b><div id="child">]def<br>ghi</div>`], ['delete', `${end}[${end}<div>d]</div>`],
+      ['delete', `[${end}<div>d]</div>`], ['delete', `[${end}<div>]d</div>`], ['delete', `<b>[${end}</b><div>]d</div>`]]) {
+      run(html, how); document.execCommand('insertText', false, 'X'); print(' ', host.innerHTML.replaceAll('\n', '\\n'));
+    }
+  }
+</script>

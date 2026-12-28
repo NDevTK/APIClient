@@ -6,6 +6,7 @@
 //! Residual. Not covered: a node that has another `display` or `white-space` where a command puts it than where it stood. The next diff builds:
 //! the style of a moved node, from the resolver, for the new place. Absence shows as: a space that goes missing in a moved text.
 
+use crate::editing::commands::TAB_STYLE;
 use crate::state::States;
 use renderer_dom::attributes::Attributes;
 use renderer_dom::node::Node;
@@ -387,6 +388,16 @@ impl<'a> Draft<'a> {
         }
     }
 
+    pub fn is_inline_host(&self) -> bool {
+        let style = self.computed(self.host);
+        style.is_some_and(|style| word(&style, "display") == "inline")
+    }
+
+    /// Whether it is a block that is not edited, which no caret stands beside.
+    pub fn is_island(&self, id: Id) -> bool {
+        self.show(id) == Show::Atom(true) && self.first(id).is_some()
+    }
+
     pub fn is_block(&self, id: Id) -> bool {
         self.show(id) == Show::Block
     }
@@ -423,6 +434,10 @@ impl<'a> Draft<'a> {
 
     /// Whether spaces of a text collapse, and whether its line feeds are kept.
     pub fn spaces(&self, id: Id) -> (bool, bool) {
+        let around = self.parent(id).filter(|_| matches!(id, Id::New(_)));
+        if around.is_some_and(|id| self.attribute(id, "style").as_deref() == Some(TAB_STYLE)) {
+            return (false, true);
+        }
         let Some(style) = self.computed(id) else {
             return (true, false);
         };
@@ -877,8 +892,11 @@ impl<'a> Draft<'a> {
         ) {
             return Some(self.downstream(at));
         }
-        // An empty line: that of a line break before it, which holds it open, or of a block that has one.
-        if let Some((Meet::Break(id, unit), _)) = self.goes_back(at) {
+        // An empty line: that of a line break before it, which holds it open, or of a block that has one. Before a block the next place is meant.
+        let is_before_block = matches!(self.goes_on(at), Some((Meet::Into(_), _)));
+        if let Some((Meet::Break(id, unit), _)) = self.goes_back(at)
+            && !is_before_block
+        {
             let before = match unit {
                 Some(unit) => Spot::Text(id, unit),
                 None => self.before(id),
@@ -918,6 +936,14 @@ impl<'a> Draft<'a> {
             from = before;
         }
         None
+    }
+
+    /// The place itself, or the one before what is around it that is not shown.
+    pub fn out_of_unseen(&self, at: Spot) -> Spot {
+        let mut path = self.path(self.holder(at));
+        path.pop();
+        let last = path.into_iter().rfind(|id| self.show(*id) == Show::Nothing);
+        last.map_or(at, |id| self.before(id))
     }
 
     /// Whether a caret is seen in the same place at both.
@@ -1018,7 +1044,7 @@ impl<'a> Draft<'a> {
                 (self.around(at), self.next(id))
             }
             Spot::Text(id, unit) => {
-                self.split_text(id, unit);
+                self.split_text(id, unit, &mut []);
                 (self.around(at), Some(id))
             }
         };
@@ -1102,13 +1128,23 @@ impl<'a> Draft<'a> {
         });
     }
 
-    /// Blink's SplitTextNodeCommand: what is before the unit goes into a text of its own before this one.
-    pub fn split_text(&mut self, id: Id, unit: u32) -> Id {
+    /// Blink's SplitTextNodeCommand: what is before the unit goes into a text of its own before this one, and these places with it.
+    pub fn split_text(&mut self, id: Id, unit: u32, places: &mut [&mut Spot]) -> Id {
         let head = self.text(id)[..unit as usize].to_vec();
         let new = self.make(New::Text);
         self.insert(new, self.before(id));
         self.replace(new, 0, 0, &head, &mut []);
         self.replace(id, 0, unit, &[], &mut []);
+        for place in places {
+            if let Spot::Text(of, at) = **place
+                && of == id
+            {
+                **place = match at <= unit {
+                    true => Spot::Text(new, at),
+                    false => Spot::Text(id, at - unit),
+                };
+            }
+        }
         new
     }
 

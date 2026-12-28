@@ -13,7 +13,7 @@ use crate::editing::draft::{Change, Draft, Id, New, Spot};
 use crate::editing::frame_selection;
 use crate::editing::replace::How;
 use crate::editing::steps::{self, By, Place, Way};
-use crate::editing::style::{PROPS, Prop, Styles};
+use crate::editing::style::{Kinds, PROPS, Prop, Styles};
 use crate::editing::undo;
 use crate::element;
 use crate::event;
@@ -185,7 +185,8 @@ pub fn host(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Node>> {
     host_of(states, places[usize::from(is_back)])
 }
 
-/// The host that a place is in, or the root of a document that is edited.
+/// The host that a place is in, or the root of a document that is edited: Blink's RootEditableElement, which a body is for all in it even where
+/// what is around it is edited too.
 pub fn host_of(states: States<'_>, place: Place) -> Option<Ref<Node>> {
     let Place::Tree((r, _)) = place else {
         return None;
@@ -195,9 +196,15 @@ pub fn host_of(states: States<'_>, place: Place) -> Option<Ref<Node>> {
     if !states.is_edited(element) {
         return None;
     }
-    let mut path = std::iter::successors(Some(element), |r| states.parent(*r));
-    let own = path.find(|r| states.is_host_of_edits(*r));
-    own.or_else(|| crate::document::body(states.mem, states.mem.get(r).owner()).some())
+    let ends = |r: &Ref<Node>| states.is_host_of_edits(*r) || states.is_one(*r, &["body"]);
+    let mut last = element;
+    for r in std::iter::successors(Some(element), |r| states.parent(*r)) {
+        last = r;
+        if ends(&r) {
+            break;
+        }
+    }
+    Some(last)
 }
 
 /// Whether only a text is edited in a host, and none of its elements.
@@ -271,7 +278,7 @@ struct Plan {
     takes: [(Id, u32); 2],
     did: bool,
     /// How the next text there looks.
-    typing: Styles,
+    typing: (Styles, Kinds),
 }
 
 /// What the three questions about a command give: see `Command::asked`.
@@ -295,7 +302,7 @@ fn with<R>(
     let store: &Store = s.interpreter.store;
     let document = window::document(s.interpreter, s.mem);
     let separator = separator(s.interpreter, s.mem);
-    let typing = typing(s.interpreter, s.mem, chosen);
+    let (typing, kinds) = typing(s.interpreter, s.mem, chosen);
     let by_css = has_css(s.interpreter, s.mem);
     view::asked(s, document, |view| {
         let style = |r| view.style(r);
@@ -306,7 +313,9 @@ fn with<R>(
         };
         let mut draft = Draft::new(states, &style, &height, host);
         draft.is_plain_text = is_plain(states, host);
-        let mut at = chosen.map(|at| draft.spot(at));
+        let given = chosen.map(|at| draft.spot(at));
+        let mut at = given.map(|at| draft.out_of_unseen(at));
+        let is_unseen = at[0] != given[0];
         // A selection goes no further than the host that it begins in.
         if !draft.is_there(draft.holder(at[1])) {
             at[1] = draft.end_of(draft.host);
@@ -318,7 +327,8 @@ fn with<R>(
             at = [caret; 2];
         } else {
             // One between nodes is at what is seen first or last in the selection.
-            if let (Spot::Gap(..), Some(start)) = (at[0], draft.canonical(at[0])) {
+            if let (Spot::Gap(..), Some(start), false) = (at[0], draft.canonical(at[0]), is_unseen)
+            {
                 at[0] = draft.downstream(start);
             }
             if let (Spot::Gap(..), Some(end)) = (at[1], draft.canonical(at[1])) {
@@ -330,6 +340,7 @@ fn with<R>(
             at,
             separator,
             typing,
+            kinds,
             by_css,
             removes: &[],
             keeps_texts: false,
@@ -364,7 +375,11 @@ fn plan(
         let did = command.does(kind, given, to);
         command.rests();
         let Command {
-            draft, at, typing, ..
+            draft,
+            at,
+            typing,
+            kinds,
+            ..
         } = command;
         work = draft.work.get();
         Plan {
@@ -374,7 +389,7 @@ fn plan(
             takes,
             from,
             did,
-            typing,
+            typing: (typing, kinds),
         }
     });
     s.work.charge(work);
@@ -468,28 +483,40 @@ const TYPING: &str = "typing";
 const CSS: &str = "style with css";
 
 /// How what is typed at the caret looks, unless that went elsewhere since.
-fn typing(interpreter: &Interpreter<'_>, mem: &Mem, [start, end]: [Point; 2]) -> Styles {
+fn typing(interpreter: &Interpreter<'_>, mem: &Mem, [start, end]: [Point; 2]) -> (Styles, Kinds) {
     let store = interpreter.store;
     let page = window::document(interpreter, mem);
     let kept = property::kept(store, mem, page, platform::own_name(store, TYPING));
     let Some(kept) = kept.filter(|kept| *kept != Value::NULL) else {
-        return Styles::new();
+        return Default::default();
     };
     let cells = *mem.get(Row::at(kept)).cells;
     let at = |i: u32| cells.get(mem, i).expect("inside the list");
     let is_here = at(0) == Value::object(start.0) && at(1) == Value::int(start.1 as i32);
     if start != end || !is_here {
-        return Styles::new();
+        return Default::default();
     }
-    let each = (2..cells.len()).step_by(2).map(|i| {
-        let prop = at(i).as_int().expect("the number of a property");
-        let value = text::whole(store, mem, at(i + 1)).to_string();
-        (PROPS[prop as usize].0, value)
-    });
-    each.collect()
+    let (mut styles, mut kinds) = (Styles::new(), Kinds::new());
+    for i in (2..cells.len()).step_by(2) {
+        let of = at(i).as_int().expect("a number") as usize;
+        match text::is_text(at(i + 1)) {
+            true => {
+                let value = text::whole(store, mem, at(i + 1)).to_string();
+                styles.push((PROPS[of].0, value));
+            }
+            false => kinds.push(of),
+        }
+    }
+    (styles, kinds)
 }
 
-fn set_typing(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Point, styles: &Styles) {
+fn set_typing(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    at: Point,
+    typing: &(Styles, Kinds),
+) {
+    let (styles, kinds) = typing;
     let page = window::document(interpreter, mem);
     let key = platform::own_name(interpreter.store, TYPING);
     if styles.is_empty() {
@@ -501,6 +528,9 @@ fn set_typing(interpreter: &mut Interpreter<'_>, mem: &mut Mem, at: Point, style
     let mut cells = vec![Value::object(at.0), Value::int(at.1 as i32)];
     for (prop, value) in styles {
         cells.extend([Value::int(*prop as i32), text::of_str(mem, value)]);
+    }
+    for kind in kinds {
+        cells.extend([Value::int(*kind as i32), Value::NULL]);
     }
     let cells = List::default().extend(mem, cells);
     let row = Row::value(Row::of(mem, cells));

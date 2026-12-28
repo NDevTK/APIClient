@@ -33,6 +33,7 @@ use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
 use renderer_css::counter_style::{CounterStyles, Mark};
+use renderer_css::motion;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolver::rows;
 use renderer_css::style::Style;
@@ -295,6 +296,10 @@ pub trait Source {
     fn has_line(&self, _: Ref<Node>) -> bool {
         false
     }
+    /// The texts of what a `use` of a drawing shows, each in the element that has this style there: SVG 2 §5.6 The use element.
+    fn copied(&mut self, _: Ref<Node>, _: &Arc<Style>) -> Vec<(Ref<Node>, Arc<Style>)> {
+        Vec::new()
+    }
     /// None for an element that shows an image or waits for one, or is no `img`.
     fn missing(&mut self, _: Ref<Node>) -> Option<Missing> {
         None
@@ -525,6 +530,17 @@ impl Boxes {
         let way: Vec<Place> = std::iter::successors(get(r), |place| get(place.of)).collect();
         // Where an element around has no box any longer it ends before the root's.
         way.last()?.of.is_none().then_some(way)
+    }
+
+    /// The elements and the texts whose place is in the box of an element, in no order of theirs.
+    pub fn placed(&self, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> + '_ {
+        let all = self
+            .rows
+            .get(r)
+            .into_iter()
+            .flat_map(|row| row.placed.iter());
+        let is_in = move |of: &&Ref<Node>| self.places.get(**of).is_some_and(|at| at.of == r);
+        all.copied().filter(move |of| is_in(&of))
     }
 
     /// The items of the lines around a node that are its own.
@@ -970,6 +986,8 @@ pub fn places(units: &[u16], style: &TextStyle, count: u32) -> Vec<u32> {
 /// What was found of a drawing, and the node in it that is next.
 struct Looks {
     next: Option<Ref<Node>>,
+    /// Where the walk is in an element that hides what is in it (`motion::hides`): the node behind it, if there is one in the drawing.
+    hidden: Option<Option<Ref<Node>>>,
     texts: Vec<(One<TextStyle>, Vec<u16>)>,
     foreign: Vec<(Ref<Node>, Port)>,
 }
@@ -1238,7 +1256,7 @@ impl Builder {
         };
         let mut foreign = Vec::new();
         if source.mem().get(r).name() == QName::svg(Name::SVG) {
-            match self.drawing(source, contents, r, work) {
+            match self.drawing(source, contents, (r, &style), work) {
                 Poll::Ready(found) => foreign = found,
                 Poll::Pending => return Poll::Pending,
             }
@@ -1285,7 +1303,8 @@ impl Builder {
         }
         let is_break = name.is_html() && tag == "br";
         let (level, begun) = (self.depth(), self.counters.begin());
-        let is_later = !is_itself && !is_replaced && styled.own.container[0];
+        // A break has no box, whatever its style says of one.
+        let is_later = !is_itself && !is_replaced && !is_break && styled.own.container[0];
         let before = is_later.then(|| Arc::new(self.counters.apart()));
         self.count(source, r, &styled, level);
         if is_later {
@@ -1446,18 +1465,19 @@ impl Builder {
         }
     }
 
-    /// Notes the texts in an `svg`, whose faces are asked for with those of the lines. Who paints them places them: `renderer-svg`. Gives the
-    /// `foreignObject`s in it that are rendered.
+    /// Has the elements in an `svg` have their styles, by which their animations begin, and notes the texts, whose faces are asked for with
+    /// those of the lines. Who paints them places them: `renderer-svg`. Gives the `foreignObject`s in it that are rendered.
     fn drawing(
         &mut self,
         source: &mut dyn Source,
         contents: &mut Contents,
-        r: Ref<Node>,
+        (r, style): (Ref<Node>, &Style),
         work: &mut Work,
     ) -> Poll<Vec<(Ref<Node>, Port)>> {
         let begins = || {
             Box::new(Looks {
                 next: node::after(source.mem(), r, r).map(|next| next.0),
+                hidden: motion::hides(source.store(), source.mem(), r, style).then_some(None),
                 texts: Vec::new(),
                 foreign: Vec::new(),
             })
@@ -1494,6 +1514,7 @@ impl Builder {
         let mem = source.mem();
         let of = mem.get(at);
         let foreign = QName::svg(source.store().name("foreignObject"));
+        looks.hidden = looks.hidden.filter(|behind| *behind != Some(at));
         if of.is_a(Kind::Element) && of.name() == foreign {
             let next = node::behind(mem, root, at).map(|next| next.0);
             let Poll::Ready(port) = self.stands(source, contents, (root, at), work) else {
@@ -1504,21 +1525,35 @@ impl Builder {
             return Poll::Ready(());
         }
         let next = node::after(mem, root, at).map(|next| next.0);
-        let parent = of.parent();
-        let name = mem.get(parent).name();
-        let tag = source.store().text(name.local()).to_string();
-        let is_text = matches!(of.kind(), Kind::Text | Kind::CDataSection)
-            && name.space() == Space::Svg
-            && matches!(&tag[..], "text" | "tspan" | "a" | "textPath");
-        if is_text {
-            let Poll::Ready(style) = source.style(parent, work) else {
+        let is_element = of.is_a(Kind::Element);
+        let is_copy = is_element && of.name() == QName::svg(source.store().name("use"));
+        let texts = if is_copy || is_element && looks.hidden.is_none() {
+            let Poll::Ready(style) = source.style(at, work) else {
                 return Poll::Pending;
             };
+            if looks.hidden.is_none() {
+                let behind = || node::behind(source.mem(), root, at).map(|next| next.0);
+                looks.hidden = motion::hides(source.store(), source.mem(), at, &style).then(behind);
+            }
+            match is_copy {
+                true => source.copied(at, &style),
+                false => Vec::new(),
+            }
+        } else if drawing::is_text(source.store(), mem, at) {
+            let Poll::Ready(style) = source.style(of.parent(), work) else {
+                return Poll::Pending;
+            };
+            vec![(at, style)]
+        } else {
+            Vec::new()
+        };
+        work.charge(texts.len() as u64);
+        for (text, style) in texts {
             let style = contents.styles.of(source.store(), &style).text;
-            let units = text::units(source.store(), source.mem(), source.mem().get(at).data());
-            looks
-                .texts
-                .push((style.clone(), transformed(&units, style.case(), SPACE)));
+            let units = source.mem().get(text).data();
+            let units = text::units(source.store(), source.mem(), units);
+            let units = transformed(&units, style.case(), SPACE);
+            looks.texts.push((style, units));
         }
         looks.next = next;
         Poll::Ready(())

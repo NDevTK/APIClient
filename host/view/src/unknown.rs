@@ -1,7 +1,9 @@
 //! What a record's value was read from where the page's code did not write it: facts, which whoever shows them puts in words.
 
+use std::collections::HashSet;
+
 /// What a value has of the units that it was made of.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum How {
     /// These units themselves.
     Same,
@@ -12,7 +14,7 @@ pub enum How {
 }
 
 /// A stretch of what a source held.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Read {
     /// The renderer's name of the source.
     pub source: String,
@@ -24,7 +26,7 @@ pub struct Read {
 }
 
 /// What a value was read from, each once. Empty where nothing says it.
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Unknown {
     pub reads: Vec<Read>,
 }
@@ -32,11 +34,11 @@ pub struct Unknown {
 impl Unknown {
     /// What all of these were read from.
     pub fn of<'u>(all: impl IntoIterator<Item = &'u Unknown>) -> Unknown {
-        let mut of = Unknown::default();
-        for read in all.into_iter().flat_map(|one| &one.reads) {
-            of.add(read.clone());
+        let mut had = HashSet::new();
+        let reads = all.into_iter().flat_map(|one| &one.reads);
+        Unknown {
+            reads: reads.filter(|of| had.insert(*of)).cloned().collect(),
         }
-        of
     }
 
     pub fn add(&mut self, read: Read) {

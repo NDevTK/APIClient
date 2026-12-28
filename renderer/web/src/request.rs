@@ -25,7 +25,7 @@ use crate::security_policy;
 use crate::sheets;
 use crate::svg_files;
 use crate::tasks;
-use crate::visit::TextPiece;
+use crate::visit::{Bounds, TextPiece};
 use crate::web_socket::{self, Heard};
 use crate::window;
 use crate::worker;
@@ -95,7 +95,7 @@ record! {
         pub decodes: List<Value>,
         /// "Keepalive": 1 for one that goes on where the page ends.
         pub keepalive: u16,
-        /// 1 for that of an element's image which a style came to name while it was under way.
+        /// 1 for that of an element's image which a style came to name as well.
         pub is_in_style: u16,
         /// `How`, packed.
         how: u32,
@@ -456,6 +456,18 @@ impl Request {
     }
 }
 
+/// Where a window stands that a navigation makes: `NavigationPolicy` of Blink.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Disposition {
+    /// In a tab in front of this one.
+    #[default]
+    Front,
+    /// In a tab behind this one.
+    Behind,
+    /// In a window with tabs of its own.
+    Window,
+}
+
 /// What of a navigation its request does not say: HTML §7.4.2.2 "navigate" and §7.3.1.7 "choose a navigable".
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Aim {
@@ -465,8 +477,10 @@ pub struct Aim {
     pub window: String,
     /// HTML §4.6.5 `noopener`: the new window does not know of this one.
     pub is_alone: bool,
-    /// The new window stands behind this one.
-    pub is_behind: bool,
+    /// Where the new window stands.
+    pub stands: Disposition,
+    /// The new window is a popup, which is to stand so.
+    pub popup: Option<Bounds>,
     /// The referrer policy that the element states, or nothing.
     pub policy: String,
     /// HTML §4.6.6 Downloading resources: the document is kept as a file, of this name if it is one.
@@ -486,9 +500,14 @@ impl Aim {
             text(&self.policy),
             self.download.as_deref().map_or(Value::NULL, text),
             Value::number(self.other.into()),
-            Value::boolean(self.is_behind),
+            Value::int(self.stands as i32),
         ];
+        let bounds = self.popup.into_iter().flat_map(|of| {
+            let size = of.size.map(f64::from);
+            of.at.map(f64::from).into_iter().chain(size)
+        });
         let cells = List::default().extend(mem, cells);
+        let cells = cells.extend(mem, bounds.map(Value::number));
         let aim = Row::value(Row::of(mem, cells));
         mem.edit(r).aim = aim;
     }
@@ -501,7 +520,18 @@ impl Aim {
             replaces: at(0) == Value::TRUE,
             window: text(at(1)),
             is_alone: at(2) == Value::TRUE,
-            is_behind: at(6) == Value::TRUE,
+            stands: match at(6).as_int().expect("where it stands") {
+                0 => Disposition::Front,
+                1 => Disposition::Behind,
+                _ => Disposition::Window,
+            },
+            popup: cells.get(mem, 7).map(|_| {
+                let side = |i| at(i).as_number().expect("a side of a window");
+                Bounds {
+                    at: [7, 8].map(|i| side(i) as i32),
+                    size: [9, 10].map(|i| side(i) as u32),
+                }
+            }),
             policy: text(at(3)),
             download: Some(at(4)).filter(|v| *v != Value::NULL).map(text),
             other: at(5).as_number().expect("the number of a window") as u32,

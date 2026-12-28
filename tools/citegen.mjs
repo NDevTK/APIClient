@@ -379,6 +379,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, relative } from "node:path";
+import { crates } from "./crates.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = dirname(HERE);
@@ -5255,7 +5256,7 @@ function treeAuthored(cands, read) {
 /* What this project wrote: its programs, its tests, its tools and the documents that a file cites by name. */
 function defaultTargets(notify = () => {}) {
   const out = [];
-  for (const dir of ["host", "renderer", "renderer_process", "messages", "mime_sniff", "encoding", "cookies", "url", "unicode", "audio", "crypto", "raster", "fonts", "testing"]) {
+  for (const dir of [...crates(), "testing"]) {
     const p = join(ROOT, dir);
     if (existsSync(p)) out.push(...walk(p));
     else notify(`[citegen] NOT READ: ${dir}/ is absent from this checkout, so what it cites is not in the totals below.`);

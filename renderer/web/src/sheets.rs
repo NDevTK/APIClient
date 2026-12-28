@@ -1479,7 +1479,10 @@ impl Styled {
         let resolver = held(&self.resolver);
         let mut own = std::iter::successors(Some(element), |r| shadow::around(store, mem, *r));
         let is_none = |r: Ref<Node>| {
-            let is_none = |style: &Arc<Style>| motion::is_none(style);
+            let is_none = |style: &Arc<Style>| match r == element {
+                true => motion::is_none(style),
+                false => motion::hides(store, mem, r, style),
+            };
             resolver.shown(r).is_some_and(is_none)
                 && (r != element || resolver.plain(r).is_some_and(is_none))
                 && !staying.contains(&r)

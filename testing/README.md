@@ -25,6 +25,10 @@ node testing/window_native.mjs --host out/apiclient-host
 solver panel is shut where `--disable-solver` leaves it nothing to show, and else as the profile has it. `testing/window_size_native.mjs` starts
 the host many times, with the panel open and shut, and has a page say in its first script how wide it is, which has to be so ever after.
 
+`testing/window_omnibox_native.mjs` does what the address bar is for: addresses, words that are looked for, what it proposes from the history, and
+the text in it by keys and the pointer. It goes on to the list of the history (Ctrl+H) and, in the sessions after that on the profile, to the tabs and
+the windows of the one before (Ctrl+Shift+T, which `--restore-last-session` does as the window opens).
+
 `testing/window_acts_native.mjs` has a row for each act of docs/spec/host.md "What a person does in the window", on a page of its own each. A
 row that does not hold yet says with `lacks` what is missing, and fails once it holds, so who builds it takes the word away.
 
@@ -33,6 +37,12 @@ back once and confirms it once, and compares what the server was asked with that
 
 `testing/window_tabs_native.mjs` does the same with several pages in one window: it opens, switches, moves and closes them, and looks which one
 stands before the person, what the server was asked and what each page knows of whether it is seen.
+
+`testing/window_address_native.mjs` has a page try to stand under another one's address, and compares the address bar as it is drawn.
+
+`testing/window_popups_native.mjs` has a page open popups, move, size, raise and close them, and does with each window what a person does, so that
+one goes on when another is closed and the session ends with the last. `testing/window_browsers_native.mjs` opens windows as the person does, takes a tab
+off its strip and into that of another window, and looks that its page goes on as it stood.
 
 `testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
 another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before
@@ -56,7 +66,8 @@ window shows with what Chrome does.
 goes on.
 
 `testing/saved_pages_native.mjs` serves pages kept on disk and says of each what the solver found, what it came to that is not
-built, and whether its renderer lived. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
+built, and whether its renderer lived. `testing/orb_native.mjs` has a script, an image and a style sheet each load files of another
+origin, of many types and contents, and compares which of them load with Chrome. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
 and compares each answer with Chrome's. `testing/style_requests_native.mjs` compares what a page's style sheets have it ask for, the
 sheets that they import, faces and images, with what Chrome does. `testing/solving_sends_native.mjs` compares what a server is asked with what the page does
 on a visit, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that

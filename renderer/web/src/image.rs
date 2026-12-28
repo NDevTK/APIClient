@@ -39,6 +39,8 @@ record! {
         content: Ref<Request>,
         /// The request whose image is in its box, which is the one before until the answer of the next is there.
         shown: Ref<Request>,
+        /// Since when that is there, by the clock of the path: a file that came before it was asked for is there from then on.
+        since: f64,
         /// "Current pixel density", a number.
         density: Value,
         /// Whether an update waits for its microtask that has an address: the image is not "completely available" then.
@@ -329,8 +331,9 @@ pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
             found.filter(|new| !security_policy::would_violate(interpreter, mem, *new))
         {
             leave(interpreter, mem, kept);
+            let now = tasks::time(interpreter, mem);
             let of = mem.edit(kept);
-            (of.content, of.shown) = (new, new);
+            (of.content, of.shown, of.since) = (new, new, now);
             Changes::note(mem, r);
             script::waits(interpreter, mem, Use::Image, new);
             tasks::queue(interpreter, mem, web(store).loaded, [request::value(new)]);
@@ -542,9 +545,15 @@ pub fn of_style(
     let address = text::of_str(mem, address);
     let (_, _, found) = listed(interpreter, mem, address, how);
     if let Some((_, first)) = found {
-        let is_coming = mem.get(first).answer == Value::HOLE;
-        if is_coming && mem.get(first).purpose() != Use::Backdrop {
+        let of = mem.get(first);
+        let is_new = of.purpose() != Use::Backdrop && of.is_in_style == 0;
+        let is_there = of.answer != Value::HOLE;
+        if is_new {
             mem.edit(first).is_in_style = 1;
+        }
+        // The page may have been painted without it before the style asked.
+        if is_new && is_there {
+            is_in_style(interpreter, mem);
         }
         return;
     }
@@ -665,12 +674,12 @@ pub fn painted(
     images: Ref<Map>,
     style: &Style,
 ) -> Vec<Painted> {
-    let of = |address: Value, answer: Value, layer: Option<usize>| {
+    let of = |address: Value, answer: Value, layer: Option<usize>, since: Option<f64>| {
         let cells = *mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
         let file = ImageFile::read(mem, cells);
         Some(Painted {
             address,
-            loaded: ImageFile::loaded(mem, cells),
+            loaded: since.unwrap_or_else(|| ImageFile::loaded(mem, cells)),
             size: file.size,
             bytes: file.bytes as f64,
             is_drawing: file.sides.is_some(),
@@ -680,11 +689,12 @@ pub fn painted(
     let own = || {
         let kept = property::kept(store, mem, r, key)?;
         let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
-        let shown = mem.get(mem.get(kept).shown.some()?);
+        let kept = mem.get(kept);
+        let shown = mem.get(kept.shown.some()?);
         match shown.purpose() {
             // A video has no picture yet.
             Use::Media => None,
-            _ => of(shown.address, shown.answer, None),
+            _ => of(shown.address, shown.answer, None, Some(kept.since)),
         }
     };
     let value = style.named("background-image");
@@ -696,11 +706,44 @@ pub fn painted(
             [Item::Url(at)] => {
                 let address = value.values().texts[*at as usize].to_string();
                 let (found, _) = entry(store, mem, images, (&address, false))?;
-                of(Value::name(store.name(&address).0), found, Some(layer))
+                of(
+                    Value::name(store.name(&address).0),
+                    found,
+                    Some(layer),
+                    None,
+                )
             }
             _ => None,
         });
     own().into_iter().chain(named).collect()
+}
+
+/// Whether an element with this style may have another picture of these without a change of its own, since one is on its way.
+pub fn awaits(
+    store: &Store,
+    mem: &Mem,
+    (r, key): (Ref<Node>, Name),
+    images: Ref<Map>,
+    style: &Style,
+) -> bool {
+    let kept = property::kept(store, mem, r, key);
+    let kept: Option<Ref<Loader>> = kept.and_then(|kept| kept.as_handle::<{ tag::STATE }, _>());
+    let is_coming = kept.map(|kept| mem.get(kept)).is_some_and(|of| {
+        let answer = of.content.some().map(|content| mem.get(content).answer);
+        let is_none = matches!(answer, None | Some(Value::NULL | Value::FALSE));
+        let is_there = of.content == of.shown && answer != Some(Value::HOLE);
+        of.waits == Value::TRUE || !is_none && !is_there
+    });
+    let value = style.named("background-image");
+    is_coming
+        || value.items().iter().any(|item| match item {
+            Item::Url(at) => {
+                let address = value.values().texts[*at as usize].to_string();
+                let address = (&address[..], false);
+                entry(store, mem, images, address).is_none() || comes(store, mem, images, address)
+            }
+            _ => false,
+        })
 }
 
 /// What an `image` in a drawing shows, or none while it comes. `key`: `Thread::image`.
@@ -831,7 +874,9 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request
     let element = mem.get(r).element;
     let kept = loader(interpreter, mem, element);
     if let Some(kept) = kept.filter(|kept| mem.get(*kept).content == r) {
-        mem.edit(kept).shown = r;
+        let now = tasks::time(interpreter, mem);
+        let of = mem.edit(kept);
+        (of.shown, of.since) = (r, now);
         Changes::note(mem, element);
         picture_document::is_answered(interpreter, mem, element);
     }

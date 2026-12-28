@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments } from './host_session.mjs';
-import { ADDRESS, RELOAD, TOP, type } from './window_places.mjs';
+import { ADDRESS, IS_MAC, RELOAD, TOP, command, type } from './window_places.mjs';
 
 const args = hostArguments('window_acts_native.mjs', ['host'], ' [--only <name>]');
 const KINDS = ['copy', 'cut', 'paste', 'contextmenu', 'auxclick', 'dblclick', 'dragstart', 'drop', 'click', 'change', 'input', 'fullscreenchange', 'keydown'];
@@ -33,7 +33,7 @@ const click = (x, y, button = '') => [at(x, y), `press ${button}`.trim(), `relea
 const drag = (...places) => [at(...places[0]), 'press', ...places.slice(1).map((of) => at(...of)), 'release'];
 const key = (name, code = name, number = 0, text = '') => `key ${name} ${code} ${number} ${text}`.trim();
 const held = (name, number, ...does) => [`down ${name} ${name}Left ${number}`, ...does, `up ${name} ${name}Left ${number}`];
-const control = (letter) => held('Control', 17, key(letter, `Key${letter.toUpperCase()}`, letter.toUpperCase().charCodeAt(0)));
+const control = (letter) => command(key(letter, `Key${letter.toUpperCase()}`, letter.toUpperCase().charCodeAt(0)));
 const shift = (...does) => held('Shift', 16, ...does);
 const TEXT = [30, 30], END = [205, 30];
 const FIELD = '<input id=i class="at a" style="width: 200px; font: 16px monospace" value="one two">';
@@ -44,7 +44,7 @@ const EDITED = '<div id=e class="at a" contenteditable style="width: 200px; heig
 const ROWS = [
   ['a click', '<button class="at a">go</button>', click(30, 90), /told click/],
   ['the wheel', '', [at(300, 300), 'wheel 0 100'], /told scroll down/],
-  ['the wheel with Shift', '<div style="width: 5000px; height: 1px"></div>', [at(300, 300), ...shift('wheel 0 100')], /told scroll across/],
+  ['the wheel with Shift', '<div style="width: 5000px; height: 1px"></div>', [at(300, 300), ...shift(IS_MAC ? 'wheel 100 0' : 'wheel 0 100')], /told scroll across/],
   ['the thumb of the window', '', drag([1270, 40], [1270, 200]), /told scroll down/],
   ['the track of the window', '', click(1270, 500), /told scroll down/],
   ['the thumb of a box', '<div class="at b" style="width: 200px; height: 150px; overflow: auto"><div style="height: 900px"></div></div>', drag([512, 110], [512, 150]), /told scroll/],
@@ -69,7 +69,7 @@ const ROWS = [
   ['a paste by the menu', FIELD, [...click(180, 90), ...control('a'), ...control('c'), 'wait 200', ...click(60, 90, 'secondary'), 'wait 300', ...click(90, 169)], /told paste[^]*told input/],
   ['the page once more by the key of the menu', '', [...click(300, 300), key('ContextMenu', 'ContextMenu', 93), 'wait 300', key('ArrowUp', 'ArrowUp', 38), key('Enter', 'Enter', 13)], /GET \/page[^]*GET \/page/],
   ['words found in the page', '<p class=at style="top: 1500px">far</p>', [...click(300, 300), ...control('f'), ...type('far'), 'wait 300', key('Escape', 'Escape', 27)], /told scroll down[^]*told selected far/],
-  ['their next place by a key', '<p class=at style="top: 1500px">beta</p>', [...click(10, 5), ...control('f'), ...type('beta'), 'wait 300', key('F3', 'F3', 114), 'wait 300'], /told scroll down/],
+  ['their next place by a key', '<p class=at style="top: 1500px">beta</p>', [...click(10, 5), ...control('f'), ...type('beta'), 'wait 300', ...IS_MAC ? control('g') : [key('F3', 'F3', 114)], 'wait 300'], /told scroll down/],
   ['typing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x')], /told input/],
   ['undoing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x'), ...control('z')], /told input[^]*told input/],
   ['a cut and a paste in what is edited', EDITED, [...click(40, 90), ...control('a'), ...control('x'), ...control('v')], /told input[^]*told paste[^]*told input/],
@@ -78,15 +78,15 @@ const ROWS = [
   ['an answer to a question', '<button class="at a" onclick="tell(\'answer\', confirm(\'?\'))">ask</button>', [...click(30, 90), 'wait 800', key('Enter', 'Enter', 13)], /told answer true/],
   ['full screen', '<button class="at a" onclick="document.documentElement.requestFullscreen()">full</button>', click(30, 90), /told fullscreenchange/, 'full screen'],
   ['reloading by the button', '', RELOAD, /GET \/page[^]*GET \/page/],
-  ['reloading by F5', '', [key('F5', 'F5', 116)], /GET \/page[^]*GET \/page/],
+  ...IS_MAC ? [] : [['reloading by F5', '', [key('F5', 'F5', 116)], /GET \/page[^]*GET \/page/]],
   ['reloading by Ctrl+R', '', control('r'), /GET \/page[^]*GET \/page/],
-  ['going back by a key', '<a class="at a" href="/two">link</a>', [...click(30, 90), 'wait 500', ...held('Alt', 18, key('ArrowLeft', 'ArrowLeft', 37))], /GET \/two[^]*GET \/page/],
+  ['going back by a key', '<a class="at a" href="/two">link</a>', [...click(30, 90), 'wait 500', ...IS_MAC ? command(key('ArrowLeft', 'ArrowLeft', 37)) : held('Alt', 18, key('ArrowLeft', 'ArrowLeft', 37))], /GET \/two[^]*GET \/page/],
   ['the address by a key', '', [...click(300, 300), ...control('l'), key('End', 'End', 35), key('x', 'KeyX', 88, 'x'), key('Enter', 'Enter', 13)], /GET \/pagex/],
-  ['another tab by its number', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...held('Control', 17, key('1', 'Digit1', 49))], /told hidden[^]*told visible/],
+  ['another tab by its number', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...command(key('1', 'Digit1', 49))], /told hidden[^]*told visible/],
   ['the whole screen by F11', '', [key('F11', 'F11', 122)], /told resize 1280 \S+$/m],
   ['a load stopped by Escape', '<a class="at a" href="/slow">link</a>', [...click(30, 90), 'wait 500', key('Escape', 'Escape', 27)], /gone \/slow/],
-  ['larger by a key', '', held('Control', 17, key('=', 'Equal', 187)), /told resize \d+ 1\.1/],
-  ['the last tab opened again', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...control('w'), ...held('Control', 17, ...shift(key('T', 'KeyT', 84)))], /GET \/two[^]*GET \/two/],
+  ['larger by a key', '', command(key('=', 'Equal', 187)), /told resize \d+ 1\.1/],
+  ['the last tab opened again', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...control('w'), ...command(...shift(key('T', 'KeyT', 84)))], /GET \/two[^]*GET \/two/],
 ];
 
 /** Runs one row: whether it came to what it has to within a while, and all that was told. */

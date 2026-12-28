@@ -41,8 +41,8 @@ pub use renderer_web::picker;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
-    Aim, Client, Destination, Filter, ImageFile, Parts, Parts as RequestParts, Reply, Says, Sent,
-    Sides, SourceGuard, Use, Wants, fragment_of,
+    Aim, Client, Destination, Disposition, Filter, ImageFile, Parts, Parts as RequestParts, Reply,
+    Says, Sent, Sides, SourceGuard, Use, Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
 pub use renderer_web::root::{Around, Flags, Inherited};
@@ -55,8 +55,8 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
-    Act, Browser, Changed, Entry, File, Framing, Happened, Hints, How, Key, Keys, Load, Navigated,
-    NavigationType, Noted, Pointer, Sizes, TextPiece, Timing, Visit, Window,
+    Act, Bounds, Browser, Changed, Entry, File, Framing, Happened, Hints, How, Key, Keys, Load,
+    Navigated, NavigationType, Noted, Pointer, Sizes, TextPiece, Timing, Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
@@ -1034,6 +1034,11 @@ impl<'s> Pages<'s> {
     /// What scripts threw that nothing caught and no listener canceled since this was asked last, on whatever path.
     pub fn threw(&mut self) -> Vec<String> {
         std::mem::take(&mut thread(&mut self.interpreter).threw)
+    }
+
+    /// How many elements the looks for the largest paint and for shifts of the layout came to so far, on whatever path.
+    pub fn looked(&mut self) -> usize {
+        thread(&mut self.interpreter).looks.came_to
     }
 
     /// Goes on until the page rests.
