@@ -104,6 +104,10 @@ pub struct Changing {
     pub is_faded: bool,
 }
 
+/// How far from the window what is painted may be, in pixels: Blink's "kPixelDistanceToExpand". A window that goes on by half of it needs
+/// another picture.
+pub const NEAR: f64 = 4000.0;
+
 /// The pixels of each canvas element, none for one on which nothing was drawn.
 pub type Canvases = HashMap<Ref<Node>, Option<Arc<Pixels>>>;
 
@@ -123,6 +127,8 @@ pub struct Painted {
     /// The transform that all is in which stands still as the page goes by in the window, at whose corner it is.
     pub still: Option<u32>,
     pub scrolls: Scrolls,
+    /// Something is not in it since it is so far from the window: see `NEAR`.
+    pub is_part: bool,
     /// What is below all of the page, if that is not what is below the window.
     pub ground: Option<Color>,
 }
@@ -992,6 +998,16 @@ impl Eye for Hand<'_> {
     }
 
     fn span(&mut self, laid: Laid<'_>, found: &Found, span: &Rc<Span>, is_contents: bool) -> bool {
+        // Its space is that of the page, and no other part or filter has it.
+        let is_alone = span.unit.space.transform.is_none() && self.drawing.recordings.is_empty();
+        let window = laid.outside(laid.document()).port;
+        if is_alone
+            && !self.drawing.is_reached()
+            && span.is_beyond(window, LayoutUnit::of(NEAR as f32))
+        {
+            self.drawing.painted.is_part = true;
+            return true;
+        }
         let canvas = self.drawing.canvas.flatten();
         let key = Key::span(laid, found, (span, is_contents), canvas);
         let place = (span.unit.space, span.unit.clip);
@@ -1039,6 +1055,8 @@ impl Eye for Hand<'_> {
         // LayoutTheme::ShouldDrawDefaultFocusRing.
         let shown = laid.boxes.shown(of.shown(laid));
         let look = (self.page.look)(shown.of, shown.drawn);
+        let asked = (shown.of, shown.drawn, look);
+        self.drawing.part_goes_by(|beside| beside.looks.push(asked));
         let is_open = look.is_some_and(|look| look.is_open);
         let is_ring = is(style.named("outline-style"), "auto");
         if is_visible(style) && !(is_open && is_ring) {
