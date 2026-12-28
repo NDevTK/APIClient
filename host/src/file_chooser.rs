@@ -19,7 +19,7 @@ use apiclient_window::Key;
 
 use crate::download_name::kind_of;
 use crate::downloads::size;
-use crate::page_dialog::{Field, Row, Rows, Shown};
+use crate::page_dialog::{CANCEL, Field, Row, Rows, Shown};
 use crate::solving::Root;
 use crate::text_edit::{Points, TextEdit};
 
@@ -206,7 +206,9 @@ impl FileChooser {
             title: self.title.clone(),
             said: self.fault.clone().unwrap_or(place),
             ok: "Open",
-            may_cancel: true,
+            cancel: Some(CANCEL),
+            is_question: false,
+            on: None,
             fields: vec![Field {
                 label: "Name",
                 ..Field::plain(self.written.clone())

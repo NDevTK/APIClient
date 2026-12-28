@@ -19,8 +19,8 @@ use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
     Act, Answer, Asked, Changed, Clip, Comes, Destination, Ends, File, Filter, Happened, Heard,
-    ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Played, Pointer, Reply, Rest,
-    Says, Sent, Sizes, TextPiece, Timing, Use, Visit, Wants, Window, picker,
+    ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Permits, Permitted, Played,
+    Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit, Wants, Window, picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -288,6 +288,18 @@ fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
                 let files: Option<&'static [File]> = Some(Box::leak(files));
                 return Changed::Chosen(0, files.filter(|files| !files.is_empty()));
             }
+            "permit" => {
+                assert_eq!(words[1], "clipboard-read", "nothing else is asked for");
+                let clipboard_read = match words[2] {
+                    "granted" => Permitted::Allowed,
+                    "denied" => Permitted::Blocked,
+                    _ => Permitted::Asks,
+                };
+                return Changed::Permits {
+                    window: 0,
+                    now: Permits { clipboard_read },
+                };
+            }
             "down" | "up" => return key(words[1], words[0] == "down", &mut pointer.keys),
             name => panic!("nobody does {name}"),
         };
@@ -360,23 +372,35 @@ impl Images for Files {
 }
 
 /// Does what who runs the page does for it: shows the last picker that it asked for, has the clipboard have what it copies, and keeps in `asked` the
-/// number under which it asks for files. Whether there was a picker.
+/// number under which it asks for files. A read of the clipboard is answered by what the person `allows`. Whether there was one, or a picker.
 fn serves(
     pages: &mut Pages<'_>,
     world: &mut World,
     (clipboard, asked): (&mut Clip, &mut u32),
+    allows: Permitted,
 ) -> bool {
     let mut last = None;
+    let mut read = None;
     for noted in pages.happened(world) {
         match noted.what {
             Happened::Picks { number, size, .. } => last = Some((number, size)),
             Happened::Copies(clip) => *clipboard = clip,
             Happened::Chooses { number, .. } => *asked = number,
+            Happened::ReadsClipboard(number) => read = Some(number),
             _ => {}
         }
     }
+    if let Some(number) = read {
+        let clip = (allows == Permitted::Allowed).then_some(&*clipboard);
+        let answer = Changed::Reads {
+            window: 0,
+            number,
+            clip,
+        };
+        pages.changed(world, &answer);
+    }
     let Some((number, size)) = last else {
-        return false;
+        return read.is_some();
     };
     let shown = Changed::Picker {
         number,
@@ -430,6 +454,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     pages.notes = is_served
         || [
             "clipboard",
+            "clipboard-reads",
             "clipboard-commands",
             "commands-clipboard",
             "copy-markup",
@@ -440,7 +465,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             "editing-paste",
         ]
         .contains(&name);
+    pages.has_person = name == "clipboard-reads";
     let mut clipboard = Clip::default();
+    let mut allows = Permitted::Asks;
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
@@ -677,7 +704,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 for threw in pages.threw() {
                     eprintln!("{name}: not caught: {threw}");
                 }
-                if serves(&mut pages, &mut world, (&mut clipboard, &mut asked)) {
+                if serves(&mut pages, &mut world, (&mut clipboard, &mut asked), allows) {
                     continue;
                 }
                 if let Some(act) = acts.next() {
@@ -689,13 +716,20 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             Changed::Chosen(_, files) => {
                                 pages.changed(&mut world, &Changed::Chosen(asked, *files));
                             }
-                            act => pages.changed(&mut world, act),
+                            act => {
+                                if let Changed::Permits { now, .. } = act {
+                                    allows = now.clipboard_read;
+                                }
+                                pages.changed(&mut world, act);
+                            }
                         }
                     }
                     continue;
                 }
                 return pages.interpreter.printed;
             }
+            // Nobody looks at it.
+            Rest::Frame if pages.has_person => {}
             // These print no place of what layout does not build.
             Rest::Missed(_) if ["focus", "keys", "pointer", "submits"].contains(&name) => {}
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
@@ -1577,6 +1611,11 @@ fn a_selection_beyond_the_edge() {
 #[test]
 fn a_text_is_copied_and_pasted_as_in_chrome() {
     check("clipboard");
+}
+
+#[test]
+fn a_script_reads_what_the_person_allows_it_as_in_chrome() {
+    check("clipboard-reads");
 }
 
 #[test]

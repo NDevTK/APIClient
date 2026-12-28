@@ -74,6 +74,35 @@ record! {
         /// of the former tells.
         pub seed: u64,
         pub secret: [u64; 4],
+        pub permits: Permits,
+    }
+}
+
+record! {
+    /// What the person allows the site of the page beyond what every page may do. That a renderer knows it authorizes nothing: the zone asks its own
+    /// store at each act.
+    #[derive(Copy)]
+    pub struct Permits {
+        pub clipboard_read: Permitted,
+    }
+}
+
+choice! {
+    /// What a site asks the person for: Permissions §4.2 "powerful feature".
+    #[derive(Copy, PartialOrd, Ord)]
+    pub enum Permission {
+        ClipboardRead = 1,
+    }
+}
+
+choice! {
+    /// Permissions §3.1 "permission state".
+    #[derive(Copy)]
+    pub enum Permitted {
+        /// The person is asked first.
+        Asks = 1,
+        Allowed = 2,
+        Blocked = 3,
     }
 }
 
@@ -388,6 +417,10 @@ choice! {
         Draws { number: u32, } = 48,
         /// They chose the files that came by `ToRenderer::File` before this, or left without any, where `Did::Chooses` asked under this number.
         Chosen { number: u32, is_left: bool, } = 19,
+        /// The person allows the site of the page this from now on.
+        Permits { now: Permits, } = 49,
+        /// The document does not get what is on the clipboard, for which `Did::ReadsClipboard` asked under this number.
+        ReadsNothing { number: u32, } = 50,
     }
 }
 
@@ -548,6 +581,9 @@ choice! {
         Menu { asked: Menu, } = 44,
         /// This is to go to the system's clipboard, which it does for something that the person did in the page just now.
         Copies { clip: Clip, } = 45,
+        /// A script of the document wants what is on the system's clipboard, by what the zone knows of the document and what the person allows its site
+        /// or is asked now. The answer is a `ToRenderer::Pasted` or an `Input::ReadsNothing`. One waits at a time.
+        ReadsClipboard { number: u32, } = 51,
         /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
         MayLeave { asks: bool, } = 22,
         /// A control asks for files of the person's, or for one, under this number: HTML §4.10.5.1.17 File Upload state. `accept`: its attribute of
@@ -800,6 +836,9 @@ impl Opens {
             others: List::new(Vec::new())?,
             seed: 0,
             secret: [0; 4],
+            permits: Permits {
+                clipboard_read: Permitted::Asks,
+            },
         })
     }
 

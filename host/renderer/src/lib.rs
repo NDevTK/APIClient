@@ -249,11 +249,12 @@ impl Renderer {
         });
     }
 
-    /// Brings a document what the person pastes.
-    pub fn pastes(&mut self, document: Document, at: u32, clip: &Clip) {
+    /// Brings a document what the person pastes, or what it reads from the clipboard under a number.
+    pub fn pastes(&mut self, document: Document, at: u32, read: Option<u32>, clip: &Clip) {
         self.pieces(&clip.bytes(), |bytes, last| ToRenderer::Pasted {
             document,
             at,
+            read,
             bytes,
             last,
         });
