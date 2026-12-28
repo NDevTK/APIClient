@@ -1,7 +1,7 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
 use crate::images::{Asked, Files};
-use crate::records::{Texts, set};
+use crate::records::{Texts, renewed, set};
 use crate::visit::{Found, Told, did, done, filled, posted, stored};
 use apiclient_messages::records::Compose;
 use apiclient_messages::visit::{Content, Input as Given, Opens, Size, Stores};
@@ -14,7 +14,7 @@ use renderer_js::store::Store;
 use renderer_solver::record::{Better, Question, Record, Sighting};
 use renderer_solver::{
     Ask, Came, Comes, ComposeInput, Composed, Ends, Explorer, Finding, Finds, Input, Load, Present,
-    Shown, Sizes, TextPiece, Visit, Window, picker,
+    Renewed, Shown, Sizes, TextPiece, Visit, Window, picker,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -455,6 +455,7 @@ impl<'s> Document<'s> {
             let bytes = std::mem::take(&mut self.content);
             let of = Compose::of(&bytes).expect("the zone says what is set");
             let inputs: Vec<ComposeInput> = of.inputs.iter().map(set).collect();
+            let replies: Vec<Renewed> = of.replies.iter().map(renewed).collect();
             let cookies: Vec<&str> = of.cookies.iter().map(|of| &**of).collect();
             let present = Present {
                 time: of.time as f64,
@@ -462,9 +463,14 @@ impl<'s> Document<'s> {
                 cookies: &cookies,
             };
             self.solver()
-                .compose(of.number, of.record, &inputs, &present);
+                .compose(of.number, of.record, (&inputs, &replies), &present);
             self.runs = self.work > 0;
         }
+    }
+
+    pub fn stops_composing(&mut self, number: u32) {
+        self.solver().stops_composing(number);
+        self.runs = self.work > 0;
     }
 
     /// What came of these since this was asked last.

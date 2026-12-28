@@ -126,7 +126,7 @@ jobs:
       # The window's X11 keyboard library, which a desktop install has.
       - name: Xvfb
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0 xclip
       # smoke_package.sh stops each run with GNU timeout, which macOS does not ship.
       - name: GNU coreutils
         if: runner.os == 'macOS'

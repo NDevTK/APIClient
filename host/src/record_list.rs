@@ -9,7 +9,7 @@ use apiclient_view::endpoint::{GroupKey, Part, RequestKind};
 use apiclient_view::surface::{Change, Feed, Row, RowKey};
 use apiclient_zone::record_store::RecordStore;
 
-use apiclient_window::clipboard;
+use apiclient_window::clipboard::{self, Contents, Selection};
 use url::Url;
 
 use crate::fetch::{ZoneFetch, site_host};
@@ -546,7 +546,7 @@ impl RecordList {
             },
             form: self.form.is_some(),
             copies: row
-                .filter(|_| clipboard::AVAILABLE && self.form.is_none())
+                .filter(|_| self.form.is_none())
                 .map(|r| {
                     COPY_FORMS
                         .iter()
@@ -712,7 +712,8 @@ impl RecordList {
         let text = feed
             .get(key)
             .and_then(|row| record_detail::copy(row, form, adds));
-        self.said = match text.map(|t| clipboard::write_text(clipboard::Selection::Clipboard, &t)) {
+        self.said = match text.map(|t| clipboard::write(Selection::Clipboard, Contents::of_text(t)))
+        {
             Some(Ok(())) => "copied".to_owned(),
             Some(Err(why)) => format!("not copied: {why}"),
             None => "not copied: the record is gone".to_owned(),
@@ -892,6 +893,7 @@ mod tests {
             strays: 0,
             asked: Default::default(),
             made: None,
+            replies: Vec::new(),
             door: "fetch".to_owned(),
             attacker: None,
             credentials: vec![Some("include".to_owned())],

@@ -8,8 +8,8 @@ use crate::requests::credentials_mode;
 use apiclient_messages::records::{
     About, At, Behind, Bound, Class, CodePlace, ComposeInput, Composed, Content, Entry, Finding,
     Form, HeaderOf, Held, Holds, Hole, Kept, Key, Kind, LONGEST, Left, Long, Named, Node, Place,
-    Question, Record, Run, Runs, Sighting, SourceOf, Step, Tag, Text, TextsOf, Value, What, Why,
-    Wire, Wired, Words,
+    Question, Record, Renewed, Run, Runs, Sighting, SourceOf, Step, Tag, Text, TextsOf, Value,
+    What, Why, Wire, Wired, Words,
 };
 use apiclient_messages::{
     Bytes, Document as Number, Field, List, Request, Str, ToHost, ToRenderer,
@@ -351,6 +351,23 @@ pub fn composed(number: u32, of: &renderer_solver::Composed, texts: &mut Texts) 
     Some(Long::Composed { number, end })
 }
 
+/// What a server answers now, in the solver's terms.
+pub fn renewed(of: &Renewed) -> renderer_solver::Renewed {
+    let headers = of.headers.iter();
+    renderer_solver::Renewed {
+        record: of.record,
+        reply: renderer_solver::Reply {
+            url: of.address.to_string(),
+            status: u16::try_from(of.status).expect("the zone has a status of three digits"),
+            headers: headers
+                .map(|of| (of.name.to_string(), of.value.to_string()))
+                .collect(),
+            body: of.body.to_vec(),
+            ..renderer_solver::Reply::default()
+        },
+    }
+}
+
 /// What a person set, in the solver's terms.
 pub fn set(of: &ComposeInput) -> renderer_solver::ComposeInput {
     let kind = match of.kind {
@@ -391,6 +408,7 @@ fn told(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Optio
                     solver::Bound::Something => Bound::Something,
                     solver::Bound::Exact => Bound::Exact,
                 },
+                reply_to: of.reply_to,
             })
         }))?,
         method: runs(&of.method)?,

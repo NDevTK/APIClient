@@ -167,6 +167,8 @@ choice! {
         } = 40,
         /// The next bytes of a `records::Compose` for the document, and whether they are the last, as `Content` has them. It causes no send.
         Compose { document: Document, bytes: Bytes<{ ToRenderer::BODY }>, last: bool, } = 44,
+        /// Nobody waits any more for the request of the `Compose` of this number. How far it came is said, if it was not made by now.
+        ComposeStops { document: Document, number: u32, } = 45,
         /// The next bytes of a text that the person pastes into the document, and whether they are the last. Nothing else brings a page what is on
         /// the system's clipboard.
         Pasted {
