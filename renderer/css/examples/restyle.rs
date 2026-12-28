@@ -60,9 +60,7 @@ fn main() {
         Used::whole(Origin::Author, sheet, None),
     ];
     let mut rules = Rules::default();
-    let index = least(times, || {
-        rules = Rules::new(sheets.clone(), &Machine::default())
-    });
+    let index = least(times, || rules = Rules::new(&sheets, &Machine::default()));
     let (plain, none) = (page.plain(), Selectors::default());
     let of = page.matching(&none, &plain);
     let matched = least(times, || {

@@ -74,8 +74,8 @@ pub fn with_ends(frames: &mut Vec<Frame>, easing: &[u16]) {
 impl Rules {
     /// The keyframes of the last rule with the name, by their places, or none where there is no such rule.
     pub fn keyframes(&self, store: &Store, name: Name) -> Option<Vec<Frame>> {
-        let (sheet, at) = *self.keyframes.get(&name)?;
-        let sheet = &self.sheets()[sheet as usize].sheet;
+        let (used, at) = self.keyframes_of(name)?;
+        let sheet = &used.sheet;
         let mut frames: Vec<Frame> = Vec::new();
         let mut next = at + 1;
         while next < sheet.rules[at as usize].behind {
