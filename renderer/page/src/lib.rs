@@ -48,6 +48,7 @@ pub use renderer_web::request::{
 pub use renderer_web::request::{Comes, Ends};
 pub use renderer_web::root::{Around, Flags, Inherited};
 use renderer_web::script::{self, Prepared, Prepares};
+pub use renderer_web::search_params::name_in;
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::simple_dialog::Kind as Asks;
 use renderer_web::simple_dialog::{self, Dialog};
