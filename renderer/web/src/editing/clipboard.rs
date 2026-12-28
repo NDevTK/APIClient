@@ -5,6 +5,7 @@
 //! Residual. Not covered: images and files. The next diff builds: those of a DataTransfer. Absence shows as: an image that is pasted into nothing.
 
 use crate::data_transfer;
+use crate::editing::clipboard_item::{cell, row};
 use crate::editing::clipboard_promise;
 use crate::editing::edits::{self, Kind};
 use crate::editing::frame_selection;
@@ -26,7 +27,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Early, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
-use renderer_js::store::{Name, Store};
+use renderer_js::store::Store;
 use renderer_js::text;
 
 const PLAIN: &str = "text/plain";
@@ -78,7 +79,7 @@ fn event(s: &mut Step<'_, '_>, kind: &str, clip: &Clip) -> [Value; 2] {
 }
 
 /// Has the system have this. A form that is too long for it is left out.
-pub(super) fn puts(interpreter: &mut Interpreter<'_>, mem: &Mem, clip: Clip) {
+pub(super) fn puts(interpreter: &mut Interpreter<'_>, mem: &mut Mem, clip: Clip) {
     let clip = Clip {
         text: clip.text.filter(|text| text.len() <= MOST),
         html: clip
@@ -87,6 +88,8 @@ pub(super) fn puts(interpreter: &mut Interpreter<'_>, mem: &Mem, clip: Clip) {
         part: None,
     };
     if clip != Clip::default() {
+        let leave = clipboard_promise::leave(interpreter, mem);
+        mem.edit(leave).writes += 1;
         happened(interpreter, mem, || Happened::Copies(clip));
     }
 }
@@ -276,14 +279,8 @@ fn writes(s: &mut Step<'_, '_>, mut write: Write, at: Ref<Node>, into: usize, th
 
 /// The person pastes this, which the document that has the focus gets.
 pub fn queue_paste(interpreter: &mut Interpreter<'_>, mem: &mut Mem, clip: &Clip) {
-    let forms = [&clip.text, &clip.html].map(|form| {
-        let form = form.as_deref();
-        form.map_or(Value::NULL, |form| text::of_str(mem, form))
-    });
-    let part = clip.part.map_or([Value::HOLE; 2], |part| {
-        part.map(|at| Value::number(at.into()))
-    });
-    let given = [forms[0], forms[1], part[0], part[1]];
+    let came = clipboard_promise::came(mem, clip);
+    let given = [0, 1, 2, 3].map(|at| cell(mem, came, at));
     page_focus::in_focused(interpreter, mem, |interpreter, mem| {
         tasks::queue_of_person(interpreter, mem, web(interpreter.store).pastes, given);
         pace::is_awaited(interpreter, mem);
@@ -331,12 +328,8 @@ pub fn pastes(s: &mut Step<'_, '_>) -> Next {
             s.set(AT, Value::object(at));
             let [event, _] = event(s, "paste", &clip);
             // The person's paste is their leave for scripts too, for as long as they hear of it.
-            let pasted = [s.at(A), s.at(B)].map(|of| match of {
-                Value::NULL => Value::name(Name::EMPTY.0),
-                of => of,
-            });
-            let pasted = List::default().extend(s.mem, pasted);
-            let pasted = Row::value(Row::of(s.mem, pasted));
+            let pasted = [A, B, C, D].map(|at| s.at(at));
+            let pasted = row(s.mem, pasted);
             let leave = clipboard_promise::leave(s.interpreter, s.mem);
             s.mem.edit(leave).pasted = pasted;
             let given = [event, Value::object(at), Value::int(OUTSIDE)];

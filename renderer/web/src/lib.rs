@@ -334,6 +334,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::BroadcastChannel, &[broadcast::CHANNEL]),
     (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
     (Home::Clipboard, &[editing::clipboard_promise::CLIPBOARD]),
+    (Home::ClipboardItem, &[editing::clipboard_item::ITEM]),
     (Home::CaretPosition, &[view::CARET]),
     (Home::Cache, &[caches::CACHE]),
     (Home::CacheStorage, &[caches::STORAGE]),
