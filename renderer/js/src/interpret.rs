@@ -429,6 +429,12 @@ impl<'s> Interpreter<'s> {
             if depth == 1 {
                 first = (at, object.shape());
             }
+            if object.class().is_exotic()
+                && let Some(getter) =
+                    (self.store.tables.exotic.reads)(self, mem, at, Key::Name(name))
+            {
+                return Got::Getter(getter);
+            }
             if let Some(question) = self.asks_name(mem, at, Key::Name(name)) {
                 return Got::Ask(question);
             }

@@ -4,7 +4,7 @@ use crate::assumed::Assumed;
 use crate::builtins::{Call, Native, Role, now, quick, steps, typed_array};
 use crate::bytes::Window;
 use crate::convert::{Unary, descriptor_of, from_descriptor};
-use crate::keys::{ALL, SYMBOLS, TEXTS, VISIBLE};
+use crate::keys::{self, ALL, SYMBOLS, TEXTS, VISIBLE};
 use crate::machine::native::{A, B, C, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
 use crate::map::Map;
@@ -156,6 +156,8 @@ fn assign(s: &mut Step<'_, '_>) -> Next {
             }
             let from = need!(s.to_object(from, "Object.assign"));
             s.set(NOW, Value::object(from));
+            let target = s.object(A);
+            keys::covers(s, target, from);
             let wanted = if s.mem.get(from).is(Class::Proxy) {
                 ALL
             } else {
