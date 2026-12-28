@@ -1389,6 +1389,7 @@ impl<'s> Explorer<'s> {
             }
             match rest {
                 Rest::Full | Rest::Script(Script::Full) => {
+                    let _zs = renderer_base::zz::scope(7);
                     self.world.collect();
                     if !self.has_room(&here) {
                         gap = Some(NO_ROOM);
