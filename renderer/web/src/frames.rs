@@ -164,6 +164,8 @@ const RETIRED: u16 = 8;
 const RETIRES: u16 = 32;
 /// With `RETIRES`: another renderer has the next one already.
 const AWAY: u16 = 64;
+/// With `RETIRES`: it is gone itself.
+const LEAVES: u16 = 128;
 /// With `FAR`: what is in there has no use for the wheel.
 const FREE: u16 = 16;
 /// The first of the bits of `scheme` that who runs the page was told last with the size.
@@ -289,9 +291,12 @@ pub fn other(mem: &mut Mem, around: Ref<Frame>, number: u32) -> Ref<Frame> {
     r
 }
 
-/// The container of such a one is gone.
-pub fn leaves(mem: &mut Mem, frame: Ref<Frame>) {
-    mem.edit(frame).is_far |= GONE;
+/// The container of such a one is gone. Whether it is so now: not before its document heard that it goes.
+pub fn leaves(mem: &mut Mem, frame: Ref<Frame>) -> bool {
+    let of = mem.edit(frame);
+    let is_now = of.is_far & RETIRES == 0;
+    of.is_far |= if is_now { GONE } else { LEAVES };
+    is_now
 }
 
 /// A window that is a tab's own has this opener, or none any more.
@@ -1457,12 +1462,15 @@ pub fn retires(s: &mut Step<'_, '_>) -> Next {
         return Next::Return(Value::UNDEFINED);
     }
     let of = s.mem.edit(frame);
-    let is_away = of.is_far & AWAY != 0;
-    of.is_far = of.is_far & !(RETIRES | AWAY) | RETIRED;
+    let was = of.is_far;
+    of.is_far = was & !(RETIRES | AWAY | LEAVES) | RETIRED;
     drop_requests(s.interpreter, s.mem, realm);
     worker::is_left(s.interpreter, s.mem, realm);
-    if is_away {
+    if was & AWAY != 0 {
         goes_far(s.interpreter, s.mem, frame);
+    }
+    if was & LEAVES != 0 {
+        others::is_left(s.interpreter, s.mem, frame);
     }
     Next::Return(Value::UNDEFINED)
 }

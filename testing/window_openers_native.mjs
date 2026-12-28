@@ -132,7 +132,7 @@ const goes = async (click) => {
   for (const [i, name] of names.entries()) {
     await nap(300);
     await click(50, HIGH * i + 15);
-    if (name === 'frame' && await heard('frame there')) { await nap(700); await click(60, HIGH * names.length + 200); }
+    if (name === 'frame' && await heard('frame there')) { await nap(700); await click(60, 200); }
     if (!await heard(`${name} over`)) said.set(`${name} over`, [['it ended', 'no']]);
   }
 };
