@@ -1,8 +1,7 @@
 # The browser's release programs of one revision, built on Linux for a run on a live site or beside Chrome (tools/ghtest.mjs starts
-# it, tools/getbuild.mjs fetches what it built), and then opened on real apps. With `beside_chrome`, as for each landing on main, they are
-# compared with the followed Chrome too. What a person downloads is packages.yml's.
+# it, tools/getbuild.mjs fetches what it built), and then opened on real apps. What a person downloads is packages.yml's.
 name: programs
-run-name: "programs ${{ inputs.lane }} ${{ inputs.ref }}${{ inputs.beside_chrome && ' beside Chrome' || '' }}"
+run-name: "programs ${{ inputs.lane }} ${{ inputs.ref }}"
 
 on:
   workflow_dispatch:
@@ -14,10 +13,6 @@ on:
       lane:
         description: "Whose run this is (tools/ghtest.mjs)"
         default: person
-      beside_chrome:
-        description: "Whether what servers, pages and a person see is compared with Chrome's (testing/ci/wire_beside_chrome.sh)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -26,8 +21,6 @@ jobs:
   programs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    outputs:
-      built: ${{ steps.built.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,7 +41,6 @@ jobs:
           git rev-parse HEAD > out/COMMIT
           echo "ARTIFACT=programs-$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
-        id: built
         with:
           name: ${{ env.ARTIFACT }}
           path: out
@@ -71,31 +63,3 @@ jobs:
           name: pictures
           path: ${{ runner.temp }}/pictures
           retention-days: 5
-
-  # What a server sees of the browser and what a page sees of its replies, beside the followed Chrome on this machine.
-  beside-chrome:
-    needs: programs
-    if: "!cancelled() && inputs.beside_chrome && needs.programs.outputs.built != ''"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/download-artifact@v4
-        with:
-          artifact-ids: ${{ needs.programs.outputs.built }}
-          merge-multiple: true
-          path: out
-      - name: AppArmor profile
-        run: |
-          chmod +x out/apiclient-*
-          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
-            || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
-      # Chrome runs headed (testing/chrome_launch.mjs).
-      - name: Xvfb
-        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
-      - name: Letters without hinting, which this browser has none of
-        run: sudo cp testing/ci/unhinted.conf /etc/fonts/conf.d/12-unhinted.conf
-      - name: Run
-        run: bash testing/ci/wire_beside_chrome.sh "$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")" out/apiclient-host

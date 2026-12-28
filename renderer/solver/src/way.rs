@@ -130,11 +130,6 @@ pub(crate) struct Way {
     pub requests: Requests,
     /// The replies to its requests that nobody sent.
     pub made: Trail<Rc<Made>>,
-    /// It is the page as a visitor has it who was here before, whose storage has what the page asks it for, and whose requests are answered: see
-    /// kept.rs. So is all that parts from it.
-    pub is_kept: bool,
-    /// The names of the members, as [`Held`] has them, that the visitor's path takes to be in a reply and that this one does not.
-    pub lacks: Table<()>,
     /// What the attacker's server answered it, in the order of the requests.
     pub served: Vec<step::Step>,
     /// The last that it came to and that is not built, where it went on without it.
@@ -299,20 +294,14 @@ impl Way {
         !self.acts.is_empty() || !self.due.is_empty()
     }
 
-    /// How much of what it rests on nobody did yet: acts of others, and replies that were made up. Those of a visitor who was here before are what
-    /// that visitor is.
+    /// How much of what it rests on nobody did yet: acts of others, and replies that were made up.
     pub fn count_steps(&self) -> usize {
-        let is_reply = |made: &&Rc<Made>| !made.is_item();
-        let replies = match self.is_kept {
-            true => 0,
-            false => self.made.iter().filter(is_reply).count(),
-        };
+        let replies = self.made.len() as usize - self.count_items();
         self.count_acts() + replies
     }
 
-    /// Whether it found an item in the storage that the visit has not.
-    pub fn has_items(&self) -> bool {
-        self.is_kept || self.made.iter().any(|made| made.is_item())
+    pub fn count_items(&self) -> usize {
+        self.made.iter().filter(|made| made.is_item()).count()
     }
 
     pub fn count_acts(&self) -> usize {
@@ -332,8 +321,6 @@ impl Way {
             later,
             due: self.all_acts(0),
             requests: self.requests.start(),
-            is_kept: self.is_kept,
-            lacks: self.lacks.clone(),
             ..Way::default()
         }
     }

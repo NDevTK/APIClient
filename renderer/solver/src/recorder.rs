@@ -983,19 +983,11 @@ impl Explorer<'_> {
                 .map(|of| of.words())
                 .collect(),
         };
-        let mut replies = record.sources.iter_mut().filter_map(|of| {
-            let (id, _) = replied_to(&of.name)?;
-            Some((id, &mut of.reply_to))
-        });
-        if let Some(first) = replies.next() {
-            let mut entries = HashMap::new();
-            for given in way.requests.given.iter() {
-                entries.entry(given.id()).or_insert(given.entry());
-            }
-            for (id, reply_to) in std::iter::once(first).chain(replies) {
-                let entry = entries.get(&id);
-                *reply_to = entry.and_then(|entry| self.recorder.record_of(*entry));
-            }
+        for of in &mut record.sources {
+            let to = replied_to(&of.name).map(|(id, _)| id);
+            let mut given = way.requests.given.iter();
+            let given = given.find(|given| Some(given.id()) == to);
+            of.reply_to = given.and_then(|given| self.recorder.record_of(given.entry()));
         }
         let knows = |run: &Run| knows(&named, run);
         let better = (self.examples).says(store, &mut record, knows, learns);

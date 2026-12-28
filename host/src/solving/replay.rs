@@ -26,9 +26,8 @@ struct Made {
     /// solver's request that is told.
     heard: Vec<(Came, u32)>,
     told: Option<Request>,
-    /// Whether it is for a frame whose document is elsewhere, and whether the solver was told that this was loaded.
+    /// Whether it is for a frame whose document is elsewhere, and that was not loaded yet.
     is_elsewhere: bool,
-    is_loaded: bool,
 }
 
 /// What a request of the solver's path has.
@@ -78,7 +77,6 @@ impl Replay {
             heard: Vec::new(),
             told: None,
             is_elsewhere: false,
-            is_loaded: false,
         });
         self.made.len() - 1
     }
@@ -93,10 +91,7 @@ impl Replay {
     /// This came of a request of the visit's that has more than one answer.
     pub fn hears(&mut self, place: usize, came: Came, took: u32) {
         let of = &mut self.made[place];
-        if came == Came::FrameLoaded && std::mem::replace(&mut of.is_loaded, true) {
-            // `ends` said it: a visit that rested for good goes on where a message of another page comes.
-            return;
-        }
+        of.is_elsewhere &= came != Came::FrameLoaded;
         of.heard.push((came, took));
     }
 
@@ -130,7 +125,7 @@ impl Replay {
         // Nobody hears any more when such a document would have been loaded.
         let at = self.at;
         for of in &mut self.made {
-            if of.is_elsewhere && !std::mem::replace(&mut of.is_loaded, true) {
+            if of.is_elsewhere && !of.heard.iter().any(|(came, _)| *came == Came::FrameLoaded) {
                 of.heard
                     .push((Came::FrameLoaded, at.saturating_sub(of.asked.at)));
             }
@@ -246,29 +241,6 @@ mod tests {
         let all = [(request, closing, 4), (request, failed, 5)];
         assert_eq!(replay.heard(), all);
         assert_eq!(replay.heard(), []);
-    }
-
-    /// Of a frame's document in another renderer the solver hears once that it is loaded, also where the visit rested for good before.
-    #[test]
-    fn a_document_elsewhere_is_loaded_once() {
-        let address = "https://b.test/frame";
-        for rests_first in [true, false] {
-            let mut replay = Replay::default();
-            let place = replay.makes(at(3, address));
-            replay.answered(place, Answer::Elsewhere, 0, None);
-            replay.asks(Box::new(at(3, address)));
-            assert_eq!(numbers(&replay.known()), [(1, true)]);
-            assert_eq!(replay.heard(), []);
-            replay.passes(10);
-            for does_rest in [rests_first, !rests_first] {
-                match does_rest {
-                    true => replay.ends(),
-                    false => replay.hears(place, Came::FrameLoaded, 9),
-                }
-            }
-            let took = if rests_first { 7 } else { 9 };
-            assert_eq!(replay.heard(), [(Request(1), Came::FrameLoaded, took)]);
-        }
     }
 
     /// One that the visit did not make is not waited for longer than it can come, and one whose answer never came is not either.

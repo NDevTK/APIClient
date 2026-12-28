@@ -11,7 +11,6 @@
 use crate::attack::Site;
 use crate::explorer::Item;
 use crate::in_place::Ground;
-use crate::kept::Visitor;
 use crate::tally::{Stage, Tally};
 use crate::way::Way;
 use renderer_base::hash::Seeded;
@@ -48,10 +47,6 @@ const CALL: u32 = 64;
 #[derive(PartialEq, Eq, Hash)]
 pub(crate) enum To {
     /// A question at a place in the page's code, with yes or no.
-    ///
-    /// Residual. Not covered: which member of a reply is read there, so all that a framework reads by one function of its own have one arm. The next diff
-    /// builds: arms told apart by the member, or by the function that had it read. Absence shows as: a view for one role that never comes, where
-    /// the answer about the role was asked for once at a place that had many turns.
     Question((u32, u32), bool),
     /// Where the page takes a message, in this round of acts: one that is loaded further does something else.
     Message(u32),
@@ -99,8 +94,6 @@ pub(crate) struct Rank {
     pub goes_on: bool,
     began: Option<u64>,
     acted: u32,
-    /// It is one of [`Kept`](crate::kept::Kept).
-    pub visitors: Option<Visitor>,
 }
 
 impl Rank {
@@ -121,14 +114,6 @@ impl Rank {
         }
     }
 
-    /// Of a path that is there for no arm, but beside the first of a visitor who was here before.
-    pub fn of_visitor(of: Visitor, way: &Way) -> Rank {
-        Rank {
-            visitors: Some(of),
-            ..Rank::of([].into(), way)
-        }
-    }
-
     /// Of an arm that a path of this place comes to.
     pub fn behind(&self, arm: Arm, way: &Way) -> Rank {
         Rank {
@@ -136,6 +121,12 @@ impl Rank {
             call: self.call,
             ..Rank::of([arm].into(), way)
         }
+    }
+
+    /// Whether the path is the page as a visitor has it who was here before: with every item in the storage that it asks for, and there for no
+    /// arm.
+    pub fn is_kept(&self, way: &Way) -> bool {
+        self.arms.is_empty() && way.count_items() > 0
     }
 
     pub fn chosen(&self) -> usize {
@@ -233,12 +224,7 @@ pub(crate) enum Turn {
     Of(Item),
     /// The next of the functions that nothing called, which is to be.
     Call,
-    /// The next of the paths of a visitor who was here before.
-    Visitor,
 }
-
-/// The lane of the paths of a visitor who was here before.
-const VISITOR: Of = (0, Kind::Visitor, 0);
 
 /// How many acts a path with a call has at the least, the call itself not counted.
 const CALLS: usize = 0;
@@ -249,9 +235,9 @@ enum Kind {
     Path,
     /// A path of the visit, with nothing told to it and no other text, and then an act: what a person can do on the page that is there.
     Act,
-    /// The paths of a visitor who was here before, which [`Kept`](crate::kept::Kept) has.
-    Visitor,
-    /// What parted from these, and the others that found an item in the storage which the visit has not.
+    /// The path of a visitor who was here before: see [`Rank::is_kept`].
+    Kept,
+    /// What parted from it, and the others that found an item in the storage which the visit has not.
     Items,
     /// A call that nothing in the page was seen to do, until it asked a server for something.
     Call,
@@ -272,8 +258,6 @@ pub(crate) struct Queue {
     pub tally: Tally,
     /// The kind of the next function that nothing called, if there is one.
     next_call: Option<usize>,
-    /// Whether a path of the visitor waits.
-    has_visitor: bool,
     /// The calls that asked for nothing yet, by their arms: why each was made, as `uncalled::For::kind` says it, and how many turns its paths
     /// had.
     calls: HashMap<Arm, (usize, u32), Seeded>,
@@ -461,19 +445,7 @@ impl Queue {
         self.next_call = kind;
     }
 
-    /// Whether a path of a visitor who was here before waits.
-    pub fn has_visitor(&mut self, has: bool) {
-        if has && !self.has_visitor {
-            let lane = self.lanes.entry(VISITOR).or_default();
-            lane.had = lane.had.max(self.now);
-        }
-        self.has_visitor = has;
-    }
-
     fn has_waiting(&self, of: Of) -> bool {
-        if of == VISITOR {
-            return self.has_visitor;
-        }
         let is_next = of == (CALLS, Kind::Call, 0) && self.next_call.is_some();
         is_next
             || self
@@ -554,21 +526,21 @@ impl Queue {
     }
 
     /// How often the share of a lane is halved: once for each act, and for each time that the page took the same. What a person does
-    /// first on the page that is there is as near as what the page does by itself. What parted from a visitor
-    /// who was here before has half a share, as what is one act deeper.
+    /// first on the page that is there is as near as what the page does by itself.
     fn halves((acts, kind, repeats): Of) -> usize {
-        let of_visitor = usize::from(kind == Kind::Items && acts == 0);
-        (acts - usize::from(kind == Kind::Act) + of_visitor + repeats as usize).min(32)
+        (acts - usize::from(kind == Kind::Act) + repeats as usize).min(32)
     }
 
     fn lane_of(&self, item: &Item) -> Of {
         let call = item.rank().call;
+        let (has_one, has_all) = item.has_items();
         let kind = match call {
             _ if item.is_attack() => Kind::Attack,
             Some(arm) if self.calls.contains_key(&arm) => Kind::Call,
             Some(_) => Kind::Called,
             None if item.is_visits_with_acts() => Kind::Act,
-            None if item.has_items() => Kind::Items,
+            None if has_all => Kind::Kept,
+            None if has_one => Kind::Items,
             None => Kind::Path,
         };
         // A call that nobody made is no act of somebody, and what comes of it is there for that alone.
@@ -662,12 +634,7 @@ impl Queue {
         self.brings.counts(asked, work);
         let lane = self.lanes.entry(self.last).or_default();
         lane.brings.counts(asked, work);
-        // A page behind a sign-in is drawn for long before it asks for anything, and nothing says how far it is until then.
-        let share = match self.last {
-            VISITOR => 4 * SHARES,
-            _ => lane.brings.share(self.brings),
-        };
-        lane.had += (work * 4 / share) << Self::halves(self.last);
+        lane.had += (work * 4 / lane.brings.share(self.brings)) << Self::halves(self.last);
     }
 
     /// The next one. Its turn is counted.
@@ -681,10 +648,8 @@ impl Queue {
         let next = |(of, lane): &(&Of, &Lane)| lane.had + (TURN << Self::halves(**of));
         let next = lanes.min_by_key(next).map(|(of, lane)| (*of, lane.had));
         (self.last, self.now) = next?;
-        match self.last.1 {
-            Kind::Call => return Some(self.next_call()),
-            Kind::Visitor => return Some(Turn::Visitor),
-            _ => {}
+        if self.last.1 == Kind::Call {
+            return Some(self.next_call());
         }
         let lane = self.lanes.get_mut(&self.last).expect("it was found");
         let (mut item, arm) = lane.take().expect("something waits there");

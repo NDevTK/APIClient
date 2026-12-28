@@ -963,16 +963,6 @@ mod tests {
         }
     }
 
-    /// The same by the number of a `FrameGoes`, with this address.
-    fn frame_goes_by(goes: u32, to: &str) -> ToHost {
-        let mut message = frame_goes(1, 1);
-        if let ToHost::Ask { address, frame, .. } = &mut message {
-            *address = Str::new(to).unwrap();
-            frame.as_mut().expect("a frame's").goes = goes;
-        }
-        message
-    }
-
     fn header(request: u32, value: usize) -> ToHost {
         ToHost::AskHeader {
             request: Request(request),
@@ -1299,17 +1289,6 @@ mod tests {
         socket.say(&hears(Hears::Failed));
         let late = [frame(&piece(1, 9)), frame(&says(1, Says::Drops))].concat();
         assert_eq!(socket.hear(&late), (Vec::new(), Ok(())));
-    }
-
-    /// Only where the zone has the address itself does a renderer say none.
-    #[test]
-    fn a_request_has_an_address_or_the_number_of_one() {
-        let hears = |goes, to| hear(&[frame_goes_by(goes, to)]).1;
-        assert_eq!(hears(7, ""), Ok(()));
-        assert_eq!(hears(0, "http://a.test/"), Ok(()));
-        for to in ["", "nowhere"] {
-            assert_eq!(hears(0, to), Err(Broken::Request(Request(1))), "{to}");
-        }
     }
 
     #[test]

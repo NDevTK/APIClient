@@ -5,30 +5,24 @@ use renderer_solver::{Came, Explorer};
 
 const ADDRESS: &str = "https://a.test/p/";
 
-/// The addresses that the page asks for in so many turns, each with what was made up for it, and how many findings there are.
-fn seen(script: &str, turns: u32) -> (Vec<(String, Vec<String>)>, usize) {
+/// The addresses that the page asks for in so many turns, each with the items that were made up for it.
+fn asked(script: &str, turns: u32) -> Vec<(String, Vec<String>)> {
     let store = renderer_page::asked_store();
     let markup = format!("<!doctype html><body><script>{script}</script>");
-    let visit = [("location.href", ADDRESS), ("window.name", "")];
-    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
     for _ in 0..turns {
         explorer.turn(1000);
         for ask in explorer.asks() {
             explorer.came(ask.number, Came::Unsent);
         }
     }
+    assert!(explorer.findings.is_empty(), "{:?}", explorer.findings);
     let records = explorer.records.iter().map(|record| {
         let runs = record.address.iter();
         let to: String = runs.filter_map(|run| run.text.as_deref()).collect();
         (to.replace(ADDRESS, ""), record.made_up.clone())
     });
-    (records.collect(), explorer.findings.len())
-}
-
-fn asked(script: &str, turns: u32) -> Vec<(String, Vec<String>)> {
-    let (records, findings) = seen(script, turns);
-    assert_eq!(findings, 0);
-    records
+    records.collect()
 }
 
 /// What a page reads of a token before it takes somebody to be signed in: three parts, base64 as RFC 4648 §5 has it, JSON, and a time to come.
@@ -71,40 +65,4 @@ fn a_visit_has_no_item_that_it_did_not_find() {
         others.all(|(to, made)| to == "one" && !made.is_empty()),
         "{all:?}"
     );
-}
-
-/// What the server says to who signed in has something in it: a list has one element where the page asks, so the first path comes to what lies
-/// behind list upon list. The paths on which one has none, or a second, wait beside that.
-#[test]
-fn a_list_of_who_signed_in_has_an_element_or_none() {
-    let script = "const token = localStorage.token;
-        const go = (at, id) => fetch(at + '/' + id, { headers: { token } }).then(reply => reply.json()).then(({ all }) => {
-            if (all.length === 0) return fetch('empty' + at);
-            if (all.length > 1) return fetch('many' + at);
-            for (const one of all) go(at + 1, 'of'); });
-        if (token) go(1, 'of');";
-    let all = asked(script, 40);
-    let has = |of: &str| all.iter().any(|(to, _)| to == of);
-    assert!(has("8/of"), "{all:?}");
-    let all = asked(script, 400);
-    let of = |of: &str| all.iter().find(|(to, _)| to == of).expect(of);
-    for (_, made) in [of("empty1"), of("many1")] {
-        assert_eq!(
-            made[..],
-            ["GET https://a.test/p/1/of", "localStorage.token"]
-        );
-    }
-}
-
-/// Nobody but the browser of who signed in has such an item, so what stands behind one is no attack, whatever an attacker's text does there.
-#[test]
-fn what_stands_behind_an_item_is_no_finding() {
-    let sink = "document.body.innerHTML = name; fetch('shown');";
-    let (_, findings) = seen(sink, 400);
-    assert!(findings > 0, "the same without the item is one");
-    let behind = format!("if (localStorage.token) {{ {sink} }}");
-    let (records, findings) = seen(&behind, 400);
-    assert_eq!(findings, 0);
-    let made = vec!["localStorage.token".to_owned()];
-    assert_eq!(records, [("shown".to_owned(), made)]);
 }

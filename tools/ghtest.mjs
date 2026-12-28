@@ -1,7 +1,6 @@
 /* Starts a run on GitHub's runners for a lane's revision.
  *
  *   node tools/ghtest.mjs <rev> --lane <name>              the release programs (programs.yml), which tools/getbuild.mjs fetches
- *   node tools/ghtest.mjs <rev> --lane <name> --chrome     the same, compared then with Chrome over the wire, in pages and in the window
  *   node tools/ghtest.mjs <rev> --lane <name> --tests      every test, clippy and the recursion census on Linux and Windows (tests.yml)
  *   node tools/ghtest.mjs <rev> --lane <name> --sandbox    the sandbox's checks on Linux, Windows and macOS (host-matrix.yml)
  *
@@ -17,13 +16,13 @@ const ok = (...a) => spawnSync("git", a, { stdio: "ignore" }).status === 0;
 const args = process.argv.slice(2), at_lane = args.indexOf("--lane");
 const lane = at_lane < 0 ? "" : args.splice(at_lane, 2)[1] || "";
 const [rev, kind, ...rest] = args;
-const workflow = { undefined: "programs", "--chrome": "programs", "--tests": "tests", "--sandbox": "host-matrix" }[kind];
-if (!rev || !workflow || rest.length || !/^[a-z][a-z0-9]{1,20}$/.test(lane)) die("usage: node tools/ghtest.mjs <rev> --lane <name> [--chrome | --tests | --sandbox]");
+const workflow = { undefined: "programs", "--tests": "tests", "--sandbox": "host-matrix" }[kind];
+if (!rev || !workflow || rest.length || !/^[a-z][a-z0-9]{1,20}$/.test(lane)) die("usage: node tools/ghtest.mjs <rev> --lane <name> [--tests | --sandbox]");
 const sha = git("rev-parse", "--verify", `${rev}^{commit}`);
 const listed = spawnSync("gh", ["api", `repos/{owner}/{repo}/actions/workflows/${workflow}.yml/runs?per_page=50`, "--jq",
                                 '.workflow_runs[]|select(.status!="completed")|.display_title'], { encoding: "utf8" });
 if (listed.status !== 0) die(`the active runs were not read: ${(listed.stderr || String(listed.error)).trim()}`);
-const same = listed.stdout.split("\n").find((title) => title.split(" ").includes(sha) && (kind !== "--chrome" || title.endsWith(" beside Chrome")));
+const same = listed.stdout.split("\n").find((title) => title.split(" ").includes(sha));
 if (same) { console.log(`[ghtest] at work already: ${same}`); process.exit(0); }
 
 const branch = `claude/lane-${lane}`, ref = `refs/heads/${branch}`;
@@ -45,7 +44,7 @@ if (send !== old) {
 }
 /* host-matrix.yml is run as the lane's branch holds it, so a change to its steps is what the run reads. */
 const at = kind === "--sandbox" ? branch : "main";
-const inputs = { programs: { ref: sha, lane, beside_chrome: kind === "--chrome" }, tests: { ref: sha }, "host-matrix": { ref: sha, lane, part: "sandbox" } }[workflow];
+const inputs = { programs: { ref: sha, lane }, tests: { ref: sha }, "host-matrix": { ref: sha, lane, part: "sandbox" } }[workflow];
 const r = spawnSync("gh", ["api", "-X", "POST", `repos/{owner}/{repo}/actions/workflows/${workflow}.yml/dispatches`, "-f", `ref=${at}`,
                            ...Object.entries(inputs).flatMap(([k, v]) => ["-f", `inputs[${k}]=${v}`])], { stdio: "inherit" });
 if (r.status !== 0) die("the run was not started");

@@ -1256,7 +1256,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
-    let retires = machine(&mut tables, "retires", 2, crate::frames::retires);
+    let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
     let is_closing = machine(&mut tables, "is_closing", 1, crate::auxiliary::is_closing);
     let stop = machine(&mut tables, "stop", 0, crate::stopping::stop);
     let ends_load = machine(&mut tables, "ends_load", 0, crate::stopping::ends_load);

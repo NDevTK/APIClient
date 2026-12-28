@@ -1893,7 +1893,7 @@ impl Session {
                 match self.solving.leaves_key(page, act) {
                     Some((Command::Paste, of)) => self.asks_clipboard(at, of),
                     Some((command, _)) => self.does(at, command),
-                    None => says_no_paste("the key that the page left is none that waits"),
+                    None => {}
                 }
                 return;
             }
@@ -4071,16 +4071,12 @@ impl Session {
                         };
                         if clip.text.is_some() || clip.html.is_some() {
                             self.solving.pastes(to, &clip);
-                        } else {
-                            says_no_paste(
-                                "the clipboard has another text than at the key, or none",
-                            );
                         }
                     }
                     (None, Some(text)) if !self.page_has_keys(at) => {
                         self.pastes_in_field(at, text);
                     }
-                    _ => says_no_paste("something else has the keys by now"),
+                    _ => {}
                 }
             }
             PersonAct::Clipboard(root, contents) => self.has_clipboard(root, Some(contents)),
@@ -5002,11 +4998,6 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
         line: None,
         is_loading: tab.history.is_loading() || is_open,
     }
-}
-
-/// Says that a paste, or another key that a page left to the browser, comes to nothing.
-fn says_no_paste(why: &str) {
-    eprintln!("[host] @NOPASTE {}", json_object!("why": why));
 }
 
 /// Whether it is a press by which a link is followed.

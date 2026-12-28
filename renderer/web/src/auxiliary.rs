@@ -26,11 +26,11 @@ use renderer_js::machine::{A, Next, Step};
 use renderer_js::store::Name;
 
 /// §7.2.2.1 "window open steps", step 16, for a script of the realm that runs: a window of this name, whose opener is its own. None without an act
-/// of the person, which opens one: Chrome 159's PopupBlocker. `goes`: whether it is for an address.
+/// of the person, which opens one: Chrome 159's PopupBlocker.
 pub fn opens(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    (name, goes): (&str, bool),
+    name: &str,
     popup: Option<Bounds>,
 ) -> Option<Ref<Frame>> {
     let opener = frames::current(interpreter, mem);
@@ -54,7 +54,7 @@ pub fn opens(
     frames::within(interpreter, mem, realm, |interpreter, mem| {
         let blank = Value::name(interpreter.store.name("about:blank").0);
         window::begin(interpreter, mem, above, frame, (name, blank), loading::HTML);
-        frames::shows_here(interpreter, mem, frame, goes);
+        frames::shows_here(interpreter, mem, frame);
         root::begin(interpreter, mem, None, Flags::NONE);
         window::begin_with(interpreter, mem, sizes);
         // By §7.3.2.1 it is the opener's address, and in Chrome 159 nothing.
