@@ -423,6 +423,39 @@ fn spelled(name: &str, marked: bool) -> String {
     format!("{begin}{units}{value}(?:&|$)")
 }
 
+/// The name in a pattern that [`spelled`] wrote, or none for any other.
+pub fn name_in(pattern: &str) -> Option<String> {
+    let mut left = [
+        "^(?:[^&]*&)*?",
+        "^\\??(?:[^&]*&)*?",
+        "^(?:\\?|[^&]*&(?:[^&]*&)*?)",
+    ]
+    .iter()
+    .find_map(|begin| pattern.strip_prefix(begin))?;
+    let mut units: Vec<u16> = Vec::new();
+    // One of the four that stand escaped alone, or the units of any other behind the parenthesis.
+    while let Some(at) = left.find(['%', '\\']).filter(|at| *at <= "(?:\\+|".len()) {
+        let escaped = ["%2[bB]", "%26", "%25", "%3[dD]"]
+            .into_iter()
+            .zip("+&%=".encode_utf16());
+        if let Some((spelled, unit)) = { escaped }.find(|(spelled, _)| left.starts_with(spelled)) {
+            units.push(unit);
+            left = &left[spelled.len()..];
+            continue;
+        }
+        let (own, behind) = left[at..].split_once(')')?;
+        let plain = own.trim_start_matches("\\+|").split('|').next()?;
+        let each = plain.split("\\u").skip(1);
+        units.extend(each.filter_map(|unit| u16::from_str_radix(unit, 16).ok()));
+        left = behind;
+    }
+    let name = String::from_utf16(&units).ok()?;
+    [false, true]
+        .into_iter()
+        .any(|marked| spelled(&name, marked) == pattern)
+        .then_some(name)
+}
+
 /// Makes the list of the object in `A`, whose text is from outside: URL §5.1 application/x-www-form-urlencoded parsing, where the
 /// path is asked whether another pair follows, whether one is empty, and whether it has a value.
 pub fn divide(s: &mut Step<'_, '_>) -> Next {
@@ -563,4 +596,19 @@ pub fn known(store: &Store, mem: &mut Mem, r: Ref<Object>) -> Option<Value> {
 
 pub fn pair_at(mem: &Mem, params: Ref<Object>, i: u32) -> Option<[Value; 2]> {
     pair(mem, *mem.get(of(mem, params)).list, i)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{name_in, spelled};
+
+    #[test]
+    fn a_pattern_says_its_name() {
+        for name in ["", "invite", "?q", "a b", "a+b=c&d%", "\u{e9}\u{1f600}/(x)"] {
+            for marked in [false, true] {
+                assert_eq!(name_in(&spelled(name, marked)).as_deref(), Some(name));
+            }
+        }
+        assert_eq!(name_in("^(?:[^&]*&)*?invite(?:&|$)"), None);
+    }
 }

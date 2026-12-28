@@ -188,6 +188,22 @@ impl PermissionStore {
         self.keep();
     }
 
+    /// What holds for a site by its origin, the name of a permission and a word of `PermissionState`, as a script of the window says. The
+    /// site, or none for what is no such thing.
+    pub fn is_told(&mut self, origin: &str, name: &str, state: &str) -> Option<PermittedOrigin> {
+        let site = PermittedOrigin::read(origin)?;
+        let (_, name) = NAMES.iter().find(|of| of.1 == name)?;
+        let key = (site.clone(), *name);
+        match state {
+            "granted" => _ = self.all.insert(key, Said::Allowed),
+            "denied" => _ = self.all.insert(key, Said::Blocked),
+            "prompt" => _ = self.all.remove(&key),
+            _ => return None,
+        }
+        self.keep();
+        Some(site)
+    }
+
     fn keep(&self) {
         let mut text = format!("{MAGIC}\n");
         for ((origin, what), said) in &self.all {
@@ -232,6 +248,16 @@ mod tests {
         let mut all = PermissionStore::at(&path);
         all.ended(&site("https://a.test"), WHAT, Ended::Allowed, 10);
         all.ended(&site("https://b.test"), WHAT, Ended::Blocked, 10);
+        for (state, holds) in [
+            ("granted", Permitted::Allowed),
+            ("denied", Permitted::Blocked),
+            ("prompt", Permitted::Asks),
+        ] {
+            let own = all.is_told("https://d.test", "clipboard-read", state);
+            assert_eq!(all.of(&own.expect("a site"), WHAT, 10), holds);
+        }
+        assert_eq!(all.is_told("https://d.test", "clipboard", "granted"), None);
+        assert_eq!(all.is_told("d.test", "clipboard-read", "granted"), None);
         for at in 0..3 {
             assert_eq!(
                 all.of(&site("https://c.test"), WHAT, 10 + at),

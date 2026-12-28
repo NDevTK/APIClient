@@ -6,16 +6,18 @@
 //! What takes more of the window than a frame may is drawn with fewer: without the animations, then without the boxes that scroll, and then as
 //! one picture with all that is below it, which stands still and is drawn again as the page is scrolled.
 //!
-//! Residual. Not covered: a group with an opacity that has some of two layers, which goes with what is first in it; a box that sticks, which the
-//! window does not move; a box that scrolls in a transform, in such a group, or in a round box that cuts it off; and a frame of another renderer
-//! in such a group. The next diff builds: a box that sticks as a ground of its own. Absence shows as: a header that jumps back as a page is
-//! scrolled whose scripts keep it from drawing.
+//! A group with an opacity that has such a frame beside other things is as many layers, which the window puts together before they are seen as far as
+//! that says. One without such a frame, that has some of two layers, goes with what is first in it.
+//!
+//! Residual. Not covered: a box that sticks, which the window does not move; a box that scrolls in a transform, in a group, or in a round box that
+//! cuts it off; and a frame of another renderer in a group with filters, a mode or a backdrop, or in two groups. The next diff builds: a box that
+//! sticks as a ground of its own. Absence shows as: a header that jumps back as a page is scrolled whose scripts keep it from drawing.
 
 use apiclient_messages::picture::{
-    Area, COVERED, FILTERED, Ground, LAYERS, SCROLLERS, STEPS, TILE, covers,
+    Area, COVERED, FILTERED, GROUP, Ground, LAYERS, SCROLLERS, STEPS, TILE, covers,
 };
 use raster::filter::Filter;
-use raster::list::{Item, List, Node, Part, Place, Run, Shape};
+use raster::list::{List, Node, Part, Place, Run, Shape};
 use raster::matrix::Matrix;
 use raster::path::Rect;
 use renderer_solver::ScrollArea;
@@ -52,6 +54,8 @@ pub struct Scroller {
 pub struct Layers {
     pub all: Vec<Layer>,
     pub scrollers: Vec<Scroller>,
+    /// The groups that are several layers, whose opacity is the window's, which the list has at 1.
+    pub groups: Vec<(u32, Range<usize>)>,
     /// The first has things of both kinds and stands still: it is the page as it is scrolled, and another where it is scrolled further.
     pub is_flat: bool,
 }
@@ -93,7 +97,8 @@ type Kind = (Ground, Option<usize>);
 struct Row {
     runs: Range<usize>,
     kind: Kind,
-    /// The first group around it.
+    /// The first group around it that is several layers, if that is one, and the first in that, or of all.
+    within: Node,
     root: Node,
     /// Where it may be on the page, or none for anywhere.
     around: Option<Rect>,
@@ -104,6 +109,7 @@ struct Row {
 struct Making {
     layer: Layer,
     kind: Kind,
+    within: Node,
     rows: Vec<usize>,
     /// Where something of it may be, or none for anywhere.
     around: Option<Vec<Rect>>,
@@ -131,7 +137,7 @@ impl Making {
     /// How many pixels it covers in a window at most.
     fn covers(&self, list: &List, scrollers: &[Scroller], window: [u32; 2]) -> u64 {
         if self.layer.shows.is_some() {
-            return covers_as(&list.runs[self.layer.runs.start].part[0], window);
+            return covers_as(list, &list.runs[self.layer.runs.start], window);
         }
         let all = self.around.as_ref().map(|all| {
             let one = all.iter().copied().reduce(|one, more| one.with(more));
@@ -156,10 +162,11 @@ impl Making {
 }
 
 /// How many pixels the picture in the box of a frame covers in a window at most.
-fn covers_as(item: &Item, window: [u32; 2]) -> u64 {
-    let Shape::Rect(of) = &item.shape else {
+fn covers_as(list: &List, run: &Run, window: [u32; 2]) -> u64 {
+    let Shape::Rect(of) = &run.part[0].shape else {
         return u64::MAX;
     };
+    let of = list.matrix(run.place.transform).bounds(*of);
     let sides = [of.right - of.left, of.bottom - of.top];
     let sides = [0, 1].map(|axis: usize| u64::from(window[axis]).min(sides[axis].max(0.0) as u64));
     sides[0] * sides[1]
@@ -355,7 +362,8 @@ pub fn layers(
         (own.parent, own.transform) = (None, None);
         own.shape = Shape::Rect(Rect::new(-FAR, -FAR, FAR, FAR));
     }
-    for group in made.all.iter().filter_map(|layer| layer.fades) {
+    let faded = made.all.iter().filter_map(|layer| layer.fades);
+    for group in faded.chain(made.groups.iter().map(|of| of.0)) {
         list.groups[group as usize].opacity = 1.0;
     }
     for layer in made.all.iter().filter(|layer| layer.shows.is_none()) {
@@ -369,13 +377,56 @@ pub fn layers(
     made
 }
 
+/// Whether nothing but an opacity makes a group of it, which the window can have.
+fn is_plain(list: &List, group: u32) -> bool {
+    let own = &list.groups[group as usize];
+    own.filters.is_none()
+        && own.backdrop.is_none()
+        && !own.is_light
+        && !own.begins_below
+        && own.mode == raster::mode::Mode::SrcOver
+}
+
+/// The groups that are in no other and have the picture of another renderer beside something else.
+fn shared(list: &List, roots: &[usize]) -> Vec<bool> {
+    let (mut has, mut count) = (vec![false; list.groups.len()], vec![0; list.groups.len()]);
+    for Run { place, part } in list.runs.iter() {
+        let Some(root) = root(roots, *place) else {
+            continue;
+        };
+        count[root as usize] += part.len();
+        let is_there = part.shows().is_some() && place.group == Some(root);
+        has[root as usize] |= is_there && is_plain(list, root);
+    }
+    let all = has.into_iter().zip(count);
+    all.map(|(has, count)| has && count > 1).collect()
+}
+
 /// The layers, and the order of the runs by which each has a row of them, where that is another.
 fn layered(
     list: &List,
     of: Moving<'_>,
     scrollers: Vec<Scroller>,
+    known: (&[usize], &[Option<Rect>]),
+    cost: impl Fn(&List, u32) -> u64,
+) -> (Layers, Option<Vec<usize>>) {
+    let mut shared = shared(list, known.0);
+    let made = layered_by(list, of, scrollers.clone(), known, &cost, &shared);
+    if !made.0.is_flat || !shared.contains(&true) {
+        return made;
+    }
+    // What is one picture has all of a group.
+    shared.fill(false);
+    layered_by(list, of, scrollers, known, &cost, &shared)
+}
+
+fn layered_by(
+    list: &List,
+    of: Moving<'_>,
+    scrollers: Vec<Scroller>,
     (roots, bounds): (&[usize], &[Option<Rect>]),
     cost: impl Fn(&List, u32) -> u64,
+    shared: &[bool],
 ) -> (Layers, Option<Vec<usize>>) {
     let kinds = kinds(list, of, &scrollers);
     let kind = |of: Place| match of.transform {
@@ -390,6 +441,12 @@ fn layered(
             let is_it = |[_, group]: &[Node; 2]| *group == Some(root);
             kind.1 = kind.1.or(of.moving.iter().position(is_it));
         }
+        let within = root.filter(|root| shared[*root as usize]);
+        let parent = |at: &u32| list.groups[*at as usize].parent;
+        let root = match within {
+            Some(_) => std::iter::successors(place.group, parent).find(|at| parent(at) == within),
+            None => root,
+        };
         // What is blurred reaches further than it is.
         let mut groups = std::iter::successors(place.group, |at| list.groups[*at as usize].parent);
         let is_wider = groups.any(|at| {
@@ -404,7 +461,7 @@ fn layered(
         };
         match rows.last_mut() {
             // All of a group goes with what is first in it.
-            Some(last) if root.is_some() && last.root == root => {
+            Some(last) if root.is_some() && last.root == root && last.within == within => {
                 last.runs.end = number + 1;
                 last.shows = None;
                 last.around = last.around.zip(around).map(|(a, b)| a.with(b));
@@ -412,6 +469,7 @@ fn layered(
             _ => rows.push(Row {
                 runs: number..number + 1,
                 kind,
+                within,
                 root,
                 around,
                 shows: part.shows(),
@@ -426,15 +484,7 @@ fn layered(
             steps.len() <= STEPS && steps.iter().all(Filter::is_function)
         })
     };
-    // Its opacity is the window's where nothing but that makes a group of it.
-    let is_plain = |group: &u32| {
-        let own = &list.groups[*group as usize];
-        own.filters.is_none()
-            && own.backdrop.is_none()
-            && !own.is_light
-            && !own.begins_below
-            && own.mode == raster::mode::Mode::SrcOver
-    };
+    let is_plain = |group: &u32| is_plain(list, *group);
     let fades = |row: &Row| {
         let [_, group] = of.moving[row.kind.1?];
         group.filter(|_| group == row.root).filter(is_plain)
@@ -452,7 +502,8 @@ fn layered(
         }
         left -= 1;
     }
-    let making = |kind: &Kind, backdrop: Option<u32>, fades: Option<u32>| Making {
+    let making = |kind: &Kind, within: Node, backdrop: Option<u32>, fades: Option<u32>| Making {
+        within,
         layer: Layer {
             on: kind.0.clone(),
             runs: 0..0,
@@ -468,10 +519,12 @@ fn layered(
     let covered = |all: &[Making]| {
         let own = all.iter();
         let own = own.map(|layer| layer.covers(list, &scrollers, of.window));
-        own.sum::<u64>()
+        let mut groups: Vec<u32> = all.iter().filter_map(|of| of.within).collect();
+        groups.dedup();
+        own.sum::<u64>() + groups.len() as u64 * window * GROUP
     };
     let (mut is_flat, mut spent) = (false, 0);
-    let mut all = vec![making(&(Ground::Page, None), None, None)];
+    let mut all = vec![making(&(Ground::Page, None), None, None, None)];
     for (number, row) in rows.iter().enumerate() {
         // What is below it is in the same picture where there is one layer that moves with it.
         let is_apart = all.len() > 1 || row.kind != all[0].kind;
@@ -481,7 +534,7 @@ fn layered(
             let mut place = None;
             for (at, of) in all.iter().enumerate().rev() {
                 let is_open = of.layer.backdrop.is_none() && of.layer.shows.is_none();
-                if of.kind == row.kind && is_open {
+                if of.kind == row.kind && of.within == row.within && is_open {
                     place = Some(at);
                     break;
                 }
@@ -497,7 +550,7 @@ fn layered(
             }
         }
         let more = backdrop.map_or(0, |group| cost(list, group));
-        let mut new = making(&row.kind, backdrop, fades(row));
+        let mut new = making(&row.kind, row.within, backdrop, fades(row));
         new.has(number, row);
         if row.shows.is_some() {
             new.layer.shows = row.shows;
@@ -511,7 +564,7 @@ fn layered(
             || backdrop.is_some_and(|of| !fits(of) || spent + more > FILTERED)
         {
             (is_flat, spent) = (true, 0);
-            let mut one = making(&(Ground::Window, None), None, None);
+            let mut one = making(&(Ground::Window, None), None, None, None);
             (0..=number).for_each(|at| one.rows.push(at));
             one.around = None;
             all = vec![one];
@@ -522,7 +575,15 @@ fn layered(
     }
     let mut order = Vec::with_capacity(list.runs.len());
     let mut done = Vec::with_capacity(all.len());
+    let mut groups: Vec<(u32, Range<usize>)> = Vec::new();
     for mut of in all {
+        if let Some(group) = of.within {
+            let at = done.len();
+            match groups.last_mut() {
+                Some((last, range)) if *last == group => range.end = at + 1,
+                _ => groups.push((group, at..at + 1)),
+            }
+        }
         let start = order.len();
         order.extend(of.rows.iter().flat_map(|row| rows[*row].runs.clone()));
         of.layer.runs = start..order.len();
@@ -532,6 +593,7 @@ fn layered(
     let layers = Layers {
         all: done,
         scrollers,
+        groups,
         is_flat,
     };
     (layers, (!is_sorted).then_some(order))
@@ -541,7 +603,7 @@ fn layered(
 mod tests {
     use super::*;
     use raster::filter::{Backdrop, Filters};
-    use raster::list::{Group, Paint, Transform};
+    use raster::list::{Group, Item, Paint, Transform};
     use raster::matrix::Matrix;
     use raster::mode::Mode;
     use std::sync::Arc;
@@ -761,7 +823,7 @@ mod tests {
         assert_eq!(seen(all), [(false, 0, 2, None), (true, 2, 3, None)]);
     }
 
-    /// The box of a frame of another renderer has a layer, alone in a group too, and else nothing is seen of it.
+    /// The box of a frame of another renderer has a layer, in a group that only fades too, and else nothing is seen of it.
     #[test]
     fn a_frame_of_another_renderer_is_a_layer_of_its_own() {
         let group = |filters| Group {
@@ -823,13 +885,14 @@ mod tests {
             (1..2, Some(5), None),
             (2..3, None, None),
             (3..4, Some(6), Some(0)),
-            (4..7, None, None),
+            (4..5, Some(7), None),
+            (5..6, None, None),
+            (6..7, None, None),
         ];
         assert_eq!(seen.collect::<Vec<_>>(), wanted);
-        assert_eq!(list.groups[0].opacity, 1.0);
-        for at in [4, 6] {
-            assert!(list.runs[at].part.is_empty());
-        }
+        assert_eq!(all.groups, [(1, 4..6)]);
+        assert_eq!([0, 1, 2].map(|of| list.groups[of].opacity), [1.0, 1.0, 0.5]);
+        assert!(list.runs[6].part.is_empty());
     }
 
     /// Where the window would filter too much, what is below is one picture with it.
@@ -888,5 +951,70 @@ mod tests {
         assert_eq!(seen(FILTERED / 2), (true, wanted));
         // The third stands still and goes with all that is below it, and then the last does.
         assert_eq!(seen(FILTERED + 1), (true, vec![(true, 0..11, None)]));
+    }
+
+    /// A card that fades, with a frame between its ground and a sign that lies over it.
+    #[test]
+    fn a_group_with_a_frame_is_as_many_layers() {
+        let group = |opacity| Group {
+            parent: None,
+            opacity,
+            begins_below: false,
+            mode: Mode::SrcOver,
+            clip: None,
+            is_light: false,
+            filters: None,
+            backdrop: None,
+        };
+        let painted = |group, paint| {
+            let item = Item {
+                shape: Shape::Rect(Rect::new(0.0, 0.0, 50.0, 50.0)),
+                paint,
+                mode: Mode::SrcOver,
+            };
+            Run {
+                part: Arc::new(Part::from_iter([item])),
+                ..super::tests::item(None, group)
+            }
+        };
+        let card = |group| painted(group, Paint::Color([0; 4]));
+        let place = |group| painted(group, Paint::Place(4));
+        let mut list = List {
+            groups: vec![group(0.5)],
+            runs: vec![
+                card(None),
+                card(Some(0)),
+                place(Some(0)),
+                card(Some(0)),
+                card(None),
+            ]
+            .into(),
+            ..List::default()
+        };
+        let of = Moving {
+            window: [1000, 1000],
+            still: None,
+            areas: &[],
+            moving: &[],
+            stuck: &[],
+        };
+        let bounds = raster::list::all_bounds(&list);
+        let own = layers(&mut list, of, &bounds, |_, _| 0);
+        let runs: Vec<_> = own.all.iter().map(|of| of.runs.clone()).collect();
+        assert_eq!(runs, [0..1, 1..2, 2..3, 3..4, 4..5]);
+        assert_eq!(own.groups, [(0, 1..4)]);
+        assert_eq!(own.all[2].shows, Some(4));
+        assert_eq!(list.groups[0].opacity, 1.0);
+        // One in a group that is not the window's is empty.
+        let mut list = List {
+            groups: vec![Group {
+                mode: Mode::Multiply,
+                ..group(0.5)
+            }],
+            runs: vec![card(None), place(Some(0)), card(Some(0))].into(),
+            ..List::default()
+        };
+        let own = layers(&mut list, of, &bounds, |_, _| 0);
+        assert!(own.groups.is_empty() && own.all.iter().all(|of| of.shows.is_none()));
     }
 }

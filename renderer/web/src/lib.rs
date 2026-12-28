@@ -17,6 +17,7 @@ pub mod broadcast;
 pub mod browser;
 pub mod caches;
 pub mod canvas;
+mod capture;
 pub mod channel;
 pub mod character_data;
 pub mod clone;
@@ -64,6 +65,7 @@ pub mod handler;
 pub mod headers;
 pub mod history;
 mod hits;
+mod hover;
 pub mod html_element;
 pub mod hyperlink;
 pub mod image;
@@ -497,6 +499,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         element::MEMBERS,
         attr::ELEMENT,
         view::ELEMENT,
+        capture::ELEMENT,
         shadow::ELEMENT,
         shadow::SLOTTABLE,
         markup::ELEMENT,

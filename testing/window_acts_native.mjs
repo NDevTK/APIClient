@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { hostArguments, killsLate } from './host_session.mjs';
 import { ADDRESS, IS_MAC, RELOAD, TOP, command, type } from './window_places.mjs';
 
@@ -64,7 +65,7 @@ const ROWS = [
     [...click(60, 90), 'press', 'release', 'press', 'release', ...control('c'), ...ADDRESS, ...control('v'), key('Enter', 'Enter', 13, '\\r')], /GET \/two/],
   ['a cut and a paste', FIELD, [...click(180, 90), ...control('a'), ...control('x'), ...control('v')], /told paste[^]*told input/],
   ['a link in a tab of its own by the menu', '<a class="at a" href="/two">link</a>', [...click(30, 90, 'secondary'), 'wait 800', ...click(60, 109)], /GET \/two/],
-  ['the address of a link by the menu', '<a class="at a" href="/two">link</a>', [...click(30, 90, 'secondary'), 'wait 800', ...click(60, 156), 'wait 200', ...ADDRESS, ...control('v'), key('Enter', 'Enter', 13, '\\r')], /GET \/two/],
+  ['the address of a link by the menu', '<a class="at a" href="/two">link</a>', [...click(30, 90, 'secondary'), 'wait 800', ...click(60, 186), 'wait 200', ...ADDRESS, ...control('v'), key('Enter', 'Enter', 13, '\\r')], /GET \/two/],
   ['a copy by the menu', '', [...drag(TEXT, [100, 30], END), ...click(100, 30, 'secondary'), 'wait 800', ...click(130, 49)], /told copy/],
   ['a paste by the menu', FIELD, [...click(180, 90), ...control('a'), ...control('c'), 'wait 200', ...click(60, 90, 'secondary'), 'wait 800', ...click(90, 169)], /told paste[^]*told input/],
   ['the page once more by the key of the menu', '', [...click(300, 300), key('ContextMenu', 'ContextMenu', 93), 'wait 300', key('ArrowUp', 'ArrowUp', 38), key('Enter', 'Enter', 13)], /GET \/page[^]*GET \/page/],
@@ -85,6 +86,9 @@ const ROWS = [
   ['another tab by its number', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...command(key('1', 'Digit1', 49))], /told hidden[^]*told visible/],
   ['the whole screen by F11', '', [key('F11', 'F11', 122)], /told resize 1280 \S+$/m],
   ['a load stopped by Escape', '<a class="at a" href="/slow">link</a>', [...click(30, 90), 'wait 500', key('Escape', 'Escape', 27)], /gone \/slow/],
+  // What the browser says stands over the page, and nothing else is there.
+  ['the address of a link under the pointer', '<a class="at a" href="/two">link</a>', [`look 0 ${TOP + 790} 200 25`, at(30, 90)], /^changed/m],
+  ['the title of an element where the pointer rests', '<p class="at b" title="a word&#10;and more">text</p>', [`look 330 ${TOP + 112} 60 30`, at(325, 88), 'wait 300'], /^changed/m],
   ['larger by a key', '', command(key('=', 'Equal', 187)), /told resize \d+ 1\.1/],
   ['the last tab opened again', '<a class="at a" href="/two" target=_blank>link</a>', [...click(30, 90), 'wait 500', ...control('w'), ...command(...shift(key('T', 'KeyT', 84)))], /GET \/two[^]*GET \/two/],
 ];
@@ -107,6 +111,8 @@ async function run([, body, does, wanted, lacks]) {
     '--seed', `http://127.0.0.1:${server.address().port}/page`], { env, stdio: ['pipe', 'ignore', 'pipe'] });
   let text = '';
   host.stderr.on('data', (d) => { text += d; });
+  // A line comes in several pieces.
+  createInterface({ input: host.stderr }).on('line', (line) => { if (line.startsWith('[window] @CHANGED')) all.push('changed'); });
   const ended = new Promise((r) => host.on('close', r));
   const nap = (t) => new Promise((r) => setTimeout(r, t));
   const until = async (done, ms) => { for (const end = Date.now() + ms; !done() && Date.now() < end;) await nap(50); return done(); };

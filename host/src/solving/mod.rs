@@ -23,6 +23,7 @@ mod replay;
 mod requests;
 mod rows;
 mod shapes;
+mod silent;
 mod sockets;
 mod streams;
 mod windows;
@@ -81,11 +82,12 @@ pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use pickers::Picker;
 pub use pointing::Passed;
-use pointing::{Held, Passing, Turned};
+use pointing::{Axes, Held, Passing, Turned};
 use questions::Told;
 use replay::{Came, Has, Replay};
 use requests::Namer;
 use rows::{AskedFor, Solved};
+use silent::Pinged;
 use sockets::{Socket, Sockets};
 use streams::Streams;
 pub use windows::Id as WindowId;
@@ -361,6 +363,8 @@ struct Shown {
     /// The number of its window in its own renderer, and how large it was told that this is.
     window: Navigable,
     sizes: Window,
+    /// How its container turns it in the window of the tab.
+    axes: Axes,
     /// The send that its bytes still come of, where it is not the first of its page.
     stream: Option<u64>,
     /// Whether its container's page was told that it may have a use for the wheel: see `Input::Holds`.
@@ -430,6 +434,7 @@ struct Visited {
     pressed: Option<Instant>,
     /// Whether the last of these asked for the menu, until one opened by that, and if so whether it was a key.
     menu: Option<bool>,
+    pinged: Option<Pinged>,
     /// The press that it opened a window by.
     opened: Option<Instant>,
     /// The press behind which it had the person keep a file last, where it had: none is one before the first.
@@ -765,11 +770,6 @@ impl Worker {
 
     /// Gives a document of it the next of its bytes, so many milliseconds after its page began. `last`: nothing comes behind them, and
     /// all were so many before their codings.
-    ///
-    /// Residual. Not covered: that these bytes and the answers to requests come in the order that they came here. The bytes have the moment that
-    /// they came at, and an answer comes so long after its script asked, by the page's clock, as it took: where that clock is behind, an answer
-    /// comes before what came before it. The next diff builds: a visit's clock that is the person's. Absence shows as: a page that has read a
-    /// reply to its last script's fetch() while its `readyState` is `loading` yet.
     fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: Option<u64>) {
         if self.state == State::Ends {
             return;
@@ -936,15 +936,12 @@ impl Worker {
         }
     }
 
-    /// It rests and says for what. Whatever reached it while it ran may have come behind those words, so it is asked once more.
+    /// It rests and says for what. Whatever reached it while it ran may have come behind those words, so it is asked once more: one that has nothing
+    /// left may have another document by then.
     fn rests(&mut self, waits: Waits) {
-        self.state = State::Rests(waits);
-        if !self.composes.is_empty() {
-            self.state = State::Rests(Waits::Paths);
-        }
-        if std::mem::take(&mut self.is_told) {
-            self.goes_on();
-        }
+        let is_told = std::mem::take(&mut self.is_told);
+        let is_asked = is_told || !self.composes.is_empty();
+        self.state = State::Rests(if is_asked { Waits::Paths } else { waits });
     }
 
     /// The moment that it rests until, in milliseconds since its page began.
@@ -1104,6 +1101,7 @@ impl Solving {
                 site: page.top_level_site,
                 window: Navigable::OWN,
                 sizes: page.opens.window.clone(),
+                axes: Axes::default(),
                 stream: page.stream,
                 is_held: true,
                 turned: Turned::default(),
@@ -1188,6 +1186,7 @@ impl Solving {
             site: Site::of_origin(document.origin()),
             window,
             sizes: sizes.clone(),
+            axes: Axes::default(),
             stream: None,
             is_held: true,
             turned: Turned::default(),
@@ -1378,6 +1377,7 @@ impl Solving {
             site: page.top_level_site.clone(),
             window: Navigable::OWN,
             sizes: page.opens.window.clone(),
+            axes: Axes::default(),
             stream: None,
             is_held: true,
             turned: Turned::default(),
@@ -1403,6 +1403,7 @@ impl Solving {
             acts_size: 0,
             pressed: None,
             menu: None,
+            pinged: None,
             opened: None,
             kept_by: None,
             goes_itself: false,
@@ -1474,9 +1475,10 @@ impl Solving {
     }
 
     /// HTML §6.4.1 "transient activation" by what the person did here, whatever the page says of it.
-    pub fn is_active(&self, page: PageId) -> bool {
+    /// When the person did in the page what it is active by.
+    pub fn active_since(&self, page: PageId) -> Option<Instant> {
         let pressed = self.pages.get(&page).and_then(|page| page.pressed);
-        pressed.is_some_and(|at| at.elapsed() < ACTIVE)
+        pressed.filter(|at| at.elapsed() < ACTIVE)
     }
 
     /// The page asked for another in its place.
@@ -1723,12 +1725,18 @@ impl Solving {
     /// The window shows this of a page, whose renderer may be gone by now.
     pub fn sees(&mut self, sees: &Sees) {
         let (page, document) = sees.of;
-        let page = self.pages.get_mut(&page);
-        if let Some(visit) = page.and_then(|page| page.visit.as_mut()) {
+        let Some(page) = self.pages.get_mut(&page) else {
+            return;
+        };
+        let wants = sees.wants();
+        if let Some(shown) = page.roots.get_mut(&document) {
+            shown.axes = Axes::of(wants.map.as_ref());
+        }
+        if let Some(visit) = &mut page.visit {
             visit.renderer.say(&ToRenderer::Shown {
                 document,
                 frame: sees.frame,
-                wants: sees.wants(),
+                wants,
             });
         }
     }
@@ -1993,7 +2001,7 @@ impl Solving {
             if self.hand.len() == Passing::MOST {
                 self.hand.pop_front();
             }
-            if let OfPointer::Wheel { by } = pointer.act {
+            if let OfPointer::Wheel { by, .. } = pointer.act {
                 self.is_turned((id, of), by);
             }
             self.hand.push_back(Passing {
@@ -2002,7 +2010,11 @@ impl Solving {
                 to: BTreeSet::new(),
             });
         }
-        self.tells(id, of, input)
+        let is_taken = self.tells(id, of, input);
+        if is_taken {
+            self.pings(id, of);
+        }
+        is_taken
     }
 
     /// The page, which is one of the browser's own, holds this from now on. Whether it is there.
@@ -2194,6 +2206,7 @@ impl Solving {
         match &change {
             Change::Enters { window, .. } => page.stands.enters(*window, by.1),
             Change::Leaves { window } => page.stands.removed(*window, by.1, Instant::now()),
+            Change::Local { window } => page.stands.comes(*window, by.1, None, Instant::now()),
             _ => {}
         }
         match change {
@@ -2367,6 +2380,7 @@ impl Solving {
                 site: framed.top_level_site,
                 window: Navigable::OWN,
                 sizes,
+                axes: Axes::default(),
                 stream: document.stream,
                 is_held: true,
                 turned: Turned::default(),
@@ -2726,12 +2740,20 @@ impl Solving {
     }
 
     /// This document of the page has no use for a turn of the wheel, which the one around it may have. It says so of no more than the person turned.
+    ///
+    /// Residual. Not covered: a container that is made larger itself. The next diff builds: the root that a container is in, whose scale it is.
+    /// Absence shows as: a page in a scaled frame that goes too far by a wheel over a frame in it.
     pub fn turns(&mut self, page: PageId, of: Document, by: Place) {
         let shown = self.pages.get_mut(&page).and_then(|page| {
             let root = page.outer_of(of);
             page.roots.get_mut(&root)
         });
-        let Some((own, by)) = shown.and_then(|of| Some((of.window, of.turned.takes(by)?))) else {
+        let turned = shown.and_then(|of| {
+            let scale = of.axes.scale();
+            let by = Place(by.0 * scale, by.1 * scale);
+            Some((of.window, of.turned.takes(by)?))
+        });
+        let Some((own, by)) = turned else {
             return;
         };
         if let Some((page, window)) = self.windows.container(page, own) {
@@ -3024,8 +3046,11 @@ impl Solving {
 
     /// When the next visit has something to do, or the next solver that waits for a moment.
     pub fn next_run(&self) -> Option<Instant> {
+        // With every slot taken one of those that work rests before another goes on.
+        let has_slot = self.has_slot();
         let all = self.pages.values().flat_map(|page| {
-            let solver = page.solver.as_ref().and_then(Worker::moment);
+            let solver = page.solver.as_ref().filter(|_| has_slot);
+            let solver = solver.and_then(Worker::moment);
             [page.due(), solver].map(|at| Some(page.moment(at?)))
         });
         let hides = self.pages.values().filter(|page| page.is_heard());
@@ -3140,10 +3165,11 @@ impl Solving {
         })
     }
 
-    /// How many solvers work.
-    pub fn running(&self) -> usize {
-        let solvers = self.solvers();
-        solvers.filter(|(_, of)| of.state == State::Runs).count()
+    /// Whether one more solver may work: as many do at once as leave a core of the machine to all else.
+    pub fn has_slot(&self) -> bool {
+        let most = std::thread::available_parallelism().map_or(1, |n| n.get().max(2) - 1);
+        let running = self.solvers().filter(|(_, of)| of.state == State::Runs);
+        running.count() < most
     }
 
     /// Ends every renderer, and says how far each solver came: in the solver's units, but for the slice it is at.
@@ -3874,7 +3900,12 @@ impl Visited {
             self.shows_far(who, (&asked, place), came, 0);
             return Ok(None);
         }
-        let since = Instant::now().max(self.moment(asked.at));
+        // The visit asked by the person's clock. So what came of it has the moment that it came at, as the bytes of a document do, and the page hears
+        // both in the order that they came in.
+        let since = match who.is_visits {
+            true => self.moment(asked.at),
+            false => Instant::now().max(self.moment(asked.at)),
+        };
         let worker = match who.is_visits {
             true => self.visit.as_ref(),
             false => self.solver.as_ref(),

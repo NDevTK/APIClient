@@ -5,10 +5,13 @@ mod common;
 
 #[path = "../../css/tests/common/change.rs"]
 mod change;
+#[path = "../../css/tests/common/random.rs"]
+mod random;
 
-use change::{Random, change};
+use change::change;
 use common::page::{self, Page};
 use common::{Styled, rules};
+use random::Random;
 use renderer_base::Work;
 use renderer_css::compute::Environment;
 use renderer_css::resolver::{Maker, Resolver};

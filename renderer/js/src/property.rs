@@ -864,6 +864,42 @@ impl Interpreter<'_> {
         Map::add(self.store, mem, map, Value::name(name.0), value, beside);
     }
 
+    /// Takes these names from an object of the engine's own making, which keeps a shape: a page's global object is read by its sites, and
+    /// `delete` would move its keys into a map.
+    pub fn take_names(&mut self, mem: &mut Mem, r: Ref<Object>, is_taken: impl Fn(Name) -> bool) {
+        let shape = mem.get(r).shape();
+        assert!(shape != DICTIONARY, "its keys lie in a map");
+        let mut keys: Vec<_> = self.store.keys(shape).collect();
+        keys.reverse();
+        let Some(first) = keys.iter().position(|(name, ..)| is_taken(*name)) else {
+            return;
+        };
+        let moved = keys.split_off(first);
+        let mut to = shape;
+        for _ in &moved {
+            to = self
+                .store
+                .shape(to)
+                .before
+                .expect("as many as there are keys");
+        }
+        let values: Vec<_> = moved
+            .iter()
+            .map(|(_, cell, _)| {
+                let value = Object::cell(mem, r, *cell);
+                Object::set_cell(mem, r, *cell, Value::HOLE);
+                value
+            })
+            .collect();
+        for ((name, _, attributes), value) in moved.into_iter().zip(values) {
+            if !is_taken(name) {
+                to = self.store.grown(to, name, attributes);
+                Object::set_cell(mem, r, self.store.shape(to).cells - 1, value);
+            }
+        }
+        Object::set_shape(self.store, mem, r, to);
+    }
+
     /// Moves the properties the shape names into a map of the object's own.
     pub fn to_dictionary(&mut self, mem: &mut Mem, r: Ref<Object>) {
         let shape = mem.get(r).shape();

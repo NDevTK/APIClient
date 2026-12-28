@@ -16,6 +16,7 @@ use crate::numeric::Unit;
 use crate::properties::{Property, longhand};
 use crate::pseudo::Element;
 use crate::recalc::{self, Round};
+use crate::rule_set::RuleSet;
 use crate::rules::{Found, Rules, context};
 use crate::scopes::{self, Gather, Memos, Scopes};
 use crate::selector::Simple;
@@ -38,7 +39,7 @@ use std::task::Poll;
 struct Key {
     around: usize,
     /// Each with the place of its `Rules`.
-    rules: Vec<(usize, u32)>,
+    rules: Vec<(usize, u32, u16)>,
     hints: usize,
     own: usize,
     /// Those of keyframes, over all others.
@@ -66,7 +67,7 @@ struct Shared {
     style: Arc<Style>,
     _around: Option<Arc<Style>>,
     _blocks: Vec<Arc<Block>>,
-    _rules: Vec<Arc<Rules>>,
+    _rules: Vec<Arc<RuleSet>>,
 }
 
 /// What the rules about an element declare, whatever of it wins: of the page's sheets all, and of the browser's which properties.
@@ -589,7 +590,7 @@ impl Maker {
         style: &Arc<Style>,
         around: Option<&Arc<Style>>,
         blocks: Vec<Arc<Block>>,
-        rules: Vec<Arc<Rules>>,
+        rules: Vec<Arc<RuleSet>>,
     ) {
         if self.shared.len() >= KEPT {
             self.shared.clear();
@@ -835,15 +836,18 @@ pub(crate) fn may_ask(rules: &Scopes, found: &[Found]) -> bool {
 }
 
 /// What tells the rules from all others as long as `held` has theirs.
-fn places(rules: &Scopes, found: &[Found]) -> Vec<(usize, u32)> {
-    let place = |found: &Found| (Arc::as_ptr(rules.get(found.set)) as usize, found.rule);
+fn places(rules: &Scopes, found: &[Found]) -> Vec<(usize, u32, u16)> {
+    let place = |found: &Found| {
+        let (set, rule, layer) = rules.get(found.set).origin(found.rule);
+        (Arc::as_ptr(set) as usize, rule, layer)
+    };
     found.iter().map(place).collect()
 }
 
-fn held(rules: &Scopes, found: &[Found]) -> Vec<Arc<Rules>> {
-    let mut all: Vec<Arc<Rules>> = Vec::new();
+fn held(rules: &Scopes, found: &[Found]) -> Vec<Arc<RuleSet>> {
+    let mut all: Vec<Arc<RuleSet>> = Vec::new();
     for found in found {
-        let of = rules.get(found.set);
+        let (of, ..) = rules.get(found.set).origin(found.rule);
         if !all.iter().any(|one| Arc::ptr_eq(one, of)) {
             all.push(of.clone());
         }
@@ -855,7 +859,7 @@ fn declared<'a>(rules: &'a Scopes, found: &[Found]) -> Vec<Declared<'a>> {
     let one = |found: &Found| {
         let rules = rules.get(found.set);
         let at = rules.get(found.rule).expect("it was found");
-        let used = &rules.sheets()[at.sheet as usize];
+        let used = rules.sheet(at.sheet);
         Declared::of_rule(used, at.rule, (found.context, at.layer))
     };
     found.iter().map(one).collect()

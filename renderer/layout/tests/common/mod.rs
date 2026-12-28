@@ -67,7 +67,7 @@ pub fn rules(page: &Page, css: &str) -> Scopes {
         words: words.to_vec(),
         ..Machine::default()
     };
-    Scopes::new(Arc::new(Rules::new(sheets, &machine)))
+    Scopes::new(Arc::new(Rules::new(&sheets, &machine)))
 }
 
 /// Lays out a page with one sheet, resting after `piece` units of work each.

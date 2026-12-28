@@ -87,20 +87,21 @@ fn size(file: &Arc<[u8]>) -> Option<[u32; 2]> {
     })
 }
 
-/// The first picture of a file, as it is to be seen. What was not drawn where the bytes end too soon lets everything through.
-fn pixels(file: Arc<[u8]>) -> Option<Pixels> {
+/// The first picture of a file, as it is to be seen, and whether all its bytes are there. What was not drawn where they end too soon lets
+/// everything through.
+fn pixels(file: Arc<[u8]>) -> Option<(Pixels, bool)> {
     let mut decode = Decode::new(file, Goal::FirstFrame);
     let mut rgba = Vec::new();
-    loop {
+    let end = loop {
         match decode.step(&mut { STEP }, &mut rgba) {
             Step::Rest => {}
             Step::Sized => {
                 let image = decode.image().expect("it has a size");
                 rgba.resize(image.width as usize * image.height as usize * 4, 0);
             }
-            Step::Ended(_) => break,
+            Step::Ended(end) => break end,
         }
-    }
+    };
     let image = decode.image()?;
     let (own, _) = rgba.as_chunks::<4>();
     let size = [image.width, image.height].map(|side| side as usize);
@@ -125,10 +126,22 @@ fn pixels(file: Arc<[u8]>) -> Option<Pixels> {
     let all = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
     let all = all.map(|(x, y)| at(x, y)).collect();
     let size = [width, height].map(|side| i32::try_from(side).expect("a side of a decode"));
-    Some(match image.is_multiplied {
+    let pixels = match image.is_multiplied {
         true => Pixels::multiplied(size, all),
         false => Pixels::of(size, all),
-    })
+    };
+    Some((pixels, end == End::Done))
+}
+
+/// What a page gets for the picture that another program has on the clipboard: its file if that is a PNG, and one made of its pixels for
+/// another kind.
+pub fn png_of(file: &[u8]) -> Option<Vec<u8>> {
+    if file.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some(file.to_vec());
+    }
+    let (of, _) = pixels(file.into())?;
+    let is_opaque = of.pixels.iter().all(|pixel| pixel[3] == 255);
+    Some(raster::png::encoded(of.size, &of.pixels, is_opaque))
 }
 
 impl Files {
@@ -219,7 +232,7 @@ impl Files {
     pub fn pixels(&self, name: u32) -> Option<Pixels> {
         let File { bytes, drawn } = self.get(name).filter(|_| self.is_drawn)?;
         let Some(fragment) = drawn else {
-            return pixels(bytes);
+            return pixels(bytes).map(|of| of.0);
         };
         let size = self.drawings().image(&bytes, &fragment)?.size;
         let size = size.map(|side| (side.round() as i32).max(1));
@@ -246,6 +259,11 @@ impl Images for Asked {
 
     fn pixels(&self, image: u32) -> Option<Pixels> {
         self.0.pixels(image)
+    }
+
+    fn whole(&self, file: Vec<u8>) -> Option<Pixels> {
+        let (pixels, is_whole) = pixels(file.into())?;
+        is_whole.then_some(pixels)
     }
 
     fn played(&self, file: &[u8]) -> Option<Played> {
@@ -275,13 +293,36 @@ mod tests {
         ] {
             let file: Arc<[u8]> = png(orientation).into();
             assert_eq!(super::size(&file), Some(size.map(|side| side as u32)));
-            let own = pixels(file).expect("an image");
+            let (own, _) = pixels(file).expect("an image");
             assert_eq!(
                 (own.size, &own.pixels[..]),
                 (size, &expected[..]),
                 "{orientation}"
             );
         }
+    }
+
+    #[test]
+    fn a_file_that_was_made_has_its_pixels() {
+        let size = [70, 90];
+        let pixel =
+            |at: i32| raster::premultiplied([at as u8, (at / 70) as u8, 7, (at % 256) as u8]);
+        for is_opaque in [false, true] {
+            let all = (0..size[0] * size[1]).map(pixel);
+            let all: Vec<Pixel> = all
+                .map(|[r, g, b, a]| [r, g, b, if is_opaque { 255 } else { a }])
+                .collect();
+            let mut of = raster::png::Encoder::new([70, 90], is_opaque);
+            for rows in all.chunks(70 * 40) {
+                of.rows(rows);
+            }
+            let file = of.file().expect("it has every row");
+            let (own, is_whole) = pixels(file[..].into()).expect("an image");
+            assert!(is_whole && own.size == size && own.pixels == all);
+            let cut = pixels(file[..file.len() / 2].into()).expect("an image");
+            assert!(!cut.1);
+        }
+        assert!(png_of(b"BM").is_none());
     }
 
     fn png(orientation: u8) -> Vec<u8> {

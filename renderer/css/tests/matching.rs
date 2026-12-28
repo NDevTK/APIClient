@@ -172,7 +172,7 @@ fn by_the_index() {
             panic!("it rests with work left");
         };
         let rules = Rules::new(
-            vec![Used::whole(Origin::Author, Arc::new(sheet), None)],
+            &[Used::whole(Origin::Author, Arc::new(sheet), None)],
             &Machine::default(),
         );
         let elements = page.elements();
@@ -228,7 +228,7 @@ fn a_step_is_no_longer_than_its_work() {
         panic!("it rests with work left");
     };
     let rules = Rules::new(
-        vec![Used::whole(Origin::Author, Arc::new(sheet), None)],
+        &[Used::whole(Origin::Author, Arc::new(sheet), None)],
         &Machine::default(),
     );
     let (plain, none) = (page.plain(), Selectors::default());

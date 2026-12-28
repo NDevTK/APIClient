@@ -1136,6 +1136,12 @@ pub fn by_number(interpreter: &Interpreter<'_>, mem: &Mem, number: u32) -> Ref<R
     found.map_or(Ref::NONE, request)
 }
 
+/// Whether who asked hears of the head of the reply before all of it is there: `fetch()`, but where its bytes are checked first.
+pub fn goes_on_by_head(interpreter: &Interpreter<'_>, mem: &Mem, id: u32) -> bool {
+    let of = mem.get(by_number(interpreter, mem, id));
+    of.purpose() == Use::Fetch && text::len(interpreter.store, mem, of.integrity) == 0
+}
+
 /// The realm that made the request of the page with this number, in which its answer is taken. `realm`: any of the page's.
 pub fn realm_of(mem: &Mem, realm: Ref<Realm>, number: u32) -> Ref<Realm> {
     let site = mem.get(window::of_realm(mem, realm)).site;
@@ -1659,7 +1665,7 @@ impl Sent {
                 Use::Events => Wants::Pieces,
                 _ if of.is_ahead != 0 => Wants::Whole,
                 // Fetch §4.1 Main fetch: a body whose integrity is checked is read whole before anybody hears of the head.
-                Use::Fetch if text::len(store, mem, of.integrity) == 0 => Wants::Pieces,
+                Use::Fetch if goes_on_by_head(interpreter, mem, of.id) => Wants::Pieces,
                 Use::Exchange => Wants::Sniffed,
                 _ => Wants::Whole,
             },

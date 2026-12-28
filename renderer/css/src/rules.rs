@@ -1,16 +1,15 @@
 //! The style rules of the sheets a document uses, by what an element must have for them to match, and which of them do.
 
 use crate::cascade::{NO_LAYER, Origin};
-use crate::containers;
 use crate::counter_style::CounterStyles;
-use crate::invalidation::{Ask, Invalidation, Subjects};
+use crate::invalidation::{Invalidation, Subjects};
 use crate::matching::{Matcher, Matching};
 use crate::media::Machine;
 use crate::media::container::Queries;
 use crate::memo::Memo;
-use crate::motion;
-use crate::pseudo::{self, Element, State};
-use crate::selector::{Combinator, Complex, ListId, Selectors, Simple, Specificity};
+use crate::pseudo::{Element, State};
+use crate::rule_set::{Layers, RuleSet};
+use crate::selector::{Selectors, Simple, Specificity};
 use crate::selector_parser::lowered;
 use crate::sheet::{RuleKind, Sheet};
 use crate::styles::Registry;
@@ -73,32 +72,22 @@ impl Key {
     }
 }
 
-/// How often each key stands in the selectors of some sheets. A class that many selectors name is one that many elements have, as that by which a
-/// page's tool doubles the weight of each of its rules, so where a selector names several the one that the fewest name tells elements apart best.
-#[derive(Default)]
-pub(crate) struct Counts(HashMap<Key, u32, Seeded>);
-
-impl Counts {
-    fn of(sheets: &[Used]) -> Counts {
-        let mut all = Counts::default();
-        for used in sheets {
-            let selectors = &used.sheet.selectors;
-            let keys = selectors.parts.iter();
-            for key in keys.filter_map(|part| Key::of(selectors, *part)) {
-                *all.0.entry(key).or_default() += 1;
-            }
-        }
-        all
-    }
-
-    /// How well one of these tells elements apart, the best first.
-    pub(crate) fn cost(&self, keys: &[Key]) -> (Option<u32>, u32) {
-        let count = |key: &Key| self.0.get(key).copied().unwrap_or(0);
-        (
-            keys.iter().map(|key| key.rank()).max(),
-            keys.iter().map(count).sum(),
-        )
-    }
+/// Whether few elements are in the state at a time, so that asking each for it costs less than following every selector that does.
+fn is_rare(state: State) -> bool {
+    matches!(
+        state,
+        State::Root
+            | State::Active
+            | State::Focus
+            | State::FocusVisible
+            | State::FocusWithin
+            | State::Fullscreen
+            | State::Hover
+            | State::Modal
+            | State::PopoverOpen
+            | State::Target
+            | State::WebkitFullScreen
+    )
 }
 
 /// Which keys stand on an element's ancestors, two bits for each: one that is not all there stands on none.
@@ -159,22 +148,6 @@ impl Filter {
     }
 }
 
-/// A selector of a rule, under one key.
-#[derive(Clone, Copy, Debug)]
-struct Entry {
-    /// The number of its rule in `Rules`.
-    rule: u32,
-    /// Its number in the sheet's `Selectors`.
-    complex: u32,
-    around: Around,
-    /// The part from which it is matched: behind that of its pseudo-elements.
-    part: u32,
-    /// The key is all it asks, but of a tag name in a document that is not HTML's, where its case counts.
-    whole: bool,
-    /// See `Found::states`.
-    states: u8,
-}
-
 /// A sheet that a document uses: whose it is, and what its addresses are relative to.
 #[derive(Clone)]
 pub struct Used {
@@ -218,120 +191,26 @@ pub struct Placed {
     pub rule: u32,
     pub origin: Origin,
     pub layer: u16,
-    /// The `@container` rule that it stands in, by its place in `Rules::conditions` and one more, or 0.
+    /// The `@container` rule that it stands in, by its place in the `RuleSet::conditions` of its set and one more, or 0.
     pub within: u32,
 }
 
-/// A `@container` rule that others stand in: by the number of its sheet and by its place there.
-#[derive(Clone, Copy, Debug)]
-struct Condition {
-    sheet: u32,
-    queries: u32,
-    /// As in `Placed`.
-    within: u32,
-}
-
-/// css-cascade-5 §6.4 Cascade Layers while the rules are read: a tree whose names stand in the order in which they come first.
-///
-/// Residual: more than 65,000 of them, whose rules count as in none.
-#[derive(Default)]
-struct Layers {
-    /// Each with its name, none for one that nothing else can be put in, and the layers in it. The first is what holds them all.
-    nodes: Vec<(Option<Name>, Vec<u16>)>,
-    /// The layers that the rule stands in, each with the index behind it.
-    around: Vec<(u32, u16)>,
-    /// Those of imports that have no name.
-    alone: HashMap<u32, u16, Seeded>,
-}
-
-impl Layers {
-    /// Goes into the layers that a sheet stands in, for all of it.
-    fn enter(&mut self, layers: &[InLayer]) {
-        self.around.clear();
-        for layer in layers {
-            let node = match layer {
-                InLayer::Named(name) => self.node(Some(name)),
-                InLayer::Alone(number) => match self.alone.get(number) {
-                    Some(node) => *node,
-                    None => {
-                        let node = self.node(None);
-                        self.alone.insert(*number, node);
-                        node
-                    }
-                },
-            };
-            self.around.push((u32::MAX, node));
-        }
-    }
-
-    fn node(&mut self, name: Option<&[Name]>) -> u16 {
-        if self.nodes.is_empty() {
-            self.nodes.push((None, Vec::new()));
-        }
-        let parts = match name {
-            Some(parts) => parts.iter().map(|part| Some(*part)).collect(),
-            None => vec![None],
-        };
-        let mut at = self.around.last().map_or(0, |(_, node)| *node);
-        for part in parts {
-            let inside = &self.nodes[usize::from(at)].1;
-            let same = |node: &&u16| part.is_some() && self.nodes[usize::from(**node)].0 == part;
-            at = match inside.iter().find(same) {
-                Some(node) => *node,
-                None if self.nodes.len() >= usize::from(NO_LAYER) => return NO_LAYER,
-                None => {
-                    let node = self.nodes.len() as u16;
-                    self.nodes.push((part, Vec::new()));
-                    self.nodes[usize::from(at)].1.push(node);
-                    node
-                }
-            };
-        }
-        at
-    }
-
-    /// The place of each in the cascade, the weakest first: what is in a layer comes before the rest of it.
-    fn numbers(&self) -> Vec<u16> {
-        let mut numbers = vec![NO_LAYER; self.nodes.len()];
-        let mut open = vec![(0, 0)];
-        let mut next = 0;
-        while let Some((node, inside)) = open.pop().filter(|_| !self.nodes.is_empty()) {
-            match self.nodes[usize::from(node)].1.get(inside) {
-                Some(inner) => open.extend([(node, inside + 1), (*inner, 0)]),
-                None => {
-                    numbers[usize::from(node)] = next;
-                    next += 1;
-                }
-            }
-        }
-        numbers
-    }
-}
-
-/// The style rules of some sheets, in the order in which they appear. Made anew when the sheets or what holds of their conditions change.
+/// The rules of all sheets of a tree, in the order in which they appear. They lie in a few sets, each of sheets that stand in a row, so where
+/// a sheet comes or goes only the sets beside it are made anew.
 #[derive(Default)]
 pub struct Rules {
-    sheets: Vec<Used>,
-    rules: Vec<Placed>,
-    conditions: Vec<Condition>,
-    /// Those of one key in a row.
-    entries: Vec<Entry>,
-    keys: HashMap<Key, Range<u32>, Seeded>,
-    attributes: bool,
-    /// The states that are keys.
+    parts: Vec<Part>,
+    /// The states that are keys, and whether attributes are.
     states: Vec<State>,
+    attributes: bool,
+    /// Some of them stand in layers.
+    is_layered: bool,
     /// css-properties-values-api-1 §2: of each name the last rule's.
     pub registered: Arc<Registry>,
-    /// The names of attributes, in lower case, that some selector asks.
-    pub(crate) asked: HashSet<Name, Seeded>,
-    /// Those that are asked of what stands around an element.
+    /// The names of attributes that are asked of what stands around an element.
     asked_around: HashSet<Name, Seeded>,
-    pub(crate) invalidation: Invalidation,
-    /// Some selector asks of the host more than whether it is that, or of what is around it.
     pub(crate) asks_host: bool,
     pub(crate) asks_context: bool,
-    /// The last `@keyframes` of each name, by its sheet and its place there.
-    pub(crate) keyframes: HashMap<Name, (u32, u32), Seeded>,
     /// The `@font-face` rules, each by its sheet and its place among those of it.
     pub faces: Vec<(u32, u32)>,
     /// The last `@counter-style` of each name.
@@ -340,7 +219,6 @@ pub struct Rules {
     /// names each.
     pub names_images: bool,
     images: OnceLock<HashMap<String, u32, Seeded>>,
-    /// Some value may be relative to a container.
     pub(crate) has_container_units: bool,
     /// One of them has an animation or a transition begin.
     pub moves: bool,
@@ -348,176 +226,139 @@ pub struct Rules {
     pub derived: OnceLock<Arc<dyn Any + Send + Sync>>,
 }
 
-/// Selectors by their keys, while they are gathered.
-#[derive(Default)]
-struct Keyed {
-    places: HashMap<Key, usize, Seeded>,
-    runs: Vec<(Key, Vec<Entry>)>,
+/// One of the sets of a document's rules.
+#[derive(Clone)]
+struct Part {
+    set: Arc<RuleSet>,
+    /// The numbers of its first sheet and of its first rule among all.
+    sheet: u32,
+    rule: u32,
+    /// The places in the cascade of the layers that it names, by their numbers in it.
+    layers: Vec<u16>,
 }
 
-impl Keyed {
-    fn put(&mut self, key: Key, entry: Entry) {
-        let at = *self.places.entry(key).or_insert(self.runs.len());
-        if at == self.runs.len() {
-            self.runs.push((key, Vec::new()));
+impl Part {
+    fn place(&self, rule: &Placed) -> Placed {
+        Placed {
+            sheet: self.sheet + rule.sheet,
+            layer: self.layer(rule),
+            ..*rule
         }
-        self.runs[at].1.push(entry);
+    }
+
+    fn layer(&self, rule: &Placed) -> u16 {
+        let own = self.layers.get(usize::from(rule.layer));
+        own.copied().unwrap_or(NO_LAYER)
+    }
+
+    fn sheets(&self) -> Range<usize> {
+        let first = self.sheet as usize;
+        first..first + self.set.sheets.len()
+    }
+
+    fn rules(&self) -> Range<u32> {
+        self.rule..self.rule + self.set.rules.len() as u32
     }
 }
 
-fn once_each(mut keys: Vec<Key>) -> Vec<Key> {
+/// How many sets a tree has at most. Each is asked for each key of an element.
+const PARTS: usize = 12;
+
+/// Sheets that stand in a row and are to be one set, with the one that they are already.
+struct Stretch {
+    sheets: Range<usize>,
+    old: Option<Arc<RuleSet>>,
+    /// How much there is to be made where it is made anew.
+    weight: usize,
+}
+
+/// The rows that these sheets lie in where others did before: as they were but where a sheet came or went. Neighbours of about one size become
+/// one, so each rule is read again no more often than the logarithm of how many there are. Those of the browser stay by themselves.
+fn rows(sheets: &[Used], old: &Rules) -> Vec<Stretch> {
+    let (before, behind) = shared(sheets, old);
+    let weight = |of: &Range<usize>| {
+        let sheets = sheets[of.clone()].iter();
+        sheets.map(|used| 1 + used.rules.len()).sum()
+    };
+    let new = |sheets: Range<usize>| Stretch {
+        weight: weight(&sheets),
+        sheets,
+        old: None,
+    };
+    let count = old.count();
+    let (new_end, old_end) = (sheets.len() - behind, count - behind);
+    let (mut rows, mut last) = (Vec::new(), Vec::new());
+    for part in &old.parts {
+        let own = part.sheets();
+        if own.end <= before {
+            rows.push(Stretch {
+                old: Some(part.set.clone()),
+                ..new(own.clone())
+            });
+        } else if own.start < before {
+            rows.push(new(own.start..before));
+        }
+        // It may have some on both sides.
+        if own.start >= old_end {
+            let own = own.start - old_end + new_end..own.end - old_end + new_end;
+            last.push(Stretch {
+                old: Some(part.set.clone()),
+                ..new(own)
+            });
+        } else if own.end > old_end {
+            last.push(new(new_end..own.end - old_end + new_end));
+        }
+    }
+    let browsers = sheets.iter().take_while(|of| of.origin == Origin::Browser);
+    let browsers = browsers.count();
+    let between = [
+        before..new_end.min(browsers).max(before),
+        before.max(browsers).min(new_end)..new_end,
+    ];
+    rows.extend(between.into_iter().filter(|of| !of.is_empty()).map(new));
+    rows.append(&mut last);
+    loop {
+        let is_too_many = rows.len() > PARTS;
+        let are_near = |at: &usize| {
+            let [one, other] = [&rows[*at], &rows[*at + 1]];
+            let (least, most) = (one.weight.min(other.weight), one.weight.max(other.weight));
+            one.sheets.start >= browsers && (is_too_many || most < 2 * least)
+        };
+        let all = (0..rows.len().saturating_sub(1)).filter(are_near);
+        let Some(at) = all.min_by_key(|at| rows[*at].weight + rows[*at + 1].weight) else {
+            return rows;
+        };
+        let other = rows.remove(at + 1);
+        rows[at] = new(rows[at].sheets.start..other.sheets.end);
+    }
+}
+
+/// How many of the sheets are the same from the first on, and of the others how many from the last on.
+fn shared(sheets: &[Used], old: &Rules) -> (usize, usize) {
+    let old: Vec<&Used> = old.sheets().collect();
+    let is_same = |(a, b): &(&Used, &&Used)| {
+        Arc::ptr_eq(&a.sheet, &b.sheet)
+            && a.base == b.base
+            && (a.origin, &a.rules, &a.layers) == (b.origin, &b.rules, &b.layers)
+    };
+    let before = sheets.iter().zip(&old).take_while(is_same).count();
+    let behind = sheets[before..]
+        .iter()
+        .rev()
+        .zip(old[before..].iter().rev());
+    (before, behind.take_while(is_same).count())
+}
+
+pub(crate) fn once_each(mut keys: Vec<Key>) -> Vec<Key> {
     let mut seen: HashSet<Key, Seeded> = HashSet::default();
     keys.retain(|key| seen.insert(*key));
     keys
 }
 
-/// Whether few elements are in the state at a time, so that asking each for it costs less than following every selector that does.
-fn is_rare(state: State) -> bool {
-    matches!(
-        state,
-        State::Root
-            | State::Active
-            | State::Focus
-            | State::FocusVisible
-            | State::FocusWithin
-            | State::Fullscreen
-            | State::Hover
-            | State::Modal
-            | State::PopoverOpen
-            | State::Target
-            | State::WebkitFullScreen
-    )
-}
-
-/// What each element that a list matches has, and what its ancestors have.
-#[derive(Clone, Default)]
-struct Wants {
-    /// One of these; none where the list is not known to want any.
-    one_of: Option<Vec<Key>>,
-    /// All of these.
-    own: Vec<Key>,
-    /// Its ancestors have all of these between them.
-    around: Vec<Key>,
-    /// The attributes that are asked of it, and of others.
-    asked: Vec<Name>,
-    asked_around: Vec<Name>,
-}
-
-impl Wants {
-    /// What a selector wants from the part `from` on, where `lists` has what the lists in it do.
-    fn of(
-        all: &Selectors,
-        (lists, counts): (&[Wants], &Counts),
-        complex: Complex,
-        from: u32,
-    ) -> Wants {
-        let mut wants = Wants::default();
-        let parts = &all.parts[from as usize..complex.end as usize];
-        let (mut subject, mut above) = (true, false);
-        for part in parts {
-            if let Simple::Combinator(combinator) = part {
-                subject = false;
-                above = matches!(combinator, Combinator::Descendant | Combinator::Child);
-                continue;
-            }
-            if let Some(list) = part.list(all) {
-                let of = &lists[list.0 as usize];
-                let to = if subject {
-                    &mut wants.asked
-                } else {
-                    &mut wants.asked_around
-                };
-                to.extend(&of.asked);
-                wants.asked_around.extend(&of.asked_around);
-                if matches!(part, Simple::Has(_)) {
-                    wants.asked_around.extend(&of.asked);
-                }
-            }
-            if let Simple::Attribute(at) = part {
-                let to = if subject {
-                    &mut wants.asked
-                } else {
-                    &mut wants.asked_around
-                };
-                to.push(all.attributes[*at as usize].lower);
-            }
-            let combined = match part {
-                Simple::Is(list) | Simple::Where(list) => Some(list),
-                Simple::WebkitAny(list) | Simple::Nesting(list) => Some(list),
-                _ => None,
-            };
-            let (one_of, own, around) = match combined {
-                Some(list) => {
-                    let of = &lists[list.0 as usize];
-                    (of.one_of.clone(), of.own.clone(), &of.around[..])
-                }
-                None => {
-                    let key = Key::of(all, *part);
-                    (key.map(|key| vec![key]), key.into_iter().collect(), &[][..])
-                }
-            };
-            if subject {
-                wants.offer(one_of, counts);
-                wants.own.extend(&own);
-            }
-            if above {
-                wants.around.extend(&own);
-            }
-            if subject || above {
-                wants.around.extend(around);
-            }
-        }
-        wants
-    }
-
-    /// Takes the keys in place of those it has, if they tell elements apart better.
-    fn offer(&mut self, keys: Option<Vec<Key>>, counts: &Counts) {
-        let better = |keys: &Vec<Key>| {
-            let own = self.one_of.as_ref();
-            own.is_none_or(|own| counts.cost(keys) < counts.cost(own))
-        };
-        if let Some(keys) = keys.filter(better) {
-            self.one_of = Some(keys);
-        }
-    }
-
-    /// Those of the lists of a sheet. A list stands behind those it holds, so what they want is known already.
-    fn of_lists(all: &Selectors, counts: &Counts) -> Vec<Wants> {
-        let mut lists: Vec<Wants> = Vec::with_capacity(all.lists.len());
-        for list in &all.lists {
-            let complexes = &all.complexes[list.start as usize..list.end as usize];
-            let mut each: Vec<_> = complexes
-                .iter()
-                .map(|one| Wants::of(all, (&lists, counts), *one, one.start))
-                .collect();
-            let wants = if each.len() == 1 {
-                each.remove(0)
-            } else {
-                let keys: Option<Vec<Vec<Key>>> =
-                    each.iter_mut().map(|wants| wants.one_of.take()).collect();
-                Wants {
-                    one_of: keys.map(|keys| once_each(keys.concat())),
-                    asked: each
-                        .iter()
-                        .flat_map(|wants| &wants.asked)
-                        .copied()
-                        .collect(),
-                    asked_around: each
-                        .iter()
-                        .flat_map(|wants| &wants.asked_around)
-                        .copied()
-                        .collect(),
-                    ..Wants::default()
-                }
-            };
-            lists.push(wants);
-        }
-        lists
-    }
-}
-
 /// What the rules of a page have that those before them had not, or the other way around: Blink's RuleSetDiff, for sheets as a whole.
 pub struct Difference {
+    /// A rule that was there before is gone or has another number.
+    pub(crate) moves: bool,
     /// The numbers of those that are gone, and by how many further on the ones behind them stand.
     gone: Range<u32>,
     by: i64,
@@ -553,51 +394,52 @@ impl Rules {
     /// How they differ from others on the same machine: by one row of sheets that came where another had stood. None where that reaches
     /// elements by more than the selectors of these.
     pub fn since(&self, old: &Rules) -> Option<Difference> {
-        let is_same = |(a, b): &(&Used, &Used)| {
-            Arc::ptr_eq(&a.sheet, &b.sheet)
-                && a.base == b.base
-                && (a.origin, &a.rules, &a.layers) == (b.origin, &b.rules, &b.layers)
-        };
-        let before = self.sheets.iter().zip(&old.sheets);
-        let before = before.take_while(is_same).count();
-        let (now, was) = (&self.sheets[before..], &old.sheets[before..]);
-        let behind = now.iter().rev().zip(was.iter().rev());
-        let behind = behind.take_while(is_same).count();
-        let mut others = now[..now.len() - behind]
-            .iter()
-            .chain(&was[..was.len() - behind]);
+        let sheets: Vec<Used> = self.sheets().cloned().collect();
+        let (before, behind) = shared(&sheets, old);
+        let between = |rules: &Rules| before..rules.count() - behind;
+        let mut others = [self, old].into_iter().flat_map(|rules| {
+            let own = between(rules);
+            rules.sheets().skip(own.start).take(own.len())
+        });
         if !others.all(|used| is_by_selectors(&used.sheet)) {
             return None;
         }
         // The rules of the sheets in between, of both.
-        let between = |rules: &Rules| {
-            let place = |sheet: usize| {
-                let is_before = |rule: &Placed| (rule.sheet as usize) < sheet;
-                rules.rules.partition_point(is_before) as u32
-            };
-            place(before)..place(rules.sheets.len() - behind)
+        let numbers = |rules: &Rules| {
+            let own = between(rules);
+            rules.first_of(own.start)..rules.first_of(own.end)
         };
-        let (new, gone) = (between(self), between(old));
-        let is_alike = |a: &Placed, b: &Placed| a.layer == b.layer;
-        let start = new.start as usize;
-        let mut kept = self.rules[..start].iter().zip(&old.rules[..start]);
-        let mut last = self.rules[new.end as usize..]
-            .iter()
-            .zip(&old.rules[gone.end as usize..]);
+        let (new, gone) = (numbers(self), numbers(old));
         // A layer that comes may have the others stand in another order.
-        if !kept.all(|(a, b)| is_alike(a, b)) || !last.all(|(a, b)| is_alike(a, b)) {
-            return None;
+        if self.is_layered || old.is_layered {
+            let layers = |rules: &Rules, of: Range<u32>| -> Vec<u16> {
+                let all = rules.all().map(|(_, placed)| placed.layer);
+                all.skip(of.start as usize).take(of.len()).collect()
+            };
+            if layers(self, 0..new.start) != layers(old, 0..gone.start)
+                || layers(self, new.end..self.end()) != layers(old, gone.end..old.end())
+            {
+                return None;
+            }
         }
         let mut subjects = Subjects::default();
         for (rules, between) in [(self, &new), (old, &gone)] {
-            for (key, run) in &rules.keys {
-                let run = &rules.entries[run.start as usize..run.end as usize];
-                if run.iter().any(|entry| between.contains(&entry.rule)) {
-                    subjects.put(*key);
+            let is_in = |part: &&Part| {
+                let own = part.rules();
+                own.start < between.end && between.start < own.end
+            };
+            for part in rules.parts.iter().filter(is_in) {
+                for (key, run) in &part.set.keys {
+                    let run = &part.set.entries[run.start as usize..run.end as usize];
+                    let mut run = run.iter().map(|entry| part.rule + entry.rule);
+                    if run.any(|rule| between.contains(&rule)) {
+                        subjects.put(*key);
+                    }
                 }
             }
         }
         Some(Difference {
+            moves: gone.start < old.end(),
             by: i64::from(new.end) - i64::from(gone.end),
             gone,
             subjects: Arc::new(subjects),
@@ -610,188 +452,85 @@ impl Rules {
     /// another, which are left out. The next diffs build: a scope's root with its proximity, the style before the first one, and the
     /// styles of pseudo-elements. Absence shows as: a page that styles by `@scope` stands unstyled there, and
     /// `::-webkit-scrollbar-thumb:hover` changes nothing.
-    pub fn new(sheets: Vec<Used>, machine: &Machine) -> Rules {
-        let mut rules = Rules::default();
-        let mut keyed = Keyed::default();
-        let mut layers = Layers::default();
-        let mut registered = Registry::default();
-        let counts = Counts::of(&sheets);
-        for (number, used) in sheets.iter().enumerate() {
-            let Used {
-                origin,
-                sheet,
-                rules: range,
-                ..
-            } = used;
-            let lists = Wants::of_lists(&sheet.selectors, &counts);
-            let parts = &sheet.selectors.parts;
-            let is_asked = parts.iter().any(|part| matches!(part, Simple::HostIs(_)));
-            let is_context = |part: &Simple| matches!(part, Simple::HostContext(_));
-            rules.asks_context |= parts.iter().any(is_context);
-            rules.asks_host |= is_asked;
-            let asked = sheet.selectors.attributes.iter().map(|of| of.lower);
-            rules.asked.extend(asked);
-            let mut at = range.start;
-            // The conditions that the rule stands in, each with the index behind it.
-            let mut within: Vec<(u32, u32)> = Vec::new();
-            layers.enter(&used.layers);
-            rules.moves |= sheet.declarations.iter().any(|own| motion::is_of(own.of));
-            let is_url = |item: &Item| matches!(item, Item::Url(_));
-            rules.names_images |= sheet.values.items.iter().any(is_url);
-            rules.has_container_units |= containers::has_unit(&sheet.values);
-            while let Some(rule) = sheet.rules.get(at as usize).filter(|_| at < range.end) {
-                layers.around.retain(|(behind, _)| at < *behind);
-                within.retain(|(behind, _)| at < *behind);
-                let around = within.last().map_or(0, |(_, own)| *own);
-                let goes_in = match &rule.kind {
-                    RuleKind::Style(list) | RuleKind::NestedDeclarations(list) => {
-                        let order = rules.rules.len() as u32;
-                        rules.rules.push(Placed {
-                            sheet: number as u32,
-                            rule: at,
-                            origin: *origin,
-                            layer: layers.around.last().map_or(NO_LAYER, |(_, node)| *node),
-                            within: around,
-                        });
-                        if !rule.declarations.is_empty() {
-                            let of = (&lists[..], &counts);
-                            rules.put(&sheet.selectors, of, *list, order, &mut keyed);
-                        }
-                        true
-                    }
-                    RuleKind::Media(media) => sheet.media[*media as usize].matches(machine),
-                    RuleKind::Supports(_, holds) => *holds,
-                    RuleKind::Container(queries) => {
-                        rules.conditions.push(Condition {
-                            sheet: number as u32,
-                            queries: *queries,
-                            within: around,
-                        });
-                        within.push((rule.behind, rules.conditions.len() as u32));
-                        true
-                    }
-                    RuleKind::Layer(name) => {
-                        let name = name.map(|name| &sheet.layers[name as usize][..]);
-                        let node = layers.node(name);
-                        layers.around.push((rule.behind, node));
-                        true
-                    }
-                    RuleKind::LayerNames(names) => {
-                        for name in &sheet.layers[names.start as usize..names.end as usize] {
-                            layers.node(Some(name));
-                        }
-                        false
-                    }
-                    RuleKind::Property(name, Some(says)) => {
-                        let says = sheet.registered[*says as usize].clone();
-                        registered.insert(*name, says);
-                        false
-                    }
-                    RuleKind::FontFace => {
-                        let nth = sheet.faces.iter().position(|face| face.rule == at);
-                        let nth = nth.expect("each such rule was read");
-                        rules.faces.push((number as u32, nth as u32));
-                        false
-                    }
-                    RuleKind::CounterStyle(_) => {
-                        // One that says too little is none.
-                        if let Some((_, name, style)) = sheet.counters.iter().find(|of| of.0 == at)
-                        {
-                            rules.counters.own.insert(name.clone(), style.clone());
-                        }
-                        false
-                    }
-                    RuleKind::Keyframes(name) => {
-                        rules.keyframes.insert(*name, (number as u32, at));
-                        false
-                    }
-                    _ => false,
-                };
-                at = if goes_in { at + 1 } else { rule.behind };
-            }
-        }
-        let numbers = layers.numbers();
-        for rule in &mut rules.rules {
-            if rule.layer != NO_LAYER {
-                rule.layer = numbers[usize::from(rule.layer)];
-            }
-        }
-        for (key, run) in keyed.runs {
-            let start = rules.entries.len() as u32;
-            rules.entries.extend(run);
-            match key {
-                Key::Attribute(_) => rules.attributes = true,
-                Key::State(state) => rules.states.push(state),
-                _ => {}
-            }
-            rules.keys.insert(key, start..rules.entries.len() as u32);
-        }
-        let inherited = rules.invalidation.inherited.iter();
-        rules.asked_around.extend(inherited);
-        rules.registered = Arc::new(registered);
-        rules.sheets = sheets;
-        rules
+    pub fn new(sheets: &[Used], machine: &Machine) -> Rules {
+        Rules::after(&Rules::default(), sheets, machine)
     }
 
-    fn put(
-        &mut self,
-        all: &Selectors,
-        of: (&[Wants], &Counts),
-        list: ListId,
-        rule: u32,
-        to: &mut Keyed,
-    ) {
-        let list = all.list(list);
-        for number in list.start..list.end {
-            let complex = all.complexes[number as usize];
-            let parts = all.parts(complex);
-            let pseudo = |part: &Simple| *part == Simple::Combinator(Combinator::Pseudo);
-            let skipped = parts.iter().rposition(pseudo).map_or(0, |at| at as u32 + 1);
-            let states = match parts[..skipped.saturating_sub(1) as usize] {
-                [] | [_] => 0,
-                // Of a pseudo-element of another, or of one in a state that no part of a control is in, neither is here to ask.
-                [Simple::Element(element, _), ref states @ ..] if element.is_of_control() => {
-                    match pseudo::state::all(states) {
-                        Some(states) => states,
-                        None => continue,
-                    }
+    /// The same where there were others on the machine before.
+    pub fn after(old: &Rules, sheets: &[Used], machine: &Machine) -> Rules {
+        let sets = rows(sheets, old).into_iter().map(|row| {
+            row.old
+                .unwrap_or_else(|| Arc::new(RuleSet::new(&sheets[row.sheets], machine)))
+        });
+        Rules::of(sets)
+    }
+
+    /// The rows of sheets that `after` would have, by where each begins.
+    pub fn rows_after(old: &Rules, sheets: &[Used]) -> Vec<usize> {
+        let rows = rows(sheets, old).into_iter();
+        rows.map(|row| row.sheets.start).collect()
+    }
+
+    pub fn rows(&self) -> impl Iterator<Item = usize> {
+        self.parts.iter().map(|part| part.sheet as usize)
+    }
+
+    /// How many rules lie in sets that others had not, for measurements.
+    pub fn made_since(&self, old: &Rules) -> usize {
+        let is_old = |part: &&Part| old.parts.iter().any(|one| Arc::ptr_eq(&one.set, &part.set));
+        let new = self.parts.iter().filter(|part| !is_old(part));
+        new.map(|part| part.set.rules.len()).sum()
+    }
+
+    fn of(sets: impl Iterator<Item = Arc<RuleSet>>) -> Rules {
+        let mut all = Rules::default();
+        let mut registered = Registry::default();
+        let mut layers = Layers::default();
+        for set in sets {
+            let sheet = all.count() as u32;
+            // The first stands for none, and is the same in all.
+            let mut own: Vec<u16> = Vec::with_capacity(set.layers.len());
+            for (at, node) in set.layers.iter().enumerate() {
+                own.push(match at {
+                    0 => 0,
+                    _ => layers.put(own[usize::from(node.around)], node.name),
+                });
+            }
+            for state in &set.states {
+                if !all.states.contains(state) {
+                    all.states.push(*state);
                 }
-                _ => continue,
-            };
-            let part = complex.start + skipped;
-            let wants = Wants::of(all, of, complex, part);
-            self.asked_around.extend(&wants.asked_around);
-            let around = around(wants.around);
-            let whole = complex.end == part
-                || complex.end - part == 1
-                    && matches!(
-                        all.parts[part as usize],
-                        Simple::Universal
-                            | Simple::Tag(_)
-                            | Simple::Id(_)
-                            | Simple::Class(_)
-                            | Simple::CasedId(_)
-                            | Simple::CasedClass(_)
-                    );
-            let entry = Entry {
-                rule,
-                complex: number,
-                around,
-                part,
-                whole,
-                states,
-            };
-            let ask = Ask {
-                all,
-                counts: of.1,
-                subject: wants.one_of.as_deref(),
-            };
-            self.invalidation.put(&ask, part..complex.end);
-            match wants.one_of {
-                Some(keys) => keys.iter().for_each(|key| to.put(*key, entry)),
-                None => to.put(Key::Any, entry),
+            }
+            all.attributes |= set.attributes;
+            all.asked_around.extend(&set.asked_around);
+            all.asks_host |= set.asks_host;
+            all.asks_context |= set.asks_context;
+            all.names_images |= set.names_images;
+            all.has_container_units |= set.has_container_units;
+            all.moves |= set.moves;
+            registered.extend(set.registered.iter().cloned());
+            all.counters.own.extend(set.counters.iter().cloned());
+            let faces = set.faces.iter().map(|(of, nth)| (sheet + of, *nth));
+            all.faces.extend(faces);
+            all.parts.push(Part {
+                sheet,
+                rule: all.end(),
+                layers: own,
+                set,
+            });
+        }
+        let numbers = layers.numbers();
+        for layer in all.parts.iter_mut().flat_map(|part| &mut part.layers) {
+            if *layer != NO_LAYER {
+                *layer = numbers
+                    .get(usize::from(*layer))
+                    .copied()
+                    .unwrap_or(NO_LAYER);
             }
         }
+        all.is_layered = !numbers.is_empty();
+        all.registered = Arc::new(registered);
+        all
     }
 
     /// What brought the first sheet that names this image, 0 for none.
@@ -801,7 +540,7 @@ impl Rules {
     pub fn names(&self, address: &str) -> u32 {
         let all = self.images.get_or_init(|| {
             let mut all = HashMap::default();
-            for used in &self.sheets {
+            for used in self.sheets() {
                 let values = &used.sheet.values;
                 for item in &values.items {
                     let Item::Url(at) = item else { continue };
@@ -822,26 +561,83 @@ impl Rules {
         all.get(address).copied().unwrap_or(0)
     }
 
-    pub fn sheets(&self) -> &[Used] {
-        &self.sheets
+    pub fn sheets(&self) -> impl Iterator<Item = &Used> {
+        self.parts.iter().flat_map(|part| &part.set.sheets)
+    }
+
+    /// How many sheets there are.
+    fn count(&self) -> usize {
+        self.parts.last().map_or(0, |part| part.sheets().end)
+    }
+
+    /// How many rules there are.
+    fn end(&self) -> u32 {
+        self.parts.last().map_or(0, |part| part.rules().end)
+    }
+
+    /// The number of the first rule of a sheet or of those behind it.
+    fn first_of(&self, sheet: usize) -> u32 {
+        let Some(part) = self
+            .parts
+            .iter()
+            .find(|part| part.sheets().contains(&sheet))
+        else {
+            return self.end();
+        };
+        let is_before = |rule: &Placed| ((part.sheet + rule.sheet) as usize) < sheet;
+        part.rule + part.set.rules.partition_point(is_before) as u32
+    }
+
+    /// The set of the sheet, and the sheet's place in it.
+    fn part_of(&self, sheet: u32) -> (&Part, usize) {
+        let at = self.parts.partition_point(|part| part.sheet <= sheet);
+        let part = &self.parts[at - 1];
+        (part, (sheet - part.sheet) as usize)
+    }
+
+    pub fn sheet(&self, sheet: u32) -> &Used {
+        let (part, at) = self.part_of(sheet);
+        &part.set.sheets[at]
+    }
+
+    fn part_with(&self, rule: u32) -> Option<(&Part, usize)> {
+        let at = self.parts.partition_point(|part| part.rule <= rule);
+        let part = &self.parts[at.checked_sub(1)?];
+        Some((part, (rule - part.rule) as usize))
     }
 
     /// The rule that has the number, if there are so many.
     pub fn get(&self, rule: u32) -> Option<Placed> {
-        self.rules.get(rule as usize).copied()
+        let (part, at) = self.part_with(rule)?;
+        Some(part.place(part.set.rules.get(at)?))
+    }
+
+    /// What tells the rule from all others as long as somebody holds the set: that, its number there and its place in the cascade.
+    pub(crate) fn origin(&self, rule: u32) -> (&Arc<RuleSet>, u32, u16) {
+        let (part, at) = self.part_with(rule).expect("it was found");
+        (&part.set, at as u32, part.layer(&part.set.rules[at]))
+    }
+
+    fn all(&self) -> impl Iterator<Item = (&Part, Placed)> {
+        let each = |part| move |rule| (part, Part::place(part, rule));
+        self.parts
+            .iter()
+            .flat_map(move |part| part.set.rules.iter().map(each(part)))
     }
 
     /// Whether some rule stands in `@container`.
     pub fn asks_containers(&self) -> bool {
-        !self.conditions.is_empty()
+        let mut parts = self.parts.iter();
+        parts.any(|part| !part.set.conditions.is_empty())
     }
 
     /// The conditions of the `@container` rules around a rule, the innermost first.
     pub(crate) fn conditions(&self, of: Placed) -> impl Iterator<Item = &Queries> {
-        let get = |within: u32| Some(self.conditions[within.checked_sub(1)? as usize]);
+        let set = &self.part_of(of.sheet).0.set;
+        let get = |within: u32| Some(set.conditions[within.checked_sub(1)? as usize]);
         let all = std::iter::successors(get(of.within), move |own| get(own.within));
         all.map(|own| {
-            let sheet = &self.sheets[own.sheet as usize].sheet;
+            let sheet = &set.sheets[own.sheet as usize].sheet;
             &sheet.containers[own.queries as usize]
         })
     }
@@ -850,15 +646,42 @@ impl Rules {
         &self.asked_around
     }
 
+    /// Whether some selector asks the attribute, whose name is in lower case.
+    pub(crate) fn asks(&self, name: Name) -> bool {
+        self.parts.iter().any(|part| part.set.asked.contains(&name))
+    }
+
+    /// Whom the rules match otherwise once something changed, of each set.
+    pub(crate) fn ways(&self) -> impl Iterator<Item = &Invalidation> {
+        self.parts.iter().map(|part| &part.set.invalidation)
+    }
+
+    /// The last `@keyframes` rule of the name, by its place in its sheet.
+    pub(crate) fn keyframes_of(&self, name: Name) -> Option<(&Used, u32)> {
+        self.parts.iter().rev().find_map(|part| {
+            let (sheet, at) = part.set.keyframes.get(&name)?;
+            Some((&part.set.sheets[*sheet as usize], *at))
+        })
+    }
+
+    /// The selectors of a key, by the place of their set and their numbers there.
+    fn run(&self, key: Key) -> impl Iterator<Item = Run> {
+        let parts = (0u32..).zip(&self.parts);
+        parts.filter_map(move |(part, of)| Some((part, of.set.keys.get(&key)?.clone())))
+    }
+
     /// How many selectors it holds, one for each of its keys.
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.parts.iter().map(|part| part.set.entries.len()).sum()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.len() == 0
     }
 }
+
+/// Selectors of a set that stand in a row: its place among the sets, and their numbers there.
+type Run = (u32, Range<u32>);
 
 /// A rule that matches an element, or a pseudo-element of it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -893,8 +716,8 @@ pub mod context {
 pub struct Row {
     /// These match each of them.
     found: Vec<Found>,
-    /// These entries ask something else of an element.
-    rest: Vec<u32>,
+    /// These selectors ask something else of an element: the place of the set of each, and its number there.
+    rest: Vec<(u32, u32)>,
 }
 
 /// What the matcher is asked of the entry that is next.
@@ -911,8 +734,8 @@ enum Asked {
 /// The rules that match an element, being looked for: a plain value.
 #[derive(Default)]
 pub struct Finding {
-    /// The entries that may match, by their numbers.
-    runs: Vec<Range<u32>>,
+    /// The selectors that may match.
+    runs: Vec<Run>,
     /// Those of the chain's row, if it has one, and how many are done.
     row: Option<Arc<Row>>,
     done: usize,
@@ -936,7 +759,7 @@ impl Finding {
         (self.asked, self.done) = (Asked::Nothing, 0);
         self.making = Row::default();
         self.is_host = false;
-        let run = |key: Key| rules.keys.get(&key).cloned();
+        let run = |key: Key| rules.run(key);
         // An element is told apart from others of its chain by its attributes and what it is.
         if rules.attributes {
             for (name, _) in Attributes::all(of.mem, node::attributes(of.mem, element)) {
@@ -960,7 +783,9 @@ impl Finding {
         } else {
             self.first = self.runs.len();
             if chain.open {
-                self.runs.push(0..rules.entries.len() as u32);
+                let all = (0..).zip(&rules.parts);
+                let all = all.map(|(at, part)| (at, 0..part.set.entries.len() as u32));
+                self.runs.extend(all);
             } else {
                 chain.keys(|key| self.runs.extend(run(key)));
                 self.runs.extend(run(Key::Any));
@@ -973,15 +798,15 @@ impl Finding {
         self.found.clear();
         self.runs.clear();
         (self.asked, self.done) = (Asked::Nothing, 0);
-        self.runs.extend(rules.keys.get(&Key::Host).cloned());
+        self.runs.extend(rules.run(Key::Host));
         (self.row, self.is_host) = (Some(Arc::default()), true);
     }
 
     /// The entry that is next.
-    fn next(&mut self) -> Option<u32> {
-        while let Some(run) = self.runs.last() {
+    fn next(&mut self) -> Option<(u32, u32)> {
+        while let Some((part, run)) = self.runs.last() {
             if run.start < run.end {
-                return Some(run.start);
+                return Some((*part, run.start));
             }
             self.runs.pop();
         }
@@ -1007,16 +832,17 @@ impl Finding {
             if work.is_done() {
                 return Poll::Pending;
             }
-            let entry = &rules.entries[number as usize];
-            let sheet = rules.rules[entry.rule as usize].sheet;
-            let selectors = &rules.sheets[sheet as usize].sheet.selectors;
+            let part = &rules.parts[number.0 as usize];
+            let entry = &part.set.entries[number.1 as usize];
+            let sheet = part.set.rules[entry.rule as usize].sheet;
+            let selectors = &part.set.sheets[sheet as usize].sheet.selectors;
             // The runs of the chain stand behind those of the attributes, and are taken first.
             let of_chain = self.row.is_none() && self.runs.len() > self.first;
             let (mut matches, mut beyond) = (entry.whole && of.html && !open, false);
             if !matches && above.may_have_all(entry.around) {
                 let of = Matching {
                     selectors,
-                    sheet,
+                    sheet: part.sheet + sheet,
                     ..of
                 };
                 if self.asked == Asked::Nothing {
@@ -1049,7 +875,7 @@ impl Finding {
             let found = Found {
                 pseudo,
                 states: entry.states,
-                rule: entry.rule,
+                rule: part.rule + entry.rule,
                 specificity: complex.specificity,
                 set: 0,
                 context: context::OWN,
@@ -1063,7 +889,7 @@ impl Finding {
                 self.found.push(found);
             }
             match self.runs.last_mut() {
-                Some(run) => run.start += 1,
+                Some((_, run)) => run.start += 1,
                 None => self.done += 1,
             }
         }

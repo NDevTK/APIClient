@@ -1,16 +1,12 @@
 //! The picture of a page that rests, as a list for who draws it (docs/renderer-design.md §15 "The display list"). A frame's document is
 //! painted behind that of its container and laid into its box.
-//!
-//! Residual. Not covered: the document of a frame that another renderer has where the frame is in a transform that does more than move it, or in
-//! one group with something else, by an opacity, a filter, a mask or a blending. The next diff builds: the picture of such a frame through a
-//! matrix in the window. Absence shows as: an embedded player that is empty as its box fades in.
 
 use crate::{Pages, selected, tasks};
 use raster::list::{Moves, Node as Space};
 use raster::path::Rect;
 use raster::scroll_bar::Colors;
 use renderer_base::Work;
-use renderer_dom::{Changes, Node};
+use renderer_dom::{Changes, Kind, Node, Tree, shadow};
 use renderer_faces::Shared;
 use renderer_heap::{Mem, Ref, World};
 use renderer_js::interpret::Interpreter;
@@ -334,6 +330,11 @@ impl One {
                 canvases: &self.canvases,
                 moves: &|r| {
                     let [is_mapped, is_faded] = moving::changing(store, mem, r)?;
+                    // One in it that has its map or its opacity from it is another with each of its frames.
+                    let mut inner = shadow::flat_children(store, mem, r);
+                    if inner.any(|r| mem.get(r).is_a(Kind::Element) && view.style(r).takes) {
+                        return None;
+                    }
                     Some(Changing {
                         is_mapped,
                         is_faded,

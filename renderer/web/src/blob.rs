@@ -78,6 +78,13 @@ pub fn make(
     platform::make(interpreter, mem, home, state)
 }
 
+/// Another File of the same.
+pub fn copy(interpreter: &mut Interpreter<'_>, mem: &mut Mem, file: Ref<Object>) -> Ref<Object> {
+    let of = mem.get(at(mem, file));
+    let (parts, modified) = ([of.bytes, of.kind, of.name], of.modified);
+    make(interpreter, mem, parts, modified)
+}
+
 /// The type as an object has it: in lower case, or empty where a character is none of the printable ones.
 pub fn kind_of(store: &Store, mem: &mut Mem, v: Value) -> Value {
     let kind = text::whole(store, mem, v);

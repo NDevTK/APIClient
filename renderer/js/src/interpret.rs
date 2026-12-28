@@ -15,10 +15,12 @@ use crate::machine::{self, Machine, Next, Operands, Step, operands};
 use crate::map::Map;
 use crate::object::{Class, Environment, Object, ObjectValue, Row, flag, function, tag};
 use crate::operate::{self, Fault, Kind};
-use crate::property::{Got, Key, Place, Put, array_elements, got, shape_of, share};
+use crate::property::{
+    Got, Key, Place, Put, array_elements, attributes_of, got, names_of, shape_of, share,
+};
 use crate::realm::{Intrinsic, Realm};
 use crate::spot;
-use crate::store::{CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
+use crate::store::{ACCESSOR, CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
 use renderer_base::{Text, Work};
@@ -120,6 +122,8 @@ enum How {
     Own,
     First,
     Second,
+    /// Of the global object, whose keys lie in a map: at the position `cell`.
+    Entry,
     /// The key was added, which led to the shape in `first_shape`.
     Added,
 }
@@ -454,6 +458,13 @@ impl<'s> Interpreter<'s> {
                 return Got::Ask(question);
             }
             if let Some(property) = self.own(mem, at, Key::Name(name)) {
+                if let (Place::Entry(_, position), 0) = (property.place, depth) {
+                    self.seen[site] = Seen {
+                        how: How::Entry,
+                        cell: position,
+                        ..UNSEEN
+                    };
+                }
                 if let (Place::Cell(cell), true) = (property.place, remembers)
                     && !property.is_accessor()
                 {
@@ -484,12 +495,23 @@ impl<'s> Interpreter<'s> {
         if seen.how != How::Own || seen.shape != object.shape() {
             return None;
         }
-        object.near(seen.cell).filter(|v| *v != Value::HOLE)
+        Some(object.at(mem, seen.cell)).filter(|v| *v != Value::HOLE)
     }
 
-    /// What the site of a global name remembers holds while the scripts' own declarations have this shape.
+    /// The value of the global object's property `name` that the site found in the map of its keys.
+    fn seen_entry(&self, mem: &Mem, global: Ref<Object>, name: Name, site: usize) -> Option<Value> {
+        let map = names_of(mem, global);
+        let entry = Map::entry(mem, map, self.seen[site].cell)?;
+        let is_plain = attributes_of(entry.beside) & ACCESSOR == 0 && entry.value != Value::HOLE;
+        // Another key has the place where the map was packed since, and one that is unknown may be this one.
+        let is_its = entry.key == Value::name(name.0) && !mem.get(map).has_unknown_key();
+        (is_its && is_plain).then_some(entry.value)
+    }
+
+    /// What the site of a global name remembers holds while the scripts' own declarations have this shape. So many that they have none may
+    /// come to have the name with nothing to show for it.
     pub fn seen_beside(&mut self, site: usize, shape: ShapeId) {
-        self.seen[site].first_shape = shape;
+        self.seen[site].first_shape = if shape == DICTIONARY { NO_SHAPE } else { shape };
     }
 
     /// `Interpreter::put` of a name, and what the site remembers of it.
@@ -1245,19 +1267,25 @@ impl<'s> Interpreter<'s> {
                     throw!(self.error(mem, Intrinsic::ReferenceErrorPrototype, &text));
                 }
                 Op::GetGlobal { to, site } | Op::GetGlobalOrUndefined { to, site } => {
-                    let global = mem.get(mem.get(realm).global);
+                    let r = mem.get(realm).global;
                     let lexicals = mem.get(mem.get(realm).lexicals);
                     let slot = (code.first_site + site) as usize;
                     let seen = &self.seen[slot];
-                    if global.shape() == seen.shape
-                        && seen.how == How::Own
-                        && lexicals.shape() == seen.first_shape
-                        && let Some(value) = global.near(seen.cell)
-                    {
-                        at!(to) = value;
-                        continue;
-                    }
                     let name = code.sites[site as usize].name;
+                    let shape = mem.get(r).shape();
+                    if lexicals.shape() == seen.first_shape {
+                        let found = match seen.how {
+                            How::Own if shape == seen.shape => Some(mem.get(r).at(mem, seen.cell)),
+                            How::Entry if shape == DICTIONARY => {
+                                self.seen_entry(mem, r, name, slot)
+                            }
+                            _ => None,
+                        };
+                        if let Some(value) = found.filter(|v| *v != Value::HOLE) {
+                            at!(to) = value;
+                            continue;
+                        }
+                    }
                     let asks = matches!(op, Op::GetGlobalOrUndefined { .. });
                     at!(to) = done!(self.get_global(mem, name, slot, asks));
                     made!();
@@ -1439,11 +1467,11 @@ impl<'s> Interpreter<'s> {
                         let seen = &self.seen[slot];
                         if object.shape() == seen.shape {
                             let found = match seen.how {
-                                How::Own => object.near(seen.cell),
+                                How::Own => Some(object.at(mem, seen.cell)),
                                 How::First if object.prototype == seen.first => {
                                     let first = mem.get(seen.first);
                                     if first.shape() == seen.first_shape {
-                                        first.near(seen.cell)
+                                        Some(first.at(mem, seen.cell))
                                     } else {
                                         None
                                     }
@@ -1455,7 +1483,7 @@ impl<'s> Interpreter<'s> {
                                     {
                                         let second = mem.get(seen.second);
                                         if second.shape() == seen.second_shape {
-                                            second.near(seen.cell)
+                                            Some(second.at(mem, seen.cell))
                                         } else {
                                             None
                                         }
@@ -1496,13 +1524,21 @@ impl<'s> Interpreter<'s> {
                             && (seen.how == How::Own || takes_key(mem, r))
                         {
                             let object = mem.edit(r);
-                            if let Some(cell) = object.near_mut(seen.cell) {
-                                *cell = value;
-                                if seen.how == How::Added {
-                                    object.reshape(seen.first_shape);
+                            let is_near = match object.near_mut(seen.cell) {
+                                Some(cell) => {
+                                    *cell = value;
+                                    true
                                 }
-                                continue;
+                                None => false,
+                            };
+                            if seen.how == How::Added {
+                                object.reshape(seen.first_shape);
                             }
+                            if !is_near {
+                                Object::set_far(mem, r, seen.cell, value);
+                                made!();
+                            }
+                            continue;
                         }
                     }
                     let name = code.sites[site as usize].name;

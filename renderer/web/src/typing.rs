@@ -243,7 +243,7 @@ impl Write {
         let new = taken(states, r, text, (&units, [from, to]));
         Write {
             kind: "insertFromPaste",
-            data: Some(given.to_owned()),
+            data: (!given.is_empty()).then(|| given.to_owned()),
             from,
             to,
             new,

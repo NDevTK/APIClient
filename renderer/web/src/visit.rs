@@ -30,6 +30,7 @@ use crate::tasks;
 use crate::window;
 use csp::sandbox::Flags;
 use encoding::Encoding;
+use raster::image::Pixels;
 use renderer_dom::node::{self, Node};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::date::Person;
@@ -344,8 +345,10 @@ pub enum Act {
     /// `button`, and how many presses there were in a row with this one.
     Press(u32, u32),
     Release(u32, u32),
-    /// `deltaX` and `deltaY`, in pixels.
-    Wheel([f64; 2]),
+    /// `deltaX` and `deltaY`, in pixels, and how far that scrolls.
+    Wheel([f64; 2], [f64; 2]),
+    /// It is there though it did not move: what it comes into or goes out of by that hears of it, and nothing of a move.
+    Over,
 }
 
 /// The keys that change what another one or the pointer does, which are down.
@@ -429,9 +432,14 @@ pub enum Happened {
     Cursor(&'static str),
     /// A script has the window of its popup stand so: see `window_features`.
     Places(Bounds),
+    /// What is under the pointer from now on leads there and has these words, each empty for none.
+    Under {
+        link: String,
+        title: String,
+    },
     /// This goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
     /// page just now.
-    Copies(Clip),
+    Copies(Copied),
     /// A script wants to read the system's clipboard, under this number: who runs the page asks the person, and answers with
     /// `Changed::Reads`.
     ReadsClipboard(u32),
@@ -482,8 +490,12 @@ pub enum Happened {
     LeavesKey(u32),
     /// The page did all that it does by the keydown of this `Key::act`.
     HadKey(u32),
+    /// The page came to the `Changed::Pings` of this number.
+    HadPing(u32),
     /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: nothing in the page goes by it.
     LeavesWheel(u32),
+    /// The document of a frame has all that the pointer does until its last button is up, or no more than what is over it.
+    Captures(bool),
     /// The document of the page's own window, or of one whose container is in another renderer, is loaded no further.
     Stops,
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
@@ -549,7 +561,18 @@ pub struct File {
     pub bytes: Vec<u8>,
 }
 
-/// What is copied or pasted, in each of the forms that it has.
+/// What is copied, in each of the forms that it has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Copied {
+    /// `text/plain` and `text/html`.
+    pub text: Option<String>,
+    pub html: Option<String>,
+    pub picture: Option<Pixels>,
+    /// The types that the site gave more of it, each with its data, in units of UTF-16.
+    pub custom: Vec<[Vec<u16>; 2]>,
+}
+
+/// What is on the clipboard, in each of the forms that it has.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Clip {
     /// `text/plain` and `text/html`.
@@ -557,6 +580,10 @@ pub struct Clip {
     pub html: Option<String>,
     /// Which units of the markup are meant, where that has more around them, by which they look as they do. All of them without.
     pub part: Option<[u32; 2]>,
+    /// The file of `image/png`.
+    pub picture: Option<Vec<u8>>,
+    /// See `Copied::custom`.
+    pub custom: Vec<[Vec<u16>; 2]>,
 }
 
 /// What changed outside of the page.
@@ -592,6 +619,11 @@ pub enum Changed<'a> {
     EndsFind {
         window: u32,
         selects: bool,
+    },
+    /// Who runs the page wants to know when it comes to this, which is a task as each act of the person's.
+    Pings {
+        window: u32,
+        number: u32,
     },
     /// They chose this in the menu that `Happened::Menu` had last.
     Menu(context_menu::Choice),
@@ -768,6 +800,12 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             at_root(interpreter, mem, window, |interpreter, mem| {
                 text_finder::ends_search(interpreter, mem, selects);
             });
+        }
+        Changed::Pings { window, number } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                let given = [Value::number(number.into())];
+                tasks::queue_of_person(interpreter, mem, web(interpreter.store).had_ping, given);
+            })
         }
         Changed::Menu(choice) => context_menu::queue(interpreter, mem, choice),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {

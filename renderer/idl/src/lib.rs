@@ -18,6 +18,8 @@ pub struct Interface {
     pub is_nameless: bool,
     /// Web IDL §3.3.7 [Exposed]: the kinds of global object that have it, as the bits of [`global`].
     pub exposed: u8,
+    /// Web IDL §3.3.17 [SecureContext]: a page without a secure context finds no property of its name.
+    pub is_secure: bool,
     /// Web IDL §3.3.8 [Global].
     pub is_global: bool,
     pub constructors: &'static [Arguments],

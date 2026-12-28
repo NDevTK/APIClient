@@ -20,12 +20,16 @@ use renderer_js::spot::Sort;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_page::source::replied_to;
-use renderer_page::{Asked, RequestParts as Parts};
+use renderer_page::{Asked, RequestParts as Parts, name_in};
 use renderer_string_domain::{Place as Stands, Test};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
+
+/// What the page asks of a parameter by its name, whose value has questions of its own.
+const IS_THERE: &str = "is there";
+const HAS_VALUE: &str = "has a value";
 
 /// What two requests have in common that are one record: their texts, but for what stands in the place of a source.
 #[derive(PartialEq, Eq, Hash)]
@@ -474,13 +478,35 @@ impl<'w> Named<'w> {
         parts.into_iter().map(run).collect()
     }
 
+    /// Says of each place in the page's query which parameter it is in the value of: `named` where the question itself asks for one.
+    fn at_parameters(&self, mut runs: Vec<Run<Text>>, named: Option<String>) -> Vec<Run<Text>> {
+        for place in runs.iter_mut().flat_map(|run| &mut run.from) {
+            let source = self.names[place.source as usize];
+            let is_query = || self.store.text(source).to_string() == "location.search";
+            let own = named.clone().or_else(|| {
+                let held = &self.way.source(source).filter(|_| is_query())?.held;
+                let before: Vec<u16> = held.units().take(place.from as usize).collect();
+                let is_end = |unit: &u16| b"?&".map(u16::from).contains(unit);
+                let begin = before.iter().rposition(is_end)? + 1;
+                let pair = String::from_utf16_lossy(&before[begin..]);
+                Some(pair.split_once('=')?.0.to_owned())
+            });
+            let pointer = |name: String| format!("/{}", name.replace('~', "~0").replace('/', "~1"));
+            place.path = place.path.take().or(own.map(pointer));
+        }
+        runs
+    }
+
     /// What the question is about, and what it asks.
     fn asked(&mut self, of: &Kind) -> (Vec<Run<Text>>, What) {
         let of = match of {
             Kind::Text(fact) => {
                 let held = |name| self.way.source(name).map(|of| of.held.clone());
                 let parts = units::of_steps(&fact.steps, &held);
-                return (self.runs(parts), what(self.store, fact));
+                let runs = self.runs(parts);
+                let of = fact.pattern.map(|of| self.store.pattern(of).source);
+                let named = of.and_then(|of| name_in(&self.store.text(of).to_string()));
+                return (self.at_parameters(runs, named), what(self.store, fact));
             }
             Kind::Value(of) => of,
         };
@@ -633,6 +659,10 @@ fn what(store: &Store, fact: &Fact) -> What {
             return What::Other("it has a decoding, as decodeURIComponent reads it".to_owned());
         }
         let of = store.pattern(pattern);
+        if name_in(&store.text(of.source).to_string()).is_some() {
+            let said = if of.group == 0 { IS_THERE } else { HAS_VALUE };
+            return What::Other(said.to_owned());
+        }
         let [source, flags] = [of.source, of.flags].map(|name| store.text(name));
         return match of.group {
             0 => What::Matches {

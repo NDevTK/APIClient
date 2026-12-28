@@ -37,8 +37,8 @@ pub enum Broken {
     Frame(u32),
     /// It said more than the zone keeps of one renderer.
     Much,
-    /// It does not read what the zone says.
-    Unread,
+    /// It does not read what the zone says, or the person did not wait for it.
+    Silent,
     /// It ended its stream inside of a message.
     Cut,
 }
@@ -159,6 +159,7 @@ fn names_what_it_has(frame: &Frame) -> bool {
         tiles,
         backdrops,
         embeds,
+        groups,
         number: _,
         at: _,
         width: _,
@@ -171,6 +172,7 @@ fn names_what_it_has(frame: &Frame) -> bool {
         thumb: _,
         track: _,
         holds: _,
+        map: _,
         ground: _,
     } = frame;
     // Each is moved by one that is before it, so that no two move each other.
@@ -184,6 +186,9 @@ fn names_what_it_has(frame: &Frame) -> bool {
         && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
         && backdrops.iter().all(|of| is_layer(of.layer))
         && embeds.iter().all(|of| is_layer(of.layer))
+        // Each group ends before the next begins.
+        && groups.is_sorted_by(|a, b| a.end <= b.first)
+        && groups.iter().all(|of| of.first < of.end && of.end as usize <= layers.len())
 }
 
 impl Conversation {
@@ -446,9 +451,18 @@ impl Conversation {
     }
 
     fn take(&mut self, message: ToHost) -> Result<Option<Heard>, Broken> {
-        if let ToHost::Drawn { document, frame } = &message {
-            self.judge_frame(*document, frame)?;
-            return Ok(Some(Heard::Said(Box::new(message))));
+        // The thread that draws says these, so they stand between the parts of what the page's says too.
+        match &message {
+            ToHost::Drawn { document, frame } => {
+                self.judge_frame(*document, frame)?;
+                return Ok(Some(Heard::Said(Box::new(message))));
+            }
+            ToHost::IsDrawn { document, .. } => {
+                self.judge(*document, &message)?;
+                self.judge_paths(*document, Paths::Visit)?;
+                return Ok(Some(Heard::Said(Box::new(message))));
+            }
+            _ => {}
         }
         let half = match (self.half.take(), message) {
             (Some(Half::Asking(mut asking)), message) => {
@@ -565,8 +579,10 @@ impl Conversation {
                     self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
                 }
-                ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
-                ToHost::Moves { document, .. } | ToHost::IsDrawn { document, .. } => {
+                ToHost::Drawn { .. } | ToHost::IsDrawn { .. } => {
+                    unreachable!("it was taken before")
+                }
+                ToHost::Moves { document, .. } => {
                     self.judge(document, &message)?;
                     self.judge_paths(document, Paths::Visit)?;
                     return Ok(Some(Heard::Said(Box::new(message))));
@@ -876,6 +892,25 @@ mod tests {
         assert_eq!(hears(ask(3, 1, 0, None)), Err(Broken::Unknown(Document(3))));
     }
 
+    /// Two threads of a renderer speak, and each says whole messages.
+    #[test]
+    fn what_the_drawing_thread_says_stands_anywhere() {
+        let drawn = ToHost::IsDrawn {
+            document: Document(1),
+            number: 1,
+            frame: 0,
+        };
+        let messages = [ask(1, 1, 1, Some(3)), header(1, 0), bytes(1, b"abc")];
+        for at in 0..=messages.len() {
+            let mut conversation = conversation();
+            let mut said = messages.to_vec();
+            said.insert(at, drawn.clone());
+            let all: Vec<u8> = said.iter().flat_map(frame).collect();
+            let (heard, result) = conversation.hear(&all);
+            assert_eq!((heard.len(), result), (2, Ok(())), "before {at}");
+        }
+    }
+
     fn ask(document: u32, request: u32, headers: u32, bytes: Option<u32>) -> ToHost {
         ToHost::Ask {
             document: Document(document),
@@ -1036,6 +1071,8 @@ mod tests {
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),
             embeds: List::new(Vec::new()).unwrap(),
+            groups: List::new(Vec::new()).unwrap(),
+            map: None,
         };
         ToHost::Drawn {
             document: Document(document),
@@ -1150,6 +1187,7 @@ mod tests {
                 seen: all.clone(),
                 all,
                 scrollers: List::new(Vec::new()).expect("none"),
+                map: None,
             },
         });
         assert_eq!(conversation.hear(&said(3)).1, Ok(()));

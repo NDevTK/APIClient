@@ -4,17 +4,19 @@ use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
 use apiclient_messages::visit::{
-    self as told, Area, Bounds, Choice, Clip, DIALOG, Delta, Dialog, Did, Disposition, Header, How,
-    Input as Given, Item, Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes, Zoom,
+    self as told, Area, Bounds, Choice, Copied, DIALOG, Delta, Dialog, Did, Disposition, Header,
+    How, Input as Given, Item, Menu, Opens, Owner, PIECE, Place, Rows, Size, Stores, Target,
+    Window as Sizes, Zoom,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
-use apiclient_messages::{Bytes, List, Str};
+use apiclient_messages::{Bytes, List, Str, custom_data};
 use encoding::Encoding;
+use raster::image::Pixels;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done,
-    Disposition as Stands, Edit, Entry, Flags, Framing, Happened, Hints, How as Entered, Inherited,
-    Input, Keys, Left, Navigated, NavigationType, Noted, Permits, Permitted, Pointer, Says, Sender,
-    Sent, Sizes as Lengths, Timing, Typed, Visit, Window, others,
+    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Copied as Copies,
+    Did as Done, Disposition as Stands, Edit, Entry, Flags, Framing, Happened, Hints,
+    How as Entered, Inherited, Input, Keys, Left, Navigated, NavigationType, Noted, Permits,
+    Permitted, Pointer, Says, Sender, Sent, Sizes as Lengths, Timing, Typed, Visit, Window, others,
 };
 
 /// What the person allows, in the page's terms.
@@ -253,6 +255,10 @@ pub fn done(own: u32, input: &Given) -> Input {
             window: own,
             selects: *selects,
         },
+        Given::Pings { number } => Input::Pings {
+            window: own,
+            number: *number,
+        },
         Given::Menu { choice } => Input::Menu(match choice {
             Choice::Copies => Chosen::Copies,
             Choice::Cuts => Chosen::Cuts,
@@ -260,6 +266,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             Choice::OpensLink => Chosen::OpensLink,
             Choice::OpensImage => Chosen::OpensImage,
             Choice::OpensLinkApart => Chosen::OpensLinkApart,
+            Choice::CopiesImage => Chosen::CopiesImage,
         }),
         Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
@@ -339,6 +346,7 @@ fn became(of: &Change) -> Became {
             name: name.to_string(),
         },
         Change::Leaves { window } => Became::Leaves { window: window.0 },
+        Change::Local { window } => Became::Local { window: window.0 },
         Change::Shows { window, origin } => Became::Shows {
             window: window.0,
             origin: origin.to_string(),
@@ -390,6 +398,9 @@ fn change(of: Became) -> Change {
             name: Str::cut(&name),
         },
         Became::Leaves { window } => Change::Leaves {
+            window: Navigable(window),
+        },
+        Became::Local { window } => Change::Local {
             window: Navigable(window),
         },
         Became::Opens {
@@ -493,12 +504,10 @@ fn points(of: &told::Pointer) -> Pointer {
         act: match of.act {
             told::Act::Move => Act::Move,
             told::Act::Leave => Act::Leave,
-            // Residual. Not covered: a document that hears where the pointer is and of no move. The next diff builds: that act in the page's own.
-            // Absence shows as: a move behind a drag out of a frame that Chrome has none of.
-            told::Act::Over => Act::Move,
+            told::Act::Over => Act::Over,
             told::Act::Press { button, clicks } => Act::Press(button, clicks),
             told::Act::Release { button, clicks } => Act::Release(button, clicks),
-            told::Act::Wheel { by } => Act::Wheel(pair(by)),
+            told::Act::Wheel { by, scrolls } => Act::Wheel(pair(by), pair(scrolls)),
         },
         at: pair(of.at),
         screen: pair(of.screen),
@@ -527,8 +536,42 @@ pub enum Told {
     Took { number: u32, bytes: u32 },
 }
 
+/// What the page did at this moment, behind the rows of the picture that it copies, if it does that.
+pub fn all_of((at, mut did): (f64, Done)) -> Vec<Told> {
+    let mut all = Vec::new();
+    if let Done::Here(Noted {
+        document,
+        what: Happened::Copies(Copies { picture, .. }),
+        ..
+    }) = &mut did
+    {
+        // One whose row is no piece goes nowhere.
+        *picture = picture.take_if(|of| of.size[0] as usize * 4 <= PIECE);
+        for rows in picture.iter().flat_map(rows_of) {
+            let at = at as u32;
+            let did = Did::CopiesRows { rows };
+            all.push(Told::Did(*document, Some(Box::new(Long::Did { at, did }))));
+        }
+    }
+    all.push(self::did((at, did)));
+    all
+}
+
+fn rows_of(picture: &Pixels) -> impl Iterator<Item = Rows> {
+    let size = picture.size.map(|side| side as u32);
+    let count = PIECE / 4 / size[0] as usize;
+    let is_opaque = picture.pixels.iter().all(|pixel| pixel[3] == 255);
+    let pieces = picture.pixels.chunks(count * size[0] as usize);
+    pieces.enumerate().map(move |(at, pixels)| Rows {
+        size,
+        is_opaque,
+        from: (at * count) as u32,
+        pixels: Bytes::new(pixels.as_flattened()).expect("it is no longer than a piece"),
+    })
+}
+
 /// What the page did at this moment.
-pub fn did((at, did): (f64, Done)) -> Told {
+fn did((at, did): (f64, Done)) -> Told {
     let (document, did) = match did {
         Done::Here(Noted {
             what: Happened::FrameGone(number),
@@ -594,6 +637,10 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Cursor(name) => Did::Cursor {
             name: Str::new(name)?,
         },
+        Happened::Under { link, title } => Did::Under {
+            link: Str::cut(&link),
+            title: Str::cut(&title),
+        },
         Happened::Asks {
             number,
             kind,
@@ -646,10 +693,13 @@ fn happened(of: Happened) -> Option<Did> {
         }
         // Markup that is too long is left out, and its text goes alone.
         Happened::Copies(clip) => Did::Copies {
-            clip: Clip {
+            clip: Copied {
                 text: clip.text.and_then(Str::new),
                 html: clip.html.and_then(Str::new),
-                part: None,
+                has_picture: clip.picture.is_some(),
+                custom: (!clip.custom.is_empty())
+                    .then(|| custom_data::write(&clip.custom))
+                    .and_then(Bytes::new),
             },
         },
         Happened::Places(to) => Did::Places {
@@ -693,7 +743,9 @@ fn happened(of: Happened) -> Option<Did> {
         },
         Happened::LeavesKey(act) => Did::LeavesKey { act },
         Happened::HadKey(act) => Did::HadKey { act },
+        Happened::HadPing(number) => Did::HadPing { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
+        Happened::Captures(is_held) => Did::Captures { is_held },
         Happened::Stops => Did::Stops,
         Happened::Focuses { window, is_left } => Did::Focuses {
             window: Navigable(window),
