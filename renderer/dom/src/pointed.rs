@@ -13,6 +13,11 @@ record! {
         pub is_quiet: u16,
         /// 1 once `was` is somewhere.
         has_moved: u32,
+        /// Which buttons were down as the document heard of the pointer last.
+        pub buttons: u32,
+        /// Whether it has all that the pointer does until its last button is up, over what another renderer shows as well: its page did not cancel the
+        /// `mousedown`, or has an element have the pointer.
+        pub has_all: u32,
         /// Which part of the control that is under the pointer that is, and of the one that the button went down on: `fields::Part::number`.
         over_part: u32,
         active_part: u32,
@@ -22,6 +27,10 @@ record! {
         active: Ref<Node>,
         /// The target of the last `mousedown`, which a click needs as well.
         pub pressed: Ref<Node>,
+        /// What a script has the pointer sent to, and what it was sent to with its last event: Pointer Events 4 §9's "pending pointer capture
+        /// target override" and "pointer capture target override".
+        pub asks: Ref<Node>,
+        pub holds: Ref<Node>,
         /// Where the pointer was on the screen as the document heard of it last, of one whose container is none of this renderer.
         was: [f64; 2],
         /// The container that has the pointer wherever it goes until all buttons are up: a press went to the document that it shows.

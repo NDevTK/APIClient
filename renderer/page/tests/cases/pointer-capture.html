@@ -1,0 +1,53 @@
+<!doctype html>
+<!-- person move 30 20; press; drag 200 60; drag 205 62; release; move 206 63; move 30 60; press; drag 210 20; drag 30 60; release; move 30 100; press; drag 120 100; drag 125 100; drag 130 100; release; move 30 140; press; drag 200 140; release; move 30 220; press; drag 200 220; drag 210 220; release; move 230 20; move 30 260; press right; drag 200 260; release right; move 320 20; press; drag 30 20; drag 33 21; release; move 34 22; move 30 300; press; drag 330 30; drag 335 32; release; move 336 33 -->
+<style>
+  body { margin: 0; }
+  div { width: 60px; height: 30px; margin-bottom: 10px; user-select: none; }
+  div:hover { outline: 1px solid; }
+  iframe { position: absolute; left: 300px; top: 0; width: 100px; height: 100px; border: 0; }
+  #aside { position: absolute; left: 190px; top: 0; height: 40px; }
+</style>
+<body><div id=slider></div><div id=other></div><div id=released></div><div id=given></div><div id=removed></div><div id=late></div><div id=right></div><div id=over></div><div id=aside></div>
+<iframe srcdoc="<!doctype html><style>body { margin: 0 }</style><div id=inner style='width: 50px; height: 50px'></div>"></iframe>
+</body>
+<script>/*print*/
+  // Pointer Events 4 §9 Pointer capture.
+  const kinds = ["pointerover", "pointerout", "pointerenter", "pointerleave", "pointermove", "pointerdown", "pointerup", "gotpointercapture", "lostpointercapture",
+    "mouseover", "mouseout", "mousemove", "mousedown", "mouseup", "click", "auxclick", "contextmenu"];
+  const name = (e) => e === null ? "null" : e.id || e.nodeName || "window";
+  const says = (who, scope) => {
+    for (const kind of kinds) {
+      scope.addEventListener(kind, (e) => {
+        if (e.target.nodeType && !((kind.endsWith("enter") || kind.endsWith("leave")) && e.target.nodeName !== "DIV"))
+          print(who + kind, name(e.target), e.clientX, e.clientY, e.button, e.buttons, e.relatedTarget === undefined ? "" : name(e.relatedTarget),
+            /capture/.test(kind) ? [e.bubbles, e.cancelable, e.composed, e.pointerId, e.pointerType, e.isPrimary, e.pressure].join() : "");
+      }, true);
+    }
+  };
+  says("", window);
+  const at = (id) => document.getElementById(id);
+  const has = (...ids) => ids.map((id) => id + " " + at(id).hasPointerCapture(1)).join(", ") + ", over " + [...document.querySelectorAll("div:hover")].map(name) +
+    ", active " + [...document.querySelectorAll("div:active")].map(name);
+  slider.onpointerdown = (e) => { print(slider.setPointerCapture(e.pointerId), has("slider")); };
+  slider.onpointermove = () => print(has("slider"));
+  slider.onpointerup = () => print(has("slider"));
+  slider.onlostpointercapture = () => print(has("slider"));
+  slider.onclick = () => print(has("slider"));
+  other.onpointerdown = (e) => { slider.setPointerCapture(e.pointerId); print(has("slider", "other")); };
+  released.onpointerdown = (e) => released.setPointerCapture(e.pointerId);
+  released.onpointermove = (e) => { if (e.clientX === 125) { released.releasePointerCapture(1); print(has("released")); } };
+  given.onpointerdown = (e) => { given.setPointerCapture(e.pointerId); slider.releasePointerCapture(1); given.releasePointerCapture(1); print(has("given")); };
+  late.onpointerdown = (e) => { late.setPointerCapture(1); aside.setPointerCapture(1); print(has("late", "aside")); };
+  right.onpointerdown = (e) => right.setPointerCapture(e.pointerId);
+  over.onpointerdown = (e) => over.setPointerCapture(e.pointerId);
+  const throws = (what) => { try { return String(what()); } catch (e) { return `${e.name} ${e.code} ${e.message}`; } };
+  for (const id of [1, 2, 99, -1, NaN, "x"]) print(id, throws(() => slider.setPointerCapture(id)), throws(() => slider.releasePointerCapture(id)), throws(() => slider.hasPointerCapture(id)));
+  print(throws(() => document.createElement("div").setPointerCapture(1)), throws(() => document.createElement("div").setPointerCapture(9)), throws(() => slider.setPointerCapture()));
+  print(typeof Element.prototype.setPointerCapture, "ongotpointercapture" in window, "onlostpointercapture" in document);
+  aside.onpointermove = () => { if (!aside.said) { aside.said = true; aside.setPointerCapture(1); print("no button", has("aside")); } };
+  onload = () => {
+    const frame = document.querySelector("iframe").contentWindow, inner = frame.document.getElementById("inner");
+    says("in the frame ", frame);
+    inner.onpointerdown = (e) => inner.setPointerCapture(e.pointerId);
+  };
+</script>

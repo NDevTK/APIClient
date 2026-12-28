@@ -1926,6 +1926,11 @@ fn a_document_that_one_in_it_opens_keeps_its_origin() {
 }
 
 #[test]
+fn an_element_has_the_pointer_as_a_script_says() {
+    check("pointer-capture");
+}
+
+#[test]
 fn a_text_in_a_copy_has_its_faces() {
     check("svg-use-text");
 }

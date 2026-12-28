@@ -493,6 +493,8 @@ pub enum Happened {
     HadPing(u32),
     /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: nothing in the page goes by it.
     LeavesWheel(u32),
+    /// The document of a frame has all that the pointer does until its last button is up, or no more than what is over it.
+    Captures(bool),
     /// The document of the page's own window, or of one whose container is in another renderer, is loaded no further.
     Stops,
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
