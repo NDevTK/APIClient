@@ -1503,8 +1503,11 @@ pub struct FrameOf {
     pub name: String,
     /// What its attribute `sandbox` forbids the document, and what stands around it in this renderer.
     pub sandbox: Flags,
-    /// The attribute `allow`.
+    /// The attribute `allow`, whether there is one `allowfullscreen`, and the "declared origin" of Permissions Policy, or nothing for one that is
+    /// no one else's.
     pub allow: String,
+    pub allows_full_screen: bool,
+    pub declared: String,
     pub replaces: bool,
     /// The number by which who runs the page has the navigation, where one of another renderer began it, and else 0: see `frames::goes`.
     pub goes: u32,
@@ -1525,6 +1528,11 @@ impl FrameOf {
             name: aim.window,
             sandbox: frame.map_or(Flags::NONE, given),
             allow: attribute("allow").unwrap_or_default(),
+            allows_full_screen: attribute("allowfullscreen").is_some(),
+            declared: match frame.map_or(Value::HOLE, |frame| mem.get(frame).declared) {
+                Value::HOLE => String::new(),
+                declared => text::whole(store, mem, declared).to_string(),
+            },
             replaces: aim.replaces,
             goes: aim.other,
         }

@@ -507,6 +507,8 @@ fn asking(
             name: Str::new(&of.name[..])?,
             sandbox: of.sandbox.into(),
             allow: Str::new(&of.allow[..])?,
+            allows_full_screen: of.allows_full_screen,
+            declared: Str::new(&of.declared[..])?,
             replaces: of.replaces,
             goes: of.goes,
         }),

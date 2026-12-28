@@ -17,6 +17,7 @@ use crate::member::{thread, web};
 use crate::others::{self, Became, Does, From, Post};
 use crate::own_page;
 use crate::page_focus;
+use crate::permissions_policy;
 use crate::picker;
 use crate::pointer;
 use crate::refresh;
@@ -56,6 +57,8 @@ pub struct Visit<'a> {
     pub status: u32,
     /// Its headers that state Content Security Policies, each with whether it is one to enforce.
     pub policies: &'a [(bool, &'a str)],
+    /// The value of its header `Permissions-Policy`, or nothing.
+    pub permissions: &'a str,
     pub browser: Browser<'a>,
     pub window: Window,
     /// When it opens, in milliseconds since 1970, or none for the interpreter's own time.
@@ -818,6 +821,9 @@ fn finds(
     node::set_encoding(mem, document, visit.encoding);
     let own = visit.within.map_or("", |of| of.own);
     security_policy::begin(interpreter, mem, (visit.policies, own), visit.status);
+    let withheld = visit.within.map_or(Default::default(), |of| of.withheld);
+    let header = Some(visit.permissions).filter(|of| !of.is_empty());
+    permissions_policy::begin(interpreter, mem, withheld, header);
     refresh::plan(interpreter, mem, visit.refresh);
     let address = visit.sources.iter().find(|of| of.0 == "location.href");
     let address = address.map(|of| of.1);
