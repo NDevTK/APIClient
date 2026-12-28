@@ -50,7 +50,6 @@ pub enum Input {
     PostsTaken(u32),
     Window(u32, Window),
     Retires(u32),
-    Stops(u32),
     /// See `Changed::Picker`.
     Picker {
         number: u32,
@@ -152,7 +151,6 @@ impl Input {
         match self {
             Input::Window(window, sizes) => Changed::Window(*window, *sizes),
             Input::Retires(window) => Changed::Retires(*window),
-            Input::Stops(window) => Changed::Stops(*window),
             Input::Picker {
                 number,
                 window,

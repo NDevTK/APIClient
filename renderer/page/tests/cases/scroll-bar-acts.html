@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- person size 500x400; move 194 100; click; click; move 194 176; click; move 194 6; click; move 194 70; press; drag 194 80; drag 320 90;
+  drag 194 900; drag 194 100; release; move 100 194; click; move 176 194; click; move 210 260; click; move 210 240; press; drag 210 220; release;
+  move 230 314; click; move 414 60; click; move 414 40; press; drag 414 60; drag 300 80; release; move 492 300;
+  click; move 492 90; press; drag 492 120; drag 700 60; release; move 300 392; click; press right; release right; move 60 300 -->
+<style>
+body { margin: 0; height: 2000px; width: 1200px; font: 10px/1 Ahem }
+#box, #rtl { position: absolute; left: 0; top: 0; width: 200px; height: 200px; overflow: scroll }
+#rtl { left: 205px; top: 200px; width: 120px; height: 120px; direction: rtl }
+#box div { width: 500px; height: 1000px } #rtl div { width: 400px; height: 400px }
+iframe { position: absolute; left: 300px; top: 0; width: 120px; height: 120px; border: 0 }
+#field { position: absolute; left: 0; top: 220px; width: 60px }
+</style>
+<input id="field"><div id="box"><div></div></div><div id="rtl"><div></div></div>
+<iframe srcdoc="<!doctype html><body id=inner style='margin: 0; height: 900px'>"></iframe>
+<script>/*print*/
+const box = document.querySelector("#box"), rtl = document.querySelector("#rtl"), frame = document.querySelector("iframe");
+const name = of => of === document ? "document" : of.nodeType === 9 ? "inner document" : of.id || of.localName;
+const at = () => [box.scrollLeft, box.scrollTop, scrollX, scrollY, rtl.scrollLeft, rtl.scrollTop, frame.contentWindow.scrollY].map(Math.round).join(" ");
+const KINDS = ["pointerdown", "pointermove", "pointerup", "mousedown", "mousemove", "mouseup", "click", "mouseover", "mouseout", "pointerover", "pointerout", "focus", "blur", "contextmenu"];
+const told = event => { if (event.target.nodeType) print(event.type, name(event.target), event.clientX, event.clientY, event.buttons); };
+onload = () => {
+  document.querySelector("#field").focus();
+  for (const of of [window, frame.contentWindow]) {
+    for (const kind of KINDS) of.addEventListener(kind, told, true);
+    of.addEventListener("scrollend", event => print("scrollend", name(event.target), at()), true);
+  }
+};
+</script>

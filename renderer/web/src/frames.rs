@@ -722,7 +722,7 @@ fn cancel(interpreter: &mut Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
 }
 
 /// The document around it no longer waits for it.
-pub fn is_there(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
+fn is_there(interpreter: &Interpreter<'_>, mem: &mut Mem, frame: Ref<Frame>) {
     let of = mem.edit(frame);
     if std::mem::take(&mut of.delays) == 0 {
         return;

@@ -205,8 +205,6 @@ pub struct Web {
     pub frame_loads: Machine,
     pub retires: Machine,
     pub is_closing: Machine,
-    pub stop: Machine,
-    pub ends_load: Machine,
     pub frame_told: Machine,
     /// Those of `url_record` and `search_params`.
     pub parse_address: Machine,
@@ -333,8 +331,11 @@ pub struct Web {
     pub clicked: Machine,
     /// `uncalled::call`.
     pub calls: Machine,
+    /// `uncalled::in_place`.
+    pub calls_in_place: Machine,
     pub points: Machine,
     pub turns: Machine,
+    pub slides: Machine,
     pub types: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
@@ -1062,9 +1063,11 @@ pub fn tables(is_asked: bool) -> Tables {
     let worker_failed = machine(&mut tables, "worker failed", 1, crate::worker::failed);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
     let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
+    let calls_in_place = machine(&mut tables, "calls_in_place", 3, crate::uncalled::in_place);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
-    let points = machine(&mut tables, "points", 6, crate::pointer::points);
+    let points = machine(&mut tables, "points", 7, crate::pointer::points);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
+    let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
@@ -1173,8 +1176,6 @@ pub fn tables(is_asked: bool) -> Tables {
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
     let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
     let is_closing = machine(&mut tables, "is_closing", 1, crate::auxiliary::is_closing);
-    let stop = machine(&mut tables, "stop", 0, crate::stopping::stop);
-    let ends_load = machine(&mut tables, "ends_load", 0, crate::stopping::ends_load);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
     let applied = machine(&mut tables, "applied", 4, crate::fragment::applied);
@@ -1387,8 +1388,6 @@ pub fn tables(is_asked: bool) -> Tables {
         frame_loads,
         retires,
         is_closing,
-        stop,
-        ends_load,
         frame_told,
         parse_address,
         encode,
@@ -1485,8 +1484,10 @@ pub fn tables(is_asked: bool) -> Tables {
         message,
         clicked,
         calls,
+        calls_in_place,
         points,
         turns,
+        slides,
         types,
         notify,
         observe,

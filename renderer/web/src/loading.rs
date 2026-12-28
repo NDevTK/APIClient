@@ -206,15 +206,6 @@ impl Reads {
         }
     }
 
-    /// Reads nothing more: HTML §13.2.7 "abort a parser".
-    pub fn stops(self, mem: &mut Mem) {
-        match self {
-            Reads::Nothing => {}
-            Reads::Html(parser) => Parser::stops(mem, parser),
-            Reads::Xml(parser) => Xml::stops(mem, parser),
-        }
-    }
-
     /// Goes on until it rests.
     pub fn parse(self, store: &Store, mem: &mut Mem, html: &mut Html, work: &mut Work) -> Rest {
         match self {

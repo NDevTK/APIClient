@@ -192,14 +192,6 @@ impl Parser {
         mem.edit(r).is_closed = 1;
     }
 
-    /// Throws away what it has not read, and reads nothing more.
-    pub fn stops(mem: &mut Mem, r: Ref<Parser>) {
-        let of = mem.edit(r);
-        (of.is_closed, of.is_done) = (1, 1);
-        (of.coming, of.next) = (List::default(), 0);
-        (of.source, of.laying) = (Value::HOLE, Value::HOLE);
-    }
-
     /// The next text of the input, laid flat. Whether there is one, or none where the work is done first.
     fn text(store: &Store, mem: &mut Mem, r: Ref<Parser>, work: &mut Work) -> Option<bool> {
         if mem.get(r).source == Value::HOLE {

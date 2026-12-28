@@ -1,9 +1,13 @@
 //! The functions of a page's own scripts that a world can reach, for who calls one that nothing was seen to call.
 
-use crate::object::{Class, Object, ObjectValue, flag, function};
-use crate::store::Store;
+use crate::interpret::{self, Interpreter};
+use crate::machine::{self, A, B, C, D, Machine};
+use crate::object::{Class, Object, ObjectValue, Row, flag, function};
+use crate::property::Key;
+use crate::store::{DICTIONARY, Name, Store};
+use renderer_content::code::{self, Op};
 use renderer_content::tree::FunctionKind;
-use renderer_heap::{Mem, Ref, Value, World};
+use renderer_heap::{Mem, Ref, Stack, Value, World};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -33,12 +37,12 @@ impl Closure {
         if self.is_in(&world.mem) {
             return Some(self.clone());
         }
-        let (all, _) = closures(world, |code| code == self.code);
+        let (all, _) = closures(world, 0, |code| code == self.code);
         all.into_iter().next()
     }
 
     /// Whether the function stands there in this world, and its `this` as `closures` finds one.
-    fn is_in(&self, mem: &Mem) -> bool {
+    pub fn is_in(&self, mem: &Mem) -> bool {
         let function = Value::object(self.function);
         let is_it = mem.begins(self.function) && {
             let object = mem.get(self.function);
@@ -53,11 +57,16 @@ impl Closure {
     }
 }
 
-/// The first function of each code that is wanted, in the order in which they were made, and how many records were looked at.
-pub fn closures(world: &World, is_wanted: impl Fn(u32) -> bool) -> (Vec<Closure>, usize) {
+/// The first function of each code that is wanted, in the order in which they were made, and how many records were looked at. `from`: of those
+/// made since the world gave this for `World::now`, or 0.
+pub fn closures(
+    world: &World,
+    from: u64,
+    is_wanted: impl Fn(u32) -> bool,
+) -> (Vec<Closure>, usize) {
     let (mut all, mut met) = (Vec::new(), HashSet::new());
     let mut places = HashMap::new();
-    let mut looked = world.each::<Object>(&mut |r, object| {
+    let mut looked = world.each_since::<Object>(from, &mut |r, object| {
         // Residual. Not covered: the functions of a frame and of a worker. The next diff builds: a call in the realm and on the stack of the
         // agent whose function it is. Absence shows as: a worker's script of which nothing is called that it does not call itself.
         if !object.is(Class::Function) || object.has(flag::INNER) {
@@ -80,7 +89,7 @@ pub fn closures(world: &World, is_wanted: impl Fn(u32) -> bool) -> (Vec<Closure>
     let mem = &world.mem;
     // The first object under each other.
     let mut heirs = HashMap::new();
-    looked += world.each::<Object>(&mut |r, object| {
+    looked += world.each_since::<Object>(from, &mut |r, object| {
         if let Some(above) = object.prototype.some() {
             heirs.entry(above.number()).or_insert(r);
         }
@@ -104,4 +113,133 @@ pub fn closures(world: &World, is_wanted: impl Fn(u32) -> bool) -> (Vec<Closure>
         }
     }
     (all, looked)
+}
+
+/// Where an object has a function: under this name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Held {
+    pub object: Ref<Object>,
+    pub name: Name,
+}
+
+/// A call that a path is about to do and rests at: `Rest::Missing`.
+#[derive(Debug)]
+pub struct Met {
+    /// The page's code that does it, and the instruction there.
+    pub site: (u32, u32),
+    pub callee: Value,
+    pub this: Value,
+    pub given: Vec<Value>,
+    /// The object that the caller has at hand, or who called that one, which has the callee as a member.
+    pub held: Option<Held>,
+}
+
+/// Calls of the page that are looked through for who holds a function.
+///
+/// A placeholder: who takes a function from an object to call it has the object in a variable, and what runs it is a helper of that at the most.
+const HOLDERS: usize = 3;
+
+impl Held {
+    /// The member of an ordinary object that this function is.
+    pub fn of(store: &Store, mem: &Mem, object: Value, function: Value) -> Option<Held> {
+        let r = object.as_object()?;
+        let of = mem.get(r);
+        // One with a map of its own had members taken away, or has very many: it is no part of a page that others are like.
+        if !of.is(Class::Ordinary) || of.shape() == DICTIONARY {
+            return None;
+        }
+        let mut keys = store.keys(of.shape());
+        let (name, _, _) = keys.find(|(_, cell, _)| Object::cell(mem, r, *cell) == function)?;
+        Some(Held { object: r, name })
+    }
+
+    /// The names of all members of that object.
+    pub fn names(&self, store: &Store, mem: &Mem) -> Vec<Name> {
+        let keys = store.keys(mem.get(self.object).shape());
+        keys.map(|(name, _, _)| name).collect()
+    }
+}
+
+/// The call that the path rests at. `None` for a construction, and outside of all scripts.
+pub fn met(store: &Store, mem: &Mem, stack: &Stack) -> Option<Met> {
+    let site = interpret::asks_at(mem, stack)?;
+    let running = stack.running();
+    let cell = |at: usize| stack.cell(mem, running, at);
+    let entered = cell(machine::cell::MACHINE as usize).as_int();
+    let (callee, this, given) = if entered.is_some() {
+        debug_assert_eq!(entered, Some(Machine::Enter.number()), "it enters a call");
+        if cell(C) != Value::UNDEFINED {
+            return None;
+        }
+        let row = Row::at(cell(D));
+        let cells = *mem.get(row).cells;
+        let given = (0..cells.len()).map(|i| cells.get(mem, i).unwrap_or(Value::UNDEFINED));
+        (cell(A), cell(B), given.collect())
+    } else {
+        let Op::Call { from, count, .. } = store.code(site.0).ops[site.1 as usize] else {
+            return None;
+        };
+        let from = from as usize;
+        let given = (0..count as usize).map(|i| cell(from + 2 + i)).collect();
+        (cell(from), cell(from + 1), given)
+    };
+    let first = Some(running);
+    let frames = std::iter::successors(first, |frame| stack.caller(mem, *frame));
+    let is_page = |frame: &_| {
+        let machine = stack.cell(mem, *frame, machine::cell::MACHINE as usize);
+        machine.as_int().is_none()
+    };
+    let mut held = Held::of(store, mem, this, callee);
+    for frame in frames.filter(is_page).take(HOLDERS) {
+        let code = stack.cell(mem, frame, code::cell::FUNCTION as usize);
+        let code = code.as_object().expect("a frame names its function");
+        let code = mem.get(code).own_cell(function::CODE).as_int();
+        let code = store.code(code.expect("a function has its code") as u32);
+        let mut cells = (code::cell::THIS as usize..code.frame as usize).rev();
+        held = held.or_else(|| {
+            cells.find_map(|at| Held::of(store, mem, stack.cell(mem, frame, at), callee))
+        });
+    }
+    Some(Met {
+        site,
+        callee,
+        this,
+        given,
+        held,
+    })
+}
+
+impl Interpreter<'_> {
+    /// Runs the machine on these operands in the place of the call that the path rests at: what it gives goes where the callee's result would.
+    pub fn exchanges<const N: usize>(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        machine: Machine,
+        given: [Value; N],
+    ) {
+        let entered = stack.frame()[machine::cell::MACHINE as usize].as_int();
+        if entered.is_some() {
+            stack.pop(mem);
+        } else {
+            // What a frame gets is of the instruction before the one that it goes on at.
+            let frame = stack.frame();
+            let next = interpret::resting(frame) + 1;
+            frame[code::cell::PC as usize] = Value::int(next as i32);
+        }
+        self.push_machine(mem, stack, machine, &machine::operands(given));
+    }
+
+    /// Gives an ordinary object the members of another in the place of its own.
+    pub fn becomes(&mut self, mem: &mut Mem, r: Ref<Object>, other: Ref<Object>) {
+        let store = self.store;
+        let all = |of: &Object| -> Vec<_> { store.keys(of.shape()).collect() };
+        for (name, _, _) in all(mem.get(r)) {
+            self.delete(mem, r, Key::Name(name));
+        }
+        for (name, cell, attributes) in all(mem.get(other)).into_iter().rev() {
+            let value = Object::cell(mem, other, cell);
+            self.add(mem, r, Key::Name(name), value, attributes);
+        }
+    }
 }

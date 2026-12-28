@@ -256,8 +256,6 @@ choice! {
         Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
         /// The window that one of the documents opened is a tab, of these sizes, and the `about:blank` that it shows has this number.
         Stands { document: Document, window: Navigable, sizes: Window, } = 40,
-        /// They stop the document, HTML §7.2.2.1 `window.stop()`.
-        Stops = 41,
     }
 }
 
@@ -412,8 +410,6 @@ choice! {
         Closes { window: Navigable, } = 41,
         /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
         LeavesKey { act: u32, } = 42,
-        /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.
-        Stops = 43,
     }
 }
 

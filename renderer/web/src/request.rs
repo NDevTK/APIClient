@@ -996,29 +996,6 @@ pub fn orphans(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>
     }
 }
 
-/// Whether the page waits for its answer.
-pub fn is_open(mem: &Mem, r: Ref<Request>) -> bool {
-    let of = mem.get(r);
-    // One that waits for another's of the same address has what that comes to.
-    is_heard(mem, r) && of.answer == Value::HOLE && of.is_left == 0 && of.is_here != JOINED
-}
-
-/// It ends as if the network had failed, though its reply had begun, and who sends it is told so.
-pub fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
-    let of = mem.get(r);
-    let (id, is_out) = (of.id, of.id != 0 && is_told(mem, r));
-    let is_images = matches!(of.purpose(), Use::Image | Use::LazyImage);
-    if is_out && !is_images {
-        does(interpreter, mem, r, Says::Drops, Value::NULL);
-    }
-    let how = match mem.get(r).purpose() {
-        Use::Events => Ends::Refused,
-        Use::Fetch if !mem.get(r).coming.is_none() => Ends::Failed,
-        _ => return answer(interpreter, mem, id, Value::NULL),
-    };
-    hears(interpreter, mem, id, &Comes::Ends(how));
-}
-
 /// Its answer is taken by nobody any more. Whether who sends it is to end it.
 fn is_left(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> bool {
     let of = mem.get(r);

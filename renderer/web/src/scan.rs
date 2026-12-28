@@ -75,7 +75,7 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
         if mem.get(r).name() == QName::html(Name::META) {
             let policy = referrer::stated(interpreter, mem, r);
             if policy != 0 {
-                mem.edit(all).scouted_policy = policy as u16;
+                mem.edit(all).scouted_policy = policy as u8;
             }
             continue;
         }
@@ -92,7 +92,8 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
             let integrity = attributes::get(mem, r, integrity).filter(|_| purpose != Use::Image);
             let integrity = integrity.unwrap_or(Value::name(Name::EMPTY.0));
             let nonce = security_policy::nonce_of(interpreter, mem, r).unwrap_or(Value::HOLE);
-            let policy = referrer::ahead(interpreter, mem, r, mem.get(all).scouted_policy);
+            let policy =
+                referrer::ahead(interpreter, mem, r, u16::from(mem.get(all).scouted_policy));
             let given = ([integrity, nonce, policy], true);
             request::ask_ahead(interpreter, mem, purpose, to, how, given);
         }
@@ -116,7 +117,7 @@ fn imported(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, give
         if let Resolved::Is(to) = address::resolve_with(interpreter, mem, base, address) {
             let how = How::of_element(None);
             let meta = mem.get(tasks::of(interpreter, mem)).scouted_policy;
-            let policy = referrer::ahead(interpreter, mem, r, meta);
+            let policy = referrer::ahead(interpreter, mem, r, u16::from(meta));
             let given = ([empty, Value::HOLE, policy], true);
             request::ask_ahead(interpreter, mem, Use::Import, to, how, given);
         }

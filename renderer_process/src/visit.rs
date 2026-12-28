@@ -187,7 +187,6 @@ pub fn done(own: u32, input: &Given) -> Input {
             delta: [by.0, by.1],
         },
         Given::Touches => Input::Touched,
-        Given::Stops => Input::Stops(own),
         Given::Answers {
             number,
             is_ok,
@@ -517,7 +516,6 @@ fn happened(of: Happened) -> Option<Did> {
             window: Navigable(window),
         },
         Happened::LeavesKey(act) => Did::LeavesKey { act },
-        Happened::Stops => Did::Stops,
         Happened::Focuses { window, is_left } => Did::Focuses {
             window: Navigable(window),
             is_left,
