@@ -18,12 +18,12 @@ use renderer_layout::unit::LayoutUnit;
 pub use renderer_paint::Area as ScrollArea;
 use renderer_paint::Caret;
 use renderer_paint::{
-    Changing, Filled, Hole, Moving, NEAR, Page, Painted, Painter, Scrolls, Seen, Selected,
-    bar_colors,
+    Changing, Filled, Highlight, Hole, Moving, NEAR, Page, Painted, Painter, Scrolls, Seen,
+    Selected, bar_colors,
 };
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
-use renderer_web::editing::{frame_selection, text_finder};
+use renderer_web::editing::{composition, frame_selection, text_finder};
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
 use renderer_web::{
@@ -256,7 +256,9 @@ impl One {
         let (mut ends, mut at) = ([Point::default(); 2], Point::default());
         let chosen = selected::ends(interpreter, mem, self.document);
         let found = text_finder::parts(interpreter, mem);
+        let composed = composition::parts(interpreter, mem);
         let caret = frame_selection::caret(interpreter, mem);
+        let writes = composition::place(interpreter, mem);
         let now = tasks::now(interpreter, mem);
         let mut waits = None;
         let answers = Answers::new(store, mem);
@@ -287,12 +289,17 @@ impl One {
                 let page = (&*styled, &answers);
                 let chosen_of = |ends| selected::selected(view.laid(), self.document, page, ends);
                 let mut all = chosen.map(chosen_of).unwrap_or_default();
-                selected::adds_found(view.laid(), &found, &mut all);
-                match caret.map_or(Ok(None), |place| {
-                    selected::caret(&view, place, &mut faces.clone())
-                }) {
-                    Ok(caret) => all.caret = caret,
-                    Err(there) => return Poll::Ready(there),
+                let looks = [Highlight::FOUND, Highlight::FOUND_NOW];
+                selected::adds(view.laid(), &found, looks, &mut all);
+                let looks = [Highlight::COMPOSED, Highlight::COMPOSED_NOW];
+                selected::adds(view.laid(), &composed, looks, &mut all);
+                for (place, to) in [(caret, &mut all.caret), (writes, &mut all.writes)] {
+                    match place.map_or(Ok(None), |place| {
+                        selected::caret(&view, place, &mut faces.clone())
+                    }) {
+                        Ok(caret) => *to = caret,
+                        Err(there) => return Poll::Ready(there),
+                    }
                 }
                 if all.caret.is_some() {
                     parts.blink.comes(all.caret, now);
