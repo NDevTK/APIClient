@@ -106,6 +106,10 @@ pub enum Act {
     Answers(bool),
     /// The person writes into this one of its fields.
     DialogField(usize),
+    /// Something of its list: a press on this row, or on the button beside the others, or so many rows on by the wheel.
+    DialogRow(usize),
+    DialogOther,
+    DialogTurn(i32),
 }
 
 pub const PAPER: u32 = 0x00ff_ffff;
@@ -308,6 +312,8 @@ impl Screen {
         match self.dialog.as_ref().and_then(|of| of.at((x, y))) {
             Some(Part::Button(is_ok)) => return Some(Act::Answers(is_ok)),
             Some(Part::Field(place)) => return Some(Act::DialogField(place)),
+            Some(Part::Row(place)) => return Some(Act::DialogRow(place)),
+            Some(Part::Other) => return Some(Act::DialogOther),
             None => {}
         }
         let holds = |area: &Rect| {
@@ -472,6 +478,7 @@ mod tests {
                     ok: "OK",
                     may_cancel: true,
                     fields: vec![page_dialog::Field::plain(TextEdit::of_all("three"))],
+                    rows: None,
                     at: 0,
                 }),
                 ..shown()

@@ -278,6 +278,8 @@ choice! {
         AsksToLeave = 18,
         /// They stop the document, HTML §7.2.2.1 `window.stop()`.
         Stops = 41,
+        /// They chose the files that came by `ToRenderer::File` before this, or left without any, where `Did::Chooses` asked under this number.
+        Chosen { number: u32, is_left: bool, } = 19,
     }
 }
 
@@ -438,6 +440,9 @@ choice! {
         Copies { text: Str<CLIPBOARD>, } = 45,
         /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
         MayLeave { asks: bool, } = 22,
+        /// A control asks for files of the person's, or for one, under this number: HTML §4.10.5.1.17 File Upload state. `accept`: its attribute of
+        /// that name. The answer is `Input::Chosen`.
+        Chooses { number: u32, accept: Str<{ DIALOG }>, is_several: bool, } = 46,
         /// The document has the person keep a file whose bytes it has itself.
         Saves { file: Saved, } = 23,
         /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
