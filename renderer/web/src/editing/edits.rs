@@ -185,7 +185,8 @@ pub fn host(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Node>> {
     host_of(states, places[usize::from(is_back)])
 }
 
-/// The host that a place is in, or the root of a document that is edited.
+/// The host that a place is in, or the root of a document that is edited: Blink's RootEditableElement, which a body is for all in it even where
+/// what is around it is edited too.
 pub fn host_of(states: States<'_>, place: Place) -> Option<Ref<Node>> {
     let Place::Tree((r, _)) = place else {
         return None;
@@ -195,9 +196,15 @@ pub fn host_of(states: States<'_>, place: Place) -> Option<Ref<Node>> {
     if !states.is_edited(element) {
         return None;
     }
-    let mut path = std::iter::successors(Some(element), |r| states.parent(*r));
-    let own = path.find(|r| states.is_host_of_edits(*r));
-    own.or_else(|| crate::document::body(states.mem, states.mem.get(r).owner()).some())
+    let ends = |r: &Ref<Node>| states.is_host_of_edits(*r) || states.is_one(*r, &["body"]);
+    let mut last = element;
+    for r in std::iter::successors(Some(element), |r| states.parent(*r)) {
+        last = r;
+        if ends(&r) {
+            break;
+        }
+    }
+    Some(last)
 }
 
 /// Whether only a text is edited in a host, and none of its elements.
@@ -306,7 +313,9 @@ fn with<R>(
         };
         let mut draft = Draft::new(states, &style, &height, host);
         draft.is_plain_text = is_plain(states, host);
-        let mut at = chosen.map(|at| draft.spot(at));
+        let given = chosen.map(|at| draft.spot(at));
+        let mut at = given.map(|at| draft.out_of_unseen(at));
+        let is_unseen = at[0] != given[0];
         // A selection goes no further than the host that it begins in.
         if !draft.is_there(draft.holder(at[1])) {
             at[1] = draft.end_of(draft.host);
@@ -318,7 +327,8 @@ fn with<R>(
             at = [caret; 2];
         } else {
             // One between nodes is at what is seen first or last in the selection.
-            if let (Spot::Gap(..), Some(start)) = (at[0], draft.canonical(at[0])) {
+            if let (Spot::Gap(..), Some(start), false) = (at[0], draft.canonical(at[0]), is_unseen)
+            {
                 at[0] = draft.downstream(start);
             }
             if let (Spot::Gap(..), Some(end)) = (at[1], draft.canonical(at[1])) {
