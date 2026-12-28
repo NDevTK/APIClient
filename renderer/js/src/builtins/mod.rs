@@ -145,6 +145,18 @@ pub const fn quick(
     Native::of(home as Home, name, length, Run::Quick(first, own, run))
 }
 
+/// A machine that is not started where it is only a call of another function.
+pub const fn passing(
+    home: Intrinsic,
+    name: &'static str,
+    length: u8,
+    first: Passes,
+    own: u8,
+    run: fn(&mut Step<'_, '_>) -> Next,
+) -> Native {
+    Native::of(home as Home, name, length, Run::Passes(first, own, run))
+}
+
 impl Native {
     pub const fn of(home: Home, name: &'static str, length: u8, run: Run) -> Native {
         Native {

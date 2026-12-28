@@ -4,23 +4,24 @@
 //! of them; until then a search through a million units takes one step.
 
 use crate::builtins::symbol::this_primitive;
-use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, intl, now, quick, steps};
+use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, intl, now, passing, quick, steps};
 use crate::call::{Args, Invoke};
 use crate::convert::{To, Unary};
+use crate::interpret::Interpreter;
 use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{Early, Next, Step, flatten};
 use crate::need;
 use crate::number;
 use crate::object::{Class, ObjectValue};
 use crate::operate::{self, Fault};
-use crate::property::Key;
+use crate::property::{Got, Key};
 use crate::realm::Intrinsic::{
     Global, TextConstructor as OF, TextIterate, TextIteratorPrototype, TextPrototype as PROTOTYPE,
 };
 use crate::spot::Sort;
 use crate::store::{HIDDEN, Name, Store};
 use crate::text;
-use crate::unknown;
+use crate::unknown::{self, as_unknown};
 use renderer_heap::{Mem, Value};
 use unicode::normal::{Form, normalized};
 use unicode::texts::{Beside, FINAL_SIGMA, SIGMA, beside, lowercase, uppercase};
@@ -178,9 +179,14 @@ pub const NATIVES: &[Native] = &[
         }
         Err(in_language(call, "intl compare"))
     }),
-    steps(PROTOTYPE, "match", 1, 2, |s| {
-        by_symbol(s, Name::MATCH, "match")
-    }),
+    passing(
+        PROTOTYPE,
+        "match",
+        1,
+        |interpreter, mem, of| passes(interpreter, mem, of, (Name::MATCH, 1)),
+        2,
+        |s| by_symbol(s, Name::MATCH, "match"),
+    ),
     steps(PROTOTYPE, "matchAll", 1, 2, |s| {
         by_symbol(s, Name::MATCH_ALL, "matchAll")
     }),
@@ -225,11 +231,24 @@ pub const NATIVES: &[Native] = &[
         }
         repeated(call, call.this, count as u32)
     }),
-    steps(PROTOTYPE, "replace", 2, 4, |s| replace(s, false)).gives(Sort::Text),
+    passing(
+        PROTOTYPE,
+        "replace",
+        2,
+        |interpreter, mem, of| passes(interpreter, mem, of, (Name::REPLACE, 2)),
+        4,
+        |s| replace(s, false),
+    )
+    .gives(Sort::Text),
     steps(PROTOTYPE, "replaceAll", 2, 4, |s| replace(s, true)).gives(Sort::Text),
-    steps(PROTOTYPE, "search", 1, 2, |s| {
-        by_symbol(s, Name::SEARCH_SYMBOL, "search")
-    })
+    passing(
+        PROTOTYPE,
+        "search",
+        1,
+        |interpreter, mem, of| passes(interpreter, mem, of, (Name::SEARCH_SYMBOL, 1)),
+        2,
+        |s| by_symbol(s, Name::SEARCH_SYMBOL, "search"),
+    )
     .gives(Sort::Number),
     textual("slice", 2, &[To::Integer, To::MaybeInteger], |call| {
         let length = call.length();
@@ -244,7 +263,14 @@ pub const NATIVES: &[Native] = &[
         let to = call.argument(1).as_number().map_or(length, relative);
         Ok(call.cut(from, to.max(from)))
     }),
-    steps(PROTOTYPE, "split", 2, 2, split),
+    passing(
+        PROTOTYPE,
+        "split",
+        2,
+        |interpreter, mem, of| passes(interpreter, mem, of, (Name::SPLIT, 2)),
+        2,
+        split,
+    ),
     quick(
         PROTOTYPE,
         "startsWith",
@@ -691,6 +717,34 @@ fn by_symbol(s: &mut Step<'_, '_>, symbol: Name, name: &'static str) -> Next {
             super::tail(method, s.at(OWN), given)
         }
     }
+}
+
+/// What a method calls whose first argument, an object, has the method of a symbol: that, with the text and the argument behind it if it takes so
+/// many.
+fn passes(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    of: &Invoke,
+    (symbol, count): (Name, usize),
+) -> Option<Invoke> {
+    let mut buffer = Vec::new();
+    let given = of.arguments.slice(mem, &mut buffer);
+    let what = given.first()?.as_object()?;
+    let more = given.get(1).copied().unwrap_or(Value::UNDEFINED);
+    let is_nothing = [Value::UNDEFINED, Value::NULL].contains(&of.this);
+    if is_nothing || [of.this, more].iter().any(|v| as_unknown(*v).is_some()) {
+        return None;
+    }
+    let Got::Value(method) = interpreter.get(mem, what, Key::Name(symbol)) else {
+        return None;
+    };
+    let given = [of.this, more];
+    operate::is_callable(mem, method).then(|| Invoke {
+        callee: method,
+        this: Value::object(what),
+        new_target: Value::UNDEFINED,
+        arguments: Args::of_slice(mem, &given[..count]),
+    })
 }
 
 /// §22.1.3.23 String.prototype.split ( separator, limit ).
