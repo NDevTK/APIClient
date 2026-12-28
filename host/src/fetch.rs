@@ -2973,7 +2973,7 @@ pub(crate) mod tests {
     }
 
     /// A zone over a grant store of its own, which holds nothing yet.
-    fn zone_fetch() -> ZoneFetch {
+    pub(crate) fn zone_fetch() -> ZoneFetch {
         let dir = std::env::temp_dir().join(format!(
             "apiclient-fetch-test-{}-{}",
             std::process::id(),

@@ -114,7 +114,17 @@ fn step(of: &Step) -> attack::Step {
     }
 }
 
-pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
+/// None for one whose attack opens another address than one of the web: the page that plays the attack for a person would run it as its own.
+pub fn finding(page: &Solved<'_>, finding: &Finding) -> Option<FindingRow> {
+    let is_webs = |step: &Step| match step {
+        Step::Open { address, .. } => {
+            url::Url::parse(address, None).is_some_and(|of| matches!(of.scheme(), "http" | "https"))
+        }
+        _ => true,
+    };
+    if !finding.steps.iter().all(is_webs) {
+        return None;
+    }
     let sink = &*finding.sink;
     let names: Vec<&str> = finding.sources.iter().map(|name| &**name).collect();
     let attack = finding.steps.iter().map(step);
@@ -127,18 +137,14 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         Step::Open { address, name, .. } => Some(name.as_ref().unwrap_or(address).to_string()),
         _ => None,
     });
-    // An address that names no origin is of no page's.
-    let origin = |address: &str| {
-        let of = url::Url::parse(address, None)?.origin().to_string();
-        (of != "null").then_some(of)
-    };
+    let origin = |address: &str| url::Url::parse(address, None).map(|of| of.origin().to_string());
     let own = origin(page.address);
     let is_elsewhere = finding.steps.iter().any(|step| match step {
-        Step::Open { address, .. } => own.is_none() || origin(address) != own,
+        Step::Open { address, .. } => origin(address) != own,
         _ => false,
     });
     let sandbox = Flags::held(finding.sandbox);
-    FindingRow {
+    Some(FindingRow {
         partition: page.partition.to_owned(),
         identity: identity(Kind::Finding, &fields),
         class: match finding.request {
@@ -169,7 +175,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         is_silent: !sandbox.may_show_dialogs(),
         is_elsewhere,
         attack,
-    }
+    })
 }
 
 /// Whether an attacker sets the source on the path of the record. Of one that was given an answer, a reply or an item nobody has, no attacker
@@ -922,7 +928,7 @@ mod tests {
         assert_eq!(of(1), (RecordClass::PlainApi, false, 0));
     }
 
-    fn finding_at(page: &str, address: &str, is_for_own_site: bool) -> FindingRow {
+    fn finding_at(page: &str, address: &str, is_for_own_site: bool) -> Option<FindingRow> {
         let of = Finding {
             sink: Str::new("innerHTML").unwrap(),
             sources: List::new(vec![]).unwrap(),
@@ -947,18 +953,33 @@ mod tests {
     #[test]
     fn no_other_sites_address_is_there_to_open() {
         let is_offered = |page: &str, address: &str| {
-            crate::poc_steps::address_to_open(&finding_at(page, address, false)).is_some()
+            let of = finding_at(page, address, false).expect("it opens a page of the web");
+            crate::poc_steps::address_to_open(&of).is_some()
         };
         assert!(is_offered("https://a.test/x", "https://a.test/y?z#w"));
-        for other in [
-            "https://b.test/pay?to=me",
-            "http://a.test/x",
-            "x",
-            "about:blank",
-        ] {
+        for other in ["https://b.test/pay?to=me", "http://a.test/x"] {
             assert!(!is_offered("https://a.test/x", other), "{other}");
         }
-        assert!(!is_offered("about:srcdoc", "data:,x"));
+        assert!(!is_offered("about:srcdoc", "https://a.test/x"));
+    }
+
+    /// The page that a person hosts for a finding gives the address to `window.open`.
+    #[test]
+    fn a_finding_opens_a_page_of_the_web() {
+        for other in [
+            "javascript:alert(1)",
+            " JavaScript:x",
+            "data:,x",
+            "about:blank",
+            "x",
+            "",
+        ] {
+            assert_eq!(
+                finding_at("https://a.test/x", other, false),
+                None,
+                "{other}"
+            );
+        }
     }
 
     /// The solver runs the document that the visit got. Whether an attacker's link gets the same is not known where the visit was asked for
@@ -967,7 +988,7 @@ mod tests {
     fn what_only_the_sites_own_request_has_is_said_of_a_finding() {
         let of = |is_for_own_site| {
             let row = finding_at("https://a.test/x", "https://a.test/x#y", is_for_own_site);
-            crate::plain_words::not_asked(&row.not_asked)
+            crate::plain_words::not_asked(&row?.not_asked)
         };
         assert_eq!(of(false), None);
         assert!(of(true).unwrap().contains("comes from another site"));
