@@ -1,5 +1,5 @@
-# The platform layer's windowing: one native window whose pixels the zone's compositor writes, and the
-# person's input to it. winit's backends (X11, Wayland, Win32, AppKit) and softbuffer's CPU presentation keep
+# The platform layer's windowing: native windows whose pixels the zone's compositor writes, and the
+# person's input to them. winit's backends (X11, Wayland, Win32, AppKit) and softbuffer's CPU presentation keep
 # every OS windowing call inside these two established crates, behind this crate's portable API.
 [package]
 name = "apiclient-window"
@@ -14,6 +14,14 @@ softbuffer = { version = "=0.4.8", default-features = false, features = ["x11", 
 # The X11 connection the clipboard is owned over (src/clipboard.rs): the version winit already locks.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "=0.13.2", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = { version = "=0.13.2", default-features = false, features = ["xtest"] }
+
+# The system's own loop, which macOS has on the first thread alone.
+[[test]]
+name = "system"
+harness = false
 
 [lints]
 workspace = true
