@@ -25,6 +25,8 @@ record! {
         lacks: List,
         /// The same of the further members, whose names are unknown too.
         further: List,
+        /// Those of [`Spot::covers`], each with what it covers.
+        covers: List,
     }
 }
 
@@ -201,6 +203,41 @@ impl Spot {
 }
 
 impl Spot {
+    /// The value of a member that an object of the text lacks, where the page has `otherwise` in its place. None where the path knows that no
+    /// text has it, or that this one does.
+    pub fn covers(mem: &mut Mem, object: Ref<Object>, key: Key, otherwise: Value) -> Option<Value> {
+        let r = Spot::with(mem, object, key)?;
+        let (of, key) = (mem.get(r), key.kept());
+        let mut lacks = (0..of.lacks.len()).step_by(2);
+        let mut covers = (0..of.covers.len()).step_by(2);
+        let is_new = !covers.any(|at| of.covers.get(mem, at) == Some(key));
+        if of.is_whole != 0 && is_new || lacks.any(|at| of.lacks.get(mem, at) == Some(key)) {
+            return None;
+        }
+        if is_new {
+            let covers = std::mem::take(&mut mem.edit(r).covers)
+                .push(mem, key)
+                .push(mem, otherwise);
+            mem.edit(r).covers = covers;
+        }
+        let member = Spot::member(mem, r, key);
+        Some(held(mem, member, otherwise))
+    }
+
+    /// The object that the member stands in and the names of all its members that cover null or undefined, where this is one of them.
+    pub fn covers_nothing(mem: &Mem, member: Ref<Spot>) -> Option<(Ref<Spot>, Vec<Name>)> {
+        let (key, above) = (mem.get(member).key, mem.get(member).above.some()?);
+        let covers = &mem.get(above).covers;
+        let empty = (0..covers.len()).step_by(2).filter_map(|at| {
+            let is_empty = matches!(covers.get(mem, at + 1)?, Value::NULL | Value::UNDEFINED);
+            covers.get(mem, at).filter(|_| is_empty)
+        });
+        let empty: Vec<Value> = empty.collect();
+        let names = empty.iter().filter_map(|key| key.as_name().map(Name));
+        let names = names.collect();
+        empty.contains(&key).then_some((above, names))
+    }
+
     /// The page deletes a member: the object lacks it whatever the text is.
     pub fn forget(mem: &mut Mem, object: Ref<Object>, key: Key) {
         if mem.get(object).is(Class::Json)
@@ -278,6 +315,10 @@ pub fn further(
         }
         read.push(kept);
     }
+    // Whether it has one of these is asked where the page reads what they cover.
+    let covers = *mem.get(place).covers;
+    let keys = (0..covers.len()).step_by(2);
+    read.extend(keys.filter_map(|at| covers.get(mem, at)));
     while mem.get(place).is_whole == 0 {
         let of = mem.get(place);
         let (further, count) = (*of.further, of.length);
