@@ -54,6 +54,7 @@ use crate::accelerators::Command;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin, stated_policy,
 };
+use crate::find_bar::ToNext;
 use crate::font_service;
 use crate::page_view::{self, Picture, Sees};
 use crate::visit;
@@ -1475,6 +1476,40 @@ impl Solving {
             page.pressed = Some(Instant::now());
         }
         self.tells(page, document, Input::Menu { choice });
+    }
+
+    /// They look for a text in the documents of a tab: the roots that were asked, in the order of their windows.
+    pub fn finds(&mut self, tab: WindowId, number: u32, text: &str) -> Vec<Root> {
+        let all = self.windows.roots(tab).into_iter();
+        let all = all.filter_map(|(page, window)| Some((page, self.root_at(page, window)?)));
+        let mut all: Vec<Root> = all.collect();
+        let input = Input::Finds {
+            number,
+            text: Str::cut(text),
+        };
+        all.retain(|(page, document)| self.tells(*page, *document, input.clone()));
+        all
+    }
+
+    pub fn finds_next(&mut self, next: ToNext) -> bool {
+        let ToNext {
+            root: (page, document),
+            number,
+            is_on,
+            is_anew,
+            wraps,
+        } = next;
+        let input = Input::FindsNext {
+            number,
+            is_on,
+            is_anew,
+            wraps,
+        };
+        self.tells(page, document, input)
+    }
+
+    pub fn ends_find(&mut self, (page, document): Root, selects: bool) {
+        self.tells(page, document, Input::EndsFind { selects });
     }
 
     /// The document that this one is seen in a window with: its own, or that around it.

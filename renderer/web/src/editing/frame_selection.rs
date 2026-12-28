@@ -264,6 +264,13 @@ fn changes(
     }
 }
 
+/// Nothing is selected in the document. A field keeps what is chosen in it.
+pub fn clear(interpreter: &Interpreter<'_>, mem: &mut Mem, state: State) {
+    let old = places(interpreter, mem, state);
+    set_cell(mem, state, Cell::Range, Value::NULL);
+    changes(interpreter, mem, state, old, None);
+}
+
 /// Has the selection go from a place to another, in the document or in one field.
 pub fn put(
     interpreter: &mut Interpreter<'_>,

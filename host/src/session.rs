@@ -45,6 +45,7 @@ use crate::fetch::{
     DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type, get,
     origin_of_url, serialized_origin, site_of_origin, type_is_inside,
 };
+use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
 use crate::lettering;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
@@ -130,6 +131,8 @@ struct Tab {
     title: String,
     /// What the page asks the person, or the zone of the page.
     dialog: Option<PageDialog>,
+    /// The bar that finds words in the page.
+    find: Option<Find>,
     /// What waits until the page may be left.
     leaving: Option<PageLeave>,
     /// What waits for whether a form is sent once more.
@@ -154,6 +157,7 @@ impl Tab {
             is_open: false,
             title: String::new(),
             dialog: None,
+            find: None,
             leaving: None,
             resends: None,
         }
@@ -212,6 +216,9 @@ pub struct Session {
     closed: Vec<Closed>,
     /// The browser's own menu that is open, by its number, with the document that it is for and what that says is there; and how many there were.
     menu: Option<(u32, Root, Menu)>,
+    /// What the person looked for last in any tab, and how many searches there were.
+    words: String,
+    searches: u32,
     menus: u32,
     local: StorageAreas,
     waiting: BTreeMap<FetchId, Then>,
@@ -369,6 +376,8 @@ impl Session {
             closed: Vec::new(),
             menu: None,
             menus: 0,
+            words: String::new(),
+            searches: 0,
             local: StorageAreas::default(),
             waiting: BTreeMap::new(),
             heads: BTreeMap::new(),
@@ -995,6 +1004,8 @@ impl Session {
         of.page = Page::None;
         of.icon.leaves();
         (of.dialog, of.leaving) = (None, None);
+        // Its words were those of the document that goes.
+        of.find = None;
         if let Some(root) = of.solved.take() {
             self.leaves_page(root, is_its);
         }
@@ -1295,6 +1306,11 @@ impl Session {
             Did::Cursor { name } => return self.points((page, of), &name),
             Did::Copies { text } => return self.copies((page, of), &text),
             Did::Menu { asked } => return self.opens_menu((page, of), asked),
+            Did::Found {
+                number,
+                count,
+                active,
+            } => return self.found((page, of), number, [active, count]),
             Did::Picks { picker } => return self.picks((page, of), &picker),
             Did::PickerGone { picker } => {
                 if self.solving.picker_gone(page, picker)
@@ -1382,6 +1398,7 @@ impl Session {
             | Did::Cursor { .. }
             | Did::Copies { .. }
             | Did::Menu { .. }
+            | Did::Found { .. }
             | Did::Picks { .. }
             | Did::PickerGone { .. }
             | Did::Asks { .. }
@@ -2458,6 +2475,9 @@ impl Session {
                 if matches!(pointer.act, OfPointer::Press { .. }) {
                     let tab = self.tabs.active();
                     self.tabs[tab].editing = None;
+                    if let Some(find) = &mut self.tabs[tab].find {
+                        find.has_keys = false;
+                    }
                     view.is_in_page = view.panel_page.own.page() != Some(root.0);
                     if view.is_in_page {
                         view.panel.leave_field();
@@ -2508,6 +2528,11 @@ impl Session {
                     dialog.shown.at = place;
                 }
             }
+            PersonAct::On(Act::Find(part)) => match part {
+                find_bar::Part::Field => self.find_has_keys(true),
+                find_bar::Part::Goes(is_on) => self.finds_next(is_on),
+                find_bar::Part::Closes => self.closes_find(),
+            },
             PersonAct::On(Act::EndsDownload(number)) => {
                 view.changed = true;
                 let stream = self.downloads.ends(number);
@@ -2525,7 +2550,123 @@ impl Session {
     fn page_has_keys(&self) -> bool {
         let tab = &self.tabs[self.tabs.active()];
         let is_in_page = |view: &View| view.is_in_page || !view.is_panel_open;
-        tab.editing.is_none() && tab.dialog.is_none() && self.view.as_ref().is_some_and(is_in_page)
+        let is_finding = tab.find.as_ref().is_some_and(|find| find.has_keys);
+        let is_own = tab.editing.is_some() || tab.dialog.is_some() || is_finding;
+        !is_own && self.view.as_ref().is_some_and(is_in_page)
+    }
+
+    /// The bar opens with the words that were looked for last, or has the keys again.
+    fn opens_find(&mut self) {
+        let tab = self.tabs.active();
+        if self.tabs[tab].solved.is_none() {
+            return;
+        }
+        self.tabs[tab].editing = None;
+        match &mut self.tabs[tab].find {
+            Some(find) => {
+                find.has_keys = true;
+                find.field = TextEdit::of_all(&find.field.text);
+            }
+            None => self.tabs[tab].find = Some(Find::new(&self.words)),
+        }
+        self.is_changed();
+    }
+
+    fn find_has_keys(&mut self, has: bool) {
+        let tab = self.tabs.active();
+        self.tabs[tab].editing = None;
+        if let Some(find) = &mut self.tabs[tab].find {
+            find.has_keys = has;
+        }
+        self.is_changed();
+    }
+
+    /// They are done with the bar: the place that they are at is selected, and the page has the keys.
+    fn closes_find(&mut self) {
+        let tab = self.tabs.active();
+        if let Some(find) = self.tabs[tab].find.take() {
+            for (root, is_there) in find.ends() {
+                self.solving.ends_find(root, is_there);
+            }
+        }
+        if let Some(view) = &mut self.view {
+            view.is_in_page = true;
+            view.panel.leave_field();
+        }
+        self.is_changed();
+    }
+
+    fn find_key(&mut self, key: &Key) {
+        let tab = self.tabs.active();
+        let Some(find) = &mut self.tabs[tab].find else {
+            unreachable!("asked while there is one");
+        };
+        match &key.key[..] {
+            "Escape" => self.closes_find(),
+            "Enter" => self.finds_next(!key.modifiers.shift),
+            _ => {
+                let was = find.field.text.clone();
+                find.field.key(key);
+                if find.field.text != was {
+                    self.searches_page();
+                }
+            }
+        }
+    }
+
+    /// Looks for the words of the bar in all documents of its tab.
+    fn searches_page(&mut self) {
+        let tab = self.tabs.active();
+        let of = &mut self.tabs[tab];
+        let Some(find) = &mut of.find else {
+            return;
+        };
+        self.words.clone_from(&find.field.text);
+        if self.words.is_empty() {
+            for (root, _) in find.ends() {
+                self.solving.ends_find(root, false);
+            }
+            return find.rests();
+        }
+        self.searches += 1;
+        let roots = self.solving.finds(of.window, self.searches, &self.words);
+        let next = find.searches(self.searches, roots);
+        self.goes_to_found(tab, next);
+    }
+
+    /// To the next place, or to the one before. The first act on a bar that opened with words looks for them.
+    fn finds_next(&mut self, is_on: bool) {
+        let tab = self.tabs.active();
+        let Some(find) = &mut self.tabs[tab].find else {
+            return;
+        };
+        if find.is_at_rest() {
+            return self.searches_page();
+        }
+        let next = find.goes(is_on);
+        self.goes_to_found(tab, next);
+    }
+
+    /// Has a renderer go on. One that is gone has no place more.
+    fn goes_to_found(&mut self, tab: TabId, mut next: Option<ToNext>) {
+        while let Some(asked) = next.take() {
+            if !self.solving.finds_next(asked) {
+                let find = self.tabs[tab].find.as_mut();
+                next = find.and_then(|find| find.found(asked.root, asked.number, [0, 0]));
+            }
+        }
+    }
+
+    /// A renderer says what it has of a search.
+    fn found(&mut self, root: Root, number: u32, said: [u32; 2]) {
+        let Some(tab) = self.tab_of(root) else {
+            return;
+        };
+        if let Some(find) = &mut self.tabs[tab].find {
+            let next = find.found(root, number, said);
+            self.goes_to_found(tab, next);
+            self.is_changed();
+        }
     }
 
     /// A document says that the person asked for the menu there. It opens where they have that document before them and did something in it just
@@ -2618,6 +2759,14 @@ impl Session {
             if key.pressed {
                 self.dialog_key(key);
             }
+        } else if self.tabs[tab]
+            .find
+            .as_ref()
+            .is_some_and(|find| find.has_keys)
+        {
+            if key.pressed {
+                self.find_key(key);
+            }
         } else if is_in_page {
             let or = command.filter(is_done);
             let left = match (self.tabs[tab].solved, keyed(key)) {
@@ -2656,6 +2805,13 @@ impl Session {
                     self.is_changed();
                 }
                 return;
+            }
+            Command::Find => return self.opens_find(),
+            Command::FindNext(is_on) => {
+                if self.tabs[tab].find.is_none() {
+                    self.opens_find();
+                }
+                return self.finds_next(is_on);
             }
             // To the page, or to the field of the window's own that has the keys.
             Command::Paste => {
@@ -2762,6 +2918,7 @@ impl Session {
             | Act::NewTab
             | Act::Answers(_)
             | Act::DialogField(_)
+            | Act::Find(_)
             | Act::EndsDownload(_) => {
                 unreachable!("they were taken before");
             }
@@ -2860,6 +3017,7 @@ impl Session {
             is_panel_gone,
             dialog,
             downloads: self.downloads.lines(),
+            find: of.find.as_ref().map(Find::shown),
             findings,
             requests,
             is_early,
