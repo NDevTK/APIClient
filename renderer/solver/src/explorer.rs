@@ -1244,6 +1244,7 @@ impl<'s> Explorer<'s> {
             aim,
             rank: Rank::default(),
             brings: false,
+            ticks: false,
             looked: 0,
         }
     }
@@ -1284,9 +1285,11 @@ impl<'s> Explorer<'s> {
             aim,
             mut rank,
             brings,
+            ticks,
             ..
         } = here;
         rank.brought = brings;
+        rank.ticks = if ticks && !brings { rank.ticks + 1 } else { 0 };
         // What a turn made that charged nothing was derived for it, and it asked for that to go on.
         rank.goes_on = way.acting != Acting::Over || work.charged() == 0;
         // One that is led to an arm is there for that until it came.
@@ -1542,6 +1545,7 @@ impl<'s> Explorer<'s> {
                             if is_visit {
                                 self.idles.get_or_insert(self.queue.now());
                             }
+                            here.ticks = true;
                             self.invites(&mut here, Stands::Passes(time));
                         }
                         // One that rests for good stands as one that has nothing left.
@@ -2243,6 +2247,8 @@ pub(crate) struct Here {
     pub rank: Rank,
     /// Whether it came to code or made a request in this turn that no path had.
     pub(crate) brings: bool,
+    /// Whether it went on by its own clock in this turn.
+    ticks: bool,
     /// How many tasks have to have begun until it is looked at again whether somebody may do something.
     pub(crate) looked: u32,
 }
