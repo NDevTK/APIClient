@@ -646,7 +646,10 @@ impl<'s> Document<'s> {
         if let Some((at, since)) = told {
             explorer.clock(f64::from(at) + since.elapsed().as_secs_f64() * 1000.0);
         }
+        let zz = renderer_base::zz::scope(16);
         let waits = explorer.turn(quantum);
+        drop(zz);
+        let _z = renderer_base::zz::scope(18);
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);
         let ended = explorer.ended.drain(..);
         let gaps = ended.filter_map(|end| Some((end.gap?.to_owned(), end.is_visits)));
