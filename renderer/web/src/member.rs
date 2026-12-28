@@ -256,6 +256,7 @@ pub struct Web {
     pub picker_chose: Machine,
     pub picker_draws: Machine,
     pub files_chosen: Machine,
+    pub clipboard_settles: Machine,
     pub picker_offers: Machine,
     pub picker_suggests: Machine,
     pub picker_reads: Machine,
@@ -1237,6 +1238,12 @@ pub fn tables(is_asked: bool) -> Tables {
     let picker_offers = machine(&mut tables, "picker_offers", 0, picker::offers);
     let picker_suggests = machine(&mut tables, "picker_suggests", 2, picker::suggests);
     let files_chosen = machine(&mut tables, "files_chosen", 1, file_chooser::has_chosen);
+    let clipboard_settles = machine(
+        &mut tables,
+        "clipboard_settles",
+        0,
+        crate::editing::clipboard_promise::settles,
+    );
     let picker_reads = machine(&mut tables, "picker_reads", 0, picker::reads);
     let picker_sets = machine(&mut tables, "picker_sets", 1, picker::sets);
     let picker_closed = machine(&mut tables, "picker_closed", 1, picker::closed);
@@ -1249,7 +1256,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
-    let retires = machine(&mut tables, "retires", 2, crate::frames::retires);
+    let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
     let is_closing = machine(&mut tables, "is_closing", 1, crate::auxiliary::is_closing);
     let stop = machine(&mut tables, "stop", 0, crate::stopping::stop);
     let ends_load = machine(&mut tables, "ends_load", 0, crate::stopping::ends_load);
@@ -1569,6 +1576,7 @@ pub fn tables(is_asked: bool) -> Tables {
         picker_chosen,
         picker_chose,
         picker_draws,
+        clipboard_settles,
         files_chosen,
         picker_offers,
         picker_suggests,

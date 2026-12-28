@@ -200,11 +200,6 @@ pub fn leads(mem: &mut Mem, r: Ref<Loop>, lead: f64) {
     mem.edit(r).start -= lead;
 }
 
-/// The time of the window begins now.
-pub fn starts(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Loop>) {
-    mem.edit(r).start = time(interpreter, mem);
-}
-
 /// The window of this loop shows another document from now on, which is not loaded: nothing of the load of the one before counts.
 pub fn begins_again(store: &Store, mem: &mut Mem, r: Ref<Loop>) {
     let times = load_timing::new(store, mem);

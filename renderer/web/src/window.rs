@@ -6,6 +6,7 @@ use crate::browser;
 use crate::convert::given_back;
 use crate::cookie;
 use crate::custom_elements;
+use crate::editing::clipboard_promise::Leave;
 use crate::fonts::FaceSet;
 use crate::frames::{self, Frame};
 use crate::given::Given;
@@ -160,6 +161,8 @@ record! {
         /// How often the person was asked for files, and the field that they are asked for now: see `file_chooser`.
         pub chosen: u32,
         pub chooses: Ref<Node>,
+        /// See `clipboard_promise`.
+        pub leave: Ref<Leave>,
         /// The picker that is open.
         pub picker: Ref<Picker>,
         /// What the menu of the browser was asked for last: see `context_menu`.
@@ -414,21 +417,12 @@ pub fn fixed<const SOURCE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop
         .expect("a text for each source"))
 }
 
-/// Where a document comes in that is not the first of its renderer.
-pub struct At {
-    pub frame: Ref<Frame>,
-    /// What the renderer's documents share.
-    pub site: Ref<Site>,
-    /// The realm that runs has a window already, which is that of this document.
-    pub is_kept: bool,
-}
-
-/// Makes the interpreter's realm one of a Window with a new document of a type, whose container is in another renderer if it has one. `at`: none
-/// for the first.
+/// Makes the interpreter's realm, which was just made, one of a Window with a new document of a type, whose container is in another renderer
+/// if it has one. `at`: its navigable, with what the renderer's documents share, or none for the first.
 pub fn open(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    at: Option<At>,
+    at: Option<(Ref<Frame>, Ref<Site>)>,
     visit: &Visit<'_>,
     kind: &str,
 ) -> Ref<Node> {
@@ -458,12 +452,8 @@ pub fn open(
     }
     held = held.cut(mem, SOURCES.len() as u32 * 2);
     let address = held.get(mem, 1).expect("a text for each source");
-    let past = history::new(mem, address);
-    let At {
-        frame,
-        site,
-        is_kept,
-    } = at.unwrap_or_else(|| {
+    let (tasks, past) = (tasks::new(interpreter, mem), history::new(mem, address));
+    let (frame, site) = at.unwrap_or_else(|| {
         let (frame, _) = mem.make::<Frame>(0);
         let posting = mem.make::<Posting>(0).0;
         let agent = custom_elements::agent(interpreter, mem);
@@ -471,22 +461,11 @@ pub fn open(
         (new.focus, new.posting, new.agent) = (frame, posting, agent);
         new.grants =
             (u32::from(visit.is_isolated) * ISOLATED) | (u32::from(visit.opens_freely) * FREE);
-        At {
-            frame,
-            site,
-            is_kept: false,
-        }
+        (frame, site)
     });
     mem.edit(frame).realm = interpreter.realm;
     frames::set_kind(interpreter.store, mem, frame, kind);
-    let window = if is_kept {
-        let tasks = tasks::of(interpreter, mem);
-        tasks::starts(interpreter, mem, tasks);
-        stays_for(interpreter, mem, document, held, past)
-    } else {
-        let tasks = tasks::new(interpreter, mem);
-        make(interpreter, mem, document, held, (tasks, past, site))
-    };
+    let window = make(interpreter, mem, document, held, (tasks, past, site));
     mem.edit(window).frame = frame;
     let languages = of.languages.join(" ");
     let texts = [of.user_agent, of.platform, &languages];
@@ -631,47 +610,29 @@ pub fn begin_again(
     kind: &str,
 ) -> Ref<Node> {
     let window = window(interpreter, mem);
-    let is_hidden = mem.get(above).is_hidden;
     let document = loading::document(interpreter, mem, kind);
     let name = mem.get(window).held.get(mem, SOURCES.len() as u32);
     let name = name.expect("a place for each source");
     let held = placed(interpreter, mem, above, name, address);
     let kept = held.get(mem, 1).expect("a text for each source");
     let past = history::new(mem, kept);
-    stays_for(interpreter, mem, document, held, past);
+    let agent = mem.get(mem.get(window).site).agent;
+    shows(interpreter, mem, document, kept, agent);
     let creator = creator(interpreter, mem, above, address);
     // HTML §7.1.7 "clone a policy container": what is said in the creator behind this is not said here.
     let policy = creator.some().map_or(0, |creator| mem.get(creator).policy);
     let container = container_of(interpreter, mem, above, address);
     let of = mem.edit(window);
-    (of.creator, of.container, of.policy) = (creator, container, policy);
-    of.is_hidden = is_hidden;
+    (of.document, of.held, of.past) = (document, held, past);
+    (of.address, of.refresh, of.body) = (Value::HOLE, Value::HOLE, Ref::NONE);
+    (of.creator, of.fonts, of.container) = (creator, Ref::NONE, container);
+    of.policy = policy;
+    let tasks = of.tasks;
+    tasks::begins_again(interpreter.store, mem, tasks);
     if text::has_parts(interpreter.store, mem, address) {
         set_address(interpreter, mem, address);
     }
     document
-}
-
-/// The window of the realm that runs is that of another document, and has nothing any more of the one before.
-fn stays_for(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    document: Ref<Node>,
-    held: List,
-    past: Ref<Past>,
-) -> Ref<Window> {
-    let window = window(interpreter, mem);
-    let agent = mem.get(mem.get(window).site).agent;
-    let address = held.get(mem, 1).expect("a text for each source");
-    shows(interpreter, mem, document, address, agent);
-    let of = mem.edit(window);
-    (of.document, of.held, of.past) = (document, held, past);
-    (of.address, of.refresh, of.body) = (Value::HOLE, Value::HOLE, Ref::NONE);
-    (of.creator, of.fonts, of.container) = (Ref::NONE, Ref::NONE, Ref::NONE);
-    of.policy = 0;
-    let tasks = of.tasks;
-    tasks::begins_again(interpreter.store, mem, tasks);
-    window
 }
 
 /// What the window of a frame holds by the places in `SOURCES`, all of it read already.

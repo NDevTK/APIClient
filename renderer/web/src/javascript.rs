@@ -152,7 +152,7 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_alone: bool) {
         }
         false => {
             let number = mem.get(frame).shown;
-            let (new, _) = frames::is_joined(interpreter, mem, (frame, number));
+            let new = frames::is_joined(interpreter, mem, (frame, number));
             interpreter.enter_realm(mem, new);
         }
     }
