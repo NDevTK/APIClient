@@ -12,7 +12,7 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{Did, Disposition, Header, How, Input, Opens, Target};
-use apiclient_messages::windows::{Change, Navigable};
+use apiclient_messages::windows::Navigable;
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -103,15 +103,8 @@ fn for_frame(message: ToHost) -> ToHost {
     })
 }
 
-/// A frame came into the page, whose window has this number.
-fn enters(window: u32) -> Act {
-    let change = Change::Enters {
-        window: Navigable(window),
-        around: Navigable::OWN,
-        place: 0,
-        name: Str::new("").expect("short"),
-    };
-    asks(did_of(Did::Windows { change }))
+fn enters() -> Act {
+    asks(hosts::enters(PAGE, Navigable(1)))
 }
 
 fn in_window(window: Navigable, message: ToHost) -> ToHost {
@@ -291,7 +284,7 @@ fn lies(own: &str) -> Vec<Lie> {
         (
             "gives up a frame that is elsewhere",
             true,
-            vec![enters(1), asks(for_frame(ask(1, far))), cancel(1)],
+            vec![enters(), asks(for_frame(ask(1, far))), cancel(1)],
         ),
         (
             "has a document for a window that is not there",
@@ -539,7 +532,7 @@ fn lies(own: &str) -> Vec<Lie> {
             "has a frame go by a method that no form has",
             false,
             vec![
-                enters(1),
+                enters(),
                 asks(with(for_frame(ask(1, &own("behind"))), |message| {
                     if let ToHost::Ask { method, .. } = message {
                         *method = Str::new("DELETE").expect("short");
@@ -606,6 +599,9 @@ fn renderer() -> ! {
     }
     if let Some(own) = address.strip_suffix("/keeps") {
         keeps_a_key(&mut channel, reader, own);
+    }
+    if let Some(own) = address.strip_suffix("/spells") {
+        spells_its_address(&mut channel, reader, own);
     }
     if let Some(to) = to {
         goes_round(&mut channel, reader, &address, &to, is_visits);
@@ -833,6 +829,52 @@ fn asks_by_itself(channel: &mut Channel, mut reader: Reader<ToRenderer>) -> ! {
     }
 }
 
+/// What the address of the page seems to be in the text of one that spells it so.
+const SEEMS: &str = "http://bank.test/";
+
+/// It stands at an address of its own from now on, whose text has another one at its end, far behind the first.
+fn spells_its_address(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    let own = own.replace('/', "\\");
+    let did = Did::Entry {
+        address: Str::new(format!("{own}\\{}{SEEMS}", " ".repeat(200))).expect("it is short"),
+        state: Bytes::new(Vec::new()).expect("it is short"),
+        how: How::Replaced,
+    };
+    did_so(channel, did);
+    let after = ask(1, &format!("{}/after", own.replace('\\', "/")));
+    channel.write_all(&frame(&after)).expect("the zone hears");
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// The history of the tab, which its address bar shows, has the address as the zone spells it. The file of the session says so.
+fn spells_as_the_zone(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let mut host = Host::start(programs, "spells", Arc::new(answer), "/spells", has);
+    if !waits_for(&mut host, "/after", Duration::from_secs(20))? {
+        return Err(host.states("the page asks for nothing".to_owned()));
+    }
+    let file = programs.profile("spells").join("Default").join("Session");
+    let until = Instant::now() + Duration::from_secs(20);
+    let kept = loop {
+        // SessionService's kSaveDelay goes by first.
+        host.next(Duration::from_millis(100));
+        let kept = std::fs::read_to_string(&file).unwrap_or_default();
+        if kept.contains("bank.test") || Instant::now() > until {
+            break kept;
+        }
+    };
+    host.stop()?;
+    match kept.contains(&format!("/{}{SEEMS}", "%20".repeat(200))) {
+        true => Ok(()),
+        false => Err(format!("the session has {kept:?}")),
+    }
+}
+
 /// The panel does nothing that the person did not ask for there.
 fn panel_waits_for_the_person(programs: &Programs) -> Result<(), String> {
     let has = Has {
@@ -1049,6 +1091,9 @@ fn main() {
     }));
     if let Err(why) = panel_waits_for_the_person(&programs) {
         failed.push(format!("a panel that asks by itself: {why}"));
+    }
+    if let Err(why) = spells_as_the_zone(&programs) {
+        failed.push(format!("a page that spells its address: {why}"));
     }
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!(
