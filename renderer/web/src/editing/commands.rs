@@ -1315,10 +1315,14 @@ impl<'a> Command<'a> {
         Some(format!("white-space: {word};"))
     }
 
-    /// ShouldUseBreakElement: a `br`, or a line feed in what keeps those and has no elements.
+    /// ShouldUseBreakElement: a `br`, or a line feed in what keeps those or has no elements, but for a `pre`.
     fn line_break(&mut self, at: Spot) -> Id {
-        let keeps_feeds = self.draft.spaces(self.draft.holder(at)).1;
-        if !self.draft.is_plain_text || !keeps_feeds {
+        let holder = self.draft.holder(at);
+        let keeps_feeds = self.draft.spaces(holder).1;
+        let is_in_pre = self
+            .around(at, |draft, id| draft.is(id, &["pre"]))
+            .is_some();
+        if is_in_pre || !self.draft.is_plain_text && !keeps_feeds {
             return self.draft.element("br");
         }
         let new = self.draft.make(New::Text);

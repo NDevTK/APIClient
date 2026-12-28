@@ -1,0 +1,211 @@
+# Google Chrome for Testing 159.0.8154.112
+== 0 textarea textarea 
+keydown a
+keypress a
+beforeinput InputEvent false insertText "a"  true true true false textarea | "one"
+textInput TextEvent   "a"  true true true true textarea | "one"
+input InputEvent false insertText "a"  false true true false textarea | "oane"
+keyup a
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertLineBreak null  true true true false textarea | "oane"
+textInput TextEvent   "\n"  true true true true textarea | "oane"
+input InputEvent false insertLineBreak null  false true true false textarea | "oa\nne"
+keyup Enter
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertLineBreak null  true true true false textarea | "oa\nne"
+textInput TextEvent   "\n"  true true true true textarea | "oa\nne"
+input InputEvent false insertLineBreak null  false true true false textarea | "oa\n\nne"
+keyup Enter
+keydown Backspace
+beforeinput InputEvent false deleteContentBackward null  true true true false textarea | "oa\n\nne"
+input InputEvent false deleteContentBackward null  false true true false textarea | "oa\nne"
+keyup Backspace
+keydown v
+beforeinput InputEvent false insertFromPaste "p q"  true true true false textarea | "oa\nne"
+textInput TextEvent   "p q"  true true true true textarea | "oa\nne"
+input InputEvent false insertFromPaste "p q"  false true true false textarea | "oa\np qne"
+keyup v
+insertText
+input InputEvent false insertText "c"  false true true false textarea | "oa\np qcne"
+insertHTML
+input InputEvent false  null  false true true false textarea | "oa\np qchne"
+insertParagraph
+input InputEvent false insertParagraph null  false true true false textarea | "oa\np qch\nne"
+insertLineBreak
+input InputEvent false insertLineBreak null  false true true false textarea | "oa\np qch\n\nne"
+delete
+input InputEvent false deleteContentBackward null  false true true false textarea | "oa\np qch\nne"
+== 1 input text 
+keydown a
+keypress a
+beforeinput InputEvent false insertText "a"  true true true false input | "one"
+textInput TextEvent   "a"  true true true true input | "one"
+input InputEvent false insertText "a"  false true true false input | "oane"
+keyup a
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertLineBreak null  true true true false input | "oane"
+submits
+keyup Enter
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertLineBreak null  true true true false input | "oane"
+submits
+keyup Enter
+keydown Backspace
+beforeinput InputEvent false deleteContentBackward null  true true true false input | "oane"
+input InputEvent false deleteContentBackward null  false true true false input | "one"
+keyup Backspace
+keydown v
+beforeinput InputEvent false insertFromPaste "p q"  true true true false input | "one"
+textInput TextEvent   "p q"  true true true true input | "one"
+input InputEvent false insertFromPaste "p q"  false true true false input | "op qne"
+keyup v
+insertText
+input InputEvent false insertText "c"  false true true false input | "op qcne"
+insertHTML
+input InputEvent false insertText "h"  false true true false input | "op qchne"
+insertParagraph
+insertLineBreak
+delete
+input InputEvent false deleteContentBackward null  false true true false input | "op qcne"
+== 2 input number 
+keydown a
+keypress a
+beforeinput InputEvent false insertText "a"  true true true false input | "1"
+textInput TextEvent   "a"  true true true true input | "1"
+keyup a
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertLineBreak null  true true true false input | "1"
+keyup Enter
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertLineBreak null  true true true false input | "1"
+keyup Enter
+keydown Backspace
+beforeinput InputEvent false deleteContentBackward null  true true true false input | "1"
+keyup Backspace
+keydown v
+beforeinput InputEvent false insertFromPaste "p q"  true true true false input | "1"
+textInput TextEvent   "p q"  true true true true input | "1"
+input InputEvent false insertFromPaste null  false true true false input | "1"
+keyup v
+insertText
+insertHTML
+insertParagraph
+insertLineBreak
+delete
+== 3 div  
+keydown a
+keypress a
+beforeinput InputEvent false insertText "a"  true true true false div | "one"
+textInput TextEvent   "a"  true true true true div | "one"
+input InputEvent false insertText "a"  false true true false div | "oane"
+keyup a
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertParagraph null  true true true false div | "oane"
+textInput TextEvent   "\n"  true true true true div | "oane"
+input InputEvent false insertParagraph null  false true true false div | "oa<div>ne</div>"
+keyup Enter
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertLineBreak null  true true true false div | "oa<div>ne</div>"
+textInput TextEvent   "\n"  true true true true div | "oa<div>ne</div>"
+input InputEvent false insertLineBreak null  false true true false div | "oa<div><br>ne</div>"
+keyup Enter
+keydown Backspace
+beforeinput InputEvent false deleteContentBackward null  true true true false div | "oa<div><br>ne</div>"
+input InputEvent false deleteContentBackward null  false true true false div | "oa<div>ne</div>"
+keyup Backspace
+keydown v
+beforeinput InputEvent false insertFromPaste null text/plain,text/html true true true false div | "oa<div>ne</div>"
+textInput TextEvent   ""  true true true true div | "oa<div>ne</div>"
+input InputEvent false insertFromPaste null text/plain,text/html false true true false div | "oa<br><div><b>p</b> qne</div>"
+keyup v
+insertText
+input InputEvent false insertText "c"  false true true false div | "oa<br><div><b>p</b> qcne</div>"
+insertHTML
+input InputEvent false  null  false true true false div | "oa<br><div><b>p</b> qc<i>h</i>ne</div>"
+insertParagraph
+input InputEvent false insertParagraph null  false true true false div | "oa<br><div><b>p</b> qc<i>h</i></div><div>ne</div>"
+insertLineBreak
+input InputEvent false insertLineBreak null  false true true false div | "oa<br><div><b>p</b> qc<i>h</i></div><div><br>ne</div>"
+delete
+input InputEvent false deleteContentBackward null  false true true false div | "oa<br><div><b>p</b> qc<i>h</i></div><div>ne</div>"
+== 4 div  
+keydown a
+keypress a
+beforeinput InputEvent false insertText "a"  true true true false div | "one"
+textInput TextEvent   "a"  true true true true div | "one"
+input InputEvent false insertText "a"  false true true false div | "oane"
+keyup a
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertLineBreak null  true true true false div | "oane"
+textInput TextEvent   "\n"  true true true true div | "oane"
+input InputEvent false insertLineBreak null  false true true false div | "oa\nne"
+keyup Enter
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertLineBreak null  true true true false div | "oa\nne"
+textInput TextEvent   "\n"  true true true true div | "oa\nne"
+input InputEvent false insertLineBreak null  false true true false div | "oa\n\nne"
+keyup Enter
+keydown Backspace
+beforeinput InputEvent false deleteContentBackward null  true true true false div | "oa\n\nne"
+input InputEvent false deleteContentBackward null  false true true false div | "oa\nne"
+keyup Backspace
+keydown v
+beforeinput InputEvent false insertFromPaste "p q"  true true true false div | "oa\nne"
+textInput TextEvent   "p q"  true true true true div | "oa\nne"
+input InputEvent false insertFromPaste "p q"  false true true false div | "oa\np qne"
+keyup v
+insertText
+input InputEvent false insertText "c"  false true true false div | "oa\np qcne"
+insertHTML
+input InputEvent false  null  false true true false div | "oa\np qchne"
+insertParagraph
+input InputEvent false insertParagraph null  false true true false div | "oa\np qch<div>ne</div>"
+insertLineBreak
+input InputEvent false insertLineBreak null  false true true false div | "oa\np qch<div>\nne</div>"
+delete
+input InputEvent false deleteContentBackward null  false true true false div | "oa\np qch<div>ne</div>"
+== 5 div  prevents
+keydown a
+keypress a
+beforeinput InputEvent false insertText "a"  true true true false div | "one"
+textInput TextEvent   "a"  true true true true div | "one"
+keyup a
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertParagraph null  true true true false div | "one"
+textInput TextEvent   "\n"  true true true true div | "one"
+keyup Enter
+keydown Enter
+keypress Enter
+beforeinput InputEvent false insertLineBreak null  true true true false div | "one"
+textInput TextEvent   "\n"  true true true true div | "one"
+keyup Enter
+keydown Backspace
+beforeinput InputEvent false deleteContentBackward null  true true true false div | "one"
+input InputEvent false deleteContentBackward null  false true true false div | "ne"
+keyup Backspace
+keydown v
+beforeinput InputEvent false insertFromPaste null text/plain,text/html true true true false div | "ne"
+textInput TextEvent   ""  true true true true div | "ne"
+keyup v
+insertText
+input InputEvent false insertText "c"  false true true false div | "cne"
+insertHTML
+input InputEvent false  null  false true true false div | "c<i>h</i>ne"
+insertParagraph
+input InputEvent false insertParagraph null  false true true false div | "c<i>h</i><div>ne</div>"
+insertLineBreak
+input InputEvent false insertLineBreak null  false true true false div | "c<i>h</i><div><br>ne</div>"
+delete
+input InputEvent false deleteContentBackward null  false true true false div | "c<i>h</i><div>ne</div>"
+through

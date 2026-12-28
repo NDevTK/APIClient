@@ -7,6 +7,7 @@
 use crate::blob;
 use crate::element;
 use crate::moment;
+use crate::number_input;
 use crate::state::States;
 use renderer_content::store::Name;
 use renderer_css::resolver;
@@ -232,8 +233,38 @@ impl States<'_> {
             Mode::Value => self.raw(r),
         };
         let given = given.map(|v| text::whole(self.store, self.mem, v).to_string());
-        let given = given.unwrap_or_default();
+        let mut given = given.unwrap_or_default();
+        // What a script gives is another text before it is kept, so this is as the person wrote it. Chrome 159 reads what the field shows.
+        let is_written = self.held(r).is_some_and(|held| held.value != Value::HOLE);
+        if is_written {
+            match &kind[..] {
+                "url" => return given,
+                "number" => given = number_input::said(&given).to_owned(),
+                _ => {}
+            }
+        }
         self.sanitized(r, &given).unwrap_or(given)
+    }
+
+    /// What a field of one line shows, which is more than its value where the person wrote what is no number yet, or a space.
+    fn shown_in_line(self, r: Ref<Node>) -> String {
+        let value = self.input_value(r);
+        let raw = self.held(r).map(|held| held.value);
+        let raw = raw.filter(|raw| *raw != Value::HOLE);
+        let raw = raw.map(|raw| text::whole(self.store, self.mem, raw).to_string());
+        let is_own = |raw: &String| match &self.input_type(r)[..] {
+            "number" => true,
+            "email" => raw.trim() == value,
+            _ => false,
+        };
+        raw.filter(is_own).unwrap_or(value)
+    }
+
+    /// HTML §4.10.21.3 "suffering from bad input" of a number: something stands in it that is none.
+    pub fn is_no_number(self, r: Ref<Node>) -> bool {
+        self.is_input(r, &["number"])
+            && self.input_value(r).is_empty()
+            && !self.shown_in_line(r).is_empty()
     }
 
     fn numeral(self, r: Ref<Node>, name: &str) -> Option<f64> {
@@ -309,7 +340,7 @@ impl States<'_> {
     pub fn written_in(self, r: Ref<Node>) -> Vec<u16> {
         let whole = match self.is_one(r, &["textarea"]) {
             true => self.area_value(r),
-            false => self.input_value(r),
+            false => self.shown_in_line(r),
         };
         whole.encode_utf16().collect()
     }
@@ -807,6 +838,15 @@ pub fn changed(
                     element::change_of(interpreter, mem, r, name, Some(value));
                 }
             }
+            // Only what the person writes from now on may be no value of its type.
+            let states = States { store, mem };
+            if new == Mode::Value
+                && let Some(clean) = states.sanitized(r, &before.value)
+                && states.held(r).is_some_and(|held| held.value != Value::HOLE)
+            {
+                let clean = text::of_str(mem, &clean);
+                node::control_mut(mem, r).value = clean;
+            }
             let states = States { store, mem };
             if now == "radio" && states.is_checked(r) {
                 check(store, mem, r, true, false);
@@ -908,7 +948,7 @@ pub fn stepped_near(states: States<'_>, r: Ref<Node>, number: f64) -> Option<[f6
     let (step, base) = states.step(r)?;
     let steps = (number - base) / step;
     let at = |steps: f64| settled(base + steps * step, step, base);
-    if at(steps.round()) == settled(number, step, base) {
+    if at(steps.round()) == number {
         return Some([number; 2]);
     }
     Some([at(steps.floor()), at(steps.ceil())])
