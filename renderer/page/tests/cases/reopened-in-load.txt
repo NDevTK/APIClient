@@ -1,0 +1,51 @@
+# Google Chrome for Testing 159.0.8154.112
+the frame hears: onload 1
+the frame hears: opens complete
+the frame hears: wrote loading
+the frame hears: readystatechange interactive
+the frame hears: DOMContentLoaded interactive
+the frame hears: readystatechange complete
+the frame hears: closed complete written 1
+the frame hears: pageshow complete
+only once: onload 1
+only once: opens complete
+only once: wrote loading
+only once: readystatechange interactive
+only once: DOMContentLoaded interactive
+only once: readystatechange complete
+only once: closed complete written
+only once: pageshow complete
+the window hears: the first load 1
+the window hears: opens complete
+the window hears: wrote loading
+the window hears: readystatechange interactive
+the window hears: DOMContentLoaded interactive
+the window hears: readystatechange complete
+the window hears: closed complete written
+the window hears: onload
+the window hears: pageshow complete
+as it is shown: onload
+as it is shown: shown 1
+as it is shown: opens complete
+as it is shown: wrote loading
+as it is shown: readystatechange interactive
+as it is shown: DOMContentLoaded interactive
+as it is shown: readystatechange complete
+as it is shown: closed complete written
+later: onload 1
+closed later: onload 1
+closed later: pageshow loading
+the page complete
+later: opens complete
+later: wrote loading
+later: readystatechange interactive
+later: DOMContentLoaded interactive
+later: readystatechange complete
+later: load complete
+later: onload 2
+later: pageshow complete
+later: closed complete written
+closed later: readystatechange interactive
+closed later: DOMContentLoaded interactive
+closed later: readystatechange complete
+closed later: closed complete

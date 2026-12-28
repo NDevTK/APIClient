@@ -19,6 +19,7 @@ use crate::performance;
 use crate::platform;
 use crate::refresh;
 use crate::rendering::{self, Frames};
+use crate::reopen::Opened;
 use crate::request::{self, Request, Use};
 use crate::security_policy;
 use crate::shown;
@@ -121,11 +122,22 @@ record! {
                         pub ready: u16,
         /// Whether a script opened the document, an `Opened`.
         pub opened: u16,
+        /// Whether its `load` or its `pageshow` is being fired, and whether a script opened it meanwhile: it fires none of them then, nor `load` at
+        /// its frame, as Chrome 159's Document::open has it by its LoadEventProgress.
+        fires_load: u32,
+        pub skips_load: u32,
 
     }
 }
 
 impl Loop {
+    /// A script opens the document again.
+    pub fn is_opened(&mut self) {
+        (self.ready, self.opened) = (Ready::Loading as u16, Opened::Waits as u16);
+        self.deferred = List::default();
+        self.skips_load = self.fires_load;
+    }
+
     /// A style sheet is asked for.
     pub fn sheet_begins(&mut self, purpose: Use) {
         self.sheets += 1;
@@ -902,7 +914,9 @@ pub fn untold(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Reques
 /// a script waits below, whose jobs wait for it.
 pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
+    const SHOWN: i32 = 4;
     const SVGS: i32 = 5;
+    const DONE: i32 = 6;
     let (ready, document) = (
         s.at(A).as_int().expect("a readiness") as u32,
         window::document(s.interpreter, s.mem),
@@ -936,7 +950,9 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
             let loads = web(s.interpreter.store).svg_loads;
             s.run(loads, [Value::HOLE, s.at(B)], GOT, 1)
         }
+        1 if is_complete && s.mem.get(all).skips_load != 0 => s.to(DONE),
         1 if is_complete => {
+            s.mem.edit(all).fires_load = 1;
             load_timing::came(s.interpreter, s.mem, Part::LOAD[0]);
             let overrides = crate::target::OVERRIDES;
             send(s, Home::Event, "load", 0, &[], global, overrides, 2)
@@ -956,9 +972,12 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
             let flags = event::flag::BUBBLES | event::flag::CANCELABLE;
             let home = Home::PageTransitionEvent;
             let overrides = crate::target::OVERRIDES;
-            send(s, home, "pageshow", flags, &given, global, overrides, 4)
+            send(s, home, "pageshow", flags, &given, global, overrides, SHOWN)
         }
         _ => {
+            if s.stage() == SHOWN {
+                s.mem.edit(all).fires_load = 0;
+            }
             if is_complete {
                 refresh::loaded(s.interpreter, s.mem);
                 fonts::document_loaded(s.interpreter, s.mem);
