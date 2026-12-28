@@ -1363,7 +1363,10 @@ impl<'s> Explorer<'s> {
             let is_visit = here.is_visits();
             self.pages.notes = is_visit;
             self.pages.has_person = is_visit && self.person.is_some();
-            self.pages.frame = is_visit && self.shows_more(here.way.work);
+            self.pages.frame = is_visit && self.pictures.is_some();
+            if is_visit {
+                self.asks_frames();
+            }
             self.rests_between(&here);
             if here.way.composing.is_over {
                 break 0;
@@ -1491,7 +1494,9 @@ impl<'s> Explorer<'s> {
                 Rest::Waits { time, .. } => {
                     if is_visit {
                         self.visit_at = self.since();
-                        self.visit_shows(here.way.work);
+                        if self.asks_frames() {
+                            continue;
+                        }
                     }
                     if self.person.is_some() {
                         match self.goes_on_alone(&mut here, time) {
@@ -1541,7 +1546,7 @@ impl<'s> Explorer<'s> {
                     }
                     here.way.stood += 1;
                 }
-                Rest::Frame => self.visit_shows(here.way.work),
+                Rest::Frame => self.visit_shows(),
                 Rest::Turn(until) => {
                     let is_idle = Pages::is_idle(&self.world);
                     if self.person.is_some() {
@@ -1577,8 +1582,8 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Done => {
-                    if is_visit {
-                        self.visit_shows(here.way.work);
+                    if is_visit && self.asks_frames() {
+                        continue;
                     }
                     if self.person.is_some() {
                         match self.goes_on_alone(&mut here, None) {

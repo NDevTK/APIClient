@@ -31,7 +31,8 @@ use renderer_web::editing::{frame_selection, text_finder};
 use renderer_web::select::Answers;
 pub use renderer_web::sheets::Styled;
 use renderer_web::{
-    canvas, document, frames, member, node, picker, rendering, scheme, sheets, window,
+    canvas, document, frames, member, node, pace, picker, rendering, scheme, sheets, visibility,
+    window,
 };
 use std::sync::Arc;
 use std::task::Poll;
@@ -493,7 +494,7 @@ impl Pages<'_> {
         self.at_root(world, number, follows)?
     }
 
-    /// What a picture of a document would be of, or none while it is render-blocked or where it is gone.
+    /// What a picture of a document would be of, or none while it is render-blocked or hidden, or where it is gone.
     pub fn shows(&mut self, world: &mut World, number: u32) -> Option<Shows> {
         let shows = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
             let document = window::document(interpreter, mem);
@@ -502,11 +503,22 @@ impl Pages<'_> {
             shows[0] = mix(shows[0], Changes::count(mem, document));
             shows[1] = mix(shows[1], frames.scrolled);
             shows[4] = frames.wheels;
-            let waits =
-                tasks::is_render_blocked(interpreter, mem) || picker::waits(interpreter, mem);
+            let waits = tasks::is_render_blocked(interpreter, mem)
+                || visibility::is_hidden(interpreter, mem)
+                || picker::waits(interpreter, mem);
             (!waits).then_some(shows)
         };
         self.at_root(world, number, shows)?
+    }
+
+    /// Has a document have a frame at the next beat. Whether it had none to come.
+    pub fn asks_frame(&mut self, world: &mut World, number: u32) -> bool {
+        let asks = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
+            let is_new = !pace::is_framed(interpreter, mem);
+            rendering::ask(interpreter, mem);
+            is_new && pace::is_framed(interpreter, mem)
+        };
+        self.at_root(world, number, asks).unwrap_or_default()
     }
 
     /// The page goes on from the styles and the boxes that a picture of it made, unless it has made its own: the next picture then makes no more
