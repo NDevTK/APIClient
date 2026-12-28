@@ -838,9 +838,13 @@ impl<'a> Draft<'a> {
         }
         // An empty line: that of a line break before it, which holds it open, or of a block that has one.
         if let Some((Meet::Break(id, unit), _)) = self.goes_back(at) {
-            return self.stands(match unit {
+            let before = match unit {
                 Some(unit) => Spot::Text(id, unit),
                 None => self.before(id),
+            };
+            return Some(match self.is_start_of_paragraph(before) {
+                true => self.downstream(before),
+                false => self.upstream(before),
             });
         }
         if let Some((Meet::Atom(id, true), _)) = self.goes_back(at)

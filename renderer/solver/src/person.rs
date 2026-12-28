@@ -8,7 +8,7 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, File, Key, Keys, Pages, Pointer, Visit, Window,
+    Act, Area, Became, Changed, Choice, File, Key, Keys, Pages, Pointer, TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -32,10 +32,10 @@ pub enum Input {
         number: u32,
         finds: Box<dyn Finds>,
     },
-    /// The next piece of the text of a document of this number, or none behind the last: see `Pages::feed`.
+    /// Of the text of a document of this number: see `Pages::feed`.
     Reads {
         number: u32,
-        text: Option<String>,
+        text: TextPiece<String>,
     },
     /// The `about:blank` in this window, which one of the documents opened, has a number and is seen: see `Changed::Stands`.
     Stands {

@@ -1,20 +1,24 @@
 //! High Resolution Time §8 The Performance interface, User Timing, and the times of a page's load as Navigation Timing has them.
 //!
-//! Residual: entries for what a page loads and paints (`navigation`, `resource`, `paint` and the like), which Chrome lists beside marks
-//! and measures. The times of a request come with the driver's answer; until then a page finds no entry of those types.
+//! Residual. Not covered: the entries of the largest thing that was painted, of what moved, of events and of long tasks, which
+//! `supportedEntryTypes` does not name. The next diffs build: each with what makes it. Absence shows as: a page that tells its server of its
+//! first paint and of no largest one.
 
 use crate::clone;
 use crate::exception;
 use crate::given::{Given, GivenText};
-use crate::member::{Built, NEW, does, steps, to_json};
+use crate::load_timing::{self, Part};
+use crate::member::{Built, NEW, does, steps, to_json, web};
 use crate::platform;
-use crate::tasks::{self, Times};
+use crate::tasks;
 use crate::timeline;
+use crate::visibility;
+use crate::worker;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{B, Next, OWN, Step};
+use renderer_js::machine::{A, B, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Name;
@@ -43,6 +47,22 @@ pub const PERFORMANCE: &[Built] = &[
     }),
     steps("mark", 1, |s| mark(s, false)),
     steps("measure", 3, measure),
+    does("clearResourceTimings", |call| {
+        let this = call.this.as_object().expect("checked by who calls");
+        let kind = Value::name(call.store().name("resource").0);
+        let mut left = all(call.interpreter, call.mem, this);
+        left.retain(|v| of_value(call.mem, *v)[KIND] != kind);
+        let left = List::default().extend(call.mem, left);
+        let buffer = buffer(call.interpreter, call.mem, this);
+        call.mem.edit(buffer).cells = left;
+        Ok(Value::UNDEFINED)
+    }),
+    does("setResourceTimingBufferSize", |call| {
+        let this = call.this.as_object().expect("checked by who calls");
+        let (key, most) = (platform::own_name(call.store(), MOST), call.given(0));
+        platform::keep(call.interpreter, call.mem, this, key, most);
+        Ok(Value::UNDEFINED)
+    }),
     does("clearMarks", |call| clear(call, "mark")),
     does("clearMeasures", |call| clear(call, "measure")),
     ENTRIES[0],
@@ -87,7 +107,16 @@ pub const ENTRY: &[Built] = &[
     does("name", |call| part(call, NAME)),
     does("entryType", |call| part(call, KIND)),
     does("startTime", |call| part(call, START)),
-    does("duration", |call| part(call, DURATION)),
+    does("duration", |call| {
+        let time = part(call, DURATION)?;
+        let time = time.as_number().expect("a length of time");
+        Ok(Value::number(coarse(time)))
+    }),
+    // The number of the navigation that the entry came behind, of which each document here has one.
+    does("navigationId", |call| {
+        let origin = tasks::origin(call.interpreter, call.mem);
+        Ok(Value::number(100.0 + (origin % 9900.0).floor()))
+    }),
     does("toJSON", to_json),
 ];
 
@@ -98,19 +127,168 @@ pub const MARK: &[Built] = &[
 
 pub const MEASURE: &[Built] = &[does("detail", |call| part(call, DETAIL))];
 
-/// The page's Performance object's list of entries, in the order they were made.
-fn buffer(mem: &mut Mem, performance: Ref<Object>) -> Ref<Row> {
+/// The page's Performance object's list of entries, in the order they were made: first those that a window has from the beginning on.
+fn buffer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, performance: Ref<Object>) -> Ref<Row> {
     let state = platform::state(mem, performance);
     if state != Value::HOLE {
         return Row::at(state);
     }
-    let row = Row::of(mem, List::default());
+    let mut first = Vec::new();
+    if worker::of_realm(mem, interpreter.realm).is_none() {
+        first.push(load_timing::entry(interpreter, mem));
+        first.push(seen(interpreter, mem, 0.0));
+    }
+    let first = List::default().extend(mem, first);
+    let row = Row::of(mem, first);
     platform::set(mem, performance, Home::Performance, Row::value(row));
     row
 }
 
-fn all(mem: &mut Mem, performance: Ref<Object>) -> Vec<Value> {
-    let buffer = buffer(mem, performance);
+/// That of the realm that runs.
+fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Object> {
+    let global = interpreter.intrinsic(mem, Intrinsic::Global);
+    let home = Home::Performance;
+    let own = platform::same_of(interpreter, mem, global, "performance", home);
+    own.as_object().expect("made as one")
+}
+
+/// Page Visibility Level 2 §4.6.1 The VisibilityStateEntry interface, of the state now.
+fn seen(interpreter: &mut Interpreter<'_>, mem: &mut Mem, start: f64) -> Value {
+    let name = match visibility::is_hidden(interpreter, mem) {
+        true => "hidden",
+        false => "visible",
+    };
+    let parts = [name, "visibility-state"].map(|of| Value::name(interpreter.store.name(of).0));
+    let parts = [
+        parts[0],
+        parts[1],
+        Value::number(start),
+        Value::int(0),
+        Value::HOLE,
+    ];
+    make(interpreter, mem, Home::VisibilityStateEntry, parts)
+}
+
+/// The document is another's to see from now on, or nobody's: `shifts` says so to the window.
+pub fn shifts(interpreter: &mut Interpreter<'_>, mem: &mut Mem, shifts: impl FnOnce(&mut Mem)) {
+    // The entry of the state before is the first that the buffer has.
+    let performance = own(interpreter, mem);
+    buffer(interpreter, mem, performance);
+    shifts(mem);
+    let now = now(interpreter, mem);
+    let entry = seen(interpreter, mem, now);
+    add(interpreter, mem, performance, entry);
+}
+
+/// The keys under which a Performance object has its "resource timing buffer size limit" where a script set one, and, while the event of a full
+/// buffer is to come, its "resource timing secondary buffer" as a `Row`.
+const MOST: &str = "resource limit";
+const SECOND: &str = "resource overflow";
+
+/// Whether it has as many entries of what the page loaded as it may.
+fn is_full(interpreter: &mut Interpreter<'_>, mem: &mut Mem, performance: Ref<Object>) -> bool {
+    let key = platform::own_name(interpreter.store, MOST);
+    let most = interpreter.own_name(mem, performance, key);
+    let most = most.map_or(250.0, |of| of.value.as_number().expect("a number"));
+    let kind = Value::name(interpreter.store.name("resource").0);
+    let all = all(interpreter, mem, performance);
+    let count = all
+        .iter()
+        .filter(|v| of_value(mem, **v)[KIND] == kind)
+        .count();
+    count as f64 >= most
+}
+
+fn second(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    performance: Ref<Object>,
+) -> Option<Ref<Row>> {
+    let key = platform::own_name(interpreter.store, SECOND);
+    let kept = interpreter.own_name(mem, performance, key)?.value;
+    (kept != Value::NULL).then(|| Row::at(kept))
+}
+
+/// Resource Timing §4.4 "add a PerformanceResourceTiming entry", which who observes them hears of at once.
+pub fn loads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, entry: Value) {
+    let performance = own(interpreter, mem);
+    let kind = of_value(mem, entry)[KIND];
+    timeline::tell(interpreter, mem, entry, kind);
+    if let Some(second) = second(interpreter, mem, performance) {
+        return Row::push(mem, second, entry);
+    }
+    if !is_full(interpreter, mem, performance) {
+        let buffer = buffer(interpreter, mem, performance);
+        return Row::push(mem, buffer, entry);
+    }
+    let second = List::default().extend(mem, [entry]);
+    let second = Row::value(Row::of(mem, second));
+    let key = platform::own_name(interpreter.store, SECOND);
+    platform::keep(interpreter, mem, performance, key, second);
+    let machine = web(interpreter.store).buffer_full;
+    tasks::queue(interpreter, mem, machine, [Value::object(performance)]);
+}
+
+/// The task that fires `resourcetimingbufferfull` at the Performance object in `A` while a script makes room for what waits: Resource Timing
+/// §4.4 "fire a buffer full event". What finds none then is dropped.
+pub fn full(s: &mut Step<'_, '_>) -> Next {
+    /// How many waited before the event, and what that gave.
+    const BEFORE: usize = OWN;
+    const GOT: usize = OWN + 1;
+    let performance = s.object(A);
+    let waiting = second(s.interpreter, s.mem, performance).expect("the task has it");
+    let mut waits: Vec<Value> = s.mem.get(waiting).cells.iter(s.mem).collect();
+    if s.stage() == 0 {
+        s.set_number(BEFORE, waits.len() as f64);
+        if is_full(s.interpreter, s.mem, performance) {
+            let kind = Value::name(s.interpreter.store.name("resourcetimingbufferfull").0);
+            let given = [Value::object(performance), kind];
+            return s.run(web(s.interpreter.store).fire, given, GOT, 1);
+        }
+    }
+    waits.reverse();
+    while !waits.is_empty() && !is_full(s.interpreter, s.mem, performance) {
+        let next = waits.pop().expect("just seen");
+        let buffer = buffer(s.interpreter, s.mem, performance);
+        Row::push(s.mem, buffer, next);
+    }
+    if waits.is_empty() || waits.len() as f64 >= s.number(BEFORE) {
+        let key = platform::own_name(s.interpreter.store, SECOND);
+        platform::keep(s.interpreter, s.mem, performance, key, Value::NULL);
+        return Next::Return(Value::UNDEFINED);
+    }
+    waits.reverse();
+    let waits = List::default().extend(s.mem, waits);
+    s.mem.edit(waiting).cells = waits;
+    s.to(0)
+}
+
+/// How much later than it is painted a picture is seen, in milliseconds.
+const SEEN: f64 = 0.1;
+
+/// Paint Timing §4.1 "report paint timing".
+pub fn paints(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str) {
+    let [name, kind] = [name, "paint"].map(|of| Value::name(interpreter.store.name(of).0));
+    let seen = Value::number(coarse(now(interpreter, mem) + SEEN));
+    let parts = [name, kind, seen, Value::int(0), Value::HOLE];
+    let entry = make(interpreter, mem, Home::PerformancePaintTiming, parts);
+    let performance = own(interpreter, mem);
+    add(interpreter, mem, performance, entry);
+}
+
+/// The load of the document is over, which who observes navigations hears.
+pub fn is_loaded(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    if timeline::is_empty(interpreter, mem) {
+        return;
+    }
+    let performance = own(interpreter, mem);
+    let entry = all(interpreter, mem, performance)[0];
+    let kind = of_value(mem, entry)[KIND];
+    timeline::tell(interpreter, mem, entry, kind);
+}
+
+fn all(interpreter: &mut Interpreter<'_>, mem: &mut Mem, performance: Ref<Object>) -> Vec<Value> {
+    let buffer = buffer(interpreter, mem, performance);
     let cells = *mem.get(buffer).cells;
     (0..cells.len()).filter_map(|i| cells.get(mem, i)).collect()
 }
@@ -130,7 +308,7 @@ fn entries(
     fits: impl Fn(&Mem, &[Value; 5]) -> bool,
 ) -> Result<Value, Stop> {
     let this = call.this.as_object().expect("checked by who calls");
-    let mut found = all(call.mem, this);
+    let mut found = all(call.interpreter, call.mem, this);
     found.retain(|v| fits(call.mem, &of_value(call.mem, *v)));
     sort(call.mem, &mut found);
     let found = List::default().extend(call.mem, found);
@@ -141,13 +319,13 @@ fn clear(call: &mut Call<'_, '_>, kind: &str) -> Result<Value, Stop> {
     let this = call.this.as_object().expect("checked by who calls");
     let kind = Value::name(call.store().name(kind).0);
     let name = (call.given(0) != Value::HOLE).then(|| Value::name(call.name_of(0).0));
-    let mut left = all(call.mem, this);
+    let mut left = all(call.interpreter, call.mem, this);
     left.retain(|v| {
         let entry = of_value(call.mem, *v);
         entry[KIND] != kind || name.is_some_and(|name| entry[NAME] != name)
     });
     let left = List::default().extend(call.mem, left);
-    let buffer = buffer(call.mem, this);
+    let buffer = buffer(call.interpreter, call.mem, this);
     call.mem.edit(buffer).cells = left;
     Ok(Value::UNDEFINED)
 }
@@ -157,26 +335,23 @@ fn name(s: &Step<'_, '_>, v: Value) -> Name {
     store.intern(text::whole(store, s.mem, v))
 }
 
-fn make(s: &mut Step<'_, '_>, home: Home, parts: [Value; 5]) -> Value {
-    let state = List::default().extend(s.mem, parts);
-    let state = Row::value(Row::of(s.mem, state));
-    Value::object(platform::make(s.interpreter, s.mem, home, state))
+fn make(interpreter: &mut Interpreter<'_>, mem: &mut Mem, home: Home, parts: [Value; 5]) -> Value {
+    let state = List::default().extend(mem, parts);
+    let state = Row::value(Row::of(mem, state));
+    Value::object(platform::make(interpreter, mem, home, state))
 }
 
-fn add(s: &mut Step<'_, '_>, made: Value) {
-    let performance = s.object(B);
-    let buffer = buffer(s.mem, performance);
-    Row::push(s.mem, buffer, made);
-    let kind = of_value(s.mem, made)[KIND];
-    timeline::tell(s.interpreter, s.mem, made, kind);
+fn add(interpreter: &mut Interpreter<'_>, mem: &mut Mem, performance: Ref<Object>, made: Value) {
+    let buffer = buffer(interpreter, mem, performance);
+    Row::push(mem, buffer, made);
+    let kind = of_value(mem, made)[KIND];
+    timeline::tell(interpreter, mem, made, kind);
 }
 
 /// The page's entries of a type, by their start.
 pub fn of_kind(call: &mut Call<'_, '_>, kind: Value) -> Vec<Value> {
-    let global = call.interpreter.intrinsic(call.mem, Intrinsic::Global);
-    let home = Home::Performance;
-    let performance = platform::same_of(call.interpreter, call.mem, global, "performance", home);
-    let mut all = all(call.mem, performance.as_object().expect("made as one"));
+    let performance = own(call.interpreter, call.mem);
+    let mut all = all(call.interpreter, call.mem, performance);
     all.retain(|v| of_value(call.mem, *v)[KIND] == kind);
     sort(call.mem, &mut all);
     all
@@ -200,7 +375,7 @@ fn mark(s: &mut Step<'_, '_>, is_new: bool) -> Next {
     if s.stage() == 0 {
         let given = name(s, s.given(0));
         let given = s.interpreter.store.text(given).to_string();
-        if Times::of(&given).is_some() {
+        if is_milestone(&given) {
             let why = format!(
                 "'{given}' is part of the PerformanceTiming interface, and cannot be used as a mark name."
             );
@@ -224,16 +399,17 @@ fn mark(s: &mut Step<'_, '_>, is_new: bool) -> Next {
         Value::int(0),
         s.at(COPY),
     ];
-    let made = make(s, Home::PerformanceMark, parts);
+    let made = make(s.interpreter, s.mem, Home::PerformanceMark, parts);
     if !is_new {
-        add(s, made);
+        let performance = s.object(B);
+        add(s.interpreter, s.mem, performance, made);
     }
     Next::Return(made)
 }
 
 fn refuse(s: &mut Step<'_, '_>, why: &str) -> Next {
     let store = s.interpreter.store;
-    let web = crate::member::web(store);
+    let web = web(store);
     let context = web.context_of(store, s.mem, s.object(renderer_js::machine::A));
     let text = web.refusal(context, why);
     s.type_error(&text)
@@ -252,9 +428,8 @@ fn time_of(s: &mut Step<'_, '_>, mark: Value) -> Result<f64, Next> {
     }
     let name = name(s, mark);
     let known = s.interpreter.store.text(name).to_string();
-    if let Some(place) = Times::of(&known) {
-        let time = tasks::times(s.interpreter, s.mem).at(place);
-        return match time {
+    if is_milestone(&known) {
+        return match milestone(s.interpreter, s.mem, &known) {
             Some(time) => Ok(time),
             None => {
                 let why = format!(
@@ -266,7 +441,7 @@ fn time_of(s: &mut Step<'_, '_>, mark: Value) -> Result<f64, Next> {
     }
     let performance = s.object(B);
     let kind = Value::name(s.interpreter.store.name("mark").0);
-    for v in all(s.mem, performance).into_iter().rev() {
+    for v in all(s.interpreter, s.mem, performance).into_iter().rev() {
         let entry = of_value(s.mem, v);
         if entry[KIND] == kind && entry[NAME] == Value::name(name.0) {
             return Ok(entry[START].as_number().expect("a time"));
@@ -349,8 +524,9 @@ fn measure(s: &mut Step<'_, '_>) -> Next {
         Value::number(to - from),
         s.at(COPY),
     ];
-    let made = make(s, Home::PerformanceMeasure, parts);
-    add(s, made);
+    let made = make(s.interpreter, s.mem, Home::PerformanceMeasure, parts);
+    let performance = s.object(B);
+    add(s.interpreter, s.mem, performance, made);
     Next::Return(made)
 }
 
@@ -385,12 +561,35 @@ pub const TIMING: &[Built] = times![
     "loadEventEnd",
 ];
 
+/// Whether it is one of these names.
+fn is_milestone(name: &str) -> bool {
+    TIMING.iter().any(|of| of.name == name)
+}
+
+/// When that was, in milliseconds since the window's time began, if it came.
+fn milestone(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> Option<f64> {
+    if name == "navigationStart" {
+        return Some(0.0);
+    }
+    let part = Part::named(name).expect("a name of the interface");
+    load_timing::time(interpreter, mem, part)
+}
+
 /// Milliseconds since 1970, or 0 for what has not come.
 fn time(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
-    let place = Times::of(name).expect("a name of the interface");
-    let time = tasks::times(call.interpreter, call.mem).at(place);
+    let time = milestone(call.interpreter, call.mem, name);
     let time = time.map_or(0.0, |time| {
         (time + tasks::origin(call.interpreter, call.mem)).floor()
     });
     Ok(Value::number(time))
 }
+
+/// Paint Timing §3.2 The PerformancePaintTiming interface. Nobody says when a picture is seen: that is as little later as the page can tell.
+pub const PAINT: &[Built] = &[
+    does("paintTime", |call| {
+        let seen = part(call, START)?.as_number().expect("a time");
+        Ok(Value::number(coarse(seen - SEEN)))
+    }),
+    does("presentationTime", |call| part(call, START)),
+    does("toJSON", to_json),
+];

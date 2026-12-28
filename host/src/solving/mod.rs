@@ -158,6 +158,8 @@ pub struct Page {
     /// The bytes that are there, and the send that the others come of, or none for one that has all.
     pub body: Vec<u8>,
     pub stream: Option<u64>,
+    /// How long they were before their codings, of one that has all.
+    pub length: u64,
     /// The person loaded it past the cache, as all that it asks for before it is loaded.
     pub is_anew: bool,
 }
@@ -333,6 +335,8 @@ struct Visited {
     /// What it was asked for by, and what came.
     address: String,
     body: Vec<u8>,
+    /// How long those were before their codings, once all are there.
+    length: u64,
     /// The first of the pages that led to it: see `Page::from`.
     line: PageId,
     /// The page whose solver this one has in place of one of its own: that which it loaded again.
@@ -540,7 +544,7 @@ pub fn selftest(pump: &Pump) -> Result<(), String> {
     let renderer = renderer.as_mut().map_err(|refused| refused.0.clone())?;
     let opens = Opens::at("https://a.test/").expect("it is short");
     renderer.open(DOCUMENT, (SLICE, u64::MAX), &opens);
-    renderer.reads(DOCUMENT, 0, b"<!doctype html>", true);
+    renderer.reads(DOCUMENT, 0, b"<!doctype html>", Some(15));
     loop {
         let Some(Next::Peer(_, event)) = pump.next_any(None) else {
             return Err("nothing came of it".to_owned());
@@ -597,17 +601,17 @@ fn is_near(a: &Url, b: &Url) -> bool {
 }
 
 impl Worker {
-    /// Has a renderer begin with a page, of whose document these bytes are there, and maybe no others.
+    /// Has a renderer begin with a page, of whose document these bytes are there, and where no others come how long all were before their codings.
     fn start(
         pump: &Pump,
         paths: Paths,
         memory: u64,
         opens: &Opens,
-        (body, is_whole): (&[u8], bool),
+        (body, whole): (&[u8], Option<u64>),
     ) -> Result<Worker, Refused> {
         let mut renderer = Renderer::start(pump, &program(), &[], paths)?;
         renderer.open(DOCUMENT, (SLICE, memory), opens);
-        renderer.reads(DOCUMENT, 0, body, is_whole);
+        renderer.reads(DOCUMENT, 0, body, whole);
         Ok(Worker {
             renderer,
             state: State::Runs,
@@ -617,7 +621,7 @@ impl Worker {
             at: 0,
             inputs: 0,
             taken: 0,
-            open: (!is_whole).into(),
+            open: whole.is_none().into(),
             is_told: false,
             moves: None,
             crashed: None,
@@ -626,12 +630,13 @@ impl Worker {
         })
     }
 
-    /// Gives a document of it the next of its bytes, so many milliseconds after its page began. `last`: nothing comes behind them.
-    fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: bool) {
+    /// Gives a document of it the next of its bytes, so many milliseconds after its page began. `last`: nothing comes behind them, and
+    /// all were so many before their codings.
+    fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: Option<u64>) {
         if self.state == State::Ends {
             return;
         }
-        self.open -= usize::from(last);
+        self.open -= usize::from(last.is_some());
         self.renderer.reads(document, at, bytes, last);
         // It may have rested with nothing to wait for: only the zone knows of a document that another renderer's frame is to show.
         match self.state {
@@ -936,6 +941,7 @@ impl Solving {
         wants: Wanted,
         room: u64,
     ) -> Result<Root, Refused> {
+        let whole = page.stream.is_none().then_some(page.length);
         if let Some(id) = self.cluster(tab, &page.document.origin) {
             let shown = Shown {
                 around: None,
@@ -946,7 +952,12 @@ impl Solving {
                 is_held: true,
                 cookies: page.opens.cookies.clone(),
             };
-            let document = self.joins((id, tab), shown, (page.document, &page.body), &page.opens);
+            let document = self.joins(
+                (id, tab),
+                shown,
+                (page.document, (&page.body[..], whole)),
+                &page.opens,
+            );
             self.shows_first((id, document), wants);
             return Ok((id, document));
         }
@@ -974,7 +985,7 @@ impl Solving {
             self.has_no_room(id);
             return Ok(id);
         };
-        let body = (&page.body[..], page.stream.is_none());
+        let body = (&page.body[..], page.stream.is_none().then_some(page.length));
         let solver = Worker::start(pump, Paths::All, memory, &page.opens, body);
         let solver = solver.map_err(|why| crate::refused(&why)).ok();
         self.begin(pump, page, wants, solver, place)
@@ -1116,7 +1127,13 @@ impl Solving {
                 self.has_no_room(id);
                 continue;
             };
-            let solver = Worker::start(pump, Paths::All, memory, &opens, (&page.body, true));
+            let solver = Worker::start(
+                pump,
+                Paths::All,
+                memory,
+                &opens,
+                (&page.body, Some(page.length)),
+            );
             page.solver = solver.map_err(|why| crate::refused(&why)).ok();
         }
     }
@@ -1179,7 +1196,7 @@ impl Solving {
             let others = List::new(self.windows.news(id));
             page.opens.others = others.expect("no tabs have so many windows");
         }
-        let body = (&page.body[..], page.stream.is_none());
+        let body = (&page.body[..], page.stream.is_none().then_some(page.length));
         let visit = Worker::start(pump, Paths::Visit, u64::MAX, &page.opens, body);
         let mut visit = visit.inspect_err(|_| {
             let container = around.as_ref().map(|around| around.page);
@@ -1205,6 +1222,7 @@ impl Solving {
         let new = Visited {
             address: page.document.url.clone(),
             body: page.body,
+            length: page.length,
             line: from.map_or(id, |from| from.line),
             solved_with: None,
             document: page.document,
@@ -2005,7 +2023,8 @@ impl Solving {
                 is_held: true,
                 cookies: opens.cookies.clone(),
             };
-            let found = (document.record, &document.body[..]);
+            let whole = document.stream.is_none().then_some(document.length);
+            let found = (document.record, (&document.body[..], whole));
             let number = self.joins((page, place), shown, found, &opens);
             let is = Far::Is((page, number), Some(Instant::now()));
             let container = self.pages.get_mut(&of).expect("it asked for it");
@@ -2029,6 +2048,7 @@ impl Solving {
             from: None,
             body: document.body,
             stream: document.stream,
+            length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
         };
         let nothing = page_view::first([0; 2]);
@@ -2055,7 +2075,7 @@ impl Solving {
         &mut self,
         (id, window): (PageId, WindowId),
         mut shown: Shown,
-        (record, body): (DocumentRecord, &[u8]),
+        (record, (body, whole)): (DocumentRecord, (&[u8], Option<u64>)),
         opens: &Opens,
     ) -> Document {
         self.windows.joins(id, window);
@@ -2064,14 +2084,13 @@ impl Solving {
         }
         let window = self.windows.number_of(id, window);
         shown.window = window.expect("it was told of all windows");
-        let is_whole = shown.stream.is_none();
         let page = self.pages.get_mut(&id).expect("a page that is live");
         let at = page.at(Instant::now());
         let visit = page.visit.as_mut().expect("a page that is live");
         let number = visit.renderer.joins(DOCUMENT, shown.window, opens);
         visit.frames.insert(number, record);
         visit.open += 1;
-        visit.reads(number, at, body, is_whole);
+        visit.reads(number, at, body, whole);
         page.roots.insert(number, shown);
         number
     }
@@ -2569,7 +2588,7 @@ impl Solving {
         let Some(page) = self.pages.get_mut(&id) else {
             return;
         };
-        let end = FromStream::Ended(Ok(()));
+        let end = FromStream::Ended(Ok(0));
         let send = match document {
             DOCUMENT => page.stream,
             document => page.roots.get(&document).and_then(|of| of.stream),
@@ -2868,12 +2887,12 @@ impl Visited {
         let document = self.root_of(send).expect("it is looked for");
         // One that was cut off ends where it does, as in Chrome.
         let (bytes, last) = match event {
-            FromStream::Bytes(bytes) => (&bytes[..], false),
-            FromStream::Ended(_) => (&[][..], true),
+            FromStream::Bytes(bytes) => (&bytes[..], None),
+            FromStream::Ended(length) => (&[][..], Some(*length.as_ref().unwrap_or(&0))),
         };
         let visit = self.visit.iter_mut();
         visit.for_each(|of| of.reads(document, at, bytes, last));
-        match last {
+        match last.is_some() {
             true => self.roots.get_mut(&document).expect("just seen").stream = None,
             false => zone.net.stream_taken(send, bytes.len()),
         }
@@ -2944,14 +2963,14 @@ impl Visited {
         let at = self.at(Instant::now());
         // One that was cut off ends where it does, as in Chrome.
         let (bytes, last) = match event {
-            FromStream::Bytes(bytes) => (&bytes[..], false),
-            FromStream::Ended(_) => (&[][..], true),
+            FromStream::Bytes(bytes) => (&bytes[..], None),
+            FromStream::Ended(length) => (&[][..], Some(*length.as_ref().unwrap_or(&0))),
         };
         let workers = self.visit.iter_mut().chain(&mut self.solver);
         workers.for_each(|of| of.reads(DOCUMENT, at, bytes, last));
         self.body.extend_from_slice(bytes);
-        if last {
-            self.stream = None;
+        if let Some(length) = last {
+            (self.stream, self.length) = (None, length);
         } else {
             zone.net.stream_taken(send, bytes.len());
         }

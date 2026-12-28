@@ -12,8 +12,9 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use apiclient_net::load_timing::LoadTiming;
 use apiclient_net::stream::{CAPACITY, FromStream};
-use apiclient_net::{CredentialState, NetProcess, PrivacyMode, Request, RequestPriority};
+use apiclient_net::{CredentialState, NetProcess, PrivacyMode, Reply, Request, RequestPriority};
 use apiclient_sandbox::pump::{Next, Pump};
 
 /// Reads one request's head.
@@ -49,17 +50,24 @@ impl Zone {
         id.expect("issued")
     }
 
-    /// Waits for the head of the send's reply, whose status is 200.
-    fn head(&mut self, id: u64) {
-        assert_eq!(self.status(id).0, 200);
+    /// Waits for the head of the send's reply, whose status is 200, and when the parts of that were done.
+    fn head(&mut self, id: u64) -> LoadTiming {
+        let reply = self.reply(id);
+        assert_eq!(reply.status, 200);
+        reply.timing
     }
 
     fn status(&mut self, id: u64) -> (u16, Vec<u8>) {
+        let reply = self.reply(id);
+        (reply.status, reply.status_text)
+    }
+
+    fn reply(&mut self, id: u64) -> Reply {
         let mut answers = self.net.next_answers();
         let (of, answer) = answers.remove(0);
         let reply = answer.expect("a reply");
         assert_eq!((of, reply.body.len()), (id, 0));
-        (reply.status, reply.status_text)
+        reply
     }
 
     /// The next thing that comes of the body, or none within the time.
@@ -147,7 +155,12 @@ fn main() {
     });
     let id = zone.issue(&listener);
     go.send(()).expect("the server waits");
-    zone.head(id);
+    let timing = zone.head(id);
+    let made = timing.connection.expect("the first has a connection made");
+    let [begins, stands] = made.connect;
+    let times = [begins, stands, timing.request_start, timing.response_start];
+    assert!(times.is_sorted() && made.secure.is_none(), "{timing:?}");
+    assert_eq!(timing.head_start, timing.response_start);
     assert_eq!(zone.next(id, Duration::from_millis(200)), None);
     go.send(()).expect("the server waits");
     assert_eq!(zone.bytes(id, 2), b"hi");
@@ -155,10 +168,11 @@ fn main() {
     assert_eq!(zone.bytes(id, 2), b"ho");
     assert_eq!(zone.next(id, Duration::from_millis(200)), None);
     go.send(()).expect("the server waits");
-    assert_eq!(zone.next(id, LONG), Some(FromStream::Ended(Ok(()))));
+    // Of 32 bytes in two chunks.
+    assert_eq!(zone.next(id, LONG), Some(FromStream::Ended(Ok(32))));
 
     let id = zone.issue(&listener);
-    zone.head(id);
+    assert_eq!(zone.head(id).connection, None, "it has the one before it");
     let mut told = 0;
     while let Some(event) = zone.next(id, Duration::from_millis(300)) {
         let FromStream::Bytes(bytes) = event else {
@@ -194,7 +208,7 @@ fn main() {
     for (_, status, text) in STATUSES {
         let id = zone.issue(&listener);
         assert_eq!(zone.status(id), (status, text.into()));
-        assert_eq!(zone.next(id, LONG), Some(FromStream::Ended(Ok(()))));
+        assert_eq!(zone.next(id, LONG), Some(FromStream::Ended(Ok(0))));
     }
     serves.join().expect("each was answered");
 

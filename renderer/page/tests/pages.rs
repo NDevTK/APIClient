@@ -13,7 +13,9 @@ use renderer_js::store::Name;
 use renderer_js::text;
 use renderer_layout::lines::{Drawn, Metrics, Others, There, Units};
 use renderer_layout::style::TextStyle;
-use renderer_page::{Answer, Behind, By, Faces, Gives, Leaves, Pages, Rest, Visit};
+use renderer_page::{
+    Answer, Behind, By, Faces, Gives, Leaves, Pages, Rest, Sizes, TextPiece, Visit,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -42,6 +44,7 @@ fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
             // Nothing else is open: each request had its answer at once.
             Rest::Waits { requests: 1.., .. } => {
                 let text = texts.next().map(|text| Value::name(store.name(text).0));
+                let text = text.map_or(TextPiece::End(Sizes::default()), TextPiece::Text);
                 pages.feed(&mut world, 0, text);
             }
             Rest::Waits { .. } | Rest::Missed(_) => {}

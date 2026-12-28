@@ -1253,6 +1253,15 @@ impl<'a> Command<'a> {
         if self.draft.is_start_of_paragraph(at) {
             let line = self.draft.element("br");
             self.draft.insert(line, at);
+            // Another empty line is all that there is to do before one.
+            let behind = self.draft.behind(line);
+            let found = self.draft.canonical(behind);
+            if matches!(
+                found.and_then(|at| self.draft.break_at(at)),
+                Some((_, None))
+            ) {
+                return self.collapses(behind);
+            }
         }
         self.splits(at, block, new, own_item, is_nested);
     }

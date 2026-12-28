@@ -34,6 +34,7 @@ fn hear(stream: &[u8], cut: usize) -> (Vec<Heard>, Result<(), Broken>) {
         at: 0,
         bytes: Bytes::new(*b"").expect("short"),
         last: true,
+        length: 0,
     });
     let mut heard = Vec::new();
     for piece in stream.chunks(cut) {
