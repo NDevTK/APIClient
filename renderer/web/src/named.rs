@@ -205,7 +205,7 @@ pub fn names(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option
     ))
 }
 
-/// The function that reads a property whose value the path does not know yet, or that waits for something.
+/// The function that reads a property whose value the path does not know yet.
 pub fn reads(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -214,8 +214,7 @@ pub fn reads(
 ) -> Option<Value> {
     match of(interpreter, mem, r)? {
         Of::Storage => storage::reads(interpreter, mem, r, key),
-        Of::Style => style::reads(interpreter, mem, r, key),
-        Of::Map | Of::Options | Of::Items => None,
+        Of::Map | Of::Style | Of::Options | Of::Items => None,
     }
 }
 
@@ -310,15 +309,6 @@ pub fn write_named(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 fn made_with(call: &Call<'_, '_>) -> [Value; 2] {
     let cells = *call.mem.get(Row::at(call.with)).cells;
     [0, 1].map(|i| cells.get(call.mem, i).expect("made with both"))
-}
-
-/// The machine of `reads`: the object in `A` and the name in `B`.
-pub fn reads_name(s: &mut Step<'_, '_>) -> Next {
-    let r = s.object(A);
-    match of(s.interpreter, s.mem, r) {
-        Some(Of::Style) => style::reads_name(s),
-        _ => storage::reads_name(s),
-    }
 }
 
 /// Web IDL §3.9.10 "invoke the named property setter" of the object in `A`: the name in `B` gets the value in `C`.

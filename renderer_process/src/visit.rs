@@ -253,7 +253,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             address: address.to_string(),
             replaces: *replaces,
         },
-        Given::PostsTaken { bytes } => Input::PostsTaken(*bytes),
+        Given::PostsTaken { weight } => Input::PostsTaken(*weight),
         Given::PortCloses { port } => Input::PortCloses(port.0),
         Given::Focuses { window, is_left } => Input::Focuses {
             window: window.0,
@@ -573,6 +573,10 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Cursor(name) => Did::Cursor {
             name: Str::new(name)?,
         },
+        Happened::Under { link, title } => Did::Under {
+            link: Str::cut(&link),
+            title: Str::cut(&title),
+        },
         Happened::Asks {
             number,
             kind,
@@ -666,6 +670,7 @@ fn happened(of: Happened) -> Option<Did> {
             window: Navigable(window),
         },
         Happened::LeavesKey(act) => Did::LeavesKey { act },
+        Happened::HadKey(act) => Did::HadKey { act },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
         Happened::Stops => Did::Stops,
         Happened::Focuses { window, is_left } => Did::Focuses {

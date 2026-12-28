@@ -1371,6 +1371,7 @@ impl<'s> Explorer<'s> {
             let start = self.pages.interpreter.start;
             self.pages.interpreter.skew = here.way.composing.of.as_ref().map_or(0.0, |of| of.skew);
             self.pages.now = self.person.is_some().then_some(start + self.gone);
+            self.pages.heeds = self.person.is_some() && self.hears_outside(&mut here);
             let rest = self.pages.run(&mut self.world, work);
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));

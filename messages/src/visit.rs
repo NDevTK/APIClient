@@ -343,8 +343,8 @@ choice! {
         Goes { delta: Delta, } = 4,
         /// A window of the page that another renderer shows, or whose container it has, is another one now.
         Windows { change: Change, } = 5,
-        /// So many bytes of the messages that the page posted to other renderers went on, so it may say as many more.
-        PostsTaken { bytes: u32, } = 6,
+        /// So much of the messages that the page posted to other renderers went on, by `Post::weight`, so it may say as much more.
+        PostsTaken { weight: u32, } = 6,
         /// A document of another renderer has a window go somewhere whose container is in this one, which asks for it as a frame's document, with
         /// this number.
         FrameGoes { window: Navigable, number: u32, } = 7,
@@ -510,6 +510,8 @@ choice! {
         Icon { address: Text, } = 10,
         /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`.
         Cursor { name: Str<16>, } = 11,
+        /// What is under the pointer from now on leads to this address and has these words in its `title`, each empty for none.
+        Under { link: Str<{ DIALOG }>, title: Str<{ DIALOG }>, } = 51,
         /// A window whose container it has is there, or gone, or has another name, or its own has.
         Windows { change: Change, } = 12,
         /// It posts a message to a window or a port of another renderer.
@@ -556,6 +558,8 @@ choice! {
         Saves { file: Saved, } = 23,
         /// No listener held this keydown back, by its `Key::act`, and the page itself had no use for it: the browser may have one.
         LeavesKey { act: u32, } = 42,
+        /// The page is through with this keydown, by its `Key::act`, whether it left it or not: the next key may go on.
+        HadKey { act: u32, } = 50,
         /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: the browser zooms by it.
         LeavesWheel { act: u32, } = 48,
         /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.

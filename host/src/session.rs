@@ -181,13 +181,19 @@ impl Tab {
     /// Residual. Not covered: a tab that a page opened for an address, whose first empty document nobody reached into, which Chrome 159 shows that
     /// address of from the start. The next diff builds: a message of the renderer when a script of another document first does. Absence shows as:
     /// a tab that says about:blank while the server of its page is slow.
-    fn address(&self) -> &str {
-        match self.history.current_url() {
+    fn address(&self) -> Option<Url> {
+        let address = match self.history.current_url() {
             _ if self.history.shows_ongoing(self.solved.is_none()) => &self.loads,
             Some(address) => address,
             None if self.solved.is_some() => "about:blank",
-            None => "",
-        }
+            None => return None,
+        };
+        seen_as(address)
+    }
+
+    /// The same as a text, which is empty for none.
+    fn address_text(&self) -> String {
+        self.address().map_or(String::new(), |url| url.to_string())
     }
 
     /// What there is to have again of the one at this place as it closes.
@@ -261,6 +267,31 @@ const BESIDE: u32 = 4;
 /// How long a reading of the machine's free memory holds.
 const READING: Duration = Duration::from_millis(100);
 
+/// What the page has under the pointer: where a link leads, and words for it, which are shown once the pointer rests there.
+struct Under {
+    link: String,
+    title: String,
+    due: Instant,
+}
+
+/// How long it rests: views::TooltipController's delay.
+const RESTS: Duration = Duration::from_millis(500);
+
+impl Under {
+    fn nothing() -> Under {
+        Under {
+            link: String::new(),
+            title: String::new(),
+            due: Instant::now(),
+        }
+    }
+
+    /// When the words are to be shown that are not yet.
+    fn due(&self) -> Option<Instant> {
+        (!self.title.is_empty() && self.due > Instant::now()).then_some(self.due)
+    }
+}
+
 /// How the person came to name an address.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Named {
@@ -294,6 +325,9 @@ struct View {
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
     areas: [[u32; 2]; 3],
     display: Option<Display>,
+    under: Under,
+    /// When the window has to show another state for that alone.
+    tells_at: Option<Instant>,
     /// Whether another state than the one shown last is to be shown, and the same of the panel's, which waits until that has drawn its last.
     changed: bool,
     is_panel_due: bool,
@@ -423,6 +457,8 @@ impl View {
             panel_width,
             areas: [[0; 2]; 3],
             display: None,
+            under: Under::nothing(),
+            tells_at: None,
             changed: true,
             is_panel_due: false,
             has_news: false,
@@ -869,6 +905,10 @@ impl Session {
         form: Option<Form>,
     ) {
         self.is_changed(tab);
+        let is_seen = self.tabs.is_active(tab);
+        if let Some(view) = self.view_mut(tab).filter(|_| is_seen) {
+            view.under = Under::nothing();
+        }
         let of = &mut self.tabs[tab];
         of.loads.clone_from(&entry.address);
         of.is_anew = cache_mode == CacheMode::Reload;
@@ -1806,6 +1846,7 @@ impl Session {
                 }
                 return;
             }
+            Did::HadKey { act } => return self.solving.had_key(page, act),
             Did::LeavesKey { act } => {
                 // It had the keys all the time since, so it stands in the window that the person used last.
                 let at = self.tabs.front();
@@ -1842,6 +1883,7 @@ impl Session {
             }
             Did::Captures { is_held } => return self.solving.captures((page, of), is_held),
             Did::Cursor { name } => return self.points((page, of), &name),
+            Did::Under { link, title } => return self.is_under((page, of), &link, &title),
             Did::Copies { text } => return self.copies((page, of), &text),
             Did::Menu { asked } => return self.opens_menu((page, of), asked),
             Did::Found {
@@ -1962,6 +2004,7 @@ impl Session {
             | Did::Tabs { .. }
             | Did::Passes { .. }
             | Did::Cursor { .. }
+            | Did::Under { .. }
             | Did::Copies { .. }
             | Did::Menu { .. }
             | Did::Found { .. }
@@ -1975,6 +2018,7 @@ impl Session {
             | Did::Saves { .. }
             | Did::Places { .. }
             | Did::LeavesKey { .. }
+            | Did::HadKey { .. }
             | Did::LeavesWheel { .. }
             | Did::Stops
             | Did::Turns { .. } => unreachable!("they were taken before"),
@@ -2400,6 +2444,19 @@ impl Session {
         }
     }
 
+    /// The page says what is under the pointer, which the window shows where the person sees that page.
+    fn is_under(&mut self, root: Root, link: &str, title: &str) {
+        let seen = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
+        if let Some(view) = seen.and_then(|tab| self.view_mut(tab)) {
+            view.under = Under {
+                link: kept_as(link).unwrap_or_default(),
+                title: title.trim().to_owned(),
+                due: Instant::now() + RESTS,
+            };
+            view.changed = true;
+        }
+    }
+
     /// The document that a frame shows did something. Its title and its icon are nothing of the page's.
     ///
     /// Residual. Not covered: its entries are none of the page's session history, `history.back()` in it does nothing, and one that a form brought is
@@ -2588,8 +2645,8 @@ impl Session {
     /// program). Without an act of the person in the page Chrome opens no window and loads no `data:` address on top; the next diff
     /// has the person's acts, and then what they open. Absence shows as `@STAYS` with the address.
     fn page_navigates(&mut self, tab: TabId, to: &Target, document: DocumentRecord) {
-        let address = to.address.to_string();
-        let url = Url::parse(&address, None);
+        let url = Url::parse(&to.address, None);
+        let address = url.as_ref().map_or(to.address.to_string(), Url::to_string);
         let why = match url {
             Some(url) if matches!(url.scheme(), "http" | "https") => None,
             _ => Some("no server's address"),
@@ -2977,6 +3034,9 @@ impl Session {
             self.solving.comes_to_front(self.tabs[tab].window);
         }
         self.is_changed(tab);
+        if let Some(view) = self.views.get_mut(&at).filter(|_| tab != was) {
+            view.under = Under::nothing();
+        }
         self.loads_restored(tab);
         if tab != was
             && let Some(of) = &mut self.tabs.get_mut(was).and_then(|of| of.dialog.as_mut())
@@ -3484,6 +3544,7 @@ impl Session {
                 next_key,
                 self.ends_by,
                 self.views.values().filter_map(View::news_at).min(),
+                self.views.values().filter_map(|view| view.tells_at).min(),
             ];
             let due = due.into_iter().flatten().min();
             let waits = !self.waiting.is_empty()
@@ -3646,6 +3707,7 @@ impl Session {
             (view.copied, view.changed) = (Some(copied), true);
         }
         view.changed |= view.news_at().is_some_and(|at| at <= Instant::now());
+        view.changed |= view.tells_at.is_some_and(|at| at <= Instant::now());
         for (n, leaving) in view.panel.take_sends() {
             let fetch = match leaving {
                 Leaving::First(mut request, site) => {
@@ -3724,6 +3786,16 @@ impl Session {
                 | PersonAct::Draws(..)
                 | PersonAct::Picker(_)
         );
+        let is_rest = match &act {
+            PersonAct::Page(_, pointer) => matches!(pointer.act, OfPointer::Move),
+            PersonAct::Key(_) | PersonAct::On(_) | PersonAct::Points(..) => false,
+            _ => true,
+        };
+        // The words are gone as the person does something, until the pointer goes to another place.
+        if !is_rest && !view.under.title.is_empty() {
+            view.under.title.clear();
+            view.changed = true;
+        }
         match act {
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
             // Residual. Not covered: that the page of another window has the focus no more, where that one is of no group with this one or is
@@ -4387,9 +4459,9 @@ impl Session {
         let tab = self.tabs.active(at);
         let of = &mut self.tabs[tab];
         of.refused = None;
-        let address = of.history.current_url().unwrap_or_default();
+        let address = of.address_text();
         of.editing
-            .get_or_insert_with(|| Omnibox::of(TextEdit::of(address)))
+            .get_or_insert_with(|| Omnibox::of(TextEdit::of(&address)))
     }
 
     /// What the pointer does in a line of the browser's own.
@@ -4443,6 +4515,7 @@ impl Session {
     /// A key of the person's while they edit the address.
     fn edit(&mut self, tab: TabId, key: &Key) {
         let of = &mut self.tabs[tab];
+        let address = of.address_text();
         let Some(own) = &mut of.editing else {
             unreachable!("asked while the address is edited");
         };
@@ -4451,7 +4524,7 @@ impl Session {
             // browser's.
             "Escape" if own.gives_back() => {}
             "Escape" => {
-                let address = TextEdit::of_all(of.history.current_url().unwrap_or_default());
+                let address = TextEdit::of_all(&address);
                 let was = std::mem::replace(own, Omnibox::of(address));
                 let edit = &own.edit;
                 if was.edit.text == edit.text && was.edit.selected() == edit.selected() {
@@ -4550,6 +4623,10 @@ impl Session {
         if of.page != Page::History {
             view.history_page.leaves(&mut self.solving);
         }
+        view.tells_at = view.under.due();
+        let link = Some(view.under.link.clone()).filter(|link| !link.is_empty());
+        let tip = Some(view.under.title.clone());
+        let tip = tip.filter(|tip| !tip.is_empty() && view.tells_at.is_none());
         let own = view.history_page.own.page();
         let own = own.map(|page| (page, solving::DOCUMENT));
         let front = of.solved.or(own);
@@ -4573,7 +4650,7 @@ impl Session {
         }
         let address = of.history.current_url().unwrap_or_default();
         let title = Some(of.title.trim()).filter(|title| !title.is_empty());
-        let title = named(title.unwrap_or(address));
+        let title = named(title.unwrap_or(&of.address_text()));
         if view.title != title {
             (view.link.names)(&title);
             view.title = title;
@@ -4603,6 +4680,8 @@ impl Session {
                 let own = self.engine.own();
                 own.map_or(String::new(), |own| own.name.clone())
             }),
+            link,
+            tip,
             suggestions: of.editing.as_ref().and_then(Omnibox::shown),
             can_back: of.history.around().0 > 0,
             can_forward: of.history.around().1 > 0,
@@ -4628,12 +4707,17 @@ impl Session {
     }
 }
 
-/// An address as the history has it: without a name and a password.
+/// An address as the history has it, and as the person sees it: without a name and a password, which kFormatUrlOmitUsernamePassword leaves out
+/// since a host may be spelled in them.
 fn kept_as(address: &str) -> Option<String> {
+    seen_as(address).map(|url| url.to_string())
+}
+
+fn seen_as(address: &str) -> Option<Url> {
     let mut url = Url::parse(address, None)?;
     url.set_username("");
     url.set_password("");
-    Some(url.as_str().to_owned())
+    Some(url)
 }
 
 /// What the system calls a window with this page, of whose title a line is enough.
@@ -4652,7 +4736,7 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
     let is_open = tab.is_open && tab.solved.is_some_and(is_live);
     TabShown {
         id,
-        address: tab.address().to_owned(),
+        address: tab.address(),
         title: tab.title.trim().to_owned(),
         line: None,
         is_loading: tab.history.is_loading() || is_open,

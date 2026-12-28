@@ -6,10 +6,13 @@ use std::cell::RefCell;
 
 use raster::path::{Area, Rect};
 
+use url::Url;
+
 use crate::download_box;
 use crate::downloads;
 use crate::edit_line::{EditLine, Field};
 use crate::find_bar;
+use crate::hover;
 use crate::lettering::{Sheet, plain};
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
@@ -49,6 +52,9 @@ pub struct Shown {
     pub is_panel_gone: bool,
     /// What the page asks the person.
     pub dialog: Option<page_dialog::Shown>,
+    /// Where the link under the pointer leads, and the words that the page has for that place.
+    pub link: Option<String>,
+    pub tip: Option<String>,
     pub downloads: Vec<downloads::Line>,
     pub find: Option<find_bar::Shown>,
     /// How large the site before the person is, in hundredths of what it is by itself.
@@ -64,8 +70,8 @@ pub struct Shown {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TabShown {
     pub id: TabId,
-    /// The address of its page, or of the one that loads.
-    pub address: String,
+    /// The address of its page, or of the one that loads, without a name and a password. None of a tab that is at none.
+    pub address: Option<Url>,
     /// The page's own title, which is text that it wrote.
     pub title: String,
     /// Which of the lines that another process draws has that, since the toolbar's faces cannot.
@@ -256,12 +262,14 @@ pub struct Screen {
     downloads: Option<download_box::Layout>,
     find: Option<find_bar::Layout>,
     suggestions: Option<suggestions::Layout>,
+    hover: hover::Layout,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
 }
 
 impl Screen {
-    pub fn of(shown: &Shown, parts: Parts) -> Screen {
+    /// `pointer`: where that is, in the window's pixels.
+    pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64)) -> Screen {
         let mut sheet = Sheet::default();
         let (bar, address) = toolbar::lay_out(shown, parts.width, parts.scale, &mut sheet);
         let mut screen = Screen {
@@ -273,9 +281,12 @@ impl Screen {
             downloads: None,
             find: None,
             suggestions: None,
+            hover: hover::Layout::default(),
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
+        let said = [&shown.link, &shown.tip].map(Option::as_deref);
+        screen.hover = hover::Layout::of(said, (page, pointer), parts.scale);
         let dialog = shown.dialog.as_ref();
         screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale));
         let find = shown.find.as_ref();
@@ -399,6 +410,7 @@ impl Screen {
             || self.downloads.is_some()
             || self.find.is_some()
             || self.suggestions.is_some()
+            || !self.hover.is_empty()
     }
 
     /// Whether what is at this place over the page hears nothing of the page's.
@@ -410,6 +422,7 @@ impl Screen {
 
     /// Draws what stands over the page over what is there.
     pub fn paint_over(&self, target: &mut [u32], page: Place) {
+        self.hover.paint(target, self.parts.width);
         if let Some(dialog) = &self.dialog {
             dialog.paint(target, self.parts.width, page);
         }
@@ -466,7 +479,7 @@ mod tests {
         tabs.adds(tabs.front(), (), Opened::ByPerson);
         let of = |id| TabShown {
             id,
-            address: "https://a.test/".to_owned(),
+            address: Url::parse("https://a.test/", None),
             title: "caf\u{e9}".to_owned(),
             line: None,
             is_loading: false,
@@ -488,6 +501,8 @@ mod tests {
             is_panel_gone: false,
             zoom: 100,
             dialog: None,
+            link: Some("https://c.test/".to_owned()),
+            tip: Some("one\ntwo".to_owned()),
             downloads: Vec::new(),
             find: None,
             findings: 0,
@@ -498,7 +513,11 @@ mod tests {
 
     #[test]
     fn an_act_finds_what_it_is_on() {
-        let screen = Screen::of(&shown(), Parts::of([1200, 800], 1.0, None, Above::Tabs));
+        let screen = Screen::of(
+            &shown(),
+            Parts::of([1200, 800], 1.0, None, Above::Tabs),
+            (0.0, 0.0),
+        );
         let bar = |x: f64| screen.at((x, 58.0));
         assert_eq!(bar(20.0), Some(Act::Back));
         assert_eq!(bar(300.0), Some(Act::Address));
@@ -560,7 +579,11 @@ mod tests {
                 }),
                 ..shown()
             };
-            let screen = Screen::of(&shown, Parts::of(size, scale, None, Above::Tabs));
+            let screen = Screen::of(
+                &shown,
+                Parts::of(size, scale, None, Above::Tabs),
+                (9.0, 700.0),
+            );
             let mut target = vec![0; (size[0] * size[1]) as usize];
             screen.paint(&mut target);
             screen.paint_over(&mut target, screen.parts.page(true));

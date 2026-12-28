@@ -2,8 +2,12 @@
 //! person sees, and whose words alone act for the person; the other runs all paths, that of the visit too, and says what it found. So
 //! solving delays no frame, and neither ends with the other.
 //!
-//! The clock of a visit goes with the real one. It stands while the page computes for longer than it had until its next timer, so a page
-//! that was slow does not make up for the frames it missed.
+//! The clock of a visit is the real one, from the moment on that the page began: one that computes for long has passed the frames it missed, and
+//! it goes on while the tab is behind another. The solver's renderer has none of it: docs/spec/scheduler.md.
+//!
+//! Residual. Not covered: the time for which the machine sleeps, that `Instant` leaves out on Linux and macOS, as Chrome's performance.now()
+//! does; its Date has it. The next diff builds: the wall clock beside the other in what the visit is told. Absence shows as: `new Date()` that
+//! is late by as long as a laptop was closed.
 
 mod again;
 mod composing;
@@ -75,7 +79,7 @@ pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use pickers::Picker;
 pub use pointing::Passed;
-use pointing::{Held, Passing};
+use pointing::{Held, Passing, Turned};
 use questions::Told;
 use replay::{Came, Has, Replay};
 use requests::Namer;
@@ -269,7 +273,7 @@ pub struct Gone {
     pub why: String,
 }
 
-/// How many inputs a page is through with: what they lead to at once is done, as the tasks and the next frame of a click.
+/// How many inputs a page is through with: what they lead to at once is done, as the tasks of a click and the frame that shows it.
 #[derive(Default)]
 struct Settled {
     inputs: u32,
@@ -278,10 +282,14 @@ struct Settled {
 }
 
 impl Settled {
-    /// It rests at this time of its own with so many inputs. A page that has a frame due without end is through with them all the same once so
-    /// much of its time has gone by.
-    fn rests(&mut self, waits: &Waits, inputs: u32, at: u32) {
+    /// It rests at this time of its own with so many inputs. `is_awaited`: the frame that shows them is still to come. A page that has something
+    /// due without end is through with them all the same once so much of its time has gone by since.
+    fn rests(&mut self, waits: &Waits, (inputs, is_awaited): (u32, bool), at: u32) {
         const SOON: u32 = 50;
+        if is_awaited {
+            self.open = None;
+            return;
+        }
         let is_open = match waits {
             Waits::Paths => return,
             Waits::Time { at: next } => *next <= at.saturating_add(SOON),
@@ -350,6 +358,8 @@ struct Shown {
     stream: Option<u64>,
     /// Whether its container's page was told that it may have a use for the wheel: see `Input::Holds`.
     is_held: bool,
+    /// How far the wheel was turned for it.
+    turned: Turned,
     /// The cookies that it was told of last.
     cookies: List<Str<LONGEST>, 4096>,
 }
@@ -395,8 +405,7 @@ struct Visited {
     document: DocumentRecord,
     /// That of its first document: see `Shown::site`.
     top_level_site: String,
-    /// The moment that the page's own clock counts from. It lies behind the one that the page began at by as much as a request of the
-    /// visit came later than that clock had it, since what follows on that request is as much later too.
+    /// The moment that the page's own clock counts from.
     began: Instant,
     /// None once the person left the page, or where the renderer ended by itself.
     visit: Option<Worker>,
@@ -568,8 +577,6 @@ pub struct Hearer {
 struct GivenKey {
     page: PageId,
     act: u32,
-    /// See `Solving::inputs`, with this one.
-    inputs: u32,
     command: Command,
     /// When the person pressed it, and what the clipboard had then.
     pressed: Instant,
@@ -664,7 +671,7 @@ fn is_fragment(document: &str, to: &str) -> bool {
     to.contains('#') && bare(document) == bare(to)
 }
 
-/// Whether two addresses are one but for the parts from the path on.
+/// HTML §7.2.5 "can have its URL rewritten": of a page of HTTP the parts from the path on may be others, and of any other its fragment alone.
 fn is_near(a: &Url, b: &Url) -> bool {
     let near = |url: &Url| {
         (
@@ -675,7 +682,8 @@ fn is_near(a: &Url, b: &Url) -> bool {
             url.port(),
         )
     };
-    near(a) == near(b)
+    let is_free = matches!(a.scheme(), "http" | "https");
+    near(a) == near(b) && (is_free || (a.path(), a.query()) == (b.path(), b.query()))
 }
 
 impl Worker {
@@ -712,6 +720,11 @@ impl Worker {
 
     /// Gives a document of it the next of its bytes, so many milliseconds after its page began. `last`: nothing comes behind them, and
     /// all were so many before their codings.
+    ///
+    /// Residual. Not covered: that these bytes and the answers to requests come in the order that they came here. The bytes have the moment that
+    /// they came at, and an answer comes so long after its script asked, by the page's clock, as it took: where that clock is behind, an answer
+    /// comes before what came before it. The next diff builds: a visit's clock that is the person's. Absence shows as: a page that has read a
+    /// reply to its last script's fetch() while its `readyState` is `loading` yet.
     fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: Option<u64>) {
         if self.state == State::Ends {
             return;
@@ -1048,6 +1061,7 @@ impl Solving {
                 sizes: page.opens.window.clone(),
                 stream: page.stream,
                 is_held: true,
+                turned: Turned::default(),
                 cookies: page.opens.cookies.clone(),
             };
             let document = self.joins(
@@ -1131,6 +1145,7 @@ impl Solving {
             sizes: sizes.clone(),
             stream: None,
             is_held: true,
+            turned: Turned::default(),
             cookies: List::new(Vec::new()).expect("none"),
         };
         let record = DocumentRecord {
@@ -1320,6 +1335,7 @@ impl Solving {
             sizes: page.opens.window.clone(),
             stream: None,
             is_held: true,
+            turned: Turned::default(),
             cookies: page.opens.cookies.clone(),
         };
         let from = page.from.and_then(|from| self.pages.get(&from));
@@ -1773,7 +1789,8 @@ impl Solving {
     pub fn next_key(&self, now: Instant) -> Option<Instant> {
         let last = self.keys.back()?;
         let until = last.pressed + ACTIVE;
-        (until > now && !self.is_through(last.page, last.inputs)).then_some(until)
+        let visit = self.pages.get(&last.page).map(|page| &page.visit);
+        (until > now && visit.is_some_and(Option::is_some)).then_some(until)
     }
 
     /// Something else has the keys now: what a page says of those that it was given before does nothing any more.
@@ -1799,11 +1816,9 @@ impl Solving {
         if self.keys.len() == KEYS {
             self.keys.pop_front();
         }
-        let inputs = self.inputs(page);
         self.keys.extend(or.map(|command| GivenKey {
             page,
             act,
-            inputs,
             command,
             pressed: Instant::now(),
             clipboard: match command {
@@ -1822,8 +1837,13 @@ impl Solving {
         let found = self.keys.iter().find(is_it);
         let found = found.filter(|of| of.pressed.elapsed() < ACTIVE);
         let found = found.map(|of| (of.command, of.clipboard));
-        self.keys.retain(|of| of.page != page || of.act > act);
+        self.had_key(page, act);
         found
+    }
+
+    /// A page is through with the key of this number, and with those before it.
+    pub fn had_key(&mut self, page: PageId, act: u32) {
+        self.keys.retain(|of| of.page != page || of.act > act);
     }
 
     /// The document of a tab has such a window from now on, and what is in its frames is seen where that is.
@@ -1875,6 +1895,9 @@ impl Solving {
         if let Input::Pointer { pointer } = &input {
             if self.hand.len() == Passing::MOST {
                 self.hand.pop_front();
+            }
+            if let OfPointer::Wheel { by } = pointer.act {
+                self.is_turned((id, of), by);
             }
             self.hand.push_back(Passing {
                 root: (id, of),
@@ -2119,7 +2142,7 @@ impl Solving {
     fn stays(&mut self, page: PageId, asked: &Asked) {
         let page = self.pages.get_mut(&page).expect("it asks");
         page.visit.as_mut().expect("it asks").open += 1;
-        page.comes(asked.at);
+        page.replay.passes(asked.at);
         let place = page.replay.makes(asked.clone());
         let answer = requests::stays(asked);
         page.replay.answered(place, answer.clone(), 0, None);
@@ -2148,7 +2171,7 @@ impl Solving {
         let page = self.pages.get_mut(&container).expect("it asks");
         let visit = page.visit.as_mut().expect("it asks");
         visit.open += 1;
-        page.comes(asked.at);
+        page.replay.passes(asked.at);
         let place = page.replay.makes(asked.clone());
         let is_its = |of: &mut Far| matches!(of, Far::Is(root, _) if *root == far);
         page.far.retain(|_, of| !is_its(of));
@@ -2244,6 +2267,7 @@ impl Solving {
                 sizes,
                 stream: document.stream,
                 is_held: true,
+                turned: Turned::default(),
                 cookies: opens.cookies.clone(),
             };
             let whole = document.stream.is_none().then_some(document.length);
@@ -2479,6 +2503,12 @@ impl Solving {
                 let is_live = |of: &Visited| of.visit.as_ref().map(|of| of.renderer.unsent());
                 let unsent = self.pages.get(&page).and_then(is_live);
                 if unsent.is_some_and(|unsent| unsent > UNREAD) {
+                    if self.windows.is_unread(page)
+                        && let Some(visit) =
+                            self.pages.get_mut(&page).and_then(|of| of.visit.as_mut())
+                    {
+                        visit.renderer.is_unread();
+                    }
                     is_all = false;
                     break;
                 }
@@ -2490,12 +2520,11 @@ impl Solving {
         }
         let owed = std::mem::take(&mut self.windows.ports.owed);
         let mut all: BTreeMap<PageId, u32> = BTreeMap::new();
-        for (page, bytes) in owed {
-            let of = all.entry(page).or_default();
-            *of = of.saturating_add(bytes);
+        for (page, weight) in owed {
+            *all.entry(page).or_default() += weight;
         }
-        for (page, bytes) in all {
-            self.has(page, Input::PostsTaken { bytes });
+        for (page, weight) in all {
+            self.has(page, Input::PostsTaken { weight });
         }
         (!is_all).then(|| Instant::now() + LOOKS)
     }
@@ -2586,23 +2615,39 @@ impl Solving {
         to.filter(|_| own != to)
     }
 
-    /// Tab goes on from this page into a window that another shows, or into what is around one of its own.
+    /// Tab goes on from this page into the window of a frame in it that another shows, or into what is around one of its own.
     pub fn tabs(&mut self, page: PageId, window: Navigable, is_on: bool) {
         let to = match self.windows.shows_document(page, window) {
             Some((shown, _)) if shown == page => self.windows.container(page, window),
-            shown => shown,
+            shown => shown.filter(|_| self.windows.root_around(page, window).is_some()),
         };
         if let Some((page, window)) = to {
             self.has(page, Input::Tabs { window, is_on });
         }
     }
 
-    /// This document of the page has no use for a turn of the wheel.
+    /// This document of the page has no use for a turn of the wheel, which the one around it may have. It says so of no more than the person turned.
     pub fn turns(&mut self, page: PageId, of: Document, by: Place) {
-        let own = self.shown_with(page, of).map(|of| of.window);
-        let container = own.and_then(|own| self.windows.container(page, own));
-        if let Some((page, window)) = container {
+        let shown = self.pages.get_mut(&page).and_then(|page| {
+            let root = page.outer_of(of);
+            page.roots.get_mut(&root)
+        });
+        let Some((own, by)) = shown.and_then(|of| Some((of.window, of.turned.takes(by)?))) else {
+            return;
+        };
+        if let Some((page, window)) = self.windows.container(page, own) {
+            let around = self.windows.root_around(page, window);
+            let around = around.and_then(|around| self.root_at(page, around));
+            self.is_turned((page, around.unwrap_or(DOCUMENT)), by);
             self.has(page, Input::Turns { window, by });
+        }
+    }
+
+    /// The wheel was turned for this document.
+    fn is_turned(&mut self, (page, root): Root, by: Place) {
+        let page = self.pages.get_mut(&page);
+        if let Some(of) = page.and_then(|page| page.roots.get_mut(&root)) {
+            of.turned.adds(by);
         }
     }
 
@@ -3318,14 +3363,11 @@ impl Visited {
                 waits,
                 at,
                 inputs,
+                is_awaited,
                 memory,
                 done,
                 ..
             }) => {
-                if is_visits && let Waits::Time { at } = waits {
-                    // It took longer than that already.
-                    self.began += Instant::now().saturating_duration_since(self.moment(at));
-                }
                 if waits == Waits::Memory {
                     self.is_full |= !is_visits;
                     let worker = self.worker(is_visits).as_mut().expect("just seen");
@@ -3334,7 +3376,7 @@ impl Visited {
                 }
                 let worker = self.worker(is_visits).as_mut().expect("just seen");
                 worker.taken = inputs;
-                worker.settled.rests(&waits, inputs, at);
+                worker.settled.rests(&waits, (inputs, is_awaited), at);
                 let has_all = inputs == worker.inputs;
                 (worker.holds, worker.at, worker.done) = (memory, at, done);
                 worker.rests(if has_all { waits } else { Waits::Paths });
@@ -3557,15 +3599,9 @@ impl Visited {
         u32::try_from(since).unwrap_or(u32::MAX)
     }
 
-    /// The visit did something at that moment, which is now at the soonest.
-    fn comes(&mut self, at: u32) {
-        self.began += Instant::now().saturating_duration_since(self.moment(at));
-        self.replay.passes(at);
-    }
-
     /// Keeps what the visit did until its moment. The zone's record of a document follows its address, which stays in its origin:
     /// HTML §7.2.5 "can have its URL rewritten". Why not, where no page of ours comes to that.
-    fn did(&mut self, document: Document, at: u32, did: Did) -> Result<(), String> {
+    fn did(&mut self, document: Document, at: u32, mut did: Did) -> Result<(), String> {
         let visit = self.visit.as_mut().expect("the visit did it");
         let record = match document {
             DOCUMENT => &mut self.document,
@@ -3574,12 +3610,14 @@ impl Visited {
                 .get_mut(&document)
                 .expect("it is one of a frame"),
         };
-        if let Did::Entry { address, .. } = &did {
+        if let Did::Entry { address, .. } = &mut did {
             let is = Url::parse(address, None).ok_or("an address that is none")?;
             let was = Url::parse(&record.url, None).expect("the zone's record has a URL");
             if !is_near(&is, &was) {
                 return Err(format!("a page of {was} that stands at {is}"));
             }
+            // As the zone spells it, since the renderer's text may seem another.
+            *address = Str::new(is.as_str()).ok_or("an address longer than any")?;
             record.url = is.to_string();
         }
         if let Did::Leaves { to } = &did {
@@ -3603,7 +3641,7 @@ impl Visited {
             return Err(format!("the cursor {:?}", &name[..]));
         }
         self.is_anew &= document != DOCUMENT || did != Did::Loaded;
-        self.comes(at);
+        self.replay.passes(at);
         self.acts_size += size(&did);
         if self.acts_size > AHEAD_BYTES {
             return Err("more than the zone keeps of what is to come".to_owned());
@@ -3646,7 +3684,7 @@ impl Visited {
         self.fates
             .insert((who.is_visits, asked.request.0), (of, "is open"));
         if who.is_visits {
-            self.comes(asked.at);
+            self.replay.passes(asked.at);
             let place = self.replay.makes((*asked).clone());
             return self.fetches((who, by), asked, Some(place), zone);
         }
@@ -3768,15 +3806,18 @@ mod tests {
     fn a_page_with_a_frame_due_without_end_is_through_with_a_press_too() {
         let mut of = Settled::default();
         let time = |at| Waits::Time { at };
-        of.rests(&Waits::Paths, 1, 1000);
-        of.rests(&time(1016), 2, 1000);
-        of.rests(&time(1032), 3, 1016);
+        of.rests(&Waits::Paths, (1, false), 1000);
+        of.rests(&time(1016), (2, true), 1000);
+        of.rests(&time(1300), (2, true), 1200);
+        assert!(!of.has(2), "the frame that shows it is late");
+        of.rests(&time(1316), (2, false), 1300);
+        of.rests(&time(1332), (3, false), 1316);
         assert!(!of.has(2), "its next frame is due soon");
-        of.rests(&time(1066), 3, 1050);
+        of.rests(&time(1366), (3, false), 1350);
         assert!(of.has(2) && !of.has(3), "the third came later");
-        of.rests(&time(1200), 3, 1066);
+        of.rests(&time(1500), (3, false), 1366);
         assert!(of.has(3), "nothing is due soon");
-        of.rests(&Waits::Nothing, 5, 1070);
+        of.rests(&Waits::Nothing, (5, false), 1370);
         assert!(of.has(5) && !of.has(6));
     }
 

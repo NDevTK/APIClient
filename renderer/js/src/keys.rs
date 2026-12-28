@@ -438,10 +438,6 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
                     s.set(AT, Value::int(at as i32));
                     return s.run(Machine::ProxyGetOwn, [Value::object(from), kept], NOW, 2);
                 }
-                if let Some(reads) = s.interpreter.reads_own(s.mem, from, key) {
-                    s.set(AT, Value::int(at as i32));
-                    return s.call(reads, Value::object(from), &[], NOW, 3);
-                }
                 // A getter that ran for a key before may have changed this one.
                 let own = s.interpreter.own(s.mem, from, key);
                 let Some(own) = own.filter(|own| own.has(ENUMERABLE)) else {

@@ -219,8 +219,9 @@ choice! {
             waits: Waits,
             /// How far the visit is, in milliseconds since the page began, by its own clock: what it did before was said.
             at: u32,
-            /// How many `Input`s of the document it had by then.
+            /// How many `Input`s of the document it had by then, and whether the frame that shows what the last of them came to is still to come.
             inputs: u32,
+            is_awaited: bool,
             /// How many bytes the renderer has, all documents together.
             memory: u64,
             /// How much work the document did since it was committed, of which `Solve` gives it so much at once.

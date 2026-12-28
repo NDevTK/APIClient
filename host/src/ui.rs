@@ -369,7 +369,7 @@ impl Ui {
         if parts != self.parts {
             self.parts = parts;
             if let Some((shown, screen)) = &mut self.shown {
-                *screen = Screen::of(shown, parts);
+                *screen = Screen::of(shown, parts, self.pointer);
             }
         }
         self.place_pages();
@@ -965,7 +965,7 @@ impl Shell for Ui {
             repaint |= is_seen;
             match told {
                 Told::Shows(shown) => {
-                    let screen = Screen::of(&shown, self.parts);
+                    let screen = Screen::of(&shown, self.parts, self.pointer);
                     let has_dialog = shown.dialog.is_some();
                     if self.front != shown.front || has_dialog {
                         self.closes_menu(None);

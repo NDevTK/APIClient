@@ -393,9 +393,6 @@ fn enumerable(s: &mut Step<'_, '_>, wanted: Wanted) -> Next {
             if s.mem.get(from).is(Class::Proxy) {
                 return proxy::own_of(s, s.frame[FROM], kept, NOW, 3);
             }
-            if s.interpreter.reads_own(s.mem, from, key).is_some() {
-                return s.get(s.at(FROM), key, NOW, 4);
-            }
             match s
                 .interpreter
                 .own(s.mem, from, key)

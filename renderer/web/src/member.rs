@@ -14,7 +14,7 @@ use crate::visit::Noted;
 use crate::{
     BUILT, canvas, collection, context_menu, custom_elements, event, file_chooser, handler,
     intersection, iterable, module, named, picker, platform, popover, reflect, rendering, resize,
-    script, search_params, sheets, svg, tasks, toggling, url_record, window,
+    script, search_params, sheets, storage, svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_base::Text;
@@ -379,6 +379,7 @@ pub struct Web {
     pub turns: Machine,
     pub slides: Machine,
     pub types: Machine,
+    pub hears_key: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
@@ -457,6 +458,8 @@ pub struct Thread {
     pub notes: bool,
     /// Whether a person has the page before them, who answers its dialogs.
     pub has_person: bool,
+    /// The frame that shows what the person did last was made, and nobody has a picture of it yet.
+    pub is_answered: bool,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -483,6 +486,8 @@ pub struct Thread {
     pub faces: Option<Box<dyn Faces + Send>>,
     /// What reads the images that the page itself has the bytes of: none without them, and then none of those comes.
     pub images: Option<Box<ReadsImage>>,
+    /// The faces of a document's texts were there once.
+    pub has_measured: bool,
     pub handlers: handler::Names,
     pub queries: Queries,
     /// Those read as XPath expressions.
@@ -1121,6 +1126,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
+    let hears_key = machine(&mut tables, "hears_key", 2, crate::keys::hears_key);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
@@ -1173,7 +1179,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let finishes = machine(&mut tables, "finishes", 1, crate::navigation::finishes);
     let aborts = machine(&mut tables, "aborts", 2, crate::navigation::aborts);
     let forward = machine(&mut tables, "forward", 1, forward);
-    let read_named = machine(&mut tables, "read_named", 1, named::reads_name);
+    let read_named = machine(&mut tables, "read_named", 1, storage::reads_name);
     let write_named = machine(&mut tables, "write_named", 0, named::writes_name);
     let mut function = |run| {
         let number = tables.natives.len() as u32;
@@ -1643,6 +1649,7 @@ pub fn tables(is_asked: bool) -> Tables {
         turns,
         slides,
         types,
+        hears_key,
         notify,
         observe,
         arrived,
@@ -1702,6 +1709,7 @@ pub fn tables(is_asked: bool) -> Tables {
             curves: HashMap::default(),
             notes: false,
             has_person: false,
+            is_answered: false,
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),
@@ -1718,6 +1726,7 @@ pub fn tables(is_asked: bool) -> Tables {
             policies: RefCell::default(),
             faces: None,
             images: None,
+            has_measured: false,
             handlers: handler::Names::new(store),
             queries: Queries::default(),
             xpaths: crate::xpath::Programs::default(),

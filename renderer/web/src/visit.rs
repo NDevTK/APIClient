@@ -404,6 +404,11 @@ pub enum Happened {
     Cursor(&'static str),
     /// A script has the window of its popup stand so: see `window_features`.
     Places(Bounds),
+    /// What is under the pointer from now on leads there and has these words, each empty for none.
+    Under {
+        link: String,
+        title: String,
+    },
     /// A text goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
     /// page just now.
     Copies(String),
@@ -452,6 +457,8 @@ pub enum Happened {
     Closes(u32),
     /// The page let the keydown of this `Key::act` go, and had no use of its own for it.
     LeavesKey(u32),
+    /// The page did all that it does by the keydown of this `Key::act`.
+    HadKey(u32),
     /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: nothing in the page goes by it.
     LeavesWheel(u32),
     /// The document of the page's own window, or of one whose container is in another renderer, is loaded no further.
@@ -669,7 +676,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         } => at_root(interpreter, mem, window, |interpreter, mem| {
             refresh::moves(interpreter, mem, address, replaces);
         }),
-        Changed::PostsTaken(bytes) => others::taken(interpreter, mem, bytes),
+        Changed::PostsTaken(weight) => others::taken(interpreter, mem, weight),
         Changed::Posted { from, value, ports } => {
             others::posted(interpreter, mem, from, value, ports);
         }
@@ -717,7 +724,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         } => picker::is_shown(interpreter, mem, number, (window, document), size),
         Changed::PickerRefused(number) => picker::is_refused(interpreter, mem, number),
         Changed::Stops(window) => at_root(interpreter, mem, window, |interpreter, mem| {
-            tasks::queue(interpreter, mem, web(interpreter.store).stop, []);
+            tasks::queue_of_person(interpreter, mem, web(interpreter.store).stop, []);
         }),
         Changed::Chosen(number, files) => file_chooser::chosen(interpreter, mem, number, files),
         Changed::Retires(window @ picker::WINDOWS..) => picker::retires(interpreter, mem, window),
@@ -759,6 +766,10 @@ fn at_root(
 /// window of the document go out in pixels of the screen.
 pub fn happened(interpreter: &mut Interpreter<'_>, mem: &Mem, what: impl FnOnce() -> Happened) {
     if thread(interpreter).notes && !picker::is_own(interpreter, mem) {
+        debug_assert!(
+            mem.get(frames::current(interpreter, mem)).number < picker::WINDOWS,
+            "what a picker that is gone did is told in the document of its field"
+        );
         let document = frames::number(interpreter, mem);
         let mut what = what();
         if let Happened::Turns(at)

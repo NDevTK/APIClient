@@ -609,7 +609,7 @@ pub fn writes(
     Some(named::function(interpreter, mem, r, name, writes))
 }
 
-/// The machine of `reads`: see `named::reads_name`.
+/// The machine of `reads`.
 pub fn reads_name(s: &mut Step<'_, '_>) -> Next {
     let (of, name) = (area(s.mem, s.object(A)), s.at(B));
     read(s, of, name, Value::UNDEFINED)

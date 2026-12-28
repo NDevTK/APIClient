@@ -716,6 +716,40 @@ pub fn part_for_picture(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     }
 }
 
+/// Has the faces come that the document's texts need, for who cannot wait for one: the members of a computed style are read in one step.
+/// Only the first time on a thread, since later texts seldom need others. No path can tell whether it was done, so nothing is charged
+/// and no unknown is asked about.
+pub fn faces_come(s: &mut Step<'_, '_>) -> Result<(), Next> {
+    let of = thread(s.interpreter);
+    if of.has_measured || of.faces.is_none() {
+        return Ok(());
+    }
+    let styled = sheets::styled(s.interpreter, s.mem);
+    let step = go_on(
+        s.interpreter,
+        s.mem,
+        &styled,
+        Until::Lines,
+        &mut Work::new(PIECE),
+    );
+    if step.is_err() {
+        styled.boxes.take_examples();
+    }
+    match step {
+        Ok(Poll::Ready(There::Comes)) => return Err(Next::Outside),
+        Ok(Poll::Ready(_)) => {}
+        Ok(Poll::Pending) | Err(_) => {
+            s.work.rest();
+            return Err(Next::More);
+        }
+    }
+    thread(s.interpreter).has_measured = true;
+    if styled.boxes.took_examples() {
+        sheets::forget(s.mem);
+    }
+    Ok(())
+}
+
 /// One step of the boxes of a document, or the question that the path has no answer to and that they went by.
 fn go_on(
     interpreter: &mut Interpreter<'_>,
