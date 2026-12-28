@@ -3570,11 +3570,10 @@ impl Session {
             fetch: &mut self.zone,
         };
         let document = self.solving.document(who).clone();
-        let site = self.solving.top_level_site(who).clone();
         let mut heard = self.solving.hear(who, event, &mut zone);
         loop {
             let rest = std::mem::take(&mut heard.rest);
-            self.has_heard(who, (&document, &site), heard);
+            self.has_heard(who, &document, heard);
             if rest.is_empty() {
                 break;
             }
@@ -3586,13 +3585,8 @@ impl Session {
         }
     }
 
-    /// Does what the renderer's words come to, of a page whose document came in a tab of this site.
-    fn has_heard(
-        &mut self,
-        who: solving::Who,
-        (document, site): (&DocumentRecord, &Site),
-        heard: solving::Heard,
-    ) {
+    /// Does what the renderer's words come to.
+    fn has_heard(&mut self, who: solving::Who, document: &DocumentRecord, heard: solving::Heard) {
         for (fetch, owed) in heard.owed {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
@@ -3630,7 +3624,7 @@ impl Session {
             return;
         }
         for said in heard.said {
-            self.keep((document.clone(), site.clone()), said);
+            self.keep(document.clone(), said);
         }
         if let Some(units) = heard.done {
             eprintln!(
@@ -3671,8 +3665,7 @@ impl Session {
         }
     }
 
-    /// Takes what the solver says of a document, which came in a tab of this site.
-    fn keep(&mut self, (document, site): (DocumentRecord, Site), said: solving::Said) {
+    fn keep(&mut self, document: DocumentRecord, said: solving::Said) {
         match said {
             solving::Said::Found(row) => {
                 eprintln!(
@@ -3692,7 +3685,7 @@ impl Session {
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
-                    top_level_site: site,
+                    top_level_site: Site::of_origin(document.origin()),
                     record: document,
                     place: "the page".to_owned(),
                 };

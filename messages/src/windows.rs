@@ -76,15 +76,14 @@ record! {
         pub ports: List<Goes, { ports::MOST }>,
         /// What a renderer reads and writes: the zone does not look at it.
         pub value: Bytes<LONGEST>,
-        /// The last message that had come to the renderer by then, by `Posted::number`, or 0.
-        pub came: u32,
     }
 }
 
 choice! {
     /// The same where the message comes.
     pub enum From {
-        Window { from: Navigable, to: Navigable, } = 1,
+        /// `origin`: the sender's, by the zone's record.
+        Window { from: Navigable, to: Navigable, origin: Str<1024>, } = 1,
         /// To this port, from its other end.
         Port { port: Port, } = 2,
     }
@@ -97,15 +96,6 @@ record! {
         /// The ports that came with it, whose numbers are new.
         pub ports: List<Port, { ports::MOST }>,
         pub value: Bytes<LONGEST>,
-        /// The origin of who sent it, by the zone's record. A page hears it of a message to a window alone.
-        pub origin: Str<1024>,
-        /// 1 for the first that this renderer is brought, and one more for each behind that.
-        pub number: u32,
-        /// How many messages this renderer had posted, wherever those went, up to the last that had come to the sender by then: this may answer
-        /// them, and is owed to no path that did not post these.
-        pub read: u32,
-        /// Whether the person had done something in the sender's page: it may say what they typed.
-        pub is_acted: bool,
     }
 }
 

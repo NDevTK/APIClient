@@ -645,7 +645,6 @@ pub enum Changed<'a> {
     /// A message from another renderer, and the numbers of the ports that came with it.
     Posted {
         from: From<'a>,
-        number: u32,
         value: &'a [u8],
         ports: &'a [u32],
     },
@@ -739,12 +738,9 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             refresh::moves(interpreter, mem, address, replaces);
         }),
         Changed::PostsTaken(weight) => others::taken(interpreter, mem, weight),
-        Changed::Posted {
-            from,
-            number,
-            value,
-            ports,
-        } => others::posted(interpreter, mem, (from, number), (value, ports)),
+        Changed::Posted { from, value, ports } => {
+            others::posted(interpreter, mem, from, value, ports);
+        }
         Changed::Focuses { window, is_left } => {
             page_focus::is_moved(interpreter, mem, window, is_left);
         }
