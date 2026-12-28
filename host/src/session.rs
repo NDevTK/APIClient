@@ -1350,7 +1350,7 @@ impl Session {
                     true => of.history.target(0).map(|of| of.1).unwrap_or_default(),
                     false => BTreeMap::new(),
                 };
-                self.solving.stays_at(of.window, places);
+                self.solving.keeps(of.window, places);
                 self.history_is(tab, None);
                 let next = Follows {
                     tab,

@@ -480,7 +480,7 @@ pub fn goes_on(of: Goes) -> Input {
             delta: delta.0,
             address: address.to_string(),
             state: state.to_vec(),
-            at,
+            at: at,
         },
         Goes::Frame { window, state } => renderer_solver::Goes::Frame {
             window: window.0,
@@ -495,7 +495,7 @@ pub fn goes_on(of: Goes) -> Input {
             window: window.0,
             address: address.to_string(),
             markup: text.to_vec(),
-            is_first,
+            is_first: is_first,
         },
     })
 }

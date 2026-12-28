@@ -932,12 +932,44 @@ impl<'s> Interpreter<'s> {
         frame[machine::cell::INTO as usize] = Value::int(machine::OWN as i32);
     }
 
+    /// Does what the function on top of the stack leaves for as `run` does it, as far as a function stands there again. Nothing then, or what `run`
+    /// has to do.
+    #[inline(never)]
+    fn settles(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        work: &mut Work,
+        mut leave: Leave,
+    ) -> Option<Leave> {
+        loop {
+            leave = match leave {
+                Leave::Call(machine, given) if !stack.is_deep() => {
+                    self.push_machine(mem, stack, machine, &given);
+                    Leave::Frames
+                }
+                Leave::Invoke(call) if !stack.is_deep() => self.invoke(mem, stack, call),
+                leave => return Some(leave),
+            };
+            while let Leave::Frames = leave {
+                if mem.full() {
+                    return Some(Leave::Rest(Rest::Full));
+                }
+                let machine = stack.frame()[machine::cell::MACHINE as usize].as_int();
+                leave = match machine {
+                    Some(machine) => self.drive(mem, stack, work, Machine::of(machine)),
+                    None => return None,
+                };
+            }
+        }
+    }
+
     /// Runs the function on top of the stack and those it calls, until something else has to be done.
     fn execute(&mut self, mem: &mut Mem, stack: &mut Stack, work: &mut Work) -> Leave {
-        let realm = self.realm;
+        let mut realm = self.realm;
         let store = self.store;
         // Counted here and charged at the end, so that the count stays in a register of the machine.
-        let begun = work.left();
+        let mut begun = work.left();
         let mut left = begun;
         let mut code: &Code = store.code(running(mem, stack.frame()));
         let mut frame: &mut [Value; FRAME] = stack.frame();
@@ -953,9 +985,25 @@ impl<'s> Interpreter<'s> {
                 break Ok(Leave::Throw($value))
             };
         }
+        // Goes on once another did this for the instruction.
+        macro_rules! settle {
+            ($leave:expr) => {{
+                let leave = $leave;
+                frame[cell::PC as usize] = Value::int(pc as i32);
+                work.charge((begun - left) as u64);
+                if let Some(leave) = self.settles(mem, stack, work, leave) {
+                    return leave;
+                }
+                (realm, begun) = (self.realm, work.left());
+                (left, frame) = (begun, stack.frame());
+                code = store.code(running(mem, frame));
+                pc = resting(frame);
+                continue;
+            }};
+        }
         macro_rules! machine {
             ($machine:expr, $given:expr) => {
-                break Ok(Leave::Call($machine, operands($given)))
+                settle!(Leave::Call($machine, operands($given)))
             };
         }
         macro_rules! type_error {
@@ -1059,12 +1107,12 @@ impl<'s> Interpreter<'s> {
             ($from:expr, $count:expr, $this:expr, $new_target:expr) => {{
                 let first = $from as usize + 2;
                 let arguments = Args::of_slice(mem, &frame[first..first + $count as usize]);
-                break Ok(Leave::Invoke(Invoke {
+                settle!(Leave::Invoke(Invoke {
                     callee: at!($from),
                     this: $this,
                     new_target: $new_target,
                     arguments,
-                }));
+                }))
             }};
         }
 

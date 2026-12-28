@@ -220,7 +220,7 @@ impl Solving {
     }
 
     /// The page of a tab has a new document, in which the frames that the parser makes stand at these places.
-    pub fn stays_at(&mut self, tab: WindowId, places: BTreeMap<Key, Arc<Place>>) {
+    pub fn keeps(&mut self, tab: WindowId, places: BTreeMap<Key, Arc<Place>>) {
         self.windows.keeps(tab, "", places);
     }
 
