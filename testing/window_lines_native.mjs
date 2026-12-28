@@ -27,7 +27,12 @@ const said = (of) => fetch('/says', { method: 'POST', body: JSON.stringify(of) }
 addEventListener('keydown', async (e) => {
   if (!/^F\\d$/.test(e.key)) return;
   const text = await (await fetch('/text')).text();
-  if (e.key === 'F2') line.textContent = text;
+  if (e.key === 'F2') {
+    line.textContent = text;
+    // How far the first sign and the second go, by whatever font has them here.
+    const range = document.createRange(), ends = (count) => { range.setStart(line.firstChild, 0); range.setEnd(line.firstChild, count); return range.getBoundingClientRect().width; };
+    return said([e.key, ends(1), ends(2)]);
+  }
   if (e.key === 'F4') document.title = text;
   if (e.key === 'F8') said(['answered', prompt(text, text)]);
   said([e.key]);
@@ -108,7 +113,8 @@ await until(() => said.some(([of]) => of === 'F2'));
 const page = await looks('page');
 const width = ends(page, [128, 200 + TOP, 700, 230 + TOP], isInk)[1] - 128;
 row('the page has the text', width > 60, `${width} pixels`);
-const down = 200 + TOP - 43;
+const down = 200 + TOP - 43, [, one, both] = said.find(([of]) => of === 'F2');
+const isNear = (x, is) => Math.abs(x - 128 - is) <= 2;
 
 if (args.times) {
   // From the act to the picture of the window: the first letter that a renderer is started for, and those behind it.
@@ -130,13 +136,13 @@ if (args.times) {
 await does(...ADDRESS, enters(MIXED));
 const address = await looks('address');
 row('the address looks as the page does', others(address, page, within([128, 47, 128 + width, 69]), [0, down]) === 'none', others(address, page, within([128, 47, 128 + width, 69]), [0, down]));
-// By pointer: from the middle of the second sign to the end of the third letter from the right.
-await does(...click(128 + 15, 58));
-const [caret] = ends(await looks('press'), [128, 47, 128 + 40, 69], ([r, g, b]) => r === 0x1a && g === 0x73 && b === 0xe8);
-row('a press goes between the signs that are there', caret >= 141 && caret <= 143, `the caret at ${caret}`);
+// A press right behind the first sign.
+await does(...click(128 + one + 1, 58));
+const [caret] = ends(await looks('press'), [128, 47, 128 + both + 10, 69], ([r, g, b]) => r === 0x1a && g === 0x73 && b === 0xe8);
+row('a press goes between the signs that are there', isNear(caret, one), `the caret at ${caret}, and the sign ends at ${128 + one}`);
 await does(key('Home'), 'down Shift ShiftLeft 16', key('ArrowRight'), key('ArrowRight'), 'up Shift ShiftLeft 16');
 const two = ends(await looks('selected'), FIELD, isSelected);
-row('what is selected is what is marked', two[0] === 128 && two[1] >= 154 && two[1] <= 157, `from ${two[0]} to ${two[1]}`);
+row('what is selected is what is marked', two[0] === 128 && isNear(two[1] + 1, both), `from ${two[0]} to ${two[1]}, and both end at ${128 + both}`);
 asked = [];
 await does(...ADDRESS, ...command('key a KeyA 65'), enters(`${origin}/漢/שלום`), key('Enter'));
 await until(() => asked.length);
