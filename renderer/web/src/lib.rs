@@ -49,6 +49,7 @@ pub mod exchange;
 pub mod fetch;
 pub mod file_chooser;
 pub mod file_reader;
+pub mod filling;
 pub mod focus;
 pub mod fonts;
 pub mod form_data;
@@ -444,6 +445,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
                 player::DOCUMENT,
                 policy::DOCUMENT,
         selection::DOCUMENT,
+        editing::exec::DOCUMENT,
         focus::SCOPE,
         view::SCOPE,
         view::DOCUMENT,

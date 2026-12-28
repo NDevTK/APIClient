@@ -925,6 +925,7 @@ pub fn tests_row() -> ApiRow {
         provenance: Provenance::Observed,
         made_up: vec![],
         uncalled: None,
+        strays: 0,
         asked: Default::default(),
         door: "fetch".to_owned(),
         attacker: None,

@@ -241,15 +241,16 @@ for (const [i, [name]] of steps.entries()) {
   const [few, little] = FEW[page] ?? FEW.others;
   // Chrome's toolbar has a shadow over the first rows, and the corners of a picker's own window have another colour below them than the page.
   const beside = (want) => {
-    let differs = 0, most = 0, first = null;
+    let differs = 0, most = 0, first = null, last = null;
     for (let p = SIZE[0] * 8; p < SIZE[0] * SIZE[1]; p++) {
       const by = Math.max(...[0, 1, 2].map((k) => Math.abs(own[p * 3 + k] - want[p * 3 + k])));
-      if (by > 14) { differs++; first ??= [p % SIZE[0], Math.floor(p / SIZE[0])]; }
+      const at = [p % SIZE[0], Math.floor(p / SIZE[0])];
+      if (by > 14) { differs++; first ??= at; last = at; }
       most = Math.max(most, by);
     }
-    return { want, differs, most, first };
+    return { want, differs, most, first, last };
   };
-  const { want, differs, most, first } = chrome.get(name).map(beside).sort((a, b) => a.differs - b.differs)[0];
+  const { want, differs, most, first, last } = chrome.get(name).map(beside).sort((a, b) => a.differs - b.differs)[0];
   if (isApart) {
     // Whether a list is there, by a place below each field that only its list covers.
     const [theirs, ours] = [want, own].map((of) => [[160, 95], [330, 110], [470, 95], [160, 500]].map(([x, y]) => of.readUIntBE((y * SIZE[0] + x) * 3, 3) !== 0xeeeeff).join());
@@ -257,7 +258,7 @@ for (const [i, [name]] of steps.entries()) {
     if (args.pictures) save(i, want, own);
     continue;
   }
-  rows.push([`${page}: ${name}`, differs === 0 || differs <= few && most <= little, `${differs} pixels differ, by at most ${most}${first ? `, first at ${first}` : ''}`]);
+  rows.push([`${page}: ${name}`, differs === 0 || differs <= few && most <= little, `${differs} pixels differ, by at most ${most}${first ? `, from ${first} to ${last}` : ''}`]);
   if (differs && args.pictures) save(i, want, own);
 }
 rmSync(dir, { recursive: true, force: true });

@@ -479,6 +479,8 @@ pub struct Solving {
     paused: Option<PageId>,
     /// `--disable-solver`: a page has its visit alone.
     pub is_disabled: bool,
+    /// `--disable-popup-blocking`: a window needs no act of the person.
+    pub opens_freely: bool,
     /// Whether a page may open a tab.
     pub has_tabs: bool,
     windows: Windows,
@@ -1272,6 +1274,9 @@ impl Solving {
         let Some(page) = page.filter(|_| self.has_tabs && may) else {
             return false;
         };
+        if self.opens_freely {
+            return true;
+        }
         let pressed = page.pressed;
         let is_new = pressed.is_some_and(|at| at.elapsed() < ACTIVE) && page.opened != pressed;
         if is_new {

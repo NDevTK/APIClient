@@ -42,12 +42,31 @@ enum Bit {
 }
 
 struct Said {
-    /// The number of the record that was said last of it, and how the paths came to be of which one was said, each with whether a value
-    /// in JSON was made a text there that has none, and whether it began with a call that nothing in the page was seen to do.
+    /// The number of the record that was said last of it, and what the paths rest on of which one was said.
     number: u32,
-    paths: Vec<(Marks, bool, bool)>,
+    paths: Vec<RestsOn>,
     /// What the sources of its texts held.
     held: HashSet<Vec<Text>>,
+}
+
+struct RestsOn {
+    marks: Marks,
+    /// Whether a value in JSON was made a text there that has none.
+    lacks: bool,
+    /// Whether it began with a call that nothing in the page was seen to do.
+    is_called: bool,
+    /// How many of its sources hold another text than on the visit: what one has there is no example where the visit's own leads here too.
+    changed: u32,
+}
+
+impl RestsOn {
+    /// Whether a request of a path that rests on `other` says nothing that one of this has not.
+    fn covers(&self, other: &RestsOn) -> bool {
+        self.marks.are_of(other.marks)
+            && self.lacks <= other.lacks
+            && self.is_called <= other.is_called
+            && self.changed <= other.changed
+    }
 }
 
 #[derive(Default)]
@@ -712,7 +731,13 @@ impl Explorer<'_> {
         for name in all {
             brings |= known.insert((to.clone(), name));
         }
-        let (marks, lacks, held) = (Marks::of(way), named.lacks, named.held());
+        let held = named.held();
+        let rests = RestsOn {
+            marks: Marks::of(way),
+            lacks: named.lacks,
+            is_called: way.called().is_some(),
+            changed: way.sources.count_changed(),
+        };
         let next = self.recorder.count;
         let said = self.recorder.said.entry(shape).or_insert(Said {
             number: next,
@@ -720,10 +745,7 @@ impl Explorer<'_> {
             held: HashSet::new(),
         });
         let is_new = said.held.insert(held.clone());
-        let is_called = way.called().is_some();
-        let covers =
-            |of: &(Marks, bool, bool)| of.0.are_of(marks) && of.1 <= lacks && of.2 <= is_called;
-        if said.paths.iter().any(covers) {
+        if said.paths.iter().any(|of| of.covers(&rests)) {
             let mut facts = named.names.iter().filter_map(|name| way.source(*name));
             let is_found = way.found.len() > 0;
             let is_sought = facts.any(|of| of.is_sought);
@@ -735,7 +757,7 @@ impl Explorer<'_> {
             }
             return brings;
         }
-        said.paths.push((marks, lacks, is_called));
+        said.paths.push(rests);
         said.number = next;
         self.recorder.count += 1;
         let facts = way.sources.iter().flat_map(|of| of.facts.iter());

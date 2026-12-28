@@ -108,7 +108,10 @@ function ofTensorBoard(root) {
 
 /* Each app: its archives, by their addresses and SHA-256, with the parts of each that are wanted; the site as its server gives it, made in
  * `site` of what they hold; where its page is, if not at the root; its endpoints; which paths are of its API; and, where its scripts put an
- * address together of other parts than a base and a path, how they spell one: the texts, of which the first that is there says where. */
+ * address together of other parts than a base and a path, how they spell one: the texts, of which the first that is there says where.
+ * `open`: what its server answers whoever is not signed in, before all else: without it a front end shows that its server is down, and nobody
+ * sees that to whom the server answers. Each has the members that the server gives a new instance, as its code (Open WebUI's `get_app_config`) or
+ * else the front end that reads them says. */
 export const APPS = {
   'open-webui': {
     archives: [[
@@ -118,6 +121,15 @@ export const APPS = {
     ]],
     site: (of, site) => cpSync(join(of, 'open_webui/frontend'), site, { recursive: true }),
     endpoints: (of) => ofFastApi(join(of, 'open_webui')),
+    open: {
+      '/api/config': {
+        status: true, name: 'Open WebUI', version: '0.14.3', default_locale: '', i18n: {}, oauth: { providers: {}, auto_redirect: false },
+        features: {
+          slim: false, auth_sessions: true, tether: false, auth: true, auth_trusted_header: false, enable_signup_password_confirmation: false,
+          enable_ldap: false, enable_signup: true, enable_login_form: true, enable_websocket: true,
+        },
+      },
+    },
     api: /^\/(api|ollama|openai|oauth)\//,
   },
   airflow: {
@@ -150,6 +162,19 @@ export const APPS = {
       writeFileSync(page, readFileSync(page, 'utf8').replace('<base />', '<base href="/admin/" />'));
     },
     endpoints: (of) => ofJson(join(of, 'specs-16.0.1/package/dist/openapi.json')),
+    open: {
+      '/server/info': {
+        data: {
+          project: {
+            project_name: 'Directus', project_descriptor: null, project_logo: null, project_color: '#6644FF', default_appearance: 'auto',
+            default_theme_light: null, default_theme_dark: null, theme_light_overrides: null, theme_dark_overrides: null, default_language: 'en-US',
+            public_foreground: null, public_background: null, public_favicon: null, public_note: null, custom_css: null,
+            public_registration: false, public_registration_verify_email: true,
+          },
+        },
+      },
+      '/auth?sessionOnly': { data: [], disableDefault: false },
+    },
     api: /^\/(?!admin\/)/,
   },
   /* Vue of another making, whose API is a class of the client that its server's description was made into. */
@@ -163,6 +188,13 @@ export const APPS = {
     endpoints: (of) => {
       const text = readFileSync(join(of, 'nocodb-sdk-0.301.3/package/build/module/lib/Api.js'), 'utf8');
       return text.split('@request ').slice(1).map((of) => [...of.match(/^([A-Z]+):(\S+)/).slice(1), /^\s*body:/m.test(of)]);
+    },
+    open: {
+      '/api/v1/db/meta/nocodb/info': {
+        authType: 'jwt', baseHasAdmin: true, firstUser: false, type: 'rest', env: '_noco', googleAuthEnabled: false, githubAuthEnabled: false,
+        oidcAuthEnabled: false, oidcProviderName: null, oneClick: false, connectToExternalDB: true, version: '0.301.3', defaultLimit: 25,
+        ncMin: false, ncMaxAttachmentsAllowed: 10, ncAttachmentFieldSize: 20971520, ncSiteUrl: 'https://app.test', inviteOnlySignup: false,
+      },
     },
     api: /^\/(?!dashboard\/)/,
   },

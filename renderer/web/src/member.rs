@@ -335,6 +335,10 @@ pub struct Web {
     /// `editing::frame_selection::selects_all` and `editing::selection_controller::selects`.
     pub selects_all: Machine,
     pub selects: Machine,
+    /// `editing::edits`: has the tree have the changes of a command, and does one.
+    pub edits: Machine,
+    pub does_edit: Machine,
+    pub turns_back: Machine,
     /// `editing::clipboard`.
     pub copies: Machine,
     pub pastes: Machine,
@@ -361,6 +365,7 @@ pub struct Web {
     pub worker_failed: Machine,
     pub message: Machine,
     pub clicked: Machine,
+    pub fills: Machine,
     /// `uncalled::call`.
     pub calls: Machine,
     /// `uncalled::in_place`.
@@ -1100,6 +1105,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
     let calls_in_place = machine(&mut tables, "calls_in_place", 3, crate::uncalled::in_place);
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
+    let fills = machine(&mut tables, "fills", 4, crate::filling::fills);
     let points = machine(&mut tables, "points", 7, crate::pointer::points);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
@@ -1343,6 +1349,14 @@ pub fn tables(is_asked: bool) -> Tables {
         1,
         crate::editing::selection_controller::selects,
     );
+    let edits = machine(&mut tables, "edits", 2, crate::editing::edits::applies);
+    let does_edit = machine(&mut tables, "does_edit", 3, crate::editing::edits::does);
+    let turns_back = machine(
+        &mut tables,
+        "turns_back",
+        2,
+        crate::editing::edits::turns_back,
+    );
     let copies = machine(&mut tables, "copies", 1, crate::editing::clipboard::copies);
     let pastes = machine(&mut tables, "pastes", 1, crate::editing::clipboard::pastes);
     let selection_scrolls = machine(
@@ -1575,6 +1589,9 @@ pub fn tables(is_asked: bool) -> Tables {
         selected,
         selects_all,
         selects,
+        edits,
+        does_edit,
+        turns_back,
         copies,
         pastes,
         selection_scrolls,
@@ -1597,6 +1614,7 @@ pub fn tables(is_asked: bool) -> Tables {
         worker_failed,
         message,
         clicked,
+        fills,
         calls,
         calls_in_place,
         points,
