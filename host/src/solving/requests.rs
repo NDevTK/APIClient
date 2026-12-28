@@ -532,6 +532,8 @@ pub mod tests {
             is_worker: false,
             is_cross_site: false,
             sandbox: Flags::NONE,
+            embedder: crate::embedder_policy::Policy::UnsafeNone,
+            is_secure: true,
         }
     }
 

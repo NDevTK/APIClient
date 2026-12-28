@@ -17,6 +17,7 @@ mod download_box;
 mod download_name;
 mod downloads;
 mod egress_list;
+mod embedder_policy;
 mod embeds;
 mod fetch;
 mod font_service;
