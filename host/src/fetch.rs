@@ -51,6 +51,7 @@ use crate::fetch_timing::FetchTiming;
 use crate::grant_store::GrantStore;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
+use csp::permissions::Policy as Permissions;
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use http_cache::{Field, HttpCache, Key, Plan, Stale, Transaction};
@@ -74,6 +75,7 @@ pub struct DocumentRecord {
     pub embedder: embedder_policy::Policy,
     /// HTML §8.1.3.6 "secure context": its origin and those of all documents around it are potentially trustworthy.
     pub is_secure: bool,
+    pub permissions: Arc<Permissions>,
 }
 
 /// HTML §7.1.1's serialization of an origin; an opaque origin by the zone's id for it.
@@ -84,6 +86,14 @@ pub fn serialized_origin(origin: &Origin) -> String {
             None => format!("{scheme}://{host}"),
         },
         Origin::Opaque(id) => format!("opaque:{id}"),
+    }
+}
+
+/// The same as an address, or none for one that is no one else's.
+pub fn address_of(origin: &Origin) -> Option<Url> {
+    match origin {
+        Origin::Opaque(_) => None,
+        origin => Url::parse(&serialized_origin(origin), None),
     }
 }
 
@@ -3030,6 +3040,7 @@ pub(crate) mod tests {
             sandbox: Flags::NONE,
             embedder: embedder_policy::Policy::UnsafeNone,
             is_secure: true,
+            permissions: Arc::default(),
         });
         p.f = Fetch::new(
             r,
@@ -3065,6 +3076,7 @@ pub(crate) mod tests {
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
+                permissions: Arc::default(),
             });
             f.request_origin = origin_of_url(&seen);
             z.hop_facts(&mut f).map(|_| ())
@@ -3098,6 +3110,7 @@ pub(crate) mod tests {
             sandbox: Flags::NONE,
             embedder: embedder_policy::Policy::UnsafeNone,
             is_secure: true,
+            permissions: Arc::default(),
         });
         f.request_origin = origin_of_url(&seen);
         f.method = "POST".to_owned();
@@ -3266,6 +3279,7 @@ pub(crate) mod tests {
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
+                permissions: Arc::default(),
             });
             z.preview(r, site.to_owned()).expect("it would leave")
         };

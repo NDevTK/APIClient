@@ -45,7 +45,7 @@ pub use renderer_web::request::{
     Sides, SourceGuard, Use, Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
-pub use renderer_web::root::{Around, Flags};
+pub use renderer_web::root::{Around, Flags, Inherited};
 use renderer_web::script::{self, Prepared, Prepares};
 use renderer_web::sheets::{self, Beside};
 pub use renderer_web::simple_dialog::Kind as Asks;

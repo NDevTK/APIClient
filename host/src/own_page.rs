@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::sync::Arc;
 
 use apiclient_messages::visit::{Content, Edit, Input, Opens, Owner, Size, Window, Zoom};
 use apiclient_messages::{List, Str};
@@ -167,6 +168,7 @@ impl OwnPage {
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
+                permissions: Arc::default(),
             },
             opens,
             from: None,
