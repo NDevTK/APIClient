@@ -733,6 +733,9 @@ fn renderer() -> ! {
     if let Some((own, what)) = address.split_once("/left-by/") {
         does_as_it_is_left(&mut channel, reader, own, what);
     }
+    if let Some(own) = address.strip_suffix("/fills") {
+        fills_the_jar(&mut channel, reader, own);
+    }
     if let Some(own) = address.strip_suffix("/spells") {
         spells_its_address(&mut channel, reader, own);
     }
@@ -1531,6 +1534,51 @@ fn a_sandboxed_page_sets_no_cookie(programs: &Programs) -> Result<(), String> {
         .ok_or_else(|| format!("{seen:?}"))
 }
 
+/// How many cookies it sets, each as long as this.
+const COOKIES: (usize, usize) = (3000, 2000);
+
+/// It sets cookies without an end to see, and asks for something with those that are kept.
+fn fills_the_jar(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    for at in 0..COOKIES.0 {
+        let cookie = format!("c{at}={}; Path=/", "x".repeat(COOKIES.1));
+        let cookie = Str::new(cookie).expect("it is short");
+        did_so(channel, Did::Cookie { cookie });
+    }
+    let after = with(ask(1, &format!("{own}/after")), |message| {
+        if let ToHost::Ask { credentials, .. } = message {
+            *credentials = Credentials::Include;
+        }
+    });
+    channel.write_all(&frame(&after)).expect("the zone hears");
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
+/// Of the cookies that a site sets as many are kept as Chrome 159 keeps, and the last of them.
+fn a_jar_has_an_end(programs: &Programs) -> Result<(), String> {
+    let cookies = Arc::new(Mutex::new(String::new()));
+    let kept = cookies.clone();
+    let server: Server = Arc::new(move |asked: &Asked| {
+        if let Some((_, of)) = asked.headers.iter().find(|(name, _)| name == "cookie") {
+            kept.lock().expect("no other died").clone_from(of);
+        }
+        answer(asked)
+    });
+    let mut host = Host::start(programs, "fills", server, "/fills", Has::default());
+    if !waits_for(&mut host, "/after", Duration::from_secs(60))? {
+        return Err(host.states("the page does not go on".to_owned()));
+    }
+    host.stop()?;
+    let seen = cookies.lock().expect("no other died");
+    let count = seen.split("; ").count();
+    let last = format!("c{}=", COOKIES.0 - 1);
+    let is_right = (150..=180).contains(&count) && seen.contains(&last);
+    is_right
+        .then_some(())
+        .ok_or_else(|| format!("{count} cookies are kept"))
+}
+
 /// What a server says on a socket that a page gave up as it was left does nothing to the host.
 fn a_left_page_gives_up_its_socket(programs: &Programs) -> Result<(), String> {
     let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
@@ -1859,6 +1907,9 @@ fn main() {
     }
     if let Err(why) = a_sandboxed_page_sets_no_cookie(&programs) {
         failed.push(format!("a page in a sandbox that sets a cookie: {why}"));
+    }
+    if let Err(why) = a_jar_has_an_end(&programs) {
+        failed.push(format!("a page that sets cookies without end: {why}"));
     }
     if let Err(why) = a_left_page_gives_up_its_socket(&programs) {
         failed.push(format!(
