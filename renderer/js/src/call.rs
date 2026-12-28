@@ -410,10 +410,8 @@ impl<'s> Interpreter<'s> {
         machine: Machine,
         given: &machine::Operands,
     ) {
-        let cells = machine.cells(self.store);
-        stack.push(mem, cells, Value::HOLE, 0, 0, 1);
-        let frame = &mut stack.frame()[1..cells];
-        frame.copy_from_slice(&machine::frame(machine, given)[1..cells]);
+        stack.push(mem, machine.cells(self.store), Value::HOLE, 0, 0, 1);
+        machine::begin_with(stack.frame(), machine, given);
     }
 
     /// Runs a built-in function: to its end, or as a machine with a frame of its own.
@@ -844,16 +842,10 @@ impl<'s> Interpreter<'s> {
         new_target: Value,
         given: &[Value],
     ) {
-        let mut frame = [Value::HOLE; FRAME];
-        self.begin_native(mem, &mut frame, callee, this, new_target, given);
-        let number = mem
-            .get(callee)
-            .own_cell(function::CODE)
-            .as_int()
-            .expect("its number") as u32;
-        let cells = Machine::native(number).cells(self.store);
-        stack.push(mem, cells, Value::HOLE, 0, 0, 1);
-        stack.frame()[1..cells].copy_from_slice(&frame[1..cells]);
+        let number = mem.get(callee).own_cell(function::CODE).as_int();
+        let machine = Machine::native(number.expect("its number") as u32);
+        stack.push(mem, machine.cells(self.store), Value::HOLE, 0, 0, 1);
+        self.begin_native(mem, stack.frame(), callee, this, new_target, given);
     }
 
     /// The object a base constructor starts with.
