@@ -326,8 +326,22 @@ pub(crate) struct Person {
     is_awaited: bool,
     /// What the person did that the page has not come to, with the moment of each.
     inputs: VecDeque<(f64, Input)>,
-    /// When the last of all was done.
-    pub(crate) told: f64,
+    /// The moment of the last that the page was told of: see `moment`.
+    told: Option<f64>,
+}
+
+impl Person {
+    /// The moment of what is told now, which happened at that one by the clock of who tells it. The page has all that it is told, of the person, of its
+    /// documents and of its requests, in the order that it was told in, whatever was measured of each: so each has a moment of its own behind the one
+    /// before it. That is more than Chrome 159 promises, where the person's inputs, the bodies of requests, a frame's own messages and a port's
+    /// each come by a pipe of their own, and one pipe says nothing of another.
+    pub(crate) fn moment(&mut self, at: f64) -> f64 {
+        // Two moments so far apart are not one by the clock of the page, which counts from 1970.
+        const APART: f64 = 1.0 / 1024.0;
+        let at = self.told.map_or(at, |last| at.max(last + APART));
+        self.told = Some(at);
+        at
+    }
 }
 
 /// What comes to the page next.
@@ -356,12 +370,11 @@ impl Explorer<'_> {
     pub fn does(&mut self, at: f64, input: Input) {
         let person = self.person.as_mut();
         let person = person.expect("a person has the visit before them alone");
-        person.told = person.told.max(at);
-        let is_told = person
-            .inputs
-            .back_mut()
-            .is_some_and(|(_, last)| last.goes_on_with(&input));
-        if !is_told {
+        // One that goes on with the last is one with it, unless the page is told of something else between them.
+        let last = person.inputs.back_mut();
+        let last = last.filter(|(at, _)| Some(*at) == person.told);
+        if !last.is_some_and(|(_, last)| last.goes_on_with(&input)) {
+            let at = person.moment(at);
             person.inputs.push_back((at, input));
         }
         self.clock(at);
@@ -381,7 +394,7 @@ impl Explorer<'_> {
         let answer = self.next_answer(here);
         let person = self.person.as_mut().expect("the visit is alone");
         let start = self.pages.interpreter.start;
-        let answer = answer.map(|given| (given.at - start, Next::Answer(given)));
+        let answer = answer.map(|given| (given.came - start, Next::Answer(given)));
         let input = person.inputs.front().map(|(at, _)| (*at, Next::Input));
         let page = passes.map(|passes| (now + passes, Next::Page));
         // In the order in which they came, though the path is behind all of them; and what the stores have now is there before the reply that brought it.
