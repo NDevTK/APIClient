@@ -83,6 +83,7 @@ use crate::record_detail::COPY_FORMS;
 use crate::record_list::Copied;
 use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
+use crate::send_form::Asks;
 use crate::session_store::{self, SessionStore};
 use crate::site::Site;
 use crate::site_store::{Asks, Kept, SiteStore};
@@ -3874,11 +3875,10 @@ impl Session {
                     );
                 }
             }
-            solving::Said::Composed(number, of) => {
-                eprintln!(
-                    "[host] @COMPOSED {}",
-                    json_object!("url": document.url(), "number": number, "what": format!("{of:?}"))
-                );
+            solving::Said::Composed(number, came) => {
+                for view in self.views.values_mut() {
+                    view.changed |= view.panel.composed(number, &came);
+                }
             }
             solving::Said::Threw(what, on) => eprintln!(
                 "[host] @THREW {}",
@@ -4207,6 +4207,21 @@ impl Session {
         }
         view.changed |= view.news_at().is_some_and(|at| at <= Instant::now());
         view.changed |= view.tells_at.is_some_and(|at| at <= Instant::now());
+        while let Some(asks) = view.panel.take_asks() {
+            view.changed = true;
+            match asks {
+                Asks::Composes(of, set, renewed) => {
+                    let zone = &mut self.zone;
+                    let cookies = |document: &DocumentRecord| {
+                        let site = Site::of_origin(document.origin());
+                        zone.document_cookies((document, &site))
+                    };
+                    let number = self.solving.composes(&of, &set, &renewed, cookies);
+                    view.panel.composes(number);
+                }
+                Asks::Stops(of, number) => self.solving.stops_composing(&of, number),
+            }
+        }
         for (n, leaving) in view.panel.take_sends() {
             let fetch = match leaving {
                 Leaving::First(mut request, site) => {

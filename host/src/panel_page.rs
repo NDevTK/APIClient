@@ -107,7 +107,7 @@ fn asks_as(one: &PanelState, other: &PanelState) -> bool {
             return (state.sort.is_some(), state.attacker.is_some(), None);
         };
         let acts: Vec<Option<Act>> = of.lines.iter().map(|line| line.act).collect();
-        let offers = (of.send, of.form, of.open, of.grant.clone());
+        let offers = (of.send, of.compose, of.form, of.open, of.grant.clone());
         let of = (
             (of.of.clone(), of.title.clone()),
             offers,
@@ -166,6 +166,7 @@ fn word(of: PanelIntent) -> String {
             format!("copy{}", at.expect("each form has a button"))
         }
         PanelIntent::Send => "send".to_owned(),
+        PanelIntent::Compose => "compose".to_owned(),
         PanelIntent::Line(k) => format!("line{k}"),
     }
 }
@@ -183,6 +184,7 @@ fn intent(word: &str) -> Option<PanelIntent> {
         PanelIntent::Grant,
         PanelIntent::Open,
         PanelIntent::Send,
+        PanelIntent::Compose,
     ];
     let tabs = TAB_WORDS.map(|(tab, _)| PanelIntent::Tab(tab));
     match (name, number) {
@@ -504,8 +506,15 @@ fn title(page: &mut Page, state: &PanelState, detail: &Detail) {
 fn details(page: &mut Page, detail: &Detail) -> Vec<String> {
     let mut all = Vec::with_capacity(detail.lines.len() + 1);
     put!(page, "<div class=acts>");
-    if let Some(word) = detail.send {
-        page.button(word, "first", PanelIntent::Send);
+    let mut buttons = [
+        detail.send.map(|word| (word, PanelIntent::Send)),
+        detail.compose.map(|of| (of.0, PanelIntent::Compose)),
+    ];
+    if detail.compose.is_some_and(|of| of.1) {
+        buttons.reverse();
+    }
+    for (at, (word, does)) in buttons.into_iter().flatten().enumerate() {
+        page.button(word, if at == 0 { "first" } else { "" }, does);
     }
     if detail.open {
         page.button("Open it", "first", PanelIntent::Open);
@@ -519,8 +528,8 @@ fn details(page: &mut Page, detail: &Detail) -> Vec<String> {
         }
     }
     put!(page, "<span class=said>{}</span>", Plain(&detail.said));
-    if let Some(warning) = detail.warning {
-        put!(page, "<span class=warning>{warning}</span>");
+    if let Some(warning) = &detail.warning {
+        put!(page, "<div class=warning>{}</div>", Plain(warning));
     }
     put!(page, "</div>");
     all.push(page.takes());
@@ -688,6 +697,7 @@ mod tests {
             copies: Vec::new(),
             lists: Vec::new(),
             send: None,
+            compose: None,
             form: false,
             open: false,
             said: bad.to_owned(),
