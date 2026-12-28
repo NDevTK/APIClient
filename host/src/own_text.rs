@@ -399,6 +399,14 @@ impl OwnTexts {
         _ = self.find(Writer::Person, text);
     }
 
+    /// Whether each text that the window has is drawn, or will not be.
+    pub fn is_whole(&self) -> bool {
+        self.of.iter().all(|of| {
+            let is_there = |number: &u32| of.all.iter().any(|line| line.number == *number);
+            of.is_gone || of.asked.iter().all(|(number, _)| is_there(number))
+        })
+    }
+
     /// The person may write in a line of these from now on.
     pub fn is_open(&mut self, whose: Writer) {
         self.of[whose as usize].is_open = true;
