@@ -76,6 +76,7 @@ pub mod keyboard;
 mod keys;
 pub mod layout_map;
 pub mod links;
+pub mod load_timing;
 pub mod loading;
 pub mod locks;
 pub mod markup;
@@ -94,6 +95,7 @@ pub mod observer;
 pub mod others;
 pub mod own_page;
 mod page_focus;
+mod paint_timing;
 pub mod parent;
 pub mod performance;
 pub mod person;
@@ -590,9 +592,14 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::PerformanceMark, &[performance::MARK]),
     (Home::PerformanceMeasure, &[performance::MEASURE]),
         (Home::PerformanceNavigation, &[browser::NAVIGATION]),
+    (Home::PerformanceNavigationTiming, &[load_timing::NAVIGATION, load_timing::NAVIGATION_TOO]),
     (Home::PerformanceObserver, &[timeline::OBSERVER]),
     (Home::PerformanceObserverEntryList, &[performance::ENTRIES]),
+    (Home::PerformancePaintTiming, &[performance::PAINT]),
+    (Home::PerformanceResourceTiming, &[load_timing::RESOURCE, load_timing::RESOURCE_TOO]),
+    (Home::PerformanceServerTiming, &[load_timing::METRIC]),
     (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
+    (Home::PerformanceTimingConfidence, &[load_timing::CONFIDENCE]),
         (Home::Permissions, &[browser::PERMISSION_LIST]),
     (Home::PermissionStatus, &[browser::PERMISSION]),
     (Home::Plugin, &[plugins::LIST, plugins::PLUGIN]),
@@ -680,7 +687,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::URLSearchParams, &[search_params::PARAMS]),
         (Home::UserActivation, &[browser::ACTIVATION]),
     (Home::ValidityState, &[validity::STATE]),
-        (Home::VisualViewport, &[view::VIEWPORT]),
+        (Home::VisibilityStateEntry, &[]),
+    (Home::VisualViewport, &[view::VIEWPORT]),
     (Home::Window, &[
         window::MEMBERS,
         storage::WINDOW,

@@ -228,7 +228,9 @@ fn solves(
                 at,
                 bytes,
                 last,
+                length,
             }) => {
+                let last = last.then_some(length);
                 let page = *beside.get(&document).unwrap_or(&document);
                 let of = documents.get_mut(&page);
                 let of = of.expect("it was committed");
@@ -350,6 +352,8 @@ fn solves(
                     match news {
                         News::Came(came) => of.came(number, came),
                         News::Heard(comes, took) => of.heard(number, comes, took),
+                        News::Loaded(load) => of.loaded(number, load),
+                        News::Ends(how, took, length) => of.ends(number, (how, took), length),
                     }
                     if of.runs && !was {
                         running.push_back(document);

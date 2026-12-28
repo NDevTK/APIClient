@@ -10,6 +10,7 @@ use crate::requests::{
 };
 use crate::sockets::{Hears, Says};
 use crate::streams::{Comes, Wants};
+use crate::timing::Load;
 use crate::visit::{Input, Owner, Size};
 use crate::windows::Navigable;
 use crate::{Bytes, Field, Piece, Str, Wrong};
@@ -63,6 +64,8 @@ choice! {
             at: u32,
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
+            /// With the last: how long all of them were before their codings.
+            length: u64,
         } = 2,
         /// A document that rests goes on for as much work.
         Solve {
@@ -170,6 +173,8 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 23,
+        /// What is said of the request beside its answer: before the `Ended` of one, or the head of one that comes in pieces.
+        Loaded { request: Request, load: Load, } = 41,
         /// An address that a redirect led the request to did not match the `AskGuard` of this place among its own, from 0 on. The answer comes
         /// behind these: that it failed where the guard is one to enforce. The address itself is not told.
         Violates { request: Request, guard: u32, } = 18,

@@ -5,7 +5,7 @@
 use crate::address::{self, Resolved};
 use crate::member::web;
 use crate::referrer;
-use crate::request::{self, How, Request, Use};
+use crate::request::{self, Ahead, How, Request, Use};
 use crate::security_policy;
 use crate::tree::is_connected;
 use crate::{document, module, script, sheets, source_set, tasks, window};
@@ -258,6 +258,7 @@ fn fetch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
             ),
         );
         if let Some(out) = out {
+            request::is_ahead_for(mem, out, Ahead::Link);
             hear(interpreter, mem, r, out);
         }
     }

@@ -20,8 +20,8 @@ use renderer_heap::Value;
 use renderer_js::store::Name;
 use renderer_page::source::is_attackers;
 use renderer_page::{
-    Aim, Answer, Asked, Comes, Destination, Ends, Filter, Happened, Heard, Leaves, Pages, Reply,
-    Says, Sent, Use, Wants,
+    Aim, Answer, Asked, Comes, Destination, Ends, Filter, Happened, Heard, Leaves, Load, Pages,
+    Reply, Says, Sent, TextPiece, Use, Wants,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -89,6 +89,8 @@ struct Entry {
     sent: Rc<Sent>,
     before: u32,
     came: Option<Came>,
+    /// What the page may know of how it came: said before the last of it.
+    load: Load,
     /// When it was asked by the page's clock, and how much time had gone by outside of the page then.
     at: f64,
     asked: f64,
@@ -312,6 +314,7 @@ impl Network {
             sent: sent.clone(),
             before,
             came: None,
+            load: Load::default(),
             at,
             asked: gone,
             waiting: Vec::new(),
@@ -331,6 +334,16 @@ impl Explorer<'_> {
     /// The requests that were made since this was asked last. Each wants [`Explorer::came`].
     pub fn asks(&mut self) -> Vec<Ask> {
         std::mem::take(&mut self.network.asks)
+    }
+
+    /// Says what the page may know of how the answer came: before that, or its head.
+    pub fn loaded(&mut self, number: u32, load: Load) {
+        self.network.entries[number as usize].load = load;
+    }
+
+    /// Says how long the body of an answer that came in pieces was before its codings: before its end.
+    pub fn measured(&mut self, number: u32, length: u64) {
+        self.network.entries[number as usize].load.sizes.encoded = length;
     }
 
     /// Says what came of a request, once of each, and lets the paths go on that wait for it.
@@ -386,8 +399,8 @@ impl Explorer<'_> {
         }
     }
 
-    /// The next piece of the text of a document that comes in pieces, or none behind its last, so many milliseconds after the page began.
-    pub fn reads(&mut self, text: Option<&str>, at: f64) {
+    /// The next piece of the text of a document that comes in pieces, or its end, so many milliseconds after the page began.
+    pub fn reads(&mut self, text: TextPiece<&str>, at: f64) {
         let text = text.map(|text| self.store.name(text));
         let first = self.network.entries.first();
         let first = first.map(|of| of.sent.destination);
@@ -401,6 +414,9 @@ impl Explorer<'_> {
         let took = took.max(self.after_inputs(number));
         let of = &mut self.network.entries[number as usize];
         assert!(of.came.is_none(), "request {number} did not leave");
+        if let Comes::Bytes(bytes) = &comes {
+            of.load.sizes.decoded += bytes.len() as u64;
+        }
         of.heard.push((comes, took));
         let is_first = of.heard.len() == 1;
         self.wakes_of(number);
@@ -843,7 +859,11 @@ impl Explorer<'_> {
                     let text = text.map(|text| Value::name(text.0));
                     self.pages.feed(&mut self.world, 0, text);
                 }
-                comes => self.pages.hears(&mut self.world, given.open.id, &comes),
+                comes => {
+                    let (id, load) = (given.open.id, &entry.load);
+                    self.pages
+                        .hears_with(&mut self.world, id, &comes, Some(load));
+                }
             }
             return;
         }
@@ -870,8 +890,10 @@ impl Explorer<'_> {
             None => unreachable!("only what came is given"),
         };
         let number = given.open.entry + 1;
+        let load = &self.network.entries[given.open.entry as usize].load;
+        let which = (given.open.id, number);
         self.pages
-            .answer(&mut self.world, given.open.id, number, answer);
+            .answer_with(&mut self.world, which, answer, Some(load));
     }
 
     fn made_up(&self, entry: u32, kind: &str, body: &str) -> Reply {

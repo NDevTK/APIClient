@@ -188,6 +188,7 @@ mod tests {
             at: u32::MAX,
             bytes: Bytes::new(vec![0; ToRenderer::BODY]).unwrap(),
             last: true,
+            length: 0,
         };
         assert!(frame(&body).len() - LENGTH <= ToRenderer::MOST);
         let answered = ToRenderer::Answered {

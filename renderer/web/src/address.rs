@@ -18,7 +18,7 @@ use std::ops::Range;
 use url::Url;
 
 /// DOM §4.5 "URL" of a document, as text.
-fn of_document(store: &Store, mem: &Mem, document: Ref<Node>) -> Text {
+pub fn of_document(store: &Store, mem: &Mem, document: Ref<Node>) -> Text {
     match node::address(mem, document) {
         Value::HOLE => Text::from("about:blank"),
         address => text::whole(store, mem, address),

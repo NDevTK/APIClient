@@ -7,7 +7,9 @@ use crate::network::Given;
 use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
-use renderer_page::{Act, Area, Became, Changed, Choice, Key, Keys, Pages, Pointer, Visit, Window};
+use renderer_page::{
+    Act, Area, Became, Changed, Choice, Key, Keys, Pages, Pointer, TextPiece, Visit, Window,
+};
 use std::collections::VecDeque;
 
 /// Where a message comes from: `others::From` with its text.
@@ -30,10 +32,10 @@ pub enum Input {
         number: u32,
         finds: Box<dyn Finds>,
     },
-    /// The next piece of the text of a document of this number, or none behind the last: see `Pages::feed`.
+    /// Of the text of a document of this number: see `Pages::feed`.
     Reads {
         number: u32,
-        text: Option<String>,
+        text: TextPiece<String>,
     },
     /// The `about:blank` in this window, which one of the documents opened, has a number and is seen: see `Changed::Stands`.
     Stands {

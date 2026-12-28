@@ -19,8 +19,8 @@ use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
     Act, Answer, Asked, Changed, Comes, Destination, Ends, Filter, Happened, Heard, ImageFile,
-    Images, Key, Keys, Leaves, Noted, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit,
-    Wants, Window, picker,
+    Images, Key, Keys, Leaves, Load, Navigated, Noted, Pages, Played, Pointer, Reply, Rest, Says,
+    Sent, Sizes, TextPiece, Timing, Use, Visit, Wants, Window, picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -377,10 +377,17 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
         .iter()
         .map(|(name, value)| (!name.ends_with("-Only"), &value[..]))
         .collect();
+    let timing = Timing::default();
     let visit = Visit {
         encoding,
         status: 200,
         policies: &policies,
+        by: Navigated {
+            // The clock stands still while a page loads here, and no load takes no time.
+            lead: if name == "load-timing" { 5.0 } else { 0.0 },
+            timing: Some(&timing),
+            ..Navigated::default()
+        },
         ..Visit::of(&sources)
     };
     pages.open(&mut world, &visit);
@@ -404,6 +411,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 let part = parts.next().map(String::from_iter);
                 is_closed = part.is_none();
                 let part = part.map(|part| Value::name(store.name(&part).0));
+                let part = part.map_or(TextPiece::End(Sizes::default()), TextPiece::Text);
                 pages.feed(&mut world, 0, part);
             }
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
@@ -470,7 +478,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     if comes.is_last() {
                         sockets.open.retain(|open| *open != id);
                     }
-                    pages.hears(&mut world, id, &comes);
+                    pages.hears_with(&mut world, id, &comes, Some(&Load::default()));
                     continue;
                 }
                 let now = world.mem.get(Pages::path(&world)).time;
@@ -487,7 +495,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         coming.remove(&id);
                     }
                     pages.passes_to(&mut world, id, at);
-                    pages.hears(&mut world, id, &comes);
+                    pages.hears_with(&mut world, id, &comes, Some(&Load::default()));
                     continue;
                 }
                 if open.is_empty() && time.is_none() {
@@ -575,7 +583,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         }
                     };
                     pages.passes_to(&mut world, asked.id, at);
-                    pages.answer(&mut world, asked.id, asked.id, answer);
+                    let id = (asked.id, asked.id);
+                    pages.answer_with(&mut world, id, answer, Some(&Load::default()));
                 }
             }
             Rest::Done => {
@@ -1477,6 +1486,16 @@ fn addresses_are_resolved_as_in_chrome() {
 #[test]
 fn entries_are_told_as_in_chrome() {
     check("timeline");
+}
+
+#[test]
+fn what_a_page_loaded_is_kept_as_far_as_there_is_room() {
+    check("resource-buffer");
+}
+
+#[test]
+fn a_document_has_the_times_of_its_load() {
+    check("load-timing");
 }
 
 #[test]
