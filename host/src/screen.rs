@@ -43,6 +43,8 @@ pub struct Shown {
     pub is_panel_open: bool,
     /// The window has the whole screen, and the page all of it.
     pub is_full: bool,
+    /// It is a popup, whose page has nothing above it but its address.
+    pub is_popup: bool,
     /// Whether its process ended and is not started again by itself.
     pub is_panel_gone: bool,
     /// What the page asks the person.
@@ -147,6 +149,28 @@ pub fn panel_width(window: f64, wanted: Option<f64>) -> f64 {
     wanted.clamp(LEAST_WIDTH.min(most), most)
 }
 
+/// What the window has above its page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Above {
+    /// The tabs and the toolbar.
+    #[default]
+    Tabs,
+    /// The page's address.
+    Address,
+    /// It has the whole screen.
+    Nothing,
+}
+
+impl Shown {
+    pub fn above(&self) -> Above {
+        match (self.is_full, self.is_popup) {
+            (true, _) => Above::Nothing,
+            (false, true) => Above::Address,
+            (false, false) => Above::Tabs,
+        }
+    }
+}
+
 /// Where the parts of a window are, in its pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Parts {
@@ -162,11 +186,11 @@ pub struct Parts {
 }
 
 impl Parts {
-    /// Of a window whose panel the person gave this width. `is_full`: it has the whole screen, and neither the tabs nor the toolbar are seen.
+    /// Of a window whose panel the person gave this width.
     ///
     /// Residual. Not covered: Chrome's words on how to leave it, which stand over the page for a while. The next diff builds: them, over the page as a
     /// dialog is. Absence shows as: a person who does not know of F11.
-    pub fn of([width, height]: [u32; 2], scale: f64, wanted: Option<f64>, is_full: bool) -> Parts {
+    pub fn of([width, height]: [u32; 2], scale: f64, wanted: Option<f64>, above: Above) -> Parts {
         let panel = panel_width(f64::from(width) / scale, wanted) * scale;
         let line = (scale.round() as u32).max(1);
         let edge = (f64::from(width) - panel).round().max(0.0) as u32;
@@ -174,10 +198,7 @@ impl Parts {
             width,
             height,
             scale,
-            top: match is_full {
-                true => 0,
-                false => toolbar::height(scale).min(height),
-            },
+            top: toolbar::height(above, scale).min(height),
             edge: edge.saturating_sub(line),
             line,
         }
@@ -465,6 +486,7 @@ mod tests {
             refused: None,
             is_panel_open: true,
             is_full: false,
+            is_popup: false,
             is_panel_gone: false,
             zoom: 100,
             dialog: None,
@@ -478,7 +500,7 @@ mod tests {
 
     #[test]
     fn an_act_finds_what_it_is_on() {
-        let screen = Screen::of(&shown(), Parts::of([1200, 800], 1.0, None, false));
+        let screen = Screen::of(&shown(), Parts::of([1200, 800], 1.0, None, Above::Tabs));
         let bar = |x: f64| screen.at((x, 58.0));
         assert_eq!(bar(20.0), Some(Act::Back));
         assert_eq!(bar(300.0), Some(Act::Address));
@@ -498,7 +520,7 @@ mod tests {
     /// The panel's edge is where the panel begins, and is taken hold of below the toolbar alone.
     #[test]
     fn the_panel_has_an_edge() {
-        let parts = Parts::of([1200, 800], 1.0, Some(480.0), false);
+        let parts = Parts::of([1200, 800], 1.0, Some(480.0), Above::Tabs);
         let (page, panel) = (parts.page(true), parts.panel());
         assert_eq!((page.width, panel.left, panel.width), (719, 720, 480));
         assert_eq!((page.top, page.height), (panel.top, panel.height));
@@ -540,7 +562,7 @@ mod tests {
                 }),
                 ..shown()
             };
-            let screen = Screen::of(&shown, Parts::of(size, scale, None, false));
+            let screen = Screen::of(&shown, Parts::of(size, scale, None, Above::Tabs));
             let mut target = vec![0; (size[0] * size[1]) as usize];
             screen.paint(&mut target);
             screen.paint_over(&mut target, screen.parts.page(true));

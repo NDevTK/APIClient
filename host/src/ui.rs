@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
 
-use apiclient_messages::visit;
+use apiclient_messages::visit::{self, Bounds};
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::Waker;
 use apiclient_window::clipboard::Contents;
@@ -23,7 +23,7 @@ use crate::panel::ConfirmLink;
 use crate::picker::{Offer, Open, Picked};
 use crate::pointer::{Area, Pointer, PointerInput, PointerKind};
 use crate::quit_watch::{QuitWatch, Rests};
-use crate::screen::{Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
+use crate::screen::{Above, Act, MUTED, PAPER, Page, Parts, Screen, Shown, TabShown, panel_width};
 use crate::solving::{Hearer, Root};
 use crate::tab_strip_model::TabId;
 use crate::text_edit::Points;
@@ -87,6 +87,10 @@ pub struct Link {
     pub raise: Box<dyn Fn() + Send>,
     /// Gives it the whole screen, or as much as it had before.
     pub full_screen: Box<dyn Fn(bool) + Send>,
+    /// Has it stand there and be so large.
+    pub stands: Box<dyn Fn(Bounds) + Send>,
+    /// Gives it a title for the system's list of windows.
+    pub names: Box<dyn Fn(&str) + Send>,
     /// Closes it, or lets it go where the zone's thread is held.
     pub quit: Arc<QuitWatch>,
     pub acts: Receiver<PersonAct>,
@@ -134,6 +138,7 @@ pub struct Ui {
     places: [Place; 3],
     said: &'static str,
     parts: Parts,
+    above: Above,
     /// The window's size in its pixels.
     width: u32,
     height: u32,
@@ -172,8 +177,7 @@ const PLAIN: Cursor = Cursor::Named(CursorIcon::Default);
 pub fn ends(
     window: apiclient_window::Waker,
     rests: Arc<Rests>,
-    panel_width: Option<u32>,
-    is_panel_open: bool,
+    (panel_width, is_panel_open, is_popup): (Option<u32>, bool, bool),
 ) -> (Ui, Link, ConfirmLink) {
     let (tell, told) = std::sync::mpsc::channel();
     let (do_act, acts) = std::sync::mpsc::channel();
@@ -202,6 +206,10 @@ pub fn ends(
         places: [Place::default(); 3],
         said: "",
         parts: Parts::default(),
+        above: match is_popup {
+            true => Above::Address,
+            false => Above::Tabs,
+        },
         width: 0,
         height: 0,
         scale: 1.0,
@@ -233,6 +241,7 @@ pub fn ends(
     let (pictures, panels, titles, cursors) = (teller(), teller(), teller(), teller());
     let (goes, picks) = (teller(), teller());
     let (raises, fills) = (window.clone(), window.clone());
+    let (stands, names) = (window.clone(), window.clone());
     let (menus, drawn) = (teller(), teller());
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
@@ -247,6 +256,17 @@ pub fn ends(
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
         raise: Box::new(move || {
             raises.raise();
+        }),
+        stands: Box::new(move |to: Bounds| {
+            stands.stands(apiclient_window::Rect {
+                x: to.left.into(),
+                y: to.top.into(),
+                width: to.width.into(),
+                height: to.height.into(),
+            });
+        }),
+        names: Box::new(move |title| {
+            names.names(title);
         }),
         full_screen: Box::new(move |is_full| {
             fills.fills_screen(is_full);
@@ -326,8 +346,9 @@ impl Ui {
     }
 
     fn lay_out(&mut self, width: u32, height: u32) {
-        let is_full = self.shown.as_ref().is_some_and(|(shown, _)| shown.is_full);
-        let parts = Parts::of([width, height], self.scale, self.panel_width, is_full);
+        let shown = self.shown.as_ref();
+        self.above = shown.map_or(self.above, |(shown, _)| shown.above());
+        let parts = Parts::of([width, height], self.scale, self.panel_width, self.above);
         (self.width, self.height) = (width, height);
         if parts != self.parts {
             self.parts = parts;
