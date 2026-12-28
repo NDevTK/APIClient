@@ -43,8 +43,10 @@ if (send !== old) {
                       { stdio: "inherit", env: { ...process.env, APICLIENT_PUBGATE: `${send}:${n}` } });
   if (r.status !== 0 || remoteTip() !== send) die(`the push of ${send.slice(0, 9)} to ${branch} did not land`);
 }
-/* host-matrix.yml is run as the lane's branch holds it, so a change to its steps is what the run reads. */
-const at = kind === "--sandbox" ? branch : "main";
+/* host-matrix.yml is run as the lane's branch holds it, so a change to its steps is what the run reads, and so is another that the lane has changed.
+ * The others are run as main holds them, whose kept build every lane finds. */
+const changes = !ok("diff", "--quiet", `origin/main...${sha}`, "--", `.github/workflows/${workflow}.yml`);
+const at = kind === "--sandbox" || changes ? branch : "main";
 const inputs = { programs: { ref: sha, lane, beside_chrome: kind === "--chrome" }, tests: { ref: sha }, "host-matrix": { ref: sha, lane, part: "sandbox" } }[workflow];
 const r = spawnSync("gh", ["api", "-X", "POST", `repos/{owner}/{repo}/actions/workflows/${workflow}.yml/dispatches`, "-f", `ref=${at}`,
                            ...Object.entries(inputs).flatMap(([k, v]) => ["-f", `inputs[${k}]=${v}`])], { stdio: "inherit" });
