@@ -22,13 +22,14 @@ use renderer_layout::unit::LayoutUnit;
 pub use renderer_paint::Area as ScrollArea;
 use renderer_paint::Caret;
 use renderer_paint::{
-    Changing, Filled, Hole, Moving, Page, Painted, Painter, Scrolls, Seen, Selected, bar_colors,
+    Changing, Filled, Hole, Moving, NEAR, Page, Painted, Painter, Scrolls, Seen, Selected,
+    bar_colors,
 };
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
 use renderer_web::editing::{frame_selection, text_finder};
 use renderer_web::select::Answers;
-use renderer_web::sheets::Styled;
+pub use renderer_web::sheets::Styled;
 use renderer_web::{
     canvas, document, frames, member, node, picker, rendering, scheme, sheets, window,
 };
@@ -130,6 +131,8 @@ pub struct Motion {
     /// From where to where the window goes, and as `Further` has them.
     ends: [Point; 2],
     last: ([u32; 2], u32),
+    /// Where the window was, if what is far from there was left out.
+    painted_at: Option<Point>,
     /// See `Pages::beside`, and how many changes the page's own document had.
     beside: Shows,
     count: u32,
@@ -153,6 +156,8 @@ pub struct Painting {
     beside: Shows,
     count: u32,
     scrolled: u32,
+    /// See `Pages::takes`.
+    ahead: Option<Arc<Styled>>,
     /// See `One`: of the first of all.
     next: Option<f64>,
     motion: Option<Motion>,
@@ -226,7 +231,7 @@ impl One {
         let is_around =
             || !frames::is_initial(interpreter, mem) && scheme::is_around(interpreter, mem);
         let around = (self.within.is_some() || self.is_within).then(is_around);
-        let mut ends = [Point::default(); 2];
+        let (mut ends, mut at) = ([Point::default(); 2], Point::default());
         let chosen = selected::ends(interpreter, mem, self.document);
         let found = text_finder::parts(interpreter, mem);
         let caret = frame_selection::caret(interpreter, mem);
@@ -318,7 +323,7 @@ impl One {
                         (scheme::within(&style, styled.schemes), style.zoom)
                     };
                     let schemes = painted.holes.iter().map(around).collect();
-                    ends = window.ends();
+                    (ends, at) = (window.ends(), window.at);
                     let areas = painted.areas.iter().filter(|area| is_open(&view, area.of));
                     self.shows = Some(Picture {
                         areas: areas.cloned().collect(),
@@ -358,6 +363,7 @@ impl One {
                 scrolls: std::mem::take(&mut shows.painted.scrolls),
                 caret: caret.map(|group| (group, blink, blink.at(now).0)),
                 ends,
+                painted_at: shows.painted.is_part.then_some(at),
                 last: (shows.scrolled, shows.wheels),
                 beside: Shows::default(),
                 count: 0,
@@ -467,6 +473,12 @@ impl Pages<'_> {
         self.at_root(world, number, shows)?
     }
 
+    /// The page goes on from the styles and the boxes that a picture of it made, unless it has made its own: the next picture then makes no more
+    /// than what changed since.
+    pub fn takes(&mut self, world: &mut World, number: u32, ahead: &Arc<Styled>) {
+        self.at_root(world, number, |_, mem| sheets::takes(mem, ahead));
+    }
+
     /// Goes on with the picture of a document. Ready with none where a font comes first, or where there is none at all.
     pub fn paint(
         &mut self,
@@ -521,6 +533,13 @@ impl Motion {
         if is_scrolled {
             let at = boxes::scrolled_at(interpreter, mem);
             let window = at(document);
+            let far = |was: Point| {
+                let gone = [0, 1].map(|axis: usize| (window[axis] - was[axis]).pixels().abs());
+                gone.iter().any(|by| *by > NEAR / 2.0)
+            };
+            if motion.painted_at.is_some_and(far) {
+                return None;
+            }
             let [first, end] = motion.ends;
             last.0 = [0, 1].map(|axis: usize| {
                 whole(window[axis].max(first[axis]).min(end[axis]) - first[axis])
@@ -627,6 +646,10 @@ impl Painting {
                 ..motion
             });
             if own == 0 {
+                let document = window::document(interpreter, mem);
+                let is_same = Changes::count(mem, document) == painting.count;
+                let styled = motion.as_ref().map(|motion| motion.styled.clone());
+                painting.ahead = styled.filter(|of| is_same && of.boxes.is_whole());
                 painting.motion = motion;
             } else if one.next.is_some() {
                 // What moves in a frame has the page painted.
@@ -636,6 +659,11 @@ impl Painting {
         }
         painting.parts.painted.turn();
         Poll::Ready(painting.whole())
+    }
+
+    /// The styles and boxes that it made of the document as it was when it began, where nothing was another since.
+    pub fn ahead(&mut self) -> Option<Arc<Styled>> {
+        self.ahead.take()
     }
 
     /// How many milliseconds after what it shows something of that is another by an animation alone, and what the pictures up to another

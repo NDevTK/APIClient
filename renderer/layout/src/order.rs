@@ -9,15 +9,16 @@ use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Sho
 use crate::outline::is_ringed;
 use crate::place::{Area, Laid, Within, scrolls_to};
 use crate::shape;
-use crate::stacking::{fact, is, is_decorated, is_out, stacks};
+use crate::stacking::{fact, is, is_decorated, is_out, shows_far, stacks};
 use crate::store::BoxId;
 use crate::style::{BoxStyle, Overflow, Position};
 use crate::tree::{Content, Inline, Item, Shown, ShownId};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
+use renderer_content::store::Name;
 use renderer_css::transform::{self, Flat};
-use renderer_dom::{Node, raised};
+use renderer_dom::{Node, Tree, raised};
 use renderer_heap::Ref;
 use std::collections::HashMap;
 use std::ops::{Index, Range};
@@ -329,11 +330,12 @@ pub enum Positioned {
     Context(Unit),
 }
 
-/// A stacking context.
+/// A stacking context, or what a span has of one.
 #[derive(Default, Debug)]
 pub struct Context {
-    /// The first is that of its own box.
+    /// The first is that of its own box, or what the group around a span has of that.
     pub groups: Vec<Group>,
+    is_span: bool,
     /// With the level of each, in the order of the levels and then of the tree.
     pub positioned: Vec<(i32, Positioned)>,
 }
@@ -409,7 +411,7 @@ impl Walk {
     pub fn new(root: Unit) -> Walk {
         let context = Context {
             groups: vec![Group::default()],
-            positioned: Vec::new(),
+            ..Context::default()
         };
         Walk {
             context,
@@ -840,20 +842,23 @@ struct Mark {
     blocks: usize,
     contents: usize,
     outlines: usize,
-    others: [usize; 10],
+    groups: usize,
+    others: [usize; 9],
 }
 
 impl Walk {
     fn mark(&self, found: &Found, group: u32) -> Mark {
-        let Context { groups, positioned } = &self.context;
+        let Context {
+            groups, positioned, ..
+        } = &self.context;
         let own = &groups[group as usize];
         Mark {
             blocks: own.blocks.len(),
             contents: own.contents.len(),
             outlines: own.outlines.len(),
+            groups: groups.len(),
             others: [
                 own.floats.len(),
-                groups.len(),
                 positioned.len(),
                 found.transforms.len(),
                 found.clips.len(),
@@ -866,7 +871,7 @@ impl Walk {
         }
     }
 
-    /// Makes a span of a box and all in it, if there is nothing of it but what stands in the rows of its group.
+    /// Makes a span of a box and all in it, if there is nothing of it but what stands in the rows of its group and in groups in these.
     fn ends_span(
         &mut self,
         laid: Laid<'_>,
@@ -878,6 +883,7 @@ impl Walk {
         if self.mark(found, group).others != was.others {
             return;
         }
+        let inside = self.context.groups.split_off(was.groups);
         let own = &mut self.context.groups[group as usize];
         let rows = Group {
             blocks: own.blocks.split_off(was.blocks),
@@ -885,12 +891,29 @@ impl Walk {
             outlines: own.outlines.split_off(was.outlines),
             floats: Vec::new(),
         };
-        let size = rows.blocks.iter().map(|of| match of {
+        let mut groups = vec![rows];
+        groups.extend(inside);
+        let to = |of: u32| of - was.groups as u32 + 1;
+        groups.iter_mut().for_each(|group| group.renumber(to));
+        let blocks = groups.iter().flat_map(|group| &group.blocks);
+        let size = blocks.map(|of| match of {
             Block::Span(span) => span.size,
             _ => 1,
         });
         let size = size.sum();
-        let span = Rc::new(Span { unit, rows, size });
+        let context = Rc::new(Context {
+            groups,
+            is_span: true,
+            ..Context::default()
+        });
+        let is_asked = size <= Span::LARGEST;
+        let area = is_asked.then(|| context.area(laid, unit)).flatten();
+        let span = Rc::new(Span {
+            unit,
+            context,
+            size,
+            area,
+        });
         own.has_span(&span);
         let spans = spans.expect("it began with them");
         spans.put(laid, span);
@@ -898,8 +921,26 @@ impl Walk {
 }
 
 impl Group {
+    /// Has the groups that it names have other numbers.
+    fn renumber(&mut self, to: impl Fn(u32) -> u32) {
+        self.floats.iter_mut().for_each(|of| *of = to(*of));
+        for contents in &mut self.contents {
+            match contents {
+                Contents::Item(of) => *of = to(*of),
+                Contents::Lines(lines) => {
+                    for (_, atomic) in &mut lines.atomics {
+                        if let Atomic::Group(of) = atomic {
+                            *of = to(*of);
+                        }
+                    }
+                }
+                Contents::Whole(_) | Contents::Span(_) => {}
+            }
+        }
+    }
+
     fn has_span(&mut self, span: &Rc<Span>) {
-        let Span { rows, .. } = &**span;
+        let rows = &span.context.groups[0];
         if !rows.blocks.is_empty() {
             self.blocks.push(Block::Span(span.clone()));
         }
@@ -912,18 +953,56 @@ impl Group {
     }
 }
 
-/// A block and all that is in its flow, where nothing in it floats, is positioned, scrolls, cuts or makes a context: what it has in each row
-/// of the group around it. It is the same one in the next walk as long as nothing in it changes.
+/// A block and all that is in it, where nothing in it floats in the flow around it, is positioned, scrolls, cuts or makes a context: what it
+/// has in each row of the group around it, and the groups in these. It is the same one in the next walk as long as nothing in it changes.
 #[derive(Debug)]
 pub struct Span {
     pub unit: Unit,
-    rows: Group,
+    context: Rc<Context>,
     size: usize,
+    /// From where to where it goes, but for what is drawn a little beyond the boxes. None where it may go far, or has what shows another
+    /// document.
+    area: Option<[Point; 2]>,
 }
 
 impl Span {
     /// So many boxes at most are asked for as one: a change in one has all of them looked at.
     const LARGEST: usize = 256;
+
+    /// Whether nothing of it is so near to a window at this corner of the page: Blink's "cull rect".
+    pub fn is_beyond(&self, [corner, size]: Area, near: LayoutUnit) -> bool {
+        self.area.is_some_and(|[from, to]| {
+            [0, 1].iter().any(|axis: &usize| {
+                to[*axis] < corner[*axis] - near || from[*axis] > corner[*axis] + size[*axis] + near
+            })
+        })
+    }
+}
+
+impl Context {
+    /// See `Span::area`.
+    fn area(&self, laid: Laid<'_>, unit: Unit) -> Option<[Point; 2]> {
+        let holds = |of: Unit| {
+            let of = laid.mem.get(of.shown(laid).of).name();
+            let all = [Name::IFRAME, Name::OBJECT, Name::EMBED, Name::FRAME];
+            of.is_html() && all.contains(&of.local())
+        };
+        let is_near = |group: &Group| {
+            let blocks = group.blocks.iter().all(|of| match of {
+                Block::Own(of) | Block::Rules(of) => !shows_far(laid, of.shown),
+                Block::Span(span) => span.area.is_some(),
+            });
+            blocks
+                && group.contents.iter().all(|of| match of {
+                    Contents::Whole(of) => !holds(*of),
+                    Contents::Span(span) => span.area.is_some(),
+                    Contents::Lines(_) | Contents::Item(_) => true,
+                })
+        };
+        let all = unit.fragment(laid).whole();
+        let area = || [all.from, all.to].map(|of| moved(unit.at, of));
+        self.groups.iter().all(is_near).then(area)
+    }
 }
 
 /// The spans of a page and its frames, from one walk to the next.
@@ -1319,25 +1398,19 @@ pub struct PieceOf<'a> {
 
 /// Where what is next is from.
 #[derive(Clone)]
-enum Row {
-    Group(Rc<Context>, u32),
-    Span(Rc<Span>),
+struct Row {
+    context: Rc<Context>,
+    group: u32,
 }
 
 impl Row {
     fn group(&self) -> &Group {
-        match self {
-            Row::Group(context, group) => &context.groups[*group as usize],
-            Row::Span(span) => &span.rows,
-        }
+        &self.context.groups[self.group as usize]
     }
 
-    /// That whose other groups are named in it.
-    fn context(&self) -> Rc<Context> {
-        match self {
-            Row::Group(context, _) => context.clone(),
-            Row::Span(_) => unreachable!("nothing in a span has a group of its own"),
-        }
+    fn of_span(span: &Span) -> Row {
+        let context = span.context.clone();
+        Row { context, group: 0 }
     }
 }
 
@@ -1514,7 +1587,7 @@ impl Order {
                     Block::Own(unit) => eye.block(laid, &self.found, unit),
                     Block::Rules(unit) => eye.rules(laid, unit),
                     Block::Span(span) => {
-                        let count = span.rows.blocks.len();
+                        let count = span.context.groups[0].blocks.len();
                         self.span(laid, (&span, false), eye, |row| Task::Blocks(row, 0..count));
                     }
                 }
@@ -1541,7 +1614,9 @@ impl Order {
                 self.tasks.push(Task::Outlines(row, outline + 1));
                 match of {
                     Outlined::One(of) => eye.outline(laid, of, work),
-                    Outlined::Span(span) => self.tasks.push(Task::Outlines(Row::Span(span), 0)),
+                    Outlined::Span(span) => {
+                        self.tasks.push(Task::Outlines(Row::of_span(&span), 0));
+                    }
                 }
             }
             Task::Positioned(context, mut range) => {
@@ -1571,7 +1646,7 @@ impl Order {
                         return match others {
                             Contents::Lines(_) => unreachable!("they were met above"),
                             Contents::Whole(unit) => eye.whole(laid, &self.found, *unit),
-                            Contents::Item(item) => self.group(row.context(), *item),
+                            Contents::Item(item) => self.group(row.context.clone(), *item),
                             Contents::Span(span) => {
                                 self.span(laid, (span, true), eye, |row| {
                                     Task::Lines(row, [0; 3], false)
@@ -1586,10 +1661,8 @@ impl Order {
                 let is_first = [line, piece] == [0; 2] && own.unit.part.is_none();
                 // Those of a box that is painted by itself are no more than the box, which Chrome 159 hits last of all.
                 let is_apart = || {
-                    let first = match &row {
-                        Row::Group(context, _) => context.groups[0].blocks.first(),
-                        Row::Span(_) => None,
-                    };
+                    let of = &row.context;
+                    let first = of.groups[0].blocks.first().filter(|_| !of.is_span);
                     let of = |block: &Block| matches!(block, Block::Own(of) if of.shown == own.unit.shown);
                     own.unit.style(laid).position != Position::Static || first.is_some_and(of)
                 };
@@ -1664,7 +1737,7 @@ impl Order {
             }
             self.tasks.push(Task::SpanEnds);
         }
-        self.tasks.push(next(Row::Span(span.clone())));
+        self.tasks.push(next(Row::of_span(span)));
     }
 
     fn piece(
@@ -1685,7 +1758,7 @@ impl Order {
             let atomic = own.atomics.iter().find(|(item, _)| *item == piece.item);
             // One that is out of the flow may stand in another column.
             if let Some((_, Atomic::Group(group))) = atomic.copied() {
-                self.group(row.context(), group);
+                self.group(row.context.clone(), group);
             }
             return;
         }
@@ -1702,7 +1775,10 @@ impl Order {
     fn begin(&mut self, context: Rc<Context>) {
         let below = context.positioned.partition_point(|(level, _)| *level < 0);
         let (blocks, all) = (context.groups[0].blocks.len(), context.positioned.len());
-        let row = Row::Group(context.clone(), 0);
+        let row = Row {
+            context: context.clone(),
+            group: 0,
+        };
         self.tasks.extend([
             Task::Positioned(context.clone(), below..all),
             Task::Outlines(row.clone(), 0),
@@ -1716,7 +1792,10 @@ impl Order {
     }
 
     fn group(&mut self, context: Rc<Context>, group: u32) {
-        let row = Row::Group(context.clone(), group);
+        let row = Row {
+            context: context.clone(),
+            group,
+        };
         let blocks = row.group().blocks.len();
         self.tasks.extend([
             Task::Outlines(row.clone(), 0),

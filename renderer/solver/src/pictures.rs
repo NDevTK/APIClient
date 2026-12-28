@@ -5,8 +5,9 @@ use crate::explorer::Explorer;
 use renderer_base::Work;
 use renderer_faces::Shared;
 use renderer_heap::Root;
-use renderer_page::picture::{Further, Motion, Painting, Parts, Picture, Shows};
+use renderer_page::picture::{Further, Motion, Painting, Parts, Picture, Shows, Styled};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::task::Poll;
 
 /// How much more work than a picture took the page does before it has another while it does not rest: a load is made a fifth longer by its
@@ -52,6 +53,8 @@ struct Pictured {
     /// What its next pictures are made of as long as nothing else changes it, and the last of these, which nobody has yet.
     motion: Option<Motion>,
     moved: Option<(f64, Further)>,
+    /// What the page has of the last one: see `Pages::takes`.
+    ahead: Option<Arc<Styled>>,
 }
 
 /// What the visit shows now.
@@ -82,6 +85,7 @@ impl Default for Pictured {
             parts: Parts::default(),
             motion: None,
             moved: None,
+            ahead: None,
         }
     }
 }
@@ -111,7 +115,7 @@ impl Pictures {
 impl Pictured {
     fn let_go(&mut self) {
         (self.now, self.next, self.seen) = (None, None, None);
-        self.motion = None;
+        (self.motion, self.ahead) = (None, None);
     }
 
     /// When what moves in the picture that the window has last has a frame, as long as the window takes any.
@@ -228,6 +232,10 @@ impl Explorer<'_> {
     }
 
     fn document_shows(&mut self, number: u32, work: u64) {
+        let ahead = self.pictured(number).and_then(|of| of.ahead.take());
+        if let Some(ahead) = ahead {
+            self.pages.takes(&mut self.world, number, &ahead);
+        }
         let shows = self.pages.shows(&mut self.world, number);
         let at = self.since();
         let Some(pictures) = self.pictured(number) else {
@@ -289,6 +297,7 @@ impl Explorer<'_> {
         pictures.parts = std::mem::take(&mut painting.parts);
         match step {
             Poll::Ready(Some(picture)) => {
+                pictures.ahead = painting.ahead();
                 let (later, motion) = painting.moves();
                 pictures.moves = later.map(|later| frame_at(at, later));
                 pictures.motion = motion;
