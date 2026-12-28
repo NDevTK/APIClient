@@ -384,6 +384,12 @@ impl<'s> Pages<'s> {
         self.stands(world, path, top);
     }
 
+    /// Whether the document in this window has yet to hear that it goes, before the next one comes with [`Pages::joins`].
+    pub fn is_retiring(&self, world: &World, window: u32) -> bool {
+        let frame = others::find(&self.interpreter, &world.mem, window);
+        frame.is_some_and(|frame| frames::is_retiring(&world.mem, frame))
+    }
+
     /// Another document of the page's origin comes into the window of the number `window`, whose container is in another renderer. `number`: see
     /// [`Sent::document`]. Its text comes as that of the first, with [`Pages::feed`], and a picture is there at once. Nothing where that window is
     /// gone.
