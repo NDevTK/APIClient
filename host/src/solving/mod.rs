@@ -1754,6 +1754,21 @@ impl Solving {
         is_taken
     }
 
+    /// Whether something that was done to a page may still lead to what the zone has not heard of.
+    pub fn is_behind(&self, id: PageId) -> bool {
+        /// What is due so soon, in milliseconds, belongs to what was done: a click goes on in tasks and in the next frame.
+        const SOON: u32 = 50;
+        let is_open = |page: &Visited| {
+            let works = page.visit.as_ref().is_some_and(|visit| match visit.state {
+                State::Runs | State::Rests(Waits::Paths) => true,
+                State::Rests(Waits::Time { at }) => at <= page.at(Instant::now()) + SOON,
+                _ => false,
+            });
+            works || page.visit.is_some() && !page.acts.is_empty()
+        };
+        !self.has_taken(id) || self.pages.get(&id).is_some_and(is_open)
+    }
+
     /// Whether the page has rested behind all that was done to it.
     pub fn has_taken(&self, id: PageId) -> bool {
         let page = self.pages.get(&id);

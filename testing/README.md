@@ -24,6 +24,9 @@ node testing/window_native.mjs --host out/apiclient-host
 `testing/window_acts_native.mjs` has a row for each act of docs/spec/host.md "What a person does in the window", on a page of its own each. A
 row that does not hold yet says with `lacks` what is missing, and fails once it holds, so who builds it takes the word away.
 
+`testing/window_sends_native.mjs` finds a request of the solver panel by the filter, opens it, writes a value into its Send form, takes the send
+back once and confirms it once, and compares what the server was asked with that.
+
 `testing/window_tabs_native.mjs` does the same with several pages in one window: it opens, switches, moves and closes them, and looks which one
 stands before the person, what the server was asked and what each page knows of whether it is seen.
 

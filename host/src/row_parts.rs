@@ -1,7 +1,7 @@
 //! What a row of a request shows at a glance: each part of it that has a name with one value that can be sent there, and what an attacker can
 //! do with it. The detail (record_detail.rs) has every value and what each has to be.
 
-use apiclient_view::endpoint::{Basis, GroupRow, ObservedRow};
+use apiclient_view::endpoint::{Basis, GroupParam, GroupRow, ObservedRow};
 use apiclient_view::surface::{ApiRow, PartKind, RecordClass};
 
 use crate::panel_state::{Attack, Field};
@@ -20,7 +20,11 @@ fn joined(all: impl Iterator<Item = Field>) -> Vec<Field> {
             None => one.push(field),
             Some(held) => {
                 held.is_attackers |= field.is_attackers;
-                held.example = held.example.take().or(field.example);
+                // One that somebody has is a better example.
+                if held.example.is_none() || held.is_made && field.example.is_some() {
+                    (held.example, held.is_made) = (field.example, field.is_made);
+                    (held.is_open, held.is_left_out) = (field.is_open, field.is_left_out);
+                }
             }
         }
     }
@@ -36,14 +40,20 @@ fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator
     let filled = filled.map(|field| Field {
         part: field.part,
         name: field.name,
-        example: field.value,
+        example: field.value.filter(|_| !field.is_left_out),
         is_attackers: field.attacker,
+        is_made: field.is_made,
+        is_open: field.is_open,
+        is_left_out: field.is_left_out,
     });
     filled.chain(fixed.into_iter().map(|name| Field {
         part: "body",
         name,
         example: Some("a file or bytes".to_owned()),
         is_attackers: false,
+        is_made: false,
+        is_open: false,
+        is_left_out: false,
     }))
 }
 
@@ -68,6 +78,9 @@ fn marked(mut fields: Vec<Field>, records: &[&ApiRow]) -> Vec<Field> {
             name: String::new(),
             example: None,
             is_attackers: true,
+            is_made: false,
+            is_open: false,
+            is_left_out: false,
         };
         fields.insert(
             at.unwrap_or(if part == "body" { fields.len() } else { 0 }),
@@ -95,17 +108,36 @@ pub fn endpoint(g: &GroupRow, records: &[&ApiRow], observed: &[&ObservedRow]) ->
         .filter(|(_, field)| field.is_attackers)
         .filter_map(|(k, _)| computed.get(k).or(computed.last()).copied())
         .collect();
-    let path = g.params.iter().map(|p| Field {
-        part: "path",
-        name: p.name.clone(),
-        example: p.values.first().cloned(),
-        is_attackers: attackers.contains(&p.name.as_str()),
+    // Where no path had a value, what stands for one in a record of it.
+    let stands = |of: &GroupParam| {
+        let at = computed.iter().position(|name| *name == of.name)?;
+        let mut all = own.iter().filter_map(|fields| {
+            let mut fields = fields.iter().filter(|field| is_path(field));
+            fields.nth(at)?.example.clone()
+        });
+        all.next()
+    };
+    let path = g.params.iter().map(|p| {
+        let example = p.values.first().cloned().or_else(|| stands(p));
+        Field {
+            part: "path",
+            name: p.name.clone(),
+            is_attackers: attackers.contains(&p.name.as_str()),
+            is_made: p.values.is_empty() && example.is_some(),
+            example,
+            is_open: false,
+            is_left_out: false,
+        }
     });
+    let path: Vec<Field> = path.collect();
     // What the page itself sent is the best example of a part.
     let rest = observed.iter().flat_map(|o| sent(o));
     let rest = rest.chain(own.into_iter().flatten());
     let is_part = |field: &Field| !is_path(field) && !field.name.is_empty();
-    marked(joined(path.chain(rest.filter(is_part))), records)
+    marked(
+        joined(path.into_iter().chain(rest.filter(is_part))),
+        records,
+    )
 }
 
 /// `a`, `b` and `c`.

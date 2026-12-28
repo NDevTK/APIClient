@@ -1,14 +1,15 @@
-//! What the paths to a record were asked, in words, for its detail (record_detail.rs): the questions in the order that they were asked, each
-//! with the text that the path had there, and behind them the longer texts that they name, once each.
+//! What the paths to a record were asked, in words, for its detail (record_detail.rs): the questions that decide in the order that they were
+//! asked, each with the text that the path had there, and the others where the person asks for them; and behind them the longer texts that they name, once each.
 
 use std::sync::Arc;
 
 use apiclient_view::asked::{At, From, Question, Trail, What, Words};
 
 use crate::plain_words;
-use crate::record_detail::{Lines, Tone};
+use crate::record_detail::{Act, Lines, Tone};
+use crate::record_row::counted;
 
-/// So many questions are shown at most, the last ones: a renderer chooses how many it states.
+/// So many questions of each kind are shown at most, the last ones: a renderer chooses how many it states.
 const SHOWN: usize = 100;
 /// So many characters of a text are shown in a question, and of a longer one behind them.
 const IN_LINE: usize = 160;
@@ -121,20 +122,49 @@ fn named(of: &Question) -> impl Iterator<Item = &Words> {
     of.example.iter().chain(what)
 }
 
-pub fn lines(l: &mut Lines, asked: &Trail, origin: &str) {
-    let mut last: Vec<&Question> = asked.questions().take(SHOWN).collect();
-    if last.is_empty() {
+/// How a path to a record is told: its questions, those of them that decide whether it comes to that record or what that says, and whether the
+/// person has the others opened.
+pub struct Told<'a> {
+    pub asked: &'a Trail,
+    pub decides: &'a dyn Fn(&Question) -> bool,
+    pub is_opened: bool,
+}
+
+pub fn lines(l: &mut Lines, of: &Told<'_>, origin: &str) {
+    let Told {
+        asked,
+        decides,
+        is_opened,
+    } = *of;
+    if asked.count() == 0 {
         return;
     }
-    last.reverse();
-    let before = asked.count() - last.len();
+    let (own, rest): (Vec<_>, Vec<_>) = asked.questions().partition(|of| decides(of));
     l.heading("What the page asks first");
-    if before > 0 {
-        l.field("", &format!("{before} more before these"));
+    let mut last: Vec<&Question> = Vec::new();
+    let tells = |l: &mut Lines, all: &[&'_ Question]| {
+        let before = all.len().saturating_sub(SHOWN);
+        if before > 0 {
+            l.field("", &format!("{before} more before these"));
+        }
+        for (at, of) in all[..all.len() - before].iter().rev().enumerate() {
+            let number = (before + at + 1).to_string();
+            l.acting(&number, &said(of, origin), Tone::Plain, None);
+        }
+        all.len() - before
+    };
+    let shown = tells(l, &own);
+    last.extend(&own[..shown]);
+    if own.is_empty() {
+        l.field("", "nothing that was seen to turn this request on or off");
     }
-    for (at, of) in last.iter().enumerate() {
-        let number = (before + at + 1).to_string();
-        l.acting(&number, &said(of, origin), Tone::Plain, None);
+    if !rest.is_empty() {
+        let count = counted(rest.len() as u64, "other question");
+        l.link("", &format!("{count} on the way"), Act::Questions);
+        if is_opened {
+            let shown = tells(l, &rest);
+            last.extend(&rest[..shown]);
+        }
     }
     let mut behind: Vec<(&Arc<str>, String)> = Vec::new();
     for of in &last {
@@ -197,7 +227,12 @@ mod tests {
 
     fn shown(asked: &Trail) -> Vec<(String, String)> {
         let mut l = Lines::default();
-        lines(&mut l, asked, "https://a.test");
+        let of = Told {
+            asked,
+            decides: &|_| true,
+            is_opened: false,
+        };
+        lines(&mut l, &of, "https://a.test");
         let of = l.0.into_iter();
         of.map(|line| (line.label, line.value)).collect()
     }

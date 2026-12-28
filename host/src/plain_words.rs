@@ -2,7 +2,7 @@
 //! every tab. The renderer's own name of a source stands wherever this table does not know it.
 
 use apiclient_view::surface::{InputClass, Provenance, RequestPart};
-use apiclient_view::unknown::{How, Unknown};
+use apiclient_view::unknown::{How, Span, Stands, Unknown, Why};
 
 /// How the solver came to know a record.
 pub fn provenance(p: Provenance) -> &'static str {
@@ -194,6 +194,40 @@ pub fn unknown(of: &Unknown, origin: &str) -> String {
     match all.is_empty() {
         true => "computed by the page's code".to_owned(),
         false => all.join(", and "),
+    }
+}
+
+/// Why a value stands for one that is not known.
+fn stands(why: &Why) -> String {
+    match why {
+        Why::Elsewhere(said) => format!("as in {said}"),
+        Why::Asked => "the page compares it with this".to_owned(),
+        Why::Page(place) => format!("the page's code has it at {place}"),
+        Why::Server(None) => "it stands for an identifier that the server gives".to_owned(),
+        Why::Server(Some(lists)) => {
+            format!("it stands for an identifier that the server gives: {lists} lists them")
+        }
+        Why::Made => "made up, to be replaced".to_owned(),
+    }
+}
+
+/// What is known of an object that the page's code is given whole.
+pub const OPEN: &str = "an object that the caller makes; its fields are not known";
+/// The same of one of which some fields are known.
+pub const MORE: &str = "and more that the caller makes";
+
+/// What becomes of a parameter that the page sends only where it has one.
+pub const LEFT_OUT: &str = "left out, as by the page where it has none";
+
+/// Where a value comes from, and why that stands for it where it is not known.
+pub fn from_and_why(from: String, spans: &[Span]) -> String {
+    with_why(from, spans.iter().find_map(|of| of.stands.as_ref()))
+}
+
+pub fn with_why(from: String, of: Option<&Stands>) -> String {
+    match of {
+        Some(of) => format!("{from}; {}", stands(&of.why)),
+        None => from,
     }
 }
 
