@@ -47,6 +47,22 @@ pub fn blur(tile: &mut Tile, [across, down]: &[Blur; 2]) {
     }
 }
 
+/// The same of how much there is of each pixel alone.
+fn blur_cover(cover: &mut Vec<u8>, width: usize, [across, down]: &[Blur; 2]) {
+    if cover.is_empty() {
+        return;
+    }
+    if let Some(across) = &across.0 {
+        let height = cover.len() / width;
+        let mut turned = gauss::turned(cover, width);
+        gauss::down(across, &mut turned, height);
+        gauss::turn(&turned, height, cover);
+    }
+    if let Some(down) = &down.0 {
+        gauss::down(down, cover, width);
+    }
+}
+
 /// How many whole pixels something is moved by, and what is left: none where that is next to nothing.
 pub fn apart(by: [f32; 2]) -> ([i32; 2], [f32; 2]) {
     const LEAST: f32 = 1e-3;
@@ -64,32 +80,37 @@ pub fn shadow(
     of: &[Blur; 2],
     [r, g, b, alpha]: [f32; 4],
 ) -> Vec<Pixel> {
-    let mut cover = tile.clone();
-    colors.run(&mut cover);
-    blur(&mut cover, of);
     let (width, height) = (tile.area.width(), tile.area.height());
+    let mut cover: Vec<u8> = tile
+        .pixels
+        .iter()
+        .map(|pixel| (colors.of(*pixel)[3] + 0.5) as u8)
+        .collect();
+    blur_cover(&mut cover, width as usize, of);
     let own = [r, g, b, 1.0].map(|v| v * 255.0);
     let seen = |x: i32, y: i32| {
         if !(0..width).contains(&x) || !(0..height).contains(&y) {
-            return 0.0;
+            return 0;
         }
-        f32::from(cover.pixels[y as usize * width as usize + x as usize][3])
+        cover[y as usize * width as usize + x as usize]
     };
     let ([x, y], [across, down]) = apart(by);
     // Beside a whole number of pixels each is of those that it is between.
     let is_even = across == 0.0 && down == 0.0;
-    let one = |(x, y): (i32, i32)| {
-        let cover = match is_even {
-            true => seen(x, y),
-            false => {
-                let row = |y| seen(x, y) * (1.0 - across) + seen(x - 1, y) * across;
-                row(y) * (1.0 - down) + row(y - 1) * down
-            }
-        };
+    let covered = |cover: f32| {
         let cover = alpha * cover / 255.0;
         own.map(|v| (v * cover + 0.5) as u8)
     };
     let places = (0..height).flat_map(|down| (0..width).map(move |across| (across - x, down - y)));
+    if is_even {
+        let all: [Pixel; 256] = std::array::from_fn(|cover| covered(cover as f32));
+        return places.map(|(x, y)| all[usize::from(seen(x, y))]).collect();
+    }
+    let one = |(x, y): (i32, i32)| {
+        let seen = |x, y| f32::from(seen(x, y));
+        let row = |y| seen(x, y) * (1.0 - across) + seen(x - 1, y) * across;
+        covered(row(y) * (1.0 - down) + row(y - 1) * down)
+    };
     places.map(one).collect()
 }
 
