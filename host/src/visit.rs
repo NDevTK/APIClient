@@ -23,6 +23,7 @@ use crate::fetch::{
     is_attachment, isomorphic, origin_of_url, stated_policy,
 };
 use crate::opener_policy;
+use crate::page_leave::Whose;
 
 /// The name of the document at the root of the person's page.
 const ROOT: &str = "p1";
@@ -35,8 +36,8 @@ pub struct To<'a> {
     /// The document that asked, now or when the entry was made: HTML §7.4.1.2 "initiator origin" and "request referrer". None for
     /// an address that the person named.
     pub by: Option<&'a DocumentRecord>,
-    /// Whether the person does it now, and no page by itself.
-    pub is_person: bool,
+    /// Who does it now.
+    pub whose: Whose,
     pub form: Option<Form>,
 }
 
@@ -83,23 +84,23 @@ pub fn request(to: To<'_>) -> FetchRequest {
             None => Body::None,
         },
         body: form.body,
-        provenance: match to.is_person {
-            true => Reach::Observed,
-            false => Reach::Derived,
+        provenance: match to.whose {
+            Whose::Person => Reach::Observed,
+            Whose::Page { .. } => Reach::Derived,
         },
         pinned: Pinned::Unpinned,
         driven: Driven::Undriven,
         address: Bytes::Concrete,
-        actor: match to.is_person {
-            true => Actor::Tool,
-            false => Actor::Page,
+        actor: match to.whose {
+            Whose::Person => Actor::Tool,
+            Whose::Page { .. } => Actor::Page,
         },
         use_cors_preflight: false,
         integrity: String::new(),
         not_before: Instant::now(),
         is_behind: false,
         client: to.by.cloned(),
-        user_activation: to.is_person,
+        user_activation: to.whose != Whose::Page { is_active: false },
         asker: Role::Person.into(),
         asks_redirects: false,
         is_prefetch: false,
@@ -115,7 +116,7 @@ pub fn file(address: &str, by: &DocumentRecord, is_own: bool) -> FetchRequest {
         address,
         cache_mode: CacheMode::Default,
         by: Some(by),
-        is_person: false,
+        whose: Whose::Page { is_active: false },
         form: None,
     });
     FetchRequest {

@@ -2935,7 +2935,7 @@ pub(crate) mod tests {
             address,
             cache_mode: CacheMode::Default,
             by: None,
-            is_person: true,
+            whose: crate::page_leave::Whose::Person,
             form: None,
         })
     }
