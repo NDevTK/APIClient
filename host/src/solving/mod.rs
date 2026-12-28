@@ -50,8 +50,10 @@ use csp::sandbox::Flags;
 use fetch_metadata::Origin;
 use url::Url;
 
+use crate::embedder_policy;
 use crate::fetch::{
-    DocumentRecord, FetchId, Outcome, Response, ZoneFetch, serialized_origin, stated_policy,
+    DocumentRecord, FetchId, Outcome, Response, ZoneFetch, origin_of_url, serialized_origin,
+    stated_policy,
 };
 use crate::font_service;
 use crate::page_view::{self, Picture, Sees};
@@ -633,12 +635,15 @@ impl Worker {
             return None;
         }
         // HTML §7.1.6 Policy containers: one of its own, from its response.
-        let (address, policy, stated) = match &answer {
+        let (address, policy, stated, embedder) = match &answer {
             Answer::Reply(reply) => {
                 let headers = requests::headers_of(reply);
                 let policy = stated_policy(&headers).unwrap_or_default();
                 let stated = visit::sandbox(&visit::policies(&headers));
-                (reply.address.clone(), policy, stated)
+                let url = Url::parse(&reply.address, None);
+                let origin = url.map(|url| origin_of_url(&url));
+                let embedder = origin.map(|origin| embedder_policy::stated(&headers, &origin));
+                (reply.address.clone(), policy, stated, embedder)
             }
             _ => Default::default(),
         };
@@ -658,6 +663,7 @@ impl Worker {
                 referrer_policy: policy,
                 is_worker: asked.destination == Destination::Worker,
                 sandbox: sandbox.with(stated),
+                embedder: embedder.unwrap_or(by.embedder),
                 ..by.clone()
             };
             self.frames.insert(document, record);
