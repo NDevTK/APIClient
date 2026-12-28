@@ -50,6 +50,7 @@ impl Why {
             may_cancel: true,
             fields: Vec::new(),
             at: 0,
+            rows: None,
         }
     }
 }

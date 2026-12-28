@@ -73,6 +73,26 @@ fn extension(name: &str) -> Option<&str> {
     (!before.is_empty() && !after.is_empty()).then_some(after)
 }
 
+/// The type that a file of this name has, or nothing where its extension says none: net/base/mime_util.cc's GetMimeTypeFromExtension.
+///
+/// Residual. Not covered: what the machine's own list says, which Chrome asks first for what it does not know itself. The next diff builds: the
+/// reading of that (globs2 of the shared MIME-info database, the registry, uniform type identifiers). Absence shows as: a `File` without a `type`.
+pub fn kind_of(name: &str) -> &'static str {
+    let own = extension(name).map(str::to_ascii_lowercase);
+    let own = own.as_deref().unwrap_or_default();
+    match own {
+        "crt" => return "application/x-x509-ca-cert",
+        "js" | "mjs" => return "text/javascript",
+        "m4a" => return "audio/x-m4a",
+        "xml" => return "text/xml",
+        _ => {}
+    }
+    // A type whose usual extension it is comes before those that have it among others.
+    let found = EXTENSIONS.iter().find(|(_, all)| all[0] == own);
+    let found = found.or_else(|| EXTENSIONS.iter().find(|(_, all)| all.contains(&own)));
+    found.map_or("", |(kind, _)| *kind)
+}
+
 /// With an extension that its type has, where that is known and the name has none of these.
 fn extended(name: String, kind: &str) -> String {
     let own = extension(&name).map(str::to_ascii_lowercase);
