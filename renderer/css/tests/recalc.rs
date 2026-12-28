@@ -363,6 +363,51 @@ fn a_change_is_none_of_a_state() {
     }
 }
 
+/// An element that comes is filled behind that, before anybody asks a style: what it was before is known, which is nothing.
+#[test]
+fn an_element_that_comes_and_is_filled_costs_itself() {
+    let items = "<li><b>x</b><i>y</i>".repeat(3300);
+    let mut page = Page::parse(&format!("<!doctype html><body><ul>{items}</ul>"));
+    let css = b"li:has(.on) { top: 1px } ul:has(u) b { left: 1px }";
+    let read = Reader::new(false).step(css, &page.store, &mut Work::new(u32::MAX));
+    let Poll::Ready(sheet) = read else {
+        unreachable!("it rests with work left");
+    };
+    let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
+    let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
+    let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
+    let mut resolver = Resolver::new(&page.heap, &page.store);
+    let elements = page.elements();
+    let row = (&mut maker, &mut resolver);
+    styles(&page, &rules, row, &elements, u32::MAX);
+    let mut filled = |name: &str, is_first: bool| {
+        let (store, mem) = (&page.store, &mut page.world.mem);
+        let mut into = elements[3];
+        let mut changed = vec![into];
+        for name in ["li", "p", name] {
+            let (document, name) = (mem.get(into).owner(), QName::html(store.name(name)));
+            let new = node::element(store, mem, document, name, Ref::NONE, 0);
+            node::insert(mem, into, new, Ref::NONE);
+            changed.push(new);
+            into = new;
+        }
+        if is_first {
+            changed.reverse();
+        }
+        resolver.changed(changed);
+        let (plain, none) = (page.plain(), Selectors::default());
+        let of = page.matching(&none, &plain);
+        let done = resolver.follow(&mut maker, &rules, of, &mut Work::new(u32::MAX));
+        assert!(done.is_ready());
+        resolver.take_counts()[0]
+    };
+    for is_first in [false, true] {
+        let matched = filled("s", is_first);
+        assert!(matched < 4, "{matched}");
+    }
+    assert!(filled("u", true) > 3300, "each `b` in the list");
+}
+
 /// A sheet that comes is asked of whoever has what its selectors name, and so it is as it goes.
 #[test]
 fn a_sheet_costs_whom_it_reaches() {
