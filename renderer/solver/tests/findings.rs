@@ -139,6 +139,10 @@ fn a_text_that_nobody_sets_is_no_finding() {
         &[],
     );
     check(
+        "<script>navigator.clipboard.readText().then((text) => { document.body.innerHTML = text; eval(text); })</script>",
+        &[],
+    );
+    check(
         "<script>if (unknown('mode', 'plain') === 'raw') document.write(name)</script>",
         &[],
     );

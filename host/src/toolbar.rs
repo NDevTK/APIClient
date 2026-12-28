@@ -111,6 +111,25 @@ const STOP: Sign = &[
     &[[-0.75, -0.75], [0.75, 0.75]],
     &[[0.75, -0.75], [-0.75, 0.75]],
 ];
+/// Two sliders.
+const SITE: Sign = &[
+    &[[-1.0, -0.55], [0.1, -0.55]],
+    &[
+        [0.9, -0.95],
+        [0.9, -0.15],
+        [0.3, -0.15],
+        [0.3, -0.95],
+        [0.9, -0.95],
+    ],
+    &[[1.0, 0.55], [-0.1, 0.55]],
+    &[
+        [-0.9, 0.95],
+        [-0.9, 0.15],
+        [-0.3, 0.15],
+        [-0.3, 0.95],
+        [-0.9, 0.95],
+    ],
+];
 /// How wide each side of what has the zoom is.
 const SIDE: f32 = 26.0;
 const MINUS: Sign = &[&[[-1.0, 0.0], [1.0, 0.0]]];
@@ -398,14 +417,20 @@ impl Bar<'_> {
         let radius = (area.bottom - area.top) / 2.0;
         self.act(sides, Act::Address);
         let own = self.of(14.0);
-        let within = Rect {
-            left: area.left + 14.0 * self.scale,
-            right: area.right - 14.0 * self.scale,
-            ..area
-        };
         let is_edited = shown.editing.is_some();
         self.sheet
             .fill_round(area, [radius; 2], if is_edited { PAPER } else { FIELD });
+        let has_site = shown.has_site && !is_edited && area.right - area.left > 80.0 * self.scale;
+        if has_site {
+            let middle = f32::midpoint(sides[1], sides[3]);
+            self.sign([left + 20.0, middle], 5.5, SITE, 1.5, MUTED);
+            self.act([left, sides[1], left + 32.0, sides[3]], Act::Site);
+        }
+        let within = Rect {
+            left: area.left + if has_site { 34.0 } else { 14.0 } * self.scale,
+            right: area.right - 14.0 * self.scale,
+            ..area
+        };
         if is_edited {
             self.sheet.frame_round(area, radius, 2.0 * self.scale, BLUE);
         }

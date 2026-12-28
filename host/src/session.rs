@@ -10,8 +10,9 @@ use std::time::{Duration, Instant};
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Delta, Dialog, Did, Disposition, Hints,
-    How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType, Opens, Owner, Picks,
-    Pointer, Policy, Size, Stores, Target, Window, Within, Zoom,
+    How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType, Opens, Owner,
+    Permission, Permits, Permitted, Picks, Pointer, Policy, Size, Stores, Target, Window, Within,
+    Zoom,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -40,6 +41,7 @@ use url::Url;
 
 use crate::accelerators::Command;
 use crate::browser_list::{BrowserId, BrowserList};
+use crate::clipboard_reads::ClipboardReads;
 use crate::context_menu::{self, Does};
 use crate::data_url;
 use crate::download_name::{self, Asked};
@@ -65,6 +67,7 @@ use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_page::PanelPage;
 use crate::panel_state::Solver;
 use crate::panel_width::PanelWidth;
+use crate::permission_store::{Ended, PermissionStore, PermittedOrigin};
 use crate::person_send::Speaker;
 use crate::picker::Picked;
 use crate::poc_page;
@@ -360,6 +363,8 @@ pub struct Session {
     fonts: FontService,
     zooms: ZoomLevels,
     visited: HistoryStore,
+    permissions: PermissionStore,
+    clipboard_reads: ClipboardReads,
     kept: SessionStore,
     engine: SearchEngine,
     solving: Solving,
@@ -710,7 +715,13 @@ impl Session {
         store: RecordStore,
         fonts: FontService,
         downloads: PathBuf,
-        (zooms, visited, kept, engine): (ZoomLevels, HistoryStore, SessionStore, SearchEngine),
+        (zooms, visited, kept, engine, permissions): (
+            ZoomLevels,
+            HistoryStore,
+            SessionStore,
+            SearchEngine,
+            PermissionStore,
+        ),
     ) -> Session {
         let mut solving = Solving::default();
         let tabs = BrowserList::new(Tab::new(solving.tab()));
@@ -727,6 +738,8 @@ impl Session {
             visited,
             kept,
             engine,
+            permissions,
+            clipboard_reads: ClipboardReads::default(),
             solving,
             tabs,
             closed: Vec::new(),
@@ -1682,6 +1695,11 @@ impl Session {
         let window = self.view(tab).and_then(|view| view.window(zoom));
         let told = self.tabs[tab].told.clone();
         let mut window = window.or(told).unwrap_or(Window::COMMON);
+        // What a frame asks for the person allows the page.
+        let top = match &of {
+            Some(_) => self.site_of(tab),
+            None => PermittedOrigin::of(document.record.origin()),
+        };
         let (within, name) = match of {
             Some((_, within, size, name)) => (Some((within, size)), name),
             None => (None, self.window_name(tab)),
@@ -1719,6 +1737,7 @@ impl Session {
             status: document.status.into(),
             policies: List::new(policies.collect::<Option<_>>()?)?,
             permissions: Str::new(&document.permissions[..])?,
+            permits: self.permits(top.as_ref()),
             charset: charset(&document.computed_type),
             apart: document.opener_policy != opener_policy::Policy::UnsafeNone,
             isolated: document.is_isolated,
@@ -1753,7 +1772,11 @@ impl Session {
         for root in self.solving.lost() {
             self.may_leave(root, false);
             self.downloads.page_goes(root);
-            let is_its = |of: &PageDialog| of.by.asker().is_some_and(|of| of.root == root);
+            self.clipboard_reads.is_gone(root);
+            let is_its = |of: &PageDialog| match of.by {
+                By::Permission(of, _) => of.root == root,
+                by => by.asker().is_some_and(|of| of.root == root),
+            };
             // What asked is gone, and nobody waits for the answer.
             for tab in self.tabs.tabs() {
                 let dialog = &mut self.tabs[tab].dialog;
@@ -1931,6 +1954,9 @@ impl Session {
                 let asked = (Accept::of(&accept), is_several);
                 return self.asks_files(((page, of), number), asked, &document);
             }
+            Did::ReadsClipboard { number } => {
+                return self.asks_to_read((page, of), number, &document);
+            }
             Did::Saves { .. } => unreachable!("it was kept as it came"),
             Did::MayLeave { asks } => return self.may_leave((page, of), asks),
             Did::Leaves { to } => return self.leaves((page, of), to, document, false),
@@ -2032,6 +2058,7 @@ impl Session {
             | Did::PickerGone { .. }
             | Did::Asks { .. }
             | Did::Chooses { .. }
+            | Did::ReadsClipboard { .. }
             | Did::Captures { .. }
             | Did::Closes { .. }
             | Did::MayLeave { .. }
@@ -2203,6 +2230,11 @@ impl Session {
             own.chooser = None;
             self.solving.chosen(of.root, of.number, true);
         }
+        if let By::Permission(of, what) = dialog.by {
+            let origin = dialog.origin.expect("the question is about it");
+            self.permission_ended((of, what), &origin, Ended::Ignored);
+            return;
+        }
         let asker = dialog.by.asker().filter(|_| !dialog.is_answered);
         if let Some(of) = asker {
             self.solving.answers(of.root.0, of.number, None);
@@ -2227,6 +2259,15 @@ impl Session {
                 self.solving.answers(of.root.0, of.number, answer);
             }
             By::Page(_) => {}
+            By::Permission(of, what) => {
+                let how = if is_ok {
+                    Ended::Allowed
+                } else {
+                    Ended::Blocked
+                };
+                let origin = dialog.origin.expect("the question is about it");
+                self.permission_ended((of, what), &origin, how);
+            }
             By::Files(of) => {
                 self.tabs[tab].chooser = None;
                 self.solving.chosen(of.root, of.number, true);
@@ -2235,6 +2276,14 @@ impl Session {
                 let [name, word] = [(); 2].map(|()| written.next().expect("it has two fields"));
                 let given = is_ok.then(|| AuthCredentials::new(&name, &word));
                 self.signs_in(of, given.as_ref());
+            }
+            By::Site => {
+                // Else the one button that it has closes it.
+                let is_again = is_ok && dialog.shown.cancel.is_some();
+                if let Some(site) = dialog.origin.filter(|_| is_again) {
+                    self.permissions.forgets(&site, Permission::ClipboardRead);
+                    self.is_permitted_anew(&site);
+                }
             }
             By::Resend => {
                 let load = self.tabs[tab].resends.take();
@@ -2249,6 +2298,142 @@ impl Session {
                 self.may_go(tab, of.expect("the box asks for it").why);
             }
             By::Leave => self.stays(tab),
+        }
+    }
+
+    /// The person answers neither yes nor no to the question before them.
+    fn dismisses(&mut self, tab: TabId) {
+        let own = &mut self.tabs[tab].dialog;
+        let dialog = own.take_if(|of| matches!(of.by, By::Permission(..)));
+        let Some(dialog) = dialog else {
+            return;
+        };
+        self.is_changed(tab);
+        if let By::Permission(of, what) = dialog.by {
+            let origin = dialog.origin.expect("the question is about it");
+            self.permission_ended((of, what), &origin, Ended::Dismissed);
+        }
+    }
+
+    /// Whose the permissions in a tab are: the origin of its page, or none of one that is no one else's.
+    fn site_of(&self, tab: TabId) -> Option<PermittedOrigin> {
+        let stands = self.tabs[tab].stands.as_ref()?;
+        PermittedOrigin::of(&stands.origin)
+    }
+
+    fn permits(&self, site: Option<&PermittedOrigin>) -> Permits {
+        let of = |what| match site {
+            Some(site) => self.permissions.of(site, what, history_store::now()),
+            None => Permitted::Blocked,
+        };
+        Permits {
+            clipboard_read: of(Permission::ClipboardRead),
+        }
+    }
+
+    /// What the person says of a site has another answer now: its pages hear of it.
+    fn is_permitted_anew(&mut self, site: &PermittedOrigin) {
+        let tabs = self.tabs.tabs().into_iter();
+        let its = tabs.filter(|tab| self.site_of(*tab).as_ref() == Some(site));
+        let its: Vec<_> = its.map(|tab| self.tabs[tab].window).collect();
+        let now = self.permits(Some(site));
+        self.solving.permits(&its, now);
+    }
+
+    /// The question about a site ended, for which this document waits.
+    fn permission_ended(
+        &mut self,
+        (of, what): (Asker, Permission),
+        site: &PermittedOrigin,
+        how: Ended,
+    ) {
+        self.permissions
+            .ended(site, what, how, history_store::now());
+        self.is_permitted_anew(site);
+        // The document has the keys again, by which it may read.
+        self.sees_hearer();
+        match how {
+            Ended::Allowed => self.reads_clipboard(of.root, of.number),
+            _ => self.solving.has_clipboard(of.root, of.number, None),
+        }
+    }
+
+    /// A document wants to read the clipboard. By what the zone knows of it: whether it is the one that has the person's keys, in a secure context, whose
+    /// policies and those around it allow it, in a page whose origin the person can say something about.
+    fn asks_to_read(&mut self, root: Root, number: u32, document: &DocumentRecord) {
+        let tab = self.tab_of(root).filter(|_| !self.views.is_empty());
+        let tab = tab.filter(|tab| {
+            let has_keys = self
+                .hearer
+                .is_some_and(|of| self.solving.is_hearer(of, root));
+            self.tabs.is_active(*tab) && has_keys
+        });
+        let is_able = document.is_secure
+            && PermittedOrigin::of(document.origin()).is_some()
+            && document.permissions.has("clipboard-read");
+        let site = tab.and_then(|tab| Some((tab, self.site_of(tab)?)));
+        let Some((tab, site)) = site.filter(|_| is_able) else {
+            return self.solving.has_clipboard(root, number, None);
+        };
+        match self.permits(Some(&site)).clipboard_read {
+            Permitted::Allowed => self.reads_clipboard(root, number),
+            Permitted::Asks
+                if self.tabs[tab].dialog.is_none() && self.tabs[tab].leaving.is_none() =>
+            {
+                let what = Permission::ClipboardRead;
+                let shown = page_dialog::asks_for(what, &site);
+                let by = By::Permission(Asker { root, number }, what);
+                let mut dialog = PageDialog::of(shown, by);
+                dialog.origin = Some(site);
+                self.shows_dialog(tab, dialog);
+            }
+            Permitted::Asks | Permitted::Blocked => {
+                self.solving.has_clipboard(root, number, None);
+            }
+        }
+    }
+
+    fn reads_clipboard(&mut self, root: Root, number: u32) {
+        if !self.clipboard_reads.wants(root, number) {
+            // One that an honest renderer does not ask for, as it has all that wait there answered by one.
+            self.solving.has_clipboard(root, number, None);
+        }
+    }
+
+    /// Has the clipboard read for the documents whose turn it is. When that is the next one's.
+    fn clipboard_goes_on(&mut self) -> Option<Instant> {
+        for root in self.clipboard_reads.begin(Instant::now()) {
+            let Some(view) = self.views.values().next() else {
+                self.has_clipboard(root, None);
+                continue;
+            };
+            let (later, waker) = (view.link.later.clone(), self.pump.waker());
+            clipboard::read(Selection::Clipboard, Stamp::default(), move |contents| {
+                // A session that has ended takes nothing.
+                if later.send(PersonAct::Clipboard(root, contents)).is_ok() {
+                    waker.wake();
+                }
+            });
+        }
+        self.clipboard_reads.next()
+    }
+
+    /// What a document reads is there. The person may have gone on, or taken back what they said.
+    fn has_clipboard(&mut self, root: Root, contents: Option<Contents>) {
+        let contents = contents.filter(|_| {
+            let tab = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
+            let site = tab.and_then(|tab| self.site_of(tab));
+            site.is_some_and(|site| self.permits(Some(&site)).clipboard_read == Permitted::Allowed)
+        });
+        let clip = contents.map(|contents| Clip {
+            text: contents.text.and_then(Str::new),
+            html: None,
+            part: None,
+        });
+        let bytes = clip.as_ref().and_then(|clip| clip.text.as_ref());
+        let bytes = bytes.map_or(0, |text| text.len());
+        if let Some(number) = self.clipboard_reads.is_there(root, bytes, Instant::now()) {
+            self.solving.has_clipboard(root, number, clip.as_ref());
         }
     }
 
@@ -2358,6 +2543,22 @@ impl Session {
             };
         }
         let shown = &mut dialog.shown;
+        if shown.is_question {
+            // Enter is for the button that Tab went to, and for none before that.
+            match (&key.key[..], shown.on) {
+                ("Escape", _) => self.dismisses(tab),
+                ("Tab", _) => {
+                    shown.turns(key.modifiers.shift);
+                    self.is_changed(tab);
+                }
+                ("Enter" | " ", Some(page_dialog::Part::Button(is_ok))) if is_meant => {
+                    self.answers_dialog(tab, is_ok);
+                }
+                ("Enter" | " ", Some(page_dialog::Part::Cross)) if is_meant => self.dismisses(tab),
+                _ => {}
+            }
+            return;
+        }
         let count = shown.fields.len();
         match (&key.key[..], shown.fields.get_mut(shown.at)) {
             ("Escape", _) => self.answers_dialog(tab, false),
@@ -3056,7 +3257,10 @@ impl Session {
             // An alert stays for when the person comes back, and its page goes on. So does whether the page is left. The others are over.
             match of.by {
                 By::Leave | By::Resend | By::SignIn(_) | By::Files(_) => {}
-                By::Page(_) if of.shown.may_cancel => self.closes_dialog(was),
+                By::Site => self.closes_dialog(was),
+                // It stands there when the person comes back.
+                By::Permission(..) => {}
+                By::Page(_) if of.shown.cancel.is_some() => self.closes_dialog(was),
                 By::Page(_) if std::mem::replace(&mut of.is_answered, true) => {}
                 By::Page(by) => self.solving.answers(by.root.0, by.number, None),
             }
@@ -3535,6 +3739,7 @@ impl Session {
             self.fold();
             self.take_person();
             let next_key = self.gives_keys();
+            let next_read = self.clipboard_goes_on();
             self.aborts();
             for view in self.views.values_mut() {
                 let own = (&self.pump, &mut self.solving);
@@ -3554,6 +3759,7 @@ impl Session {
                 next_leave,
                 next_kept,
                 next_key,
+                next_read,
                 self.ends_by,
                 self.views.values().filter_map(View::news_at).min(),
             ];
@@ -3873,6 +4079,7 @@ impl Session {
                     _ => {}
                 }
             }
+            PersonAct::Clipboard(root, contents) => self.has_clipboard(root, Some(contents)),
             PersonAct::Key(key) => {
                 // No page has a say in what is the browser's own before all.
                 if self.is_reserved(at, &key) {
@@ -3891,6 +4098,23 @@ impl Session {
                 let dialog = self.tabs[tab].dialog.as_ref();
                 if dialog.is_some_and(|of| of.is_meant(Instant::now())) {
                     self.answers_dialog(tab, is_ok);
+                }
+            }
+            PersonAct::On(Act::Site) => {
+                let site = self.site_of(tab);
+                let is_free = self.tabs[tab].dialog.is_none() && self.tabs[tab].leaving.is_none();
+                if let Some(site) = site.filter(|_| is_free) {
+                    let may_read = self.permits(Some(&site)).clipboard_read;
+                    let shown = page_dialog::of_site(&site, may_read);
+                    let mut dialog = PageDialog::of(shown, By::Site);
+                    dialog.origin = Some(site);
+                    self.shows_dialog(tab, dialog);
+                }
+            }
+            PersonAct::On(Act::DialogCloses) => {
+                let dialog = self.tabs[tab].dialog.as_ref();
+                if dialog.is_some_and(|of| of.is_meant(Instant::now())) {
+                    self.dismisses(tab);
                 }
             }
             PersonAct::Points(field, points) => self.hears_field(at, field, points),
@@ -4478,6 +4702,8 @@ impl Session {
             | Act::Find(_)
             | Act::DialogRow(_)
             | Act::DialogOther
+            | Act::DialogCloses
+            | Act::Site
             | Act::DialogTurn(_)
             | Act::EndsLine(_) => {
                 unreachable!("they were taken before");
@@ -4626,6 +4852,8 @@ impl Session {
     /// Hands the window what it is to show, where that is not what it shows.
     fn show_state(&mut self, at: BrowserId) {
         let asks = self.host_asks(at);
+        let active = self.tabs.active(at);
+        let has_site = self.tabs[active].solved.is_some() && self.site_of(active).is_some();
         let Some(view) = self.views.get_mut(&at).filter(|view| view.changed) else {
             return;
         };
@@ -4637,7 +4865,6 @@ impl Session {
         (view.changed, view.is_panel_due) = (false, true);
         self.kept.changes(Instant::now());
         (view.has_news, view.told) = (false, Instant::now());
-        let active = self.tabs.active(at);
         let dialog = self.tabs[active].dialog.as_mut().map(|of| {
             of.is_shown(Instant::now());
             of.shown.clone()
@@ -4720,6 +4947,7 @@ impl Session {
             is_full: view.is_full,
             is_popup: view.is_popup,
             is_panel_gone,
+            has_site,
             zoom,
             dialog,
             downloads: view

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use apiclient_zone::chrome_request::CacheMode;
 
 use crate::navigation_controller::{Entry, NavigationId};
-use crate::page_dialog::Shown;
+use crate::page_dialog::{CANCEL, Shown};
 use crate::solving::Root;
 use crate::visit::Form;
 
@@ -57,7 +57,9 @@ impl Why {
             title: title.to_owned(),
             said: "Changes you made may not be saved.".to_owned(),
             ok,
-            may_cancel: true,
+            cancel: Some(CANCEL),
+            is_question: false,
+            on: None,
             fields: Vec::new(),
             at: 0,
             rows: None,
