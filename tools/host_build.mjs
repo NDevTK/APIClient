@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { crates } from "./crates.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, ...opts });
@@ -19,15 +20,14 @@ const exe = (name) => (process.platform === "win32" ? name + ".exe" : name);
 export const OUT = join(ROOT, "out");
 
 /* What a compile of the programs reads. */
-const SCOPE = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "host", "renderer_process", "renderer", "messages", "mime_sniff", "request_headers", "encoding", "cookies", "url", "unicode",
-               "audio", "crypto", "math", "media", "raster", "fonts", "testing/findings", "tools/followed_chromium.json"];
+const scopeOf = (root) => ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ...crates(root), "testing/findings", "tools/followed_chromium.json"];
 
-/* The checkout at `root`'s source revision, lower-case hex: a digest of its commit's trees at SCOPE and
+/* The checkout at `root`'s source revision, lower-case hex: a digest of its commit's trees at `scopeOf` and
    of every path there `git status` reports changed or untracked (not ignored), with its content as it is now.
    Two checkouts whose sources are the same answer the same revision, whichever commit or directory holds them.
    A member's include of a file outside the scope is refused, since the revision would not cover it. */
 export function sourceRevision(root) {
-  const scope = SCOPE;
+  const scope = scopeOf(root);
   const git = (args) => {
     const r = run("git", ["-C", root, ...args]);
     if (r.status !== 0) throw new Error("[host-build] git " + args.join(" ") + " failed in " + root + ": " + r.stderr);
