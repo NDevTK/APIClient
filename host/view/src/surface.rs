@@ -240,6 +240,40 @@ pub struct ApiRow {
     pub sent_here: SentHere,
     /// How many times the runs asked for it, as of the row's last statement: at least so many.
     pub sightings: u64,
+    /// A run where an attacker chose what they can of it.
+    pub attacked: Option<Attacked>,
+}
+
+/// A request that the page asked for where an attacker did this and each other step was the page's own. It was held back.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Attacked {
+    pub steps: Vec<Step>,
+    pub method: String,
+    pub url: String,
+    /// Its body where that is a text, and how many bytes it has.
+    pub body: Option<String>,
+    pub length: u64,
+    pub cookies: Cookies,
+    pub reached: Reached,
+}
+
+/// Which of the person's cookies a request of the page carries where the page is the document of its window.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cookies {
+    None,
+    /// All that the server has set, those of SameSite=Strict too: it is the page's site that asks.
+    All,
+    /// RFC 6265bis §5.2 "Same-site" and "cross-site" Requests: those of SameSite=None, where the browser sends them to another site at all.
+    OtherSite,
+}
+
+/// What a page of another site can have a document in, and still post to it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Reached {
+    /// HTML §7.1.3 Cross-origin opener policies: whether who opened it keeps a hold on its window.
+    pub in_window: bool,
+    /// Whether neither `frame-ancestors` nor `X-Frame-Options` keeps it out of a frame.
+    pub in_frame: bool,
 }
 
 /// A request of the same page: its number there, and what it is known as.

@@ -1,5 +1,6 @@
 //! What was found out about a tree, which is derived: good until the tree changes, and never part of a world.
 
+use crate::invalidation::Subjects;
 use crate::matching::Matching;
 use crate::rules::{Filter, Key, Row, Rules};
 use crate::selector::ListId;
@@ -243,6 +244,21 @@ impl Memo {
     fn now(&self, r: Ref<Node>) -> Option<ChainId> {
         let (chain, is_now) = self.of.get(r)?;
         is_now.then_some(*chain)
+    }
+
+    /// Leaves of these names those that some chain says, as no element that was matched has another. All stay where one says what only a path
+    /// knows.
+    pub(crate) fn leave_said(&self, of: &mut Arc<Subjects>) {
+        let mut said: HashSet<Key, Seeded> = HashSet::default();
+        for chain in self.known.layers().flat_map(|layer| &layer.chains) {
+            if chain.open {
+                return;
+            }
+            chain.keys(|key| _ = of.keys.contains(&key) && said.insert(key));
+        }
+        if said.len() < of.keys.len() {
+            Arc::make_mut(of).keys = said;
+        }
     }
 
     /// How many chains it knows.

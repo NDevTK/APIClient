@@ -14,6 +14,7 @@ mod clipboard_reads;
 mod compose;
 mod confirmation;
 mod context_menu;
+mod copied_picture;
 mod data_url;
 mod document_place;
 mod download_box;

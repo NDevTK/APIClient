@@ -100,9 +100,9 @@ mod on {
 }
 
 /// Under which names an animation element, an `svg` and a target have their rows. That of the attributes is `attributes::animated_key`.
-const TIMED: &str = "timed";
-const CLOCK: &str = "clock";
-const LAYERS: &str = "animated properties";
+const TIMED: Name = Name::TIMED;
+const CLOCK: Name = Name::SVG_CLOCK;
+const LAYERS: Name = Name::ANIMATED_PROPERTIES;
 
 /// How many cells a layer has: the longhand, the two texts, how it goes with what is beneath, and how far it is.
 const EACH: usize = 5;
@@ -183,7 +183,7 @@ pub fn entered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         cells[at as usize] = row(mem, []);
     }
     let own = row(mem, cells);
-    let key = platform::own_name(interpreter.store, TIMED);
+    let key = TIMED;
     set_kept(interpreter, mem, r, key, own);
     let frames = rendering::of(interpreter, mem);
     let all = moving(interpreter, mem).unwrap_or_else(|| {
@@ -396,7 +396,7 @@ impl Page {
             };
             let gone = rows.iter().filter(|own| !is_there(mem, **own));
             let gone: Vec<Value> = gone.copied().collect();
-            let key = platform::own_name(store, TIMED);
+            let key = TIMED;
             for own in &gone {
                 let r = of(mem, *own);
                 leaves(interpreter, mem, *own);
@@ -780,7 +780,7 @@ impl Shown {
                 Value::number(layer.share),
             ]);
         }
-        let own = platform::own_name(store, LAYERS);
+        let own = LAYERS;
         for (key, cells) in [(attributes::animated_key(store), cells), (own, layers)] {
             let is_kept = renderer_js::property::kept(store, mem, r, key).is_some();
             if is_kept {
@@ -827,7 +827,7 @@ fn clock_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, svg: Ref<Node>) ->
         mem,
         [Value::int(0), Value::int(0), Value::NULL, Value::FALSE],
     );
-    let key = platform::own_name(interpreter.store, CLOCK);
+    let key = CLOCK;
     platform::keep(interpreter, mem, svg, key, own);
     own
 }
@@ -924,8 +924,8 @@ fn listen(interpreter: &mut Interpreter<'_>, mem: &mut Mem, target: Value, kind:
         return;
     };
     let document = window::document(interpreter, mem);
-    let key = platform::own_name(interpreter.store, "animation listener");
-    let function = kept(interpreter.store, mem, document, "animation listener");
+    let key = Name::ANIMATION_LISTENER;
+    let function = kept(interpreter.store, mem, document, Name::ANIMATION_LISTENER);
     let function = function.unwrap_or_else(|| {
         let number = web(interpreter.store).animates;
         let function = Value::object(interpreter.native(mem, number, Value::HOLE));

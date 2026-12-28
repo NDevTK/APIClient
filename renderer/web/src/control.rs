@@ -434,6 +434,17 @@ impl States<'_> {
         let Some(select) = self.select_of(r) else {
             return self.says_selected(r);
         };
+        let is_one = self.says_selected(r);
+        if self.has(select, "multiple") {
+            return is_one;
+        }
+        // One that does not say so is it as the first alone, which the option before it mostly answers.
+        let before = |r: &Ref<Node>| self.mem.get(*r).previous().some();
+        let mut before = std::iter::successors(before(&r), before);
+        let may_be = |r: Ref<Node>| self.select_of(r) == Some(select) && !self.is_disabled(r);
+        if !is_one && before.any(may_be) {
+            return false;
+        }
         let options = self.options(select);
         let place = options.iter().position(|option| *option == r);
         self.selected(select, &options)[place.expect("one of its select's options")]

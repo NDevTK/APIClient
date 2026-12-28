@@ -6,10 +6,10 @@
 use crate::document::gap;
 use crate::requests::credentials_mode;
 use apiclient_messages::records::{
-    About, At, Behind, Bound, Class, CodePlace, ComposeInput, Composed, Content, Entry, Finding,
-    Form, HeaderOf, Held, Holds, Hole, Kept, Key, Kind, LONGEST, Left, Long, Named, Node, Place,
-    Question, Record, Renewed, Run, Runs, Sighting, SourceOf, Step, Tag, Text, TextsOf, Value,
-    What, Why, Wire, Wired, Words,
+    About, At, Attacked, Behind, Bound, Class, CodePlace, ComposeInput, Composed, Content, Entry,
+    Finding, Form, HeaderOf, Held, Holds, Hole, Kept, Key, Kind, LONGEST, Left, Long, Named, Node,
+    Place, Question, Record, Renewed, Run, Runs, Sighting, SourceOf, Step, Tag, Text, TextsOf,
+    Value, What, Why, Wire, Wired, Words,
 };
 use apiclient_messages::{
     Bytes, Document as Number, Field, List, Request, Str, ToHost, ToRenderer,
@@ -460,49 +460,50 @@ pub fn sighting(of: &solver::Sighting, texts: &mut Texts) -> Option<Long> {
     Some(Long::Sighting { sighting })
 }
 
+fn step(of: &renderer_solver::Step) -> Option<Step> {
+    Some(match of {
+        renderer_solver::Step::Open {
+            address,
+            name,
+            referrer,
+        } => Step::Open {
+            address: text(address)?,
+            name: maybe(name.as_ref(), |of| text(of))?,
+            referrer: maybe(referrer.as_ref(), |of| text(of))?,
+        },
+        renderer_solver::Step::Serve {
+            method,
+            address,
+            body,
+        } => Step::Serve {
+            method: text(method)?,
+            address: text(address)?,
+            body: text(body)?,
+        },
+        renderer_solver::Step::Post { data, from } => Step::Post {
+            data: text(data)?,
+            from: text(from)?,
+        },
+        renderer_solver::Step::Click { on } => Step::Click { on: text(on)? },
+        renderer_solver::Step::Type { on, text: typed } => Step::Type {
+            on: text(on)?,
+            text: text(typed)?,
+        },
+        renderer_solver::Step::Choose { on, text: value } => Step::Choose {
+            on: text(on)?,
+            text: text(value)?,
+        },
+        renderer_solver::Step::Press { on, key } => Step::Press {
+            on: text(on)?,
+            key: match key {
+                renderer_solver::Key::Enter => Key::Enter,
+                renderer_solver::Key::Space => Key::Space,
+            },
+        },
+    })
+}
+
 pub fn finding(of: &renderer_solver::Finding) -> Option<Long> {
-    let step = |of: &renderer_solver::Step| {
-        Some(match of {
-            renderer_solver::Step::Open {
-                address,
-                name,
-                referrer,
-            } => Step::Open {
-                address: text(address)?,
-                name: maybe(name.as_ref(), |of| text(of))?,
-                referrer: maybe(referrer.as_ref(), |of| text(of))?,
-            },
-            renderer_solver::Step::Serve {
-                method,
-                address,
-                body,
-            } => Step::Serve {
-                method: text(method)?,
-                address: text(address)?,
-                body: text(body)?,
-            },
-            renderer_solver::Step::Post { data, from } => Step::Post {
-                data: text(data)?,
-                from: text(from)?,
-            },
-            renderer_solver::Step::Click { on } => Step::Click { on: text(on)? },
-            renderer_solver::Step::Type { on, text: typed } => Step::Type {
-                on: text(on)?,
-                text: text(typed)?,
-            },
-            renderer_solver::Step::Choose { on, text: value } => Step::Choose {
-                on: text(on)?,
-                text: text(value)?,
-            },
-            renderer_solver::Step::Press { on, key } => Step::Press {
-                on: text(on)?,
-                key: match key {
-                    renderer_solver::Key::Enter => Key::Enter,
-                    renderer_solver::Key::Space => Key::Space,
-                },
-            },
-        })
-    };
     let finding = Finding {
         sink: Str::new(of.sink.name())?,
         sources: list(of.set.iter().map(|(source, _)| text(source)))?,
@@ -518,4 +519,21 @@ pub fn finding(of: &renderer_solver::Finding) -> Option<Long> {
         sandbox: of.sandbox.into(),
     };
     Some(Long::Finding { finding })
+}
+
+pub fn attacked(of: &renderer_solver::Attacked) -> Option<Long> {
+    let sent = &of.sent;
+    let body = sent.body.as_deref().unwrap_or_default();
+    let run = Attacked {
+        steps: list(of.steps.iter().map(step))?,
+        method: text(&sent.method)?,
+        address: text(&sent.address)?,
+        credentials: credentials_mode(sent.credentials),
+        body: std::str::from_utf8(body).ok().and_then(text),
+        length: body.len() as u64,
+    };
+    Some(Long::Attacked {
+        record: of.record,
+        run,
+    })
 }

@@ -1,6 +1,7 @@
 //! A row of the solver panel's Findings and API lists from the record store's: what it is called, what it says of itself
 //! under that, and what the text filter reads of it.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use apiclient_view::attack::Step;
@@ -13,7 +14,7 @@ use apiclient_view::surface::{
 };
 use apiclient_view::unknown::spelled;
 
-use crate::panel_state::{Attack, Mark, RowRef, RowTone, RowView, Section, section_words};
+use crate::panel_state::{Mark, RowRef, RowTone, RowView, Section, section_words};
 use crate::plain_words;
 use crate::poc_steps;
 use crate::record_detail;
@@ -353,7 +354,11 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         Provenance::Derived => 1,
         Provenance::Forced => 2,
     };
-    records.sort_by_key(|(_, a)| (a.class != RecordClass::SecurityApi, near(a), a.rests_on()));
+    records.sort_by_key(|(_, a)| {
+        let is_plain = a.class != RecordClass::SecurityApi;
+        let chosen = Reverse(row_parts::count_chosen(a));
+        (is_plain, chosen, near(a), a.rests_on())
+    });
     let mut read = BTreeSet::new();
     records.retain(|(_, a)| read.insert(as_read(&RequestText::new(a))));
     let rows: Vec<Record> = records.iter().map(|(_, a)| api(a)).collect();
@@ -365,12 +370,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         let (said, mark) = page_sent(&sent.iter().map(|(_, o)| *o).collect::<Vec<_>>());
         (said, Some(mark))
     };
-    let mut attacks: Vec<Attack> = Vec::new();
-    for attack in rows.iter().flat_map(|row| &row.view.attacks) {
-        if !attacks.contains(attack) {
-            attacks.push(attack.clone());
-        }
-    }
+    let attacks = row_parts::attacks(&records.iter().map(|(_, a)| *a).collect::<Vec<_>>());
     let of = |o: &ObservedRow| -> Vec<String> {
         let texts = o.requests.iter();
         let texts = texts.map(|r| as_read(&RequestText::observed(&o.key.method, r)));

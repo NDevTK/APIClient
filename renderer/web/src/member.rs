@@ -36,8 +36,8 @@ use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
 
 /// The algorithm of a member, given `this` and its arguments converted.
 #[derive(Clone, Copy)]
@@ -474,6 +474,8 @@ pub struct Thread {
     pub has_person: bool,
     /// A frame of a document is over, and nobody has its picture yet.
     pub has_frame: bool,
+    /// The boxes of each document by whose sizes no ResizeObserver has anything new to hear.
+    pub sized: Vec<Weak<()>>,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -529,6 +531,10 @@ pub trait Images {
     fn glyph(&self, of: &fonts::Picture) -> Option<(u32, [u32; 2])>;
     /// The pixels of the image of this number, if anyone here has them.
     fn pixels(&self, image: u32) -> Option<Pixels>;
+    /// The first picture of a file all of whose bytes are there, which has no number here.
+    fn whole(&self, _file: Vec<u8>) -> Option<Pixels> {
+        None
+    }
     /// What a file of sound or video says of itself.
     fn played(&self, _file: &[u8]) -> Option<Played> {
         None
@@ -1259,7 +1265,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let clipboard_writes = machine(
         &mut tables,
         "clipboard_writes",
-        3,
+        4,
         crate::editing::clipboard_promise::has_form,
     );
     let clipboard_type = machine(
@@ -1428,7 +1434,7 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::editing::sanitized::CELLS,
         crate::editing::sanitized::sanitizes,
     );
-    let pastes = machine(&mut tables, "pastes", 1, crate::editing::clipboard::pastes);
+    let pastes = machine(&mut tables, "pastes", 3, crate::editing::clipboard::pastes);
     let selection_scrolls = machine(
         &mut tables,
         "selection_scrolls",
@@ -1765,6 +1771,7 @@ pub fn tables(is_asked: bool) -> Tables {
             notes: false,
             has_person: false,
             has_frame: false,
+            sized: Vec::new(),
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),
@@ -1794,23 +1801,25 @@ pub fn tables(is_asked: bool) -> Tables {
 /// Web IDL §3.3.17 [SecureContext]: takes the members that a page without a secure context does not find.
 pub fn hide_secure(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let store = interpreter.store;
-    let hidden = web(store)
-        .bound
-        .iter()
-        .filter(|of| of.flags & flag::SECURE != 0);
-    for of in hidden {
-        let home = object_home(of.home);
-        let r = Realm::home(mem, interpreter.realm, home);
-        interpreter.delete(mem, r, Key::Name(store.name(of.name)));
+    let mut hidden: Vec<(Ref<Object>, HashSet<Name>)> = Vec::new();
+    let mut hides = |r, name| match hidden.iter_mut().find(|(of, _)| *of == r) {
+        Some((_, names)) => _ = names.insert(name),
+        None => hidden.push((r, HashSet::from([name]))),
+    };
+    for of in &web(store).bound {
+        if of.flags & flag::SECURE != 0 {
+            let r = Realm::home(mem, interpreter.realm, object_home(of.home));
+            hides(r, store.name(of.name));
+        }
     }
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     for home in Home::all() {
-        let members = home.interface().members;
-        let is_secure = |member: &Member| member.flags & flag::SECURE != 0;
-        if !members.is_empty() && members.iter().all(is_secure) {
-            let name = Key::Name(store.name(home.interface().name));
-            interpreter.delete(mem, global, name);
+        if home.interface().is_secure {
+            hides(global, store.name(home.interface().name));
         }
+    }
+    for (r, names) in hidden {
+        interpreter.take_names(mem, r, |name| names.contains(&name));
     }
 }
 

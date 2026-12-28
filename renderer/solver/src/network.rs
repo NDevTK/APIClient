@@ -543,6 +543,9 @@ impl Explorer<'_> {
                 self.sends(here, written);
             }
         }
+        let attacked = self
+            .may_be_attacked(here, &sent.method)
+            .then(|| sent.clone());
         let marks = Marks::of(&here.way);
         let name = self.without_query(&sent);
         let behind = Behind::of(asked.purpose, sent.mode);
@@ -559,6 +562,9 @@ impl Explorer<'_> {
         if asks && is_served && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
             let is_new = self.record(here, asked, entry) && self.is_another(name);
+            if let Some(sent) = attacked {
+                self.attacked(here, asked, sent);
+            }
             // Where the page goes on with what such a function gave, it asks for what it asks for anyway.
             let is_placed = here
                 .way
@@ -645,7 +651,7 @@ impl Explorer<'_> {
         };
         if let Some(fails) = fails {
             if here.attack().is_none() && !here.is_made_again() {
-                self.asks_attackers(here, sent);
+                self.asks_attackers(here, asked, sent);
             }
             self.pages.hears(&mut self.world, asked.id, &fails);
             return true;
@@ -662,7 +668,7 @@ impl Explorer<'_> {
             }
             _ if is_of_a_script(asked.purpose) => {
                 if here.attack().is_none() && !here.is_made_again() {
-                    self.asks_attackers(here, sent);
+                    self.asks_attackers(here, asked, sent);
                 }
                 // An example that is a text as well as JSON, as that of a message is.
                 ("text/html", "\"\"".to_owned())

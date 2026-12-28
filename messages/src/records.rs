@@ -29,6 +29,8 @@ choice! {
         Better { record: u32, hole: Hole, } = 7,
         /// What came of the `Compose` of this number.
         Composed { number: u32, end: Composed, } = 8,
+        /// The request of a record that was said before, with a value in each part of it that an attacker chooses.
+        Attacked { record: u32, run: Attacked, } = 9,
     }
 }
 
@@ -521,6 +523,20 @@ record! {
         pub not_asked: bool,
         /// What a sandbox forbids the document that it ran in: the number of `csp::sandbox::Flags`.
         pub sandbox: u32,
+    }
+}
+
+record! {
+    /// What a page asked for where an attacker did this, and every other step was the page's own. Nobody was sent it.
+    pub struct Attacked {
+        /// One of them at least opens the page.
+        pub steps: List<Step, 1024>,
+        pub method: Text,
+        pub address: Text,
+        pub credentials: Credentials,
+        /// Its body where that is a text, and how many bytes it has.
+        pub body: Option<Text>,
+        pub length: u64,
     }
 }
 

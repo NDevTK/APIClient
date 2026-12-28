@@ -55,7 +55,7 @@ use apiclient_net_stack::json_object;
 use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused, platform};
-use apiclient_view::surface::{ApiRow, Construct, FindingRow};
+use apiclient_view::surface::{ApiRow, Construct, FindingRow, Reached};
 use apiclient_window::Cursor;
 use apiclient_window::clipboard::{self, Selection, Stamp};
 use csp::permissions::{Inherited, Policy as Permissions, To};
@@ -182,6 +182,7 @@ pub struct Page {
     pub is_anew: bool,
     /// See `fetch::Response::is_for_own_site`.
     pub is_for_own_site: bool,
+    pub reached: Reached,
 }
 
 /// What the visit of a page did, whose moment has come.
@@ -469,6 +470,7 @@ struct Visited {
     is_anew: bool,
     /// See `Page::is_for_own_site`.
     is_for_own_site: bool,
+    reached: Reached,
     /// How much of messages its solver was told, by `Post::weight`.
     told: u64,
     /// How many cookies it set, by its visit's word, whose moment has come.
@@ -1474,6 +1476,7 @@ impl Solving {
             is_told: false,
             is_anew: page.is_anew,
             is_for_own_site: page.is_for_own_site,
+            reached: page.reached,
             told: 0,
             written: 0,
             is_full: false,
@@ -1532,9 +1535,10 @@ impl Solving {
     }
 
     /// HTML §6.4.1 "transient activation" by what the person did here, whatever the page says of it.
-    pub fn is_active(&self, page: PageId) -> bool {
+    /// When the person did in the page what it is active by.
+    pub fn active_since(&self, page: PageId) -> Option<Instant> {
         let pressed = self.pages.get(&page).and_then(|page| page.pressed);
-        pressed.is_some_and(|at| at.elapsed() < ACTIVE)
+        pressed.filter(|at| at.elapsed() < ACTIVE)
     }
 
     /// The page asked for another in its place.
@@ -2509,6 +2513,7 @@ impl Solving {
             length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
             is_for_own_site: document.is_for_own_site,
+            reached: document.reached,
         };
         let nothing = page_view::first([0; 2]);
         let place = (place, Some(around));
@@ -3755,6 +3760,15 @@ impl Visited {
                     let row = self.solved(|of| rows::record(of, &record, asked, told));
                     Said::Record(self.said_by(who, document, &record, row))
                 }
+                Long::Attacked { record, run } => {
+                    let told = worker.told.get_mut(&document);
+                    let record = told.and_then(|told| told.attacked(record, run).cloned())?;
+                    let asked = record.asked.and_then(|number| self.asked.get(&number));
+                    let worker = if is_visits { &self.visit } else { &self.solver };
+                    let told = &worker.as_ref().expect("just seen").told[&document];
+                    let row = self.solved(|of| rows::record(of, &record, asked, told));
+                    Said::Record(self.said_by(who, document, &record, row))
+                }
                 Long::Composed { number, end } => match self.composed(document, number, &end) {
                     Some(composed) => Said::Composed(number, composed),
                     None => return self.breaks(is_visits, "a request that nobody has made again"),
@@ -3915,6 +3929,7 @@ impl Visited {
             address: self.document.url(),
             partition: &serialized_origin(self.document.origin()),
             is_for_own_site: self.is_for_own_site,
+            reached: self.reached,
         })
     }
 

@@ -21,7 +21,22 @@ pub enum Selection {
 pub struct Contents {
     pub text: Option<String>,
     pub html: Option<Markup>,
+    pub picture: Option<Picture>,
+    /// What Chromium's browsers have of the types of a site's own, all of them in one form, which nobody but a renderer reads.
+    pub custom: Option<Vec<u8>>,
 }
+
+/// A picture: what is read is a file as the program that put it there made it, which nobody but a renderer reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Picture {
+    /// A PNG where it is written, and that or a BMP where it is read.
+    pub file: Vec<u8>,
+    /// Its size and its pixels, multiplied by their alpha, where it is written on a system that `HAS_BITMAPS`.
+    pub bitmap: Option<([u32; 2], Vec<[u8; 4]>)>,
+}
+
+/// Whether the system's programs ask for a picture as a bitmap, and not as a file alone.
+pub const HAS_BITMAPS: bool = cfg!(windows);
 
 /// Markup as the program that put it there wrote it: nobody but a renderer reads what is in it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -35,7 +50,7 @@ impl Contents {
     pub fn of_text(text: impl Into<String>) -> Contents {
         Contents {
             text: Some(text.into()),
-            html: None,
+            ..Contents::default()
         }
     }
 }
@@ -43,6 +58,10 @@ impl Contents {
 /// The most bytes of UTF-8 that a text written or read here has, and that markup has.
 pub const MOST: usize = 1 << 20;
 pub const MOST_MARKUP: usize = 1 << 22;
+/// The most bytes that the file of a picture has which is read here.
+pub const MOST_PICTURE: usize = 1 << 27;
+/// The most bytes of the types of a site's own.
+pub const MOST_CUSTOM: usize = 1 << 23;
 
 /// Which contents a holder had as this was made. None where the system does not say.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,6 +131,10 @@ type Done = Box<dyn FnOnce(Contents) + Send>;
 #[cfg(any(windows, test))]
 #[path = "cf_html.rs"]
 mod cf_html;
+
+#[cfg(any(windows, test))]
+#[path = "dib.rs"]
+mod dib;
 
 #[cfg(target_os = "linux")]
 #[path = "x11_selection.rs"]

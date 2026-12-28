@@ -9,12 +9,12 @@ use std::sync::mpsc::TryRecvError;
 use std::time::{Duration, Instant};
 
 use apiclient_messages::visit::{
-    Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Delta, Dialog, Did, Disposition, Hints,
-    How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType, Opens, Owner,
-    Permission, Permits, Permitted, Picks, Pointer, Policy, Size, Stores, Target, Window, Within,
-    Zoom,
+    Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Copied as Clipped, Delta, Dialog, Did,
+    Disposition, Hints, How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType,
+    Opens, Owner, Permission, Permits, Permitted, Picks, Pointer, Policy, Rows, Size, Stores,
+    Target, Window, Within, Zoom,
 };
-use apiclient_messages::{Bytes, Document, List, On, Request, Str};
+use apiclient_messages::{Bytes, Document, List, On, Request, Str, custom_data};
 use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
 use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
@@ -43,6 +43,7 @@ use crate::accelerators::Command;
 use crate::browser_list::{BrowserId, BrowserList};
 use crate::clipboard_reads::ClipboardReads;
 use crate::context_menu::{self, Does};
+use crate::copied_picture::CopiedPicture;
 use crate::data_url;
 use crate::download_name::{self, Asked};
 use crate::downloads::{self, Downloads, From};
@@ -407,6 +408,7 @@ pub struct Session {
     visited: HistoryStore,
     permissions: PermissionStore,
     clipboard_reads: ClipboardReads,
+    copied_picture: CopiedPicture,
     kept: SessionStore,
     engine: SearchEngine,
     solving: Solving,
@@ -786,6 +788,7 @@ impl Session {
             engine,
             permissions,
             clipboard_reads: ClipboardReads::default(),
+            copied_picture: CopiedPicture::default(),
             solving,
             tabs,
             closed: Vec::new(),
@@ -1652,6 +1655,7 @@ impl Session {
                 length: document.length,
                 is_anew: self.tabs[tab].is_anew,
                 is_for_own_site: document.is_for_own_site,
+                reached: document.reached,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
             let room = platform::commit_room().saturating_sub(RESERVE);
@@ -1976,6 +1980,7 @@ impl Session {
             Did::Cursor { name } => return self.points((page, of), &name),
             Did::Copies { clip } => return self.copies((page, of), clip),
             Did::Under { link, title } => return self.is_under((page, of), &link, &title),
+            Did::CopiesRows { rows } => return self.copies_rows((page, of), &rows),
             Did::Menu { asked } => return self.opens_menu((page, of), asked),
             Did::Found {
                 number,
@@ -2105,6 +2110,7 @@ impl Session {
             | Did::Cursor { .. }
             | Did::Under { .. }
             | Did::Copies { .. }
+            | Did::CopiesRows { .. }
             | Did::Menu { .. }
             | Did::Found { .. }
             | Did::Picks { .. }
@@ -2485,6 +2491,8 @@ impl Session {
         let bytes = clip.as_ref().map_or(0, |clip| {
             clip.text.as_ref().map_or(0, |text| text.len())
                 + clip.html.as_ref().map_or(0, |html| html.len())
+                + clip.picture.as_ref().map_or(0, |file| file.len())
+                + clip.custom.as_ref().map_or(0, |of| of.len())
         });
         if let Some(number) = self.clipboard_reads.is_there(root, bytes, Instant::now()) {
             self.solving.has_clipboard(root, number, clip.as_ref());
@@ -3689,6 +3697,7 @@ impl Session {
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
                                        "provenance": format!("{:?}", row.provenance),
+                                       "attacked": row.attacked.as_ref().map(|run| stated(&run.steps)),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
@@ -4053,7 +4062,7 @@ impl Session {
             self.waiting.insert(fetch, Then::PersonSend(at, n));
         }
         // An opened proof is a load, since its payload runs as its page's own code does.
-        if let Some(address) = view.panel.take_opened(self.store.feed()) {
+        if let Some(address) = view.panel.take_opened() {
             self.goes_to(tab, &address, Named::Attack);
         }
         self.settle();
@@ -4187,9 +4196,8 @@ impl Session {
                 self.pasting = None;
                 match (to, &contents.text) {
                     (Some(to), _) if self.hearer == Some(to) => {
-                        let clip = clip_of(contents);
-                        if clip.text.is_some() || clip.html.is_some() {
-                            self.solving.pastes(to, &clip);
+                        if contents != Contents::default() {
+                            self.solving.pastes(to, &clip_of(contents));
                         } else {
                             says_no_paste(
                                 "the clipboard has another text than at the key, or none",
@@ -4201,6 +4209,10 @@ impl Session {
                     }
                     _ => says_no_paste("something else has the keys by now"),
                 }
+            }
+            PersonAct::Permits([origin, name, state]) => {
+                let site = self.permissions.is_told(&origin, &name, &state);
+                self.is_permitted_anew(&site.expect("a permission of a site"));
             }
             PersonAct::Clipboard(root, contents) => self.has_clipboard(root, Some(contents)),
             PersonAct::Key(key) => {
@@ -4491,12 +4503,33 @@ impl Session {
         });
     }
 
-    /// The page that the person has before them puts this on the clipboard, for what they did in it just now.
-    fn copies(&mut self, root: solving::Root, clip: Clip) {
+    /// When the person did in the page what it may put something on the clipboard for, if they have it before them.
+    ///
+    /// Residual. Not covered: a script's write whose parts come later than that holds, which Chrome judges as `write()` is called. The next
+    /// diff builds: a `Did` that says so then, whose leave the parts have. Absence shows as: a button that copies what it has to fetch
+    /// first, and copies nothing where that takes long.
+    fn may_copy(&self, root: Root) -> Result<Instant, String> {
         let tab = self.tab_of(root).filter(|_| !self.views.is_empty());
         let is_shown = tab.is_some_and(|tab| self.tabs.is_active(tab));
-        let refused = match is_shown && self.solving.is_active(root.0) {
-            true => {
+        let act = self.solving.active_since(root.0).filter(|_| is_shown);
+        act.ok_or_else(|| "no act of the person's is behind it".to_owned())
+    }
+
+    fn copies_rows(&mut self, root: Root, rows: &Rows) {
+        let taken = self.may_copy(root).and_then(|act| {
+            let taken = self.copied_picture.takes(root, act, rows);
+            taken.map_err(str::to_owned)
+        });
+        if let Err(why) = taken {
+            eprintln!("[host] @COPYREFUSED {}", json_object!("why": why));
+        }
+    }
+
+    /// The page that the person has before them puts this on the clipboard, for what they did in it just now.
+    fn copies(&mut self, root: Root, clip: Clipped) {
+        let picture = self.copied_picture.taken(root);
+        let refused = match self.may_copy(root) {
+            Ok(_) => {
                 let markup = |html: Str<MARKUP>| Markup {
                     text: html.to_string(),
                     part: None,
@@ -4504,10 +4537,18 @@ impl Session {
                 let contents = Contents {
                     text: clip.text.map(|text| text.to_string()),
                     html: clip.html.map(markup),
+                    picture: picture.filter(|_| clip.has_picture),
+                    // Other programs read the bytes, so they are what they say.
+                    custom: (clip.custom)
+                        .filter(|of| custom_data::read(of).is_some())
+                        .map(|of| of.to_vec()),
                 };
-                clipboard::write(Selection::Clipboard, contents).err()
+                match contents == Contents::default() {
+                    true => Some("nothing of it came whole".to_owned()),
+                    false => clipboard::write(Selection::Clipboard, contents).err(),
+                }
             }
-            false => Some("no act of the person's is behind it".to_owned()),
+            Err(why) => Some(why),
         };
         if let Some(why) = refused {
             eprintln!("[host] @COPYREFUSED {}", json_object!("why": why));
@@ -5131,6 +5172,8 @@ fn clip_of(contents: Contents) -> Clip {
             .filter(|of| !of.is_empty())
             .and_then(Str::new),
         part: html.part,
+        picture: contents.picture.and_then(|of| Bytes::new(of.file)),
+        custom: contents.custom.and_then(Bytes::new),
     }
 }
 

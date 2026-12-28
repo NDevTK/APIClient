@@ -1394,6 +1394,7 @@ dependencies = [
 name = "renderer-page"
 version = "0.0.0"
 dependencies = [
+ "apiclient-images",
  "csp",
  "encoding",
  "fonts",

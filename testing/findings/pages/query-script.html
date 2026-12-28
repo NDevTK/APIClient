@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>query-script</title>
+<div id="out"></div>
+<script>
+const plugin = document.createElement('script');
+plugin.src = new URLSearchParams(location.search).get('plugin') || 'none.js';
+document.body.append(plugin);
+</script>

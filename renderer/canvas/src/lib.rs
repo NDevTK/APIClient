@@ -6,7 +6,6 @@ mod arcs;
 pub mod data;
 mod draw;
 pub mod path;
-pub mod png;
 pub mod text;
 
-pub use draw::{Cast, Drawing, Ink, Line, Look, rows, straight};
+pub use draw::{Cast, Drawing, Ink, Line, Look, rows};

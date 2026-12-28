@@ -2,7 +2,8 @@
 //! element whose own facts changed is matched again in any case, so a rule that asks its subject alone stands in none of these sets.
 
 use crate::pseudo::State;
-use crate::rules::{self, Around, Counts, Key};
+use crate::rule_set::Counts;
+use crate::rules::{self, Around, Key};
 use crate::selector::{Combinator, Complex, ListId, Selectors, Simple};
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
