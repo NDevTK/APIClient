@@ -32,7 +32,12 @@ const LIKE: f64 = 0.5;
 /// What an expression is, as far as its text says.
 fn spelled(store: &Store, tree: &Tree, at: At) -> Option<Spelled> {
     let value = |kind, text: String| Some(Spelled::Value(kind, text, String::new()));
-    match tree.node(tree.bare(at)) {
+    let of = match tree.node(tree.bare(at)) {
+        // A target and what it gets by default, in a pattern.
+        Node::Default { value, .. } => tree.node(tree.bare(value)),
+        of => of,
+    };
+    match of {
         Node::Text(name) => match store.text(name) {
             text if text.is_empty() => Some(Spelled::Sort(Sort::Text)),
             text => value(Kind::Text, text.to_string()),
@@ -54,11 +59,6 @@ fn spelled(store: &Store, tree: &Tree, at: At) -> Option<Spelled> {
         Node::Compare { .. } | Node::In { .. } | Node::InstanceOf { .. } => {
             Some(Spelled::Sort(Sort::Boolean))
         }
-        // A target and what it gets by default, in a pattern.
-        Node::Default { value, .. } => match tree.node(tree.bare(value)) {
-            Node::Default { .. } => None,
-            _ => spelled(store, tree, value),
-        },
         _ => None,
     }
 }

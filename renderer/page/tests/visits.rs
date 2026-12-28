@@ -8,7 +8,8 @@ use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::others::{Does, To};
 use renderer_page::{
-    Aim, Area, Around, Became, Changed, Entry, Flags, Happened, How, Leaves, Pages, Rest, Visit,
+    Aim, Area, Around, Became, Changed, Entry, Flags, Happened, How, Leaves, Navigated,
+    NavigationType, Pages, Rest, Sizes, TextPiece, Timing, Visit,
 };
 
 const ADDRESS: &str = "https://a.test/one/page?q=1#f";
@@ -121,6 +122,59 @@ fn a_visit_finds_what_it_is_given_and_nothing_of_it_is_unknown() {
         "b=3",
     ];
     assert_eq!(found, expected);
+}
+
+/// The time of a page begins with the navigation to it, and what is said of its request is counted from a tenth of a millisecond behind that. The metrics of its server are
+/// those that Chrome 159 reads of the same header.
+#[test]
+fn a_page_has_the_times_of_its_request() {
+    let sources = [("location.href", "https://a.test/#b"), ("window.name", "")];
+    let server = r#"a;dur=1.5;desc=x, b;desc="q\"z";dur=y;dur=3, c d;dur=2,,e;x;dur=4"#;
+    let timing = Timing {
+        redirects: 2,
+        redirect: [10.0, 40.0],
+        fetch: 40.0,
+        lookup: [41.0, 45.25],
+        connect: [45.25, 60.0],
+        secure: 50.0,
+        request: 61.0,
+        response: 100.0,
+        head: 100.0,
+        protocol: "h2".to_owned(),
+        server: server.to_owned(),
+        ..Timing::default()
+    };
+    let visit = Visit {
+        time: Some(1e6),
+        status: 201,
+        by: Navigated {
+            lead: 120.5,
+            how: NavigationType::Reloads,
+            timing: Some(&timing),
+        },
+        ..plain(&sources)
+    };
+    let came = run(
+        &visit,
+        "<script>
+        const [nav] = performance.getEntriesByType('navigation'), { timing, navigation } = performance;
+        print(performance.timeOrigin, performance.now(), nav.name);
+        print(nav.type, nav.redirectCount, nav.responseStatus, nav.nextHopProtocol, nav.contentType, nav.deliveryType === '', nav.transferSize);
+        print(['redirectStart', 'redirectEnd', 'fetchStart', 'domainLookupEnd', 'secureConnectionStart', 'connectEnd', 'requestStart', 'responseStart',
+          'firstInterimResponseStart', 'finalResponseHeadersStart'].map((of) => nav[of]).join());
+        print(navigation.type, navigation.redirectCount, timing.navigationStart, timing.redirectStart, timing.domLoading, timing.unloadEventStart);
+        print(JSON.stringify(nav.serverTiming));
+        </script>",
+        &[],
+    );
+    let expected = [
+        "999879.5 120.5 https://a.test/#b",
+        "reload 2 201 h2 text/html true 300",
+        "10.1,40.1,40.1,45.3,50.1,60.1,61.1,100.1,0,100.1",
+        "1 2 999879 999889 1000000 0",
+        r#"[{"name":"a","duration":1.5,"description":"x"},{"name":"b","duration":0,"description":"q\"z"},{"name":"c","duration":2,"description":""}]"#,
+    ];
+    assert_eq!(came.printed[..], expected);
 }
 
 #[test]
@@ -876,7 +930,8 @@ fn documents_beside_each_other_are_in_one_world() {
             Rest::Waits { .. } | Rest::Done => match does.next() {
                 Some(Does::Joins(window, number, markup)) => {
                     pages.joins(&mut world, [window, number], &visit);
-                    for text in [Some(Value::name(store.name(markup).0)), None] {
+                    let text = TextPiece::Text(Value::name(store.name(markup).0));
+                    for text in [text, TextPiece::End(Sizes::default())] {
                         pages.feed(&mut world, number, text);
                     }
                 }

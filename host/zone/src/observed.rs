@@ -61,6 +61,7 @@ fn param(name: &str, location: Location, value: &str) -> Param {
         unknown: None,
         examples: vec![example(value)],
         stands: None,
+        is_optional: false,
         domain: Domain::default(),
     }
 }

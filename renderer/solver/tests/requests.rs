@@ -139,7 +139,7 @@ fn a_failure_is_an_answer() {
     };
     let source =
         "fetch('x').catch(e => print(e.name)); fetch('about:x').catch(e => print('none'));";
-    check(source, fails, &[&["none", "TypeError"]], &["x"]);
+    check(source, fails, &[&["none"], &["none", "TypeError"]], &["x"]);
 }
 
 /// Paths that hold more than there is memory for run again to where they stood, and have each answer at the moment they had it.

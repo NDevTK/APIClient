@@ -205,3 +205,8 @@ enum ImageOrientation { "from-image", "flipY", "none" };
 partial interface SVGImageElement {
   Promise<undefined> decode();
 };
+
+partial interface PerformanceResourceTiming {
+  readonly attribute DOMString workerMatchedSourceType;
+  readonly attribute DOMString workerFinalSourceType;
+};

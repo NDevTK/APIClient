@@ -25,6 +25,7 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 pub use renderer_web::context_menu::Choice;
 use renderer_web::frames::Frame;
+use renderer_web::load_timing;
 use renderer_web::loading;
 pub use renderer_web::loading::Reads;
 pub use renderer_web::markup::Gives;
@@ -50,8 +51,8 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
-    Act, Browser, Changed, Entry, File, Framing, Happened, Hints, How, Key, Keys, Noted, Pointer,
-    Visit, Window,
+    Act, Browser, Changed, Entry, File, Framing, Happened, Hints, How, Key, Keys, Load, Navigated,
+    NavigationType, Noted, Pointer, Sizes, TextPiece, Timing, Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
@@ -384,7 +385,7 @@ impl<'s> Pages<'s> {
         if is_alone {
             self.stands(world, path, frame);
         }
-        for text in [Some(text), None] {
+        for text in [TextPiece::Text(text), TextPiece::End(Sizes::default())] {
             self.feeds(world, frame, text);
         }
         let restore = web(self.store).restore;
@@ -392,9 +393,9 @@ impl<'s> Pages<'s> {
     }
 
     /// The document of this number, 0 for the first and another for one of [`Pages::joins`], gets the next piece of its text, which is a parser's
-    /// or, of a type that is no markup, what the browser puts into its own; or, for none, it had the last. A page whose parsers have read what
+    /// or, of a type that is no markup, what the browser puts into its own; or it had the last. A page whose parsers have read what
     /// there is rests with [`Rest::Waits`] until then. What comes behind a script's `document.open()`, or for a document that is gone, is nobody's.
-    pub fn feed(&mut self, world: &mut World, number: u32, text: Option<Value>) {
+    pub fn feed(&mut self, world: &mut World, number: u32, text: TextPiece<Value>) {
         self.interpreter.stand(&world.mem, Self::own_path(world));
         let mut all = frames::roots(&self.interpreter, &world.mem).into_iter();
         let frame = all.find(|frame| world.mem.get(*frame).shown == number);
@@ -404,7 +405,7 @@ impl<'s> Pages<'s> {
         self.waits_again(world);
     }
 
-    fn feeds(&mut self, world: &mut World, frame: Ref<Frame>, text: Option<Value>) {
+    fn feeds(&mut self, world: &mut World, frame: Ref<Frame>, text: TextPiece<Value>) {
         let realm = world.mem.get(frame).realm;
         self.at(world, realm, |interpreter, mem| {
             let is_stopped = mem.get(frame).phase == stopping::DONE;
@@ -412,8 +413,11 @@ impl<'s> Pages<'s> {
                 return;
             }
             match text {
-                Some(text) => loading::feed(interpreter, mem, frame, text),
-                None => loading::close(interpreter, mem, frame),
+                TextPiece::Text(text) => loading::feed(interpreter, mem, frame, text),
+                TextPiece::End(sizes) => {
+                    loading::is_whole(interpreter, mem, sizes);
+                    loading::close(interpreter, mem, frame);
+                }
             }
         });
     }
@@ -433,8 +437,8 @@ impl<'s> Pages<'s> {
         } else {
             Value::name(self.store.name(markup).0)
         };
-        self.feed(world, number, Some(whole));
-        self.feed(world, number, None);
+        self.feed(world, number, TextPiece::Text(whole));
+        self.feed(world, number, TextPiece::End(visit.sizes));
     }
 
     /// The world is that of the page with the document of this frame.
@@ -786,9 +790,26 @@ impl<'s> Pages<'s> {
     /// Answers the request `id`, whose document, where it is one of a frame, is `number` from then on ([`Sent::document`]), any from 1 on that no
     /// other has. One that nobody waits for any more is left as it is.
     pub fn answer(&mut self, world: &mut World, id: u32, number: u32, answer: Answer) {
+        self.answer_with(world, (id, number), answer, None);
+    }
+
+    /// `load`: what the page may know of how it came. None for one that no server was asked for.
+    pub fn answer_with(
+        &mut self,
+        world: &mut World,
+        (id, number): (u32, u32),
+        answer: Answer,
+        load: Option<&Load>,
+    ) {
         let path = self.path_of(world, id);
         self.interpreter.stand(&world.mem, path);
         let mem = &mut world.mem;
+        let row = load.and_then(|load| {
+            let row = load_timing::answers(&mut self.interpreter, mem, id, load)?;
+            let sizes = load.sizes;
+            load_timing::is_over(&mut self.interpreter, mem, (id, row), sizes);
+            Some(row)
+        });
         if let Answer::Reply(Reply { violates, .. }) | Answer::Forbidden(violates) = &answer {
             request::violated(&mut self.interpreter, mem, id, violates);
         }
@@ -797,7 +818,11 @@ impl<'s> Pages<'s> {
             _ => None,
         };
         let answer = match answer {
-            Answer::Reply(reply) => body::reply(&self.interpreter, mem, &reply),
+            Answer::Reply(reply) => {
+                let reply = body::reply(&self.interpreter, mem, &reply);
+                mem.edit(body::of(reply)).load = row.unwrap_or(Ref::NONE);
+                reply
+            }
             Answer::Failed | Answer::Forbidden(_) => Value::NULL,
             Answer::Image(file) => request::image(mem, &file),
             Answer::Media(facts) => request::media(mem, facts),
@@ -811,8 +836,23 @@ impl<'s> Pages<'s> {
 
     /// This comes of the request `id`, which has more than one answer. One that the page let go of hears nothing.
     pub fn hears(&mut self, world: &mut World, id: u32, comes: &Comes) {
+        self.hears_with(world, id, comes, None);
+    }
+
+    /// `load`: as for [`Pages::answer_with`]. Its sizes are those of what has come.
+    pub fn hears_with(&mut self, world: &mut World, id: u32, comes: &Comes, load: Option<&Load>) {
         let path = self.path_of(world, id);
         self.interpreter.stand(&world.mem, path);
+        let mem = &mut world.mem;
+        match (comes, load) {
+            (Comes::Head(_), Some(load)) => {
+                load_timing::heads(&mut self.interpreter, mem, id, load);
+            }
+            (Comes::Ends(_) | Comes::Forbidden(_), Some(load)) => {
+                load_timing::ends_answer(&mut self.interpreter, mem, id, load);
+            }
+            _ => {}
+        }
         request::hears(&mut self.interpreter, &mut world.mem, id, comes);
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;

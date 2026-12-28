@@ -65,6 +65,8 @@ record! {
         coming: Ref<Coming>,
         /// The status as a script reads it: a hole until then where that is another source, by `status_of`.
         status_read: Value,
+        /// The row of `load_timing` of the request that brought it, of one that is the document of a frame, or none.
+        pub load: Ref<Row>,
     }
 }
 

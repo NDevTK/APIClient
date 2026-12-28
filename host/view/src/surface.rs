@@ -164,6 +164,8 @@ pub struct Param {
     pub examples: Vec<Example>,
     /// What may stand there, where the one example is empty since no path had a value.
     pub stands: Option<Stands>,
+    /// The page leaves it out where there is none for it: so may the person.
+    pub is_optional: bool,
     pub domain: Domain,
 }
 
