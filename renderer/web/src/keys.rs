@@ -18,7 +18,9 @@ use crate::target::OUTSIDE;
 use crate::temporal::{self, Goes};
 use crate::typing;
 use crate::visit::{Happened, Key, Keys, happened};
-use crate::{control, document, event, frames, page_focus, picker, pointer, tasks, view, window};
+use crate::{
+    control, document, event, frames, pace, page_focus, picker, pointer, tasks, view, window,
+};
 use renderer_dom::Node;
 use renderer_dom::focus as kept;
 use renderer_dom::shadow;
@@ -41,7 +43,8 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
     let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
     let realm = realm.unwrap_or(interpreter.realm);
     frames::within(interpreter, mem, realm, |interpreter, mem| {
-        tasks::queue(interpreter, mem, web(interpreter.store).types, [given]);
+        tasks::queue_of_person(interpreter, mem, web(interpreter.store).types, [given]);
+        pace::is_awaited(interpreter, mem);
     });
 }
 

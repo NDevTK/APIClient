@@ -445,6 +445,18 @@ impl Explorer<'_> {
         true
     }
 
+    /// Whether something that the person did, or an answer, waits for the page.
+    pub(crate) fn hears_outside(&mut self, here: &mut Here) -> bool {
+        let person = self.person.as_ref().expect("the visit is alone");
+        let is_there = |(at, _): &(f64, Input)| *at <= self.gone;
+        if person.inputs.front().is_some_and(is_there) {
+            return true;
+        }
+        let start = self.pages.interpreter.start;
+        self.next_answer(here)
+            .is_some_and(|given| given.at - start <= self.gone)
+    }
+
     /// When the visit, which rests, has a frame for its animations alone, if the person sees one move. At one moment the page's own frame comes
     /// first, which shows what moves as well: two clocks that count from other moments round it by less than a millisecond.
     pub fn moves_at(&self) -> Option<f64> {

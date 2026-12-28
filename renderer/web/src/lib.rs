@@ -100,6 +100,7 @@ pub mod notification;
 pub mod observer;
 pub mod others;
 pub mod own_page;
+pub mod pace;
 mod page_focus;
 mod paint_timing;
 pub mod parent;

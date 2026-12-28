@@ -61,8 +61,8 @@ pub use renderer_web::visit::{
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
     body, custom_elements, document, element, event_timing, exchange, frames, history, javascript,
-    links, long_task, markup, person, rendering, reopen, scan, svg_load, target, visit, window,
-    xml_markup,
+    links, long_task, markup, pace, person, rendering, reopen, scan, svg_load, target, visit,
+    window, xml_markup,
 };
 use renderer_xml::Parser as Xml;
 use std::sync::Arc;
@@ -322,6 +322,9 @@ pub struct Pages<'s> {
     /// How much time has gone by outside, in milliseconds since 1970, for a page that a person has before them: no clock of its agents is
     /// ahead of it while one of them has something to do. None: see `workers`.
     pub now: Option<f64>,
+    /// Has the page of a person rest once with [`Rest::Waits`], as soon as none of its tasks runs, for what came from outside, whatever is due:
+    /// a page that always has something due hears of it all the same.
+    pub heeds: bool,
     /// Until when the clock of the agent may pass that takes up its next task.
     limit: f64,
 }
@@ -355,6 +358,7 @@ impl<'s> Pages<'s> {
             frame: false,
             between: None,
             now: None,
+            heeds: false,
             limit: f64::NEG_INFINITY,
             names: [reopen::OPENS, reopen::CLOSES].map(|name| store.name(name)),
         }
@@ -1047,6 +1051,7 @@ impl<'s> Pages<'s> {
         let of = thread(&mut self.interpreter);
         (of.prints_errors, of.notes) = (self.prints_errors, self.notes);
         of.has_person = self.has_person;
+        self.interpreter.real = self.now.unwrap_or(f64::NEG_INFINITY);
         loop {
             if let Some(missed) = thread(&mut self.interpreter).missed.pop() {
                 return Rest::Missed(missed);
@@ -1234,7 +1239,9 @@ impl<'s> Pages<'s> {
 
     /// Takes up what comes next, with nothing on the stack.
     fn next(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
-        if std::mem::take(&mut self.frame) {
+        tasks::catches_up(&self.interpreter, &mut world.mem);
+        let is_answered = std::mem::take(&mut thread(&mut self.interpreter).is_answered);
+        if std::mem::take(&mut self.frame) || is_answered && self.has_person {
             return Some(Rest::Frame);
         }
         if self.between.is_some_and(|least| self.begun(world) >= least) {
@@ -1352,21 +1359,32 @@ impl<'s> Pages<'s> {
 
     /// Begins the next task of all windows, or says that there is none now. `wants`: the page's parser has read what there is.
     fn task(&mut self, world: &mut World, all: &[Ref<Frame>], wants: bool) -> Option<Rest> {
-        let mut first: Option<((f64, f64), Ref<Frame>)> = None;
+        let mut is_ahead = false;
         for frame in all {
             self.enter(world, *frame);
             rendering::wake(&mut self.interpreter, &mut world.mem);
-            let place = tasks::place(&self.interpreter, &mut world.mem);
-            let is_before = |place| first.is_none_or(|(least, _)| place < least);
-            if let Some(place) = place.filter(|place| is_before(*place)) {
-                first = Some((place, *frame));
+            is_ahead |=
+                self.now.is_some() && pace::has_turn(&self.interpreter, &mut world.mem, false);
+        }
+        let mut due = self.first(world, all);
+        if self.now.is_some() && !is_ahead && due.is_none_or(|due| due > 0.0) {
+            let mut has_other = false;
+            for frame in all {
+                self.enter(world, *frame);
+                has_other |= pace::has_turn(&self.interpreter, &mut world.mem, true);
+            }
+            if has_other {
+                due = self.first(world, all);
             }
         }
-        if let Some((_, frame)) = first {
-            self.enter(world, frame);
-        }
-        let due = first.and_then(|_| tasks::due(&self.interpreter, &mut world.mem));
         let now = world.mem.get(Self::path(world)).time;
+        if self.heeds && !due.is_some_and(tasks::is_first) {
+            self.heeds = false;
+            return Some(Rest::Waits {
+                requests: self.open_requests(world) + u32::from(wants),
+                time: due.map(|due| due.max(0.0)),
+            });
+        }
         if due.is_none_or(|due| due > 0.0 && now + due > self.limit) {
             let requests = self.open_requests(world) + u32::from(wants);
             if due.is_none() && requests == 0 {
@@ -1387,6 +1405,22 @@ impl<'s> Pages<'s> {
         };
         self.begin(world, runs, machine, &given);
         None
+    }
+
+    /// Enters the frame whose next task is the first of all, and says how many milliseconds from now it is due.
+    fn first(&mut self, world: &mut World, all: &[Ref<Frame>]) -> Option<f64> {
+        let mut first: Option<((f64, f64), Ref<Frame>)> = None;
+        for frame in all {
+            self.enter(world, *frame);
+            let place = tasks::place(&self.interpreter, &mut world.mem);
+            let is_before = |place| first.is_none_or(|(least, _)| place < least);
+            if let Some(place) = place.filter(|place| is_before(*place)) {
+                first = Some((place, *frame));
+            }
+        }
+        let (_, frame) = first?;
+        self.enter(world, frame);
+        tasks::due(&self.interpreter, &mut world.mem)
     }
 
     fn execute(&mut self, world: &mut World, r: Ref<Request>, runs: Runs) {
