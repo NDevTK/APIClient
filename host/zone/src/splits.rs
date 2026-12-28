@@ -133,7 +133,7 @@ impl Splits {
         changed
     }
 
-    #[cfg(test)]
+    /// No splits, and no file that keeps any: a test's.
     pub fn none() -> Splits {
         Splits {
             of: BTreeMap::new(),
