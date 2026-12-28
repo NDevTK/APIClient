@@ -296,8 +296,8 @@ fn letter(path: &mut Path, of: Type, [x, y]: [f32; 2], c: char, advance: f32) {
     let Drawing::Outline(pieces) = face.drawing(glyph, of.size) else {
         return;
     };
-    for piece in pieces {
-        match piece {
+    for piece in pieces.iter() {
+        match *piece {
             Piece::Move(at) => path.move_to(to(at)),
             Piece::Line(at) => path.line_to(to(at)),
             Piece::Quad(at) => path.go(Step::Quadratic(at.map(to))),

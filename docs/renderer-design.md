@@ -666,8 +666,10 @@ The list is made of parts, each of the items of one place in the trees, as Blink
 between two boxes in them, or a drawing. A part is found again by all that it was painted from: the box's style and its fragment, for
 lines and drawings the stamp of their element, which is another behind each change that reaches something in it (`Boxes::stamp`), and
 for a drawing the stamps of what it names besides. All boxes, or all lines, of a span of blocks in a row are one part as well, found
-by the span, which the walk over the boxes makes anew where the stamp of its box is another. So a hover paints the link's lines, and
-the others are put there as they are. What makes a part stale stands in one place, `renderer/paint/src/parts.rs`, and a build with
+by the span, which the walk over the boxes makes anew where the stamp of its box is another; what is painted by itself in it, an item of
+a grid or a box in a line, stands in the span too. So a hover paints the link's lines, and the others are put there as they are. A span
+that is far from the window, 4000 pixels as in Blink, is not painted, unless something in it is drawn far from its box or shows another
+document; once the window went half of that, a further picture is painted. What makes a part stale stands in one place, `renderer/paint/src/parts.rs`, and a build with
 asserts paints each part anew all the same and ends where the two differ. Two lists are compared by their parts, and of a tile that
 was drawn only the rectangle is drawn again in which something differs.
 
