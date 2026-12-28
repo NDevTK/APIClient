@@ -33,6 +33,7 @@ use crate::picker;
 use crate::refresh;
 use crate::remote;
 use crate::rendering;
+use crate::reporting;
 use crate::request::{self, Aim, How, Request, Use};
 use crate::root;
 use crate::scheme;
@@ -1599,6 +1600,7 @@ fn refuses(
     let [enforced, reported] = security_policy::HEADERS.map(|(name, _)| get(name));
     let [enforced, reported, options] =
         [enforced, reported, get("x-frame-options")].map(Option::unwrap_or_default);
+    let endpoints = get(reporting::HEADER).unwrap_or_default();
     let around = ancestors(interpreter, mem, frame);
     let origin = |of: Value| Url::parse(&text::whole(store, mem, of).to_string(), None);
     let around: Vec<Option<Url>> = around.into_iter().map(origin).collect();
@@ -1612,7 +1614,7 @@ fn refuses(
     let framing = stated.framed(own.as_ref(), &around);
     if let Some(own) = &own {
         for violated in &framing.violated {
-            security_policy::reports_frame(interpreter, mem, violated, own, status);
+            security_policy::reports_frame(interpreter, mem, violated, (own, &endpoints), status);
         }
     }
     framing.refuses
@@ -1734,6 +1736,7 @@ fn comes_in(
                 load_timing::follows(interpreter, mem, load);
             }
             security_policy::of_reply(interpreter, mem, reply);
+            reporting::of_reply(interpreter, mem, reply);
             let stated = security_policy::sandbox(interpreter, mem);
             let flags = flags(interpreter, mem).with(stated);
             keeps(interpreter, mem, flags);

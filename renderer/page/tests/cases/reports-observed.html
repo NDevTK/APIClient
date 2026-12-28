@@ -1,0 +1,73 @@
+<!-- header Content-Security-Policy: img-src 'none'; report-to one; report-uri none -->
+<!-- header Content-Security-Policy-Report-Only: script-src 'unsafe-inline' 'report-sample' -->
+<!doctype html>
+<body>
+<script>/*print*/</script>
+<script>
+  // Who observes the reports about a document hears of them before the event, one task for each who does, and what a report is.
+  const lines = [], say = (...given) => lines.push(given.join(" ").replaceAll(location.host, "HOST"));
+  const wait = (time) => new Promise(done => setTimeout(done, time));
+  const tried = (f) => { try { return String(f()); } catch (e) { return `${e.name}: ${e.message}`; } };
+  const shape = (o) => {
+    for (let p = Object.getPrototypeOf(o); p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+      const keys = Reflect.ownKeys(p).map(k => { const d = Object.getOwnPropertyDescriptor(p, k); return String(k) + (d.enumerable ? "e" : "") + (d.get ? "g" : "v") + (d.set ? "s" : ""); });
+      say("  is", p[Symbol.toStringTag], keys, p.constructor === Object ? "no constructor" : p.constructor.name);
+    }
+  };
+  const picture = (name) => { new Image().src = name; };
+  addEventListener("error", e => say("reported", e.message));
+  document.addEventListener("securitypolicyviolation", e => say("event", e.effectiveDirective, e.blockedURI));
+  (async () => {
+    for (const name of ["Report", "ReportBody", "CSPViolationReportBody", "ReportingObserver"]) say(name, typeof self[name]);
+    for (const f of [() => new ReportingObserver(), () => new ReportingObserver(1), () => new ReportingObserver(() => 1, 1),
+                     () => new ReportingObserver(() => 1, { types: 1 }), () => ReportingObserver(() => 1), () => new ReportBody(),
+                     () => new CSPViolationReportBody(), () => ReportingObserver.length]) say(tried(f));
+    let calls = 0;
+    const first = new ReportingObserver(function (reports, ...rest) {
+      say("first", ++calls, Array.isArray(reports), reports.length, rest.length, rest[0] === first, this === first);
+      for (const r of reports) {
+        if (calls === 1) { shape(r); shape(r.body); }
+        say("  says", JSON.stringify(r), r.body === r.body, r.toJSON().body === r.body, "json" in r);
+        kept.push(r);
+      }
+      if (calls === 1) throw Error("of the first");
+    });
+    const kept = [];
+    shape(first);
+    say(first.takeRecords().length, first.observe(), first.observe());
+    const taken = new ReportingObserver(r => say("taken", r.length), { types: ["deprecation", "csp-violation"] });
+    taken.observe();
+    const none = new ReportingObserver(r => say("of another type", r.length), { types: ["deprecation"] });
+    none.observe();
+    const empty = new ReportingObserver(r => { say("of no type", r.length, r[0] === kept[kept.length - r.length]); }, { types: [] });
+    empty.observe();
+    const left = new ReportingObserver(r => say("left", r.length));
+    left.observe();
+    left.disconnect();
+    left.disconnect();
+    picture("a.png");
+    say("at once", taken.takeRecords().length);
+    await null;
+    say("as the script is over", taken.takeRecords().length, left.takeRecords().length);
+    await wait(300);
+    picture("b.png");
+    picture("c.png");
+    setTimeout("say('a text runs')");
+    await wait(300);
+    for (let i = 0; i < 103; i++) picture(`n${i}.png`);
+    first.disconnect();
+    empty.disconnect();
+    taken.disconnect();
+    await wait(300);
+    lines.length -= 103;
+    const late = new ReportingObserver(r => say("late", r.length), { buffered: true });
+    say("before", late.takeRecords().length);
+    late.observe();
+    const all = late.takeRecords();
+    say("kept", all.length, all[0].body.blockedURL, all.at(-1).body.blockedURL);
+    late.observe();
+    say("again", late.takeRecords().length);
+    const w = new Worker(URL.createObjectURL(new Blob(["postMessage([typeof ReportingObserver, typeof ReportBody, typeof CSPViolationReportBody])"])));
+    w.onmessage = e => { say("a worker has", e.data); print(lines.join("\n")); };
+  })();
+</script>
