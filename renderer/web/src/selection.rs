@@ -6,6 +6,7 @@ use crate::editing::steps::{By, Place, Way};
 use crate::exception;
 use crate::focus;
 use crate::given::Given;
+use crate::inner_text::For;
 use crate::member::{Built, does, steps, web};
 use crate::platform;
 use crate::range::{self, point_of, root};
@@ -314,7 +315,7 @@ pub const MEMBERS: &[Built] = &[
     }),
     steps("toString", 0, |s| {
         let of = state(s.mem, s.object(B));
-        let units = need!(frame_selection::text(s, of));
+        let units = need!(frame_selection::text(s, of, For::Script));
         Next::Return(text::of_units(s.mem, &units))
     }),
 ];

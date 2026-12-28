@@ -347,6 +347,10 @@ pub struct Web {
     /// `editing::clipboard`.
     pub copies: Machine,
     pub pastes: Machine,
+    /// What is selected as `text/html`: `editing::styled_markup::write`.
+    pub styled_markup: Machine,
+    /// `editing::sanitized`.
+    pub sanitizes: Machine,
     /// `editing::selection_controller::autoscrolls`.
     pub selection_scrolls: Machine,
     pub streams: Machine,
@@ -1377,6 +1381,18 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::editing::edits::turns_back,
     );
     let copies = machine(&mut tables, "copies", 2, crate::editing::clipboard::copies);
+    let styled_markup = machine(
+        &mut tables,
+        "styled_markup",
+        crate::editing::styled_markup::CELLS,
+        crate::editing::styled_markup::write,
+    );
+    let sanitizes = machine(
+        &mut tables,
+        "sanitizes",
+        crate::editing::sanitized::CELLS,
+        crate::editing::sanitized::sanitizes,
+    );
     let pastes = machine(&mut tables, "pastes", 1, crate::editing::clipboard::pastes);
     let selection_scrolls = machine(
         &mut tables,
@@ -1617,6 +1633,8 @@ pub fn tables(is_asked: bool) -> Tables {
         turns_back,
         copies,
         pastes,
+        styled_markup,
+        sanitizes,
         selection_scrolls,
         streams,
         settings,

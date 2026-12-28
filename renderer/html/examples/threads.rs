@@ -95,6 +95,7 @@ fn first(store: &Store, heap: &Arc<Heap>, file: &str, is_page: bool) -> World {
             scripting: true,
             keeps_mode: false,
             shadow_roots: true,
+            is_inert: false,
         };
         let parser = Parser::new(&mut world.mem, start);
         world.set_anchor(parser);

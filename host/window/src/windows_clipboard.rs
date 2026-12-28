@@ -7,7 +7,7 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{GlobalFree, HANDLE, HWND};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
-    SetClipboardData,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
@@ -15,7 +15,7 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, HWND_MESSAGE};
 use windows_sys::w;
 
-use super::{Contents, Done, MOST, Selection, Stamp};
+use super::{Contents, Done, MOST, MOST_MARKUP, Selection, Stamp, cf_html};
 
 /// winuser.h's.
 const CF_UNICODETEXT: u32 = 13;
@@ -89,19 +89,24 @@ impl Drop for Owner {
     }
 }
 
-/// Puts units with a NUL behind them there.
-fn put(_open: &Open, format: u32, units: &[u16]) -> Result<(), String> {
-    let count = units.len() + 1;
-    // SAFETY: the block has room for all units and the NUL, nobody else knows it until SetClipboardData, and whoever has it then frees it.
+/// "HTML Format", by the name that it has for every program. None where the system has no more numbers.
+fn html_format() -> Option<u32> {
+    // SAFETY: the name is a constant with a NUL.
+    let format = unsafe { RegisterClipboardFormatW(w!("HTML Format")) };
+    (format != 0).then_some(format)
+}
+
+/// Puts what ends in a NUL there.
+fn put<T: Copy>(_open: &Open, format: u32, all: &[T]) -> Result<(), String> {
+    // SAFETY: the block has room for all of it, nobody else knows it until SetClipboardData, and whoever has it then frees it.
     unsafe {
-        let block = GlobalAlloc(GMEM_MOVEABLE, count * size_of::<u16>());
+        let block = GlobalAlloc(GMEM_MOVEABLE, size_of_val(all));
         if block.is_null() {
             return Err(failed("no memory for the clipboard"));
         }
-        let to = GlobalLock(block).cast::<u16>();
+        let to = GlobalLock(block).cast::<T>();
         assert!(!to.is_null(), "a block just made is locked");
-        to.copy_from_nonoverlapping(units.as_ptr(), units.len());
-        to.add(units.len()).write(0);
+        to.copy_from_nonoverlapping(all.as_ptr(), all.len());
         GlobalUnlock(block);
         if SetClipboardData(format, block as HANDLE).is_null() {
             let why = failed("the clipboard took nothing");
@@ -112,23 +117,23 @@ fn put(_open: &Open, format: u32, units: &[u16]) -> Result<(), String> {
     Ok(())
 }
 
-/// The units there up to a NUL. None where there are none in this form, or more than any text that is taken has.
-fn units(_open: &Open, format: u32) -> Option<Vec<u16>> {
-    // SAFETY: the clipboard keeps the block while it is open, and it is read within the size that the system says.
+/// What is there up to a NUL. None where there is nothing in this form, or more than `most` of it.
+fn units<T: Copy + Default + PartialEq>(_open: &Open, format: u32, most: usize) -> Option<Vec<T>> {
+    // SAFETY: the clipboard keeps the block while it is open, and it is read within the size that the system says. Each pattern of bits is a T,
+    // which is a byte or a unit of UTF-16.
     unsafe {
         let block = GetClipboardData(format);
         if block.is_null() {
             return None;
         }
-        let count = GlobalSize(block) / size_of::<u16>();
-        let from = GlobalLock(block).cast::<u16>();
+        let count = GlobalSize(block) / size_of::<T>();
+        let from = GlobalLock(block).cast::<T>();
         if from.is_null() {
             return None;
         }
-        // A unit is a byte of UTF-8 at least.
-        let all = std::slice::from_raw_parts(from, count.min(MOST + 1));
-        let end = all.iter().position(|unit| *unit == 0);
-        let is_whole = end.is_some() || count <= MOST;
+        let all = std::slice::from_raw_parts(from, count.min(most + 1));
+        let end = all.iter().position(|unit| *unit == T::default());
+        let is_whole = end.is_some() || count <= most;
         let found = is_whole.then(|| all[..end.unwrap_or(count)].to_vec());
         GlobalUnlock(block);
         found
@@ -141,17 +146,27 @@ fn with_line_ends(text: &str) -> String {
 }
 
 pub fn write(on: Selection, contents: Contents) -> Result<(), String> {
-    let (Selection::Clipboard, Some(text)) = (on, contents.text) else {
+    if on != Selection::Clipboard {
         return Err("there is no such clipboard".to_owned());
-    };
-    let text: Vec<u16> = with_line_ends(&text).encode_utf16().collect();
+    }
     let owner = Owner::new()?;
     let open = Open::by(owner.0)?;
     // SAFETY: this thread has it open.
     if unsafe { EmptyClipboard() } == 0 {
         return Err(failed("the clipboard was not emptied"));
     }
-    put(&open, CF_UNICODETEXT, &text)
+    if let Some(text) = contents.text {
+        let units = with_line_ends(&text);
+        let units: Vec<u16> = units.encode_utf16().chain([0]).collect();
+        put(&open, CF_UNICODETEXT, &units)?;
+    }
+    // The text is there without it too.
+    if let Some((html, format)) = contents.html.zip(html_format()) {
+        let mut bytes = cf_html::write(&html.text);
+        bytes.push(0);
+        put(&open, format, &bytes)?;
+    }
+    Ok(())
 }
 
 /// The system's own count of changes, or none where this process may not have it.
@@ -170,9 +185,13 @@ pub fn read(on: Selection, of: Stamp, done: Done) {
             // Nobody changes it while it is open here.
             && of.stands(Stamp(stamp(on)))
         {
-            let text = units(&open, CF_UNICODETEXT);
-            let text = text.map(|units| String::from_utf16_lossy(&units));
+            // A unit is a byte of UTF-8 at least.
+            let text = units(&open, CF_UNICODETEXT, MOST);
+            let text = text.map(|units: Vec<u16>| String::from_utf16_lossy(&units));
             contents.text = text.filter(|text| text.len() <= MOST);
+            let html = html_format().and_then(|format| units::<u8>(&open, format, MOST_MARKUP));
+            let html = html.and_then(|bytes| cf_html::read(&bytes));
+            contents.html = html.filter(|html| html.text.len() <= MOST_MARKUP);
         }
         done(contents);
     };

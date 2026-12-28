@@ -25,6 +25,7 @@ impl<'s> Page<'s> {
             scripting: true,
             keeps_mode: true,
             shadow_roots: true,
+            is_inert: false,
         };
         let parser = Parser::new(&mut world.mem, start);
         world.set_anchor(parser);

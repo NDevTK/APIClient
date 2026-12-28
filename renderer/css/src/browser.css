@@ -261,6 +261,7 @@ legend { padding-inline: 2px; }
 iframe { border: 2px inset; }
 iframe, img, video, canvas, embed, object { overflow: clip; overflow-clip-margin: content-box; }
 video { object-fit: contain; }
+audio:not([controls]) { display: none !important; }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size !important; contain-intrinsic-size: 300px 150px; }
 
 /* §15.5 Widgets */

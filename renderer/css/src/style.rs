@@ -351,6 +351,12 @@ impl Style {
     }
 
     /// css-display-3 §2.5: whether the element has a box where those around it have.
+    /// The word that the font's size comes from, if it does from a word alone.
+    pub fn size_word(&self) -> Option<&'static str> {
+        let at = usize::from(self.size_keyword).checked_sub(1)?;
+        (!self.is_sized).then(|| crate::styles::SIZES[at])
+    }
+
     pub fn makes_box(&self) -> bool {
         let contents = Item::Keyword(word("contents"));
         !self.hides() && !self.named("display").items().contains(&contents)

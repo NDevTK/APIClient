@@ -205,7 +205,7 @@ impl Command<'_> {
 
     /// The nodes of a fragment that markup was read into, or its text for a host that has texts alone.
     pub fn fragment_from(&mut self, nodes: &[Ref<Node>]) -> Fragment {
-        let nodes: Vec<Id> = nodes.iter().map(|r| Id::Own(*r)).collect();
+        let mut nodes: Vec<Id> = nodes.iter().map(|r| Id::Own(*r)).collect();
         if self.draft.is_plain_text {
             let mut text = Vec::new();
             let mut open: Vec<Id> = nodes.into_iter().rev().collect();
@@ -222,10 +222,26 @@ impl Command<'_> {
         for id in &nodes {
             self.draft.remove(*id, &mut []);
         }
-        Fragment {
-            nodes,
-            ends_line: false,
+        let ends_line = self.takes_line(&mut nodes);
+        Fragment { nodes, ends_line }
+    }
+
+    /// RemoveInterchangeNodes: the last thing in it stands for the end of a paragraph, where Chrome wrote it into a copy. Whether it did.
+    fn takes_line(&mut self, nodes: &mut Vec<Id>) -> bool {
+        let Some(last) = nodes.last().copied() else {
+            return false;
+        };
+        let last = self.draft.deepest(last);
+        let class = self.draft.attribute(last, "class");
+        let is_one =
+            self.draft.is(last, &["br"]) && class.as_deref() == Some("Apple-interchange-newline");
+        if is_one {
+            nodes.retain(|id| *id != last);
+            if self.draft.parent(last).is_some() {
+                self.draft.remove(last, &mut []);
+            }
         }
+        is_one
     }
 
     /// A rule with the text as its `id`, or an image of that address.
@@ -464,7 +480,7 @@ impl Command<'_> {
             }
         }
         self.leaves_paragraphs(first, last);
-        let mut came = self.undresses_new(first, last);
+        let mut came = self.undresses_new(first, last, how);
         self.settles(&mut came);
         let next = self.next(came.end);
         let joins_end = !was_end
@@ -867,8 +883,14 @@ impl Command<'_> {
     }
 
     /// RemoveRedundantStylesAndKeepStyleSpanInline, and where the content begins and ends then.
-    fn undresses_new(&mut self, first: Id, last: Id) -> Came {
-        let leaf = self.draft.deepest(last);
+    fn undresses_new(&mut self, first: Id, last: Id, how: How) -> Came {
+        // What a caret does not go into is one thing.
+        let inside = |id: &Id| match self.draft.show(*id) {
+            Show::Atom(_) => None,
+            _ => self.draft.last(*id),
+        };
+        let leaf = std::iter::successors(Some(last), inside).last();
+        let leaf = leaf.expect("it is one itself");
         let mut came = Came {
             start: self.draft.start_of_content(first),
             end: self.draft.end_of_content(leaf),
@@ -878,27 +900,61 @@ impl Command<'_> {
                 continue;
             }
             let Came { start, end } = &mut came;
-            if self.draft.attribute(id, "style").is_some() && self.sheds(id, &mut [start, end]) {
-                continue;
-            }
+            // One that says nothing goes too, but for that which a paragraph has with it.
+            let is_bare = || self.draft.is(id, &["span", "font"]) && self.draft.is_plain(id);
+            let is_styled = self.draft.attribute(id, "style").is_some();
+            let left = match is_styled || how.is_paste && is_bare() {
+                true => self.sheds(id, &mut [start, end]),
+                false => Some(id),
+            };
+            let Some(id) = left else { continue };
             let parent = self.draft.parent(id).expect("it is below the host");
             let Came { start, end } = &mut came;
-            if self.draft.is_block(id)
-                && !self.draft.is_cell(id)
-                && self.draft.is_same_kind(id, parent)
-                && self
-                    .draft
-                    .is_same(self.draft.start_of(parent), self.draft.start_of(id))
-                && self
-                    .draft
-                    .is_same(self.draft.end_of(parent), self.draft.end_of(id))
-            {
+            let draft = &self.draft;
+            let begins = || {
+                draft.first(parent) == Some(id)
+                    || draft.is_same(draft.start_of(parent), draft.start_of(id))
+            };
+            let ends = || {
+                draft.last(parent) == Some(id)
+                    || draft.is_same(draft.end_of(parent), draft.end_of(id))
+            };
+            let is_one = draft.is_block(id) && !draft.is_cell(id);
+            if is_one && draft.is_same_kind(id, parent) && begins() && ends() {
                 self.draft.unwrap(id, &mut [start, end]);
                 continue;
             }
-            self.draft.says(id, "contenteditable", None);
+            let is_shut = self.draft.attribute(id, "contenteditable");
+            if !is_shut.is_some_and(|says| says.eq_ignore_ascii_case("false")) {
+                self.draft.says(id, "contenteditable", None);
+            }
+        }
+        if how.is_paste {
+            self.simplifies(first, last, &mut came);
         }
         came
+    }
+
+    /// SimplifyMarkupCommand: a `div` that says nothing and is alone in another that came in goes.
+    fn simplifies(&mut self, first: Id, last: Id, came: &mut Came) {
+        if ![first, last].into_iter().all(|id| self.draft.is_there(id)) {
+            return;
+        }
+        let root = self.draft.parent(first);
+        for id in self.elements(first, last) {
+            let parent = self.draft.parent(id).expect("it is below the host");
+            let is_alone = self.draft.first(parent) == self.draft.last(parent);
+            let is_removable = self.draft.is(id, &["div"]) && self.draft.is_plain(id) && is_alone;
+            if Some(parent) != root && is_removable {
+                let into = self.draft.start_of(id);
+                for place in [&mut came.start, &mut came.end] {
+                    if *place == Spot::Gap(parent, Some(id)) {
+                        *place = into;
+                    }
+                }
+                self.draft.unwrap(id, &mut [&mut came.start, &mut came.end]);
+            }
+        }
     }
 
     /// Whether what is right before a place is one thing, as an image is.

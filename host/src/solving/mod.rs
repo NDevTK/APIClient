@@ -32,8 +32,8 @@ use apiclient_messages::records::Long;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
-    Act as OfPointer, Choice, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner, Place,
-    Saved, Size, Stores, Target, Window, Zoom,
+    Act as OfPointer, Choice, Clip, Content, Did, Input, Key as OfKey, LONGEST, Opens, Owner,
+    Place, Saved, Size, Stores, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post};
 use apiclient_messages::{
@@ -1722,9 +1722,9 @@ impl Solving {
         Some((page, of.outer_of(document)))
     }
 
-    /// The person pastes a text into what has their keys.
-    pub fn pastes(&mut self, to: Hearer, text: &str) {
-        self.does(to.page, |renderer, at| renderer.pastes(DOCUMENT, at, text));
+    /// The person pastes into what has their keys.
+    pub fn pastes(&mut self, to: Hearer, clip: &Clip) {
+        self.does(to.page, |renderer, at| renderer.pastes(DOCUMENT, at, clip));
     }
 
     /// What has the keys in the tab of this document, where the document has them.

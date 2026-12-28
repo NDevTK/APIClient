@@ -4,8 +4,8 @@ use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
 use apiclient_messages::visit::{
-    self as told, Area, Choice, DIALOG, Delta, Dialog, Did, Header, How, Input as Given, Item,
-    Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes, Zoom,
+    self as told, Area, Choice, Clip, DIALOG, Delta, Dialog, Did, Header, How, Input as Given,
+    Item, Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes, Zoom,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
@@ -602,8 +602,13 @@ fn happened(of: Happened) -> Option<Did> {
                 },
             }
         }
-        Happened::Copies(text) => Did::Copies {
-            text: Str::new(text)?,
+        // Markup that is too long is left out, and its text goes alone.
+        Happened::Copies(clip) => Did::Copies {
+            clip: Clip {
+                text: clip.text.and_then(Str::new),
+                html: clip.html.and_then(Str::new),
+                part: None,
+            },
         },
         Happened::Icon(address) => Did::Icon {
             address: Str::new(address)?,

@@ -13,7 +13,7 @@ pub use requests::{Answer, Asked, Comes, Reply};
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::{Compose, Long};
-use apiclient_messages::visit::{Content, Input, Opens, Size, Stores, Window};
+use apiclient_messages::visit::{Clip, Content, Input, Opens, Size, Stores, Window};
 use apiclient_messages::windows::{Navigable, Posted};
 use apiclient_messages::{Bytes, Document, Paths, Request, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
@@ -225,9 +225,9 @@ impl Renderer {
         });
     }
 
-    /// Brings a document a text that the person pastes.
-    pub fn pastes(&mut self, document: Document, at: u32, text: &str) {
-        self.pieces(text.as_bytes(), |bytes, last| ToRenderer::Pasted {
+    /// Brings a document what the person pastes.
+    pub fn pastes(&mut self, document: Document, at: u32, clip: &Clip) {
+        self.pieces(&clip.bytes(), |bytes, last| ToRenderer::Pasted {
             document,
             at,
             bytes,
