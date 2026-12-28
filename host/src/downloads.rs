@@ -243,7 +243,7 @@ impl Downloads {
         };
         match event {
             FromStream::Bytes(bytes) => own.has(Piece::Bytes(bytes.clone())),
-            FromStream::Ended(Ok(())) => {
+            FromStream::Ended(Ok(_)) => {
                 own.stream = None;
                 own.has(Piece::Whole);
             }

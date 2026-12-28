@@ -25,8 +25,9 @@ pub struct Stream {
     since: Instant,
     /// The head that waits for as much of the body as tells its type, and that.
     held: Option<(Comes, Vec<u8>)>,
-    /// Whether nobody is told what comes.
+    /// Whether nobody is told what comes, and whether the page may not know how much.
     is_silent: bool,
+    is_kept: bool,
 }
 
 /// Those of a page, by their sends.
@@ -131,6 +132,14 @@ impl Visited {
             since: owed.since,
             held: None,
             is_silent: false,
+            is_kept: match &begun.first {
+                Comes::Head(head) => head.load.timing.is_none(),
+                _ => true,
+            },
+        };
+        let length = match &begun.first {
+            Comes::Head(head) => head.load.length,
+            _ => 0,
         };
         if let (false, Some(solver)) = (is_visits, &mut self.solver) {
             solver.open -= 1;
@@ -143,7 +152,7 @@ impl Visited {
         }
         self.tells(&of, begun.first, took);
         if is_head && begun.is_opaque {
-            self.tells(&of, Comes::Ends(Ends::Whole), took);
+            self.tells(&of, Comes::Ends(Ends::Whole, 0), took);
             if let Some(send) = begun.stream {
                 let is_silent = true;
                 self.streams.all.insert(send, Stream { is_silent, ..of });
@@ -159,7 +168,7 @@ impl Visited {
                 for piece in Comes::bytes(&begun.body) {
                     self.tells(&of, piece, took);
                 }
-                self.tells(&of, Comes::Ends(Ends::Whole), took);
+                self.tells(&of, Comes::Ends(Ends::Whole, length), took);
             }
             None => {}
         }
@@ -167,7 +176,7 @@ impl Visited {
 
     /// Tells who asked, and the solver what the visit was told.
     fn tells(&mut self, of: &Stream, comes: Comes, took: u32) {
-        let is_last = matches!(comes, Comes::Ends(_) | Comes::Forbidden(_));
+        let is_last = matches!(comes, Comes::Ends(..) | Comes::Forbidden(_));
         if let Some(place) = of.place.filter(|_| self.has_solver()) {
             let came = Came::Stream(comes.clone());
             self.replay.hears(place, came, took);
@@ -217,10 +226,13 @@ impl Visited {
                 self.streams.all.insert(send, of);
                 return;
             }
-            FromStream::Ended(Ok(())) => Ends::Whole,
-            FromStream::Ended(Err(_)) => Ends::Failed,
+            FromStream::Ended(Ok(length)) => {
+                let length = if of.is_kept { 0 } else { length };
+                Comes::Ends(Ends::Whole, length)
+            }
+            FromStream::Ended(Err(_)) => Comes::Ends(Ends::Failed, 0),
         };
-        self.tells(&of, Comes::Ends(end), took);
+        self.tells(&of, end, took);
     }
 
     /// The visit wants no answer to its request any more.
@@ -230,7 +242,7 @@ impl Visited {
             let of = self.streams.all.remove(&send).expect("just seen");
             // What the server would have said to a path that goes on is not known.
             let of = Stream { place: None, ..of };
-            return self.tells(&of, Comes::Ends(Ends::Failed), took(of.since));
+            return self.tells(&of, Comes::Ends(Ends::Failed, 0), took(of.since));
         }
         heard.cancels.push(request);
     }

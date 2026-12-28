@@ -13,6 +13,7 @@ use crate::keyframes::Frame;
 use crate::matching::Matching;
 use crate::motion;
 use crate::numeric::Unit;
+use crate::properties::{Property, longhand};
 use crate::pseudo::Element;
 use crate::recalc::{self, Round};
 use crate::rules::{Found, Rules, context};
@@ -252,6 +253,28 @@ impl Resolver {
         let entry = self.entries.get(element).expect("the element's style");
         let all = entry.pseudo.iter().flat_map(|all| all.iter());
         all.into_iter().any(|found| found.pseudo == Some((name, 0)))
+    }
+
+    /// Which of these longhands the rules about a pseudo-element of an element declare.
+    pub fn declares<const N: usize>(
+        &self,
+        rules: &Scopes,
+        element: Ref<Node>,
+        name: Element,
+        longhands: [&str; N],
+    ) -> [bool; N] {
+        let entry = self.entries.get(element).expect("the element's style");
+        let all = entry.pseudo.iter().flat_map(|all| all.iter());
+        let own: Vec<Found> = all
+            .filter(|found| found.pseudo == Some((name, 0)))
+            .copied()
+            .collect();
+        let all = declared(rules, &own);
+        longhands.map(|name| {
+            let of = Of::Property(Property(longhand(name)));
+            let mut all = all.iter().flat_map(|own| own.declarations);
+            all.any(|own| own.of == of)
+        })
     }
 
     /// The style of a pseudo-element of an element that has its own.

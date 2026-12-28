@@ -171,16 +171,18 @@ impl Renderer {
         });
     }
 
-    /// Gives a document the next of its bytes, which came so many milliseconds after its page began. `last`: nothing comes behind them.
-    pub fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: bool) {
-        if bytes.is_empty() && !last {
+    /// Gives a document the next of its bytes, which came so many milliseconds after its page began. `last`: nothing comes behind them,
+    /// and all were so many before their codings.
+    pub fn reads(&mut self, document: Document, at: u32, bytes: &[u8], last: Option<u64>) {
+        if bytes.is_empty() && last.is_none() {
             return;
         }
         self.pieces(bytes, |bytes, is_end| ToRenderer::Body {
             document,
             at,
             bytes,
-            last: last && is_end,
+            last: last.is_some() && is_end,
+            length: last.filter(|_| is_end).unwrap_or(0),
         });
     }
 
@@ -216,6 +218,16 @@ impl Renderer {
     /// Tells a document what its origin's stores have by another.
     pub fn stores(&mut self, document: Document, at: u32, stores: &Stores) {
         self.pieces(&stores.bytes(), |bytes, last| ToRenderer::Stores {
+            document,
+            at,
+            bytes,
+            last,
+        });
+    }
+
+    /// Brings a document a text that the person pastes.
+    pub fn pastes(&mut self, document: Document, at: u32, text: &str) {
+        self.pieces(text.as_bytes(), |bytes, last| ToRenderer::Pasted {
             document,
             at,
             bytes,

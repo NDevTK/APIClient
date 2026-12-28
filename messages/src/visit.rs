@@ -3,6 +3,7 @@
 
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
+use crate::timing::Timing;
 use crate::windows::{Change, Navigable, Post};
 use crate::{Bytes, Document, Field, List, Piece, Str, ToRenderer, Wrong};
 
@@ -13,6 +14,8 @@ pub const LONGEST: usize = 16 * 1024 * 1024;
 /// The longest name that a page gives a file, and how much of the file it says at once.
 pub const NAME: usize = 4096;
 pub const PIECE: usize = 1 << 20;
+/// The most bytes of a text that a page puts on the system's clipboard or gets from there.
+pub const CLIPBOARD: usize = 1 << 20;
 
 type Text = Str<LONGEST>;
 
@@ -40,6 +43,10 @@ record! {
         pub window: Window,
         /// When the page begins, in milliseconds since 1970, which its clock counts from.
         pub time: u64,
+        /// How much earlier the navigation began that led to it, in tenths of a millisecond, how that did, and what is said of its request.
+        pub lead: u32,
+        pub how: NavigationType,
+        pub timing: Timing,
         /// The value of the response's header `Refresh`, or empty.
         pub refresh: Text,
         /// The status of its response, and 0 where none brought it.
@@ -57,6 +64,16 @@ record! {
         /// of the former tells.
         pub seed: u64,
         pub secret: [u64; 4],
+    }
+}
+
+choice! {
+    /// Navigation Timing §4.4 "navigation type".
+    pub enum NavigationType {
+        Navigates = 1,
+        Reloads = 2,
+        /// To an entry of the session history.
+        Traverses = 3,
     }
 }
 
@@ -258,6 +275,8 @@ choice! {
         PickerRefused { picker: u32, } = 16,
         /// They answer the dialog of this number, by OK or not, with this in the field of a prompt.
         Answers { number: u32, is_ok: bool, text: Str<{ DIALOG }>, } = 17,
+        /// They chose this in the menu for what `Did::Menu` had last.
+        Menu { choice: Choice, } = 44,
         /// The window that one of the documents opened is a tab, of these sizes, and the `about:blank` that it shows has this number.
         Stands { document: Document, window: Navigable, sizes: Window, } = 40,
         /// Another document is to take the place of this one: HTML §7.5.9 Unloading documents, "steps to fire beforeunload". `Did::MayLeave` says what
@@ -417,6 +436,10 @@ choice! {
         Captures { is_held: bool, } = 40,
         /// A script closes the window of a tab, its own or another: HTML §7.2.2.1 `close()`.
         Closes { window: Navigable, } = 41,
+        /// The person asked for the menu of the browser, and the page kept nothing back.
+        Menu { asked: Menu, } = 44,
+        /// A text is to go to the system's clipboard, which it does for something that the person did in the page just now.
+        Copies { text: Str<CLIPBOARD>, } = 45,
         /// The document, or one of its frames in this renderer, wants the person to be asked before another takes its place, or none does.
         MayLeave { asks: bool, } = 22,
         /// The document has the person keep a file whose bytes it has itself.
@@ -441,6 +464,35 @@ record! {
         pub address: Text,
         pub kind: Str<1024>,
         pub bytes: Bytes<PIECE>,
+    }
+}
+
+record! {
+    /// What is there that the menu of the browser may be for.
+    pub struct Menu {
+        /// Where it was asked for, in the window of the document that says this, and whether by a key.
+        pub at: Place,
+        pub is_by_key: bool,
+        /// Where a link leads, and the address of an image, if the menu is on one.
+        pub link: Option<Text>,
+        pub image: Option<Text>,
+        /// It is on a text that is selected and that may be copied.
+        pub has_text: bool,
+        /// It is on a field that the person writes in, with whether there is anything in it.
+        pub field: Option<bool>,
+    }
+}
+
+choice! {
+    /// What of the menu a page does itself.
+    #[derive(Copy)]
+    pub enum Choice {
+        Copies = 1,
+        Cuts = 2,
+        SelectsAll = 3,
+        /// Each in a tab behind the one before the person, as a link by the button in the middle.
+        OpensLink = 4,
+        OpensImage = 5,
     }
 }
 
@@ -570,6 +622,9 @@ impl Opens {
             before: 0,
             behind: 0,
             time: 0,
+            lead: 0,
+            how: NavigationType::Navigates,
+            timing: Timing::none(),
             browser: Browser {
                 user_agent: Str::new("")?,
                 platform: Str::new("")?,

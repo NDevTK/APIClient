@@ -5,6 +5,8 @@ mod apart;
 mod away;
 mod breaks;
 pub mod caret;
+pub mod caret_flow;
+pub mod caret_steps;
 pub mod columns;
 mod counters;
 pub mod drawing;

@@ -3,11 +3,14 @@
 
 use crate::auxiliary;
 use crate::channel;
+use crate::context_menu;
 use crate::cookie;
+use crate::editing::clipboard;
 use crate::frames::{self, Frame};
 use crate::history;
 use crate::kept;
 use crate::keys;
+use crate::load_timing;
 use crate::loading;
 use crate::member::{thread, web};
 use crate::others::{self, Became, Does, From, Post};
@@ -70,6 +73,83 @@ pub struct Visit<'a> {
     pub within: Option<Around<'a>>,
     /// The other windows that it can reach, each as it is there, and who opened its own.
     pub others: &'a [Became],
+    pub by: Navigated<'a>,
+    /// How large its text was, where all of it is there.
+    pub sizes: Sizes,
+}
+
+/// The navigation that led to a document.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Navigated<'a> {
+    /// How many milliseconds it began before the document did.
+    pub lead: f64,
+    pub how: NavigationType,
+    /// None where no request brought it.
+    pub timing: Option<&'a Timing>,
+}
+
+/// Navigation Timing §4.4 "NavigationTimingType".
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(u8)]
+pub enum NavigationType {
+    #[default]
+    Navigates = 0,
+    Reloads,
+    Traverses,
+}
+
+/// When the parts of a request were done, in milliseconds since it was asked for, and 0 for what a page has as 0: see `load_timing`.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Timing {
+    pub redirects: u32,
+    pub redirect: [f64; 2],
+    pub fetch: f64,
+    pub lookup: [f64; 2],
+    pub connect: [f64; 2],
+    pub secure: f64,
+    pub request: f64,
+    pub response: f64,
+    pub interim: f64,
+    pub head: f64,
+    pub protocol: String,
+    pub is_cached: bool,
+    /// The headers `Content-Encoding` and `Server-Timing`.
+    pub encoding: String,
+    pub server: String,
+}
+
+/// What the page may know of how the answer to a request of its came.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Load {
+    /// None of one that its server does not allow it to.
+    pub timing: Option<Timing>,
+    /// The essence of its type and its status, or nothing.
+    pub kind: String,
+    pub status: u32,
+    pub sizes: Sizes,
+}
+
+/// How many bytes a body had before its codings, and behind them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Sizes {
+    pub encoded: u64,
+    pub decoded: u64,
+}
+
+/// The next of a text that comes in pieces, or its end.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TextPiece<T> {
+    Text(T),
+    End(Sizes),
+}
+
+impl<T> TextPiece<T> {
+    pub fn map<U>(self, of: impl FnOnce(T) -> U) -> TextPiece<U> {
+        match self {
+            TextPiece::Text(text) => TextPiece::Text(of(text)),
+            TextPiece::End(sizes) => TextPiece::End(sizes),
+        }
+    }
 }
 
 /// What the page can ask of the browser and the machine, which is also what the browser's requests say.
@@ -286,6 +366,11 @@ pub enum Happened {
     Loaded,
     /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`. Said at each act of it.
     Cursor(&'static str),
+    /// A text goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
+    /// page just now.
+    Copies(String),
+    /// The menu of the browser is asked for: see `context_menu`.
+    Menu(context_menu::Asked),
     /// A script set a cookie by this set-cookie-string.
     Cookie(String),
     /// A script stands still for the person's answer to a dialog with this text, and of a prompt with what is written there at first.
@@ -372,6 +457,10 @@ pub struct Noted {
 /// What changed outside of the page.
 #[derive(Clone, Copy, Debug)]
 pub enum Changed<'a> {
+    /// The person pastes this text.
+    Pastes(&'a str),
+    /// They chose this in the menu that `Happened::Menu` had last.
+    Menu(context_menu::Choice),
     /// The cookies that a script of the document in this window may see are these from now on, as [`Visit::cookies`] has them. So many of the
     /// `Happened::Cookie` of the page are in it.
     Cookies {
@@ -512,6 +601,8 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             pointer::queue(interpreter, mem, &what);
         }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
+        Changed::Pastes(text) => clipboard::queue_paste(interpreter, mem, text),
+        Changed::Menu(choice) => context_menu::queue(interpreter, mem, choice),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
             window::resize(interpreter, mem, sizes);
         }),
@@ -643,5 +734,8 @@ fn finds(
     let own = visit.within.map_or("", |of| of.own);
     security_policy::begin(interpreter, mem, (visit.policies, own), visit.status);
     refresh::plan(interpreter, mem, visit.refresh);
+    let address = visit.sources.iter().find(|of| of.0 == "location.href");
+    let address = address.map(|of| of.1);
+    load_timing::begins(interpreter, mem, &visit.by, (address, kind, visit.status));
     document
 }

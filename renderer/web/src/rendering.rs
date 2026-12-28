@@ -9,6 +9,7 @@ use crate::event;
 use crate::frames;
 use crate::media;
 use crate::member::web;
+use crate::paint_timing;
 use crate::picture_document;
 use crate::platform;
 use crate::request::{self, Request};
@@ -54,7 +55,9 @@ record! {
         still: u32,
         moved: u32,
         /// Whether a frame was due while the document was render-blocked, which comes once it is not.
-        is_held: u32,
+        is_held: u16,
+        /// How far its paints came: a `paint_timing::Painted`.
+        pub painted: u16,
         /// The number of the last callback.
         pub last: u32,
         /// HTML §8.10 "map of animation frame callbacks": numbers and functions by turns.
@@ -201,6 +204,7 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
         && (is_watched
             || is_open
                 && (of.anchored != 0
+                    || paint_timing::waits(interpreter, mem)
                     || animation::may_begin(interpreter, mem)
                     || shown::may_ask(interpreter, mem)));
     let is_asked = mem.get(all).blocking == 0 && kept::has_candidates(mem, document);
@@ -262,7 +266,8 @@ pub fn waits_near(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>)
     ask(interpreter, mem);
 }
 
-/// cssom-view-1 §13.2: the box of an element, or the window for the document, is scrolled to a place. The frame that comes tells of it.
+/// cssom-view-1 §13.2: the box of an element, or the window for the document, is scrolled to a place. The frame that comes tells of it, and
+/// of its end where there is a promise of that.
 pub fn scrolled(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
@@ -366,6 +371,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const ANCHORS: i32 = 17;
     const ANCHORED: i32 = 18;
     const CLOSES: i32 = 19;
+    const PAINTS: i32 = 20;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
@@ -472,7 +478,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let document = window::document(s.interpreter, s.mem);
             let is_held = stage == ENDS
                 && pointed::held(s.mem, document).is_some_and(|of| Value::object(of.of) == target);
-            if is_told || is_held {
+            let is_endless = stage == ENDS
+                && nth(s, done).is_some_and(|now| cell(s.mem, now, PROMISE) == Value::UNDEFINED);
+            if is_told || is_held || is_endless {
                 return Next::More;
             }
             let kind = if stage == SCROLLED {
@@ -570,8 +578,12 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             }
         }
         COMES_NEAR => match s.mem.get(all).lazy.is_empty() {
-            true => s.to(SETTLES),
-            false => s.run(web(s.interpreter.store).comes_near, [], GOT, SETTLES),
+            true => s.to(PAINTS),
+            false => s.run(web(s.interpreter.store).comes_near, [], GOT, PAINTS),
+        },
+        PAINTS => match paint_timing::waits(s.interpreter, s.mem) {
+            true => s.run(web(s.interpreter.store).paints, [], GOT, SETTLES),
+            false => s.to(SETTLES),
         },
         _ => {
             let done = s.number(DONE) as u32;
@@ -580,6 +592,9 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             };
             s.set_number(DONE, f64::from(done + 1));
             let promise = cell(s.mem, now, PROMISE);
+            if promise == Value::UNDEFINED {
+                return Next::More;
+            }
             let result = scroll_result(s.interpreter, s.mem);
             let given = [promise, result, Value::FALSE, Value::TRUE];
             s.run(Machine::Settle, given, GOT, SETTLES)

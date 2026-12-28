@@ -155,6 +155,8 @@ record! {
         gap2: u32,
         /// The picker that is open.
         pub picker: Ref<Picker>,
+        /// What the menu of the browser was asked for last: see `context_menu`.
+        pub menu: Ref<Node>,
         /// How many cookies its scripts set: see `cookie::sets`.
         pub baked: u32,
         gap3: u32,
@@ -596,7 +598,7 @@ pub fn begin_again(
     (of.creator, of.fonts, of.container) = (creator, Ref::NONE, container);
     of.policy = policy;
     let tasks = of.tasks;
-    tasks::begins_again(mem, tasks);
+    tasks::begins_again(interpreter.store, mem, tasks);
     if text::has_parts(interpreter.store, mem, address) {
         set_address(interpreter, mem, address);
     }

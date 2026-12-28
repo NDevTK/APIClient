@@ -1,0 +1,252 @@
+//! Clipboard API and events: `copy`, `cut` and `paste` for what the person does with the keys, as Blink's ClipboardCommands, and what
+//! scripts have of the clipboard (§7 Asynchronous Clipboard API). The text goes to the system by who runs the page and comes from there
+//! with the person's paste alone, so no path but theirs has any of it.
+//!
+//! Residual. Not covered: anything but plain text, by which a copy keeps no markup and an image is none, `read` and `write` of
+//! `navigator.clipboard`, and reading for a script, which Chrome asks the person about. The next diffs build: `text/html` beside the text
+//! with ClipboardItem; and that question. Absence shows as: an editor into which a copied list comes as lines.
+
+use crate::data_transfer;
+use crate::editing::frame_selection;
+use crate::editing::steps::Place;
+use crate::event;
+use crate::exception;
+use crate::given::GivenText;
+use crate::member::{Built, does, web};
+use crate::state::States;
+use crate::target::OUTSIDE;
+use crate::typing::Write;
+use crate::visit::{Happened, happened};
+use crate::{document, page_focus, platform, window};
+use renderer_dom::Tree;
+use renderer_dom::focus as kept;
+use renderer_dom::node::Node;
+use renderer_heap::{Mem, Ref, Value};
+use renderer_idl::Home;
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, Next, OWN, Step};
+use renderer_js::need;
+use renderer_js::object::ObjectValue;
+use renderer_js::store::Store;
+use renderer_js::text;
+
+const PLAIN: &str = "text/plain";
+
+/// The most bytes of a text that goes to the system or comes from there: that of the messages for it.
+pub const MOST: usize = 1 << 20;
+
+/// What the events are fired at: §8.1.1 "fire a clipboard event", the element that the selection begins in, or the one with the focus.
+fn target(s: &mut Step<'_, '_>) -> Ref<Node> {
+    let page = window::document(s.interpreter, s.mem);
+    let state = frame_selection::of_page(s.interpreter, s.mem);
+    let places = frame_selection::places(s.interpreter, s.mem, state);
+    let of = match places.map(|places| places[0]) {
+        Some(Place::Field(field, _)) => Some(field),
+        Some(Place::Tree((r, _))) if s.mem.get(r).is_a(renderer_dom::Kind::Text) => {
+            s.mem.get(r).parent().some()
+        }
+        Some(Place::Tree((r, _))) => Some(r),
+        None => None,
+    };
+    let own = || kept::focused(s.mem, page).or_else(|| document::body(s.mem, page).some());
+    of.or_else(own).unwrap_or(page)
+}
+
+/// A ClipboardEvent with a DataTransfer, which has this text if there is one. The event and the DataTransfer.
+fn event(s: &mut Step<'_, '_>, kind: &str, text: Option<&str>) -> [Value; 2] {
+    let data = Value::object(data_transfer::with(
+        s.interpreter,
+        s.mem,
+        text.map(|text| (PLAIN, text)),
+    ));
+    let flags = event::flag::BUBBLES | event::flag::CANCELABLE | event::flag::COMPOSED;
+    let given = [("clipboardData", data)];
+    let home = Home::ClipboardEvent;
+    let new = event::create(s.interpreter, s.mem, home, kind, flags, &given);
+    [Value::object(new), data]
+}
+
+/// Has the system have a text.
+fn puts(interpreter: &mut Interpreter<'_>, mem: &Mem, text: String) {
+    if text.len() <= MOST {
+        happened(interpreter, mem, || Happened::Copies(text));
+    }
+}
+
+/// The field that the keys go to, if they write in it.
+fn open_field(s: &Step<'_, '_>, at: Ref<Node>) -> Option<Ref<Node>> {
+    let states = States {
+        store: s.interpreter.store,
+        mem: s.mem,
+    };
+    crate::typing::is_open(states, at).then_some(at)
+}
+
+/// The commands Copy and Cut: `A` says whether it is the second.
+pub fn copies(s: &mut Step<'_, '_>) -> Next {
+    const AT: usize = OWN;
+    const DATA: usize = OWN + 1;
+    const GOT: usize = OWN + 2;
+    const TOLD: i32 = 1;
+    const DELETES: i32 = 2;
+    const DONE: i32 = 3;
+    let is_cut = s.at(A) == Value::TRUE;
+    let done = Next::Return(Value::UNDEFINED);
+    let store: &Store = s.interpreter.store;
+    let dispatch = web(store).dispatch;
+    match s.stage() {
+        0 => {
+            let at = target(s);
+            // What is secret is not copied, and nobody hears of that.
+            if (States { store, mem: s.mem }).is_input(at, &["password"]) {
+                return done;
+            }
+            let [event, data] = event(s, if is_cut { "cut" } else { "copy" }, None);
+            s.set(AT, Value::object(at));
+            s.set(DATA, data);
+            let given = [event, Value::object(at), Value::int(OUTSIDE)];
+            s.run(dispatch, given, GOT, TOLD)
+        }
+        // The page says itself what is copied.
+        TOLD if s.at(GOT) == Value::FALSE => {
+            let data = s.object(DATA);
+            if let Some(text) = data_transfer::text_of(store, s.mem, data, PLAIN) {
+                puts(s.interpreter, s.mem, text);
+            }
+            done
+        }
+        TOLD => {
+            let state = frame_selection::of_page(s.interpreter, s.mem);
+            let at = s.object(AT);
+            if !frame_selection::is_range(s.interpreter, s.mem, state) {
+                return done;
+            }
+            if is_cut && open_field(s, at).is_none() {
+                return done;
+            }
+            let units = need!(frame_selection::text(s, state));
+            let text = String::from_utf16_lossy(&units).replace('\u{A0}', " ");
+            puts(s.interpreter, s.mem, text);
+            match is_cut {
+                true => {
+                    let write = Write::cut(States { store, mem: s.mem }, at);
+                    let event = write.event(s, "beforeinput", event::flag::CANCELABLE);
+                    let given = [event, Value::object(at), Value::int(OUTSIDE)];
+                    s.run(dispatch, given, GOT, DELETES)
+                }
+                false => done,
+            }
+        }
+        DELETES if s.at(GOT) == Value::FALSE => done,
+        DELETES => {
+            // The listener may have made it one that is not written in.
+            let Some(at) = open_field(s, s.object(AT)) else {
+                return done;
+            };
+            let write = Write::cut(States { store, mem: s.mem }, at);
+            writes(s, write, at, GOT, DONE)
+        }
+        _ => done,
+    }
+}
+
+/// Writes in a field, and tells of it.
+fn writes(s: &mut Step<'_, '_>, mut write: Write, at: Ref<Node>, into: usize, then: i32) -> Next {
+    write.goes_into(s.interpreter, s.mem, at);
+    write.says_written();
+    let event = write.event(s, "input", 0);
+    let given = [event, Value::object(at), Value::int(OUTSIDE)];
+    s.run(web(s.interpreter.store).dispatch, given, into, then)
+}
+
+/// The person pastes a text, which the document that has the focus gets.
+pub fn queue_paste(interpreter: &mut Interpreter<'_>, mem: &mut Mem, text: &str) {
+    let text = text::of_str(mem, text);
+    page_focus::in_focused(interpreter, mem, |interpreter, mem| {
+        crate::tasks::queue(interpreter, mem, web(interpreter.store).pastes, [text]);
+    });
+}
+
+/// The command Paste, with the text in `A`.
+pub fn pastes(s: &mut Step<'_, '_>) -> Next {
+    const AT: usize = OWN;
+    const GOT: usize = OWN + 1;
+    const TOLD: i32 = 1;
+    const WRITES: i32 = 2;
+    const DONE: i32 = 3;
+    let store: &Store = s.interpreter.store;
+    let dispatch = web(store).dispatch;
+    let done = Next::Return(Value::UNDEFINED);
+    let said = text::whole(store, s.mem, s.at(A)).to_string();
+    let write = |s: &Step<'_, '_>, at: Ref<Node>| {
+        let at = open_field(s, at)?;
+        let states = States {
+            store: s.interpreter.store,
+            mem: s.mem,
+        };
+        Some((Write::pasted(states, at, &said), at))
+    };
+    match s.stage() {
+        0 => {
+            window::touches(s.interpreter, s.mem);
+            let at = target(s);
+            s.set(AT, Value::object(at));
+            let [event, _] = event(s, "paste", Some(&said));
+            let given = [event, Value::object(at), Value::int(OUTSIDE)];
+            s.run(dispatch, given, GOT, TOLD)
+        }
+        TOLD | WRITES if s.at(GOT) == Value::FALSE => done,
+        stage @ (TOLD | WRITES) => {
+            let Some((write, at)) = write(s, s.object(AT)) else {
+                return done;
+            };
+            if stage == WRITES {
+                return writes(s, write, at, GOT, DONE);
+            }
+            let event = write.event(s, "beforeinput", event::flag::CANCELABLE);
+            let given = [event, Value::object(at), Value::int(OUTSIDE)];
+            s.run(dispatch, given, GOT, WRITES)
+        }
+        _ => done,
+    }
+}
+
+pub const NAVIGATOR: &[Built] = &[does("clipboard", |call| {
+    platform::same(call, "clipboard", Home::Clipboard)
+})];
+
+fn refused(call: &mut Call<'_, '_>, promise: Value, why: &str) {
+    let error = exception::object(call.interpreter, call.mem, "NotAllowedError", why);
+    call.interpreter
+        .reject(call.mem, promise, Value::object(error));
+}
+
+pub const CLIPBOARD: &[Built] = &[
+    does("writeText", |call| {
+        let promise = call.interpreter.new_promise(call.mem);
+        let said = call.text_of(0).expect("it was converted").to_string();
+        // §9.1 "check clipboard write permission".
+        let is_focused = page_focus::has(call.interpreter, call.mem);
+        if !is_focused {
+            refused(call, promise, "Document is not focused.");
+        } else if !window::is_active(call.interpreter, call.mem) {
+            refused(call, promise, "Write permission denied.");
+        } else {
+            puts(call.interpreter, call.mem, said);
+            call.interpreter.fulfil(call.mem, promise, Value::UNDEFINED);
+        }
+        Ok(promise)
+    }),
+    // Nobody is asked, and nobody said yes.
+    does("readText", |call| -> Result<Value, Stop> {
+        let promise = call.interpreter.new_promise(call.mem);
+        let is_focused = page_focus::has(call.interpreter, call.mem);
+        let why = match is_focused {
+            true => "Read permission denied.",
+            false => "Document is not focused.",
+        };
+        refused(call, promise, why);
+        Ok(promise)
+    }),
+];

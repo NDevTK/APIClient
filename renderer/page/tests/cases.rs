@@ -19,8 +19,8 @@ use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
     Act, Answer, Asked, Changed, Comes, Destination, Ends, Filter, Happened, Heard, ImageFile,
-    Images, Key, Keys, Leaves, Noted, Pages, Played, Pointer, Reply, Rest, Says, Sent, Use, Visit,
-    Wants, Window, picker,
+    Images, Key, Keys, Leaves, Load, Navigated, Noted, Pages, Played, Pointer, Reply, Rest, Says,
+    Sent, Sizes, TextPiece, Timing, Use, Visit, Wants, Window, picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -160,6 +160,8 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
         "PageUp" => (33, name),
         "PageDown" => (34, name),
         "F4" => (115, name),
+        "F10" => (121, name),
+        "ContextMenu" => (93, name),
         "Shift" => (16, "ShiftLeft"),
         "Control" => (17, "ControlLeft"),
         "Space" => (32, name),
@@ -273,9 +275,17 @@ fn acts(markup: &str) -> Vec<Vec<Changed<'_>>> {
         "click" => vec![act("press"), act("release")],
         of => vec![act(of)],
     };
-    named.map_or(Vec::new(), |(all, _)| {
+    let mut all: Vec<Vec<Changed<'_>>> = named.map_or(Vec::new(), |(all, _)| {
         all.split(';').map(&mut one).collect()
-    })
+    });
+    // Behind this key comes the text, from where the page's copies went.
+    let is_paste = |act: &Changed<'_>| matches!(act, Changed::Key(key) if key.is_down && key.keys.control && key.key == "v");
+    for at in (0..all.len()).rev() {
+        if all[at].iter().any(is_paste) {
+            all.insert(at + 1, vec![Changed::Pastes("")]);
+        }
+    }
+    all
 }
 
 /// Those that were read, of which the first is called 1.
@@ -319,11 +329,16 @@ impl Images for Files {
     }
 }
 
-/// Shows the last picker that the page asked for, as who runs the page does. Whether there was one.
-fn shows_picker(pages: &mut Pages<'_>, world: &mut World) -> bool {
+/// Does what who runs the page does for it: shows the last picker that it asked for, and has the clipboard have what it copies. Whether there
+/// was a picker.
+fn serves(pages: &mut Pages<'_>, world: &mut World, clipboard: &mut String) -> bool {
     let all = pages.happened(world).into_iter();
     let picks = |noted: Noted| match noted.what {
         Happened::Picks { number, size, .. } => Some((number, size)),
+        Happened::Copies(text) => {
+            *clipboard = text;
+            None
+        }
         _ => None,
     };
     let Some((number, size)) = all.filter_map(picks).next_back() else {
@@ -351,7 +366,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let mut pages = Pages::new(&store);
     pages.measures_with(Box::new(Ahem::read()));
     pages.reads_images_with(Box::<Files>::default());
-    pages.notes = name.starts_with("picker");
+    pages.notes = name.starts_with("picker") || name == "clipboard";
+    let mut clipboard = String::new();
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
@@ -361,10 +377,17 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
         .iter()
         .map(|(name, value)| (!name.ends_with("-Only"), &value[..]))
         .collect();
+    let timing = Timing::default();
     let visit = Visit {
         encoding,
         status: 200,
         policies: &policies,
+        by: Navigated {
+            // The clock stands still while a page loads here, and no load takes no time.
+            lead: if name == "load-timing" { 5.0 } else { 0.0 },
+            timing: Some(&timing),
+            ..Navigated::default()
+        },
         ..Visit::of(&sources)
     };
     pages.open(&mut world, &visit);
@@ -388,6 +411,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 let part = parts.next().map(String::from_iter);
                 is_closed = part.is_none();
                 let part = part.map(|part| Value::name(store.name(&part).0));
+                let part = part.map_or(TextPiece::End(Sizes::default()), TextPiece::Text);
                 pages.feed(&mut world, 0, part);
             }
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
@@ -454,7 +478,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                     if comes.is_last() {
                         sockets.open.retain(|open| *open != id);
                     }
-                    pages.hears(&mut world, id, &comes);
+                    pages.hears_with(&mut world, id, &comes, Some(&Load::default()));
                     continue;
                 }
                 let now = world.mem.get(Pages::path(&world)).time;
@@ -471,7 +495,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         coming.remove(&id);
                     }
                     pages.passes_to(&mut world, id, at);
-                    pages.hears(&mut world, id, &comes);
+                    pages.hears_with(&mut world, id, &comes, Some(&Load::default()));
                     continue;
                 }
                 if open.is_empty() && time.is_none() {
@@ -559,19 +583,25 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         }
                     };
                     pages.passes_to(&mut world, asked.id, at);
-                    pages.answer(&mut world, asked.id, asked.id, answer);
+                    let id = (asked.id, asked.id);
+                    pages.answer_with(&mut world, id, answer, Some(&Load::default()));
                 }
             }
             Rest::Done => {
                 for threw in pages.threw() {
                     eprintln!("{name}: not caught: {threw}");
                 }
-                if shows_picker(&mut pages, &mut world) {
+                if serves(&mut pages, &mut world, &mut clipboard) {
                     continue;
                 }
                 if let Some(act) = acts.next() {
                     for act in &act {
-                        pages.changed(&mut world, act);
+                        match act {
+                            Changed::Pastes(_) => {
+                                pages.changed(&mut world, &Changed::Pastes(&clipboard));
+                            }
+                            act => pages.changed(&mut world, act),
+                        }
                     }
                     continue;
                 }
@@ -1349,6 +1379,41 @@ fn a_selection_is_that_of_chrome() {
 }
 
 #[test]
+fn a_caret_goes_by_steps_as_in_chrome() {
+    check("selection-steps");
+}
+
+#[test]
+fn the_pointer_and_the_keys_select_as_in_chrome() {
+    check("selection-acts");
+}
+
+#[test]
+fn a_press_of_any_button_selects_as_in_chrome() {
+    check("selection-presses");
+}
+
+#[test]
+fn a_key_asks_for_the_menu_as_in_chrome() {
+    check("context-menu");
+}
+
+#[test]
+fn a_selection_beyond_the_edge() {
+    check("selection-scrolls");
+}
+
+#[test]
+fn a_text_is_copied_and_pasted_as_in_chrome() {
+    check("clipboard");
+}
+
+#[test]
+fn a_field_is_selected_in_as_in_chrome() {
+    check("selection-fields");
+}
+
+#[test]
 fn the_focus_moves_as_in_chrome() {
     check("focus");
 }
@@ -1421,6 +1486,16 @@ fn addresses_are_resolved_as_in_chrome() {
 #[test]
 fn entries_are_told_as_in_chrome() {
     check("timeline");
+}
+
+#[test]
+fn what_a_page_loaded_is_kept_as_far_as_there_is_room() {
+    check("resource-buffer");
+}
+
+#[test]
+fn a_document_has_the_times_of_its_load() {
+    check("load-timing");
 }
 
 #[test]

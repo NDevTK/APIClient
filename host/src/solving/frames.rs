@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use apiclient_messages::visit::{Owner, Size, Target, Window, Within};
+use apiclient_messages::visit::{NavigationType, Owner, Size, Target, Window, Within};
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Cache, FrameOf, List, Policy, Request, Str};
 use apiclient_net::Header;
@@ -218,7 +218,7 @@ impl Container<'_> {
         if refuses(&response.headers, &url, &around.origins) {
             return Came::Nothing;
         }
-        self.framed((around, policies), origin, response, String::new())
+        self.framed(asked, (around, policies), origin, response, String::new())
     }
 
     /// What comes of an address that no server is asked for: a `data:` one, or `about:srcdoc`, whose text the container's renderer gives.
@@ -246,6 +246,7 @@ impl Container<'_> {
         };
         let headers = vec![kind];
         let policy = super::requests::stated(asked).unwrap_or(self.record.referrer_policy);
+        let length = body.len() as u64;
         let response = Response {
             status: 200,
             status_text: b"OK".to_vec(),
@@ -259,6 +260,8 @@ impl Container<'_> {
                 .filter(|_| !matches!(by.origin, Origin::Opaque(_))),
             violates: Box::default(),
             is_posted: false,
+            timing: crate::fetch_timing::FetchTiming::now(),
+            length,
         };
         let base = if is_srcdoc || is_blank {
             by.url.clone()
@@ -273,7 +276,7 @@ impl Container<'_> {
         let policies = asked.guards.iter();
         let policies = policies.map(|(is_enforced, _, policy)| (*is_enforced, policy.clone()));
         let around = (around, policies.collect());
-        self.framed(around, origin, response, base)
+        self.framed(asked, around, origin, response, base)
     }
 
     /// What 'self' is in the policies of the document with the container.
@@ -288,6 +291,7 @@ impl Container<'_> {
 
     fn framed(
         &self,
+        asked: &Asked,
         (around, policies): (Around, Vec<(bool, String)>),
         origin: Origin,
         response: Response,
@@ -309,6 +313,15 @@ impl Container<'_> {
         // No response brought what the address itself has.
         let is_brought = super::requests::is_served(&response.url_list[0]);
         let document = visit::Document {
+            timing: response
+                .timing
+                .told(&response.url_list, &response.headers, true),
+            began: response.timing.began(),
+            how: match asked.cache {
+                Cache::NoCache => NavigationType::Reloads,
+                _ => NavigationType::Navigates,
+            },
+            length: response.length,
             status: if is_brought { response.status } else { 0 },
             referrer: response.referrer.unwrap_or_default(),
             refresh: isomorphic(&get(&response.headers, "Refresh").unwrap_or_default()),

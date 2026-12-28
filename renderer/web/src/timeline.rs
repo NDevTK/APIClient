@@ -1,7 +1,6 @@
 //! Performance Timeline §4 The PerformanceObserver interface.
 //!
-//! Residual: the types it knows are those that `performance` has entries of, marks and measures; a page asks for the list before
-//! it relies on another. An entry of a further type comes with what makes it.
+//! The types it knows are those that `performance` has entries of: a page asks for the list before it relies on another.
 
 use crate::exception;
 use crate::given::Given;
@@ -21,7 +20,14 @@ use renderer_js::realm::Intrinsic;
 use renderer_js::store::{PLAIN, Store};
 use renderer_js::text;
 
-const TYPES: [&str; 2] = ["mark", "measure"];
+const TYPES: [&str; 6] = [
+    "mark",
+    "measure",
+    "navigation",
+    "paint",
+    "resource",
+    "visibility-state",
+];
 
 /// The cells of an observer's `Row`.
 const CALLBACK: u32 = 0;
@@ -208,6 +214,13 @@ fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         queue(call.interpreter, call.mem);
     }
     Ok(Value::UNDEFINED)
+}
+
+/// Whether nothing observes any.
+pub fn is_empty(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    mem.get(window::window(interpreter, mem))
+        .timeline
+        .is_empty()
 }
 
 /// "Queue a PerformanceEntry" for those that observe entries of its type.

@@ -2,17 +2,18 @@
 
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
+use apiclient_messages::timing as told_timing;
 use apiclient_messages::visit::{
-    self as told, Area, DIALOG, Delta, Dialog, Did, Header, How, Input as Given, Item, Opens,
-    Owner, Place, Size, Stores, Target, Window as Sizes,
+    self as told, Area, Choice, DIALOG, Delta, Dialog, Did, Header, How, Input as Given, Item,
+    Menu, Opens, Owner, Place, Size, Stores, Target, Window as Sizes,
 };
 use apiclient_messages::windows::{Change, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str};
 use encoding::Encoding;
 use renderer_solver::{
-    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Did as Done, Entry, Flags, Framing,
-    Happened, Hints, How as Entered, Input, Keys, Left, Noted, Pointer, Says, Sender, Sent, Typed,
-    Visit, Window, others,
+    Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Did as Done, Entry,
+    Flags, Framing, Happened, Hints, How as Entered, Input, Keys, Left, Navigated, NavigationType,
+    Noted, Pointer, Says, Sender, Sent, Sizes as Lengths, Timing, Typed, Visit, Window, others,
 };
 
 /// Units of UTF-16 of a text that a dialog shows, as in Chrome 159.
@@ -22,6 +23,8 @@ const SHOWN: usize = 2000;
 pub struct Found<'a> {
     of: &'a Opens,
     file: &'a [u8],
+    /// None of one that no response brought.
+    timing: Option<Timing>,
     sources: [(&'static str, &'a str); 3],
     cookies: Vec<&'a str>,
     local: Vec<(&'a str, &'a str)>,
@@ -41,6 +44,7 @@ impl<'a> Found<'a> {
         Found {
             of,
             file,
+            timing: (of.status != 0).then(|| timing(&of.timing)),
             // By their names in the renderer (renderer/page/src/source.rs).
             sources: [
                 ("location.href", &of.address),
@@ -76,7 +80,7 @@ impl<'a> Found<'a> {
     }
 
     /// `is_plain`: nothing of it is unknown. `encoding`: what the document's bytes were in.
-    pub fn visit(&'a self, is_plain: bool, encoding: Encoding) -> Visit<'a> {
+    pub fn visit(&'a self, is_plain: bool, encoding: Encoding, lengths: Lengths) -> Visit<'a> {
         Visit {
             sources: &self.sources,
             kind: &self.of.kind,
@@ -118,6 +122,8 @@ impl<'a> Found<'a> {
             is_apart: self.of.apart,
             encoding,
             others: &self.others,
+            by: self.navigated(),
+            sizes: lengths,
             within: self.of.within.as_ref().map(|of| Around {
                 origins: &self.origins,
                 windows: &self.windows,
@@ -128,6 +134,45 @@ impl<'a> Found<'a> {
                 site: &of.site,
             }),
         }
+    }
+}
+
+impl<'a> Found<'a> {
+    fn navigated(&'a self) -> Navigated<'a> {
+        Navigated {
+            lead: tenths(self.of.lead),
+            how: match self.of.how {
+                told::NavigationType::Navigates => NavigationType::Navigates,
+                told::NavigationType::Reloads => NavigationType::Reloads,
+                told::NavigationType::Traverses => NavigationType::Traverses,
+            },
+            timing: self.timing.as_ref(),
+        }
+    }
+}
+
+fn tenths(of: u32) -> f64 {
+    f64::from(of) / 10.0
+}
+
+/// When the parts of a request were done, as the page has it.
+pub fn timing(of: &told_timing::Timing) -> Timing {
+    let span = |of: &told_timing::Span| [tenths(of.start), tenths(of.end)];
+    Timing {
+        redirects: of.redirects,
+        redirect: span(&of.redirect),
+        fetch: tenths(of.fetch),
+        lookup: span(&of.lookup),
+        connect: span(&of.connect),
+        secure: tenths(of.secure),
+        request: tenths(of.request),
+        response: tenths(of.response),
+        interim: tenths(of.interim),
+        head: tenths(of.head),
+        protocol: of.protocol.to_string(),
+        is_cached: of.is_cached,
+        encoding: of.encoding.to_string(),
+        server: of.server.to_string(),
     }
 }
 
@@ -156,6 +201,13 @@ pub fn done(own: u32, input: &Given) -> Input {
         Given::Window { window } => Input::Window(own, sizes(window)),
         Given::AsksToLeave => Input::AsksToLeave(own),
         Given::Retires => Input::Retires(own),
+        Given::Menu { choice } => Input::Menu(match choice {
+            Choice::Copies => Chosen::Copies,
+            Choice::Cuts => Chosen::Cuts,
+            Choice::SelectsAll => Chosen::SelectsAll,
+            Choice::OpensLink => Chosen::OpensLink,
+            Choice::OpensImage => Chosen::OpensImage,
+        }),
         Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
@@ -493,6 +545,23 @@ fn happened(of: Happened) -> Option<Did> {
             },
         },
         Happened::MayLeave(asks) => Did::MayLeave { asks },
+        Happened::Menu(of) => {
+            // One whose address is longer than any may be is none here.
+            let address = |of: Option<String>| of.and_then(Str::new);
+            Did::Menu {
+                asked: Menu {
+                    at: Place(of.at[0], of.at[1]),
+                    is_by_key: of.is_by_key,
+                    link: address(of.link),
+                    image: address(of.image),
+                    has_text: of.has_text,
+                    field: of.field,
+                },
+            }
+        }
+        Happened::Copies(text) => Did::Copies {
+            text: Str::new(text)?,
+        },
         Happened::Icon(address) => Did::Icon {
             address: Str::new(address)?,
         },
