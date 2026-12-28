@@ -753,7 +753,7 @@ impl Interpreter<'_> {
 }
 
 /// The constructors whose call Chrome leaves out.
-const ERRORS: [Intrinsic; 10] = [
+const ERRORS: [Intrinsic; 11] = [
     Intrinsic::ErrorConstructor,
     Intrinsic::EvalErrorConstructor,
     Intrinsic::RangeErrorConstructor,
@@ -762,6 +762,7 @@ const ERRORS: [Intrinsic; 10] = [
     Intrinsic::TypeErrorConstructor,
     Intrinsic::UriErrorConstructor,
     Intrinsic::AggregateErrorConstructor,
+    Intrinsic::SuppressedErrorConstructor,
     Intrinsic::ArrayConstructor,
     Intrinsic::ProxyConstructor,
 ];

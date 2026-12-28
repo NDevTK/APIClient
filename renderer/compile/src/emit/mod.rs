@@ -3,6 +3,7 @@
 //! then it has one of an environment, which the scope's entry makes (`plan.rs`).
 
 use crate::plan::IN_FRAME;
+use dispose::Disposal;
 use renderer_base::{Numbered, Work};
 use renderer_content::code::{
     self, Code, Compare, Handler, Literal, Math, Op, Place, Reg, SPREADS, cell,
@@ -19,6 +20,7 @@ use std::ops::{Deref, DerefMut};
 
 mod ask;
 mod class;
+mod dispose;
 mod iterate;
 mod object;
 mod pattern;
@@ -126,6 +128,22 @@ enum Task {
         value: Reg,
         /// They are the arguments of a call.
         calls: bool,
+    },
+    /// The turns of a `for` whose first part ran.
+    Turns {
+        scope: u32,
+        list: List,
+        jump: u32,
+    },
+    /// The resources of the scope that is open are disposed of where it closes.
+    OpenDisposal {
+        is_async: bool,
+    },
+    CloseDisposal,
+    Dispose(Disposal),
+    Use {
+        value: Reg,
+        is_async: bool,
     },
     Delete {
         a: At,
@@ -310,6 +328,8 @@ pub struct State {
     /// Each with the place of the node it is a part of.
     tasks: Vec<(Task, u32)>,
     around: Vec<Around>,
+    /// The scopes that are open whose resources are disposed of.
+    disposals: Vec<Disposal>,
     /// Where each optional chain that is open goes on when it ends early.
     chains: Vec<Label>,
     /// The first free cell, and the most there ever were in use.
@@ -405,7 +425,6 @@ impl DerefMut for Emitter<'_> {
 }
 
 // What the compiler does not have yet, where more than one place finds it.
-const USING: &str = "`using` is not compiled yet: disposal where a scope ends";
 
 impl Emitter<'_> {
     /// Plans the function: its parameters' cells, and then its body.
@@ -573,7 +592,7 @@ impl Emitter<'_> {
             let to = self.promise;
             tasks.extend([Task::Emit(Op::Generate { to }), Task::Place(from)]);
         }
-        tasks.extend(body);
+        tasks.extend(self.disposing(function.body_scope, body));
         let result = match self.completion {
             0 => self.undefined,
             completion => completion,
@@ -699,6 +718,7 @@ impl Emitter<'_> {
                 | Op::JumpIf { at, .. }
                 | Op::JumpUnless { at, .. }
                 | Op::Step { at, .. }
+                | Op::Dispose { at, .. }
                 | Op::Done { at, .. }
                 | Op::NextKey { at, .. } => label(at),
                 op => unreachable!("{op:?} is no jump"),
@@ -1197,6 +1217,17 @@ impl Emitter<'_> {
             Task::Place(label) => self.labels[label as usize] = self.ops.len() as u32,
             Task::Free(to) => self.free = to,
             Task::OpenScope(scope) => self.open(scope),
+            Task::Turns { scope, list, jump } => {
+                let &[_, test, update, body] = self.items(list) else {
+                    unreachable!("a for statement has four parts");
+                };
+                let turns = self.turns(jump, Some(test), test, update, body, Some(scope));
+                self.plan(&turns);
+            }
+            Task::OpenDisposal { is_async } => self.open_disposal(is_async),
+            Task::CloseDisposal => self.close_disposal(),
+            Task::Dispose(disposal) => self.dispose(disposal),
+            Task::Use { value, is_async } => self.uses(value, is_async),
             Task::CloseScope(scope) => {
                 if self.plan.sizes[scope as usize] != 0 {
                     self.environments -= 1;
@@ -1473,11 +1504,10 @@ impl Emitter<'_> {
             Node::Expression(at) => self.plan(&[Task::Effect(at)]),
             Node::Statements(list) => self.plan(&[Task::Statements(list, 0)]),
             Node::Block { scope, list } => {
-                self.plan(&[
-                    Task::OpenScope(scope),
-                    Task::Statements(list, 0),
-                    Task::CloseScope(scope),
-                ]);
+                self.plan(&[Task::CloseScope(scope)]);
+                let tasks = self.disposing(scope, vec![Task::Statements(list, 0)]);
+                self.plan(&tasks);
+                self.plan(&[Task::OpenScope(scope)]);
             }
             Node::Declare { value: 0, .. } | Node::Debugger => {}
             Node::Declare { target, value } => {
@@ -1531,18 +1561,17 @@ impl Emitter<'_> {
                     first: parts,
                     count: 4,
                 };
-                let &[init, test, update, body] = self.items(list) else {
-                    unreachable!("a for statement has four parts");
-                };
-                let turns = self.turns(jump, Some(test), test, update, body, Some(scope));
-                self.plan(&[Task::CloseScope(scope)]);
-                self.plan(&turns);
+                let init = self.items(list)[0];
                 // Its value is nothing that the statement comes to.
                 let init = match self.node(init) {
                     Node::Expression(at) => Task::Effect(at),
                     _ => Task::Statement(init),
                 };
-                self.plan(&[Task::OpenScope(scope), init]);
+                self.plan(&[Task::CloseScope(scope)]);
+                let turns = Task::Turns { scope, list, jump };
+                let tasks = self.disposing(scope, vec![init, turns]);
+                self.plan(&tasks);
+                self.plan(&[Task::OpenScope(scope)]);
             }
             Node::Return(value) => {
                 let undefined = self.undefined;
@@ -1601,7 +1630,25 @@ impl Emitter<'_> {
                     ]);
                 }
             }
-            Node::Using { .. } => self.fail(USING),
+            Node::Using {
+                target,
+                value,
+                is_await,
+            } => {
+                let to = self.take();
+                self.plan(&[
+                    Task::Value(value, to),
+                    Task::Use {
+                        value: to,
+                        is_async: is_await,
+                    },
+                    Task::Initialize {
+                        target,
+                        value: to,
+                        from: value,
+                    },
+                ]);
+            }
             Node::With {
                 scope,
                 object,
@@ -2033,7 +2080,7 @@ impl Emitter<'_> {
             }
         });
         tasks.extend([Task::Place(leave), Task::EndLoop]);
-        let environments = self.environments + u32::from(copied);
+        let environments = self.environments;
         self.around.push(Around {
             environments,
             region: Region::default(),
@@ -2072,12 +2119,13 @@ impl Emitter<'_> {
         let bound = &self.script.bindings[binding as usize];
         match (bound.declared, self.home_of(binding)) {
             (Declared::Const | Declared::Using | Declared::AwaitUsing | Declared::Import, _) => {
-                self.emit(Op::ConstantAssigned);
+                let using = matches!(bound.declared, Declared::Using | Declared::AwaitUsing);
+                self.emit(Op::ConstantAssigned { using });
             }
             // §15.2.5: the name of a function expression is immutable, and sloppy code writes it in vain.
             (Declared::Itself, _) => {
                 if self.script.functions[self.function as usize].strict {
-                    self.emit(Op::ConstantAssigned);
+                    self.emit(Op::ConstantAssigned { using: false });
                 }
             }
             (_, Some(Home::Environment(index))) => {
@@ -2133,7 +2181,6 @@ impl Emitter<'_> {
             }
             // `refuse_call` has thrown.
             Node::Call { .. } | Node::Eval(_) => {}
-            Node::Using { .. } => self.fail(USING),
             node => unreachable!("{node:?} is no target"),
         }
     }
@@ -2191,7 +2238,11 @@ impl Emitter<'_> {
         let binding = self.binding(target)?;
         if matches!(
             self.script.bindings[binding as usize].declared,
-            Declared::Const | Declared::Itself | Declared::Import
+            Declared::Const
+                | Declared::Using
+                | Declared::AwaitUsing
+                | Declared::Itself
+                | Declared::Import
         ) {
             return None;
         }
