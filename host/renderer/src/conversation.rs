@@ -306,6 +306,7 @@ impl Conversation {
             | ToRenderer::Stores { .. }
             | ToRenderer::Pasted { .. }
             | ToRenderer::Compose { .. }
+            | ToRenderer::ComposeStops { .. }
             | ToRenderer::File { .. }
             | ToRenderer::FileBytes { .. } => {
                 return;

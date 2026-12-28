@@ -499,8 +499,9 @@ pub struct Explorer<'s> {
     pub(crate) examples: Examples,
     /// What each record was made of, by its number.
     pub(crate) recipes: HashMap<u32, Rc<Recipe>>,
-    /// The paths that make a request again, which a person waits for: they go on before all others.
-    composing: VecDeque<Box<Waiting>>,
+    /// The paths that make a request again, which a person waits for: see [`Explorer::next_composing`].
+    pub(crate) composing: VecDeque<Box<Waiting>>,
+    pub(crate) had_composing: bool,
     /// What came of them, each by the number that it was asked for with.
     pub composed: Vec<(u32, Composed)>,
     /// The questions that the records name, each behind the one before it.
@@ -631,6 +632,7 @@ impl<'s> Explorer<'s> {
             recorder: Recorder::default(),
             recipes: HashMap::new(),
             composing: VecDeque::new(),
+            had_composing: false,
             composed: Vec::new(),
             pictures: None,
             visit_at: 0.0,
@@ -758,7 +760,7 @@ impl<'s> Explorer<'s> {
             // One whose page waits for its own clock alone has the share of a lane.
             Some(had) => had <= self.queue.now(),
         };
-        let composing = self.composing.pop_front();
+        let composing = self.next_composing();
         self.had_visit =
             composing.is_none() && self.visit.is_some() && (is_due || self.queue.is_empty());
         (self.visits, self.others) = match self.had_visit {
@@ -1243,7 +1245,7 @@ impl<'s> Explorer<'s> {
 
     fn queues(&mut self, waiting: Box<Waiting>) {
         if waiting.stand.way.composing.of.is_some() {
-            return self.composing.push_front(waiting);
+            return self.composes_on(waiting);
         }
         match waiting.stand.owed > 0 {
             true => self.queue.put_first(Item::World(waiting)),
@@ -1335,7 +1337,7 @@ impl<'s> Explorer<'s> {
             self.pages.has_person = is_visit && self.person.is_some();
             self.pages.frame = is_visit && self.shows_more(here.way.work);
             self.rests_between(&here);
-            if here.way.composing.is_over || Self::is_past(&here) {
+            if here.way.composing.is_over {
                 break 0;
             }
             let start = self.pages.interpreter.start;
