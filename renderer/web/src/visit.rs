@@ -344,8 +344,10 @@ pub enum Act {
     /// `button`, and how many presses there were in a row with this one.
     Press(u32, u32),
     Release(u32, u32),
-    /// `deltaX` and `deltaY`, in pixels.
-    Wheel([f64; 2]),
+    /// `deltaX` and `deltaY`, in pixels, and how far that scrolls.
+    Wheel([f64; 2], [f64; 2]),
+    /// It is there though it did not move: what it comes into or goes out of by that hears of it, and nothing of a move.
+    Over,
 }
 
 /// The keys that change what another one or the pointer does, which are down.

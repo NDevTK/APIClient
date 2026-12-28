@@ -247,6 +247,20 @@ impl Places {
         self.work
     }
 
+    /// Where a point of the page is in the space of an element's box, from the corner of that, whether it is on it or not. None where it has none,
+    /// or shows its plane from the side.
+    pub fn in_box(&self, element: Ref<Node>, point: [f64; 2], work: &mut Work) -> Option<[f64; 2]> {
+        work.charge(self.all.len() as u64 / 8);
+        let is_its = |place: &&Place| place.element == element && matches!(place.of, Of::Box(_));
+        let Area { space, from, .. } = self.all.iter().find(is_its)?.area;
+        let around = |of: &u32| self.spaces[*of as usize].parent;
+        let mut spaces: Vec<u32> = std::iter::successors(space, around).collect();
+        spaces.reverse();
+        let mut all = spaces.iter().map(|of| self.spaces[*of as usize].into);
+        let own = all.try_fold(point, |point, into| Some(into?.point(point)))?;
+        Some([0, 1].map(|axis: usize| own[axis] - from[axis]))
+    }
+
     /// What a point of the page lies in, the one on top first, of the elements that take it by their style: css-ui-4 §6 `pointer-events`
     /// among what says so. An element may come more than once.
     pub fn at<'a>(

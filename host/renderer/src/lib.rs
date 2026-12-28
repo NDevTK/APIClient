@@ -28,6 +28,10 @@ use unread::{Reads, Unread};
 
 /// What came of a renderer's event.
 #[derive(Clone, PartialEq, Eq, Debug)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the largest is a frame, which is moved to where it stays at once"
+)]
 pub enum Event {
     /// Each names a document that this renderer was given and that was not at rest, but for a gap and a frame.
     Said(ToHost),

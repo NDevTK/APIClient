@@ -1,7 +1,8 @@
 // What a person sees of frames whose documents are of other origins, and what the pointer does in them, against real Chrome's. One loopback
 // server serves a page by the name a.test with frames of b.test and c.test: in a round box, half seen, one that scrolls, one in a list that
-// scrolls, one inside of another, one that stands still over the page and one on a dark ground. The pointer moves, presses and turns the
-// wheel over them, and the window's pixels behind each act are compared with those of Chrome, and the events that each document heard.
+// scrolls, one inside of another, one that stands still over the page, one on a dark ground, some that are turned or scaled and one in a card
+// that fades. The pointer moves, presses and turns the wheel over them, and the window's pixels behind each act are compared with those of
+// Chrome, and the events that each document heard.
 // `--pictures <dir>` keeps the two pictures of each step that differs, as PPM files.
 //
 //   node testing/frame_pictures_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>]
@@ -29,7 +30,7 @@ addEventListener("message", ({ data }) => { if (data === "say") { for (const f o
 const boxes = (...colors) => colors.map((of, i) => `<div id=r${i} style="height:40px;background:${of}"></div>`).join('');
 const frame = (host, name, style, more = '') => `<iframe src="http://${host}.test:PORT/${name}" style="${style}" ${more}></iframe>`;
 const PAGES = {
-  page: `<!doctype html><title>frames</title><style>body { margin: 0; height: 1500px; background: linear-gradient(#fff, #8af) } iframe { border: 0; display: block; position: absolute; width: 160px; height: 100px }
+  page: `<!doctype html><title>frames</title><style>body { margin: 0; height: 2200px; background: linear-gradient(#fff, #8af) } iframe { border: 0; display: block; position: absolute; width: 160px; height: 100px }
 #list { position: absolute; left: 20px; top: 280px; width: 180px; height: 120px; overflow: auto; background: #eee }</style><body>${NOTES}
 ${frame('b', 'plain#1', 'left:20px;top:20px')}
 <div style="position:absolute;left:200px;top:20px;width:150px;height:90px;border-radius:30px;overflow:hidden">${frame('b', 'plain#2', 'left:0;top:0')}</div>
@@ -38,18 +39,28 @@ ${frame('c', 'tall', 'left:560px;top:20px;width:200px;height:200px')}
 ${frame('b', 'around', 'left:20px;top:140px;width:240px;height:120px;border:3px solid #c00')}
 <div id=list><div style="height:60px"></div>${frame('c', 'plain#4', 'position:relative;margin-left:10px;height:250px')}<div style="height:300px"></div></div>
 <div style="color-scheme:dark">${frame('b', 'bare', 'left:280px;top:140px;height:230px')}</div>
-${frame('b', 'bare', 'left:460px;top:260px')}
+${frame('b', 'bare#2', 'left:460px;top:260px')}
 ${frame('c', 'quiet', 'left:640px;top:560px;width:140px;height:200px')}
 ${frame('c', 'plain#5', 'position:fixed;left:460px;top:400px')}
 <div style="position:absolute;left:240px;top:60px;width:300px;height:20px;background:#0a0"></div>
 ${frame('b', 'quiet', 'left:470px;top:140px;width:80px;height:40px', 'scrolling=no marginwidth=0 marginheight=10')}
-${frame('b', 'plain#6', 'left:20px;top:900px')}`,
-  plain: `<!doctype html><body style="margin:0">${NOTES}${boxes('#fc0', 'rgb(0 0 200 / .5)')}<style>div:hover { background: #f0f !important }</style><p id=t style="margin:0;font:16px sans-serif">Some text</p><script>r0.onclick = () => { r0.style.background = "#000"; }</script>`,
+${frame('b', 'plain#6', 'left:20px;top:900px')}
+${frame('b', 'flat', 'left:230px;top:1230px;width:75px;height:45px;transform:scale(2);transform-origin:0 0')}
+${frame('c', 'turned', 'left:600px;top:1270px;width:160px;height:120px;transform:rotate(90deg) scale(.5);opacity:.6')}
+<div style="position:absolute;left:480px;top:1400px;opacity:.5"><div style="width:120px;height:60px;background:#c06"></div>${frame('c', 'quiet', 'left:40px;top:20px;width:120px;height:80px')}<div style="position:absolute;left:100px;top:40px;width:30px;height:90px;background:#060"></div></div>
+<div style="position:absolute;left:230px;top:1350px;transform:scale(1.25);transform-origin:0 0">${frame('c', 'long', 'left:0;top:0;width:160px;height:100px')}</div>
+<div style="position:absolute;left:470px;top:1540px;width:200px;height:110px;border-radius:20px;overflow:hidden;transform:rotate(90deg)">${frame('b', 'about', 'left:0;top:0;width:240px;height:120px')}</div>`,
+  plain: `<!doctype html><body style="margin:0">${NOTES}${boxes('#fc0', 'rgb(0 0 200 / .5)')}<style>div:hover { background: #f0f !important }</style><p id=t style="margin:0;font:16px sans-serif">Some text</p><script>r0.onclick = () => { r0.style.background = "#000"; }; if (location.hash === "#8") t.remove();</script>`,
   quiet: '<!doctype html><style>body { background: #cdf }</style><body><div style="width:50px;height:50px;background:#06c"></div>',
+  turned: `<!doctype html><body style="margin:0">${boxes('#fc0', '#00c', '#0c0')}`,
+  flat: `<!doctype html><body style="margin:0;background:#fc8">${NOTES}`,
+  long: `<!doctype html><style>html { scrollbar-width: none }</style><body style="margin:0">${NOTES}${boxes('#111', '#333', '#555', '#777', '#999', '#bbb', '#ddd', '#fff', '#c00')}`,
   bare: `<!doctype html><body style="margin:0">${NOTES}<div style="width:50px;height:50px;background:#080"></div>`,
   tall: `<!doctype html><body style="margin:0">${NOTES}${boxes('#111', '#333', '#555', '#777', '#999', '#bbb', '#ddd', '#fff', '#c00')}`,
   around: `<!doctype html><body style="margin:0;background:#cfc">${NOTES}<iframe src="http://c.test:PORT/plain#7" style="position:absolute;left:60px;top:20px;width:150px;height:70px;border:0"></iframe>`,
 };
+/* Without its text, which is on its side there: see the residual in renderer/paint/src/glyphs.rs. And in no round corner: that of `Embeds::draw_one`. */
+PAGES.about = PAGES.around.replace('plain#7', 'plain#8').replace('top:20px;width:150px;height:70px', 'top:0;width:110px;height:110px');
 /* What the person does before each picture. */
 const STEPS = [
   ['as it is', []],
@@ -66,8 +77,13 @@ const STEPS = [
   ['a frame that does not scroll', ['move 400 60', 'wheel 0 120']],
   ['a list', ['move 60 100', 'wheel 0 120']],
   ['one that hears nothing', ['move 700 350', 'wheel 0 120']],
-  ['to the last frame', ['move 230 480', 'wheel 0 600']],
+  ['to the last frame', ['move 215 480', 'wheel 0 600']],
   ['a click in what stands still', ['move 500 420', 'press', 'release']],
+  ['to those that are turned', ['move 700 20', 'wheel 0 240']],
+  ['one that is larger', ['move 260 60', 'press', 'release']],
+  ['one that is larger and scrolls', ['move 300 200', 'wheel 0 120']],
+  ['one that stands on its side', ['move 575 325', 'press', 'release']],
+  ['one inside of it', ['move 575 395', 'press', 'release']],
 ];
 
 let said = new Map(), port;
@@ -121,7 +137,7 @@ for (const [name, acts] of STEPS) {
   await nap(700);
   chrome.set(name, pixels(Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64')));
 }
-const DOCUMENTS = ['/', '/tall', '/around', '/bare', ...[1, 2, 3, 4, 5, 6, 7].map((n) => `/plain#${n}`)];
+const DOCUMENTS = ['/', '/tall', '/around', '/bare', '/bare#2', '/flat', '/long', '/about', '/plain#8', ...[1, 2, 3, 4, 5, 6, 7].map((n) => `/plain#${n}`)];
 const ended = () => said.size === DOCUMENTS.length;
 for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'q', code: 'KeyQ', windowsVirtualKeyCode: 81 });
 await until(ended, 5000);

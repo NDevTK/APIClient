@@ -60,9 +60,10 @@ impl PointerInput {
                 PointerKind::Leave => Act::Leave,
                 PointerKind::Press => Act::Press { button, clicks },
                 PointerKind::Release => Act::Release { button, clicks },
-                PointerKind::Wheel => Act::Wheel {
-                    by: Place(self.turned.0 * scale, self.turned.1 * scale),
-                },
+                PointerKind::Wheel => {
+                    let by = Place(self.turned.0 * scale, self.turned.1 * scale);
+                    Act::Wheel { by, scrolls: by }
+                }
             },
             at: Place(self.client.0 - corner.0, self.client.1 - corner.1),
             screen: Place(origin.0 + self.screen.0, origin.1 + self.screen.1),
