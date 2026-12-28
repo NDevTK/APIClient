@@ -46,7 +46,7 @@ use crate::download_name::{self, Asked};
 use crate::downloads::{self, Downloads, From};
 use crate::edit_line::Field;
 use crate::fetch::{
-    DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, computed_type, get,
+    DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, address_of, computed_type, get,
     origin_of_url, serialized_origin, site_of_origin, type_is_inside,
 };
 use crate::file_chooser::{self, Accept, FileChooser, Giving};
@@ -1614,13 +1614,15 @@ impl Session {
         );
     }
 
-    /// The key of an origin's storage: Storage Standard §5 "storage key", in which a document within one of another site has the page's too.
-    fn storage_key(document: &DocumentRecord, top_level_site: &str) -> String {
+    /// The key of an origin's storage: Storage Standard §5 "storage key", in which a document within one of another site has the page's too. An
+    /// origin that is no one else's has none.
+    fn storage_key(document: &DocumentRecord, top_level_site: &str) -> Option<String> {
+        address_of(&document.origin)?;
         let origin = serialized_origin(&document.origin);
-        match document.is_cross_site {
+        Some(match document.is_cross_site {
             true => format!("{origin}^{top_level_site}"),
             false => origin,
-        }
+        })
     }
 
     /// What the page finds as it opens, from the zone's own stores. `of`: for a document in a frame.
@@ -1633,6 +1635,10 @@ impl Session {
     ) -> Option<Opens> {
         let own = site_of_origin(&document.record.origin);
         let origin = Session::storage_key(&document.record, of.as_ref().map_or(&own, |of| of.0));
+        let items = |of: &StorageAreas| match &origin {
+            Some(origin) => of.items(origin),
+            None => List::new(Vec::new()).expect("nothing is no more than there may be"),
+        };
         let cookies = self.zone.document_cookies(&document.record);
         let (before, behind) = self.tabs[tab].history.around();
         let count = |entries| u32::try_from(entries).expect("entries that are in memory");
@@ -1662,8 +1668,8 @@ impl Session {
             kind,
             referrer: Str::new(&document.referrer[..])?,
             cookies: List::new(cookies.into_iter().map(Str::new).collect::<Option<_>>()?)?,
-            local: self.local.items(&origin),
-            session: self.tabs[tab].session.items(&origin),
+            local: items(&self.local),
+            session: items(&self.tabs[tab].session),
             state: Bytes::new(state)?,
             before: count(before),
             behind: count(behind),
@@ -1902,7 +1908,6 @@ impl Session {
         let Some(tab) = self.tab_of((page, of)) else {
             return;
         };
-        let origin = serialized_origin(&document.origin);
         match did {
             Did::Title { title } => {
                 let of = &mut self.tabs[tab];
@@ -1931,12 +1936,9 @@ impl Session {
             }
             Did::Cookie { cookie } => self.sets_cookie(page, &document, &cookie),
             Did::Stored { area, key, value } => {
-                self.stored(
-                    (Some(tab), page),
-                    (area, key, value),
-                    &origin,
-                    &document.url,
-                );
+                // No other site is around it.
+                let origin = Session::storage_key(&document, "");
+                self.stored((Some(tab), page), (area, key, value), origin, &document.url);
             }
             Did::Entry {
                 address,
@@ -2337,7 +2339,7 @@ impl Session {
             Did::Stored { area, key, value } => {
                 let origin = Session::storage_key(document, site);
                 let tab = tab.and_then(|tab| self.tab_with(tab));
-                self.stored((tab, page), (area, key, value), &origin, &document.url);
+                self.stored((tab, page), (area, key, value), origin, &document.url);
             }
             did => unreachable!("{did:?} is not taken of such a page"),
         }
@@ -2349,15 +2351,18 @@ impl Session {
         &mut self,
         (tab, page): (Option<TabId>, solving::PageId),
         (area, key, value): Wrote,
-        origin: &str,
+        origin: Option<String>,
         by: &str,
     ) {
+        let Some(origin) = origin else {
+            return;
+        };
         let areas = match (&area, tab) {
             (Area::Local, _) => &mut self.local,
             (Area::Session, Some(tab)) => &mut self.tabs[tab].session,
             (Area::Session, None) => return,
         };
-        areas.stored(origin, (key.as_deref(), value.as_deref()));
+        areas.stored(&origin, (key.as_deref(), value.as_deref()));
         if area == Area::Local {
             let by = Str::cut(by);
             let stores = Stores::Stored {
@@ -2367,7 +2372,7 @@ impl Session {
                 by,
             };
             self.solving.stored(page, &stores, |document, site| {
-                Session::storage_key(document, site) == origin
+                Session::storage_key(document, site).as_ref() == Some(&origin)
             });
         }
     }
@@ -2436,12 +2441,7 @@ impl Session {
                 let site = self.solving.site((page, of));
                 let origin = Session::storage_key(document, &site);
                 if let Some(tab) = self.tab_of((page, of)) {
-                    self.stored(
-                        (Some(tab), page),
-                        (area, key, value),
-                        &origin,
-                        &document.url,
-                    );
+                    self.stored((Some(tab), page), (area, key, value), origin, &document.url);
                 }
             }
             Did::Reloads => {
