@@ -585,17 +585,69 @@ impl Resolver {
         }
         if has_others || is_host != entry.is_host {
             let entry = self.entries.entry(r, || unreachable!("it is there"));
-            (entry.children, entry.is_host) = (now, is_host);
+            (entry.children, entry.is_host) = (now.clone(), is_host);
         }
+        for set in sets.iter() {
+            let ways = &rules.get(set).invalidation;
+            if !has_others {
+                break;
+            }
+            let mut below = Walk::new(r, None, (sets, set));
+            below.add(&ways.children);
+            self.begin(of, r, below, Walk::new(r, None, (sets, set)));
+            let same = entry.children.iter().zip(now.iter());
+            let same = same.take_while(|(old, new)| old == new).last();
+            let mut behind = Walk::new(r, same.map(|(_, new)| *new), (sets, set));
+            behind.add(&ways.behind);
+            self.begin(of, r, behind, Walk::new(r, None, (sets, set)));
+        }
+        if has_others {
+            let ends = |all: &[Ref<Node>]| [all.first().copied(), all.last().copied()];
+            for end in ends(&entry.children)
+                .into_iter()
+                .chain(ends(&now))
+                .flatten()
+            {
+                self.look_at_end(rules, of, end);
+            }
+        }
+        // What is in these is what they say, be it a state or a hint.
+        const SAYS: [Name; 4] = [Name::FIELDSET, Name::OPTGROUP, Name::SELECT, Name::TABLE];
+        let name = of.mem.get(r).name();
+        if name.is_html() && SAYS.contains(&name.local()) {
+            for set in sets.iter() {
+                self.round.walks.push(Walk::all(r, None, (sets, set)));
+            }
+        }
+        self.look_by_states(rules, of, r);
+    }
+
+    /// The element is or was the first of the children of another, or the last one, and these are others.
+    fn look_at_end(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
+        if !of.mem.stands(r) || self.entries.get(r).is_none() {
+            return;
+        }
+        let mut sets = rules.of(of.mem, r).iter();
+        if sets.any(|set| rules.get(set).invalidation.ends) {
+            self.mark(r, true);
+        }
+        self.look_by_states(rules, of, r);
+    }
+
+    /// Whom it reaches by what the element says of itself, and by the states that it is in, where these are others than when its last change
+    /// was followed up.
+    fn look_by_states(&mut self, rules: &Scopes, of: Matching<'_>, r: Ref<Node>) {
+        let was = self.entries.get(r).expect("it has a style").states.clone();
         let now = self.states(rules, of, r);
         let is_new = |of: &Simple| {
-            let was = entry.states.iter().find(|(state, _)| state == of);
+            let was = was.iter().find(|(state, _)| state == of);
             now.iter().any(|new| new.0 == *of && was != Some(new))
         };
+        let sets = rules.of(of.mem, r);
         for set in sets.iter() {
-            self.look_by(rules.get(set), (sets, set), of, r, (has_others, &is_new));
+            self.look_by(rules.get(set), (sets, set), of, r, &is_new);
         }
-        if now != entry.states {
+        if now != was {
             self.entries.entry(r, || unreachable!("it is there")).states = now;
         }
     }
@@ -626,28 +678,21 @@ impl Resolver {
         all.into()
     }
 
-    /// Whom a change of the element reaches by one row of rules. `has_others`: its children are others too. `is_new`: whether it is in another
-    /// state than before.
+    /// Whom a change of the element reaches by one row of rules. `is_new`: whether it is in another state than before.
     fn look_by(
         &mut self,
         rules: &Rules,
         by: (Sets, u16),
         of: Matching<'_>,
         r: Ref<Node>,
-        (has_others, is_new): (bool, &dyn Fn(&Simple) -> bool),
+        is_new: &dyn Fn(&Simple) -> bool,
     ) {
         let mut below = Walk::new(r, None, by);
-        if has_others {
-            below.add(&rules.invalidation.children);
-        }
         let memo = self.memos.of(rules, of.store, by.1);
         let own = memo.own(of, r);
         let chain = memo.given(r);
         let is_same = chain.is_some_and(|chain| own.is(chain));
         let is_known = chain.is_some_and(|chain| !chain.open) && !own.open;
-        let name = of.mem.get(r).name();
-        // What is in these is what they say, be it a state or a hint.
-        let says = [Name::FIELDSET, Name::OPTGROUP, Name::SELECT, Name::TABLE];
         let mut beside = Walk::new(r, None, by);
         if is_same || is_known {
             let states = &rules.invalidation.states;
@@ -667,9 +712,6 @@ impl Resolver {
             add(ways.map(|(_, ways)| ways), &mut below, &mut beside);
         } else {
             (below, beside) = (Walk::all(r, None, by), Walk::all(r, None, by));
-        }
-        if name.is_html() && says.contains(&name.local()) {
-            below = Walk::all(r, None, by);
         }
         if !is_same {
             memo.forget(r);
