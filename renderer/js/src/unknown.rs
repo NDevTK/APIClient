@@ -587,6 +587,13 @@ fn is_no_word(mem: &Mem, word: Value, with: Value) -> bool {
     name.is_some_and(|name| Sort::of_word(Name(name)).is_none())
 }
 
+/// Whether the one is a value in JSON that nobody knows, and the other a symbol, or an object that the page has: another than any that comes of
+/// the text. A loose comparison may still find what the object is made a primitive to.
+fn is_no_json(mem: &Mem, v: Value, with: Value, is_strict: bool) -> bool {
+    let with = known(mem, with).filter(|_| spot::of(mem, v).is_some());
+    with.is_some_and(|with| with.as_symbol().is_some() || is_strict && with.as_object().is_some())
+}
+
 /// The unknown number that a text was made of by ToString, if it was.
 pub fn number_of(mem: &Mem, text: Value) -> Option<Value> {
     let asked = mem.get(mem.get(as_unknown(text)?).asked.some()?);
@@ -668,7 +675,10 @@ pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
         }
     }
     if let Question::Compare(compare, a, b) = question
-        && (is_no_word(mem, a, b) || is_no_word(mem, b, a))
+        && [(a, b), (b, a)].into_iter().any(|(v, with)| {
+            let is_strict = matches!(compare, Compare::StrictEqual | Compare::StrictNotEqual);
+            is_no_word(mem, v, with) || is_no_json(mem, v, with, is_strict)
+        })
     {
         match compare {
             Compare::Equal | Compare::StrictEqual => return Some(false),
