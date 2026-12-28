@@ -1,0 +1,43 @@
+<!doctype html>
+<div id=one contenteditable>ab<button id=in>cd</button></div>
+<div id=two contenteditable><p>ab</p></div>
+<div id=none>text</div>
+<div id=stop tabindex=0>stops <i id=deep>here</i></div>
+<input id=field value=abc>
+<iframe id=frame srcdoc="<div contenteditable>ab</div>"></iframe>
+<script>
+/*print*/
+  const says = [], of = getSelection();
+  for (const kind of ['focus', 'blur']) addEventListener(kind, (e) => says.push(`${kind} ${e.target.id ?? 'window'}`), true);
+  document.addEventListener('selectionchange', () => says.push('selectionchange'));
+  const does = (name, act) => { act(); print(name, document.activeElement.id || document.activeElement.localName, of.rangeCount && of.anchorNode.nodeName + of.anchorOffset, says.splice(0).join('; ')); };
+  addEventListener('load', () => {
+    says.length = 0;
+    does('collapse one', () => of.collapse(one.firstChild, 1));
+    does('again', () => of.collapse(one.firstChild, 1));
+    does('collapse two', () => of.collapse(two.firstChild.firstChild, 1));
+    does('focus in', () => window.in.focus());
+    does('again two', () => of.collapse(two.firstChild.firstChild, 1));
+    does('other two', () => of.collapse(two.firstChild.firstChild, 2));
+    does('focus in', () => window.in.focus());
+    does('one', () => of.setPosition(one.firstChild, 2));
+    does('in the button', () => of.setPosition(window.in.firstChild, 1));
+    does('none', () => of.collapse(none.firstChild, 1));
+    does('two', () => of.selectAllChildren(two));
+    does('deep', () => of.collapse(deep.firstChild, 1));
+    does('field', () => field.focus());
+    does('from none to two', () => of.setBaseAndExtent(none.firstChild, 1, two.firstChild.firstChild, 1));
+    does('two', () => of.setBaseAndExtent(two.firstChild.firstChild, 1, none.firstChild, 1));
+    does('field', () => field.focus());
+    does('a range', () => { of.removeAllRanges(); const range = new Range(); range.setStart(two, 0); of.addRange(range); });
+    does('field', () => field.focus());
+    does('the range moves', () => of.getRangeAt(0).setStart(one, 0));
+    does('nothing', () => of.removeAllRanges());
+    does('field', () => field.focus());
+    does('extends', () => { of.collapse(none.firstChild, 1); of.extend(one.firstChild, 1); });
+    does('modifies', () => { of.collapse(one.firstChild, 0); field.focus(); of.modify('move', 'forward', 'character'); });
+    does('button writes', () => { of.collapse(one.firstChild, 0); window.in.focus(); document.execCommand('insertText', false, 'x'); });
+    does('gone', () => { two.remove(); });
+    does('a frame', () => { const own = frame.contentWindow; own.getSelection().collapse(own.document.body.firstChild, 0); says.push(own.document.activeElement.localName); });
+  });
+</script>

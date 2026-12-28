@@ -378,6 +378,14 @@ pub fn contextual(
     fragment(s, Gives::Contextual, [context, r], 0, into, false)
 }
 
+/// What the argument `given` of `execCommand` makes for `insertHTML`, in the context of a body: CreateFragmentFromMarkup. Its scripts do not run.
+pub fn for_edits(s: &mut Step<'_, '_>, given: usize, into: usize) -> Next {
+    let document = window::document(s.interpreter, s.mem);
+    let name = QName::html(Name::BODY);
+    let context = node::element(s.interpreter.store, s.mem, document, name, Ref::NONE, 0);
+    fragment(s, Gives::Inner, [context, document], given, into, false)
+}
+
 /// The body element that stands for a context that markup cannot have.
 fn body(s: &mut Step<'_, '_>) -> Ref<Node> {
     let document = s.mem.get(s.object(B)).owner();

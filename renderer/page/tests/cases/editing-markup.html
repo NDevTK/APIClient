@@ -1,0 +1,45 @@
+<!doctype html>
+<meta charset="utf-8">
+<div id=host contenteditable></div>
+<script>
+/*print*/
+  // `[` and `]` are the anchor and the focus, in texts or between nodes; `|` is both.
+  const put = (html) => {
+    host.innerHTML = html.replaceAll('|', '[]').replace('[', '<!--[-->').replace(']', '<!--]-->');
+    const ends = {}, walk = document.createTreeWalker(host, NodeFilter.SHOW_COMMENT), all = [];
+    while (walk.nextNode()) all.push(walk.currentNode);
+    for (const of of all) {
+      const before = of.previousSibling, behind = of.nextSibling;
+      let at;
+      if (before?.nodeType === 3 && behind?.nodeType === 3) { at = [before, before.length]; for (const k in ends) if (ends[k][0] === behind) ends[k] = [before, ends[k][1] + before.length]; before.data += behind.data; behind.remove(); }
+      else if (before?.nodeType === 3) at = [before, before.length];
+      else if (behind?.nodeType === 3) at = [behind, 0];
+      else at = [of.parentNode, [...of.parentNode.childNodes].indexOf(of)];
+      ends[of.data] = at;
+      of.remove();
+    }
+    getSelection().setBaseAndExtent(...ends['['], ...ends[']']);
+  };
+  const place = (node, at) => {
+    const path = [];
+    for (let r = node; r !== host; r = r.parentNode) { if (!r) return 'away'; path.unshift([...r.parentNode.childNodes].indexOf(r)); }
+    return `${path.join('.')}:${at}`;
+  };
+  const chosen = () => { const of = getSelection(); return of.rangeCount ? place(of.anchorNode, of.anchorOffset) + (of.isCollapsed ? '' : ' ' + place(of.focusNode, of.focusOffset)) : 'none'; };
+  const shown = () => JSON.stringify(host.innerHTML.replaceAll('\u00a0', '&nbsp;').replaceAll('&amp;nbsp;', '&nbsp;')) + ' ' + chosen();
+  const says = [];
+  for (const kind of ['beforeinput', 'input']) host.addEventListener(kind, (e) => says.push(`${kind} ${e.inputType} ${JSON.stringify(e.data)} ${e.getTargetRanges().map((of) => place(of.startContainer, of.startOffset) + ' ' + place(of.endContainer, of.endOffset)).join()} ${e.cancelable}`));
+  const does = (html, ...commands) => {
+    put(html);
+    print(html.replaceAll('\n', '\\n'));
+    for (const [name, value] of commands.map((of) => [].concat(of))) {
+      says.length = 0;
+      print(`  ${name} ${value ?? ''} ${document.execCommand(name, false, value)} ${shown()} ${says.join('; ')}`.replaceAll('\n', '\\n'));
+    }
+  };
+  const all = (command, ...pages) => pages.forEach((html) => does(html, ...command));
+  const HTML = ['a|b', '|', 'a[b]c', '<p>a|b</p>', '<p>ab|</p>', '<p>|<br></p>', '<p>|ab</p>', '<b>a|b</b>', '<ul><li>a|b</ul>', '<ul><li>a|</ul>', '<p>a[b</p><p>c]d</p>', '<pre>a|b</pre>', '<p style="color:red">a|b</p>', '<h1>a|b</h1>', '<table><tr><td>a|</table>', '<a href=x>a|b</a>'];
+  for (const given of ['x', '<b>x</b>', '<p>x</p>', '<p>x</p><p>y</p>', '<div>x</div>', 'x<br>y', '<ul><li>x<li>y</ul>', '<li>x</li>', '<img>', ' x ', '<span style="color:blue">x</span>', 'x<p>y</p>z', '<h2>x</h2>', '<table><tr><td>x</table>', '<!--c-->x', '<script>1<\/script>x', '', '<b></b>', '<p></p>', '<a href=y>x</a>', '<b>x</b><i>y</i>', '<hr>'])
+    all([['insertHTML', given]], ...HTML);
+  all([['insertHTML', '<i>x</i>'], ['insertText', 'y']], 'a|b', '<p>a|</p>', '|');
+</script>

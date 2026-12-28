@@ -1,0 +1,27 @@
+<!doctype html>
+<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">
+<div id=host contenteditable>ab</div>
+<script>
+/*print*/
+  const host = document.getElementById('host');
+  const policy = trustedTypes.createPolicy('one', { createHTML: (text) => text });
+  addEventListener('securitypolicyviolation', (e) => print(e.blockedURI, e.sample));
+  const does = (name, of) => {
+    host.textContent = 'ab';
+    getSelection().collapse(host.firstChild, 1);
+    let got;
+    try { got = document.execCommand(name, false, of); } catch (e) { got = `${e.name} ${e.message}`; }
+    print(name, typeof of, got, host.innerHTML);
+  };
+  const all = () => {
+    for (const name of ['insertHTML', 'INSERTHTML', 'insertText', 'bold', 'nothing']) {
+      does(name, '<b>x</b>');
+      does(name, policy.createHTML('<b>x</b>'));
+      does(name);
+    }
+    does('insertHTML', { toString: () => '<i>y</i>' });
+  };
+  all();
+  trustedTypes.createPolicy('default', { createHTML: (text, kind, sink) => { print(text, kind, sink); return text.includes('x') ? text : null; } });
+  all();
+</script>

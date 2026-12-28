@@ -1,0 +1,28 @@
+<!doctype html>
+<div id=host contenteditable>ab<button id=in>cd</button></div>
+<script>
+/*print*/
+  const says = [], of = getSelection();
+  const at = () => `${document.activeElement.id || document.activeElement.localName} ${of.rangeCount && of.anchorNode.nodeName + of.anchorOffset + ' ' + of.focusNode.nodeName + of.focusOffset} ${JSON.stringify(host.innerHTML)}`;
+  for (const kind of ['focus', 'blur', 'beforeinput', 'input']) addEventListener(kind, (e) => says.push(`${kind} ${e.target.id ?? 'window'} ${kind === 'blur' ? '' : at()}`), true);
+  const does = (name, value, puts = () => {}) => {
+    host.innerHTML = '<p>ab</p><p>cd<button id=in>ef</button></p>';
+    of.setBaseAndExtent(host.firstChild.firstChild, 1, host.lastChild.firstChild, 1);
+    puts();
+    says.length = 0;
+    document.execCommand(name, false, value);
+    print(name, at());
+    for (const said of says) print(' ', said);
+  };
+  addEventListener('load', () => {
+    for (const puts of [undefined, () => window.in.focus()]) {
+      does('insertText', 'xy', puts);
+      does('delete', '', puts);
+      does('insertParagraph', '', puts);
+      does('insertHTML', '<b>x</b>y', puts);
+      does('bold', '', puts);
+      does('insertLineBreak', '', puts);
+      does('undo', '', puts);
+    }
+  });
+</script>
