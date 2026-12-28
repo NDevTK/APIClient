@@ -40,6 +40,31 @@ pub const PROPS: [(Prop, &str); 8] = [
     (Prop::Size, "font-size"),
 ];
 
+/// What goes with a text that is moved, in the order that it is written in: Blink's kStaticEditingProperties without what `white-space` is.
+pub const TEXT_PROPS: [&str; 21] = [
+    "background-color",
+    "color",
+    "font-family",
+    "font-size",
+    "font-style",
+    "font-variant-ligatures",
+    "font-variant-caps",
+    "font-weight",
+    "letter-spacing",
+    "orphans",
+    "text-align",
+    "text-decoration-line",
+    "text-indent",
+    "text-transform",
+    "widows",
+    "word-spacing",
+    "-webkit-text-fill-color",
+    "-webkit-text-stroke-color",
+    "-webkit-text-stroke-width",
+    "caret-color",
+    "vertical-align",
+];
+
 /// What a `size` from 1 on stands for, by its word and in pixels.
 const SIZES: [(&str, f64); 7] = [
     ("x-small", 10.0),
@@ -53,6 +78,22 @@ const SIZES: [(&str, f64); 7] = [
 
 /// What a text looks like by some properties.
 pub type Styles = Vec<(Prop, String)>;
+
+/// The elements that Chrome keeps the kind of in what is typed in their place, with what of a text is by them.
+const KINDS: [(&str, Prop, &str); 9] = [
+    ("strong", Prop::Weight, "bold"),
+    ("b", Prop::Weight, "bold"),
+    ("em", Prop::Slant, "italic"),
+    ("i", Prop::Slant, "italic"),
+    ("u", Prop::Lines, "underline"),
+    ("s", Prop::Lines, "line-through"),
+    ("strike", Prop::Lines, "line-through"),
+    ("sub", Prop::Script, "sub"),
+    ("sup", Prop::Script, "super"),
+];
+
+/// For each of those values the place in the list of the element that a text has it from.
+pub type Kinds = Vec<usize>;
 
 impl Prop {
     pub fn name(self) -> &'static str {
@@ -205,6 +246,48 @@ impl Draft<'_> {
         let all = PROPS.iter();
         all.filter_map(|(prop, name)| Some((*prop, text(name)?)))
             .collect()
+    }
+
+    /// What an element says by its `style`, or else by its name, of the look of the texts in it.
+    pub fn says_of_text(&self, id: Id) -> Vec<(&'static str, String)> {
+        let own = self.declares(id).into_iter();
+        let own = own.filter(|of| of.0 != Prop::Script).collect();
+        let said = merged(self.implied(id), own).into_iter();
+        let mut all: Vec<_> = said.map(|(prop, value)| (prop.name(), value)).collect();
+        if self
+            .attribute(id, "style")
+            .is_some_and(|says| !says.is_empty())
+        {
+            let (block, store) = (self.block_of(id), self.states.store);
+            let text = |name: &'static str| {
+                let of = Of::named(store, &name.encode_utf16().collect::<Vec<_>>())?;
+                let text = String::from_utf16_lossy(&block.text(store, of));
+                (!text.is_empty()).then_some((name, text))
+            };
+            let others = TEXT_PROPS
+                .into_iter()
+                .filter(|name| all.iter().all(|of| of.0 != *name));
+            let others: Vec<_> = others.filter_map(text).collect();
+            all.extend(others);
+        }
+        all
+    }
+
+    /// Whether a text that goes from one block to another has a value there only by saying so.
+    pub fn is_new_to(&self, name: &str, value: &str, [from, to]: [Id; 2]) -> bool {
+        if let Some((prop, _)) = PROPS.iter().find(|of| of.1 == name) {
+            return !prop.is_same(value, &self.effective(to, *prop));
+        }
+        let text = |id: Id| {
+            let style = self.computed(Id::Own(self.origin(id)?))?;
+            let value = style.named(name);
+            Some(value_text::write(
+                self.states.store,
+                value.values(),
+                value.items(),
+            ))
+        };
+        text(from) != text(to)
     }
 
     /// The property goes from the `style` of an element.
@@ -541,7 +624,7 @@ impl Command<'_> {
             && self.draft.text(id).iter().all(|unit| is_space(*unit));
         if !is_blank {
             let new = self.lacks(&new, id);
-            self.surrounds([id, id], &new, &mut []);
+            self.surrounds([id, id], (&new, &[]), &mut []);
         }
     }
 
@@ -565,7 +648,12 @@ impl Command<'_> {
     }
 
     /// ApplyInlineStyleChange.
-    fn surrounds(&mut self, [first, last]: [Id; 2], styles: &Styles, places: &mut [&mut Spot]) {
+    fn surrounds(
+        &mut self,
+        [first, last]: [Id; 2],
+        (styles, kinds): (&Styles, &[usize]),
+        places: &mut [&mut Spot],
+    ) {
         if styles.is_empty() && self.link.is_none() {
             return;
         }
@@ -592,6 +680,9 @@ impl Command<'_> {
         let mut names: Vec<&'static str> = Vec::new();
         for (prop, value) in styles {
             match prop {
+                Prop::Script if kinds.iter().any(|of| KINDS[*of].2 == value) => {
+                    names.push(if value == "sub" { "sub" } else { "sup" });
+                }
                 _ if by_css => css.push((*prop, value.clone())),
                 Prop::Weight if is_bold(value) => names.push("b"),
                 Prop::Slant if is_slanted(value) => names.push("i"),
@@ -646,7 +737,10 @@ impl Command<'_> {
                 .position(|of| of == name)
         });
         for name in names {
-            let new = self.draft.element(name);
+            let of = KINDS.iter().find(|of| of.0 == name).expect("it is one");
+            let own = kinds.iter().map(|of| KINDS[*of]);
+            let own = own.into_iter().find(|own| own.2 == of.2);
+            let new = self.draft.element(own.map_or(name, |own| own.0));
             self.wraps([from, to], new, places);
         }
         if let Some(address) = self.link.clone() {
@@ -965,8 +1059,14 @@ impl Command<'_> {
                 };
                 last = previous.expect("what was in it is there");
             }
-            let lacking = self.lacks(styles, first);
-            self.surrounds([first, last], &lacking, &mut [start, end]);
+            let mut lacking = self.lacks(styles, first);
+            // MaybeApplyOriginalSubOrSupTag: the size is that element's own.
+            if let Some(script) = self.kinds.iter().find(|of| KINDS[**of].1 == Prop::Script) {
+                lacking.retain(|of| !matches!(of.0, Prop::Script | Prop::Size));
+                lacking.push((Prop::Script, KINDS[*script].2.to_owned()));
+            }
+            let kinds = self.kinds.clone();
+            self.surrounds([first, last], (&lacking, &kinds), &mut [start, end]);
         }
     }
 
@@ -1232,6 +1332,50 @@ impl Command<'_> {
         let is_other =
             |(prop, value): &(Prop, String)| !prop.is_same(value, &self.draft.effective(id, *prop));
         styles.into_iter().filter(is_other).collect()
+    }
+
+    /// RecordHtmlEquivalentTagsForTypingStyle: the nearest element around a place for each of the values.
+    pub(super) fn kinds_at(&self, at: Spot) -> Kinds {
+        let mut found = Kinds::new();
+        for id in self.draft.path(self.draft.holder(at)) {
+            let of = KINDS.iter().position(|of| self.draft.is(id, &[of.0]));
+            if let Some(of) = of
+                && !found.iter().any(|own| KINDS[*own].2 == KINDS[of].2)
+            {
+                found.push(of);
+            }
+        }
+        found
+    }
+
+    /// SaveTypingStyleState: what a text looks like that is typed in place of what is at a place, without that which it has by a link around it
+    /// (RemoveStyleAddedByElement), and whether it stands higher or lower only by `kinds_at`.
+    pub(super) fn look_of_typed(&self, at: Spot) -> Styles {
+        let id = self.draft.holder(at);
+        let link = self.around(at, |draft, id| {
+            draft.is(id, &["a"]) && draft.attribute(id, "href").is_some()
+        });
+        let link = link.and_then(|link| Some((link, self.draft.parent(link)?)));
+        let is_of_link = |(prop, value): &(Prop, String)| {
+            link.is_some_and(|(link, beyond)| {
+                let own = self.draft.effective(link, *prop);
+                prop.is_same(value, &own)
+                    && !prop.is_same(&own, &self.draft.effective(beyond, *prop))
+            })
+        };
+        let each = PROPS.iter().filter(|(prop, _)| *prop != Prop::Script);
+        let each = each.map(|(prop, _)| (*prop, self.draft.effective(id, *prop)));
+        let mut all: Styles = each.filter(|of| !is_of_link(of)).collect();
+        // ReplaceFontSizeByKeywordIfPossible: the medium size of `monospace` is another in pixels.
+        let is_mono = value_of(&all, Prop::Family) == Some("monospace");
+        for (prop, value) in &mut all {
+            match prop {
+                Prop::Size if is_mono && value == "13px" => "medium".clone_into(value),
+                Prop::Weight if value == "bold" => "700".clone_into(value),
+                _ => {}
+            }
+        }
+        all
     }
 
     /// All that a text at a place looks like.

@@ -386,6 +386,7 @@ impl Command<'_> {
             return;
         };
         self.typing = Vec::new();
+        self.kinds.clear();
         if is_rich {
             self.trims(&mut [&mut at]);
             let spaces = [self.space_before(at), self.space_behind(at)];
