@@ -39,6 +39,11 @@ const ACT: u32 = 256;
 /// A placeholder: a proof on the pages of the tests takes fewer.
 const ATTACK: u32 = 16;
 
+/// How many turns in a row a path goes on by its own clock and comes to nothing until it leaves its lane for that of the timers.
+///
+/// A placeholder: docs/scheduler-policy.md.
+const TICKS: u32 = 8;
+
 /// How many turns a path of a call has before those that were led to one arm more.
 ///
 /// A placeholder: a request by axios takes 29.
@@ -83,6 +88,8 @@ pub(crate) struct Rank {
     chosen: usize,
     /// Its last turn came to code or to a request that no path had come to.
     pub brought: bool,
+    /// How many turns in a row it went on by its own clock and came to nothing new.
+    pub ticks: u32,
     /// The arm of the call on its path that nothing in the page made.
     pub call: Option<Arm>,
     /// How many questions its path was asked.
@@ -136,6 +143,11 @@ impl Rank {
             call: self.call,
             ..Rank::of([arm].into(), way)
         }
+    }
+
+    /// It went on by its own clock for long, and came to nothing.
+    pub fn only_ticks(&self) -> bool {
+        self.ticks >= TICKS
     }
 
     pub fn chosen(&self) -> usize {
@@ -225,7 +237,7 @@ type Place = (u32, u64);
 /// Those of a function: how far each is from the first, when it came, the last first, and its number.
 type Paths = BTreeSet<(u32, Reverse<u64>, u64)>;
 
-/// How many acts, what for, and how often a page took the same before the last of them.
+/// How many acts, what for, and how often a page took the same before the last of them, or how often the count of a timer's turns was doubled.
 type Of = (usize, Kind, u32);
 
 /// Who has the next turn.
@@ -257,6 +269,8 @@ enum Kind {
     Call,
     /// What else came of one.
     Called,
+    /// What goes on by its own clock and comes to nothing.
+    Timer,
     Attack,
 }
 
@@ -555,7 +569,7 @@ impl Queue {
 
     /// How often the share of a lane is halved: once for each act, and for each time that the page took the same. What a person does
     /// first on the page that is there is as near as what the page does by itself. What parted from a visitor
-    /// who was here before has half a share, as what is one act deeper.
+    /// who was here before has half a share, as what is one act deeper. Of a timer that comes to nothing it is halved each time its turns have doubled.
     fn halves((acts, kind, repeats): Of) -> usize {
         let of_visitor = usize::from(kind == Kind::Items && acts == 0);
         (acts - usize::from(kind == Kind::Act) + of_visitor + repeats as usize).min(32)
@@ -565,6 +579,7 @@ impl Queue {
         let call = item.rank().call;
         let kind = match call {
             _ if item.is_attack() => Kind::Attack,
+            _ if item.rank().only_ticks() => return (0, Kind::Timer, item.rank().ticks.ilog2()),
             Some(arm) if self.calls.contains_key(&arm) => Kind::Call,
             Some(_) => Kind::Called,
             None if item.is_visits_with_acts() => Kind::Act,
