@@ -186,6 +186,25 @@ fn is_as_painted(page: &str) {
     assert!(both > 100, "{page}: {both} moments");
 }
 
+/// What is in it has the same map, mirrored, so the two go together only where the inner one is painted anew.
+#[test]
+fn one_that_takes_the_map_of_another_goes_with_it() {
+    let page =
+        "<div class=turns><p style='scale: -1 1; transform: inherit; width: 40px'>text</p></div>";
+    let own = run(page, true, QUANTUM);
+    let other = run(&(page.to_owned() + TITLES), true, QUANTUM);
+    assert!(own.painted > 150, "{}", own.painted);
+    let mut both = 0;
+    for (at, list) in &own.lists {
+        let Some((_, same)) = other.lists.iter().rfind(|(own, _)| own == at) else {
+            continue;
+        };
+        assert!(list == same, "at {at}: another list");
+        both += 1;
+    }
+    assert!(both > 100, "{both} moments");
+}
+
 #[test]
 fn a_map_or_an_opacity_moves_without_another_painting() {
     for page in [

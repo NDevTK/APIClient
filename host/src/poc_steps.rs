@@ -4,7 +4,10 @@
 
 use apiclient_net_stack::base::json::json_writer::quoted;
 use apiclient_view::attack::{Act, Data, Frame, Gesture, Place, Step};
-use apiclient_view::surface::FindingRow;
+use apiclient_view::surface::{FindingRow, Row};
+use url::Url;
+
+use crate::row_parts;
 
 /// Who performs a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,6 +220,24 @@ pub fn opened_address(attack: &[Step]) -> Option<&str> {
 /// The same, where the browser may go there at a press of the person's: no renderer has them go to another site.
 pub fn address_to_open(of: &FindingRow) -> Option<&str> {
     opened_address(&of.attack).filter(|_| !of.is_elsewhere)
+}
+
+/// The address that opens what the row shows an attacker do, and the request that the page then sends where that may change something.
+pub fn to_open(row: &Row) -> Option<(String, Option<String>)> {
+    match row {
+        Row::Finding(f) => address_to_open(f).map(|address| (address.to_owned(), None)),
+        Row::Api(a) => {
+            let run = a
+                .attacked
+                .as_ref()
+                .filter(|_| row_parts::attack(a).is_some())?;
+            let address = opened_address(&run.steps)?;
+            let own = Url::parse(address, None)?.origin().to_string() == a.partition;
+            let sends = (!a.safe_method).then(|| format!("{} {}", run.method, run.url));
+            own.then(|| (address.to_owned(), sends))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]

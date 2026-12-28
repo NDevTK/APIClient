@@ -209,6 +209,8 @@ impl Behind {
 pub(crate) struct Given {
     open: Open,
     pub at: f64,
+    /// When it came, which was before that where the path was busy: by this it stands among all else that came.
+    pub came: f64,
     /// It is none: the request did not leave, and the path is the one that goes on without a reply.
     is_none: bool,
     /// It is one that is made up, whatever came.
@@ -368,13 +370,12 @@ impl Explorer<'_> {
 
     /// Says what came of a request, once of each, and lets the paths go on that wait for it.
     pub fn came(&mut self, number: u32, came: Came) {
-        let after = self.after_inputs(number);
-        let of = &mut self.network.entries[number as usize];
-        assert!(of.came.is_none(), "request {number} was answered twice");
         let mut came = came;
         if let Came::Answer { took, .. } = &mut came {
-            *took = took.max(after);
+            *took = self.took(number, *took);
         }
+        let of = &mut self.network.entries[number as usize];
+        assert!(of.came.is_none(), "request {number} was answered twice");
         let is_answered = matches!(came, Came::Answer { .. });
         if let Came::Answer {
             answer: Answer::Reply(reply),
@@ -394,15 +395,17 @@ impl Explorer<'_> {
         }
     }
 
-    /// How long the request has to have taken for what comes of it now to come to the visit behind all that was told of before: how long
-    /// it took is said in whole milliseconds, and is less than it was.
-    fn after_inputs(&self, number: u32) -> f64 {
-        // Two moments so far apart are not one by the clock of the page, which counts from 1970.
-        const APART: f64 = 1.0 / 1024.0;
-        let last = self.person.as_ref().map(|of| of.told);
-        last.map_or(0.0, |last| {
-            last - self.network.entries[number as usize].at + APART
-        })
+    /// How long this took by the page's clock, which is told now of a request: see `Person::moment`.
+    fn took(&mut self, number: u32, took: f64) -> f64 {
+        let asked = self.network.entries[number as usize].at;
+        match &mut self.person {
+            Some(person) => {
+                let at = person.moment(asked + took);
+                self.gone = self.gone.max(at);
+                at - asked
+            }
+            None => took,
+        }
     }
 
     /// Lets the paths go on that wait for the request at this place.
@@ -442,7 +445,7 @@ impl Explorer<'_> {
     /// Says what came next of a request that has more than one answer, so many milliseconds behind its asking, and lets the paths go on that
     /// wait for it.
     pub fn heard(&mut self, number: u32, comes: Comes, took: f64) {
-        let took = took.max(self.after_inputs(number));
+        let took = self.took(number, took);
         let of = &mut self.network.entries[number as usize];
         assert!(of.came.is_none(), "request {number} did not leave");
         if let Comes::Bytes(bytes) = &comes {
@@ -540,6 +543,9 @@ impl Explorer<'_> {
                 self.sends(here, written);
             }
         }
+        let attacked = self
+            .may_be_attacked(here, &sent.method)
+            .then(|| sent.clone());
         let marks = Marks::of(&here.way);
         let name = self.without_query(&sent);
         let behind = Behind::of(asked.purpose, sent.mode);
@@ -556,6 +562,9 @@ impl Explorer<'_> {
         if asks && is_served && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
             let is_new = self.record(here, asked, entry) && self.is_another(name);
+            if let Some(sent) = attacked {
+                self.attacked(here, asked, sent);
+            }
             // Where the page goes on with what such a function gave, it asks for what it asks for anyway.
             let is_placed = here
                 .way
@@ -642,7 +651,7 @@ impl Explorer<'_> {
         };
         if let Some(fails) = fails {
             if here.attack().is_none() && !here.is_made_again() {
-                self.asks_attackers(here, sent);
+                self.asks_attackers(here, asked, sent);
             }
             self.pages.hears(&mut self.world, asked.id, &fails);
             return true;
@@ -659,7 +668,7 @@ impl Explorer<'_> {
             }
             _ if is_of_a_script(asked.purpose) => {
                 if here.attack().is_none() && !here.is_made_again() {
-                    self.asks_attackers(here, sent);
+                    self.asks_attackers(here, asked, sent);
                 }
                 // An example that is a text as well as JSON, as that of a message is.
                 ("text/html", "\"\"".to_owned())
@@ -816,12 +825,14 @@ impl Explorer<'_> {
             let of = &entries[open.entry as usize];
             let mut comes = |took: f64| {
                 let now = self.pages.time_of(&self.world, open.id);
-                let at = (open.at + took).max(now);
-                if next.is_none_or(|next| at < next.at) {
+                let came = open.at + took;
+                let at = came.max(now);
+                if next.is_none_or(|next| came < next.came) {
                     let is_none = false;
                     next = Some(Given {
                         open: *open,
                         at,
+                        came,
                         is_none,
                         is_made: false,
                     });

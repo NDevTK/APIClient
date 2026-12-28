@@ -18,7 +18,8 @@ function cookie(file, display) {
 
 /** The pointer on the display that this process draws on: `move(x, y)`, `button(number, isDown)`, `key(code, isDown)` of a
  * keycode, and `close()`, with what is seen there as
- * `picture(x, y, width, height)`. */
+ * `picture(x, y, width, height)`. `enters(code, signs)` has the key enter these keysyms, without and with Shift; `focus(width, height)` gives the
+ * window of that size the keys, where nothing manages windows; and `env` is what another program finds the display by. */
 export async function pointerOf(pid) {
   const env = Object.fromEntries(readFileSync(`/proc/${pid}/environ`, 'latin1').split('\0').map((of) => [of.split('=', 1)[0], of.slice(of.indexOf('=') + 1)]));
   const display = /:(\d+)/.exec(env.DISPLAY)[1], secret = cookie(env.XAUTHORITY, display);
@@ -44,20 +45,44 @@ export async function pointerOf(pid) {
     of[0] = opcode; of[1] = 2; of.writeUInt16LE(9, 2); of[4] = type; of[5] = detail; of.writeUInt32LE(root, 12); of.writeInt16LE(x, 24); of.writeInt16LE(y, 26);
     return new Promise((r) => socket.write(of, r));
   };
+  /* An answer behind the events before it, and all of its bytes: the server tells every client of another keyboard. */
+  const answer = async () => {
+    let head = await read(32);
+    while (head[0] > 1) head = await read(32);
+    return [head, await read(head[0] ? head.readUInt32LE(4) * 4 : 0)];
+  };
+  /* ChangeKeyboardMapping of one key. */
+  const enters = (code, signs) => {
+    const of = Buffer.alloc(8 + 4 * signs.length);
+    of[0] = 100; of[1] = 1; of.writeUInt16LE(of.length / 4, 2); of[4] = code; of[5] = signs.length;
+    signs.forEach((sign, i) => of.writeUInt32LE(sign, 8 + 4 * i));
+    return new Promise((r) => socket.write(of, r));
+  };
+  /* QueryTree of the screen, GetGeometry of each window and SetInputFocus to the one. Whether it is there. */
+  const focus = async (width, height) => {
+    const ask = (opcode, window) => { const of = Buffer.alloc(8); of[0] = opcode; of.writeUInt16LE(2, 2); of.writeUInt32LE(window, 4); socket.write(of); return answer(); };
+    const [, tree] = await ask(15, root);
+    for (let at = tree.length - 4; at >= 0; at -= 4) {
+      const window = tree.readUInt32LE(at), [head] = await ask(14, window);
+      if (head[0] !== 1 || head.readUInt16LE(16) !== width || head.readUInt16LE(18) !== height) continue;
+      const of = Buffer.alloc(12);
+      of[0] = 42; of[1] = 1; of.writeUInt16LE(3, 2); of.writeUInt32LE(window, 4);
+      await new Promise((r) => socket.write(of, r));
+      return true;
+    }
+    return false;
+  };
   /* GetImage of the screen: a ZPixmap, whose pixels have blue first here. Three bytes each, red first. */
   const picture = async (x, y, width, height) => {
     const of = Buffer.alloc(20);
     of[0] = 73; of[1] = 2; of.writeUInt16LE(5, 2); of.writeUInt32LE(root, 4); of.writeInt16LE(x, 8); of.writeInt16LE(y, 10);
     of.writeUInt16LE(width, 12); of.writeUInt16LE(height, 14); of.writeUInt32LE(0xffffffff, 16);
     socket.write(of);
-    // The server tells every client of another keyboard, by an event before the answer.
-    let head = await read(32);
-    while (head[0] > 1) head = await read(32);
-    const all = await read(head.readUInt32LE(4) * 4);
+    const [head, all] = await answer();
     if (head[0] !== 1 || all.length !== width * height * 4) throw new Error(`no picture of the screen: ${head.toString('hex')}`);
     const out = Buffer.alloc(width * height * 3);
     for (let i = 0; i < width * height; i++) for (let k = 0; k < 3; k++) out[i * 3 + k] = all[i * 4 + 2 - k];
     return out;
   };
-  return { picture, move: (x, y) => fake(6, 0, x, y), button: (number, isDown) => fake(isDown ? 4 : 5, number), key: (code, isDown) => fake(isDown ? 2 : 3, code), close: () => socket.destroy() };
+  return { picture, enters, focus, env: { DISPLAY: env.DISPLAY, ...env.XAUTHORITY && { XAUTHORITY: env.XAUTHORITY } }, move: (x, y) => fake(6, 0, x, y), button: (number, isDown) => fake(isDown ? 4 : 5, number), key: (code, isDown) => fake(isDown ? 2 : 3, code), close: () => socket.destroy() };
 }

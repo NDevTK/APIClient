@@ -12,6 +12,7 @@ use crate::download_box;
 use crate::downloads;
 use crate::edit_line::{EditLine, Field};
 use crate::find_bar;
+use crate::hover;
 use crate::lettering::{Sheet, plain};
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
@@ -49,8 +50,13 @@ pub struct Shown {
     pub is_popup: bool,
     /// Whether its process ended and is not started again by itself.
     pub is_panel_gone: bool,
+    /// The person writes in a field of it.
+    pub is_panel_written: bool,
     /// What the page asks the person.
     pub dialog: Option<page_dialog::Shown>,
+    /// Where the link under the pointer leads, and the words that the page has for that place.
+    pub link: Option<String>,
+    pub tip: Option<String>,
     pub downloads: Vec<downloads::Line>,
     pub find: Option<find_bar::Shown>,
     /// Whether the page is of a site that the person can allow something.
@@ -266,12 +272,14 @@ pub struct Screen {
     downloads: Option<download_box::Layout>,
     find: Option<find_bar::Layout>,
     suggestions: Option<suggestions::Layout>,
+    hover: hover::Layout,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
 }
 
 impl Screen {
-    pub fn of(shown: &Shown, parts: Parts) -> Screen {
+    /// `pointer`: where that is, in the window's pixels.
+    pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64)) -> Screen {
         let mut sheet = Sheet::default();
         let (bar, address) = toolbar::lay_out(shown, parts.width, parts.scale, &mut sheet);
         let mut screen = Screen {
@@ -283,9 +291,12 @@ impl Screen {
             downloads: None,
             find: None,
             suggestions: None,
+            hover: hover::Layout::default(),
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
+        let said = [&shown.link, &shown.tip].map(Option::as_deref);
+        screen.hover = hover::Layout::of(said, (page, pointer), parts.scale);
         let dialog = shown.dialog.as_ref();
         screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale));
         let find = shown.find.as_ref();
@@ -392,12 +403,20 @@ impl Screen {
         }
     }
 
-    /// Which char of its text is there.
-    pub fn char_at(&self, field: Field, x: f64) -> Option<usize> {
+    fn lines(&self) -> impl Iterator<Item = &EditLine> {
         let dialog = self.dialog.iter().flat_map(|of| &of.lines);
         let find = self.find.iter().filter_map(|of| of.line.as_ref());
-        let mut all = self.address.iter().chain(find).chain(dialog);
-        Some(all.find(|of| of.field == field)?.at(x))
+        self.address.iter().chain(find).chain(dialog)
+    }
+
+    /// Which char of its text is there.
+    pub fn char_at(&self, field: Field, x: f64) -> Option<usize> {
+        Some(self.lines().find(|of| of.field == field)?.at(x))
+    }
+
+    /// Where the caret is in the line that has the keys, of those that an input method may write in.
+    pub fn caret(&self) -> Option<(Field, Rect)> {
+        self.lines().find_map(|of| Some((of.field, of.caret?)))
     }
 
     pub fn has_dialog(&self) -> bool {
@@ -410,6 +429,7 @@ impl Screen {
             || self.downloads.is_some()
             || self.find.is_some()
             || self.suggestions.is_some()
+            || !self.hover.is_empty()
     }
 
     /// Whether what is at this place over the page hears nothing of the page's.
@@ -421,6 +441,7 @@ impl Screen {
 
     /// Draws what stands over the page over what is there.
     pub fn paint_over(&self, target: &mut [u32], page: Place) {
+        self.hover.paint(target, self.parts.width);
         if let Some(dialog) = &self.dialog {
             dialog.paint(target, self.parts.width, page);
         }
@@ -498,9 +519,12 @@ mod tests {
             is_full: false,
             is_popup: false,
             is_panel_gone: false,
+            is_panel_written: false,
             has_site: false,
             zoom: 100,
             dialog: None,
+            link: Some("https://c.test/".to_owned()),
+            tip: Some("one\ntwo".to_owned()),
             downloads: Vec::new(),
             find: None,
             findings: 0,
@@ -511,7 +535,11 @@ mod tests {
 
     #[test]
     fn an_act_finds_what_it_is_on() {
-        let screen = Screen::of(&shown(), Parts::of([1200, 800], 1.0, None, Above::Tabs));
+        let screen = Screen::of(
+            &shown(),
+            Parts::of([1200, 800], 1.0, None, Above::Tabs),
+            (0.0, 0.0),
+        );
         let bar = |x: f64| screen.at((x, 58.0));
         assert_eq!(bar(20.0), Some(Act::Back));
         assert_eq!(bar(300.0), Some(Act::Address));
@@ -575,7 +603,11 @@ mod tests {
                 }),
                 ..shown()
             };
-            let screen = Screen::of(&shown, Parts::of(size, scale, None, Above::Tabs));
+            let screen = Screen::of(
+                &shown,
+                Parts::of(size, scale, None, Above::Tabs),
+                (9.0, 700.0),
+            );
             let mut target = vec![0; (size[0] * size[1]) as usize];
             screen.paint(&mut target);
             screen.paint_over(&mut target, screen.parts.page(true));

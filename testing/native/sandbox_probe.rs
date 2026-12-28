@@ -169,6 +169,25 @@ mod common {
         )
     }
 
+    /// Who has something due at each of its waits hears its peer all the same; the control is a peer that says nothing.
+    fn probe_always_due() -> Row {
+        let hears = |mode: &str| {
+            let pump = Pump::new();
+            let _peer = peer(&pump, mode);
+            let begun = std::time::Instant::now();
+            let mut waits = std::iter::repeat_with(|| pump.next_any(Some(begun)));
+            waits.find(|next| *next != Some(Next::Due) || begun.elapsed() > SILENT_FOR)
+        };
+        let (armed, control) = (hears("hello"), hears("silent"));
+        row(
+            "pump: who is always due hears its peers",
+            &armed,
+            &control,
+            matches!(&armed, Some(Some(Next::Peer(_, PeerEvent::Bytes(_)))))
+                && control == Some(Some(Next::Due)),
+        )
+    }
+
     /// The person's stop wakes a pump whose only peer says nothing, at once; the control is the same wait with
     /// no stop, which only the peer's own exit ends. It runs last: the stop request stays raised in this
     /// process.
@@ -477,6 +496,7 @@ mod common {
             probe_closed_peer(),
             probe_silent_peer(),
             probe_wait_until(),
+            probe_always_due(),
             probe_network_acts(exe),
             probe_stderr(exe),
             probe_handed_socket(exe),

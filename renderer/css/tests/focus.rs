@@ -62,10 +62,10 @@ fn the_focus_goes_up_the_flat_tree() {
         unreachable!("it rests with work left");
     };
     let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
-    let rules = Arc::new(Rules::new(sheets, &Machine::default()));
+    let rules = Arc::new(Rules::new(&sheets, &Machine::default()));
     let mut scopes = Scopes::new(rules.clone());
     // The shadow tree has the same sheet.
-    let none = Arc::new(Rules::new(Vec::new(), &Machine::default()));
+    let none = Arc::new(Rules::new(&[], &Machine::default()));
     scopes.put(root, &none, &rules);
     let mut maker = Maker::new(&page.store, &rules, Environment::default());
     let mut resolver = Resolver::new(&page.heap, &page.store);
@@ -119,7 +119,7 @@ fn the_focus_leaves_with_what_had_it() {
             unreachable!("it rests with work left");
         };
         let sheets = vec![Used::whole(Origin::Author, Arc::new(sheet), None)];
-        let rules = Arc::new(Rules::new(sheets, &Machine::default()));
+        let rules = Arc::new(Rules::new(&sheets, &Machine::default()));
         let scopes = Scopes::new(rules.clone());
         let mut maker = Maker::new(&page.store, &rules, Environment::default());
         let mut resolver = Resolver::new(&page.heap, &page.store);

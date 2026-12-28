@@ -38,10 +38,19 @@ impl<U: Unit> Parser<U> {
         if matches!(declared, Declared::Using | Declared::AwaitUsing) && self.word().is_none() {
             return self.unexpected(store);
         }
+        let at = self.at();
         if self.is(mark("[")) {
-            self.goals.push(Goal::BindingItem { start, declared });
+            self.goals.push(Goal::BindingItem {
+                start,
+                at,
+                declared,
+            });
         } else if self.is(mark("{")) {
-            self.goals.push(Goal::BindingProperty { start, declared });
+            self.goals.push(Goal::BindingProperty {
+                start,
+                at,
+                declared,
+            });
         } else {
             let name = self.check_binding(store, declared)?;
             let node = self.declare(store, name, declared, self.at())?;
@@ -60,14 +69,22 @@ impl<U: Unit> Parser<U> {
         self.advance()
     }
 
-    pub(super) fn binding_item(&mut self, work: &mut Work, start: u32, declared: Declared) -> Step {
-        let at = self.at();
+    pub(super) fn binding_item(
+        &mut self,
+        work: &mut Work,
+        [start, at]: [u32; 2],
+        declared: Declared,
+    ) -> Step {
         if self.is(mark("]")) {
             let list = self.list(start, work);
             self.push(Node::ArrayPattern(list), at);
             return self.advance();
         }
-        self.goals.push(Goal::BindingItem { start, declared });
+        self.goals.push(Goal::BindingItem {
+            start,
+            at,
+            declared,
+        });
         if self.is(mark(",")) {
             self.done.push(0);
             return self.advance();
@@ -117,16 +134,20 @@ impl<U: Unit> Parser<U> {
         &mut self,
         store: &Store,
         work: &mut Work,
-        start: u32,
+        [start, at]: [u32; 2],
         declared: Declared,
     ) -> Step {
-        let at = self.at();
         if self.is(mark("}")) {
             let list = self.list(start, work);
             self.push(Node::ObjectPattern(list), at);
             return self.advance();
         }
-        self.goals.push(Goal::BindingProperty { start, declared });
+        self.goals.push(Goal::BindingProperty {
+            start,
+            at,
+            declared,
+        });
+        let at = self.at();
         if self.is(mark("...")) {
             self.binding_rest(Goal::BindingRestName(declared), mark("}"));
             return self.advance();

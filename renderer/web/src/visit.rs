@@ -5,6 +5,7 @@ use crate::auxiliary;
 use crate::channel;
 use crate::context_menu;
 use crate::cookie;
+use crate::editing::composition::{self, Composes};
 use crate::editing::{clipboard, clipboard_promise, text_finder};
 use crate::file_chooser;
 use crate::frames::{self, Frame};
@@ -27,7 +28,7 @@ use crate::security_policy;
 use crate::simple_dialog;
 use crate::storage::{self, Kind};
 use crate::tasks;
-use crate::window::{self, Site};
+use crate::window;
 use csp::sandbox::Flags;
 use encoding::Encoding;
 use raster::image::Pixels;
@@ -345,8 +346,10 @@ pub enum Act {
     /// `button`, and how many presses there were in a row with this one.
     Press(u32, u32),
     Release(u32, u32),
-    /// `deltaX` and `deltaY`, in pixels.
-    Wheel([f64; 2]),
+    /// `deltaX` and `deltaY`, in pixels, and how far that scrolls.
+    Wheel([f64; 2], [f64; 2]),
+    /// It is there though it did not move: what it comes into or goes out of by that hears of it, and nothing of a move.
+    Over,
 }
 
 /// The keys that change what another one or the pointer does, which are down.
@@ -430,6 +433,11 @@ pub enum Happened {
     Cursor(&'static str),
     /// A script has the window of its popup stand so: see `window_features`.
     Places(Bounds),
+    /// What is under the pointer from now on leads there and has these words, each empty for none.
+    Under {
+        link: String,
+        title: String,
+    },
     /// This goes to the system's clipboard. What the page says of it is no leave: who runs it knows whether the person did something in the
     /// page just now.
     Copies(Copied),
@@ -483,8 +491,12 @@ pub enum Happened {
     LeavesKey(u32),
     /// The page did all that it does by the keydown of this `Key::act`.
     HadKey(u32),
+    /// The page came to the `Changed::Pings` of this number.
+    HadPing(u32),
     /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: nothing in the page goes by it.
     LeavesWheel(u32),
+    /// The document of a frame has all that the pointer does until its last button is up, or no more than what is over it.
+    Captures(bool),
     /// The document of the page's own window, or of one whose container is in another renderer, is loaded no further.
     Stops,
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
@@ -580,6 +592,8 @@ pub struct Clip {
 pub enum Changed<'a> {
     /// The person pastes this.
     Pastes(&'a Clip),
+    /// Their input method does this with the text under way.
+    Composes(Composes<'a>),
     /// The answer to the `Happened::ReadsClipboard` of this number, in the document of this window: what is there, or none where the person
     /// allowed no read.
     Reads {
@@ -608,6 +622,11 @@ pub enum Changed<'a> {
     EndsFind {
         window: u32,
         selects: bool,
+    },
+    /// Who runs the page wants to know when it comes to this, which is a task as each act of the person's.
+    Pings {
+        window: u32,
+        number: u32,
     },
     /// They chose this in the menu that `Happened::Menu` had last.
     Menu(context_menu::Choice),
@@ -754,6 +773,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         }),
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Pastes(clip) => clipboard::queue_paste(interpreter, mem, clip),
+        Changed::Composes(what) => composition::queue(interpreter, mem, what),
         Changed::Reads {
             window,
             number,
@@ -785,6 +805,12 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
                 text_finder::ends_search(interpreter, mem, selects);
             });
         }
+        Changed::Pings { window, number } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                let given = [Value::number(number.into())];
+                tasks::queue_of_person(interpreter, mem, web(interpreter.store).had_ping, given);
+            })
+        }
         Changed::Menu(choice) => context_menu::queue(interpreter, mem, choice),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
             window::resize(interpreter, mem, sizes);
@@ -811,8 +837,7 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
             tasks::queue(interpreter, mem, web(interpreter.store).ask_to_leave, [own]);
         }),
         Changed::Retires(window) => at_root(interpreter, mem, window, |interpreter, mem| {
-            let own = frames::value(frames::current(interpreter, mem));
-            tasks::queue(interpreter, mem, web(interpreter.store).retires, [own]);
+            frames::is_to_retire(interpreter, mem);
         }),
         Changed::Content { edits, seen } => own_page::queue(interpreter, mem, edits, seen),
     }
@@ -889,18 +914,23 @@ pub fn joins(
     visit: &Visit<'_>,
 ) {
     let site = window::site(interpreter, mem);
-    let realm = frames::is_joined(interpreter, mem, (frame, number));
+    let (realm, is_kept) = frames::is_joined(interpreter, mem, (frame, number));
+    let at = window::At {
+        frame,
+        site,
+        is_kept,
+    };
     frames::within(interpreter, mem, realm, |interpreter, mem| {
-        finds(interpreter, mem, Some((frame, site)), visit);
+        finds(interpreter, mem, Some(at), visit);
         loading::begin(interpreter, mem, frame);
     });
 }
 
-/// Makes the realm that runs, which is new, one of a Window with a new document. `at`: see `window::open`.
+/// Makes the realm that runs one of a Window with a new document. `at`: see `window::open`.
 fn finds(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    at: Option<(Ref<Frame>, Ref<Site>)>,
+    at: Option<window::At>,
     visit: &Visit<'_>,
 ) -> Ref<Node> {
     let kind = match visit.kind {

@@ -5,20 +5,24 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+#[cfg(target_os = "linux")]
+use winit::event::{DeviceEvent, DeviceId};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::monitor::MonitorHandle;
 #[cfg(target_os = "macos")]
 use winit::platform::macos::ActiveEventLoopExtMacOS;
 use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 
+use crate::input_method::{InputMethod, Makes, Said};
 use crate::keys::Keys;
 use crate::{
-    Button, Cursor, CursorIcon, Display, Input, Number, Part, Rect, Shell, Spec, Told, Wake,
-    Windows, way_of,
+    Button, Cursor, CursorIcon, Display, Input, Key, Number, Part, Rect, Shell, Spec, Told, Wake,
+    Windows, Writes, way_of,
 };
 
 fn rect(at: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale: f64) -> Rect {
@@ -28,6 +32,15 @@ fn rect(at: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale: f64) -> Rect 
         width: f64::from(size.width) / scale,
         height: f64::from(size.height) / scale,
     }
+}
+
+fn is_x11(_el: &ActiveEventLoop) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        winit::platform::x11::ActiveEventLoopExtX11::is_x11(_el)
+    }
+    #[cfg(not(target_os = "linux"))]
+    false
 }
 
 /// The display `window` is on. Named residual: not covered, the operating system's work area and colour depth,
@@ -65,6 +78,12 @@ struct Open<S> {
     keys: Keys,
     /// The cursor the window has.
     cursor: Cursor,
+    method: InputMethod,
+    /// Where the method was told that the person writes, while it has the window's keys.
+    writes: Option<Writes>,
+    has_keys: bool,
+    /// X11 has the window, whose keys are said before a method sees them.
+    is_x11: bool,
 }
 
 struct App<S> {
@@ -110,6 +129,74 @@ impl<S: Shell> Open<S> {
             shell,
             keys: Keys::new(),
             cursor: Cursor::Named(CursorIcon::Default),
+            method: InputMethod::default(),
+            writes: None,
+            has_keys: false,
+            is_x11: is_x11(el),
+        }
+    }
+
+    /// Has the input method be where the person writes, and begin anew where that is something else.
+    fn settles(&mut self) {
+        let now = self.shell.writes_at().filter(|_| self.has_keys);
+        if now == self.writes {
+            return;
+        }
+        let number = |of: Option<Writes>| of.map(|of| of.number);
+        if number(now) != number(self.writes) {
+            // What it had under way is the page's by now, or is gone.
+            self.forgets();
+            self.window.set_ime_allowed(false);
+            if now.is_some_and(|of| self.has_method(of)) {
+                self.window.set_ime_allowed(true);
+            }
+        }
+        self.writes = now;
+        if let Some(Writes { at, .. }) = now {
+            // XIM knows a point, below which the candidates stand.
+            let top = if self.is_x11 {
+                at.top + at.height
+            } else {
+                at.top
+            };
+            self.window.set_ime_cursor_area(
+                PhysicalPosition::new(at.left, top),
+                PhysicalSize::new(at.width, at.height),
+            );
+        }
+    }
+
+    fn has_method(&self, of: Writes) -> bool {
+        #[cfg(target_os = "linux")]
+        if self.is_x11 && !of.is_secret {
+            return self.keys.has_method();
+        }
+        !of.is_secret
+    }
+
+    /// Nothing is under way any more, nor a dead key that winit has.
+    fn forgets(&mut self) {
+        self.method.forgets();
+        self.window.reset_dead_keys();
+    }
+
+    /// Something other than the method ends what it has under way.
+    fn ends(&mut self) {
+        let ends = self.method.ends();
+        if !ends.is_empty() {
+            self.window.reset_dead_keys();
+            self.window.set_ime_allowed(false);
+            self.window
+                .set_ime_allowed(self.writes.is_some_and(|of| self.has_method(of)));
+        }
+        self.keyed(ends);
+    }
+
+    fn keyed(&mut self, keys: Vec<Key>) {
+        for key in keys {
+            if self.shell.input(Input::Key(key)) {
+                self.window.request_redraw();
+            }
         }
     }
 
@@ -141,6 +228,7 @@ impl<S: Shell> Open<S> {
                     self.window.request_redraw();
                 }
                 self.dress(el);
+                self.settles();
             }
             Told::Raise => {
                 self.window.set_minimized(false);
@@ -232,9 +320,26 @@ impl<S: Shell> Open<S> {
             },
             WindowEvent::Focused(true) => {
                 self.keys.focused();
+                self.has_keys = true;
                 Input::Came
             }
-            WindowEvent::Focused(false) => Input::Left,
+            WindowEvent::Focused(false) => {
+                // The page itself ends what is under way, behind the events of its focus.
+                self.has_keys = false;
+                self.forgets();
+                Input::Left
+            }
+            WindowEvent::Ime(of) => {
+                let said = match of {
+                    Ime::Preedit(text, at) => Said::Preedit(text, at),
+                    Ime::Commit(text) => Said::Commit(text),
+                    Ime::Enabled | Ime::Disabled => return,
+                };
+                if self.writes.is_some() {
+                    self.method.says(said, Instant::now());
+                }
+                return;
+            }
             WindowEvent::ModifiersChanged(m) => {
                 self.keys.held(m.state());
                 return;
@@ -248,6 +353,9 @@ impl<S: Shell> Open<S> {
                     MouseButton::Forward => Button::Forward,
                     MouseButton::Other(_) => return,
                 };
+                if state == ElementState::Pressed {
+                    self.ends();
+                }
                 Input::PointerButton {
                     button,
                     pressed: state == ElementState::Pressed,
@@ -272,13 +380,26 @@ impl<S: Shell> Open<S> {
                 };
                 Input::Wheel { delta, modifiers }
             }
-            WindowEvent::KeyboardInput { event, .. } => Input::Key(self.keys.key(&event)),
+            WindowEvent::KeyboardInput { event, .. } => {
+                let key = self.keys.key(&event);
+                // Where nobody writes a dead key is a key as another.
+                let makes = match self.writes {
+                    Some(_) => Keys::makes(&event),
+                    None => Makes::Text,
+                };
+                let keys = self.method.leaves(key, makes);
+                self.keyed(keys);
+                self.dress(el);
+                self.settles();
+                return;
+            }
             _ => return,
         };
         if self.shell.input(input) {
             self.window.request_redraw();
         }
         self.dress(el);
+        self.settles();
     }
 }
 
@@ -318,6 +439,37 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
                 }
             }
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        let DeviceEvent::Key(raw) = event else {
+            return;
+        };
+        let open = self.windows.values_mut().find(|of| of.has_keys);
+        let Some(open) =
+            open.filter(|of| of.is_x11 && of.writes.is_some_and(|at| of.has_method(at)))
+        else {
+            return;
+        };
+        let is_pressed = raw.state == ElementState::Pressed;
+        if let Some(key) = open.keys.raw(raw.physical_key, is_pressed) {
+            open.method.is_pressed(key, Instant::now());
+        }
+    }
+
+    /// What the methods said and no other event followed.
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        let now = Instant::now();
+        for open in self.windows.values_mut() {
+            let keys = open.method.takes(now);
+            if !keys.is_empty() {
+                open.keyed(keys);
+                open.settles();
+            }
+        }
+        let due = self.windows.values().filter_map(|of| of.method.due()).min();
+        el.set_control_flow(due.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {

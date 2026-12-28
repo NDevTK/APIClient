@@ -18,6 +18,9 @@ pub const PIECE: usize = 1 << 20;
 /// The most bytes of what a person looks for in a page.
 pub const WORDS: usize = 4096;
 
+/// The most bytes of a text that an input method has the person write at once, or has under way.
+pub const COMPOSED: usize = 1 << 14;
+
 /// The most bytes of a text that a page puts on the system's clipboard or gets from there, and of markup.
 pub const CLIPBOARD: usize = 1 << 20;
 pub const MARKUP: usize = 1 << 22;
@@ -418,12 +421,21 @@ choice! {
         Stops = 41,
         /// Blink's InsertVisualStateCallback: who runs the page wants to know when it is drawn as it is now, with the pictures in it that are there.
         Draws { number: u32, } = 48,
+        /// It stands behind something that the person did, and `Did::HadPing` answers it once the page came to it: see host/src/solving/silent.rs.
+        Pings { number: u32, } = 51,
         /// They chose the files that came by `ToRenderer::File` before this, or left without any, where `Did::Chooses` asked under this number.
         Chosen { number: u32, is_left: bool, } = 19,
         /// The person allows the site of the page this from now on.
         Permits { now: Permits, } = 49,
         /// The document does not get what is on the clipboard, for which `Did::ReadsClipboard` asked under this number.
         ReadsNothing { number: u32, } = 50,
+        /// An input method has this text under way where the person writes, in place of the one that it had there, or none any more. Of its units of
+        /// UTF-16 those from one of `selected` to the other are selected, and the method is at those of `now`.
+        Composes { text: Str<COMPOSED>, selected: [u32; 2], now: [u32; 2], } = 52,
+        /// It writes this, in place of what it has under way.
+        Writes { text: Str<COMPOSED>, } = 53,
+        /// What is under way is written as it stands.
+        EndsComposing = 54,
     }
 }
 
@@ -452,8 +464,8 @@ choice! {
         /// `button`, and how many presses there were in a row with this one.
         Press { button: u32, clicks: u32, } = 3,
         Release { button: u32, clicks: u32, } = 4,
-        /// How far the wheel turns, to the right and down.
-        Wheel { by: Place, } = 5,
+        /// How far the wheel turns, to the right and down, and how far that scrolls the document: less by as much as its container makes it larger.
+        Wheel { by: Place, scrolls: Place, } = 5,
         /// It is there though it did not move, since another document had it until now: what it comes into or goes out of by that hears of it.
         Over = 6,
     }
@@ -547,6 +559,8 @@ choice! {
         Icon { address: Text, } = 10,
         /// The pointer looks so where it is now: one of css-ui-4 §5.1.1's keywords, but `auto`.
         Cursor { name: Str<16>, } = 11,
+        /// What is under the pointer from now on leads to this address and has these words in its `title`, each empty for none.
+        Under { link: Str<{ DIALOG }>, title: Str<{ DIALOG }>, } = 53,
         /// A window whose container it has is there, or gone, or has another name, or its own has.
         Windows { change: Change, } = 12,
         /// It posts a message to a window or a port of another renderer.
@@ -600,6 +614,8 @@ choice! {
         LeavesKey { act: u32, } = 42,
         /// The page is through with this keydown, by its `Key::act`, whether it left it or not: the next key may go on.
         HadKey { act: u32, } = 50,
+        /// The page came to the `Input::Pings` of this number.
+        HadPing { number: u32, } = 52,
         /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: the browser zooms by it.
         LeavesWheel { act: u32, } = 48,
         /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.

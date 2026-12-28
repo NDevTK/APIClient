@@ -36,8 +36,8 @@ use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
 
 /// The algorithm of a member, given `this` and its arguments converted.
 #[derive(Clone, Copy)]
@@ -198,6 +198,7 @@ pub struct Web {
     pub largest: Machine,
     pub shifts: Machine,
     pub buffer_full: Machine,
+    pub load_ends: Machine,
     pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
@@ -343,7 +344,8 @@ pub struct Web {
     /// `editing::edits`: has the tree have the changes of a command, and does one.
     pub edits: Machine,
     pub does_edit: Machine,
-
+    /// See `editing::composition`.
+    pub composes: Machine,
     pub writes_text: Machine,
     /// `editing::field_commands`, and `editing::exec`: does a command of a script.
     pub does_in_field: Machine,
@@ -385,10 +387,14 @@ pub struct Web {
     /// `uncalled::in_place`.
     pub calls_in_place: Machine,
     pub points: Machine,
+    /// `pointer::looks`.
+    pub looks: Machine,
     pub turns: Machine,
     pub slides: Machine,
     pub types: Machine,
     pub hears_key: Machine,
+    /// `keys::had_ping`.
+    pub had_ping: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
@@ -469,6 +475,8 @@ pub struct Thread {
     pub has_person: bool,
     /// A frame of a document is over, and nobody has its picture yet.
     pub has_frame: bool,
+    /// The boxes of each document by whose sizes no ResizeObserver has anything new to hear.
+    pub sized: Vec<Weak<()>>,
     pub happened: Vec<Noted>,
     /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
     pub listens: Vec<Name>,
@@ -1089,6 +1097,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let placeholder = machine(&mut tables, "placeholder", 0, canvas::placeholder);
     let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
     let buffer_full = machine(&mut tables, "buffer full", 2, crate::performance::full);
+    let load_ends = machine(&mut tables, "load ends", 0, crate::load_timing::load_ends);
     let paints = machine(&mut tables, "paints", 2, crate::paint_timing::marks);
     let largest = machine(&mut tables, "largest", 2, crate::largest_paint::looks);
     let shifts = machine(&mut tables, "shifts", 4, crate::layout_shift::looks);
@@ -1134,10 +1143,12 @@ pub fn tables(is_asked: bool) -> Tables {
     let clicked = machine(&mut tables, "clicked", 5, crate::person::click);
     let fills = machine(&mut tables, "fills", 4, crate::filling::fills);
     let points = machine(&mut tables, "points", 7, crate::pointer::points);
+    let looks = machine(&mut tables, "looks", 0, crate::pointer::looks);
     let turns = machine(&mut tables, "turns", 0, crate::pointer::turns);
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let hears_key = machine(&mut tables, "hears_key", 2, crate::keys::hears_key);
+    let had_ping = machine(&mut tables, "had_ping", 1, crate::keys::had_ping);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
@@ -1276,7 +1287,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let frame_shows = machine(&mut tables, "frame_shows", 2, crate::frames::shows);
     let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
     let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
-    let retires = machine(&mut tables, "retires", 1, crate::frames::retires);
+    let retires = machine(&mut tables, "retires", 2, crate::frames::retires);
     let is_closing = machine(&mut tables, "is_closing", 1, crate::auxiliary::is_closing);
     let stop = machine(&mut tables, "stop", 0, crate::stopping::stop);
     let ends_load = machine(&mut tables, "ends_load", 0, crate::stopping::ends_load);
@@ -1396,6 +1407,12 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::editing::selection_controller::selects,
     );
     let edits = machine(&mut tables, "edits", 2, crate::editing::edits::applies);
+    let composes = machine(
+        &mut tables,
+        "composes",
+        2,
+        crate::editing::composition::does,
+    );
     let writes_text = machine(&mut tables, "writes_text", 1, crate::typing::writes_text);
     let does_edit = machine(&mut tables, "does_edit", 3, crate::editing::edits::does);
     let does_in_field = machine(
@@ -1549,6 +1566,7 @@ pub fn tables(is_asked: bool) -> Tables {
         largest,
         shifts,
         buffer_full,
+        load_ends,
         tells,
         fire,
         becomes,
@@ -1662,6 +1680,7 @@ pub fn tables(is_asked: bool) -> Tables {
         selects,
         edits,
         does_edit,
+        composes,
         writes_text,
         does_in_field,
         executes,
@@ -1694,10 +1713,12 @@ pub fn tables(is_asked: bool) -> Tables {
         calls,
         calls_in_place,
         points,
+        looks,
         turns,
         slides,
         types,
         hears_key,
+        had_ping,
         notify,
         observe,
         arrived,
@@ -1758,6 +1779,7 @@ pub fn tables(is_asked: bool) -> Tables {
             notes: false,
             has_person: false,
             has_frame: false,
+            sized: Vec::new(),
             happened: Vec::new(),
             html: Html::new(store),
             audio: Default::default(),
@@ -1787,23 +1809,25 @@ pub fn tables(is_asked: bool) -> Tables {
 /// Web IDL §3.3.17 [SecureContext]: takes the members that a page without a secure context does not find.
 pub fn hide_secure(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     let store = interpreter.store;
-    let hidden = web(store)
-        .bound
-        .iter()
-        .filter(|of| of.flags & flag::SECURE != 0);
-    for of in hidden {
-        let home = object_home(of.home);
-        let r = Realm::home(mem, interpreter.realm, home);
-        interpreter.delete(mem, r, Key::Name(store.name(of.name)));
+    let mut hidden: Vec<(Ref<Object>, HashSet<Name>)> = Vec::new();
+    let mut hides = |r, name| match hidden.iter_mut().find(|(of, _)| *of == r) {
+        Some((_, names)) => _ = names.insert(name),
+        None => hidden.push((r, HashSet::from([name]))),
+    };
+    for of in &web(store).bound {
+        if of.flags & flag::SECURE != 0 {
+            let r = Realm::home(mem, interpreter.realm, object_home(of.home));
+            hides(r, store.name(of.name));
+        }
     }
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     for home in Home::all() {
-        let members = home.interface().members;
-        let is_secure = |member: &Member| member.flags & flag::SECURE != 0;
-        if !members.is_empty() && members.iter().all(is_secure) {
-            let name = Key::Name(store.name(home.interface().name));
-            interpreter.delete(mem, global, name);
+        if home.interface().is_secure {
+            hides(global, store.name(home.interface().name));
         }
+    }
+    for (r, names) in hidden {
+        interpreter.take_names(mem, r, |name| names.contains(&name));
     }
 }
 

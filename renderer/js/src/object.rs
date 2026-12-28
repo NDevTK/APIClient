@@ -122,6 +122,13 @@ macro_rules! classes {
         pub enum Class { $($(#[$doc])* $name,)* }
         const OWN: &[u32] = &[$($own,)*];
         const CLASSES: &[Class] = &[$(Class::$name,)*];
+
+        impl Class {
+            /// By the number that it is as a `u8`.
+            pub fn of(number: u8) -> Class {
+                CLASSES[usize::from(number)]
+            }
+        }
     };
 }
 classes! {
@@ -189,6 +196,9 @@ classes! {
     DataView = 4,
     /// ECMAScript §26.1.5 and §26.2.4: what it holds weakly.
     WeakRef = 1,
+    /// Explicit Resource Management §12.3.4 and §12.4.4: the `Row` of what it disposes of, or null once it did.
+    DisposableStack = 1,
+    AsyncDisposableStack = 1,
     /// A `Row` of a call as `trace::Call` has it.
     CallSite = 1,
     /// WebAssembly JavaScript Interface §5: the number of a module in the store, the `wasm::Instance` and the object of its exports, and what
@@ -414,14 +424,19 @@ impl Object {
         }
     }
 
-    /// The cell `index` of the object `r`: a hole where the shape has a cell that was never written.
+    /// The cell `index`, in the row or beside it: a hole where the shape has a cell that was never written.
+    #[inline(always)]
+    pub fn at(&self, mem: &Mem, index: u32) -> Value {
+        match self.near(index) {
+            Some(value) => value,
+            None => self.far(mem, index),
+        }
+    }
+
+    /// The same of the object `r`.
     #[inline]
     pub fn cell(mem: &Mem, r: Ref<Object>, index: u32) -> Value {
-        let object = mem.get(r);
-        match object.near(index) {
-            Some(value) => value,
-            None => object.far(mem, index),
-        }
+        mem.get(r).at(mem, index)
     }
 
     /// What the object has beside its row, if anything.
@@ -442,7 +457,7 @@ impl Object {
         (0..).map_while(|i| self.near(i)).chain(more)
     }
 
-    #[cold]
+    #[inline(never)]
     fn far(&self, mem: &Mem, index: u32) -> Value {
         let Some(more) = self.more() else {
             return Value::HOLE;
@@ -484,8 +499,8 @@ impl Object {
         more
     }
 
-    #[cold]
-    fn set_far(mem: &mut Mem, r: Ref<Object>, index: u32, value: Value) {
+    #[inline(never)]
+    pub fn set_far(mem: &mut Mem, r: Ref<Object>, index: u32, value: Value) {
         let more = Self::make_more(mem, r);
         let mut cells = std::mem::take(&mut mem.edit(more).cells);
         let index = index - mem.get(r).direct() as u32;

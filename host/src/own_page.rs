@@ -9,11 +9,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::visit::{
-    Bounds, Content, Did, Edit, Input, Opens, Owner, Size, Window, Zoom,
+    Bounds, Content, Did, Edit, Input, Opens, Owner, Policy, Size, Window, Zoom,
 };
 use apiclient_messages::{List, Str};
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::pump::Pump;
+use apiclient_view::surface::Reached;
 use apiclient_window::Cursor;
 use apiclient_zone::egress_policy::{DocRecord, Reach};
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -208,6 +209,11 @@ impl OwnPage {
             window,
             time: solving::now(),
             charset: Str::new("utf-8").expect("it is short"),
+            policies: List::new(vec![Policy {
+                is_enforced: true,
+                header: text(POLICY),
+            }])
+            .expect("it is one"),
             ..Opens::at(self.of.address).expect("it is short")
         };
         solving::Page {
@@ -223,7 +229,7 @@ impl OwnPage {
                 },
                 is_worker: false,
                 is_cross_site: false,
-                sandbox: Flags::NONE,
+                sandbox: Flags::stated(std::iter::once(POLICY)),
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
                 permissions: Arc::default(),
@@ -235,9 +241,14 @@ impl OwnPage {
             length: self.of.document.len() as u64,
             is_anew: false,
             is_for_own_site: false,
+            reached: Reached::default(),
         }
     }
 }
+
+/// Its policy, as a response states one: no script runs in it, whatever stands there, and it opens and sends nothing. Its links go to fragments
+/// of itself.
+const POLICY: &str = "sandbox allow-same-origin allow-top-navigation";
 
 /// More edits than this of one element are written as one, of all that is in it.
 const EDITS: usize = 1 << 12;

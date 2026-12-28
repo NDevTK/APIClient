@@ -30,7 +30,11 @@ jobs:
       - name: New since the last table
         id: ask
         shell: bash
+        env:
+          REF: ${{ inputs.ref || 'main' }}
         run: |
+          # Whoever names a revision wants that one, whatever main had last.
+          if [ "$REF" != main ]; then echo run=true | tee -a "$GITHUB_OUTPUT"; exit; fi
           bash testing/ci/once_a_day.sh test262-renderer.md renderer/base renderer/compile renderer/content renderer/heap \
             renderer/js renderer/regexp math unicode "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
       - name: Revision

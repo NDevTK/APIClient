@@ -5,6 +5,7 @@
 //! Residual. Not covered: the arrows on a radio button. The next diff builds: the group's next button. Absence shows as: a group of which the
 //! arrows choose nothing.
 
+use crate::editing::composition;
 use crate::editing::edits;
 use crate::editing::frame_selection::{self, Moves};
 use crate::editing::key_bindings;
@@ -140,7 +141,7 @@ impl Given {
             "keypress" => (character, character),
             _ => (self.number, 0),
         };
-
+        let is_composing = composition::found(s.interpreter, s.mem).is_some();
         let given = [
             ("view", Value::object(global)),
             ("key", name(&self.key)),
@@ -153,6 +154,7 @@ impl Given {
             ("ctrlKey", Value::boolean(self.keys.control)),
             ("metaKey", Value::boolean(self.keys.meta)),
             ("shiftKey", Value::boolean(self.keys.shift)),
+            ("isComposing", Value::boolean(is_composing)),
         ];
         let flags = event::flag::BUBBLES | event::flag::CANCELABLE | event::flag::COMPOSED;
         let home = Home::KeyboardEvent;
@@ -252,6 +254,13 @@ pub fn hears_key(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
+/// The task of a `Changed::Pings`: `A` has its number.
+pub fn had_ping(s: &mut Step<'_, '_>) -> Next {
+    let number = s.at(A).as_number().expect("`changed` gave it") as u32;
+    happened(s.interpreter, s.mem, || Happened::HadPing(number));
+    Next::Return(Value::UNDEFINED)
+}
+
 /// What a key does: `A` has it.
 pub fn types(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
@@ -270,6 +279,8 @@ pub fn types(s: &mut Step<'_, '_>) -> Next {
     let dispatch = web(store).dispatch;
     if s.stage() == 0 {
         event_timing::acts(s.interpreter, s.mem);
+        let keys = given(s).keys;
+        pointer::hears_keys(s, keys);
     }
     let of = given(s);
     let at = target(s);

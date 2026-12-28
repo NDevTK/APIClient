@@ -255,6 +255,10 @@ pub fn done(own: u32, input: &Given) -> Input {
             window: own,
             selects: *selects,
         },
+        Given::Pings { number } => Input::Pings {
+            window: own,
+            number: *number,
+        },
         Given::Menu { choice } => Input::Menu(match choice {
             Choice::Copies => Chosen::Copies,
             Choice::Cuts => Chosen::Cuts,
@@ -264,6 +268,13 @@ pub fn done(own: u32, input: &Given) -> Input {
             Choice::OpensLinkApart => Chosen::OpensLinkApart,
             Choice::CopiesImage => Chosen::CopiesImage,
         }),
+        Given::Composes {
+            text,
+            selected,
+            now,
+        } => Input::Composes(text.to_string(), [*selected, *now]),
+        Given::Writes { text } => Input::Writes(text.to_string()),
+        Given::EndsComposing => Input::EndsComposing,
         Given::PickerRefused { picker } => Input::PickerRefused(*picker),
         Given::Pointer { pointer } => Input::Pointer(own, points(pointer)),
         Given::Goes { delta } => Input::Goes(delta.0),
@@ -342,6 +353,7 @@ fn became(of: &Change) -> Became {
             name: name.to_string(),
         },
         Change::Leaves { window } => Became::Leaves { window: window.0 },
+        Change::Local { window } => Became::Local { window: window.0 },
         Change::Shows { window, origin } => Became::Shows {
             window: window.0,
             origin: origin.to_string(),
@@ -393,6 +405,9 @@ fn change(of: Became) -> Change {
             name: Str::cut(&name),
         },
         Became::Leaves { window } => Change::Leaves {
+            window: Navigable(window),
+        },
+        Became::Local { window } => Change::Local {
             window: Navigable(window),
         },
         Became::Opens {
@@ -496,12 +511,10 @@ fn points(of: &told::Pointer) -> Pointer {
         act: match of.act {
             told::Act::Move => Act::Move,
             told::Act::Leave => Act::Leave,
-            // Residual. Not covered: a document that hears where the pointer is and of no move. The next diff builds: that act in the page's own.
-            // Absence shows as: a move behind a drag out of a frame that Chrome has none of.
-            told::Act::Over => Act::Move,
+            told::Act::Over => Act::Over,
             told::Act::Press { button, clicks } => Act::Press(button, clicks),
             told::Act::Release { button, clicks } => Act::Release(button, clicks),
-            told::Act::Wheel { by } => Act::Wheel(pair(by)),
+            told::Act::Wheel { by, scrolls } => Act::Wheel(pair(by), pair(scrolls)),
         },
         at: pair(of.at),
         screen: pair(of.screen),
@@ -631,6 +644,10 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Cursor(name) => Did::Cursor {
             name: Str::new(name)?,
         },
+        Happened::Under { link, title } => Did::Under {
+            link: Str::cut(&link),
+            title: Str::cut(&title),
+        },
         Happened::Asks {
             number,
             kind,
@@ -733,7 +750,9 @@ fn happened(of: Happened) -> Option<Did> {
         },
         Happened::LeavesKey(act) => Did::LeavesKey { act },
         Happened::HadKey(act) => Did::HadKey { act },
+        Happened::HadPing(number) => Did::HadPing { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
+        Happened::Captures(is_held) => Did::Captures { is_held },
         Happened::Stops => Did::Stops,
         Happened::Focuses { window, is_left } => Did::Focuses {
             window: Navigable(window),

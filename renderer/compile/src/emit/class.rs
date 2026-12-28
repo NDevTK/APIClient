@@ -115,6 +115,7 @@ impl Emitter<'_> {
                 tasks.push(Task::Initialize {
                     target: class.itself,
                     value: made,
+                    from: 0,
                 });
             }
             if let Some(statics) = class.statics {

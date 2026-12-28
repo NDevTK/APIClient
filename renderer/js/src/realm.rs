@@ -6,7 +6,7 @@ use crate::machine::{self, A, B, C, D, E, Machine, Next, OWN, Step, operands};
 use crate::modules;
 use crate::object::{Accessor, Class, Elements, Object, ObjectValue, array, flag, function, tag};
 use crate::property::{Key, Place};
-use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, ShapeId, WRITABLE};
+use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, ShapeId};
 use crate::wasm::Tag;
 use renderer_content::store::{Symbol, SymbolSort};
 use renderer_heap::{Cells, Frame, List, Mem, Ref, Stack, Value, record};
@@ -67,6 +67,7 @@ intrinsics! {
     TypeErrorPrototype = Ordinary ErrorPrototype,
     UriErrorPrototype = Ordinary ErrorPrototype,
     AggregateErrorPrototype = Ordinary ErrorPrototype,
+    SuppressedErrorPrototype = Ordinary ErrorPrototype,
     IteratorPrototype = Ordinary ObjectPrototype,
     AsyncIteratorPrototype = Ordinary ObjectPrototype,
     ArrayIteratorPrototype = Ordinary IteratorPrototype,
@@ -87,6 +88,8 @@ intrinsics! {
     WeakMapPrototype = Ordinary ObjectPrototype,
     WeakSetPrototype = Ordinary ObjectPrototype,
     WeakRefPrototype = Ordinary ObjectPrototype,
+    DisposableStackPrototype = Ordinary ObjectPrototype,
+    AsyncDisposableStackPrototype = Ordinary ObjectPrototype,
     FinalizationRegistryPrototype = Ordinary ObjectPrototype,
     PromisePrototype = Ordinary ObjectPrototype,
     RegexpPrototype = Ordinary ObjectPrototype,
@@ -164,6 +167,7 @@ intrinsics! {
     TypeErrorConstructor = Native ErrorConstructor,
     UriErrorConstructor = Native ErrorConstructor,
     AggregateErrorConstructor = Native ErrorConstructor,
+    SuppressedErrorConstructor = Native ErrorConstructor,
     IteratorConstructor = Native FunctionPrototype,
     GeneratorFunctionConstructor = Native FunctionConstructor,
     AsyncFunctionConstructor = Native FunctionConstructor,
@@ -173,6 +177,8 @@ intrinsics! {
     WeakMapConstructor = Native FunctionPrototype,
     WeakSetConstructor = Native FunctionPrototype,
     WeakRefConstructor = Native FunctionPrototype,
+    DisposableStackConstructor = Native FunctionPrototype,
+    AsyncDisposableStackConstructor = Native FunctionPrototype,
     FinalizationRegistryConstructor = Native FunctionPrototype,
     PromiseConstructor = Native FunctionPrototype,
     RegexpConstructor = Native FunctionPrototype,
@@ -354,6 +360,15 @@ impl Interpreter<'_> {
         }
     }
 
+    /// The built-in, which no script gets to see, runs in the realm of who calls it, and what it throws is of that.
+    pub fn has_no_realm(mem: &mut Mem, native: Ref<Object>) {
+        debug_assert!(
+            mem.get(native).is(Class::Native),
+            "a page's function has one"
+        );
+        mem.edit(native).set_own_cell(function::REALM, Value::HOLE);
+    }
+
     /// Whether the function is of another realm than the one that runs.
     #[inline(always)]
     pub fn leaves_realm(&self, mem: &Mem, function: &Object) -> bool {
@@ -366,7 +381,8 @@ impl Interpreter<'_> {
             .is_some_and(|realm| realm != self.realm)
     }
 
-    /// ECMAScript §7.3.24 GetFunctionRealm ( obj ), or none for what is no function and for a proxy that was revoked.
+    /// ECMAScript §7.3.24 GetFunctionRealm ( obj ), or none for what is no function, for a proxy that was revoked and for a built-in that
+    /// runs in whichever realm calls it: see `has_no_realm`.
     pub fn realm_of(&self, mem: &Mem, function: &Object) -> Option<Ref<Realm>> {
         let mut at = function;
         loop {
@@ -377,7 +393,7 @@ impl Interpreter<'_> {
                 }
                 Class::Native => {
                     let realm = at.own_cell(function::REALM);
-                    return Some(realm.as_handle::<{ tag::STATE }, _>().expect("a realm"));
+                    return realm.as_handle::<{ tag::STATE }, _>();
                 }
                 Class::Bound | Class::Proxy => at = mem.get(at.own_cell(0).as_object()?),
                 _ => return None,
@@ -668,7 +684,10 @@ impl Interpreter<'_> {
                 }
             }
         }
-        debug_assert!(WRITABLE != 0 && !mem.get(r).has(flag::FIXED));
+        if native.is == Some(Intrinsic::ThrowTypeError as Home) {
+            // §10.2.4.1 %ThrowTypeError% ( ).
+            self.restrict(mem, r, true);
+        }
     }
 }
 

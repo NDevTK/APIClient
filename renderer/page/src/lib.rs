@@ -25,6 +25,7 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;
+pub use renderer_web::editing::composition::Composes;
 use renderer_web::filling;
 pub use renderer_web::filling::Sort as Entered;
 use renderer_web::frames::Frame;
@@ -384,6 +385,12 @@ impl<'s> Pages<'s> {
         self.stands(world, path, top);
     }
 
+    /// Whether the document in this window has yet to hear that it goes, before the next one comes with [`Pages::joins`].
+    pub fn is_retiring(&self, world: &World, window: u32) -> bool {
+        let frame = others::find(&self.interpreter, &world.mem, window);
+        frame.is_some_and(|frame| frames::is_retiring(&world.mem, frame))
+    }
+
     /// Another document of the page's origin comes into the window of the number `window`, whose container is in another renderer. `number`: see
     /// [`Sent::document`]. Its text comes as that of the first, with [`Pages::feed`], and a picture is there at once. Nothing where that window is
     /// gone.
@@ -531,7 +538,8 @@ impl<'s> Pages<'s> {
         sheets::back(&mut self.interpreter, &mut world.mem, beside);
     }
 
-    /// What runs next is of this frame.
+    /// What the page's own agent runs next is of this frame. It is not given back: what only looks into a document or does something there for
+    /// a moment goes by `at` or `frames::inside`.
     fn enter(&mut self, world: &mut World, frame: Ref<Frame>) {
         debug_assert!(
             self.interpreter.path == Self::own_path(world),
@@ -714,19 +722,18 @@ impl<'s> Pages<'s> {
 
     /// Whether a frame is to come that shows what the person did last.
     pub fn is_awaited(&mut self, world: &mut World) -> bool {
-        self.interpreter.stand(&world.mem, Self::own_path(world));
-        let here = world.mem.get(world.anchor::<Page>()).here;
-        let all = frames::all(&self.interpreter, &world.mem).into_iter();
-        let all: Vec<_> = all
-            .chain(frames::roots(&self.interpreter, &world.mem))
-            .filter(|frame| !world.mem.get(*frame).realm.is_none())
-            .collect();
-        let is_awaited = all.into_iter().any(|frame| {
-            self.enter(world, frame);
-            pace::is_to_come(&self.interpreter, &world.mem)
-        });
-        self.enter(world, here);
-        is_awaited
+        self.at_top(world, |interpreter, mem| {
+            let all = frames::all(interpreter, mem).into_iter();
+            let all = all.chain(frames::roots(interpreter, mem));
+            let all = all.filter(|frame| !mem.get(*frame).realm.is_none());
+            let all = Vec::from_iter(all);
+            let is_its = |frame| {
+                frames::inside(interpreter, mem, frame, |own, mem| {
+                    pace::is_to_come(own, mem)
+                })
+            };
+            all.into_iter().any(is_its)
+        })
     }
 
     /// Whether the page's own document is there with all that it was loaded with.
@@ -924,12 +931,13 @@ impl<'s> Pages<'s> {
         let path = self.path_of(world, id);
         self.interpreter.stand(&world.mem, path);
         let mem = &mut world.mem;
-        let row = load.and_then(|load| {
-            let row = load_timing::answers(&mut self.interpreter, mem, id, load)?;
-            let sizes = load.sizes;
+        let row = load.and_then(|load| load_timing::answers(&mut self.interpreter, mem, id, load));
+        let sizes = load.map(|load| load.sizes).unwrap_or_default();
+        let is_reply = matches!(answer, Answer::Reply(_));
+        let goes_on = is_reply && request::goes_on_by_head(&self.interpreter, mem, id);
+        if let Some(row) = row.filter(|_| !goes_on) {
             load_timing::is_over(&mut self.interpreter, mem, (id, row), sizes);
-            Some(row)
-        });
+        }
         if let Answer::Reply(Reply { violates, .. }) | Answer::Forbidden(violates) = &answer {
             request::violated(&mut self.interpreter, mem, id, violates);
         }
@@ -953,6 +961,9 @@ impl<'s> Pages<'s> {
         };
         request::numbered(&self.interpreter, mem, id, number, referrer.as_deref());
         request::answer(&mut self.interpreter, mem, id, answer);
+        if let Some(row) = row.filter(|_| goes_on) {
+            load_timing::is_over_later(&mut self.interpreter, mem, (id, row), sizes);
+        }
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;
     }

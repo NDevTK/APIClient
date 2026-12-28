@@ -5,10 +5,11 @@
 //! `COVERED`.
 
 use apiclient_messages::picture::{
-    Cut, Embed, Frame, Ground, Layer, TILE, TILE_BYTES, Tile, covers,
+    Cut, Embed, Frame, Ground, Layer, Number, TILE, TILE_BYTES, Tile, covers,
 };
 use apiclient_sandbox::region::Region;
-use raster::path::Area;
+use raster::matrix::Matrix;
+use raster::path::{Area, Rect};
 
 /// Where a layer or what moves it stands in the window.
 #[derive(Clone, PartialEq, Debug)]
@@ -33,6 +34,60 @@ pub struct Stands {
     window: Stand,
     page: Stand,
     pub scrollers: Vec<Stand>,
+}
+
+/// The picture of a frame in the window.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Placed {
+    /// The whole pixels that it is in, and what of them is seen.
+    pub place: Area,
+    pub seen: Area,
+    /// How its document's window lies in them, where it is more than moved, which its renderer draws it by.
+    pub map: Option<[Number; 6]>,
+}
+
+/// No place is further from the window's corner, and no picture is larger.
+const FAR: i64 = 1 << 24;
+
+/// The whole pixels around a window of this size by a map, and the map from their corner on. None where that is nowhere, or too far.
+fn mapped(map: &Matrix, [width, height]: [u32; 2]) -> Option<(Area, Matrix)> {
+    let of = map.bounds(Rect::new(0.0, 0.0, width as f32, height as f32));
+    let sides = [of.left, of.top, of.right, of.bottom];
+    if of.is_empty() || !sides.iter().all(|side| side.abs() < FAR as f32) {
+        return None;
+    }
+    let [left, top] = [of.left, of.top].map(f32::floor);
+    let area = Area {
+        left: left as i32,
+        top: top as i32,
+        right: of.right.ceil() as i32,
+        bottom: of.bottom.ceil() as i32,
+    };
+    let own = Matrix {
+        e: map.e - left,
+        f: map.f - top,
+        ..*map
+    };
+    Some((area, own))
+}
+
+/// The whole pixels that a part of a window is in, by a map from its corner on.
+pub fn bounds(map: &[Number; 6], of: Area) -> Area {
+    let [left, top, right, bottom] = [of.left, of.top, of.right, of.bottom].map(|side| side as f32);
+    let of = matrix(map).bounds(Rect::new(left, top, right, bottom));
+    // A number that is none is at the corner.
+    let side = |v: f32| v.clamp(-(FAR as f32), FAR as f32) as i32;
+    Area {
+        left: side(of.left.floor()),
+        top: side(of.top.floor()),
+        right: side(of.right.ceil()),
+        bottom: side(of.bottom.ceil()),
+    }
+}
+
+fn matrix(map: &[Number; 6]) -> Matrix {
+    let [a, b, c, d, e, f] = map.map(|number| number.0);
+    Matrix { a, b, c, d, e, f }
 }
 
 pub fn side(v: i64) -> i32 {
@@ -109,11 +164,40 @@ impl Stand {
         (at, area.meet(self.clip))
     }
 
-    /// Where the picture of a frame is in the window, and what of that is seen.
-    pub fn embed(&self, of: &Embed) -> (Area, Area) {
-        let place = crate::embeds::placed(of, self.origin);
-        let cut = placed(&of.cut, self.origin);
-        (place, place.meet(cut).meet(self.clip))
+    /// Where the picture of a frame is in the window, and what of that is seen: nothing where its container puts it nowhere.
+    pub fn embed(&self, of: &Embed) -> Placed {
+        let cut = placed(&of.cut, self.origin).meet(self.clip);
+        let map = matrix(&of.map);
+        let is_moved = [map.a, map.b, map.c, map.d] == [1.0, 0.0, 0.0, 1.0];
+        let (area, own) = match is_moved {
+            true => {
+                let [left, top] = [map.e, map.f].map(|at| at as i32);
+                let [width, height] = [of.width, of.height].map(|of| of.min(FAR as u32) as i32);
+                let area = Area {
+                    left,
+                    top,
+                    right: left.saturating_add(width),
+                    bottom: top.saturating_add(height),
+                };
+                (area, None)
+            }
+            false => match mapped(&map, [of.width, of.height]) {
+                Some((area, own)) => (area, Some(own)),
+                None => (Area::default(), None),
+            },
+        };
+        let [x, y] = self.origin;
+        let place = Area {
+            left: side(i64::from(area.left) + x),
+            top: side(i64::from(area.top) + y),
+            right: side(i64::from(area.right) + x),
+            bottom: side(i64::from(area.bottom) + y),
+        };
+        Placed {
+            place,
+            seen: place.meet(cut),
+            map: own.map(|of| [of.a, of.b, of.c, of.d, of.e, of.f].map(Number)),
+        }
     }
 
     pub fn has_rounds(&self) -> bool {
@@ -178,7 +262,57 @@ fn over(own: [u8; 4], part: u32, below: u32) -> u32 {
 }
 
 fn opacity(of: &Layer) -> u32 {
-    (of.opacity.0.clamp(0.0, 1.0) * 255.0).round() as u32
+    part(of.opacity)
+}
+
+/// So much, of 255.
+fn part(of: Number) -> u32 {
+    (of.0.clamp(0.0, 1.0) * 255.0).round() as u32
+}
+
+/// Where the rows of an area are in the pixels of a window that has so many to a row.
+pub fn rows(of: Area, width: u32) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let of = if of.is_empty() { Area::default() } else { of };
+    let start = move |y: i32| y as usize * width as usize + of.left as usize;
+    (of.top..of.bottom).map(move |y| start(y)..start(y) + of.width() as usize)
+}
+
+/// The pixels of these parts of a window.
+pub fn kept((target, width): (&[u32], u32), parts: &[Area]) -> Vec<Vec<u32>> {
+    let of = |part: &Area| {
+        let rows = rows(*part, width);
+        rows.flat_map(|row| target[row].iter().copied()).collect()
+    };
+    parts.iter().map(of).collect()
+}
+
+/// So much of the pixels that are there stays, and else what was there before.
+pub fn fade(
+    (target, width): (&mut [u32], u32),
+    parts: &[Area],
+    before: Vec<Vec<u32>>,
+    opacity: Number,
+) {
+    let opacity = part(opacity) as u8;
+    for (part, before) in parts.iter().zip(before) {
+        let mut before = before.into_iter();
+        for row in rows(*part, width) {
+            for (to, before) in target[row].iter_mut().zip(&mut before) {
+                *to = mixed(*to, before, opacity);
+            }
+        }
+    }
+}
+
+/// So much of one colour, of 255, and the rest of the other.
+pub fn mixed(own: u32, below: u32, part: u8) -> u32 {
+    let part = u32::from(part);
+    let [own, below] = [own, below].map(u32::to_be_bytes);
+    let mix = |at: usize| {
+        let sum = u32::from(own[at]) * part + u32::from(below[at]) * (255 - part);
+        ((sum + 127) / 255) as u8
+    };
+    u32::from_be_bytes([0, mix(1), mix(2), mix(3)])
 }
 
 /// What is drawn of a frame: from which memory, onto which pixels of the window, so many to a row, and which parts of it.

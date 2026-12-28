@@ -15,10 +15,12 @@ use crate::machine::{self, Machine, Next, Operands, Step, operands};
 use crate::map::Map;
 use crate::object::{Class, Environment, Object, ObjectValue, Row, flag, function, tag};
 use crate::operate::{self, Fault, Kind};
-use crate::property::{Got, Key, Place, Put, array_elements, got, shape_of, share};
+use crate::property::{
+    Got, Key, Place, Put, array_elements, attributes_of, got, names_of, shape_of, share,
+};
 use crate::realm::{Intrinsic, Realm};
 use crate::spot;
-use crate::store::{CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
+use crate::store::{ACCESSOR, CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
 use renderer_base::{Text, Work};
@@ -120,6 +122,8 @@ enum How {
     Own,
     First,
     Second,
+    /// Of the global object, whose keys lie in a map: at the position `cell`.
+    Entry,
     /// The key was added, which led to the shape in `first_shape`.
     Added,
 }
@@ -454,6 +458,13 @@ impl<'s> Interpreter<'s> {
                 return Got::Ask(question);
             }
             if let Some(property) = self.own(mem, at, Key::Name(name)) {
+                if let (Place::Entry(_, position), 0) = (property.place, depth) {
+                    self.seen[site] = Seen {
+                        how: How::Entry,
+                        cell: position,
+                        ..UNSEEN
+                    };
+                }
                 if let (Place::Cell(cell), true) = (property.place, remembers)
                     && !property.is_accessor()
                 {
@@ -484,12 +495,23 @@ impl<'s> Interpreter<'s> {
         if seen.how != How::Own || seen.shape != object.shape() {
             return None;
         }
-        object.near(seen.cell).filter(|v| *v != Value::HOLE)
+        Some(object.at(mem, seen.cell)).filter(|v| *v != Value::HOLE)
     }
 
-    /// What the site of a global name remembers holds while the scripts' own declarations have this shape.
+    /// The value of the global object's property `name` that the site found in the map of its keys.
+    fn seen_entry(&self, mem: &Mem, global: Ref<Object>, name: Name, site: usize) -> Option<Value> {
+        let map = names_of(mem, global);
+        let entry = Map::entry(mem, map, self.seen[site].cell)?;
+        let is_plain = attributes_of(entry.beside) & ACCESSOR == 0 && entry.value != Value::HOLE;
+        // Another key has the place where the map was packed since, and one that is unknown may be this one.
+        let is_its = entry.key == Value::name(name.0) && !mem.get(map).has_unknown_key();
+        (is_its && is_plain).then_some(entry.value)
+    }
+
+    /// What the site of a global name remembers holds while the scripts' own declarations have this shape. So many that they have none may
+    /// come to have the name with nothing to show for it.
     pub fn seen_beside(&mut self, site: usize, shape: ShapeId) {
-        self.seen[site].first_shape = shape;
+        self.seen[site].first_shape = if shape == DICTIONARY { NO_SHAPE } else { shape };
     }
 
     /// `Interpreter::put` of a name, and what the site remembers of it.
@@ -855,6 +877,21 @@ impl<'s> Interpreter<'s> {
                     });
                     stack.frame()[into] = call;
                 }
+                Next::Activation {
+                    function,
+                    asked,
+                    into,
+                } => stack.frame()[into] = self.activation(mem, stack, function, asked),
+                Next::Wait { value, promise } => {
+                    let frame = self.put_aside(mem, stack);
+                    let given = operands([value, frame, promise]);
+                    self.push_machine(mem, stack, Machine::Await, &given);
+                    return Leave::Frames;
+                }
+                Next::NotIterable { of, into } => {
+                    let text = self.not_iterable(mem, stack, of);
+                    stack.frame()[into] = crate::text::of_str(mem, &text);
+                }
                 Next::Source {
                     source,
                     example,
@@ -923,6 +960,15 @@ impl<'s> Interpreter<'s> {
         }
         macro_rules! type_error {
             ($($text:tt)*) => { throw!(self.type_error(mem, &format!($($text)*))) };
+        }
+        /// Throws where a value can neither be called nor asks whether it can.
+        macro_rules! callable {
+            ($callee:expr, $constructs:expr) => {{
+                let (callee, op) = ($callee, (running(mem, frame), pc as u32 - 1));
+                if let Some(text) = self.refuses_call(mem, op, callee, $constructs) {
+                    throw!(self.type_error(mem, &text));
+                }
+            }};
         }
         macro_rules! jump {
             ($when:expr, $at:expr) => {
@@ -1235,7 +1281,25 @@ impl<'s> Interpreter<'s> {
                         throw!(self.early(mem, name));
                     }
                 }
-                Op::ConstantAssigned => type_error!("Assignment to constant variable."),
+                Op::ConstantAssigned { using } => {
+                    let kind = if using { "using" } else { "constant" };
+                    type_error!("Assignment to {kind} variable.");
+                }
+                Op::OpenDisposal { to } => {
+                    at!(to) = crate::builtins::dispose::capability(mem);
+                    made!();
+                }
+                Op::Use { of, a, is_async } => {
+                    machine!(
+                        Machine::AddResource,
+                        [at!(of), at!(a), Value::boolean(is_async)]
+                    );
+                }
+                Op::Dispose { of, .. } => machine!(Machine::Dispose, [at!(of)]),
+                Op::DisposeThrew { of, a } => {
+                    crate::builtins::dispose::threw(self, mem, at!(of), at!(a));
+                    made!();
+                }
                 Op::NoReference { what } => {
                     let what = code.constants[what as usize];
                     let text = self
@@ -1245,19 +1309,25 @@ impl<'s> Interpreter<'s> {
                     throw!(self.error(mem, Intrinsic::ReferenceErrorPrototype, &text));
                 }
                 Op::GetGlobal { to, site } | Op::GetGlobalOrUndefined { to, site } => {
-                    let global = mem.get(mem.get(realm).global);
+                    let r = mem.get(realm).global;
                     let lexicals = mem.get(mem.get(realm).lexicals);
                     let slot = (code.first_site + site) as usize;
                     let seen = &self.seen[slot];
-                    if global.shape() == seen.shape
-                        && seen.how == How::Own
-                        && lexicals.shape() == seen.first_shape
-                        && let Some(value) = global.near(seen.cell)
-                    {
-                        at!(to) = value;
-                        continue;
-                    }
                     let name = code.sites[site as usize].name;
+                    let shape = mem.get(r).shape();
+                    if lexicals.shape() == seen.first_shape {
+                        let found = match seen.how {
+                            How::Own if shape == seen.shape => Some(mem.get(r).at(mem, seen.cell)),
+                            How::Entry if shape == DICTIONARY => {
+                                self.seen_entry(mem, r, name, slot)
+                            }
+                            _ => None,
+                        };
+                        if let Some(value) = found.filter(|v| *v != Value::HOLE) {
+                            at!(to) = value;
+                            continue;
+                        }
+                    }
                     let asks = matches!(op, Op::GetGlobalOrUndefined { .. });
                     at!(to) = done!(self.get_global(mem, name, slot, asks));
                     made!();
@@ -1295,6 +1365,7 @@ impl<'s> Interpreter<'s> {
                     let callee = at!(from);
                     let itself = self.intrinsic(mem, Intrinsic::Eval);
                     if callee != Value::object(itself) {
+                        callable!(callee, false);
                         if count == SPREADS {
                             let given = [callee, at!(from + 1), at!(from + 2)];
                             machine!(Machine::CallWith, given);
@@ -1439,11 +1510,11 @@ impl<'s> Interpreter<'s> {
                         let seen = &self.seen[slot];
                         if object.shape() == seen.shape {
                             let found = match seen.how {
-                                How::Own => object.near(seen.cell),
+                                How::Own => Some(object.at(mem, seen.cell)),
                                 How::First if object.prototype == seen.first => {
                                     let first = mem.get(seen.first);
                                     if first.shape() == seen.first_shape {
-                                        first.near(seen.cell)
+                                        Some(first.at(mem, seen.cell))
                                     } else {
                                         None
                                     }
@@ -1455,7 +1526,7 @@ impl<'s> Interpreter<'s> {
                                     {
                                         let second = mem.get(seen.second);
                                         if second.shape() == seen.second_shape {
-                                            second.near(seen.cell)
+                                            Some(second.at(mem, seen.cell))
                                         } else {
                                             None
                                         }
@@ -1496,13 +1567,21 @@ impl<'s> Interpreter<'s> {
                             && (seen.how == How::Own || takes_key(mem, r))
                         {
                             let object = mem.edit(r);
-                            if let Some(cell) = object.near_mut(seen.cell) {
-                                *cell = value;
-                                if seen.how == How::Added {
-                                    object.reshape(seen.first_shape);
+                            let is_near = match object.near_mut(seen.cell) {
+                                Some(cell) => {
+                                    *cell = value;
+                                    true
                                 }
-                                continue;
+                                None => false,
+                            };
+                            if seen.how == How::Added {
+                                object.reshape(seen.first_shape);
                             }
+                            if !is_near {
+                                Object::set_far(mem, r, seen.cell, value);
+                                made!();
+                            }
+                            continue;
                         }
                     }
                     let name = code.sites[site as usize].name;
@@ -1666,8 +1745,9 @@ impl<'s> Interpreter<'s> {
                         || v == Value::NULL
                         || as_unknown(v).is_some() && answer!(Question::Nullish(v));
                     if nothing {
-                        let v = self.show(mem, unknown::known(mem, v).unwrap_or(Value::UNDEFINED));
-                        type_error!("Cannot destructure '{v}' as it is {v}.");
+                        let v = unknown::known(mem, v).unwrap_or(Value::UNDEFINED);
+                        let text = self.not_apart(mem, (running(mem, frame), pc as u32 - 1), v);
+                        type_error!("{text}");
                     }
                 }
                 Op::Regexp { to, regexp } => {
@@ -1895,10 +1975,8 @@ impl<'s> Interpreter<'s> {
                         made!();
                         continue;
                     }
-                    if object.is_none_or(|o| !o.is_callable()) && as_unknown(callee).is_none() {
-                        let name = self.callee_text(mem, running(mem, frame), pc as u32 - 1);
-                        let name = name.unwrap_or_else(|| self.show(mem, callee));
-                        type_error!("{name} is not a function");
+                    if object.is_none_or(|o| !o.is_callable()) {
+                        callable!(callee, false);
                     }
                     invoke!(from, count, at!(from + 1), Value::UNDEFINED);
                 }
@@ -1923,11 +2001,7 @@ impl<'s> Interpreter<'s> {
                     });
                     let (Some(r), Some(called)) = (r, quick) else {
                         // Whether an unknown is one is seen as it is called.
-                        if as_unknown(callee).is_none() && !is_constructor(self, mem, callee) {
-                            let name = self.callee_text(mem, running(mem, frame), pc as u32 - 1);
-                            let name = name.unwrap_or_else(|| self.show(mem, callee));
-                            type_error!("{name} is not a constructor");
-                        }
+                        callable!(callee, true);
                         invoke!(from, count, Value::HOLE, callee);
                     };
                     // ECMAScript §10.2.2 [[Construct]] ( argumentsList, newTarget ), step 5: OrdinaryCreateFromConstructor.
@@ -1961,17 +2035,23 @@ impl<'s> Interpreter<'s> {
                 }
                 Op::Construct { from, count, .. } => {
                     if !is_constructor(self, mem, at!(from)) {
-                        let v = self.show(mem, at!(from));
-                        type_error!(
-                            "Super constructor {v} of anonymous class is not a constructor"
-                        );
+                        let text = self.not_super(mem, running(mem, frame), at!(from));
+                        type_error!("{text}");
                     }
                     invoke!(from, count, Value::HOLE, at!(from + 1));
                 }
                 Op::CallWith { from, .. } => {
+                    callable!(at!(from), false);
                     machine!(Machine::CallWith, [at!(from), at!(from + 1), at!(from + 2)]);
                 }
                 Op::ConstructWith { from, .. } => {
+                    // It is the call of a `new` where the new.target is what is called.
+                    if at!(from) == at!(from + 1) {
+                        callable!(at!(from), true);
+                    } else if !is_constructor(self, mem, at!(from)) {
+                        let text = self.not_super(mem, running(mem, frame), at!(from));
+                        type_error!("{text}");
+                    }
                     let given = [at!(from), at!(from + 1), at!(from + 2), Value::TRUE];
                     machine!(Machine::CallWith, given);
                 }

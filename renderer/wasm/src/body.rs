@@ -8,7 +8,7 @@ use crate::module::{Caught, Function, Module};
 use crate::op::{Found, Op, What, found, saturation};
 use crate::reader::{Invalid, Reader, wrong};
 use crate::simd::{self, Shape};
-use crate::types::{Heap, Signature, Type, are};
+use crate::types::{Heap, Signature, TableType, Type, are};
 use renderer_base::Work;
 use std::sync::Arc;
 
@@ -529,8 +529,7 @@ impl Body {
 
     fn call(&mut self, at: usize, kind: &Signature, (k, by, is_last): (u64, By, bool)) -> Checked {
         match by {
-            By::Number => {}
-            By::Table => self.pop(at, Type::I32)?,
+            By::Number | By::Table => {}
             By::Reference(kind) => self.pop(at, Type::Ref(Heap::Of(kind), true))?,
         }
         self.pop_all(at, &kind.params)?;
@@ -583,14 +582,18 @@ impl Body {
                 self.push(result);
             }
             Found::Load { what, size, result } => {
-                let offset = access(reader, around, size)?;
-                self.pop(at, Type::I32)?;
+                let place = access(reader, around, size)?;
+                let offset = self.reaches(&place, 0);
+                self.pop(at, place.of)?;
                 self.emit(|to| to.one(what, result, offset));
+                self.emit(|to| to.of_memory(place.memory));
                 self.push(result);
             }
             Found::Store { what, size, param } => {
-                let offset = access(reader, around, size)?;
-                self.takes(at, what, &[Type::I32, param], offset)?;
+                let place = access(reader, around, size)?;
+                let offset = self.reaches(&place, 1);
+                self.takes(at, what, &[place.of, param], offset)?;
+                self.emit(|to| to.of_memory(place.memory));
             }
         }
         Ok(())
@@ -697,6 +700,9 @@ impl Body {
                 }
                 let k = Op::both(kind, table);
                 let signature = module.defined.signature(kind);
+                let address = module.tables[table as usize].0.limits.address();
+                self.narrows(address, 0, OF_TABLE);
+                self.pop(at, address)?;
                 self.call(at, signature, (k, By::Table, byte == 0x13))?;
             }
             // call_ref and return_call_ref.
@@ -797,25 +803,30 @@ impl Body {
             0x25 | 0x26 => {
                 let table = table_index(reader, module)?;
                 let of = module.tables[table as usize].0.of;
+                let address = module.tables[table as usize].0.limits.address();
+                self.narrows(address, usize::from(byte == 0x26), OF_TABLE);
                 if byte == 0x25 {
-                    self.pop(at, Type::I32)?;
+                    self.pop(at, address)?;
                     self.emit(|to| to.one(What::TableGet, of, table.into()));
                     self.push(of);
                 } else {
-                    self.takes(at, What::TableSet, &[Type::I32, of], table.into())?;
+                    self.takes(at, What::TableSet, &[address, of], table.into())?;
                 }
             }
             // memory.size and memory.grow.
             0x3F => {
-                memory_index(reader, module)?;
+                let (memory, address) = memory_index(reader, module)?;
                 self.emit(|to| to.none(What::MemorySize, Type::I32, 0));
-                self.push(Type::I32);
+                self.emit(|to| to.of_memory(memory));
+                self.push(address);
             }
             0x40 => {
-                memory_index(reader, module)?;
-                self.pop(at, Type::I32)?;
+                let (memory, address) = memory_index(reader, module)?;
+                self.narrows(address, 0, TO_GREATEST);
+                self.pop(at, address)?;
                 self.emit(|to| to.one(What::MemoryGrow, Type::I32, 0));
-                self.push(Type::I32);
+                self.emit(|to| to.of_memory(memory));
+                self.grown(address);
             }
             // The constants.
             0x41 => {
@@ -928,6 +939,49 @@ impl Body {
         Ok(())
     }
 
+    /// A number of 64 bits, the operand with so many above it, that reaches into a table or says how much it grows, becomes one of 32.
+    fn narrows(&mut self, address: Type, depth: usize, how: u16) {
+        if address == Type::I64 && self.operands.len() > depth {
+            self.emit(|to| to.narrow(depth, how, 0));
+        }
+    }
+
+    /// The same of an address, the operand with so many above it: the offset that is left.
+    fn reaches(&mut self, place: &Place, depth: usize) -> u64 {
+        if place.of == Type::I32 {
+            return place.offset;
+        }
+        if self.operands.len() > depth {
+            self.emit(|to| to.narrow(depth, OF_MEMORY, place.offset));
+        }
+        0
+    }
+
+    /// The size before, or -1, as a number of the address's type.
+    fn grown(&mut self, address: Type) {
+        if address == Type::I64 {
+            self.emit(|to| to.one(What::I64ExtendI32S, Type::I64, 0));
+        }
+        self.push(address);
+    }
+
+    /// One that reads a vector or a part of one from memory, or writes it there.
+    fn vector_of(&mut self, at: usize, place: &Place, what: What, k: u64) -> Checked {
+        const V: Type = Type::V128;
+        let params = [place.of, V];
+        match what {
+            What::VectorStore | What::VectorStoreLane => self.takes(at, what, &params, k)?,
+            _ => {
+                let count = 1 + usize::from(what == What::VectorLoadLane);
+                self.pop_all(at, &params[..count])?;
+                self.emit(|to| to.reads(what, count, V, k));
+                self.push(V);
+            }
+        }
+        self.emit(|to| to.of_memory(place.memory));
+        Ok(())
+    }
+
     /// §5.4.8 "Vector Instructions", those behind the byte 0xFD.
     fn vector(&mut self, at: usize, reader: &mut Reader<'_>, around: &Around<'_>) -> Checked {
         const V: Type = Type::V128;
@@ -946,24 +1000,24 @@ impl Body {
         let k = u64::from(number);
         let (what, params, result, k): (_, &[Type], _, _) = match shape {
             Shape::Load(size) => {
-                let offset = access(reader, around, size)?;
-                (What::VectorLoad, &[Type::I32], V, offset | k << 32)
+                let place = access(reader, around, size)?;
+                let offset = self.reaches(&place, 0);
+                return self.vector_of(at, &place, What::VectorLoad, offset | k << 32);
             }
             Shape::Store => {
-                let offset = access(reader, around, 16)?;
-                return self.takes(at, What::VectorStore, &[Type::I32, V], offset);
+                let place = access(reader, around, 16)?;
+                let offset = self.reaches(&place, 1);
+                return self.vector_of(at, &place, What::VectorStore, offset);
             }
-            Shape::LoadLane(size) => {
-                let offset = access(reader, around, size)?;
+            Shape::LoadLane(size) | Shape::StoreLane(size) => {
+                let place = access(reader, around, size)?;
                 let lane = lane(reader, 16 / size)?;
-                let k = offset | k << 32 | lane << 48;
-                (What::VectorLoadLane, &[Type::I32, V], V, k)
-            }
-            Shape::StoreLane(size) => {
-                let offset = access(reader, around, size)?;
-                let lane = lane(reader, 16 / size)?;
-                let k = offset | k << 32 | lane << 48;
-                return self.takes(at, What::VectorStoreLane, &[Type::I32, V], k);
+                let k = self.reaches(&place, 1) | k << 32 | lane << 48;
+                let what = match shape {
+                    Shape::LoadLane(_) => What::VectorLoadLane,
+                    _ => What::VectorStoreLane,
+                };
+                return self.vector_of(at, &place, what, k);
             }
             Shape::Constant => {
                 let (low, high) = (reader.f64()?, reader.f64()?);
@@ -1074,8 +1128,7 @@ impl Body {
             (_, Some(access)) => access.size,
             _ => return wrong(at, format!("invalid atomic opcode: 0xfe{code:02x}")),
         };
-        let offset = aligned(at, reader, around, size)?;
-        let k = Op::both(offset, size);
+        let place = aligned(at, reader, around, size)?;
         let (what, params, result) = match (code, access) {
             (0, _) => (What::AtomicNotify, vec![Type::I32], Some(Type::I32)),
             (1, _) => (
@@ -1092,13 +1145,15 @@ impl Body {
             (_, Some(of)) => (What::Atomic, vec![of.of; of.takes()], Some(of.of)),
             _ => unreachable!("it was refused"),
         };
+        let offset = self.reaches(&place, params.len()) as u32;
         let k = match access {
             Some(_) => Op::both(offset, code),
-            None => k,
+            None => Op::both(offset, size),
         };
         self.pop_all(at, &params)?;
-        self.pop(at, Type::I32)?;
+        self.pop(at, place.of)?;
         self.emit(|to| to.atomics(what, 1 + params.len(), result, k));
+        self.emit(|to| to.of_memory(place.memory));
         result.into_iter().for_each(|of| self.push(of));
         Ok(())
     }
@@ -1432,9 +1487,17 @@ impl Body {
         Ok(())
     }
 
+    /// The operands of a copy between two that are reached by numbers of these types.
+    fn copies(&mut self, [to, from]: [Type; 2], how: u16) -> [Type; 3] {
+        let count = if to == from { to } else { Type::I32 };
+        for (depth, of) in [count, from, to].into_iter().enumerate() {
+            self.narrows(of, depth, how);
+        }
+        [to, from, count]
+    }
+
     /// The instructions behind the byte 0xFC.
     fn more(&mut self, at: usize, reader: &mut Reader<'_>, around: &Around<'_>) -> Checked {
-        const THREE: [Type; 3] = [Type::I32; 3];
         let module = around.module;
         let number = reader.number("prefixed opcode index")?;
         if let Some(found) = saturation(number) {
@@ -1446,21 +1509,32 @@ impl Body {
             // memory.init, data.drop, memory.copy and memory.fill.
             8 => {
                 let index = data(reader)?;
-                memory_index(reader, module)?;
-                self.takes(at, What::MemoryInit, &THREE, index.into())
+                let (memory, address) = memory_index(reader, module)?;
+                self.narrows(address, 2, OF_MEMORY);
+                let params = [address, Type::I32, Type::I32];
+                self.takes(at, What::MemoryInit, &params, index.into())?;
+                self.emit(|to| to.of_memory(memory));
+                Ok(())
             }
             9 => {
                 let index = data(reader)?;
                 self.takes(at, What::DataDrop, &[], index.into())
             }
             10 => {
-                memory_index(reader, module)?;
-                memory_index(reader, module)?;
-                self.takes(at, What::MemoryCopy, &THREE, 0)
+                let to = memory_index(reader, module)?;
+                let from = memory_index(reader, module)?;
+                let params = self.copies([to.1, from.1], OF_MEMORY);
+                self.takes(at, What::MemoryCopy, &params, from.0.into())?;
+                self.emit(|emitter| emitter.of_memory(to.0));
+                Ok(())
             }
             11 => {
-                memory_index(reader, module)?;
-                self.takes(at, What::MemoryFill, &THREE, 0)
+                let (memory, address) = memory_index(reader, module)?;
+                self.narrows(address, 0, OF_MEMORY);
+                self.narrows(address, 2, OF_MEMORY);
+                self.takes(at, What::MemoryFill, &[address, Type::I32, address], 0)?;
+                self.emit(|to| to.of_memory(memory));
+                Ok(())
             }
             // table.init, elem.drop, table.copy, table.grow, table.size and table.fill.
             12 => {
@@ -1469,7 +1543,10 @@ impl Body {
                 if !module.is(of, module.tables[table as usize].0.of) {
                     return wrong(at, "table.init: the types of table and segment differ");
                 }
-                self.takes(at, What::TableInit, &THREE, Op::both(table, index))
+                let address = module.tables[table as usize].0.limits.address();
+                self.narrows(address, 2, OF_TABLE);
+                let params = [address, Type::I32, Type::I32];
+                self.takes(at, What::TableInit, &params, Op::both(table, index))
             }
             13 => {
                 let (index, _) = segment(reader)?;
@@ -1482,31 +1559,32 @@ impl Body {
                 if !module.is(of(from), of(to)) {
                     return wrong(at, "table.copy: the types of the tables differ");
                 }
-                self.takes(at, What::TableCopy, &THREE, Op::both(to, from))
+                let address = |table: u32| module.tables[table as usize].0.limits.address();
+                let params = self.copies([to, from].map(address), OF_TABLE);
+                self.takes(at, What::TableCopy, &params, Op::both(to, from))
             }
             15 => {
                 let table = table_index(reader, module)?;
-                let of = module.tables[table as usize].0.of;
-                self.pop_all(at, &[of, Type::I32])?;
+                let TableType { of, limits } = module.tables[table as usize].0;
+                self.narrows(limits.address(), 0, TO_GREATEST);
+                self.pop_all(at, &[of, limits.address()])?;
                 self.emit(|to| to.grow(table.into()));
-                self.push(Type::I32);
+                self.grown(limits.address());
                 Ok(())
             }
             16 => {
                 let table = table_index(reader, module)?;
                 self.emit(|to| to.none(What::TableSize, Type::I32, table.into()));
-                self.push(Type::I32);
+                self.push(module.tables[table as usize].0.limits.address());
                 Ok(())
             }
             17 => {
                 let table = table_index(reader, module)?;
-                let of = module.tables[table as usize].0.of;
-                self.takes(
-                    at,
-                    What::TableFill,
-                    &[Type::I32, of, Type::I32],
-                    table.into(),
-                )
+                let TableType { of, limits } = module.tables[table as usize].0;
+                let address = limits.address();
+                self.narrows(address, 0, OF_TABLE);
+                self.narrows(address, 2, OF_TABLE);
+                self.takes(at, What::TableFill, &[address, of, address], table.into())
             }
             _ => wrong(at, format!("invalid numeric opcode 0xfc{number:02x}")),
         }
@@ -1729,7 +1807,8 @@ fn table_index(reader: &mut Reader<'_>, module: &Module) -> Result<u32, Invalid>
     Ok(index)
 }
 
-fn memory_index(reader: &mut Reader<'_>, module: &Module) -> Checked {
+/// The number of a memory, and the type of its addresses.
+fn memory_index(reader: &mut Reader<'_>, module: &Module) -> Result<(u32, Type), Invalid> {
     let at = reader.at;
     let index = reader.number("memory index")?;
     if index as usize >= module.memories.len() {
@@ -1739,7 +1818,19 @@ fn memory_index(reader: &mut Reader<'_>, module: &Module) -> Checked {
             format!("memory index {index} exceeds number of declared memories ({count})"),
         );
     }
-    Ok(())
+    Ok((index, module.memories[index as usize].address()))
+}
+
+/// How `What::Narrow` takes a number that has more than 32 bits.
+const OF_MEMORY: u16 = 0;
+const OF_TABLE: u16 = 1;
+const TO_GREATEST: u16 = 2;
+
+/// §5.4.5 "Memory Instructions", a memory's argument: the memory, the type of its addresses, and the offset.
+struct Place {
+    memory: u32,
+    of: Type,
+    offset: u64,
 }
 
 /// The same of the instruction at `at` of the threads proposal, whose alignment is that of what it reads.
@@ -1748,9 +1839,9 @@ fn aligned(
     reader: &mut Reader<'_>,
     around: &Around<'_>,
     size: u32,
-) -> Result<u32, Invalid> {
-    let (stated, wanted) = (reader.clone().number("alignment")?, size.ilog2());
-    let offset = access(reader, around, size)?;
+) -> Result<Place, Invalid> {
+    let (stated, wanted) = (reader.clone().number("alignment")? & !OTHER, size.ilog2());
+    let place = access(reader, around, size)?;
     if stated != wanted {
         return wrong(
             at,
@@ -1759,13 +1850,17 @@ fn aligned(
             ),
         );
     }
-    Ok(offset as u32)
+    Ok(place)
 }
 
-/// §5.4.5 "Memory Instructions", the alignment and the offset of an access of so many bytes: the offset.
-fn access(reader: &mut Reader<'_>, around: &Around<'_>, size: u32) -> Result<u64, Invalid> {
+/// The flag beside the alignment of one that names its memory.
+const OTHER: u32 = 0x40;
+
+/// §5.4.5 "Memory Instructions", the alignment and the rest of an access of so many bytes.
+fn access(reader: &mut Reader<'_>, around: &Around<'_>, size: u32) -> Result<Place, Invalid> {
     let at = reader.at;
-    let align = reader.number("alignment")?;
+    let stated = reader.number("alignment")?;
+    let align = stated & !OTHER;
     let most = size.ilog2();
     if align > most {
         return wrong(
@@ -1775,9 +1870,25 @@ fn access(reader: &mut Reader<'_>, around: &Around<'_>, size: u32) -> Result<u64
             ),
         );
     }
-    let offset = reader.number("offset")?;
-    if around.module.memories.is_empty() {
-        return wrong(at, "memory index 0 exceeds number of declared memories (0)");
+    let memory = match stated & OTHER {
+        0 => 0,
+        _ => reader.number("memory index")?,
+    };
+    let memories = &around.module.memories;
+    let Some(limits) = memories.get(memory as usize) else {
+        let count = memories.len();
+        return wrong(
+            at,
+            format!("memory index {memory} exceeds number of declared memories ({count})"),
+        );
+    };
+    let offset = reader.long("offset")?;
+    if !limits.is_wide && offset > u32::MAX.into() {
+        return wrong(at, format!("memory offset outside 32-bit range: {offset}"));
     }
-    Ok(offset.into())
+    Ok(Place {
+        memory,
+        of: limits.address(),
+        offset,
+    })
 }

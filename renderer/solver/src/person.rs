@@ -8,8 +8,8 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::others::From;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Clip, Edit, File, Key, Keys, Pages, Permits, Pointer,
-    TextPiece, Visit, Window,
+    Act, Area, Became, Changed, Choice, Clip, Composes, Edit, File, Key, Keys, Pages, Permits,
+    Pointer, TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -70,6 +70,10 @@ pub enum Input {
     PickerRefused(u32),
     /// See `Changed::Pastes`.
     Pastes(Clip),
+    /// See `Composes`, which has the text, what is selected of it and what the input method is at.
+    Composes(String, [[u32; 2]; 2]),
+    Writes(String),
+    EndsComposing,
     /// See `Changed::Reads`.
     HasClipboard {
         window: u32,
@@ -95,6 +99,11 @@ pub enum Input {
     EndsFind {
         window: u32,
         selects: bool,
+    },
+    /// See `Changed::Pings`.
+    Pings {
+        window: u32,
+        number: u32,
     },
     /// See `Changed::Menu`.
     Menu(Choice),
@@ -207,6 +216,11 @@ impl Input {
                 size: *size,
             },
             Input::Pastes(clip) => Changed::Pastes(clip),
+            Input::Composes(text, [selected, now]) => {
+                Changed::Composes(Composes::Text(text, *selected, *now))
+            }
+            Input::Writes(text) => Changed::Composes(Composes::Writes(text)),
+            Input::EndsComposing => Changed::Composes(Composes::Ends),
             Input::HasClipboard {
                 window,
                 number,
@@ -241,6 +255,10 @@ impl Input {
             Input::EndsFind { window, selects } => Changed::EndsFind {
                 window: *window,
                 selects: *selects,
+            },
+            Input::Pings { window, number } => Changed::Pings {
+                window: *window,
+                number: *number,
             },
             Input::Menu(choice) => Changed::Menu(*choice),
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
@@ -350,8 +368,22 @@ pub(crate) struct Person {
     is_awaited: bool,
     /// What the person did that the page has not come to, with the moment of each.
     inputs: VecDeque<(f64, Input)>,
-    /// When the last of all was done.
-    pub(crate) told: f64,
+    /// The moment of the last that the page was told of: see `moment`.
+    told: Option<f64>,
+}
+
+impl Person {
+    /// The moment of what is told now, which happened at that one by the clock of who tells it. The page has all that it is told, of the person, of its
+    /// documents and of its requests, in the order that it was told in, whatever was measured of each: so each has a moment of its own behind the one
+    /// before it. That is more than Chrome 159 promises, where the person's inputs, the bodies of requests, a frame's own messages and a port's
+    /// each come by a pipe of their own, and one pipe says nothing of another.
+    pub(crate) fn moment(&mut self, at: f64) -> f64 {
+        // Two moments so far apart are not one by the clock of the page, which counts from 1970.
+        const APART: f64 = 1.0 / 1024.0;
+        let at = self.told.map_or(at, |last| at.max(last + APART));
+        self.told = Some(at);
+        at
+    }
 }
 
 /// What comes to the page next.
@@ -387,14 +419,15 @@ impl Explorer<'_> {
         let at = self.told_as(at);
         let person = self.person.as_mut();
         let person = person.expect("a person has the visit before them alone");
-        person.told = person.told.max(at);
-        let is_told = person
-            .inputs
-            .back_mut()
-            .is_some_and(|(_, last)| last.goes_on_with(&input));
-        if !is_told {
+        // One that goes on with the last is one with it, unless the page is told of something else between them.
+        let last = person.inputs.back_mut();
+        let last = last.filter(|(at, _)| Some(*at) == person.told);
+        if !last.is_some_and(|(_, last)| last.goes_on_with(&input)) {
+            let at = person.moment(at);
             person.inputs.push_back((at, input));
         }
+        // What was told is there now, though its own moment is behind the clock of who tells it.
+        let at = person.told.map_or(at, |told| at.max(told));
         self.clock(at);
     }
 
@@ -410,10 +443,13 @@ impl Explorer<'_> {
     pub(crate) fn goes_on_alone(&mut self, here: &mut Here, passes: Option<f64>) -> bool {
         let now = self.since();
         let answer = self.next_answer(here);
-        let person = self.person.as_mut().expect("the visit is alone");
+        let person = self.person.as_ref().expect("the visit is alone");
+        let input = person.inputs.front();
+        let input = input.filter(|(_, input)| passes.is_none() || !self.is_early(input));
+        let input = input.map(|(at, _)| (*at, Next::Input));
+        let person = self.person.as_mut().expect("just seen");
         let start = self.pages.interpreter.start;
-        let answer = answer.map(|given| (given.at - start, Next::Answer(given)));
-        let input = person.inputs.front().map(|(at, _)| (*at, Next::Input));
+        let answer = answer.map(|given| (given.came - start, Next::Answer(given)));
         let page = passes.map(|passes| (now + passes, Next::Page));
         // In the order in which they came, though the path is behind all of them; and what the stores have now is there before the reply that brought it.
         let all = [input, answer, page].into_iter().flatten();
@@ -492,10 +528,18 @@ impl Explorer<'_> {
         true
     }
 
+    /// Whether the page has something to do first: a document hears that it goes before the next one is there in its place.
+    fn is_early(&self, input: &Input) -> bool {
+        match input {
+            Input::Joins { window, .. } => self.pages.is_retiring(&self.world, *window),
+            _ => false,
+        }
+    }
+
     /// Whether something that the person did, or an answer, waits for the page.
     pub(crate) fn hears_outside(&mut self, here: &mut Here) -> bool {
         let person = self.person.as_ref().expect("the visit is alone");
-        let is_there = |(at, _): &(f64, Input)| *at <= self.gone;
+        let is_there = |(at, input): &(f64, Input)| *at <= self.gone && !self.is_early(input);
         if person.inputs.front().is_some_and(is_there) {
             return true;
         }

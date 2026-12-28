@@ -12,7 +12,7 @@ use crate::machine::{Machine, Next, Step};
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row};
 use crate::operate;
-use crate::property::Key;
+use crate::property::{Got, Key};
 use crate::realm::Intrinsic::{self, *};
 use crate::said;
 use crate::store::{HIDDEN, Name, Store};
@@ -705,7 +705,34 @@ fn from(s: &mut Step<'_, '_>) -> Next {
             if mapper != Value::UNDEFINED && !operate::is_callable(s.mem, mapper) {
                 return s.uncallable(mapper);
             }
-            list(s, s.frame[A], LIST, 1)
+            let source = s.at(A);
+            let key = Key::Name(Name::ITERATOR);
+            let is_listed = source.as_object().is_some_and(|r| {
+                matches!(
+                    s.interpreter.get(s.mem, r, key),
+                    Got::Absent | Got::Value(Value::UNDEFINED | Value::NULL)
+                )
+            });
+            match is_listed {
+                // Steps 7 to 13: what is there is read one by one, once the result is made.
+                true => s.get_name(source, Name::LENGTH, LIST, 4),
+                false => list(s, source, LIST, 1),
+            }
+        }
+        4 => s.convert(Unary::Length, LIST, 5),
+        5 => {
+            s.set(AT, Value::int(0));
+            create(s, s.frame[THIS], &[s.frame[LIST]], true, OUT, 6)
+        }
+        6 if s.number(AT) >= s.number(LIST) => Next::Return(s.at(OUT)),
+        6 => s.element(s.frame[A], s.number(AT), NOW, 7),
+        7 if s.at(NOW) == Value::HOLE => s.give(NOW, Value::UNDEFINED, 7),
+        7 if s.at(B) == Value::UNDEFINED => s.to(8),
+        7 => s.call(s.at(B), s.at(C), &[s.frame[NOW], s.frame[AT]], NOW, 8),
+        8 => {
+            let at = s.number(AT);
+            s.set_number(AT, at + 1.0);
+            s.put(s.object(OUT), Key::Index(at as u32), s.at(NOW), 6)
         }
         1 => {
             let count = s.interpreter.list_of(s.mem, s.object(LIST)).len();
@@ -922,7 +949,7 @@ fn set(s: &mut Step<'_, '_>) -> Next {
         1 => {
             let (_, room) = need!(validate(s, s.frame[THIS]));
             s.set_number(ROOM, f64::from(room));
-            let from = need!(s.to_object(s.frame[A], "%TypedArray%.prototype.set"));
+            let from = need!(s.to_object(s.frame[A]));
             s.set(A, Value::object(from));
             s.get_name(s.at(A), Name::LENGTH, LENGTH, 2)
         }

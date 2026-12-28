@@ -3,8 +3,8 @@
 use renderer_faces::Shared;
 use renderer_js::store::Store;
 use renderer_solver::{
-    Act, Answer, Came, Did, Explorer, Happened, Input, Keys, Pointer, Reply, Typed, Visit, Waits,
-    Window,
+    Act, Answer, Area, Became, Came, Did, Explorer, Finds, Happened, Input, Keys, Pointer, Reply,
+    Sizes, TextPiece, Typed, Visit, Waits, Window,
 };
 
 const PAGE: &str = "<!doctype html><script>
@@ -25,12 +25,16 @@ fn wide(width: u32) -> Input {
 }
 
 fn answer() -> Came {
+    answered(30.0)
+}
+
+fn answered(took: f64) -> Came {
     Came::Answer {
         answer: Answer::Reply(Reply {
             status: 200,
             ..Reply::default()
         }),
-        took: 30.0,
+        took,
     }
 }
 
@@ -101,6 +105,83 @@ fn an_input_has_its_moment_among_timers_and_answers() {
     assert_eq!(printed[..], expected);
 }
 
+/// The bytes of a document came at 10. An answer to what was asked at 5 came at 12: it was 4 on its way to who asks the server and 3 there, of which
+/// alone the page is told. The page has both in the order that it is told of them.
+#[test]
+fn what_comes_from_outside_keeps_its_order() {
+    let store = renderer_page::asked_store();
+    let markup = "<!doctype html><script>
+        document.onreadystatechange = () => print(document.readyState);
+        onstorage = (e) => print(e.key);
+        setTimeout(() => fetch('/a').then(() => print('answer')), 5);
+        </script>";
+    let sources = [("location.href", "https://a.test/"), ("window.name", "")];
+    let visit = Visit {
+        is_plain: true,
+        ..Visit::of(&sources)
+    };
+    let mut wrong = Vec::new();
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let mut page = Explorer::in_pieces(1 << 30, &store, &visit);
+        page.reads(TextPiece::Text(markup), 0.0);
+        runs(&mut page);
+        page.clock(5.9);
+        runs(&mut page);
+        assert_eq!(page.asks().len(), 1);
+        for what in order {
+            match what {
+                0 => page.reads(TextPiece::End(Sizes::default()), 10.0),
+                1 => page.came(1, answered(3.0)),
+                // Of the same moment as the bytes, by a clock of whole milliseconds.
+                _ => page.does(
+                    10.0,
+                    Input::Stored {
+                        window: 0,
+                        kind: Area::Local,
+                        key: Some("stored".to_owned()),
+                        value: Some(String::new()),
+                        by: "https://a.test/".to_owned(),
+                    },
+                ),
+            }
+        }
+        let last = (1..9).map(|at| {
+            page.clock(f64::from(at) * 100.0);
+            runs(&mut page)
+        });
+        assert_eq!(last.last(), Some(Waits::Nothing));
+        let printed = Vec::from_iter(page.ended.last().iter().flat_map(|of| &of.printed));
+        let said =
+            ["complete", "answer", "stored"].map(|of| printed.iter().position(|own| *own == of));
+        let places = order
+            .map(|what| said[what].unwrap_or_else(|| panic!("each came: {order:?} {printed:?}")));
+        if !places.is_sorted() {
+            wrong.push(format!("{order:?}: {printed:?}"));
+        }
+    }
+    assert_eq!(wrong, [""; 0]);
+}
+
+/// Two things of one millisecond each have a moment of their own, and are there both.
+#[test]
+fn what_is_told_at_one_moment_is_there_at_once() {
+    let store = renderer_page::asked_store();
+    let mut page = opened(&store);
+    runs(&mut page);
+    page.does(10.0, wide(500));
+    page.does(10.0, Input::AsksToLeave(0));
+    runs(&mut page);
+    let says = |(_, did): &(f64, Did)| matches!(did, Did::Here(of) if of.what == Happened::MayLeave(false));
+    assert!(page.did.iter().any(says));
+}
+
 /// How long an answer took is said in whole milliseconds, and what was done before it came stays before it.
 #[test]
 fn an_answer_comes_behind_what_was_told_before() {
@@ -159,7 +240,7 @@ fn seen<'s>(store: &'s Store, page: &str) -> Explorer<'s> {
 fn asks(page: &mut Explorer<'_>) -> Vec<(String, f64)> {
     let mut asked = Vec::new();
     for ask in page.asks() {
-        page.came(ask.number, answer());
+        page.came(ask.number, answered(0.0));
         let name = ask.sent.address.trim_start_matches("https://a.test/");
         asked.push((name.to_owned(), ask.at));
     }
@@ -315,6 +396,37 @@ addEventListener('pointerdown', () => fetch('pressed' + ++presses))</script>";
     }
 }
 
+/// A frame in which nothing has another size asks no observer again, and one that begins then hears of what is there.
+#[test]
+fn an_observer_hears_of_each_size_once() {
+    let store = renderer_page::asked_store();
+    let mut page = seen(
+        &store,
+        "<!doctype html><style>div { width: 100px; height: 10px }</style><div id=a></div><div id=b style='width: 50%'></div><script>
+const heard = [], of = () => new ResizeObserver((all) => heard.push(...all.map((one) => one.target.id + one.contentRect.width)));
+requestAnimationFrame(function frame() { requestAnimationFrame(frame); });
+of().observe(a); of().observe(b);
+setTimeout(() => { a.style.color = 'red'; }, 100);
+setTimeout(() => { a.style.width = '7px'; }, 200);
+setTimeout(() => of().observe(a), 300);
+setTimeout(() => { document.body.style.margin = '0 30px'; }, 400);
+setTimeout(() => fetch('heard?' + heard), 500);
+</script>",
+    );
+    let mut asked = Vec::new();
+    for at in (0..600).map(f64::from) {
+        page.clock(at);
+        runs(&mut page);
+        asked.extend(asks(&mut page));
+    }
+    let [(heard, _)] = &asked[..] else {
+        panic!("{asked:?}");
+    };
+    let half = f64::from(Window::default().view[0]) / 2.0;
+    let wanted = format!("heard?a100,b{},a7,a7,b{}", half - 8.0, half - 30.0);
+    assert_eq!(heard.replace("%2C", ","), wanted);
+}
+
 /// A page that always has a frame due, each of which takes longer than a beat, has its timers and its answers too.
 #[test]
 fn frames_without_end_leave_time_to_timers_and_answers() {
@@ -338,4 +450,81 @@ setTimeout(() => fetch('says?' + Object.values(counts)), 4000);
     let says = asked.iter().find(|(name, _)| name.starts_with("says"));
     let (says, _) = says.expect("the last timer ran");
     assert!(numbers(says).iter().all(|n| *n > 10.0), "{says}");
+}
+
+/// Finds nothing but its address.
+struct At(&'static str);
+
+impl Finds for At {
+    fn visit(&self, run: &mut dyn FnMut(&Visit<'_>)) {
+        let sources = [("location.href", self.0), ("window.name", "")];
+        run(&Visit {
+            is_plain: true,
+            ..Visit::of(&sources)
+        });
+    }
+}
+
+/// The next document of a window that the page opened is in another renderer, and one of the page's origin in a frame of that comes back to this
+/// one. That the first is to go, and
+/// what is there behind it, is told before any task of the page has its turn.
+#[test]
+fn a_frame_in_a_window_of_another_renderer_sees_who_opened_that() {
+    let store = renderer_page::asked_store();
+    let sources = [("location.href", "https://a.test/"), ("window.name", "")];
+    let visit = Visit {
+        is_plain: true,
+        opens_freely: true,
+        ..Visit::of(&sources)
+    };
+    let markup = "<!doctype html><script>const w = open('');</script>";
+    let mut page = Explorer::new(&store, markup, &visit);
+    runs(&mut page);
+    let (window, inner, number) = (1, 1 << 31, 3);
+    let sizes = Window::default();
+    page.does(
+        20.0,
+        Input::Stands {
+            window,
+            number,
+            sizes,
+        },
+    );
+    page.clock(40.0);
+    runs(&mut page);
+    let origin = "https://b.test".to_owned();
+    page.does(60.0, Input::Retires(window));
+    page.does(60.0, Input::Windows(Became::Shows { window, origin }));
+    page.clock(65.0);
+    runs(&mut page);
+    page.does(
+        70.0,
+        Input::Windows(Became::Enters {
+            window: inner,
+            around: window,
+            place: 0,
+            name: String::new(),
+        }),
+    );
+    page.does(
+        70.0,
+        Input::Joins {
+            window: inner,
+            number: 4,
+            finds: Box::new(At("https://a.test/in")),
+        },
+    );
+    let script = "<script>parent.opener.print(parent.opener.origin, parent === top)</script>";
+    for text in [
+        TextPiece::Text(script.to_owned()),
+        TextPiece::End(Sizes::default()),
+    ] {
+        page.does(70.0, Input::Reads { number: 4, text });
+    }
+    for at in 7..20 {
+        page.clock(f64::from(at) * 10.0);
+        runs(&mut page);
+    }
+    let printed = &page.ended.last().expect("it rested").printed;
+    assert_eq!(printed[..], ["https://a.test true"]);
 }

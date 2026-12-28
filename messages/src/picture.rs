@@ -37,6 +37,8 @@ pub fn covers(tiles: usize, cut: Option<&Area>, window: [u32; 2]) -> u64 {
     let own = (tiles as u64).saturating_mul(product([TILE; 2]));
     own.min(product(window)).min(left.unwrap_or(u64::MAX))
 }
+/// So many times the window's pixels a group of layers costs as well: those below it are kept, and mixed with those of the group.
+pub const GROUP: u64 = 2;
 /// How much of a picture the window filters for a frame, in pixels that go through a step as `raster::filter::Made::cost` counts them: a head
 /// or a menu, and not a whole window. It is about 13 ms of the thread that has the toolbar and the close button too, so the zone counts for
 /// itself. What is beyond it the renderer draws into its own picture.
@@ -61,6 +63,9 @@ record! {
         pub left: u32,
         pub top: u32,
         pub wheels: u32,
+        /// The map that its tiles are drawn by, as `Wanted` has it. Its layers and frames stand in what comes of that then, which begins at nothing and
+        /// has the scroll bars in it.
+        pub map: Option<[Number; 6]>,
         /// How wide the window's scroll bar at its right is, and how high the one below. The window draws them over the page.
         pub across: u32,
         pub down: u32,
@@ -69,17 +74,32 @@ record! {
         pub track: u32,
         /// Where a turn may be for something else than the page: a box that scrolls, or all of it where a script may cancel one.
         pub holds: List<Area, HOLDS>,
+        /// Where the next text goes that the person writes, if they write in the document.
+        pub writes: Option<Writes>,
         /// Red, green and blue, the last in the least byte.
         pub ground: u32,
         /// The boxes that have layers of their own, each behind the one that it is in.
         pub scrollers: List<Scroller, SCROLLERS>,
         /// From below. The window puts them together, each from its own tiles.
         pub layers: List<Layer, { LAYERS as usize }>,
+        /// Those that are seen as one thing, none of which has another in it.
+        pub groups: List<Group, { LAYERS as usize }>,
         pub tiles: List<Tile, TILES>,
         /// The layers that are no picture, but a filter of what is below them.
         pub backdrops: List<Backdrop, { LAYERS as usize }>,
         /// The layers that show documents of other renderers, each in one of its own.
         pub embeds: List<Embed, { LAYERS as usize }>,
+    }
+}
+
+record! {
+    pub struct Writes {
+        /// In pixels of the page, no wider than a caret.
+        pub at: Area,
+        /// How often the page left a text that an input method had under way, by which that method begins anew.
+        pub left: u32,
+        /// It is a password, of which no method hears: what the person writes is of their keys alone.
+        pub is_secret: bool,
     }
 }
 
@@ -98,6 +118,15 @@ record! {
     pub struct Layer {
         pub on: Ground,
         /// How much of it is seen: what is below shows through it by the rest.
+        pub opacity: Number,
+    }
+}
+
+record! {
+    /// The layers from the first on to that before `end`, of which so much is seen once they are put together.
+    pub struct Group {
+        pub first: u32,
+        pub end: u32,
         pub opacity: Number,
     }
 }
@@ -147,10 +176,11 @@ record! {
         pub layer: u32,
         /// The container's window.
         pub window: Navigable,
-        /// Where the picture begins on the layer's ground, which may be before that, in whole pixels, and how large it is.
-        pub at: [Number; 2],
+        /// How large the picture is, and how it stands on the layer's ground: its two axes, and where it begins, which may be before that. That
+        /// is in whole pixels where it is only moved.
         pub width: u32,
         pub height: u32,
+        pub map: [Number; 6],
         /// What of the ground it is seen in.
         pub cut: Area,
         /// Whether so much of it is seen as the alpha of the layer's tiles says. It has none where all of it is.
@@ -213,6 +243,9 @@ record! {
         pub all: Area,
         /// Of the last frame's boxes that scroll, those that are seen or near to it.
         pub scrollers: List<Within, SCROLLERS>,
+        /// Of a document in a frame that is more than moved: where the pixels of its window are in the picture that is wanted, by two axes and an
+        /// origin. The parts are of that picture then, and not of the page.
+        pub map: Option<[Number; 6]>,
     }
 }
 

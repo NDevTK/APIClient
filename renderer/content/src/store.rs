@@ -80,6 +80,18 @@ symbols! {
     own TRACE = "trace",
     // An error that nothing of WebAssembly catches: a trap, or a stack that is too deep.
     own UNCAUGHT = "uncaught",
+    // The object that an element's `style` gives, and the names that it has of a realm.
+    own OWN_STYLE = "style",
+    own STYLE_ATTRIBUTES = "attributes",
+    // What an element or a document keeps for its animations, which each picture asks every element for.
+    own ANIMATIONS = "animations",
+    own CSS_ANIMATIONS = "css animations",
+    own CSS_TRANSITIONS = "css transitions",
+    own LEFT_ANIMATIONS = "left behind",
+    own ANIMATION_LISTENER = "animation listener",
+    own TIMED = "timed",
+    own SVG_CLOCK = "clock",
+    own ANIMATED_PROPERTIES = "animated properties",
 }
 
 macro_rules! known {
@@ -234,6 +246,8 @@ known! {
     RAW = "raw",
     CAUSE = "cause",
     ERRORS = "errors",
+    ERROR_OF = "error",
+    SUPPRESSED = "suppressed",
     JOIN = "join",
     ADD = "add",
     HAS = "has",
@@ -515,12 +529,24 @@ impl Store {
 
     pub fn intern(&self, text: Text) -> Name {
         let mut indexes = self.indexes();
-        if let Some(&name) = indexes.names.get(&text) {
-            return name;
+        match indexes.names.get(&text) {
+            Some(&name) => name,
+            None => self.named(&mut indexes, Arc::new(text)),
         }
+    }
+
+    /// The same, of a text that somebody else holds too, and which is not copied.
+    pub fn intern_shared(&self, text: &Arc<Text>) -> Name {
+        let mut indexes = self.indexes();
+        match indexes.names.get(text) {
+            Some(&name) => name,
+            None => self.named(&mut indexes, text.clone()),
+        }
+    }
+
+    fn named(&self, indexes: &mut Indexes, text: Arc<Text>) -> Name {
         let name = Name(u32::try_from(indexes.names.len()).expect("2^32 names"));
         assert!(name.0 < NAMES_END, "2^29 names");
-        let text = Arc::new(text);
         self.names.put(name.0, Named::new(text.clone()));
         indexes.names.insert(text, name);
         name

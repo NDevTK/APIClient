@@ -1,16 +1,12 @@
 //! The picture of a page that rests, as a list for who draws it (docs/renderer-design.md §15 "The display list"). A frame's document is
 //! painted behind that of its container and laid into its box.
-//!
-//! Residual. Not covered: the document of a frame that another renderer has where the frame is in a transform that does more than move it, or in
-//! one group with something else, by an opacity, a filter, a mask or a blending. The next diff builds: the picture of such a frame through a
-//! matrix in the window. Absence shows as: an embedded player that is empty as its box fades in.
 
 use crate::{Pages, selected, tasks};
 use raster::list::{Moves, Node as Space};
 use raster::path::Rect;
 use raster::scroll_bar::Colors;
 use renderer_base::Work;
-use renderer_dom::{Changes, Node};
+use renderer_dom::{Changes, Kind, Node, Tree, shadow};
 use renderer_faces::Shared;
 use renderer_heap::{Mem, Ref, World};
 use renderer_js::interpret::Interpreter;
@@ -22,12 +18,12 @@ use renderer_layout::unit::LayoutUnit;
 pub use renderer_paint::Area as ScrollArea;
 use renderer_paint::Caret;
 use renderer_paint::{
-    Changing, Filled, Hole, Moving, NEAR, Page, Painted, Painter, Scrolls, Seen, Selected,
-    bar_colors,
+    Changing, Filled, Highlight, Hole, Moving, NEAR, Page, Painted, Painter, Scrolls, Seen,
+    Selected, bar_colors,
 };
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
-use renderer_web::editing::{frame_selection, text_finder};
+use renderer_web::editing::{composition, frame_selection, text_finder};
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
 use renderer_web::{
@@ -54,6 +50,8 @@ pub struct Picture {
     /// window beside what `areas` says: rectangles in the spaces of transforms.
     pub wheels: u32,
     pub holds: Vec<(Rect, Space)>,
+    /// For who gives the place of `Painted::writes` to an input method: see `composition::leaves`, and whether it is a password.
+    pub composed: (u32, bool),
     /// Those of the painted boxes that a wheel scrolls.
     pub areas: Vec<ScrollArea>,
     /// What changes without another painting: of each animation its transform and its group, and the transforms of what sticks.
@@ -88,6 +86,7 @@ impl Picture {
             },
             wheels,
             holds: Vec::new(),
+            composed: (0, false),
             areas: Vec::new(),
             moving: Vec::new(),
             stuck: Vec::new(),
@@ -260,7 +259,14 @@ impl One {
         let (mut ends, mut at) = ([Point::default(); 2], Point::default());
         let chosen = selected::ends(interpreter, mem, self.document);
         let found = text_finder::parts(interpreter, mem);
+        let composed = composition::parts(interpreter, mem);
         let caret = frame_selection::caret(interpreter, mem);
+        let writes = composition::place(interpreter, mem);
+        let composed_before = (
+            mem.get(window::site(interpreter, mem)).composed,
+            writes.is_some_and(|(_, is_secret)| is_secret),
+        );
+        let writes = writes.map(|(place, _)| place);
         let now = tasks::now(interpreter, mem);
         let mut waits = None;
         let answers = Answers::new(store, mem);
@@ -291,12 +297,17 @@ impl One {
                 let page = (&*styled, &answers);
                 let chosen_of = |ends| selected::selected(view.laid(), self.document, page, ends);
                 let mut all = chosen.map(chosen_of).unwrap_or_default();
-                selected::adds_found(view.laid(), &found, &mut all);
-                match caret.map_or(Ok(None), |place| {
-                    selected::caret(&view, place, &mut faces.clone())
-                }) {
-                    Ok(caret) => all.caret = caret,
-                    Err(there) => return Poll::Ready(there),
+                let looks = [Highlight::FOUND, Highlight::FOUND_NOW];
+                selected::adds(view.laid(), &found, looks, &mut all);
+                let looks = [Highlight::COMPOSED, Highlight::COMPOSED_NOW];
+                selected::adds(view.laid(), &composed, looks, &mut all);
+                for (place, to) in [(caret, &mut all.caret), (writes, &mut all.writes)] {
+                    match place.map_or(Ok(None), |place| {
+                        selected::caret(&view, place, &mut faces.clone())
+                    }) {
+                        Ok(caret) => *to = caret,
+                        Err(there) => return Poll::Ready(there),
+                    }
                 }
                 if all.caret.is_some() {
                     parts.blink.comes(all.caret, now);
@@ -334,6 +345,11 @@ impl One {
                 canvases: &self.canvases,
                 moves: &|r| {
                     let [is_mapped, is_faded] = moving::changing(store, mem, r)?;
+                    // One in it that has its map or its opacity from it is another with each of its frames.
+                    let mut inner = shadow::flat_children(store, mem, r);
+                    if inner.any(|r| mem.get(r).is_a(Kind::Element) && view.style(r).takes) {
+                        return None;
+                    }
                     Some(Changing {
                         is_mapped,
                         is_faded,
@@ -363,6 +379,7 @@ impl One {
                         is_within: self.is_within,
                         wheels: frames.wheels,
                         holds,
+                        composed: composed_before,
                         painted,
                         size,
                         window: window.size.map(whole),

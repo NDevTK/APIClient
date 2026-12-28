@@ -341,11 +341,13 @@ pub enum Goal {
     BindingInitializer,
     BindingItem {
         start: u32,
+        at: u32,
         declared: Declared,
     },
     BindingItemNext,
     BindingProperty {
         start: u32,
+        at: u32,
         declared: Declared,
     },
     BindingPropertyNext,

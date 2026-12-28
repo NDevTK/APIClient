@@ -545,7 +545,10 @@ impl Windows {
                 }
             }
             // None of ours says that, but for one that opens, which `opened` has.
-            Change::Shows { .. } | Change::Opens { .. } | Change::Opener { .. } => {}
+            Change::Shows { .. }
+            | Change::Opens { .. }
+            | Change::Opener { .. }
+            | Change::Local { .. } => {}
             Change::Leaves { window } => {
                 let id = self.of(page, window);
                 let around = id.and_then(|id| Some((id, self.all.get(&id)?.around?)));

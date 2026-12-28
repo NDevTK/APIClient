@@ -19,10 +19,10 @@ use renderer_html::encoding::{self, Kind};
 use renderer_js::interpret;
 use renderer_page::drawing::Drawings;
 use renderer_page::{
-    Act, Answer, Asked, Changed, Clip, Comes, Copied, Destination, Ends, File, Filter, Happened,
-    Heard, ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Permits, Permitted,
-    Played, Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit, Wants, Window,
-    picker,
+    Act, Answer, Asked, Changed, Clip, Comes, Composes, Copied, Destination, Ends, File, Filter,
+    Happened, Heard, ImageFile, Images, Key, Keys, Leaves, Load, Navigated, Pages, Permits,
+    Permitted, Played, Pointer, Reply, Rest, Says, Sent, Sizes, TextPiece, Timing, Use, Visit,
+    Wants, Window, picker,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -164,6 +164,7 @@ fn key<'a>(name: &'a str, is_down: bool, keys: &mut Keys) -> Changed<'a> {
         "F2" => (113, name),
         "F4" => (115, name),
         "F8" => (119, name),
+        "Process" => (229, name),
         "F9" => (120, name),
         "-" => (189, "Minus"),
         "." => (190, "Period"),
@@ -280,7 +281,10 @@ fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
                 pointer.buttons &= !bit;
                 Act::Release(button, clicks)
             }
-            "wheel" => Act::Wheel([1, 2].map(|at| number(words[at]) * window.zoom)),
+            "wheel" => {
+                let by = [1, 2].map(|at| number(words[at]) * window.zoom);
+                Act::Wheel(by, by)
+            }
             // Files that have their names in them.
             "choose" => {
                 let files = words[1..].iter().map(|name| File {
@@ -297,6 +301,17 @@ fn acts(markup: &str, window: Window) -> Vec<Vec<Changed<'_>>> {
                 let files: Box<[File]> = files.collect();
                 let files: Option<&'static [File]> = Some(Box::leak(files));
                 return Changed::Chosen(0, files.filter(|files| !files.is_empty()));
+            }
+            "compose" => {
+                let said = words.get(1).copied().unwrap_or_default();
+                let end = said.encode_utf16().count() as u32;
+                let unit = |at: usize, or| words.get(at).map_or(or, |of| number(of) as u32);
+                let from = unit(2, end);
+                return Changed::Composes(Composes::Text(said, [from, unit(3, from)], [0; 2]));
+            }
+            "commit" => {
+                let said = words.get(1).copied().unwrap_or_default();
+                return Changed::Composes(Composes::Writes(said));
             }
             "permit" => {
                 assert_eq!(words[1], "clipboard-read", "nothing else is asked for");
@@ -1078,6 +1093,11 @@ fn a_tag_and_an_exception_are_as_a_script_makes_them_in_chrome() {
 }
 
 #[test]
+fn a_module_is_compiled_with_options() {
+    check("wasm-strings");
+}
+
+#[test]
 fn texts_are_read_and_written_in_their_encoding_as_in_chrome() {
     check("encodings");
 }
@@ -1696,6 +1716,11 @@ fn a_picture_is_copied_and_pasted_as_in_chrome() {
 }
 
 #[test]
+fn an_input_method_composes_a_text_as_in_chrome() {
+    check("composition");
+}
+
+#[test]
 fn a_script_writes_and_reads_items_as_in_chrome() {
     const APART: Apart = &[(
         "supports text/plain true,text/html true,image/png true,image/svg+xml true,image/jpeg false,text/uri-list false,TEXT/PLAIN false, false,web text/plain true,web a/b true,web a false,Web a/b false",
@@ -1999,6 +2024,16 @@ fn a_document_that_one_in_it_opens_keeps_its_origin() {
 }
 
 #[test]
+fn a_pointer_that_stands_still_is_on_what_comes_there() {
+    check("pointer-still");
+}
+
+#[test]
+fn an_element_has_the_pointer_as_a_script_says() {
+    check("pointer-capture");
+}
+
+#[test]
 fn a_text_in_a_copy_has_its_faces() {
     check("svg-use-text");
 }
@@ -2034,6 +2069,11 @@ fn a_form_has_its_controls_by_name_as_in_chrome() {
 }
 
 #[test]
+fn a_document_opened_while_it_fires_its_load_event_fires_none_as_in_chrome() {
+    check("reopened-in-load");
+}
+
+#[test]
 fn live_collections_follow_the_changes_as_in_chrome() {
     check("collection-changes");
 }
@@ -2041,6 +2081,16 @@ fn live_collections_follow_the_changes_as_in_chrome() {
 #[test]
 fn an_element_is_what_it_is_whatever_its_prefix_as_in_chrome() {
     check("prefixed");
+}
+
+#[test]
+fn a_window_has_bars_as_wide_as_its_root_says() {
+    check("window-bar-width");
+}
+
+#[test]
+fn a_frame_that_is_turned_hears_of_the_pointer_in_its_own_space() {
+    check("frame-in-a-turn");
 }
 
 #[test]

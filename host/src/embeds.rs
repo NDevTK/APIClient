@@ -11,7 +11,7 @@ use apiclient_messages::visit::Size;
 use apiclient_messages::windows::Navigable;
 use raster::path::Area;
 
-use crate::compose::{Damage, Drawing, side};
+use crate::compose::{self, Damage, Drawing, Placed, kept, mixed, rows};
 use crate::page_view::{PageView, Picture, Place, Sees};
 use crate::picker::{Offer, Open};
 use crate::solving::{PageId, Root};
@@ -77,11 +77,11 @@ impl Embeds {
             bottom: window.bottom.saturating_add(more),
         };
         let mut places = Self::places(page);
-        while let Some((key, [place, seen])) = places.pop_front() {
+        while let Some((key, placed)) = places.pop_front() {
             let own = self.all.get_mut(&key).filter(|of| !of.is_placed);
             if let Some(own) = own {
                 own.is_placed = true;
-                own.view.place_in(place, [seen, near]);
+                own.view.place_in(placed, near);
                 places.extend(Self::places(&own.view));
             }
         }
@@ -95,12 +95,12 @@ impl Embeds {
             .all(|key| self.all.contains_key(&key))
     }
 
-    fn places(of: &PageView) -> VecDeque<(Key, [Area; 2])> {
+    fn places(of: &PageView) -> VecDeque<(Key, Placed)> {
         let Some(page) = of.page() else {
             return VecDeque::new();
         };
         let all = of.embeds().into_iter();
-        all.map(|(window, places)| ((page, window), places))
+        all.map(|(window, placed)| ((page, window), placed))
             .collect()
     }
 
@@ -144,6 +144,9 @@ impl Embeds {
         left
     }
 
+    /// Residual. Not covered: where a round corner has the pictures of two documents above each other, Chrome 159 has each fade by itself, so that
+    /// some of the lower one is seen at the edge, and here they fade as one. The next diff builds: the mask with each tile as it is laid, which
+    /// needs no pixels kept. Absence shows as: an edge of a player in a player in a round box, up to 17 of 255 off.
     fn draw_one(
         &mut self,
         view: &mut PageView,
@@ -162,18 +165,7 @@ impl Embeds {
             return onto.left[1];
         };
         onto.left[1] = left;
-        let width = onto.width as usize;
-        let rows = |part: Area| {
-            let of = move |y: i32| y as usize * width + part.left as usize;
-            (part.top..part.bottom).map(move |y| of(y)..of(y) + part.width() as usize)
-        };
-        let before: Vec<Vec<u32>> = parts
-            .iter()
-            .map(|part| {
-                let own = rows(*part).flat_map(|row| onto.target[row].iter().copied());
-                own.collect()
-            })
-            .collect();
+        let before = kept((&*onto.target, onto.width), &parts);
         let target = &mut *onto.target;
         let all = Onto {
             target,
@@ -183,7 +175,7 @@ impl Embeds {
         let left = view.draw((&parts, others), self, all);
         for ((part, before), mask) in parts.iter().zip(before).zip(masks) {
             let mut below = before.into_iter().zip(mask);
-            for row in rows(*part) {
+            for row in rows(*part, onto.width) {
                 for (to, (below, part)) in onto.target[row].iter_mut().zip(&mut below) {
                     *to = mixed(*to, below, part);
                 }
@@ -191,17 +183,6 @@ impl Embeds {
         }
         left
     }
-}
-
-/// So much of one colour, of 255, and the rest of the other.
-fn mixed(own: u32, below: u32, part: u8) -> u32 {
-    let part = u32::from(part);
-    let [own, below] = [own, below].map(u32::to_be_bytes);
-    let mix = |at: usize| {
-        let sum = u32::from(own[at]) * part + u32::from(below[at]) * (255 - part);
-        ((sum + 127) / 255) as u8
-    };
-    u32::from_be_bytes([0, mix(1), mix(2), mix(3)])
 }
 
 impl Cover<'_> {
@@ -293,7 +274,30 @@ impl TabView {
         let mut all = std::iter::once(&self.page).chain(frames.map(|of| &of.view));
         let view = all.find(|view| view.root() == Some(root))?;
         let (x, y) = view.corner();
+        let of = view.map().map_or(of, |map| compose::bounds(map, of));
         Some(of.shifted(x as i32, y as i32))
+    }
+
+    /// Where the next text goes that the person writes in the page or in a frame, and what is another number once that is another place or was
+    /// left there, and whether it is a password.
+    pub fn writes_at(&self) -> Option<(Area, (Root, u32), bool)> {
+        let frames = self.embeds.all.values().filter(|of| of.is_placed);
+        let mut all = std::iter::once(&self.page).chain(frames.map(|of| &of.view));
+        all.find_map(|view| {
+            let (root, (at, (left, is_secret))) = (view.root()?, view.writes_at()?);
+            // A document has it nowhere but at itself, whatever it says.
+            let seen = view.seen();
+            let at = self.area_of(root, at)?;
+            let [x, right] = [at.left, at.right].map(|x| x.clamp(seen.left, seen.right));
+            let [y, bottom] = [at.top, at.bottom].map(|y| y.clamp(seen.top, seen.bottom));
+            let at = Area {
+                left: x,
+                top: y,
+                right,
+                bottom,
+            };
+            (!seen.is_empty()).then_some((at, (root, left), is_secret))
+        })
     }
 
     /// Shows the picker that a page asks for in place of the one before, or none. How large it is, where it has a place.
@@ -332,26 +336,12 @@ impl TabView {
     }
 }
 
-/// Where the picture of a frame is on a ground that begins there, with no numbers beyond those that a page has.
-pub fn placed(of: &Embed, [x, y]: [i64; 2]) -> Area {
-    const MOST: i64 = 1 << 24;
-    let at = [of.at[0].0, of.at[1].0].map(|at| (at as i64).clamp(-MOST, MOST));
-    let left = (x + at[0]).clamp(-MOST, MOST);
-    let top = (y + at[1]).clamp(-MOST, MOST);
-    Area {
-        left: side(left),
-        top: side(top),
-        right: side(left + i64::from(of.width).min(MOST)),
-        bottom: side(top + i64::from(of.height).min(MOST)),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::page_view::tests::picture;
     use apiclient_messages::picture::{
-        Area as Part, Frame, Ground, Layer, Number, TILE, TILE_BYTES,
+        Area as Part, Frame, Ground, Group, Layer, Number, TILE, TILE_BYTES,
     };
     use apiclient_messages::{Document, List};
     use std::sync::Arc;
@@ -371,7 +361,7 @@ mod tests {
         Embed {
             layer: 1,
             window: Navigable(4),
-            at: at.map(Number),
+            map: [1.0, 0.0, 0.0, 1.0, at[0], at[1]].map(Number),
             width: 50,
             height: 40,
             cut: part(cut),
@@ -527,6 +517,85 @@ mod tests {
             let seen = [[9, 30], [29, 30], [30, 30], [20, 45]].map(|of| at(&target, of));
             assert_eq!(seen, [GROUND, faint, right, GROUND]);
         }
+    }
+
+    /// Its place is what of the window it is in, and its renderer hears how it lies there.
+    #[test]
+    fn a_frame_that_is_turned_is_drawn_as_it_is_seen() {
+        let asked = |map: [f32; 6]| {
+            let mut tab = tab();
+            let own = Embed {
+                map: map.map(Number),
+                ..embed([0.0; 2], [0, 0, 300, 100])
+            };
+            tab.show(around(1, own, 1.0));
+            tab.show(within(1, Vec::new()));
+            let mut all = tab.sees().into_iter();
+            let wants = all.find(|of| of.of.0 == PageId::for_test(8))?.wants();
+            let of = &tab.embeds.all.values().next()?.view;
+            let sides = of.seen();
+            let map = wants.map.map(|map| map.map(|of| of.0));
+            Some(([sides.left, sides.top, sides.right, sides.bottom], map))
+        };
+        // Twice as large, from the middle of a pixel on.
+        let twice = asked([2.0, 0.0, 0.0, 2.0, 10.5, 20.0]);
+        let wanted = ([10, 20, 111, 100], Some([2.0, 0.0, 0.0, 2.0, 0.5, 0.0]));
+        assert_eq!(twice, Some(wanted));
+        // A quarter turn, by which its first row is the last column.
+        let quarter = asked([0.0, 1.0, -1.0, 0.0, 60.0, 5.0]);
+        let wanted = ([20, 5, 60, 55], Some([0.0, 1.0, -1.0, 0.0, 40.0, 0.0]));
+        assert_eq!(quarter, Some(wanted));
+        // Nothing of one that has no size, or that is nowhere.
+        assert_eq!(asked([0.0; 6]), None);
+        assert_eq!(asked([1e30, 0.0, 0.0, 1e30, 0.0, 0.0]), None);
+        // It is there by its own tiles once they are of that map, whatever its page is scrolled.
+        let mut tab = tab();
+        let mut target = vec![0; 300 * 100];
+        let map = [0.0, 1.0, -1.0, 0.0, 60.0, 5.0].map(Number);
+        let own = Embed {
+            map,
+            ..embed([0.0; 2], [0, 0, 300, 100])
+        };
+        tab.show(around(1, own, 1.0));
+        let picture = within(1, Vec::new());
+        let frame = Frame {
+            map: Some([0.0, 1.0, -1.0, 0.0, 40.0, 0.0].map(Number)),
+            height: 900,
+            top: 300,
+            ..Frame::clone(&picture.frame)
+        };
+        tab.show(Picture {
+            frame: Arc::new(frame),
+            ..picture
+        });
+        tab.paint(&mut target, 300, false);
+        let seen = [[19, 10], [20, 5], [59, 24], [59, 25], [60, 10]].map(|of| at(&target, of));
+        assert_eq!(seen, [GROUND, BLUE, BLUE, GROUND, GROUND]);
+    }
+
+    /// Two layers that fade as one: the upper one hides the lower as if it was opaque.
+    #[test]
+    fn a_group_of_layers_is_seen_as_one() {
+        let mut tab = tab();
+        let mut target = vec![0; 300 * 100];
+        let own = around(1, embed([10.0, 0.0], [0, 0, 300, 100]), 1.0);
+        let group = Group {
+            first: 1,
+            end: 2,
+            opacity: Number(0.4),
+        };
+        let frame = Frame {
+            groups: List::new(vec![group]).expect("one"),
+            ..Frame::clone(&own.frame)
+        };
+        tab.show(Picture {
+            frame: Arc::new(frame),
+            ..own
+        });
+        tab.show(within(1, Vec::new()));
+        tab.paint(&mut target, 300, false);
+        let seen = [[9, 10], [20, 10], [20, 30]].map(|of| at(&target, of));
+        assert_eq!(seen, [GROUND, mixed(BLUE, GROUND, 102), GROUND]);
     }
 
     /// A renderer that says that its frames show what it is in itself.

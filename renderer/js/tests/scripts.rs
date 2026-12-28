@@ -2547,3 +2547,95 @@ fn a_module_calls_deeply() {
         &["1800030000 RangeError"],
     );
 }
+
+/// A site that read a global name, or a property beyond the cells of its object's row, reads what is there now, whatever became of the object's
+/// other keys.
+#[test]
+fn what_a_site_remembers_is_there_still() {
+    let source = r#"
+var first = 1;
+for (let i = 0; i < 700; i++) globalThis["g" + i] = i;
+const read = () => { try { return g5; } catch (e) { return e.message; } };
+const has = () => typeof g5;
+print(read(), read(), has());
+g5 = "written";
+print(read(), first);
+delete globalThis.g3;
+print(read(), read());
+delete globalThis.g5;
+print(read(), has());
+for (let i = 0; i < 400; i++) delete globalThis["g" + (i + 100)];
+globalThis.g5 = "again";
+print(read(), read(), has());
+Object.defineProperty(globalThis, "g5", { get() { return "got " + first++; }, configurable: true });
+print(read(), read(), has());
+Object.defineProperty(globalThis, "g5", { value: "fixed", configurable: true });
+print(read(), read());
+delete globalThis.g5;
+const large = () => { const o = {}; for (let i = 0; i < 40; i++) o["k" + i] = i; return o; };
+const far = (o) => o.k39, put = (o, v) => { o.k38 = v; o.other = v; return o.k38 + o.other; };
+const [a, b] = [large(), large()];
+print(far(a), far(b), far(a), put(a, 1), put(b, 2), put(a, 3), a.k38, b.k38, Object.keys(b).length, a.other);
+const heir = Object.create(a);
+const above = (o) => o.k37;
+print(above(heir), above(heir)); a.k37 = "changed"; print(above(heir)); delete a.k36; print(above(heir), a.k39); heir.k37 = 0; print(above(heir));
+"#;
+    let expected = [
+        "5 5 number",
+        "written 1",
+        "written written",
+        "g5 is not defined undefined",
+        "again again string",
+        "got 1 got 2 string",
+        "fixed fixed",
+        "39 39 39 2 4 6 3 2 41 3",
+        "37 37",
+        "changed",
+        "changed 39",
+        "0",
+    ];
+    check(source, &expected);
+}
+
+/// What an algorithm does at its edges, and where an error stands; made by Chrome 159, which printed the lines of `texts/edges.txt`.
+#[test]
+fn edges_are_as_in_chrome() {
+    let expected: Vec<&str> = include_str!("texts/edges.txt").lines().collect();
+    check(include_str!("texts/edges.js"), &expected);
+}
+
+/// What the messages of errors say; made by Chrome 159, which printed the lines of `texts/errors.txt`.
+#[test]
+fn errors_say_what_chrome_says() {
+    let expected: Vec<&str> = include_str!("texts/errors.txt").lines().collect();
+    check(include_str!("texts/errors.js"), &expected);
+}
+
+/// `using`, and stacks of what is disposed of; made by Chrome 159, which printed the lines of `texts/disposal.txt`.
+#[test]
+fn resources_are_disposed_of() {
+    let expected: Vec<&str> = include_str!("texts/disposal.txt").lines().collect();
+    check(include_str!("texts/disposal.js"), &expected);
+}
+
+/// `Array.fromAsync`; made by Chrome 159, which printed the lines of `texts/from_async.txt`.
+#[test]
+fn an_array_waits_for_what_it_is_of() {
+    let expected: Vec<&str> = include_str!("texts/from_async.txt").lines().collect();
+    check(include_str!("texts/from_async.js"), &expected);
+}
+
+/// The builtins of WebAssembly for texts; made by Chrome 159, which printed the lines of `texts/wasm_strings.txt`.
+#[test]
+fn a_module_has_the_functions_of_texts() {
+    let expected: Vec<&str> = include_str!("texts/wasm_strings.txt").lines().collect();
+    check(include_str!("texts/wasm_strings.js"), &expected);
+}
+
+/// Memories and tables of WebAssembly with addresses of 64 bits, and several memories of a module; made by Chrome 159, which printed the
+/// lines of `texts/wasm_wide.txt`.
+#[test]
+fn a_module_has_memories_of_each_width() {
+    let expected: Vec<&str> = include_str!("texts/wasm_wide.txt").lines().collect();
+    check(include_str!("texts/wasm_wide.js"), &expected);
+}
