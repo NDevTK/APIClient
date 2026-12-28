@@ -2,16 +2,16 @@
 
 use crate::assumed::Assumed;
 use crate::builtins::text::substitution;
-use crate::builtins::{Call, ConstantOf, Native, Role, Stop, now, steps, tag};
+use crate::builtins::{Call, ConstantOf, Home, Native, Role, Stop, now, quick, steps, tag};
 use crate::convert::Unary;
 use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{self, Machine, Next, Step, flatten};
 use crate::matching::{self, Matching};
 use crate::need;
-use crate::object::{Class, Object, ObjectValue, Row, tag};
+use crate::object::{Class, Object, ObjectValue, Row, function, tag};
 use crate::operate;
 use crate::pattern;
-use crate::property::Key;
+use crate::property::{Got, Key};
 use crate::reads::piece;
 use crate::realm::Intrinsic::*;
 use crate::spot::Sort;
@@ -91,35 +91,7 @@ pub const NATIVES: &[Native] = &[
     }),
     flag("sticky", |call| has(call, "sticky", Flags::STICKY)),
     // §22.2.6.4 get RegExp.prototype.flags.
-    steps(RegexpPrototype, "flags", 0, 2, |s| {
-        const FLAGS: [(Name, &str); 8] = [
-            (Name::HAS_INDICES, "d"),
-            (Name::GLOBAL, "g"),
-            (Name::IGNORE_CASE, "i"),
-            (Name::MULTILINE, "m"),
-            (Name::DOT_ALL, "s"),
-            (Name::UNICODE, "u"),
-            (Name::UNICODE_SETS, "v"),
-            (Name::STICKY, "y"),
-        ];
-        let stage = s.stage() as usize;
-        if stage == 0 {
-            if s.at(THIS).as_object().is_none() {
-                return incompatible(s, "flags");
-            }
-            s.set(OWN, Value::name(Name::EMPTY.0));
-        } else if need!(s.truth(s.at(OWN + 1))) {
-            let letter = text::of_str(s.mem, FLAGS[stage - 1].1);
-            let all = s.at(OWN);
-            let all = need!(s.join(all, letter));
-            s.set(OWN, all);
-        }
-        match FLAGS.get(stage) {
-            Some((name, _)) => s.get_name(s.at(THIS), *name, OWN + 1, stage as i32 + 1),
-            None => Next::Return(s.at(OWN)),
-        }
-    })
-    .getter(),
+    quick(RegexpPrototype, "flags", 0, flags_quickly, 2, flags).getter(),
     now(RegexpPrototype, "source", 0, |call| {
         if is_prototype(call) {
             return Ok(call.text("(?:)"));
@@ -195,6 +167,63 @@ const fn unmoved(name: &'static str) -> Native {
 
 const fn last(name: &'static str, run: super::Now) -> Native {
     now(RegexpConstructor, name, 0, run).getter()
+}
+
+/// The properties that `flags` reads in this order, by their names and what each says of a pattern.
+const FLAGS: [(Name, &str, Flags, &str); 8] = [
+    (Name::HAS_INDICES, "hasIndices", Flags::HAS_INDICES, "d"),
+    (Name::GLOBAL, "global", Flags::GLOBAL, "g"),
+    (Name::IGNORE_CASE, "ignoreCase", Flags::IGNORE_CASE, "i"),
+    (Name::MULTILINE, "multiline", Flags::MULTILINE, "m"),
+    (Name::DOT_ALL, "dotAll", Flags::DOT_ALL, "s"),
+    (Name::UNICODE, "unicode", Flags::UNICODE, "u"),
+    (Name::UNICODE_SETS, "unicodeSets", Flags::UNICODE_SETS, "v"),
+    (Name::STICKY, "sticky", Flags::STICKY, "y"),
+];
+
+/// §22.2.6.4 get RegExp.prototype.flags.
+fn flags(s: &mut Step<'_, '_>) -> Next {
+    let stage = s.stage() as usize;
+    if stage == 0 {
+        if s.at(THIS).as_object().is_none() {
+            return incompatible(s, "flags");
+        }
+        s.set(OWN, Value::name(Name::EMPTY.0));
+    } else if need!(s.truth(s.at(OWN + 1))) {
+        let letter = text::of_str(s.mem, FLAGS[stage - 1].3);
+        let all = s.at(OWN);
+        let all = need!(s.join(all, letter));
+        s.set(OWN, all);
+    }
+    match FLAGS.get(stage) {
+        Some((name, ..)) => s.get_name(s.at(THIS), *name, OWN + 1, stage as i32 + 1),
+        None => Next::Return(s.at(OWN)),
+    }
+}
+
+/// The same where each flag has the getter that the prototype was made with.
+fn flags_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
+    let r = regexp_of(call.mem, call.this)?;
+    let store = call.interpreter.store;
+    let of = program(store, pattern_id(call.mem, r)).flags;
+    let mut all = String::new();
+    for (name, text, flag, letter) in FLAGS {
+        let Got::Getter(getter) = call.interpreter.get(call.mem, r, Key::Name(name)) else {
+            return None;
+        };
+        let getter = getter.as_object().map(|r| call.mem.get(r));
+        let getter = getter.filter(|getter| getter.is(Class::Native))?;
+        let number = getter.own_cell(function::CODE).as_int();
+        let number = number.expect("a built-in has its number") as u32;
+        let native = store.tables.native(number);
+        if native.home != RegexpPrototype as Home || native.name != text {
+            return None;
+        }
+        if of.has(flag) {
+            all += letter;
+        }
+    }
+    Some(call.text(&all))
 }
 
 fn incompatible(s: &mut Step<'_, '_>, name: &str) -> Next {

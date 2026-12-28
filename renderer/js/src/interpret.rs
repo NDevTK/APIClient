@@ -181,6 +181,8 @@ pub struct Interpreter<'s> {
     pub real: f64,
     /// What the draws of a new path begin with.
     pub seed: u64,
+    /// What is left of the run's work while a built-in runs that takes one step: see `Interpreter::spend`.
+    pub room: i64,
     /// The function whose next call a run rests at, as at the first one of any: its number, or -1 for none.
     pub meets: i64,
 }
@@ -244,6 +246,7 @@ impl<'s> Interpreter<'s> {
             real: f64::NEG_INFINITY,
             seed: 0,
             meets: -1,
+            room: 0,
         }
     }
 
@@ -647,7 +650,7 @@ impl<'s> Interpreter<'s> {
                 match stack.is_deep() {
                     true => Leave::Throw(self.too_deep(mem)),
                     false => {
-                        let leave = self.invoke(mem, stack, call);
+                        let leave = self.invoke(mem, stack, work, call);
                         if matches!(leave, Leave::Frames) && mem.full() {
                             return Rest::Full;
                         }
@@ -948,7 +951,8 @@ impl<'s> Interpreter<'s> {
                     self.push_machine(mem, stack, machine, &given);
                     Leave::Frames
                 }
-                Leave::Invoke(call) if !stack.is_deep() => self.invoke(mem, stack, call),
+                Leave::Invoke(call) if !stack.is_deep() => self.invoke(mem, stack, work, call),
+                Leave::Frames => Leave::Frames,
                 leave => return Some(leave),
             };
             while let Leave::Frames = leave {
@@ -988,9 +992,9 @@ impl<'s> Interpreter<'s> {
         // Goes on once another did this for the instruction.
         macro_rules! settle {
             ($leave:expr) => {{
-                let leave = $leave;
                 frame[cell::PC as usize] = Value::int(pc as i32);
                 work.charge((begun - left) as u64);
+                let leave = $leave;
                 if let Some(leave) = self.settles(mem, stack, work, leave) {
                     return leave;
                 }
@@ -1265,7 +1269,13 @@ impl<'s> Interpreter<'s> {
                         None => machine!(Machine::In, [key, of]),
                     }
                 }
-                Op::InstanceOf { a, b, .. } => machine!(Machine::InstanceOf, [at!(a), at!(b)]),
+                Op::InstanceOf { to, a, b } => {
+                    self.room = left;
+                    match self.is_instance(mem, at!(a), at!(b)) {
+                        Some(is) => (at!(to), left) = (Value::boolean(is), self.room),
+                        None => machine!(Machine::InstanceOf, [at!(a), at!(b)]),
+                    }
+                }
 
                 Op::Jump { at } => pc = at as usize,
                 Op::JumpTrue { a, at } => {
@@ -2009,7 +2019,9 @@ impl<'s> Interpreter<'s> {
                         let first = from as usize + 1;
                         let given = &frame[first..first + 1 + count as usize];
                         let undefined = Value::UNDEFINED;
+                        self.room = left;
                         let made = self.run_native(mem, r, given[0], undefined, &given[1..]);
+                        left = self.room;
                         if !self.wants_place.get().is_none() {
                             at!(cell::PC) = Value::int(pc as i32);
                             self.place_of_step(mem, stack);
@@ -2017,7 +2029,22 @@ impl<'s> Interpreter<'s> {
                         }
                         match made {
                             Ok(Some(value)) => at!(to) = value,
-                            Ok(None) => invoke!(from, count, at!(from + 1), Value::UNDEFINED),
+                            Ok(None) => {
+                                let given = &frame[first + 1..][..count as usize];
+                                let (given, this) = (Args::of_slice(mem, given), at!(first));
+                                at!(cell::PC) = Value::int(pc as i32);
+                                let is_deep = stack.is_deep();
+                                frame = stack.frame();
+                                if is_deep {
+                                    invoke!(from, count, this, undefined);
+                                }
+                                settle!({
+                                    let mut buffer = Vec::new();
+                                    let given = given.slice(mem, &mut buffer);
+                                    self.push_native(mem, stack, r, this, undefined, given);
+                                    Leave::Frames
+                                })
+                            }
                             Err(stop) => break Ok(stop.leave()),
                         }
                         made!();
