@@ -545,8 +545,9 @@ mod tests {
         }
     }
 
-    fn history() -> HistoryStore {
-        let path = std::env::temp_dir().join(format!("suggestions-{}", std::process::id()));
+    /// Each test has a file of its own by this name.
+    fn history(test: &str) -> HistoryStore {
+        let path = std::env::temp_dir().join(format!("suggestions-{}-{test}", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut history = HistoryStore::at(&path, 0);
         history.visits("https://en.home.test/", true, 1);
@@ -594,7 +595,7 @@ mod tests {
 
     #[test]
     fn an_address_goes_on_as_the_person_had_it() {
-        let history = history();
+        let history = history("words");
         let known = known(&history);
         let mut of = typed("en", &known);
         assert_eq!(of.edit.parts(), ["en", "d.test", ""]);
@@ -622,7 +623,7 @@ mod tests {
 
     #[test]
     fn words_find_a_title_and_the_keys_go_through_the_list() {
-        let mut history = history();
+        let mut history = history("search");
         let engine = Engine::all().next();
         let engine = engine.as_ref();
         let mut of = typed("bake br", &with(engine, &history));
@@ -657,7 +658,7 @@ mod tests {
 
     #[test]
     fn who_has_no_engine_is_asked_for_one() {
-        let history = history();
+        let history = history("third");
         let known = known(&history);
         let mut of = typed("two words", &known);
         assert_eq!(of.enters(None), Does::Stays);
@@ -677,7 +678,7 @@ mod tests {
 
     #[test]
     fn a_search_is_of_any_text_and_another_engine_is_chosen_there() {
-        let history = history();
+        let history = history("fourth");
         let engine = Engine::all().nth(1);
         let known = Known {
             engine: engine.as_ref(),
