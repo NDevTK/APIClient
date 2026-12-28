@@ -68,6 +68,7 @@ const INTERFACES = `
   CharacterData
   Clipboard
   ClipboardEvent
+  ClipboardItem
   CloseEvent
   CloseWatcher
   CommandEvent
@@ -576,13 +577,17 @@ function typeOf(of, attributes = []) {
   throw new Error(`the type ${name} is a ${type}`);
 }
 
+// Members of dictionaries that Chrome 159 never reads, as its getters tell: `--ask` sees interfaces alone.
+const UNREAD = new Set(["ClipboardItemOptions.presentationStyle"]);
+
 // Rust's name of a dictionary, which is written once and may lead back to itself.
 function dictionaryOf(node) {
   const constant = node.name.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase();
   if (dictionaries.has(constant)) return constant;
   dictionaries.set(constant, "");
   const parent = node.inheritance ? `Some(&${dictionaryOf(declared("dictionary", node.inheritance).find(node => !node.partial))})` : "None";
-  const members = declared("dictionary", node.name).flatMap(node => node.members).sort((a, b) => (a.name < b.name ? -1 : 1));
+  const read = member => !UNREAD.has(`${node.name}.${member.name}`);
+  const members = declared("dictionary", node.name).flatMap(node => node.members).filter(read).sort((a, b) => (a.name < b.name ? -1 : 1));
   const rows = members.map(member => {
     const given = member.required ? "Required" : defaultOf(member);
     return `    (${quote(member.name)}, ${typeNumber(member.idlType, member.extAttrs)}, ${given}),\n`;

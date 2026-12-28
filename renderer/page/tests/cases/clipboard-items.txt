@@ -1,0 +1,50 @@
+# Google Chrome for Testing 159.0.8154.112
+function 1 [object ClipboardItem] constructor,getType,types
+nothing: TypeError Failed to construct 'ClipboardItem': Only objects can be converted to record<K,V> types
+empty: TypeError Failed to construct 'ClipboardItem': Empty dictionary argument
+a number: TypeError Failed to construct 'ClipboardItem': Only objects can be converted to record<K,V> types
+a string: TypeError Failed to construct 'ClipboardItem': Only objects can be converted to record<K,V> types
+any type: item of a/b,text/plain,WEB text/html,web text/HTML undefined
+style: item of text/plain undefined
+no style: item of text/plain undefined
+false true text/plain,text/html,image/png,a/b,c/d,e/f,g/h
+get text/plain: later text/plain:x
+get text/html: later text/html:of a blob
+get image/png: later image/png:later
+get a/b: later c/d:of a blob
+get c/d: RangeError no
+get e/f: later e/f:object
+get g/h: later g/h:5
+get none: NotFoundError Failed to execute 'getType' on 'ClipboardItem': The type was not found
+get twice: false
+supports text/plain true,text/html true,image/png true,image/svg+xml true,image/jpeg false,text/uri-list false,TEXT/PLAIN false, false,web text/plain true,web a/b true,web a false,Web a/b false
+write none: later undefined
+write two: NotAllowedError Failed to execute 'write' on 'Clipboard': Support for multiple ClipboardItems is not implemented.
+write no item: TypeError Failed to execute 'write' on 'Clipboard': Failed to convert value to 'ClipboardItem'.
+write no list: TypeError Failed to execute 'write' on 'Clipboard': The object must have a callable @@iterator property.
+write another type: NotAllowedError Failed to execute 'write' on 'Clipboard': Type a/b not supported on write.
+write a blob of another type: NotAllowedError Failed to execute 'write' on 'Clipboard': Type text/plain does not match the blob's type text/html
+write what fails: RangeError no
+write no blob: NotAllowedError Failed to execute 'write' on 'Clipboard': Type text/plain does not match the blob's type 
+write a text: later undefined
+paste text/plain "one “漢”"
+write both: later undefined
+paste text/plain "a < b" text/html "<!--c--><html><head><title>t</title></head><body><p onclick=\"x()\">a &lt; b<a href=\"ORIGIN/d\">c</a><script>x()</script><img src=\"ORIGIN/e\"></p></body></html>"
+write markup alone: later undefined
+paste text/html "<html><head></head><body><b>b</b></body></html>"
+write a text of nothing: later undefined
+paste 
+write markup of nothing: later undefined
+paste text/plain "x" text/html "<html><head></head><body></body></html>"
+write a later one: later undefined
+paste text/plain "later" text/html "<html><head></head><body><i>later</i></body></html>"
+read item of text/plain,text/html undefined false
+its text: later text/plain:later
+its markup: later text/html:<i>later</i>
+its picture: NotFoundError Failed to execute 'getType' on 'ClipboardItem': The type was not found
+of one that is gone: InvalidStateError Failed to execute 'getType' on 'ClipboardItem': Clipboard data has changed
+the text now: later text/plain:new
+the markup now: later text/html:<b style="color: red; font-size: medium; font-style: normal; font-variant-ligatures: normal; font-variant-caps: normal; letter-spacing: normal; orphans: 2; text-align: start; text-indent: 0px; text-transform: none; widows: 2; word-spacing: 0px; -webkit-text-stroke-width: 0px; white-space: normal; text-decoration-thickness: initial; text-decoration-style: initial; text-decoration-color: initial;">n</b><a style="color: rgb(0, 0, 0); font-size: medium; font-style: normal; font-variant-ligatures: normal; font-variant-caps: normal; font-weight: 400; letter-spacing: normal; orphans: 2; text-align: start; text-indent: 0px; text-transform: none; widows: 2; word-spacing: 0px; -webkit-text-stroke-width: 0px; white-space: normal; text-decoration-thickness: initial; text-decoration-style: initial; text-decoration-color: initial;">a</a>
+the markup as it is: later text/html:<html><head><script>x()</script><style>b { color: red }</style></head><body><b onclick="x()">n</b><a href="javascript:x()">a</a></body></html>
+another as it is: NotAllowedError Failed to execute 'read' on 'Clipboard': The unsanitized type text/plain is not supported.
+done
