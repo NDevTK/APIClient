@@ -64,7 +64,8 @@ window=("$pkg/apiclient-host$exe" --user-data-dir "$data/two" --window)
 display=()
 [ "${RUNNER_OS:-}" = "Linux" ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
 # The function goes in the command's text: xvfb-run's shell passes no exported function on.
-step "a second start on one profile" "${display[@]}" bash -c "$(declare -f two_starts); two_starts \"\$@\"" - "${window[@]}"
+# The bash of macOS, 3.2, takes an empty list for one that is not set.
+step "a second start on one profile" ${display[@]+"${display[@]}"} bash -c "$(declare -f two_starts); two_starts \"\$@\"" - "${window[@]}"
 step "what a person does in the window" node testing/window_native.mjs --host "$pkg/apiclient-host$exe"
 step "each act of a person in the window" node testing/window_acts_native.mjs --host "$pkg/apiclient-host$exe"
 step "several pages in one window" node testing/window_tabs_native.mjs --host "$pkg/apiclient-host$exe"
