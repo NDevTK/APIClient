@@ -126,6 +126,11 @@ pub fn is_own(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
     open(interpreter, mem).is_some_and(|picker| mem.get(picker).frame == own)
 }
 
+/// The navigable of the one that is open.
+pub fn frame(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Frame>> {
+    open(interpreter, mem).map(|picker| mem.get(picker).frame)
+}
+
 /// The navigable that has the keys while a picker is open, but for suggestions, whose field has them.
 pub fn has_keys(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Frame>> {
     let picker = open(interpreter, mem).map(|picker| mem.get(picker))?;
@@ -134,8 +139,7 @@ pub fn has_keys(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Frame>> 
 
 /// That of the picker in the window of this number, or none where it is gone.
 pub fn find(interpreter: &Interpreter<'_>, mem: &Mem, window: u32) -> Option<Ref<Frame>> {
-    let picker = open(interpreter, mem).map(|picker| mem.get(picker).frame);
-    picker.filter(|frame| mem.get(*frame).number == window)
+    frame(interpreter, mem).filter(|frame| mem.get(*frame).number == window)
 }
 
 /// Whether the document whose realm runs is one of a picker that nobody is to see yet.
