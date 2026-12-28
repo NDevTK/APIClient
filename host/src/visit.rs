@@ -12,10 +12,11 @@ use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, DocRecord, Driven, Pinned, Reach, Role};
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use csp::sandbox::Flags;
-use fetch_metadata::{Destination, Mode, Origin};
+use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use mime_sniff::Comes;
 use url::Url;
 
+use crate::embedder_policy;
 use crate::fetch::{
     DocumentRecord, FetchRequest, Outcome, Response, UNASKED_REDIRECT, get, is_attachment,
     isomorphic, origin_of_url, stated_policy,
@@ -149,6 +150,8 @@ pub struct Document {
     /// Its headers that state Content Security Policies, each with whether it is one to enforce.
     pub policies: Vec<(bool, String)>,
     pub opener_policy: opener_policy::Policy,
+    /// See `embedder_policy::is_isolated`.
+    pub is_isolated: bool,
     pub computed_type: String,
     /// What is there of its bytes, and the send that the others come of, or none for one that has all.
     pub body: Vec<u8>,
@@ -205,6 +208,9 @@ pub fn document(
     let refresh = get(&response.headers, "Refresh").unwrap_or_default();
     let policies = policies(&response.headers);
     let sandbox = sandbox(&policies);
+    let is_secure = potentially_trustworthy(&origin);
+    let embedder = embedder_policy::stated(&response.headers, is_secure);
+    let opener_policy = opener_policy::stated(&response.headers, &origin);
     Some(Document {
         timing: response
             .timing
@@ -216,7 +222,8 @@ pub fn document(
         refresh: isomorphic(&refresh),
         status: response.status,
         policies,
-        opener_policy: opener_policy::stated(&response.headers, &origin),
+        opener_policy,
+        is_isolated: embedder_policy::is_isolated(opener_policy, embedder),
         record: DocumentRecord {
             name: ROOT.to_owned(),
             url,
@@ -233,6 +240,8 @@ pub fn document(
             is_worker: false,
             is_cross_site: sandbox.is_alone(),
             sandbox,
+            embedder,
+            is_secure,
         },
         computed_type: response.computed_type,
         body: response.body,

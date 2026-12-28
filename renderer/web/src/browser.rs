@@ -119,7 +119,10 @@ pub const WINDOW: &[Built] = &[
         )))
     }),
     does("originAgentCluster", |_| Ok(Value::TRUE)),
-    does("crossOriginIsolated", |_| Ok(Value::FALSE)),
+    does("crossOriginIsolated", |call| {
+        let is = window::is_isolated(call.interpreter, call.mem);
+        Ok(Value::boolean(is))
+    }),
     does("offscreenBuffering", |_| Ok(Value::TRUE)),
     does("styleMedia", |call| {
         platform::same(call, "styleMedia", Home::StyleMedia)

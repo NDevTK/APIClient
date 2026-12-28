@@ -13,14 +13,14 @@ use apiclient_renderer::Asked;
 use apiclient_zone::egress_policy::DocRecord;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_referrer};
 use csp::sandbox::Flags;
-use fetch_metadata::Origin;
+use fetch_metadata::{Origin, potentially_trustworthy};
 use mime_sniff::Comes;
 use url::Url;
 
 use super::{PageId, Root};
 use crate::fetch::{DocumentRecord, Outcome, Response, computed_type, get, isomorphic};
 use crate::fetch::{origin_of_url, serialized_origin, site_of_origin, stated_policy};
-use crate::{data_url, visit};
+use crate::{data_url, embedder_policy, visit};
 
 /// What stands around a document that a frame shows. Its clones are one.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -207,6 +207,9 @@ impl Container<'_> {
         around.sandbox = around.sandbox.with(visit::sandbox(&policies));
         let is_alone = around.sandbox.is_alone();
         let own = origin_of_url(&url);
+        if !self.may_embed(&response, &own) {
+            return Came::Nothing;
+        }
         if !is_alone && own == self.record.origin {
             return Came::Near(Outcome::Response(response));
         }
@@ -219,6 +222,24 @@ impl Container<'_> {
             return Came::Nothing;
         }
         self.framed(asked, (around, policies), origin, response, String::new())
+    }
+
+    /// Whether a document of this origin in the container is a secure context.
+    fn is_secure(&self, origin: &Origin) -> bool {
+        self.record.is_secure && potentially_trustworthy(origin)
+    }
+
+    /// HTML §7.1.4.2 "check a navigation response's adherence to its embedder policy", and what who serves the document says of such pages.
+    fn may_embed(&self, response: &Response, origin: &Origin) -> bool {
+        let policy = self.record.embedder;
+        let own = embedder_policy::Response {
+            headers: &response.headers,
+            origin,
+            is_credentialed: true,
+        };
+        !policy.isolates()
+            || embedder_policy::stated(&response.headers, self.is_secure(origin)).isolates()
+                && embedder_policy::may_have((&self.record.origin, policy), &own, true)
     }
 
     /// What comes of an address that no server is asked for: a `data:` one, or `about:srcdoc`, whose text the container's renderer gives.
@@ -307,11 +328,16 @@ impl Container<'_> {
             true => stated_policy(&response.headers).unwrap_or_default(),
             false => self.record.referrer_policy,
         };
+        // Nor has one that no response brought another than who sent the frame there.
+        let is_brought = super::requests::is_served(&response.url_list[0]);
+        let is_secure = self.is_secure(&origin);
+        let embedder = match is_brought {
+            true => embedder_policy::stated(&response.headers, is_secure),
+            false => self.by.unwrap_or(self.record).embedder,
+        };
         let sandbox = around.sandbox;
         let is_alone = matches!(origin, Origin::Opaque(_));
         let is_cross_site = self.is_cross_site || is_alone || site_of_origin(&origin) != top;
-        // No response brought what the address itself has.
-        let is_brought = super::requests::is_served(&response.url_list[0]);
         let document = visit::Document {
             timing: response
                 .timing
@@ -327,6 +353,8 @@ impl Container<'_> {
             refresh: isomorphic(&get(&response.headers, "Refresh").unwrap_or_default()),
             policies,
             opener_policy: crate::opener_policy::Policy::UnsafeNone,
+            // None in another renderer is, without a word of the page's for it.
+            is_isolated: false,
             record: DocumentRecord {
                 name: self.record.name.clone(),
                 url: response.url_list.last().expect("it has one").clone(),
@@ -339,6 +367,8 @@ impl Container<'_> {
                 is_worker: false,
                 is_cross_site,
                 sandbox,
+                embedder,
+                is_secure,
             },
             computed_type: response.computed_type,
             body: response.body,

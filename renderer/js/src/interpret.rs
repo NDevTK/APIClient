@@ -130,6 +130,9 @@ const UNSEEN: Seen = Seen {
     second_shape: NO_SHAPE,
 };
 
+/// Runs a machine with a value as a task of the realm so many milliseconds later.
+pub type Later = fn(&mut Interpreter<'_>, &mut Mem, Ref<Realm>, (Machine, Value), f64);
+
 /// The interpreter of a thread: the store it reads and what it remembers of it.
 pub struct Interpreter<'s> {
     pub store: &'s Store,
@@ -154,6 +157,8 @@ pub struct Interpreter<'s> {
     pub asks_sources: bool,
     /// Whose machine the page finds itself on.
     pub person: Person,
+    /// The host's, or none where nobody has a clock.
+    pub later: Option<Later>,
     pub formats: Formats,
     /// Where the instructions of WebAssembly have the registers of the frames that run: see `wasm::run`. Nothing stands in it between two steps.
     pub registers: Vec<u64>,
@@ -213,6 +218,7 @@ impl<'s> Interpreter<'s> {
             thread: (store.tables.thread)(store),
             asks_sources: false,
             person: Person::default(),
+            later: None,
             formats: Formats::default(),
             registers: Vec::new(),
             start: 0.0,

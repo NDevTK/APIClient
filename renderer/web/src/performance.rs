@@ -361,7 +361,10 @@ pub fn of_kind(call: &mut Call<'_, '_>, kind: Value) -> Vec<Value> {
 fn copied(s: &mut Step<'_, '_>, detail: Value, into: usize, then: i32) -> Next {
     match detail {
         Value::HOLE | Value::UNDEFINED | Value::NULL => s.give(into, Value::NULL, then),
-        detail => clone::run(s, detail, Value::HOLE, into, then),
+        detail => {
+            let seen = clone::standing(s, &[]);
+            clone::run(s, detail, seen, into, then)
+        }
     }
 }
 

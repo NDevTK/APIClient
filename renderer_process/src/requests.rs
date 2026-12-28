@@ -492,9 +492,7 @@ fn asking(
         by: _,
         policy,
         is_prefetch,
-        // Residual: the zone is not told, so what is under way ends with the page. The message that says it comes with those of a page's
-        // end; until then what a page sends as it is left may not arrive.
-        keepalive: _,
+        keepalive,
         document: _,
         client,
         frame,
@@ -596,6 +594,7 @@ fn asking(
             policy => unreachable!("no referrer policy is {policy}"),
         },
         is_prefetch: *is_prefetch,
+        keepalive: *keepalive,
         frame,
         integrity: Str::new(integrity)?,
         guards: guards.len() as u32,

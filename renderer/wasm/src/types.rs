@@ -207,6 +207,8 @@ pub struct Signature {
 pub struct Limits {
     pub least: u32,
     pub most: Option<u32>,
+    /// The threads proposal, "Memory Types": whether agents share it.
+    pub is_shared: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

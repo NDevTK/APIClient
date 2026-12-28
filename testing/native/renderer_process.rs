@@ -929,6 +929,7 @@ fn stand_in(mode: &str) -> ! {
             redirect: Redirect::Follow,
             destination: Destination::None,
             is_prefetch: false,
+            keepalive: false,
             frame: None,
             integrity: Str::new("").expect("short"),
             guards: 0,

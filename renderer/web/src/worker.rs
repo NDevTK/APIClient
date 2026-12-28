@@ -22,6 +22,7 @@ use crate::window;
 use mime_sniff::MimeType;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::{Home, global};
+use renderer_js::builtins::atomics::Waiter;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
@@ -54,6 +55,8 @@ record! {
         pub thrown_beside: List<Value>,
         /// The request that its script stands still for, or none: see `exchange::paused`.
         pub pauses: Ref<Request>,
+        /// What it stands still for in `Atomics.wait`, or none.
+        pub waits: Ref<Waiter>,
         /// How much work it did, by which it has its turns, and how much it had done as its task began.
         pub work: f64,
         pub began: f64,
@@ -198,6 +201,7 @@ fn make(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let owner = interpreter.realm;
     let realm = interpreter.another_realm(mem, global::DEDICATED_WORKER);
     let path = interpreter.another_agent(mem, realm);
+    mem.edit(path).can_suspend = 1;
     let new = mem.edit(r);
     (new.path, new.realm, new.owner) = (path, realm, owner);
     let above = window::window(interpreter, mem);
@@ -367,7 +371,8 @@ pub fn ends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Worker>) {
     }
     let of = mem.edit(r);
     of.state = State::Ended as u16;
-    let (realm, request) = (of.realm, of.request);
+    let (realm, request, path) = (of.realm, of.request, of.path);
+    mem.edit(path).is_over = 1;
     request::cancel(interpreter, mem, request);
     frames::drop_requests(interpreter, mem, realm);
     is_left(interpreter, mem, realm);

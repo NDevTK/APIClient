@@ -33,7 +33,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OPERANDS, OWN, Operands, Step, operands};
 use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row, tag};
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -372,6 +372,21 @@ pub fn drops(interpreter: &Interpreter<'_>, mem: &mut Mem, machine: Machine) {
             mem.edit(task(r)).machine = Value::HOLE;
         }
     }
+}
+
+/// A task of the realm, which may be another agent's, so many milliseconds from now by the clock of who queues it: `Interpreter::later`.
+pub fn later(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    realm: Ref<Realm>,
+    (machine, given): (Machine, Value),
+    delay: f64,
+) {
+    let held = hold(interpreter, mem, machine, [given]);
+    mem.edit(task(held)).due += delay;
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        release(interpreter, mem, held);
+    });
 }
 
 /// The same after so many milliseconds.

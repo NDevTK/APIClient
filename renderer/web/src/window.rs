@@ -24,7 +24,7 @@ use crate::security_policy::Container;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
 use crate::visibility;
-use crate::visit::{Browser, Framing, Window as Sizes};
+use crate::visit::{Framing, Visit, Window as Sizes};
 use crate::worker::{self, Worker};
 use renderer_dom::custom::Agent;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
@@ -162,7 +162,8 @@ record! {
         pub menu: Ref<Node>,
         /// How many cookies its scripts set: see `cookie::sets`.
         pub baked: u32,
-        gap3: u32,
+        /// See `is_isolated`.
+        is_isolated: u32,
     }
 }
 
@@ -392,17 +393,15 @@ pub fn fixed<const SOURCE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop
 }
 
 /// Makes the interpreter's realm, which was just made, one of a Window with a new document of a type, whose container is in another renderer
-/// if it has one. `sources`: what is held outside, by the names of `SOURCES`. `at`: its navigable, with what the renderer's documents share,
-/// or none for the first.
+/// if it has one. `at`: its navigable, with what the renderer's documents share, or none for the first.
 pub fn open(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     at: Option<(Ref<Frame>, Ref<Site>)>,
-    sources: &[(&str, &str)],
-    of: &Browser<'_>,
-    sizes: Sizes,
+    visit: &Visit<'_>,
     kind: &str,
 ) -> Ref<Node> {
+    let (sources, of, sizes) = (visit.sources, &visit.browser, visit.window);
     let document = loading::document(interpreter, mem, kind);
     for (name, _) in sources {
         assert!(
@@ -434,6 +433,7 @@ pub fn open(
         let agent = custom_elements::agent(interpreter, mem);
         let (site, new) = mem.make::<Site>(0);
         (new.focus, new.posting, new.agent) = (frame, posting, agent);
+        new.is_isolated = visit.is_isolated.into();
         (frame, site)
     });
     mem.edit(frame).realm = interpreter.realm;
@@ -568,9 +568,7 @@ pub fn begin_worker(
         let key = Key::Name(interpreter.store.name(name));
         interpreter.delete(mem, global, key);
     }
-    if !is_secure(interpreter, mem) {
-        crate::member::hide_secure(interpreter, mem);
-    }
+    hides(interpreter, mem);
 }
 
 /// HTML §7.5.1 "create and initialize a Document object", step 2 of its window: the interpreter's window shows no more than its
@@ -702,9 +700,7 @@ fn make(
         Home::Window,
         Value::handle::<{ tag::STATE }, _>(state),
     );
-    if !is_secure(interpreter, mem) {
-        crate::member::hide_secure(interpreter, mem);
-    }
+    hides(interpreter, mem);
     state
 }
 
@@ -1076,6 +1072,24 @@ pub fn is_secure(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
         // A page of no address is one of the engine's own.
         "https:" | "file:" | "about:" => true,
         _ => cookie::is_local(&of("location.hostname")),
+    }
+}
+
+/// HTML §8.1.3.5 "cross-origin isolated capability": whether the scripts of its origin may share memory.
+pub fn is_isolated(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    mem.get(site(interpreter, mem)).is_isolated != 0
+}
+
+/// Takes from the global object that is made what only a secure context has, and what only an isolated one: Chrome 159 has there no
+/// SharedArrayBuffer without that, though the memories of WebAssembly are over them.
+fn hides(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    if !is_secure(interpreter, mem) {
+        crate::member::hide_secure(interpreter, mem);
+    }
+    if !is_isolated(interpreter, mem) {
+        let global = interpreter.intrinsic(mem, Intrinsic::Global);
+        let name = interpreter.store.name("SharedArrayBuffer");
+        interpreter.delete(mem, global, Key::Name(name));
     }
 }
 

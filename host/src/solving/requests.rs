@@ -205,7 +205,7 @@ pub fn request(
         asks_redirects: asked.redirect != Redirect::Follow,
         is_prefetch: asked.is_prefetch,
         guards,
-        keepalive: false,
+        keepalive: asked.keepalive && is_visits,
     })
 }
 
@@ -558,6 +558,8 @@ pub mod tests {
             is_worker: false,
             is_cross_site: false,
             sandbox: Flags::NONE,
+            embedder: crate::embedder_policy::Policy::UnsafeNone,
+            is_secure: true,
         }
     }
 
@@ -581,6 +583,7 @@ pub mod tests {
             by: None,
             policy: Policy::Unstated,
             is_prefetch: false,
+            keepalive: false,
             frame: None,
             integrity: String::new(),
             guards: Vec::new(),

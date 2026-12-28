@@ -406,6 +406,9 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
         encoding,
         status: 200,
         policies: &policies,
+        is_isolated: ["Cross-Origin-Opener-Policy", "Cross-Origin-Embedder-Policy"]
+            .iter()
+            .all(|name| headers.iter().any(|(of, _)| of == name)),
         by: Navigated {
             // The clock stands still while a page loads here, and no load takes no time.
             lead: if name == "load-timing" { 5.0 } else { 0.0 },
@@ -1323,6 +1326,16 @@ fn a_policy_forbids_what_is_inline_as_in_chrome() {
 #[test]
 fn a_policy_forbids_requests_as_in_chrome() {
     check_large("policies-requests");
+}
+
+#[test]
+fn an_isolated_page_shares_memory_as_in_chrome() {
+    check("shared-memory");
+}
+
+#[test]
+fn a_page_that_is_not_isolated_shares_none_as_in_chrome() {
+    check("shared-memory-alone");
 }
 
 #[test]
