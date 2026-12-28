@@ -12,7 +12,6 @@ pub mod cors_preflight;
 pub mod egress_policy;
 pub mod egress_url;
 pub mod followed_chromium;
-pub mod forbidden_header;
 pub mod groups;
 pub mod observed;
 pub mod omnibox;

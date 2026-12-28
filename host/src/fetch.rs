@@ -32,9 +32,7 @@ use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, SUBPROTOCOLS, WebSocketComposition,
     compose, compose_preflight, compose_websocket,
 };
-use apiclient_zone::cors::{
-    cors_check, has_unsafe_request_header, safelisted_method, unsafe_request_header_names,
-};
+use apiclient_zone::cors::cors_check;
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
     ALL_SIGNALS, Actor, Admission, Answerer, Asker, Body, Bytes, Decision, DocRecord, Driven,
@@ -55,6 +53,7 @@ use csp::permissions::Policy as Permissions;
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
 use http_cache::{Field, HttpCache, Key, Plan, Stale, Transaction};
+use request_headers::{has_unsafe_request_header, safelisted_method, unsafe_request_header_names};
 
 /// The zone's own record of a document it provisioned: its name, its URL, its origin and how it was reached.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -135,8 +134,6 @@ pub struct FetchRequest {
     pub driven: Driven,
     pub address: Bytes,
     pub actor: Actor,
-    /// Fetch's unsafe-request flag: set by `fetch()` and XMLHttpRequest, which are the empty destination.
-    pub unsafe_request: bool,
     /// Fetch §2.2.5's use-CORS-preflight flag: XHR §3.5.6 step 6 sets it when the upload listener is true.
     pub use_cors_preflight: bool,
     /// Fetch §2.2.5's integrity metadata, empty for none.
@@ -2328,13 +2325,13 @@ impl ZoneFetch {
         } else if r.mode == Mode::NoCors {
             Tainting::Opaque
         } else {
-            // Fetch §4.1 Main fetch step 12: the use-CORS-preflight flag, or the unsafe-request flag with a
-            // method that is not CORS-safelisted or a CORS-unsafe request-header name.
+            // Fetch §4.1 Main fetch: the use-CORS-preflight flag, or a method that is not CORS-safelisted or a CORS-unsafe request-header name. The
+            // unsafe-request flag, which has the standard look at these, is one that only what asks with neither lacks: `solving::shapes`.
             // The person's send is the one request they were shown, so it asks no permission first.
             preflight = r.asker != Asker::PersonSend
                 && (r.use_cors_preflight
-                    || (r.unsafe_request
-                        && (!safelisted_method(&f.method) || has_unsafe_request_header(&pairs))));
+                    || !safelisted_method(&f.method)
+                    || has_unsafe_request_header(&pairs));
             Tainting::Cors
         };
         // Fetch §3.7: "cross-origin-embedder-policy allows credentials".
@@ -3223,7 +3220,6 @@ pub(crate) mod tests {
         let mut z = zone_fetch();
         let mut f = forced_at("https://b.test/x");
         f.r.mode = Mode::Cors;
-        f.r.unsafe_request = true;
         f.method = "DELETE".to_owned();
         let Ok((h, preflight)) = z.hop_facts(&mut f) else {
             panic!("a solving world's request was not judged");

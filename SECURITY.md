@@ -50,6 +50,10 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   (`host/zone/src/request_referrer.rs`, Referrer Policy §8.3 and Fetch §3.2), with the cookies the followed
   Chromium's defaults would send (`host/modules/cookie_jar`) and the fetch metadata it computes
   (`host/modules/fetch_metadata`).
+- What a page can ask for is a rule that the zone keeps itself (`host/src/solving/shapes.rs`, over `request_headers`, which the renderer
+  makes its requests by): a method, a header or a mode that no page comes to ends the renderer that says it, and the preflight follows
+  from the method, the headers and the mode. What is made of each part of a request stands at it in `messages/src/kinds.rs`, and
+  `testing/native/lying_renderer.rs` tells such lies.
 - A reply whose bytes are not the ones its request's integrity metadata names is a network error
   (`host/zone/src/subresource_integrity.rs`), an opaque reply too.
 - A reply the page reads passes Fetch's CORS check (`host/zone/src/cors.rs`, `host/zone/src/cors_preflight.rs`),
