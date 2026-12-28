@@ -46,6 +46,8 @@ pub(crate) enum To {
     Message(u32),
     /// Where it takes a click, on an element of this kind.
     Click(Name, u32),
+    /// Where it has fields that a person fills, and then clicks a button of this kind, or presses Enter in one of this kind.
+    Fill(Name, bool, u32),
     /// A place where an attacker's text comes to what may run it.
     Site(Rc<Site>),
     /// A call of the function of this code, which nothing in the page was seen to do.
@@ -79,6 +81,8 @@ pub(crate) struct Rank {
     pub turns: u32,
     /// When it was put here first.
     came: Option<u64>,
+    /// It is in what the page does at an act of others, and how many turns it had there.
+    pub act: Option<u32>,
 }
 
 impl Rank {
@@ -126,6 +130,11 @@ struct Lane {
     waiting: HashMap<u64, Item, Seeded>,
     /// Who came to something new in the last turn, by how often the arm had been served then, and by its place in the arm.
     fresh: BTreeSet<(u32, Place)>,
+    /// Who is in what the page does at an act, by when they go on, in turns of the lane: an act that is half done brings nothing, so that one
+    /// goes on before what else waits here, and has each second turn while it does not end.
+    acting: BTreeSet<(u64, u64)>,
+    /// How many turns it gave.
+    turns: u64,
     /// Who is there for an arm. One of those that had several may have gone by another.
     by_arm: HashMap<Arm, BTreeSet<Place>, Seeded>,
     /// The arms that somebody is there for, by their turns.
@@ -298,6 +307,12 @@ impl Lane {
             true => (rank.turns / ATTACK, number),
             false => (rank.asked + rank.led, number),
         };
+        if let Some(turns) = rank.act.filter(|_| !item.is_attack()) {
+            let at = self.turns + u64::from(turns > 0);
+            self.acting.insert((at, number));
+            self.waiting.insert(number, item);
+            return;
+        }
         let least = rank.arms.iter().map(|arm| served[*arm as usize]).min();
         if rank.brought && !item.is_attack() {
             self.fresh.insert((least.unwrap_or(rank.turns), place));
@@ -331,6 +346,14 @@ impl Lane {
 
     /// The next one and the arm that it goes on for.
     fn take(&mut self) -> Option<(Item, Option<Arm>)> {
+        self.turns += 1;
+        let is_alone = self.waiting.len() == self.acting.len();
+        let is_due = |(at, _): &(u64, u64)| *at < self.turns || is_alone;
+        if let Some((_, number)) = self.acting.first().copied().filter(is_due) {
+            self.acting.pop_first();
+            let item = self.waiting.remove(&number);
+            return Some((item.expect("it is still here"), None));
+        }
         while (self.fresh.first()).is_some_and(|(_, place)| !self.waiting.contains_key(&place.1)) {
             self.fresh.pop_first();
         }
@@ -501,7 +524,7 @@ impl Queue {
         for (to, arm) in &self.numbers {
             let of = match to {
                 To::Question(..) => &mut all[0],
-                To::Message(_) | To::Click(..) => &mut all[1],
+                To::Message(_) | To::Click(..) | To::Fill(..) => &mut all[1],
                 To::Site(_) | To::Reply(_) | To::Call(_) | To::InPlace(..) | To::Again(..) => {
                     continue;
                 }
@@ -572,6 +595,11 @@ impl Queue {
         let lane = self.lanes.get_mut(&self.last).expect("it was found");
         let (mut item, arm) = lane.take().expect("something waits there");
         let rank = item.rank_mut();
+        // What the page does at an act is one turn, however long it is.
+        if let Some(act) = rank.act.as_mut() {
+            *act += 1;
+            return Some(Turn::Of(item));
+        }
         rank.turns += 1;
         if let Some(arm) = arm {
             let chosen = rank.arms.iter().position(|of| *of == arm);

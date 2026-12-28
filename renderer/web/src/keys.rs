@@ -32,6 +32,19 @@ use renderer_js::text;
 
 /// Has the page do what a key of the person's leads to, in a task of its own.
 pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
+    let given = written(interpreter.store, mem, what);
+    // They go to the picker that is open, or to the document that has the focus. Who runs the page knows which of its renderers has that.
+    let focused = picker::has_keys(interpreter, mem);
+    let focused = focused.or_else(|| page_focus::hears_keys(interpreter, mem));
+    let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
+    let realm = realm.unwrap_or(interpreter.realm);
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        tasks::queue(interpreter, mem, web(interpreter.store).types, [given]);
+    });
+}
+
+/// The key as `types` takes it.
+fn written(store: &Store, mem: &mut Mem, what: &Key<'_>) -> Value {
     let Keys {
         alt,
         control,
@@ -39,7 +52,7 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
         shift,
     } = what.keys;
     let texts = [what.key, what.code, what.text];
-    let texts = texts.map(|of| Value::name(interpreter.store.name(of).0));
+    let texts = texts.map(|of| Value::name(store.name(of).0));
     let numbers = [what.number, what.location].map(|of| Value::int(of as i32));
     let act = Value::number(what.act.into());
     let is = [what.is_down, what.repeats, alt, control, meta, shift].map(Value::boolean);
@@ -50,15 +63,23 @@ pub fn queue(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Key<'_>) {
         .chain([act])
         .collect();
     let cells = List::default().extend(mem, cells);
-    let given = Row::value(Row::of(mem, cells));
-    // They go to the picker that is open, or to the document that has the focus. Who runs the page knows which of its renderers has that.
-    let focused = picker::has_keys(interpreter, mem);
-    let focused = focused.or_else(|| page_focus::hears_keys(interpreter, mem));
-    let realm = focused.and_then(|frame| frames::realm_here(mem, frame));
-    let realm = realm.unwrap_or(interpreter.realm);
-    frames::within(interpreter, mem, realm, |interpreter, mem| {
-        tasks::queue(interpreter, mem, web(interpreter.store).types, [given]);
-    });
+    Row::value(Row::of(mem, cells))
+}
+
+/// The key Enter, for `types`.
+pub fn enter(store: &Store, mem: &mut Mem, is_down: bool) -> Value {
+    let what = Key {
+        act: 0,
+        is_down,
+        key: "Enter",
+        code: "Enter",
+        number: 13,
+        location: 0,
+        repeats: false,
+        text: "\r",
+        keys: Keys::default(),
+    };
+    written(store, mem, &what)
 }
 
 /// The key that a task has.
@@ -210,7 +231,7 @@ pub fn target(s: &Step<'_, '_>) -> Ref<Node> {
 }
 
 /// The click that a key makes of an element.
-fn clicks(s: &mut Step<'_, '_>, r: Ref<Node>, into: usize, then: i32) -> Next {
+pub fn clicks(s: &mut Step<'_, '_>, r: Ref<Node>, into: usize, then: i32) -> Next {
     let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
     let given = [
         ("view", Value::object(global)),

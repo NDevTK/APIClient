@@ -145,6 +145,8 @@ choice! {
         /// The same, by an address that the server was not asked for.
         Address = 2,
         Other = 3,
+        /// The person gives it to the page, by typing or choosing.
+        Person = 4,
     }
 }
 
@@ -467,6 +469,10 @@ choice! {
         Click { on: Text, } = 4,
         /// No pointer comes to that element: the person goes to it with Tab and presses the key, which clicks it.
         Press { on: Text, key: Key, } = 5,
+        /// The person types this into the field that the selector names.
+        Type { on: Text, text: Text, } = 6,
+        /// They choose the option of this value in that select.
+        Choose { on: Text, text: Text, } = 7,
     }
 }
 

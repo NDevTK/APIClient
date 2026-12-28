@@ -337,6 +337,7 @@ pub fn record(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) ->
                     SourceClass::Attacker => Class::Attacker,
                     SourceClass::Address => Class::Address,
                     SourceClass::Other => Class::Other,
+                    SourceClass::Person => Class::Person,
                 },
                 is_visits: of.is_visits,
                 texts: of.texts.as_ref().map(|(visit, held)| TextsOf {
@@ -425,6 +426,14 @@ pub fn finding(of: &renderer_solver::Finding) -> Option<Long> {
                 from: text(from)?,
             },
             renderer_solver::Step::Click { on } => Step::Click { on: text(on)? },
+            renderer_solver::Step::Type { on, text: typed } => Step::Type {
+                on: text(on)?,
+                text: text(typed)?,
+            },
+            renderer_solver::Step::Choose { on, text: value } => Step::Choose {
+                on: text(on)?,
+                text: text(value)?,
+            },
             renderer_solver::Step::Press { on, key } => Step::Press {
                 on: text(on)?,
                 key: match key {
