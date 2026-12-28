@@ -703,7 +703,7 @@ impl<'s> Pages<'s> {
         };
         let machine = web(self.store).clicked;
         self.at_top(world, |interpreter, mem| {
-            tasks::queue(interpreter, mem, machine, [Value::object(r)])
+            tasks::queue_of_person(interpreter, mem, machine, [Value::object(r)])
         });
         self.waits_again(world);
         true
@@ -759,7 +759,7 @@ impl<'s> Pages<'s> {
         let machine = web(self.store).fills;
         self.at_top(world, |interpreter, mem| {
             let fields = filling::given(mem, &fields);
-            tasks::queue(interpreter, mem, machine, [fields, button])
+            tasks::queue_of_person(interpreter, mem, machine, [fields, button])
         });
         self.waits_again(world);
         true

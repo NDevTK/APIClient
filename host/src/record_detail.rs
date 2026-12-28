@@ -660,17 +660,12 @@ fn api(l: &mut Lines, a: &ApiRow, (opened, adds): (Opened, Option<Adds>)) {
     text.adds = adds;
     needs(l, &text, &a.params);
     request(l, "Request", &text, encoding(a.body.as_ref()));
-    if a.operations_by_example {
+    // Where the example body names none there is nothing to say of it.
+    if a.operations_by_example && !a.operations.is_empty() {
         l.heading("Operation");
         let of = a.operations.iter().map(record_row::operation);
         let of: Vec<String> = of.collect();
-        l.field(
-            "named",
-            &match of.is_empty() {
-                true => "by none in the example body".to_owned(),
-                false => format!("{}, by the example body", of.join(", ")),
-            },
-        );
+        l.field("named", &format!("{}, by the example body", of.join(", ")));
         l.field("", "the page's code decides it as it runs");
     }
     reach(l, a);

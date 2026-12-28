@@ -49,6 +49,17 @@ impl Later {
     }
 }
 
+/// How far what an act led to goes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) enum Acting {
+    #[default]
+    Over,
+    /// To the end of its task: the page had more to do.
+    Task,
+    /// Until the page waits: it stood, so all that it does comes of the act.
+    Stood,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Way {
     pub sources: Sources,
@@ -77,8 +88,12 @@ pub(crate) struct Way {
     pub due: Vec<Act>,
     /// How often it went on from a wait or had an act.
     pub stood: u32,
-    /// The page does what the last act led to, and did not wait since.
-    pub is_acting: bool,
+    /// Whether the page does what the last act led to.
+    pub acting: Acting,
+    /// A digest of what the page took from a person the last time that this was looked at, and how often it was the same before.
+    pub takes: (u64, u32),
+    /// The second of these as somebody did something last: a page that takes the same as before has little new to say to it.
+    pub repeats: u32,
     /// When somebody does something to the page next, in milliseconds since it began, and how long they wait after that: none before it
     /// was loaded, or behind an act before the page waited again.
     pub invites: Option<(f64, f64)>,

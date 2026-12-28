@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Brand, Browser, Delta, Dialog, Did, Hints, How, Input, Key as OfKey,
-    Keys, LONGEST, Menu, Opens, Owner, Picks, Policy, Size, Stores, Target, Window, Within, Zoom,
+    Keys, LONGEST, Menu, Opens, Owner, Picks, Pointer, Policy, Size, Stores, Target, Window,
+    Within, Zoom,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str};
 use apiclient_net::NetProcess;
@@ -214,10 +215,16 @@ struct View {
     /// How long the panel's page took for the last state that it was given, and when it was given one that it is not through with.
     took: Duration,
     given: Option<Instant>,
-    /// How much was done to the panel's page as the person pressed in it last, while that is not through with it; and the keys that came since,
-    /// which are for what the press leads to.
+    /// How much was done to the panel's page as the person pressed in it last, while that is not through with it; and what they did in the panel
+    /// since, which is for what the press leads to.
     pressed: Option<u32>,
-    keys: VecDeque<Key>,
+    later: VecDeque<InPanel>,
+}
+
+/// What the person did in the panel.
+enum InPanel {
+    Key(Key),
+    Pointer(Root, Pointer),
 }
 
 /// What a document wrote to its storage, as `Did::Stored` has it.
@@ -293,6 +300,14 @@ impl View {
     fn news_at(&self) -> Option<Instant> {
         self.has_news
             .then(|| self.told + NEWS.max(BESIDE * self.took))
+    }
+
+    /// Notes how long the panel's page took for what it was given last, once it is through with it.
+    fn is_through(&mut self, solving: &Solving) {
+        let is_ready = self.panel_page.own.is_ready(solving);
+        if let Some(given) = self.given.take_if(|_| is_ready) {
+            self.took = given.elapsed();
+        }
     }
 
     fn toggle_panel(&mut self) {
@@ -495,7 +510,7 @@ impl Session {
             took: Duration::ZERO,
             given: None,
             pressed: None,
-            keys: VecDeque::new(),
+            later: VecDeque::new(),
         });
     }
 
@@ -2748,7 +2763,7 @@ impl Session {
 
     /// Takes what the person did since the last turn, one act after what follows from the one before it.
     fn take_person(&mut self) {
-        self.panel_keys();
+        self.panel_acts();
         while let Some(act) = self.view.as_ref().and_then(|v| v.link.acts.try_recv().ok()) {
             self.act(act);
             self.follow();
@@ -2829,10 +2844,6 @@ impl Session {
             PersonAct::Sees(sees) => self.solving.sees(&sees),
             PersonAct::Picker(act) => self.solving.picked(act),
             PersonAct::Page(root, pointer) => {
-                let is_button = matches!(
-                    pointer.act,
-                    OfPointer::Press { .. } | OfPointer::Release { .. }
-                );
                 let is_panel = view.panel_page.own.page() == Some(root.0);
                 if matches!(pointer.act, OfPointer::Press { .. }) {
                     let tab = self.tabs.active();
@@ -2846,9 +2857,13 @@ impl Session {
                     }
                     view.changed = true;
                 }
-                self.solving.person(root, Input::Pointer { pointer });
-                if is_button && is_panel {
-                    view.pressed = Some(self.solving.inputs(root.0));
+                let is_first = view.later.is_empty()
+                    && (view.pressed.is_none() || !matches!(pointer.act, OfPointer::Press { .. }));
+                if is_panel && !is_first {
+                    view.later.push_back(InPanel::Pointer(root, pointer));
+                    self.panel_acts();
+                } else {
+                    self.has_pointer(root, pointer);
                 }
             }
             PersonAct::Menu(number, does) => {
@@ -3152,29 +3167,54 @@ impl Session {
             }
         } else {
             let view = self.view.as_mut().expect("just seen");
-            view.keys.push_back(key.clone());
-            self.panel_keys();
+            view.later.push_back(InPanel::Key(key.clone()));
+            self.panel_acts();
         }
     }
 
-    /// The panel has the keys that wait, once its page has said what the person's last press in it is for.
-    fn panel_keys(&mut self) {
-        let Some(view) = &mut self.view else {
-            return;
-        };
-        let page = view.panel_page.own.page();
-        let waits = |inputs: &u32| page.is_some_and(|page| !self.solving.is_through(page, *inputs));
-        if view.pressed.as_ref().is_some_and(waits) {
-            return;
+    /// The page has this of the pointer.
+    fn has_pointer(&mut self, root: Root, pointer: Pointer) {
+        let is_button = matches!(
+            pointer.act,
+            OfPointer::Press { .. } | OfPointer::Release { .. }
+        );
+        self.solving.person(root, Input::Pointer { pointer });
+        let view = self.view.as_mut().expect("the person acts in a window");
+        if is_button && view.panel_page.own.page() == Some(root.0) {
+            view.pressed = Some(self.solving.inputs(root.0));
         }
-        view.pressed = None;
-        for key in std::mem::take(&mut view.keys) {
-            view.changed = true;
-            // One that the panel has no use for scrolls its document.
-            if !(key.pressed && view.panel.key(&key))
-                && let (Some(page), Some(key)) = (page, keyed(&key))
-            {
-                self.solving.key((page, solving::DOCUMENT), key, None);
+    }
+
+    /// The panel has what waits, in its order: each once its page has said what the last press before it is for, and one of the pointer once what
+    /// that led to is before the person.
+    fn panel_acts(&mut self) {
+        if let Some(view) = &mut self.view {
+            view.is_through(&self.solving);
+        }
+        while let Some(view) = &mut self.view
+            && let Some(first) = view.later.front()
+        {
+            let page = view.panel_page.own.page();
+            if let (Some(inputs), Some(page), true) = (view.pressed, page, view.is_panel_open) {
+                let is_drawn = !view.changed && !view.is_panel_due && view.given.is_none();
+                if !self.solving.is_through(page, inputs)
+                    || matches!(first, InPanel::Pointer(..)) && !is_drawn
+                {
+                    return;
+                }
+            }
+            view.pressed = None;
+            match view.later.pop_front().expect("just seen") {
+                InPanel::Key(key) => {
+                    view.changed = true;
+                    // One that the panel has no use for scrolls its document.
+                    if !(key.pressed && view.panel.key(&key))
+                        && let (Some(page), Some(key)) = (page, keyed(&key))
+                    {
+                        self.solving.key((page, solving::DOCUMENT), key, None);
+                    }
+                }
+                InPanel::Pointer(root, pointer) => self.has_pointer(root, pointer),
             }
         }
     }
@@ -3363,10 +3403,7 @@ impl Session {
         let Some(view) = &mut self.view else {
             return;
         };
-        let is_through = view.panel_page.own.is_ready(&self.solving);
-        if let Some(given) = view.given.take_if(|_| is_through) {
-            view.took = given.elapsed();
-        }
+        view.is_through(&self.solving);
         let own = (&self.pump, &mut self.solving);
         let is_due = view.is_panel_due && view.is_panel_open;
         if is_due && view.panel_page.is_ready(own, (view.areas[1], view.scale())) {

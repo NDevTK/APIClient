@@ -20,6 +20,7 @@ use crate::stand::{Replay, Stand};
 use crate::stands::{self, Examples};
 use crate::trail::{self, Trail};
 use crate::uncalled::{Uncalled, is_arguments};
+use crate::way::Acting;
 use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
@@ -211,6 +212,25 @@ impl Item {
         }
     }
 
+    /// See [`Way::repeats`].
+    pub fn repeats(&self) -> u32 {
+        match self {
+            Item::World(path) => path.stand.way.repeats,
+            Item::Seek(seek) => seek.of.repeats,
+            Item::Attack(_) => 0,
+        }
+    }
+
+    /// Whether its path is the visit's until the first act on it, and goes on from there with what is there.
+    pub fn is_visits_with_acts(&self) -> bool {
+        let Item::World(path) = self else {
+            return false;
+        };
+        let way = &path.stand.way;
+        let is_visits = way.given() == 0 && way.sources.count_changed() == 0;
+        is_visits && way.made.len() == 0 && way.has_acts()
+    }
+
     /// Whether it is on the way to a proof.
     pub fn is_attack(&self) -> bool {
         let aim = match self {
@@ -246,6 +266,19 @@ const CLICKS: [&str; 6] = [
     "pointerdown",
     "pointerup",
     "submit",
+];
+
+/// Those that are caused by who fills a field.
+const FILLS: [&str; 9] = [
+    "beforeinput",
+    "blur",
+    "change",
+    "focus",
+    "focusin",
+    "input",
+    "keydown",
+    "keypress",
+    "keyup",
 ];
 
 /// The events that nothing but a person causes.
@@ -417,6 +450,7 @@ pub struct Explorer<'s> {
     pub(crate) has_posted: bool,
     /// Whether the person clicked.
     pub(crate) has_clicked: bool,
+    pub(crate) has_filled: bool,
     /// The elements that do something where they are clicked and that nobody can click.
     pub(crate) unreached: BTreeSet<String>,
     /// The patterns of what the person gives a field, by its source, as the first read of it has them.
@@ -559,6 +593,7 @@ impl<'s> Explorer<'s> {
             reads_name: false,
             has_posted: false,
             has_clicked: false,
+            has_filled: false,
             unreached: BTreeSet::new(),
             entries: HashMap::new(),
             reached: BTreeSet::new(),
@@ -635,6 +670,7 @@ impl<'s> Explorer<'s> {
                 kind if CLICKS.contains(&kind) => {
                     (!self.has_clicked).then(|| waits("a click of the person"))
                 }
+                kind if FILLS.contains(&kind) && self.has_filled => None,
                 kind => ACTS.contains(&kind).then(|| {
                     format!(
                         "the page hears {kind}, which only a person causes and the solver cannot do"
@@ -1201,7 +1237,8 @@ impl<'s> Explorer<'s> {
             ..
         } = here;
         rank.brought = brings;
-        rank.act = way.is_acting.then(|| rank.act.unwrap_or(0));
+        // What a turn made that charged nothing was derived for it, and it asked for that to go on.
+        rank.goes_on = way.acting != Acting::Over || work.charged() == 0;
         // One that is led to an arm is there for that until it came.
         if aim.is_none() {
             rank.asked = way.questions();
@@ -1281,9 +1318,11 @@ impl<'s> Explorer<'s> {
             }
             here.way.work += work.charged() - counted;
             counted = work.charged();
-            if matches!(rest, Rest::Waits { .. } | Rest::Between | Rest::Done) {
-                here.way.is_acting = false;
-            }
+            here.way.acting = match rest {
+                Rest::Waits { .. } | Rest::Done => Acting::Over,
+                Rest::Between if here.way.acting == Acting::Task => Acting::Over,
+                _ => here.way.acting,
+            };
             if is_visit && here.brings {
                 self.brought = here.way.work;
                 self.idles = None;

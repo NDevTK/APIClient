@@ -68,7 +68,7 @@ async function places(color, least, [left, top, right, bottom] = [762, 124, 1384
   // The edge of a button is a line.
   return all.filter((of) => of.bottom - of.top > 6).map((of) => [Math.round((of.left + of.right) / 2), Math.round((of.top + of.bottom) / 2)]);
 }
-const BLUE = 0x1a73e8, FIELD = 0xedf1f7;
+const BLUE = 0x1a73e8, FIELD = 0xedf1f7, CHECKED = 0xfef3d6;
 const first = (...of) => until(async () => (await places(...of))[0]);
 
 /** Whether nothing dark stands in the lower half of the panel. */
@@ -85,11 +85,14 @@ holds('the solver has the request that the page did not make', await until(() =>
 console.log(`  ${await until(() => shelves() >= MANY && MANY, 90000) || shelves()} other requests are there`);
 click([890, 100]);
 holds('the list has a row as far down as it is seen', await until(async () => !await isBare()));
-// The letters come at once behind the press, as from a person who does not wait for the caret.
+// All at once, as from a person who does not wait: another list and this one again, the filter, which is there with it alone, and the letters.
+click([800, 100]);
+click([890, 100]);
 click([950, 146]);
 put(...type('invite'));
 // One row is left once all letters are in, and nothing below it.
-const typed = performance.now(), isAlone = await until(isBare, 20000);
+const isOne = async () => await isBare() && (await places(CHECKED, 20)).length === 1;
+const typed = performance.now(), isAlone = await until(isOne, 20000);
 holds(`the filter has all letters, ${Math.round(performance.now() - typed)} ms behind them`, isAlone);
 click([950, 231]);
 const opens = await first(BLUE, 20, [762, 180, 1384, 225]);

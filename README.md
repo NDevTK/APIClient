@@ -11,7 +11,7 @@ own copy of the page that can be paused and resumed. One run gives two views:
 - **Security findings**: cross-site scripting and requests an attacker can redirect, each proven by running the attack
   the engine built.
 
-![The window: the sign-in page of a NocoDB without an account on the left, and the requests that its code can make on the right](docs/screenshots/solver-panel-surface.png)
+![The window: the sign-in page of a Directus without an account on the left, and on the right the requests of its code that have to do with "auth", with their fields](docs/screenshots/solver-panel-surface.png)
 
 By default it sends only what the page itself would send. A request it worked out by exploring is listed, not sent,
 until you allow it for that origin. `SECURITY.md` has the full model.
@@ -38,6 +38,8 @@ where that comes from, what an attacker can choose, and the questions of the pag
 marked as made up. A request can be copied as an address, `curl`, `fetch()` or HTTP. **Send…** opens it as a form with a field for
 each value; what you send goes out as the page would send it, after the window has shown it to you where it takes your cookies or
 may change something.
+
+![One of these requests as a form: the email, the password and the mode that the page's code sends with it, each with a value, and below what goes out](docs/screenshots/solver-panel-request.png)
 
 **PoC page** copies the steps as one HTML file an attacker would host. Its buttons open the page and post the messages. What
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
