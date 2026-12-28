@@ -1860,6 +1860,11 @@ fn a_document_that_one_in_it_opens_keeps_its_origin() {
 }
 
 #[test]
+fn a_text_in_a_copy_has_its_faces() {
+    check("svg-use-text");
+}
+
+#[test]
 fn a_reference_of_svg_to_the_page_by_its_address_is_its_own_as_in_chrome() {
     check("svg-own-address");
 }

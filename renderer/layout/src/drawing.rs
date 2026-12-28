@@ -77,6 +77,17 @@ pub fn may_be_seen(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
     tag.is_some_and(|tag| !UNSEEN.contains(&&tag[..])) && is_valid(store, mem, r)
 }
 
+/// Whether a node is a text that a drawing shows.
+pub fn is_text(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
+    let of = mem.get(r);
+    if !matches!(of.kind(), Kind::Text | Kind::CDataSection) {
+        return false;
+    }
+    let name = mem.get(of.parent()).name();
+    let tag = store.text(name.local()).to_string();
+    name.space() == Space::Svg && matches!(&tag[..], "text" | "tspan" | "a" | "textPath")
+}
+
 /// The same where it is. §5.7.3 The switch element: of what is in one that is the first that may be.
 pub fn is_seen(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
     if !may_be_seen(store, mem, r) {
