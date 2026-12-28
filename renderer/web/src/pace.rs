@@ -12,7 +12,6 @@
 //! priorities of task queues. Absence shows as: a timer between a press and the frame that shows it.
 
 use crate::member::{thread, web};
-use crate::own_page;
 use crate::rendering;
 use crate::tasks::{self, FRAME};
 use crate::worker;
@@ -66,13 +65,8 @@ fn paced(of: &Pace) -> f64 {
 /// Has the first frame come that is no sooner than a time of the page.
 pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
     let now = tasks::now(interpreter, mem);
+    let from = beat(now).max((time / FRAME - 0.01).ceil() * FRAME);
     let last = mem.get(of(interpreter, mem));
-    // Who fills a page of the browser's own waits for its picture, and fills it once in each: that frame waits for no beat.
-    let is_filled = last.is_awaited != 0 && own_page::is_one(interpreter, mem);
-    let from = match is_filled {
-        true => now.max(time) + FRAME * 0.01,
-        false => beat(now).max((time / FRAME - 0.01).ceil() * FRAME),
-    };
     if is_framed(interpreter, mem) && last.from <= from {
         return;
     }

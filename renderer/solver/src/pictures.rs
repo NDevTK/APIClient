@@ -333,6 +333,10 @@ impl Explorer<'_> {
                 }
                 Poll::Ready(Some(picture)) => {
                     let (later, motion) = painting.moves();
+                    // As it stands now, since the picture may have brought its animations to its time.
+                    let shows = self.pages.shows(&mut self.world, number);
+                    let pictures = self.pictured(number).expect("just seen");
+                    pictures.seen = shows;
                     pictures.moves = later.map(|later| frame_at(at, later));
                     pictures.motion = motion;
                     (pictures.done, pictures.moved) = (Some((at, Box::new(picture))), None);

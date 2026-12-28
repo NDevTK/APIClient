@@ -14,10 +14,6 @@ pub const MEMORY: usize = TILES * TILE_BYTES;
 pub const TILE_BYTES: usize = (TILE * TILE * 4) as usize;
 /// How many parts of a page a frame says that hold the wheel.
 pub const HOLDS: usize = 64;
-/// How many texts a page of the browser's own shows for the window to put elsewhere, and of how many characters it says
-/// where they are.
-pub const LINES: usize = 128;
-pub const LETTERS: usize = 1 << 10;
 /// How many layers a frame has at most.
 pub const LAYERS: u32 = 32;
 /// How many boxes that scroll a frame has layers for at most. A placeholder, measured on no real site: what a page has beyond them is drawn
@@ -80,10 +76,6 @@ record! {
         pub holds: List<Area, HOLDS>,
         /// Where the next text goes that the person writes, if they write in the document.
         pub writes: Option<Writes>,
-        /// Of a page of the browser's own where the elements of its body stand that have a number as their id.
-        pub lines: List<Line, LINES>,
-        /// Of those of them that are written in, a `pre` with one text each, each character, one line's behind the other's.
-        pub letters: List<Letter, LETTERS>,
         /// Red, green and blue, the last in the least byte.
         pub ground: u32,
         /// The boxes that have layers of their own, each behind the one that it is in.
@@ -97,26 +89,6 @@ record! {
         pub backdrops: List<Backdrop, { LAYERS as usize }>,
         /// The layers that show documents of other renderers, each in one of its own.
         pub embeds: List<Embed, { LAYERS as usize }>,
-    }
-}
-
-record! {
-    pub struct Line {
-        /// The id.
-        pub number: u32,
-        /// In pixels of the page.
-        pub at: Area,
-        /// How many of the letters are its own.
-        pub letters: u32,
-    }
-}
-
-record! {
-    pub struct Letter {
-        /// From the left of `at` on. One that is part of the letter before it has no width.
-        pub left: Number,
-        pub right: Number,
-        pub is_rtl: bool,
     }
 }
 

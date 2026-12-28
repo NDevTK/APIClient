@@ -173,8 +173,6 @@ fn names_what_it_has(frame: &Frame) -> bool {
         track: _,
         holds: _,
         writes: _,
-        lines: _,
-        letters: _,
         map: _,
         ground: _,
     } = frame;
@@ -1089,8 +1087,6 @@ mod tests {
             groups: List::new(Vec::new()).unwrap(),
             map: None,
             writes: None,
-            lines: List::new(Vec::new()).expect("none"),
-            letters: List::new(Vec::new()).expect("none"),
         };
         ToHost::Drawn {
             document: Document(document),

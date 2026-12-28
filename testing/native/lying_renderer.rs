@@ -314,8 +314,6 @@ fn drawn(number: u32) -> ToHost {
             track: 0,
             holds: none(),
             writes: None,
-            lines: List::new(Vec::new()).expect("none"),
-            letters: List::new(Vec::new()).expect("none"),
             ground: 0,
             scrollers: none(),
             layers: none(),

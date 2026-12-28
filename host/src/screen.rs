@@ -14,7 +14,6 @@ use crate::edit_line::{EditLine, Field};
 use crate::find_bar;
 use crate::hover;
 use crate::lettering::{Sheet, plain};
-use crate::own_text::OwnTexts;
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
 use crate::solving::Root;
@@ -81,6 +80,8 @@ pub struct TabShown {
     pub is_insecure: bool,
     /// The page's own title, which is text that it wrote.
     pub title: String,
+    /// Which of the lines that another process draws has that, since the toolbar's faces cannot.
+    pub line: Option<usize>,
     pub is_loading: bool,
 }
 
@@ -219,6 +220,11 @@ impl Parts {
         }
     }
 
+    /// Where the title of a tab stands, by its place among so many.
+    pub fn title(self, at: usize, count: usize) -> Place {
+        toolbar::title(self.width, self.scale, (at, count))
+    }
+
     /// The place among so many tabs that the pointer is over there, or beside which of the outer ones.
     pub fn tab_at(self, x: f64, count: usize) -> usize {
         toolbar::tab_at(self.width, self.scale, x, count)
@@ -273,9 +279,9 @@ pub struct Screen {
 
 impl Screen {
     /// `pointer`: where that is, in the window's pixels.
-    pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64), texts: &mut OwnTexts) -> Screen {
+    pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64)) -> Screen {
         let mut sheet = Sheet::default();
-        let (bar, address) = toolbar::lay_out(shown, parts.width, parts.scale, &mut sheet, texts);
+        let (bar, address) = toolbar::lay_out(shown, parts.width, parts.scale, &mut sheet);
         let mut screen = Screen {
             parts,
             bar,
@@ -290,11 +296,11 @@ impl Screen {
         };
         let page = parts.page(shown.is_panel_open);
         let said = [&shown.link, &shown.tip].map(Option::as_deref);
-        screen.hover = hover::Layout::of(said, (page, pointer), parts.scale, texts);
+        screen.hover = hover::Layout::of(said, (page, pointer), parts.scale);
         let dialog = shown.dialog.as_ref();
-        screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale, texts));
+        screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale));
         let find = shown.find.as_ref();
-        screen.downloads = download_box::Layout::of(&shown.downloads, page, parts.scale, texts);
+        screen.downloads = download_box::Layout::of(&shown.downloads, page, parts.scale);
         // Beside what is said of the downloads.
         let beside = screen
             .downloads
@@ -307,9 +313,9 @@ impl Screen {
         let mut bar = screen.bar.iter();
         let below = bar.find(|(_, act)| *act == Act::Address);
         let suggestions = shown.suggestions.as_ref().zip(below);
-        screen.suggestions = suggestions
-            .map(|(of, (area, _))| suggestions::Layout::of(of, *area, parts.scale, texts));
-        screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale, texts));
+        screen.suggestions =
+            suggestions.map(|(of, (area, _))| suggestions::Layout::of(of, *area, parts.scale));
+        screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale));
         let (title, said) = match &shown.page {
             Page::None | Page::Runs | Page::History => ("", String::new()),
             Page::Crashed => (
@@ -495,6 +501,7 @@ mod tests {
             address: Url::parse("https://a.test/", None),
             is_insecure: false,
             title: "caf\u{e9}".to_owned(),
+            line: None,
             is_loading: false,
         };
         Shown {
@@ -532,7 +539,6 @@ mod tests {
             &shown(),
             Parts::of([1200, 800], 1.0, None, Above::Tabs),
             (0.0, 0.0),
-            &mut OwnTexts::default(),
         );
         let bar = |x: f64| screen.at((x, 58.0));
         assert_eq!(bar(20.0), Some(Act::Back));
@@ -601,7 +607,6 @@ mod tests {
                 &shown,
                 Parts::of(size, scale, None, Above::Tabs),
                 (9.0, 700.0),
-                &mut OwnTexts::default(),
             );
             let mut target = vec![0; (size[0] * size[1]) as usize];
             screen.paint(&mut target);

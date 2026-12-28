@@ -58,10 +58,10 @@ use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
 use crate::history_page::{self, HistoryPage};
 use crate::history_store::{self, Budget, HistoryStore};
+use crate::lettering;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within as Goes};
 use crate::opener_policy::{self, Stands};
 use crate::own_page::{Own, OwnPage};
-use crate::own_text::{self, TextPage, Writer};
 use crate::page_dialog::{self, Asker, By, PageDialog, SignIn};
 use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
@@ -89,6 +89,7 @@ use crate::suggestions::{Does as OfBar, Known, Omnibox};
 use crate::tab_icon::{self, TabIcon};
 use crate::tab_strip_model::{Opened, TabId};
 use crate::text_edit::{self, Points, TextEdit};
+use crate::title_page::{Line, TitlePage};
 use crate::toolbar;
 use crate::ui::{self, Link, PersonAct, Ui};
 use crate::visit::{self, Form, To, essence};
@@ -323,7 +324,7 @@ enum Named {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OwnOf {
     Panel,
-    Text(Writer),
+    Title,
     History,
 }
 
@@ -340,8 +341,7 @@ struct View {
     copied: Option<Copied>,
     panel: PanelView,
     panel_page: PanelPage,
-    /// By whose they are.
-    text_pages: [TextPage; 2],
+    title_page: TitlePage,
     history_page: HistoryPage,
     is_panel_open: bool,
     /// The window has the whole screen, by F11, and shows nothing of the browser's own above the page.
@@ -350,7 +350,7 @@ struct View {
     is_in_page: bool,
     panel_width: PanelWidth,
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
-    areas: [[u32; 2]; 2],
+    areas: [[u32; 2]; 3],
     display: Option<Display>,
     under: Under,
     /// When the window has to show another state for that alone.
@@ -484,13 +484,13 @@ impl View {
             copied: None,
             panel: PanelView::new(confirm),
             panel_page: PanelPage::default(),
-            text_pages: own_text::ALL.map(TextPage::of),
+            title_page: TitlePage::default(),
             history_page: HistoryPage::default(),
             is_panel_open,
             is_full: false,
             is_in_page: false,
             panel_width,
-            areas: [[0; 2]; 2],
+            areas: [[0; 2]; 3],
             display: None,
             under: Under::nothing(),
             tells_at: None,
@@ -556,7 +556,7 @@ impl View {
     fn own(&self, page: solving::PageId) -> Option<&OwnPage> {
         Some(match self.own_of(page)? {
             OwnOf::Panel => &self.panel_page.own,
-            OwnOf::Text(whose) => &self.text_pages[whose as usize].own,
+            OwnOf::Title => &self.title_page.own,
             OwnOf::History => &self.history_page.own,
         })
     }
@@ -565,8 +565,7 @@ impl View {
     fn own_of(&self, page: solving::PageId) -> Option<OwnOf> {
         let all = [
             (&self.panel_page.own, OwnOf::Panel),
-            (&self.text_pages[0].own, OwnOf::Text(own_text::ALL[0])),
-            (&self.text_pages[1].own, OwnOf::Text(own_text::ALL[1])),
+            (&self.title_page.own, OwnOf::Title),
             (&self.history_page.own, OwnOf::History),
         ];
         let found = all.into_iter().find(|(own, _)| own.page() == Some(page));
@@ -578,7 +577,7 @@ impl View {
         match self.own_of(page) {
             Some(OwnOf::Panel) => self.panel_page.own.is_acted(),
             Some(OwnOf::History) => self.history_page.own.is_acted(),
-            Some(OwnOf::Text(_)) | None => {}
+            Some(OwnOf::Title) | None => {}
         }
     }
 
@@ -1861,10 +1860,10 @@ impl Session {
                     Some(view) if view.panel_page.own.page() == Some(picture.of.0) => {
                         (view.link.show_panel)(Some(picture));
                     }
-                    Some(view) => match view.own_of(picture.of.0) {
-                        Some(OwnOf::Text(whose)) => (view.link.show_texts)(whose, Some(picture)),
-                        _ => (view.link.show_page)(picture),
-                    },
+                    Some(view) if view.title_page.own.page() == Some(picture.of.0) => {
+                        (view.link.show_title)(Some(picture));
+                    }
+                    Some(view) => (view.link.show_page)(picture),
                     // Nobody looks, and the next one may be drawn.
                     None => {
                         let sees = page_view::Sees::nothing(&picture);
@@ -2917,7 +2916,7 @@ impl Session {
         let (own, area) = match of {
             OwnOf::Panel => (&mut view.panel_page.own, pointer::Area::Panel),
             OwnOf::History => (&mut view.history_page.own, pointer::Area::Page),
-            OwnOf::Text(_) => return,
+            OwnOf::Title => return,
         };
         match (own.did(did), of) {
             (None, _) => {}
@@ -3246,9 +3245,7 @@ impl Session {
         if let Some(mut view) = self.views.remove(&at) {
             view.link.quit.close();
             view.panel_page.own.leaves(&mut self.solving);
-            for of in &mut view.text_pages {
-                of.own.leaves(&mut self.solving);
-            }
+            view.title_page.own.leaves(&mut self.solving);
             view.history_page.leaves(&mut self.solving);
         }
     }
@@ -3717,10 +3714,9 @@ impl Session {
             if view.history_page.own.page() == Some(who.page()) {
                 view.history_page.ended();
             }
-            for (whose, of) in own_text::ALL.into_iter().zip(&mut view.text_pages) {
-                if of.is_its(who.page()) && !of.ended() {
-                    (view.link.show_texts)(whose, None);
-                }
+            if view.title_page.own.page() == Some(who.page()) {
+                view.title_page.ended();
+                (view.link.show_title)(None);
             }
         }
     }
@@ -3912,9 +3908,7 @@ impl Session {
             for view in self.views.values_mut() {
                 let own = (&self.pump, &mut self.solving);
                 view.show_panel(own, &self.store, &mut self.zone, &self.speakers);
-                for of in &mut view.text_pages {
-                    of.goes_on((&self.pump, &mut self.solving));
-                }
+                view.title_page.goes_on(&mut self.solving);
                 view.history_page.goes_on(&mut self.solving);
             }
             self.give_work();
@@ -4202,7 +4196,6 @@ impl Session {
             PersonAct::Closes => self.window_closes(at),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
-            PersonAct::Texts(asked) => view.text_pages[asked.whose as usize].asks(asked),
             PersonAct::Painted => {
                 let address = self.first.take();
                 if self.restores_last && self.opens_last(at) {
@@ -5133,7 +5126,19 @@ impl Session {
         let is_panel_gone = view.panel_page.own.is_gone();
         let is_live = |root: Root| self.solving.is_live(root.0);
         let tabs = self.tabs.strip(at).all();
-        let tabs: Vec<TabShown> = tabs.map(|(id, tab)| shown(id, tab, is_live)).collect();
+        let mut tabs: Vec<TabShown> = tabs.map(|(id, tab)| shown(id, tab, is_live)).collect();
+        let mut lines = Vec::new();
+        for of in &mut tabs {
+            // The toolbar's own faces cannot draw it.
+            if !lettering::draws(&of.title) {
+                of.line = Some(lines.len());
+                lines.push(Line {
+                    title: of.title.clone(),
+                    is_front: of.id == active,
+                    of: self.tabs[of.id].solved,
+                });
+            }
+        }
         let address = of.history.current_url().unwrap_or_default();
         let title = Some(of.title.trim()).filter(|title| !title.is_empty());
         let title = named(title.unwrap_or(&of.address_text()));
@@ -5142,6 +5147,21 @@ impl Session {
             view.title = title;
         }
         let zoom = self.zooms.of(address);
+        let letters = toolbar::letters(view.scale());
+        let own = (&self.pump, &mut self.solving);
+        if lines.is_empty() {
+            let pages: Vec<_> = self
+                .tabs
+                .strip(at)
+                .all()
+                .filter_map(|(_, of)| of.solved)
+                .collect();
+            if view.title_page.is_idle(own.1, &pages) {
+                (view.link.show_title)(None);
+            }
+        } else if !view.title_page.show(own, &lines, letters, view.areas[2]) {
+            tabs.iter_mut().for_each(|of| of.line = None);
+        }
         (view.link.show)(Arc::new(Shown {
             tabs,
             active,
@@ -5226,6 +5246,7 @@ fn shown(id: TabId, tab: &Tab, is_live: impl Fn(Root) -> bool) -> TabShown {
         address: tab.address(),
         is_insecure: tab.is_insecure(),
         title: tab.title.trim().to_owned(),
+        line: None,
         is_loading: tab.history.is_loading() || is_open,
     }
 }

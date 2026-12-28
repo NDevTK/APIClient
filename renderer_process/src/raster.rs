@@ -7,8 +7,8 @@ use crate::images::Files;
 use crate::layers::{Layer, Layers, Moving, area, layers};
 use crate::vectors::Vectors;
 use apiclient_messages::picture::{
-    Area, Backdrop, Cut, Embed, Frame, Ground, Group, HOLDS, LETTERS, LINES, Layer as LayerOf,
-    Letter, Line, Number, Scroller, Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted, Writes,
+    Area, Backdrop, Cut, Embed, Frame, Ground, Group, HOLDS, Layer as LayerOf, Number, Scroller,
+    Step, TILE, TILE_BYTES, Tile as Place, UNSHOWN, Wanted, Writes,
 };
 use apiclient_messages::windows::Navigable;
 use apiclient_messages::{Document, List, ToHost};
@@ -26,7 +26,7 @@ use raster::scroll_bar::{self, Colors};
 use raster::{Pixel, Tile};
 use renderer_dom::Node;
 use renderer_heap::Ref;
-use renderer_solver::{Further, OwnLine, Picture as Page, ScrollArea, Shown as New};
+use renderer_solver::{Further, Picture as Page, ScrollArea, Shown as New};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -99,8 +99,6 @@ struct Now {
     /// Where the next text goes, in the same terms, and how often the page left one that was under way, with whether it is a password.
     writes: Option<(Rect, Option<u32>)>,
     composed: (u32, bool),
-    /// Those of a page of the browser's own.
-    lines: Arc<Vec<OwnLine>>,
     still: Option<u32>,
     transforms: Vec<Transform>,
     areas: Vec<ScrollArea>,
@@ -234,7 +232,6 @@ impl Now {
             wheels,
             mut holds,
             composed,
-            lines,
             areas,
             moving,
             stuck,
@@ -306,7 +303,6 @@ impl Now {
             holds,
             writes: painted.writes,
             composed,
-            lines: Arc::new(lines),
             still: painted.still,
             transforms,
             areas,
@@ -420,7 +416,6 @@ impl Now {
             picture: Arc::new(Picture::with_images(list.clone(), all(size), album.clone())),
             list,
             below: None,
-            lines: self.lines.clone(),
             ..*self
         }
     }
@@ -485,7 +480,6 @@ impl Now {
             below,
             whole: (self.whole.as_ref()).map(|whole| Arc::new(further.moves.of(whole))),
             mapped: None,
-            lines: self.lines.clone(),
             ..*self
         }
     }
@@ -497,26 +491,6 @@ impl Now {
         }
         let all = self.holds.iter();
         all.filter_map(|of| self.area_of(*of)).collect()
-    }
-
-    /// As many letters as a frame says.
-    fn letters(&self) -> List<Letter, LETTERS> {
-        let all = self.lines.iter().take(LINES).flat_map(|of| &of.letters);
-        let all = all.take(LETTERS).map(|of| Letter {
-            left: number(of.left),
-            right: number(of.right),
-            is_rtl: of.is_rtl,
-        });
-        List::new(all.collect()).expect("no more than that")
-    }
-
-    fn lines(&self) -> List<Line, LINES> {
-        let all = self.lines.iter().take(LINES).map(|of| Line {
-            number: of.number,
-            at: self.on_page(of.at),
-            letters: of.letters.len() as u32,
-        });
-        List::new(all.collect()).expect("no more than that")
     }
 
     fn writes(&self) -> Option<Writes> {
@@ -1128,8 +1102,6 @@ impl Drawing {
             track: packed(now.bar_colors.track),
             holds: List::new(page.holds()).expect("no more than that"),
             writes: page.writes(),
-            lines: page.lines(),
-            letters: page.letters(),
             ground: now.ground,
             scrollers: List::new(scrollers).expect("no more than that"),
             layers: List::new(layers.collect()).expect("no more than that"),

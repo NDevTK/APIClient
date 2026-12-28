@@ -11,8 +11,7 @@ use raster::path::{Area, Rect};
 use url::Url;
 
 use crate::history_store::{HistoryStore, Page};
-use crate::lettering::{Sheet, plain};
-use crate::own_text::{OwnTexts, Writer};
+use crate::lettering::{self, Sheet, plain};
 use crate::screen::{BLUE, CHOSEN, FAINT, INK, MUTED, PAPER};
 use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
@@ -453,7 +452,7 @@ const PAD: f32 = 8.0;
 
 impl Layout {
     /// `below`: the area of the address bar.
-    pub fn of(shown: &Shown, below: Rect, scale: f64, texts: &mut OwnTexts) -> Layout {
+    pub fn of(shown: &Shown, below: Rect, scale: f64) -> Layout {
         let by = scale as f32;
         let frame = Rect {
             left: below.left,
@@ -486,17 +485,18 @@ impl Layout {
             if within.is_empty() {
                 continue;
             }
+            let baseline = own.baseline(area.top, area.bottom);
+            // What a page wrote is drawn where the browser's own faces have its letters.
             let ink = if row.is_kept { BLUE } else { INK };
             let parts = [(&row.label, ink), (&row.said, MUTED)];
             let mut x = within.left;
             for (text, ink) in parts {
                 let room = within.right - x;
-                if text.is_empty() || room < 40.0 * by {
+                if text.is_empty() || !lettering::draws(text) || room < 40.0 * by {
                     continue;
                 }
-                let place = Rect { left: x, ..within };
-                let ends = texts.says((&mut sheet, own), Writer::Page, place, (text, ink));
-                x = ends + 16.0 * by;
+                let text = own.cut(text, room);
+                x = sheet.text(own, [x, baseline], &text, ink) + 16.0 * by;
             }
         }
         Layout { sheet, frame, rows }

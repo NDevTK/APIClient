@@ -1,7 +1,7 @@
 //! The picture of a page that rests, as a list for who draws it (docs/renderer-design.md §15 "The display list"). A frame's document is
 //! painted behind that of its container and laid into its box.
 
-use crate::{Pages, own_lines, selected, tasks};
+use crate::{Pages, selected, tasks};
 use raster::list::{Moves, Node as Space};
 use raster::path::Rect;
 use raster::scroll_bar::Colors;
@@ -27,8 +27,8 @@ use renderer_web::editing::{composition, frame_selection, text_finder};
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
 use renderer_web::{
-    canvas, document, frames, member, node, own_page, pace, picker, rendering, scheme, sheets,
-    visibility, window,
+    canvas, document, frames, member, node, pace, picker, rendering, scheme, sheets, visibility,
+    window,
 };
 use std::sync::Arc;
 use std::task::Poll;
@@ -52,8 +52,6 @@ pub struct Picture {
     pub holds: Vec<(Rect, Space)>,
     /// For who gives the place of `Painted::writes` to an input method: see `composition::leaves`, and whether it is a password.
     pub composed: (u32, bool),
-    /// See `own_lines`.
-    pub lines: Vec<own_lines::Line>,
     /// Those of the painted boxes that a wheel scrolls.
     pub areas: Vec<ScrollArea>,
     /// What changes without another painting: of each animation its transform and its group, and the transforms of what sticks.
@@ -89,7 +87,6 @@ impl Picture {
             wheels,
             holds: Vec::new(),
             composed: (0, false),
-            lines: Vec::new(),
             areas: Vec::new(),
             moving: Vec::new(),
             stuck: Vec::new(),
@@ -187,8 +184,8 @@ pub struct Painting {
     all: Vec<One>,
     /// How many of them are painted.
     done: usize,
-    /// See `Motion`: what it is of.
-    beside: Shows,
+    /// Whether the page's own document has its boxes, and by then what the picture is of: see `Motion`.
+    is_laid: bool,
     count: u32,
     scrolled: u32,
     /// See `One`: of the first of all.
@@ -210,8 +207,6 @@ struct One {
     canvases: canvas::Shown,
     /// What of it is selected, once that was asked.
     selected: Option<Option<Arc<Selected>>>,
-    /// See `own_lines`, asked for with that.
-    lines: Vec<own_lines::Line>,
     /// What it shows.
     shows: Option<Picture>,
     /// How many milliseconds later something in it that is seen is another by an animation alone.
@@ -227,7 +222,6 @@ impl One {
             within,
             painter: None,
             selected: None,
-            lines: Vec::new(),
             canvases: canvas::Shown::default(),
             shows: None,
             next: None,
@@ -273,7 +267,6 @@ impl One {
             writes.is_some_and(|(_, is_secret)| is_secret),
         );
         let writes = writes.map(|(place, _)| place);
-        let is_own = own_page::is_one(interpreter, mem);
         let now = tasks::now(interpreter, mem);
         let mut waits = None;
         let answers = Answers::new(store, mem);
@@ -300,7 +293,6 @@ impl One {
                 colors: root.map_or(Colors::LIGHT, |root| bar_colors(&view.style(root))),
             };
             let corner = window.start.map(|side| whole(side) as f32);
-            let body = document::body(mem, self.document).some();
             if self.selected.is_none() {
                 let page = (&*styled, &answers);
                 let chosen_of = |ends| selected::selected(view.laid(), self.document, page, ends);
@@ -314,12 +306,6 @@ impl One {
                         selected::caret(&view, place, &mut faces.clone())
                     }) {
                         Ok(caret) => *to = caret,
-                        Err(there) => return Poll::Ready(there),
-                    }
-                }
-                if let Some(body) = body.filter(|_| is_own) {
-                    match own_lines::all(&view, body, &mut faces.clone()) {
-                        Ok(lines) => self.lines = lines,
                         Err(there) => return Poll::Ready(there),
                     }
                 }
@@ -349,7 +335,7 @@ impl One {
                     base,
                     ..view.laid()
                 },
-                body,
+                body: document::body(mem, self.document).some(),
                 canvas: Rect::new(
                     corner[0],
                     corner[1],
@@ -394,7 +380,6 @@ impl One {
                         wheels: frames.wheels,
                         holds,
                         composed: composed_before,
-                        lines: std::mem::take(&mut self.lines),
                         painted,
                         size,
                         window: window.size.map(whole),
@@ -668,8 +653,16 @@ impl Painting {
             let document = window::document(interpreter, mem);
             let is_within = !frames::is_outermost(interpreter, mem);
             painting.all.push(One::new(document, None, is_within));
-            painting.beside = beside(interpreter, mem);
-            painting.count = Changes::count(mem, document);
+        }
+        if !painting.is_laid {
+            // Its animations are brought to its time first, which is a change of the document.
+            match boxes::for_picture(interpreter, mem, work) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(There::Yes) => {}
+                Poll::Ready(_) => return Poll::Ready(None),
+            }
+            painting.is_laid = true;
+            painting.count = Changes::count(mem, window::document(interpreter, mem));
             let frames = mem.get(tasks::of(interpreter, mem)).frames;
             painting.scrolled = mem.get(frames).scrolled;
         }
@@ -689,11 +682,6 @@ impl Painting {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(There::Yes) => {}
                 Poll::Ready(There::Comes | There::Never) => return Poll::Ready(None),
-            }
-            if faces.table().takes_late() {
-                // Nothing of it stays for the next one.
-                parts.painted = Default::default();
-                return Poll::Ready(None);
             }
             let shows = one.shows.as_mut();
             let holes = shows.map(|of| {
@@ -720,7 +708,6 @@ impl Painting {
             let all = painting.next.into_iter().chain(one.next);
             painting.next = all.min_by(f64::total_cmp);
             let motion = one.motion.take().map(|motion| Motion {
-                beside: painting.beside,
                 count: painting.count,
                 scrolled: painting.scrolled,
                 ..motion
@@ -738,6 +725,9 @@ impl Painting {
                 painting.motion = None;
             }
             painting.done += 1;
+        }
+        if let Some(motion) = &mut painting.motion {
+            motion.beside = beside(interpreter, mem);
         }
         painting.parts.painted.turn();
         Poll::Ready(painting.whole())
