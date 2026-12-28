@@ -42,6 +42,8 @@ record! {
         pub acted: f64,
         /// Largest Contentful Paint §2: the size of the candidate.
         pub size: f64,
+        /// How often something was scrolled as `layout_shift` looked at how far each of `carriers` was, and one more.
+        pub scrolls: f64,
         /// The pictures and texts that were painted once: elements, with the address of the picture or true for a text.
         pub painted: Ref<Map>,
         /// One more than how many changes the document and its pictures had as `largest_paint` looked last, or 0.
