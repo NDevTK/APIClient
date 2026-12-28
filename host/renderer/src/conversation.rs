@@ -586,7 +586,12 @@ impl Conversation {
         };
         let questions = self.questions.entry(document).or_default();
         let last = match long {
-            Long::Record { record } => record.needs,
+            Long::Record { record } => {
+                if record.body.as_ref().is_some_and(|body| !body.is_whole()) {
+                    return Err(Broken::Order(document));
+                }
+                record.needs
+            }
             Long::Question { question } => {
                 let names = question.of.iter().flat_map(|part| part.from.iter());
                 let mut names = names.map(|place| place.source as usize);

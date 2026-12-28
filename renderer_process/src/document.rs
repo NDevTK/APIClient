@@ -10,7 +10,7 @@ use encoding::{Decoder, Encoding};
 use renderer_faces::Shared;
 use renderer_html::encoding as sniffed;
 use renderer_js::store::Store;
-use renderer_solver::record::{Question, Record, Sighting};
+use renderer_solver::record::{Better, Question, Record, Sighting};
 use renderer_solver::{
     Ask, Came, Comes, Ends, Explorer, Finding, Finds, Input, Load, Shown, Sizes, TextPiece, Visit,
     Window, picker,
@@ -509,16 +509,25 @@ impl<'s> Document<'s> {
         self.solver().asks()
     }
 
-    /// What the solver says of the requests that the paths made, since this was asked last: the questions that led there, records, and records
-    /// again with other texts.
-    pub fn records(&mut self) -> (Vec<Question>, Vec<Record>, Vec<Sighting>) {
+    /// What the solver says of the requests that the paths made, since this was asked last: the questions that led there, records, and what may
+    /// stand better in the holes of records.
+    pub fn records(&mut self) -> (Vec<Question>, Vec<Record>, Vec<Better>) {
         let solver = self.solver();
         let questions = std::mem::take(&mut solver.questions);
         let records = std::mem::take(&mut solver.records);
-        let sightings = std::mem::take(&mut solver.sightings);
+        let better = std::mem::take(&mut solver.better);
         match self.paths {
             Paths::Visit => (Vec::new(), Vec::new(), Vec::new()),
-            Paths::All => (questions, records, sightings),
+            Paths::All => (questions, records, better),
+        }
+    }
+
+    /// Records again with other texts, since this was asked last.
+    pub fn sightings(&mut self) -> Vec<Sighting> {
+        let sightings = std::mem::take(&mut self.solver().sightings);
+        match self.paths {
+            Paths::Visit => Vec::new(),
+            Paths::All => sightings,
         }
     }
 
