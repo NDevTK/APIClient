@@ -2498,6 +2498,12 @@ impl Solving {
                 let is_live = |of: &Visited| of.visit.as_ref().map(|of| of.renderer.unsent());
                 let unsent = self.pages.get(&page).and_then(is_live);
                 if unsent.is_some_and(|unsent| unsent > UNREAD) {
+                    if self.windows.is_unread(page)
+                        && let Some(visit) =
+                            self.pages.get_mut(&page).and_then(|of| of.visit.as_mut())
+                    {
+                        visit.renderer.is_unread();
+                    }
                     is_all = false;
                     break;
                 }
@@ -2509,12 +2515,11 @@ impl Solving {
         }
         let owed = std::mem::take(&mut self.windows.ports.owed);
         let mut all: BTreeMap<PageId, u32> = BTreeMap::new();
-        for (page, bytes) in owed {
-            let of = all.entry(page).or_default();
-            *of = of.saturating_add(bytes);
+        for (page, weight) in owed {
+            *all.entry(page).or_default() += weight;
         }
-        for (page, bytes) in all {
-            self.has(page, Input::PostsTaken { bytes });
+        for (page, weight) in all {
+            self.has(page, Input::PostsTaken { weight });
         }
         (!is_all).then(|| Instant::now() + LOOKS)
     }
