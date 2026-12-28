@@ -10,7 +10,7 @@ import { BACK, TOP, click, command, type } from './window_places.mjs';
 
 const args = hostArguments('window_address_native.mjs', ['host']);
 const link = (top, does) => `<a href="javascript:${does}" style="position:absolute;left:0;top:${top}px;width:400px;height:100px;background:#f00"></a>`;
-const says = "const says = (...of) => fetch('/told?' + encodeURIComponent(of.join(' ')));";
+const says = "const says = (...of) => fetch(origin + '/told?' + encodeURIComponent(of.join(' ')));";
 const { origin, step, area, holds, ends } = await scripted(args.host, (pathname, res) => {
   const host = `127.0.0.1:${res.socket.localPort}`;
   const other = `http://localhost:${res.socket.localPort}/slow`;
