@@ -85,6 +85,11 @@ impl Renderer {
         })
     }
 
+    /// The processes of its sandbox, by the system's numbers.
+    pub fn pids(&self) -> Vec<u32> {
+        self.peer.pids()
+    }
+
     /// Where it draws its pages. What a frame names there stays until a later one is said to be shown, or the renderer spoils its own.
     pub fn memory(&self) -> &Arc<Region> {
         let memory = self.memory.as_ref();
