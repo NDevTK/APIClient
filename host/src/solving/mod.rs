@@ -579,6 +579,10 @@ pub struct Solving {
     acts_at: u32,
     hand: VecDeque<Passing>,
     held: Option<Held>,
+    /// What the person did with the pointer, and when, behind a press whose document is not known yet: see `Solving::keeps_behind`.
+    behind: VecDeque<(Root, Input, Instant)>,
+    /// When they did what they are told of now, where that is not just now.
+    acted: Option<Instant>,
     picker: Option<Picker>,
     keys: VecDeque<GivenKey>,
 }
@@ -1010,6 +1014,11 @@ impl Worker {
     /// Whether it rested behind all that was done to it.
     fn has_taken(&self) -> bool {
         self.taken == self.inputs
+    }
+
+    /// Whether it rested behind the first so many.
+    fn has_had(&self, inputs: u32) -> bool {
+        self.taken.wrapping_sub(inputs) < u32::MAX / 2
     }
 
     /// It said what no renderer of ours says, and is ended. Why, where it was to go on.
@@ -1763,7 +1772,14 @@ impl Solving {
     }
 
     /// The person does this to the document of a tab, now. Whether there is a visit that takes it.
-    pub fn person(&mut self, (id, document): Root, mut input: Input) -> bool {
+    pub fn person(&mut self, root: Root, input: Input) -> bool {
+        match self.keeps_behind(root, &input) {
+            Some(()) => self.pages.contains_key(&root.0),
+            None => self.gives_person(root, input),
+        }
+    }
+
+    fn gives_person(&mut self, (id, document): Root, mut input: Input) -> bool {
         if let Input::Pointer { pointer } = &mut input {
             self.acts_at += 1;
             pointer.number = self.acts_at;
@@ -1894,6 +1910,9 @@ impl Solving {
     /// Until when the key that the person presses next waits, as the last one may be the browser's: until its page has said so or is through with
     /// it, and no longer than what it would lead to may come.
     pub fn next_key(&self, now: Instant) -> Option<Instant> {
+        if let Some(until) = self.next_key_behind(now) {
+            return Some(until);
+        }
         let last = self.keys.back()?;
         let until = last.pressed + ACTIVE;
         let visit = self.pages.get(&last.page).map(|page| &page.visit);
@@ -2031,10 +2050,11 @@ impl Solving {
 
     /// Says an input, with the milliseconds since the page began.
     fn does(&mut self, id: PageId, says: impl FnOnce(&mut Renderer, u32)) -> bool {
+        let acted = self.acted.unwrap_or_else(Instant::now);
         let Some(page) = self.pages.get_mut(&id) else {
             return false;
         };
-        let at = page.at(Instant::now());
+        let at = page.at(acted);
         let visit = page.visit.as_mut();
         let visit = visit.filter(|visit| visit.state != State::Ends);
         let is_taken = visit.is_some();
