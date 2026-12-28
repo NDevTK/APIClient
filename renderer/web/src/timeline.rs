@@ -249,8 +249,11 @@ pub fn is_wanted(store: &Store, mem: &Mem, entry: Value, threshold: f64) -> bool
 }
 
 /// Whether who comes later may ask for entries of this type: the person's own page is watched from its first frame on, by a script that comes
-/// late, and any other from when something observes them, since what it lays out for nobody is work.
+/// late, and any other from when something observes them, since what it lays out for nobody is work. A document whose scripts do not run has none.
 pub fn is_followed(interpreter: &mut Interpreter<'_>, mem: &Mem, name: &str) -> bool {
+    if !renderer_dom::node::runs_scripts(mem, window::document(interpreter, mem)) {
+        return false;
+    }
     if thread(interpreter).has_person {
         return true;
     }
