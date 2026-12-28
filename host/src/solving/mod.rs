@@ -121,7 +121,7 @@ fn most(all: u64) -> usize {
 const QUIET: u64 = 2 * SLICE as u64;
 
 /// HTML §6.4.1 "transient activation duration": 5 seconds in Chrome. What a page asks for so soon behind a press is the person's.
-const ACTIVE: Duration = Duration::from_secs(5);
+pub const ACTIVE: Duration = Duration::from_secs(5);
 
 /// How many such pages one line of them has solvers for.
 const BEHIND: usize = 8;

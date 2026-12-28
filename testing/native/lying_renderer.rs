@@ -11,7 +11,7 @@ mod hosts;
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::streams::Wants;
-use apiclient_messages::visit::{Did, Header, Input, Opens, Target};
+use apiclient_messages::visit::{Did, Header, How, Input, Opens, Target};
 use apiclient_messages::{
     Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
     Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -553,6 +553,9 @@ fn renderer() -> ! {
         let (_, number) = address.split_once("/on")?;
         Some(format!("/on{}", number.parse::<u32>().ok()? + 1))
     });
+    if address == PANEL {
+        asks_by_itself(&mut channel, reader);
+    }
     if let Some(own) = address.strip_suffix("/keeps") {
         keeps_a_key(&mut channel, reader, own);
     }
@@ -741,6 +744,67 @@ fn keeps_a_key(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str)
             asks(channel, path);
         }
     }
+}
+
+/// The address of the solver panel's document.
+const PANEL: &str = "https://panel.invalid/";
+
+/// The panel's page asks for what the person would by a press in it, as soon as it holds anything.
+fn asks_by_itself(channel: &mut Channel, mut reader: Reader<ToRenderer>) -> ! {
+    let mut inputs = 0;
+    loop {
+        let (mut is_given, mut is_filled) = (false, false);
+        next(channel, &mut reader, |message| {
+            match message {
+                ToRenderer::Input { .. } => is_given = true,
+                ToRenderer::Content { last, .. } => (is_given, is_filled) = (*last, *last),
+                _ => {}
+            }
+            true
+        });
+        if is_filled {
+            let did = Did::Entry {
+                address: Str::new(format!("{PANEL}#1-api")).expect("it is short"),
+                state: Bytes::new(Vec::new()).expect("it is short"),
+                how: How::Pushed,
+            };
+            did_so(channel, did);
+        }
+        if is_given {
+            inputs += 1;
+            let rests = ToHost::Resting {
+                document: PAGE,
+                waits: Waits::Nothing,
+                at: 0,
+                inputs,
+                memory: 0,
+                done: 0,
+            };
+            channel.write_all(&frame(&rests)).expect("the zone hears");
+        }
+    }
+}
+
+/// The panel does nothing that the person did not ask for there.
+fn panel_waits_for_the_person(programs: &Programs) -> Result<(), String> {
+    let has = Has {
+        by_hand: true,
+        ..Has::default()
+    };
+    let mut host = Host::start(programs, "panel", Arc::new(answer), "/keeps", has);
+    host.person("resize 1200 800\nwait 500\nkey F12 F12 123\n");
+    let until = Instant::now() + Duration::from_secs(30);
+    while let Some(seen) = host.next(until.saturating_duration_since(Instant::now())) {
+        if let Seen::Said(line) = seen
+            && line.contains("@PANELREFUSED")
+        {
+            return match line.contains("the person did nothing in the panel") {
+                true => host.stop(),
+                false => Err(host.states(line)),
+            };
+        }
+    }
+    Err(host.states("the panel's own word is taken for the person's".to_owned()))
 }
 
 /// Waits until the page asks for this. What it asks for before that has no meaning.
@@ -934,6 +998,9 @@ fn main() {
         let result = pastes_as_pressed(&programs, *place, *is_pasted);
         result.map_err(|why| format!("{what} between a key and its answer: {why}"))
     }));
+    if let Err(why) = panel_waits_for_the_person(&programs) {
+        failed.push(format!("a panel that asks by itself: {why}"));
+    }
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!(
         "{} lies and {} kept keys, {} failed",

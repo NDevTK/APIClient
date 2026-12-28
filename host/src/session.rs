@@ -2146,7 +2146,11 @@ impl Session {
                 let Some((intent, seen)) = view.panel_page.asked(&address) else {
                     return;
                 };
-                if let Err(why) = view.panel.act(intent, &seen) {
+                let done = match view.panel_page.is_persons() {
+                    true => view.panel.act(intent, &seen),
+                    false => Err("the person did nothing in the panel".to_owned()),
+                };
+                if let Err(why) = done {
                     eprintln!(
                         "[host] @PANELREFUSED {}",
                         json_object!("intent": format!("{intent:?}"), "why": why)
@@ -3232,10 +3236,14 @@ impl Session {
             pointer.act,
             OfPointer::Press { .. } | OfPointer::Release { .. }
         );
+        let is_released = matches!(pointer.act, OfPointer::Release { button: 0, .. });
         self.solving.person(root, Input::Pointer { pointer });
         let view = self.view.as_mut().expect("the person acts in a window");
         if is_button && view.panel_page.own.page() == Some(root.0) {
             view.pressed = Some(self.solving.inputs(root.0));
+            if is_released {
+                view.panel_page.is_released();
+            }
         }
     }
 
