@@ -303,6 +303,39 @@ impl Permitted {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Permits {
     pub clipboard_read: Permitted,
+    pub local_network: Permitted,
+    pub loopback_network: Permitted,
+}
+
+impl Permits {
+    /// By its name: Permissions §3.3 "powerful feature".
+    pub fn named(&self, name: &str) -> Option<Permitted> {
+        match name {
+            "clipboard-read" => Some(self.clipboard_read),
+            "local-network" => Some(self.local_network),
+            "loopback-network" => Some(self.loopback_network),
+            _ => None,
+        }
+    }
+
+    pub fn packed(self) -> u16 {
+        let [first, second, third] = [
+            self.clipboard_read,
+            self.local_network,
+            self.loopback_network,
+        ]
+        .map(|of| of as u16);
+        first | second << 2 | third << 4
+    }
+
+    pub fn of(packed: u16) -> Permits {
+        let at = |place: u16| Permitted::of(packed >> (2 * place) & 0b11);
+        Permits {
+            clipboard_read: at(0),
+            local_network: at(1),
+            loopback_network: at(2),
+        }
+    }
 }
 
 /// A window's place on the screen and its size, in CSS pixels.

@@ -1,0 +1,18 @@
+# Google Chrome for Testing 159.0.8154.112
+none unknown
+public public
+local local
+loopback loopback
+private local
+unknown unknown
+undefined unknown
+null throws TypeError Failed to construct 'Request': Failed to read the 'targetAddressSpace' property from 'RequestInit': The provided value 'null' is not a valid enum value of type IPAddressSpace.
+Local throws TypeError Failed to construct 'Request': Failed to read the 'targetAddressSpace' property from 'RequestInit': The provided value 'Local' is not a valid enum value of type IPAddressSpace.
+of a request unknown
+of one with more unknown
+of a clone local,reload,manual
+local-network local-network prompt
+loopback-network loopback-network prompt
+local-network-access local-network-access prompt
+loopback 200
+unknown 200
