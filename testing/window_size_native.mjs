@@ -35,6 +35,7 @@ async function session(profile, extra, acts = []) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
   const host = spawn(args.host, ['--user-data-dir', profile, '--host-resolver-rules', 'MAP * 127.0.0.1', '--scripted-window', '-',
     `--window-size=${WIDTH},${HEIGHT}`, ...extra, '--seed', `http://127.0.0.1:${server.address().port}/`], { stdio: ['pipe', 'ignore', 'pipe'], env });
+  host.stderr.resume();
   const ended = new Promise((r) => host.on('close', r));
   const late = setTimeout(() => told(null), 20000);
   const sizes = await said;

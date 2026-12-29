@@ -65,10 +65,15 @@ impl Explorer<'_> {
         }
         let path = here.way.unforced()?;
         let set = path.attack()?;
-        let is_posted = |act: &Act| matches!(act.does, Does::Post(_));
-        Some(if !set.is_empty() || here.way.acts.iter().any(is_posted) {
+        let (acts, is_posted) = (&here.way.acts, |act: &&Act| {
+            matches!(act.does, Does::Post(_))
+        });
+        let mut posted = acts.iter().filter(is_posted);
+        let is_heard = |act: &Act| act.heard(self.store, &here.way).is_some();
+        // A message that nobody heard yet leads to nothing.
+        Some(if !set.is_empty() || posted.any(is_heard) {
             Lead::Attacker
-        } else if here.way.has_acts() {
+        } else if !here.way.due.is_empty() || !acts.iter().all(|act| is_posted(&act)) {
             Lead::Person
         } else {
             Lead::Default

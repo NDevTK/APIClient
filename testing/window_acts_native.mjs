@@ -52,7 +52,7 @@ const ROWS = [
   ['the thumb of a frame of another site, with the pointer out of it', FAR, drag([612, 105], [612, 130], [900, 200]), /told scroll down/],
   ['a link in a tab of its own', '<a class="at a" href="/two" target=_blank>link</a>', click(30, 90), /GET \/two/],
   ['a link by the middle button', '<a class="at a" href="/two">link</a>', click(30, 90, 'auxiliary'), /GET \/two/],
-  ['a drag in the page', '<div id=d draggable=true class="at a">drag</div><div class="at b" ondragover="event.preventDefault()">drop</div>', drag([30, 90], [60, 90], [200, 90], [340, 90]), /told drop/, 'drags'],
+  ['a drag in the page', '<div id=d draggable=true class="at a">drag</div><div class="at b" ondragover="event.preventDefault()">drop</div>', drag([30, 90], [60, 90], [200, 90], [340, 90], [342, 90]), /told drop/],
   ['a selection by a drag', '', drag(TEXT, [100, 30], END), /told selected \S+ beta/],
   ['a word by a double click', '', [...click(...TEXT), 'press', 'release'], /told selected alpha\s*$/m],
   ['a line by three clicks', '', [...click(...TEXT), 'press', 'release', 'press', 'release'], /told selected alpha beta gamma delta/],

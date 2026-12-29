@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<!-- person size 900x700; move 20 20; press; release; down ArrowDown; up ArrowDown; down v; up v; down ArrowDown; up ArrowDown; down i; up i; down ArrowUp; up ArrowUp; down s; up s; down ArrowDown; up ArrowDown; down n; up n; down ArrowUp; up ArrowUp; move 120 20; press; release; down m; up m; down ArrowDown; up ArrowDown; down Shift; down ArrowDown; up ArrowDown; up Shift; down w; up w; down ArrowDown; up ArrowDown -->
+<style>select { font: 10px Ahem; position: absolute; top: 0; } #few { left: 0 } #many { left: 100px }</style>
+<select id=few size=4></select><select id=many size=4 multiple></select>
+<script>
+/*print*/
+  // What a script selects in a list box comes into view, and the keys go on from there.
+  for (const select of [few, many]) select.innerHTML = Array.from({ length: 30 }, (_, at) => `<option>${at}`).join('');
+  const say = select => [...select.selectedOptions].map(option => option.value).join('+') + ' at ' + Math.round(select.scrollTop);
+  const DOES = {
+    v: () => { few.value = '15'; }, i: () => { few.selectedIndex = 3; }, s: () => { few.options[25].selected = true; }, n: () => { few.value = 'none'; },
+    m: () => { many.options[20].selected = true; }, w: () => { many.value = '10'; },
+  };
+  addEventListener('keydown', event => { if (DOES[event.key]) { event.preventDefault(); DOES[event.key](); print(event.key, say(event.target)); } });
+  addEventListener('keyup', event => { const of = event.target; setTimeout(() => print(event.key, of.id, say(of)), 60); });
+  few.value = '9';
+  requestAnimationFrame(() => setTimeout(() => print('begins', say(few), say(many)), 30));
+</script>

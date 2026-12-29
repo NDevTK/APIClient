@@ -117,6 +117,7 @@ use crate::web_storage::StorageAreas;
 use crate::zoom_levels::{ZoomLevels, Zooms};
 
 mod clients;
+mod databases;
 mod posts;
 mod workers;
 
@@ -476,6 +477,9 @@ pub struct Session {
     removal: Removal,
     listing: Option<Receiver<Lists>>,
     keeps: HashMap<u64, (solving::Owed, String)>,
+    databases: databases::All,
+    /// What the disk was asked for of these, by the numbers of `sites`.
+    on_disk: HashMap<u64, databases::OnDisk>,
     serving: workers::Serving,
     zooms: ZoomLevels,
     /// Of the splits that the record store has.
@@ -900,6 +904,8 @@ impl Session {
             removal: Removal::default(),
             listing: None,
             keeps: HashMap::new(),
+            databases: databases::All::new(),
+            on_disk: HashMap::new(),
             serving: workers::Serving::default(),
             zooms,
             visited,
@@ -2122,9 +2128,8 @@ impl Session {
         let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page) && !owed.is_keepalive());
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
         let mut fetches: BTreeSet<FetchId> = waiting.map(|(fetch, _)| *fetch).collect();
-        match may_leave {
-            true => fetches.retain(|fetch| self.zone.is_out(*fetch)),
-            false => self.zone.withdraw(&mut self.net, &mut fetches),
+        if !may_leave {
+            self.zone.withdraw(&mut self.net, &mut fetches);
         }
         // A WebSocket whose handshake left ends with the others of its page.
         fetches.retain(
@@ -2141,12 +2146,12 @@ impl Session {
     }
 
     /// Gives up what documents asked for that are over: each once the network process has written it, which wakes the pump, or once its time is
-    /// over, as a server that takes no connection would keep it for ever. When the next one's is.
+    /// over: a server that takes no connection would keep it for ever, and it may wait for a service worker or its moment. When the next one's is.
     fn gives_up_written(&mut self, now: Instant) -> Option<Instant> {
         let mut orphans = std::mem::take(&mut self.orphans);
         orphans.retain(|fetch, _| self.waiting.contains_key(fetch));
         for (fetch, until) in orphans {
-            if until > now && self.zone.is_unwritten(&self.net, fetch) {
+            if until > now && self.zone.is_unwritten(|send| self.net.written(send), fetch) {
                 self.orphans.insert(fetch, until);
             } else {
                 self.gives_up(fetch);
@@ -3431,6 +3436,10 @@ impl Session {
                     self.asks_workers(owed, (key, document), does);
                     continue;
                 }
+                solving::Asks::Databases(does) => {
+                    self.asks_database(owed, key, does);
+                    continue;
+                }
                 solving::Asks::Script(address) => {
                     self.asks_script(owed, &address);
                     continue;
@@ -3464,6 +3473,12 @@ impl Session {
                 Answer::Kept(number, kept) => (number, kept),
                 Answer::Workers(key, bytes) => {
                     self.workers_are_known(key, bytes.as_deref());
+                    continue;
+                }
+                answer @ (Answer::Databases(number, _)
+                | Answer::Database(number, _)
+                | Answer::Committed(number, _)) => {
+                    self.disk_said(number, answer);
                     continue;
                 }
                 Answer::Reply(number, reply) => {
@@ -3954,14 +3969,16 @@ impl Session {
                 }
                 self.zone.strict.forgets(host);
                 self.local.removes(is_its.clone());
-                self.sites.removes(is_its);
+                self.sites.removes(is_its.clone());
             }
         }
+        self.databases_end(&is_its);
         self.site_data = None;
         self.listing = Some(self.sites.lists());
     }
 
-    /// The pages of the storage keys of which this is true find nothing any more in what they have of the stores, and their service workers end.
+    /// The pages of the storage keys of which this is true find nothing any more in what they have of the stores, and their service workers end. Behind it the
+    /// disk loses what it has, and then the databases end: whoever waits for its turn is to find nothing there.
     fn loses_stores(&mut self, is_its: &dyn Fn(&str) -> bool) {
         for tab in self.tabs.all().map(|(id, _)| id).collect::<Vec<_>>() {
             self.tabs[tab].session.removes(is_its);
@@ -3988,15 +4005,13 @@ impl Session {
     }
 
     /// Clear Site Data §4.2.4 "Clear DOM-accessible storage for origin".
-    ///
-    /// Residual. Not covered: databases, which each renderer has for itself. The next diff builds: databases of the zone, beside the caches of their key.
-    /// Absence shows as: a page that finds its database behind `Clear-Site-Data: "storage"`, or behind the person's "Remove" while it is open.
     fn clears_storage(&mut self) {
         for own in self.zone.take_cleared() {
             let is_its = move |key: &str| key == own;
             self.loses_stores(&is_its);
             self.local.removes(is_its.clone());
-            self.sites.removes(is_its);
+            self.sites.removes(is_its.clone());
+            self.databases_end(&is_its);
         }
     }
 
@@ -5061,6 +5076,7 @@ impl Session {
                     self.says_gone(who, &document, &gone);
                 }
             }
+            self.databases_leave();
             self.caches_go_on();
             self.hears_listed();
             let mut zone = solving::Zone {
@@ -6104,7 +6120,19 @@ impl Session {
         let is_pressed = matches!(pointer.act, OfPointer::Press { .. });
         let is_button = is_pressed || matches!(pointer.act, OfPointer::Release { .. });
         let is_released = matches!(pointer.act, OfPointer::Release { button: 0, .. });
+        // On Windows a window that has no button held any more is told once more where the pointer is, behind ReleaseCapture, and Chrome 159's pages
+        // hear of that as of a move.
+        let is_told_again =
+            cfg!(windows) && is_button && pointer.buttons == 0 && self.solving.dragged().is_none();
+        let again = is_told_again.then(|| Pointer {
+            act: OfPointer::Move,
+            moved: At(0.0, 0.0),
+            ..pointer.clone()
+        });
         self.solving.person(root, Input::Pointer { pointer });
+        if let Some(pointer) = again {
+            self.solving.person(root, Input::Pointer { pointer });
+        }
         let view = self
             .views
             .get_mut(&at)
