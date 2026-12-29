@@ -137,7 +137,7 @@ const found = await goes((act) => {
   const codes = act.chord ?? (act.held ? [act.held] : []), of = half(codes);
   does(...codes.map(of('down')), ...(act.click ? at(act.click) : []), 'wait 60', ...codes.toReversed().map(of('up')));
 });
-host.stdin.end();
+host.kill('SIGTERM');
 const kill = killsLate(host, 20000);
 const code = await ended;
 clearTimeout(kill);

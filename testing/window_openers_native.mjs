@@ -10,7 +10,6 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchChrome } from './chrome_launch.mjs';
-import { desktop } from './windows_pointer.mjs';
 import { hostArguments, hostSession, killsLate, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
@@ -113,7 +112,7 @@ const DOCUMENTS = {
   offrame: `says("finds", () => [seen(opener), opener.parent === opener, opener.parent.opener, name]); addEventListener("load", () => done());`,
 };
 
-const HIGH = 24, names = Object.keys(STEPS).filter((name) => !args.only || args.only.split(',').includes(name));
+const HIGH = 40, names = Object.keys(STEPS).filter((name) => !args.only || args.only.split(',').includes(name));
 let said = new Map(), port;
 const filled = (text) => text.replaceAll('PORT', port);
 const PAGE = () => `<!doctype html><title>top</title><body style="margin:0">${names.map((name) => `<div id="${name}" style="height:${HIGH}px;width:300px"></div>`).join('')}<script>${COMMON}
@@ -142,14 +141,13 @@ const goes = async (click) => {
   await nap(1500);
   for (const [i, name] of names.entries()) {
     await nap(300);
-    await click(50, HIGH * i + 12);
+    await click(50, HIGH * i + 15);
     if (name === 'frame' && await heard('frame there')) { await nap(700); await click(60, 200); }
     if (!await heard(`${name} over`)) said.set(`${name} over`, [['it ended', 'no']]);
   }
 };
 
 const devtools = 9300 + (process.pid % 500);
-const leaves = process.platform === 'win32' ? await desktop() : () => {};
 const c = launchChrome(args.chrome, seed, ['--no-proxy-server', '--host-resolver-rules=MAP * 127.0.0.1', '--site-per-process', `--remote-debugging-port=${devtools}`,
   // A window of Windows that another one covers is hidden to its page, and no two of the test's stand side by side.
   '--disable-features=CalculateNativeWinOcclusion']);
@@ -171,7 +169,6 @@ await goes(async (x, y) => {
 const chrome = all();
 socket.close();
 await c.stop();
-leaves();
 if (!args.host) { for (const of of chrome) console.log(JSON.stringify(of)); process.exit(); }
 
 said = new Map();
