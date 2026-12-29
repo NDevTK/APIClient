@@ -247,6 +247,7 @@ pub(crate) struct Requests {
     /// Those of which it knows that they did not leave.
     unsent: Trail<Open>,
     pub given: Trail<Given>,
+    pub pushed: Trail<Open>,
     pub count: u32,
 }
 
@@ -597,13 +598,9 @@ impl Explorer<'_> {
             if names {
                 here.way.requests.named.set(asked.id, entry);
             }
-            here.way.requests.open.push(Open {
-                id: asked.id,
-                entry,
-                at,
-                heard: 0,
-                behind,
-            });
+            let open = Open { id: asked.id, entry, at, heard: 0, behind };
+            here.way.requests.open.push(open);
+            here.way.requests.pushed = here.way.requests.pushed.with(open);
         }
         entry.is_some()
     }
@@ -811,6 +808,7 @@ impl Explorer<'_> {
                 let last = of.unsent.iter().next().or(of.open.first());
                 // A call that nobody made may wait for what the page itself asked before it.
                 let last = last.or(of.aside.first());
+                if last.is_none() { self.says_why(here); }
                 Then::Rests(last.expect("it waits for one of its requests").entry, None)
             }
         }
@@ -1217,4 +1215,20 @@ fn leaves(sent: &Sent) -> bool {
         || sent.address.starts_with("http:")
         || sent.address.starts_with("https:")
         || matches!(sent.destination, Destination::Socket | Destination::Kept)
+}
+
+impl Explorer<'_> {
+    fn says_why(&self, here: &Here) {
+        let way = &here.way;
+        eprintln!("panicked soon: at {} of the work, path {} behind {} acts, due {}, called {:?}, made again {}, composing {}, given {} answers, made up {}, aim {}, kept {}",
+            self.worked, way.work, way.acts.len(), way.due.len(), way.called().map(|c| (c.words(self.store), c.place, c.is_again, c.instead, c.inside.as_ref().map(|i| i.0))),
+            here.is_made_again(), way.composing.of.is_some(), way.requests.count, way.made.len(), here.aim.is_some(), way.is_kept);
+        let given: Vec<(u32, u32, bool, bool)> = way.requests.given.iter().map(|g| (g.open.id, g.open.heard, g.is_none, g.is_made)).collect();
+        for open in way.requests.pushed.iter() {
+            let of = &self.network.entries[open.entry as usize];
+            let came = match &of.came { None => "nothing".to_owned(), Some(Came::Unsent) => "unsent".to_owned(), Some(Came::Answer { answer, .. }) => format!("{answer:?}").chars().take(60).collect() };
+            let had: Vec<_> = given.iter().filter(|g| g.0 == open.id).collect();
+            eprintln!("panicked by: request {} at {} heard {} of {} {} wants {:?} {:?} behind {:?}, came {came}, heard {}, had {:?}", open.id, open.at - self.pages.interpreter.start, open.heard, of.sent.method, of.sent.address.chars().take(110).collect::<String>(), of.sent.wants, of.sent.destination, open.behind, of.heard.len(), had);
+        }
+    }
 }
