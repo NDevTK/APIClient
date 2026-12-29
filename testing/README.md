@@ -116,6 +116,7 @@ them, `window_typing_native` what they type and paste into fields, `window_compo
 way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
 `wire_mixed_native` compares what an `https:` page and its frames ask plain HTTP for.
+`wire_strict_native` compares which hosts are never asked by plain HTTP.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
 workers that several documents have together, with a solver beside them that asks the server nothing.
 `testing/ci/wire_beside_chrome.sh` runs all of these but those of the window, as `programs.yml` does for each landing on main, and for a lane's revision by

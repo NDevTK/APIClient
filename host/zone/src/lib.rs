@@ -21,5 +21,6 @@ pub mod record_store;
 pub mod request_referrer;
 pub mod sent_body;
 pub mod splits;
+pub mod strict_transport;
 pub mod subresource_integrity;
 pub mod template;

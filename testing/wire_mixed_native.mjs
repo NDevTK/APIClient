@@ -1,25 +1,14 @@
 // What an https: page asks plain HTTP for, against real Chrome's (Mixed Content §4): each way that a page and its frames have to ask, behind redirects
-// too, of names and of numbers. One loopback port speaks both, tells them by the first byte, and notes by which each address was asked for. The page
-// says what it heard of each. Chrome loads it from a fresh profile, certificate errors ignored, and then apiclient-host, which trusts the certificate that
-// is made for the run. Then the same for a page by plain HTTP that has frames by https:.
+// too, of names and of numbers. One loopback port speaks both and notes by which each address was asked for. The page says what it heard of each. Then the
+// same for a page by plain HTTP that has frames by https:.
 //
 //   node testing/wire_mixed_native.mjs --chrome <binary> --host <apiclient-host>
 "use strict";
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer as plain } from 'node:http';
-import { createServer as secure } from 'node:https';
-import { createServer as raw } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { launchChrome } from './chrome_launch.mjs';
 import { hostArguments, hostSession, report } from './host_session.mjs';
+import { plainAndSecure } from './plain_and_secure.mjs';
 
 const args = hostArguments('wire_mixed_native.mjs', ['chrome', 'host']);
-const certs = mkdtempSync(join(tmpdir(), 'mixed-cert-'));
-const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(certs, 'key.pem'), '-out', join(certs, 'cert.pem'), '-days', '1', '-subj', '/CN=a.test',
-  '-addext', 'subjectAltName=DNS:a.test,DNS:b.test'], { stdio: 'ignore' });
-if (made.status !== 0) { console.log('  FAIL openssl could not make the server certificate'); process.exit(1); }
 
 const HEAD = `const H = 'http://b.test:PORT/', IP = 'http://127.0.0.2:PORT/', AROUND = 'http://10.1.2.3:PORT/', FAR = 'http://8.7.6.5:PORT/', SECURE = 'https://b.test:PORT/';
 const say = (k, v) => fetch('/said?' + encodeURIComponent(JSON.stringify([k, String(v).replaceAll('PORT', 'P')]))), wait = (n) => new Promise((r) => setTimeout(r, n)), led = (k) => SECURE + k + '?to=' + encodeURIComponent(H + k + 'to');`;
@@ -101,18 +90,8 @@ const answers = (scheme) => (req, res) => {
   const kind = PAGES[url.pathname] && !/\./.test(name) ? 'text/html' : KINDS[name.split('.')[1]] ?? 'text/plain';
   return res.writeHead(200, { ...head, 'content-type': kind }).end(kind === 'image/png' ? PNG : (PAGES[url.pathname] ?? '').replaceAll('PORT', port));
 };
-const speaks = [plain(answers('http')), secure({ key: readFileSync(join(certs, 'key.pem')), cert: readFileSync(join(certs, 'cert.pem')) }, answers('https'))];
-const server = raw((socket) => {
-  socket.on('error', () => { /* it was left */ });
-  socket.once('data', (first) => {
-    socket.pause();
-    socket.unshift(first);
-    speaks[first[0] === 0x16 ? 1 : 0].emit('connection', socket);
-    process.nextTick(() => socket.resume());
-  });
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-port = String(server.address().port);
+const server = await plainAndSecure(['a.test', 'b.test'], (scheme) => (req, res) => (res ? answers(scheme)(req, res) : undefined));
+port = server.port;
 
 /* How often a picture is asked for and in which order things are heard is a race. */
 const found = () => {
@@ -124,20 +103,19 @@ const rows = [];
 let last;
 for (const [seed, least] of [[`https://a.test:${port}/`, 55], [`http://a.test:${port}/plain`, 6]]) {
   [all, isOver] = [[], false];
-  const c = launchChrome(args.chrome, seed, ['--no-proxy-server', '--ignore-certificate-errors', '--host-resolver-rules=MAP * 127.0.0.1']);
+  const c = launchChrome(args.chrome, seed, server.chrome);
   for (const until = Date.now() + 40000; !isOver && Date.now() < until;) await new Promise((r) => setTimeout(r, 200));
   const chrome = found();
   await c.stop();
   const word = seed.split(':')[0];
   rows.push([`Chrome said enough of the page by ${word}`, isOver && chrome.size >= least, `${chrome.size} things`]);
   [all, isOver] = [[], false];
-  last = await hostSession(args, seed, { done: () => isOver, ms: 60000, extra: ['--additional-trust-anchors', join(certs, 'cert.pem')] });
+  last = await hostSession(args, seed, { done: () => isOver, ms: 60000, extra: server.host });
   const host = found();
   for (const what of new Set([...chrome.keys(), ...host.keys()])) {
     const [want, got] = [chrome, host].map((of) => of.get(what));
     rows.push([`by ${word}: ${what}`, want === got, want === got ? want : `Chrome ${want}, host ${got}`]);
   }
 }
-server.close();
-rmSync(certs, { recursive: true, force: true });
+server.closes();
 report(rows, last);
