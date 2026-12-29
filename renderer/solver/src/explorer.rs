@@ -1258,7 +1258,11 @@ impl<'s> Explorer<'s> {
                         Next::Lost => true,
                         Next::Nothing => {
                             here.way.stood += 1;
-                            matches!(self.waits(&mut here, time), Then::Rests(..))
+                            // A path with a call ends where that is over, as it does where it goes on by itself.
+                            let has_more = self.is_behind_call(&mut here);
+                            let time = time.filter(|_| has_more.is_none());
+                            has_more == Some(false)
+                                || matches!(self.waits(&mut here, time), Then::Rests(..))
                         }
                     };
                     if is_lost {
