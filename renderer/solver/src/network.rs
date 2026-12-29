@@ -588,7 +588,7 @@ impl Explorer<'_> {
                 .is_some_and(|called| called.instead.is_some());
             let is_calls = is_of_a_script(asked.purpose) && (is_new || !is_placed);
             if is_calls || is_new && asked.purpose.runs() {
-                self.has_asked(here);
+                self.has_asked(here, is_new);
             }
             self.asked_new += u64::from(is_new && is_of_a_script(asked.purpose));
             here.brings |= is_new;
