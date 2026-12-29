@@ -38,10 +38,13 @@ record! {
         /// 1 once its script ran.
         ran: u16,
         /// Its number, and that of its registration.
-        number: u32,
-        registration: u32,
+        pub number: u32,
+        pub registration: u32,
         /// 1 where the script ended by an exception.
         threw: u32,
+        /// §2.1 "window interaction allowed", for one act: a click on a notification gave it.
+        interacts: u32,
+        gap: u32,
         /// What it is told before that.
         held: List<Value>,
         /// The `Extended` of the events that did not end.
@@ -144,7 +147,7 @@ pub fn stands(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: &Runs) {
 }
 
 /// The worker that the page is there for.
-fn the_one(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Worker>> {
+pub fn the_one(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Worker>> {
     let mut all = worker::all(interpreter, mem).into_iter();
     all.find(|r| !mem.get(*r).service.is_none() && !mem.get(*r).is_closing())
 }
@@ -220,8 +223,7 @@ fn begins(
     service: Ref<Service>,
     (event, extended): (Ref<Object>, Ref<Extended>),
 ) {
-    let events = std::mem::take(&mut mem.edit(service).events).push(mem, value(extended));
-    mem.edit(service).events = events;
+    is_open(mem, service, extended);
     let machine = web(interpreter.store).service_event;
     let held = tasks::hold(interpreter, mem, machine, [Value::object(event)]);
     if mem.get(service).ran != 0 {
@@ -229,6 +231,12 @@ fn begins(
     }
     let all = std::mem::take(&mut mem.edit(service).held).push(mem, held);
     mem.edit(service).held = all;
+}
+
+/// The worker has this event until it is over.
+pub fn is_open(mem: &mut Mem, service: Ref<Service>, extended: Ref<Extended>) {
+    let events = std::mem::take(&mut mem.edit(service).events).push(mem, value(extended));
+    mem.edit(service).events = events;
 }
 
 /// That event is one that who runs the page waits for.
@@ -255,6 +263,19 @@ pub fn extended(mem: &Mem, event: Ref<Object>) -> Option<Ref<Extended>> {
 pub fn event_of(mem: &Mem, service: Ref<Service>, number: u32) -> Option<Ref<Extended>> {
     let mut all = mem.get(service).events.iter(mem).map(extended_at);
     all.find(|r| mem.get(*r).number == number)
+}
+
+/// The worker may open a window, or give one the focus.
+pub fn is_clicked(mem: &mut Mem, service: Ref<Service>) {
+    mem.edit(service).interacts = 1;
+}
+
+/// Whether it may, which this act of it takes.
+pub fn interacts(interpreter: &Interpreter<'_>, mem: &mut Mem) -> bool {
+    here(interpreter, mem).is_some_and(|service| {
+        let of = mem.edit(service);
+        std::mem::take(&mut of.interacts) != 0
+    })
 }
 
 /// The script of the worker whose realm runs was run: what it hears from now on. `worker::runs` calls it as the script ends.

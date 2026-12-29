@@ -282,16 +282,28 @@ impl Bytes {
         }
     }
 
-    /// Eight at a time, and from the end on where the bytes go to a place behind theirs in one buffer, so that none is written before it is read.
     fn copy_bytes(mem: &mut Mem, from: Ref<Bytes>, at: u32, into: Ref<Bytes>, to: u32, count: u32) {
-        let is_back = from == into && at < to;
-        let mut done = 0;
-        while done < count {
-            let size = if count - done >= 8 { 8 } else { 1 };
-            let i = if is_back { count - done - size } else { done };
+        let step = |i: u32| {
+            // Whole words where both lie alike.
+            let whole = (at + i).is_multiple_of(8) && (to + i).is_multiple_of(8) && i + 8 <= count;
+            if whole { 8 } else { 1 }
+        };
+        if from == into && at < to {
+            let mut i = count;
+            while i > 0 {
+                let size = if i >= 8 && step(i - 8) == 8 { 8 } else { 1 };
+                i -= size;
+                let bits = Bytes::read(mem, from, at + i, size);
+                Bytes::write(mem, into, to + i, size, bits);
+            }
+            return;
+        }
+        let mut i = 0;
+        while i < count {
+            let size = step(i);
             let bits = Bytes::read(mem, from, at + i, size);
             Bytes::write(mem, into, to + i, size, bits);
-            done += size;
+            i += size;
         }
     }
 }

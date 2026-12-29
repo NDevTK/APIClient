@@ -2243,27 +2243,6 @@ fn typed_array_methods_name_themselves() {
 }
 
 #[test]
-fn bytes_are_copied_from_any_place_to_any_other() {
-    check(
-        r#"
-            var wrong = 0, all = 0, numbers = Array.from({ length: 40 }, (_, i) => i + 1);
-            for (var from = 0; from < 18; from++) for (var to = 0; to < 18; to++) for (var count of [0, 1, 7, 8, 9, 15, 16, 17, 22]) {
-                var one = new Uint8Array(numbers), two = new Uint8Array(40).fill(99);
-                one.copyWithin(to, from, from + count);
-                two.set(new Uint8Array(numbers).subarray(from, from + count), to);
-                var cut = new Uint8Array(numbers).slice(from, from + count);
-                var other = numbers.map((_, i) => i >= to && i < to + count ? numbers[i - to + from] : 99);
-                all++;
-                wrong += one.join() != [...numbers].copyWithin(to, from, from + count).join() || two.join() != other.join()
-                    || cut.join() != numbers.slice(from, from + count).join();
-            }
-            print(all, wrong);
-            "#,
-        &["2916 0"],
-    );
-}
-
-#[test]
 fn typed_arrays_and_buffers() {
     check(
         r#"

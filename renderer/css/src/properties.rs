@@ -1239,45 +1239,30 @@ const fn first_place(name: &[u8]) -> usize {
     (mixed >> 52) as usize
 }
 
-/// Marks a place that the name of one longhand alone gives, and that has this one.
-const SOLE: u16 = 1 << 15;
-
 /// The place of each longhand, and one more, from the place on that its name gives: styles are asked for them more than for anything else.
 static PLACES_OF: [u16; PLACES] = {
-    let (mut all, mut first, mut at) = ([0; PLACES], [0_u16; PLACES], 0);
-    while at < LONGHANDS.len() {
-        first[first_place(LONGHANDS[at].name.as_bytes())] += 1;
-        at += 1;
-    }
-    at = 0;
+    let mut all = [0; PLACES];
+    let mut at = 0;
     while at < LONGHANDS.len() {
         let mut place = first_place(LONGHANDS[at].name.as_bytes());
-        let is_sole = first[place] == 1 && all[place] == 0;
         while all[place] != 0 {
             place = (place + 1) % PLACES;
         }
-        all[place] = (at as u16 + 1) | if is_sole { SOLE } else { 0 };
+        all[place] = at as u16 + 1;
         at += 1;
     }
     all
 };
 
-/// The place of a longhand that the tables name: a release build does not see that it is none.
+/// The place of a longhand that the tables name.
 #[inline(always)]
 pub fn longhand(name: &str) -> u16 {
-    let first = first_place(name.as_bytes());
-    let at = PLACES_OF[first];
-    if at & SOLE == 0 {
-        return place_of(name, first);
-    }
-    let at = (at & !SOLE) - 1;
-    debug_assert_eq!(LONGHANDS[usize::from(at)].name, name, "it is a longhand");
-    at
+    place_of(name, first_place(name.as_bytes()))
 }
 
 fn place_of(name: &str, first: usize) -> u16 {
     for place in (first..PLACES).chain(0..first) {
-        let Some(at) = (PLACES_OF[place] & !SOLE).checked_sub(1) else {
+        let Some(at) = PLACES_OF[place].checked_sub(1) else {
             break;
         };
         if LONGHANDS[usize::from(at)].name == name {

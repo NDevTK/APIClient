@@ -16,7 +16,7 @@ use renderer_base::Work;
 use renderer_css::compute::Environment;
 use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::selector::Selectors;
-use renderer_dom::node::{self, Change, Changes};
+use renderer_dom::node::{self, Changes};
 use renderer_layout::store::Contents;
 use renderer_layout::tree::{Boxes, Builder, root};
 use std::collections::HashSet;
@@ -87,12 +87,9 @@ fn boxes_follow_changes() {
             let changes: Vec<String> = (0..random.of(&[1, 1, 1, 2, 4]))
                 .map(|_| change(&mut page, &mut random, &mut outside))
                 .collect();
-            let changed = Changes::told(&page.world.mem, page.document, seen);
+            let changed = Changes::since(&page.world.mem, page.document, seen);
             seen = Changes::count(&page.world.mem, page.document);
-            let (own, others): (Vec<_>, Vec<_>) =
-                { changed.into_iter() }.partition(|(_, what)| *what == Change::Style);
-            resolver.changed(others.into_iter().map(|(r, _)| r));
-            resolver.restyled(own.into_iter().map(|(r, _)| r));
+            resolver.changed(changed);
             let plain = page.plain();
             let mut source = Styled {
                 faces: Default::default(),
@@ -110,7 +107,7 @@ fn boxes_follow_changes() {
             let told = source.resolver.take_told();
             let mem = &page.world.mem;
             let old = boxes.take().zip(told).map(|(mut boxes, told)| {
-                boxes.changed(&mut source, &mut contents, &told);
+                boxes.changed(&page.store, mem, &told);
                 boxes
             });
             // One that is let go of before it is done leaves what it began with as it was.

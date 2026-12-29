@@ -832,24 +832,17 @@ impl Painter {
 
     fn go_on(&mut self, page: Page<'_>, faces: &mut FaceTable, work: &mut Work) -> Poll<Painted> {
         let Painter { order, drawing } = self;
-        let hand = &mut Hand {
-            page,
-            drawing,
-            faces,
-        };
         loop {
             if work.is_done() {
                 return Poll::Pending;
             }
-            let drawing = &mut *hand.drawing;
-            // Both are large, and there is seldom one.
-            if let Some(outline) = drawing.outline.take_if(|_| true) {
+            if let Some(outline) = drawing.outline.take() {
                 drawing.trace(page, outline, work);
                 continue;
             }
-            if let Some(mut walk) = drawing.walk.take_if(|_| true) {
+            if let Some(mut walk) = drawing.walk.take() {
                 work.charge(1);
-                let letters = (&mut *hand.faces, page.pictures);
+                let letters = (&mut *faces, page.pictures);
                 let mut uses = Uses::default();
                 let has_more = uses.of(page.laid, |laid| {
                     walk.step(&Tree { laid }, drawing, letters)
@@ -868,12 +861,16 @@ impl Painter {
                 }
                 continue;
             }
+            let hand = &mut Hand {
+                page,
+                drawing: &mut *drawing,
+                faces: &mut *faces,
+            };
             let has_more = order.step(page.laid, hand, work);
-            if !has_more && hand.drawing.walk.is_none() && hand.drawing.outline.is_none() {
+            if !has_more && drawing.walk.is_none() && drawing.outline.is_none() {
                 break;
             }
         }
-        let drawing = &mut *hand.drawing;
         drawing.end_reaches(page);
         drawing.painted.scrolls.ends(page.laid, &mut order.found);
         drawing.fold();
@@ -1067,6 +1064,7 @@ impl Eye for Hand<'_> {
         let window = parts::window(laid);
         if is_alone
             && !self.drawing.is_reached()
+            && !self.drawing.is_known_whole()
             && span.is_beyond(window, LayoutUnit::of(NEAR as f32))
         {
             self.drawing.painted.is_part = true;
@@ -1382,6 +1380,7 @@ impl Drawing {
         if !has_mask(style) {
             return;
         }
+        let images = self.images(page, style);
         let group = &self.painted.list.groups[space.group.expect("a context has one") as usize];
         if group.filters.is_some() {
             // §5: first the filter, then the mask.
@@ -1401,12 +1400,12 @@ impl Drawing {
         };
         // §3.1: an image that is not there, for good or not yet, is transparent, and so nothing of the box is seen.
         self.put_with((space, None), Shape::Rect(area), Paint::Color([0; 4]));
-        if background::waits(style, page.image) {
+        if background::waits(style, images) {
             return;
         }
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
-        let of = (style, page.image, Kind::Mask);
+        let of = (style, images, Kind::Mask);
         let layers = background::layers(of, ground, Attached::default(), current, gaps);
         self.lay((space, None), layers, None);
         if let Some(of) = background::element(style, ground) {
@@ -1692,8 +1691,9 @@ impl Drawing {
             padding: fragment.padding.map(LayoutUnit::float),
         };
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
+        let images = self.images(page, style);
         let gaps = &mut self.painted.gaps;
-        let said = (style, page.image, Kind::Background);
+        let said = (style, images, Kind::Background);
         let [_, window] = laid.outside(laid.document()).port;
         let attached = Attached {
             canvas: Some(page.canvas),
@@ -1931,7 +1931,7 @@ impl Drawing {
         fragment: &Fragment,
         attached: Attached,
     ) {
-        self.names_images(page, style);
+        let images = self.images(page, style);
         let place_in = (unit.space, unit.clip);
         if let Some(color) = background(style) {
             for [at, size] in &fragment.seen {
@@ -1950,7 +1950,7 @@ impl Drawing {
         };
         let current = color(style, "color").unwrap_or([0, 0, 0, 255]);
         let gaps = &mut self.painted.gaps;
-        let of = (style, page.image, Kind::Background);
+        let of = (style, images, Kind::Background);
         let layers = background::layers(of, whole, attached, current, gaps);
         self.lay(place_in, layers, attached.texts);
     }
@@ -2034,12 +2034,13 @@ impl Drawing {
         }
     }
 
-    /// What is painted with this style goes by the images that it names.
-    fn names_images(&mut self, page: Page<'_>, style: &Style) {
-        let names = ["background-image", "border-image-source"];
+    /// The images for what is painted with this style: the part goes by those that it names, so nothing else asks the page for them.
+    fn images<'p>(&mut self, page: Page<'p>, style: &Style) -> Images<'p> {
+        let names = ["background-image", "border-image-source", "mask-image"];
         if names.iter().any(|name| !is(style.named(name), "none")) {
             self.part_goes_by(|beside| beside.pictured = Some(page.pictured));
         }
+        page.image
     }
 
     /// A box with its background and borders, but for the left or right ones where it goes on in another line.
@@ -2051,7 +2052,7 @@ impl Drawing {
         (slice, is_canvas): (Slice, bool),
         attached: Attached,
     ) {
-        self.names_images(page, style);
+        let images = self.images(page, style);
         let ends = slice.ends;
         unpainted(style, &mut self.painted.gaps);
         let area = pixels(at, size);
@@ -2084,7 +2085,7 @@ impl Drawing {
             self.put(clip, filled.shape(), color);
         }
         if !is_canvas && !area.rect.is_empty() {
-            let of = (style, page.image, Kind::Background);
+            let of = (style, images, Kind::Background);
             let beside = slice.beside.map(LayoutUnit::float);
             let mut all = area;
             all.rect.left -= beside[0];

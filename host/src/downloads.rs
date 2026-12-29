@@ -59,6 +59,8 @@ pub enum From {
 
 struct Download {
     name: String,
+    /// The hosts of the sites that it is of: that of its address, and that of the page that it was kept from.
+    of: Vec<String>,
     got: u64,
     /// How much of a page's file came, written or not.
     came: u64,
@@ -114,8 +116,14 @@ impl Downloads {
         }
     }
 
-    /// Begins one of this name (`download_name`) with what of its body is there.
-    pub fn begins(&mut self, name: &str, whole: Option<u64>, body: Vec<u8>, from: From) {
+    /// Begins one of this name (`download_name`) and of these sites with what of its body is there.
+    pub fn begins(
+        &mut self,
+        (name, of_sites): (&str, Vec<String>),
+        whole: Option<u64>,
+        body: Vec<u8>,
+        from: From,
+    ) {
         let (stream, page) = match from {
             From::Nobody => (None, None),
             From::Stream(send) => (Some(send), None),
@@ -148,6 +156,7 @@ impl Downloads {
             .push(thread.expect("the OS refused a download's thread"));
         let mut download = Download {
             name: name.to_owned(),
+            of: of_sites,
             got: 0,
             came: 0,
             whole,
@@ -164,8 +173,8 @@ impl Downloads {
         self.all.insert(number, download);
     }
 
-    /// The next piece of a file that a document has came, or the first, which begins it.
-    pub fn saves(&mut self, root: Root, piece: &Saved) {
+    /// The next piece of a file that a document of these sites has came, or the first, which begins it.
+    pub fn saves(&mut self, (root, of_sites): (Root, Vec<String>), piece: &Saved) {
         let by = (root, piece.number);
         if piece.from == 0 {
             let url = Url::parse(&piece.address, None);
@@ -180,7 +189,7 @@ impl Downloads {
             };
             let name = download_name::of(&asked, cfg!(windows));
             self.begins(
-                &name,
+                (&name, of_sites),
                 Some(piece.whole.into()),
                 Vec::new(),
                 From::Page(by.0, by.1),
@@ -209,13 +218,14 @@ impl Downloads {
         }
     }
 
-    /// Nothing came of what a link at this address has the person keep.
-    pub fn fails(&mut self, address: &str, why: &str) {
+    /// Nothing came of what a link at this address in a page of these sites has the person keep.
+    pub fn fails(&mut self, (address, of_sites): (&str, Vec<String>), why: &str) {
         self.number += 1;
         self.all.insert(
             self.number,
             Download {
                 name: address.to_owned(),
+                of: of_sites,
                 got: 0,
                 came: 0,
                 whole: None,
@@ -256,8 +266,18 @@ impl Downloads {
         true
     }
 
+    /// The site of this host locks: nothing is said any more of what is over. One that still comes is the person's, who asked for it, and is said
+    /// until it is whole.
+    pub fn forgets(&mut self, host: &str) {
+        self.all
+            .retain(|_, of| of.state == State::Runs || !of.of.iter().any(|own| own == host));
+    }
+
     /// Takes what the threads said, if anything. How many bytes of which send were written, and the sends of which nothing more is wanted.
-    pub fn goes_on(&mut self) -> Option<Vec<(u64, Option<usize>)>> {
+    pub fn goes_on(
+        &mut self,
+        is_locked: impl Fn(&str) -> bool,
+    ) -> Option<Vec<(u64, Option<usize>)>> {
         let (mut out, mut is_new) = (Vec::new(), false);
         while let Ok((number, said)) = self.said.try_recv() {
             is_new = true;
@@ -271,6 +291,9 @@ impl Downloads {
                     let before = own.before.min(bytes);
                     own.before -= before;
                     out.extend(own.stream.map(|send| (send, Some(bytes - before))));
+                }
+                Said::Kept(_) if own.of.iter().any(|of| is_locked(of)) => {
+                    self.all.remove(&number);
                 }
                 Said::Kept(path) => (own.state, own.pieces) = (State::Kept(path), None),
                 Said::Failed(why) => {
@@ -429,6 +452,7 @@ fn shorter(text: &str, most: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_sandbox::pump::Pump;
 
     fn written(dir: &Path, name: &str, pieces: Vec<Piece>) -> io::Result<Option<PathBuf>> {
         let (say, came) = channel();
@@ -469,6 +493,44 @@ mod tests {
             .expect("it is written")
             .expect("whole");
         assert!(path.to_string_lossy().ends_with("\u{e4}.txt"));
+        std::fs::remove_dir_all(&dir).expect("ours");
+    }
+
+    #[test]
+    fn a_site_that_locks_leaves_no_word_but_of_what_still_comes() {
+        let dir = std::env::temp_dir().join(format!("downloads-locks-{}", std::process::id()));
+        let mut all = Downloads::new(dir.clone(), Pump::new().waker());
+        let names = |all: &Downloads| {
+            all.lines()
+                .into_iter()
+                .map(|of| of.name)
+                .collect::<Vec<_>>()
+        };
+        let of = |name: &'static str, site: &str| (name, vec![site.to_owned()]);
+        all.begins(
+            of("statement", "bank.test"),
+            None,
+            Vec::new(),
+            From::Stream(1),
+        );
+        all.fails(of("https://bank.test/a", "bank.test"), "no");
+        all.fails(of("https://shop.test/a", "shop.test"), "no");
+        all.forgets("bank.test");
+        assert_eq!(names(&all), ["https://shop.test/a", "statement"]);
+        // It is whole behind the lock.
+        assert!(all.hears(1, &FromStream::Bytes(b"all".to_vec())));
+        all.all
+            .get_mut(&1)
+            .expect("it still comes")
+            .has(Piece::Whole);
+        while names(&all).len() > 1 {
+            all.goes_on(|site| site == "bank.test");
+            std::thread::yield_now();
+        }
+        assert_eq!(names(&all), ["https://shop.test/a"]);
+        all.end();
+        let kept = std::fs::read(dir.join("statement"));
+        assert_eq!(kept.expect("the file is the person's"), b"all");
         std::fs::remove_dir_all(&dir).expect("ours");
     }
 

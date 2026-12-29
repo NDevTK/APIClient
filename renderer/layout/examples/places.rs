@@ -233,7 +233,7 @@ fn changes(html: &str, css: &str, faces: &mut dyn Faces) {
             let begun = Instant::now();
             let mem = &page.world.mem;
             let old = boxes.take().zip(told).map(|(mut boxes, told)| {
-                boxes.changed(&mut source, &mut contents, &told);
+                boxes.changed(&page.store, mem, &told);
                 boxes
             });
             let root = root(mem, page.document).expect("a document has a root");

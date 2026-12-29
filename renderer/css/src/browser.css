@@ -194,7 +194,7 @@ input:not([type=date i], [type=datetime-local i], [type=month i], [type=time i],
 }
 input[type=time i]::-webkit-calendar-picker-indicator { margin-inline-start: 8px; padding: 3px; block-size: 1.05em; inline-size: 1.05em; }
 input::-webkit-calendar-picker-indicator:focus-visible {
-  outline: 2px solid light-dark(-webkit-focus-ring-color, white); outline-offset: -2px;
+  outline: 2px solid light-dark(#101010, white); outline-offset: -2px;
 }
 input:is(:disabled, [readonly])::-webkit-calendar-picker-indicator { visibility: hidden; }
 input[type=file i] { color: inherit; text-align: start !important; text-overflow: ellipsis !important; white-space: pre; align-items: baseline; }

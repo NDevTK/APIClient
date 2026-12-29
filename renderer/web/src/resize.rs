@@ -167,9 +167,9 @@ pub fn resized(s: &mut Step<'_, '_>) -> Next {
         }
         GATHERS => {
             let styled = need!(boxes::ready(s));
-            let this = styled.boxes.placed();
+            let this = styled.boxes.this();
             let of = thread(s.interpreter);
-            // The one path of a visit goes on by boxes that stand as they did, and all were told of what they are in these.
+            // The one path of a visit goes on by the same boxes, and all were told of what they are in these.
             if of.has_person && of.sized.iter().any(|known| known.ptr_eq(&this)) {
                 return Next::Return(Value::UNDEFINED);
             }

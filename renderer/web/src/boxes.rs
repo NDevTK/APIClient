@@ -28,7 +28,6 @@ use renderer_css::matching::Elements;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::pseudo::State;
-use renderer_css::recalc::Told;
 use renderer_css::resolved::{self, Resolved, Used};
 use renderer_css::resolver::Said;
 use renderer_css::style::Style;
@@ -127,8 +126,6 @@ pub struct Making {
     is_between: AtomicBool,
     /// All was asked for that they want.
     asked: AtomicBool,
-    /// See `Making::placed`.
-    placed: Mutex<Arc<()>>,
     /// Where they stand, as they were scrolled when a point of the window was asked for last, among those of others, by this.
     places: Recent,
     this: Arc<()>,
@@ -177,13 +174,10 @@ impl Making {
         let layouts = kept.get_or_insert_default().clone();
         let places = held(&layouts).places.clone();
         let before = before.filter(|before| Arc::ptr_eq(&before.layouts, &layouts));
-        let is_done = before.is_some_and(Making::is_done);
         let boxes = before.and_then(|before| match &*held(&before.stage) {
             Some(Stage::Done(_, boxes)) => Some(boxes.clone()),
             _ => held(&before.before).clone(),
         });
-        let placed = before.filter(|_| is_done);
-        let placed = placed.map_or_else(Arc::default, |before| held(&before.placed).clone());
         Making {
             layouts,
             stage: Mutex::default(),
@@ -191,7 +185,6 @@ impl Making {
             by_examples: AtomicBool::new(false),
             is_between: AtomicBool::new(false),
             asked: AtomicBool::new(false),
-            placed: Mutex::new(placed),
             places,
             this: Arc::default(),
         }
@@ -219,14 +212,10 @@ impl Making {
                         break Poll::Pending;
                     };
                     let mut before = held(&self.before);
-                    let mut stand = false;
                     *before = before.take().zip(told).map(|(mut boxes, told)| {
-                        stand = boxes.changed(source, &mut layouts.contents, &told);
+                        boxes.changed(store, mem, &told);
                         boxes
                     });
-                    if !stand {
-                        *held(&self.placed) = Arc::default();
-                    }
                     match tree::root(mem, document) {
                         Some(root) => {
                             let builder = Builder::new(mem, root, before.clone());
@@ -296,7 +285,7 @@ impl Making {
                         break Poll::Pending;
                     };
                     let Asked { of, id, size } = rests.asked;
-                    boxes.changed_in((store, mem), of, told.map(Told::all).as_deref());
+                    boxes.changed_in((store, mem), of, told.as_deref());
                     let inside = Builder::inside(mem, boxes, of, id, size);
                     Stage::Boxes(Box::new(inside), Some(rests))
                 }
@@ -417,11 +406,6 @@ impl Making {
         Arc::downgrade(&self.this)
     }
 
-    /// The same for these and for others that stand where they do, each as large, whose styles alone are others.
-    pub fn placed(&self) -> Weak<()> {
-        Arc::downgrade(&held(&self.placed))
-    }
-
     /// Whether they are made, and by nothing that the path has not settled.
     pub fn is_whole(&self) -> bool {
         self.is_done() && !self.took_examples()
@@ -438,6 +422,20 @@ impl Making {
     pub fn is_done(&self) -> bool {
         let stage = held(&self.stage);
         matches!(&*stage, Some(Stage::Done(..) | Stage::Nothing))
+    }
+
+    /// Whether what is left to do may give an element that is shown the first style that it has.
+    fn makes_styles(&self) -> bool {
+        match &*held(&self.stage) {
+            None | Some(Stage::Begins | Stage::Boxes(..)) => true,
+            Some(Stage::Done(..) | Stage::Nothing) => false,
+            Some(
+                Stage::Faces(_, boxes, _)
+                | Stage::Lines(_, boxes)
+                | Stage::Sized(boxes, _)
+                | Stage::Fits(_, boxes, _),
+            ) => boxes.has_containers(),
+        }
     }
 }
 
@@ -668,7 +666,7 @@ pub fn styles_ready(s: &mut Step<'_, '_>) -> Result<(), Next> {
 }
 
 /// How many nodes the document has, with those of its shadow trees.
-fn nodes(mem: &Mem, document: Ref<Node>) -> u32 {
+fn nodes(mem: &Mem, document: Ref<Node>) -> u64 {
     let (mut open, mut count) = (vec![document], 0);
     while let Some(root) = open.pop() {
         let next = |at: &Ref<Node>| node::after(mem, root, *at).map(|(next, _)| next);
@@ -680,6 +678,18 @@ fn nodes(mem: &Mem, document: Ref<Node>) -> u32 {
     count
 }
 
+/// The styles that the boxes are made by, which a path has for itself where that makes styles: see `sheets::alone`.
+pub fn of_path(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    styled: Arc<Styled>,
+) -> Arc<Styled> {
+    match styled.boxes.makes_styles() {
+        true => sheets::alone(interpreter, mem, styled),
+        false => styled,
+    }
+}
+
 fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
     let mut styled = sheets::styled(s.interpreter, s.mem);
@@ -688,9 +698,8 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     }
     if let Some(changes) = Changes::come(s.mem, document, true) {
         pointed::is_laid(s.mem, document);
-        let nodes = Changes::nodes(s.mem, document, nodes);
         s.work
-            .charge(u64::from(changes) * CHANGE + u64::from(nodes) * NODE);
+            .charge(u64::from(changes) * CHANGE + nodes(s.mem, document) * NODE);
     }
     if styled.boxes.took_examples() {
         sheets::forget(s.mem);
@@ -706,6 +715,7 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     if styled.boxes.is_done() {
         return Ok(styled);
     }
+    styled = of_path(s.interpreter, s.mem, styled);
     match go_on(s.interpreter, s.mem, &styled, until, &mut Work::new(PIECE)) {
         Err(question) => {
             sheets::forget(s.mem);
@@ -820,6 +830,7 @@ pub fn used(
         return None;
     }
     let styled = css::settled_for(interpreter, mem, r);
+    let styled = of_path(interpreter, mem, styled);
     if !whole(interpreter, mem, &styled) {
         return None;
     }

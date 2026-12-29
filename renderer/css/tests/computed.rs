@@ -32,7 +32,6 @@ fn values_come_to_those_of_chrome() {
         place: &|| (1, 1),
         kind: Kind::Plain,
         is_past: false,
-        is_styled: None,
     };
     let around = read(&store, "color:rgb(1, 2, 3);font-size:20px");
     let around = [Declared::of_block(&around, Origin::Author, None)];

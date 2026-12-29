@@ -2,10 +2,10 @@
 // one in a frame of b.test. The pointer opens them, goes over them, chooses in them, leaves them and presses beside them, and keys do, and
 // the pixels of the screen behind each act are compared with those of Chrome's window with its list over it, and the events that each document
 // heard. No list here reaches beyond the window, where Chrome's may go and the host's does not. `--pictures <dir>` keeps the two pictures of
-// each step that differs, as PPM files. A `wait` lets the page's own timers come. The suggestions of a `datalist` are a window of Chrome's own, with looks of its own: of these the events
+// each step that differs, as PPM files. A `wait` lets the page's own timers come, and `holds` has a key come so many times at once. The suggestions of a `datalist` are a window of Chrome's own, with looks of its own: of these the events
 // are compared alone, and Chrome gets the keys from the X server, since those of the DevTools protocol pass by that window.
 //
-//   node testing/pickers_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>] [--of page|dates|colours|choices|changes|suggestions]
+//   node testing/pickers_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>] [--of page|dates|slides|colours|choices|changes|suggestions]
 "use strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -15,7 +15,7 @@ import { chromeWindow } from './chrome_window.mjs';
 import { hostArguments, hostSession, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
-const args = hostArguments('pickers_native.mjs', ['chrome', 'host'], ' [--pictures <dir>] [--of page|dates|colours|choices|changes|suggestions]');
+const args = hostArguments('pickers_native.mjs', ['chrome', 'host'], ' [--pictures <dir>] [--of page|dates|slides|colours|choices|changes|suggestions]');
 const rows = [];
 const SIZE = [800, 620];
 const KEYS = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Tab: 9, End: 35, Space: 32, F4: 115, t: 84, 1: 49, 3: 51, a: 65, b: 66, Backspace: 8, PageDown: 34, PageUp: 33 };
@@ -48,6 +48,8 @@ const PAGES = {
   dates: `<!doctype html><title>dates</title><style>body { margin: 0; font: 16px Arial; background: #eef } input { position: absolute }</style><body>${NOTES}
 <input id=a type=date value=2024-02-29 style="left:20px;top:20px"><input id=b type=time value=13:05 style="left:260px;top:20px"><input id=c type=month value=2024-02 min=2023-04 style="left:460px;top:20px">
 <input id=d type=datetime-local value=2024-02-29T13:05 style="left:20px;top:60px"><input id=e type=week value=2024-W09 style="left:500px;top:60px;font:20px Arial;padding:4px"><input id=f type=date value=2024-02-10 min=2024-02-05 max=2024-03-20 step=2 style="left:260px;top:100px;color-scheme:dark">`,
+  slides: `<!doctype html><title>slides</title><style>body { margin: 0; font: 16px Arial; background: #eef } input { position: absolute }</style><body>${NOTES}
+<input id=a type=date value=2024-06-15 min=2020-03-01 max=2030-10-31 style="left:20px;top:20px"><input id=b type=month value=2024-06 min=2020-03 max=2030-10 style="left:460px;top:20px">`,
   colours: `<!doctype html><title>colours</title><style>body { margin: 0; font: 16px Arial; background: #eef } input { position: absolute }</style><body>${NOTES}
 <input id=a type=color value=#3366cc style="left:40px;top:40px"><input id=b type=color style="left:140px;top:40px" list=l><input id=c type=color value=#123456 disabled style="left:240px;top:40px">
 <input id=d type=color value=#ff0000 style="left:340px;top:40px;color-scheme:dark"><input id=e type=color value=#abcdef style="left:440px;top:40px;width:120px;height:60px;border-radius:9px;padding:0;border:3px solid green">
@@ -129,6 +131,26 @@ const SUITES = { page: [
   ['a dark one', ['move 358 110', 'press', 'release', 'opens']],
   ['over a day of it', ['move 340 230']],
   ['left', ['key Escape']],
+], slides: [
+  // Each step ends where nothing moves any more: a held button turns after 600 ms and then every 300, and the thumb pulls the years to their end.
+  ['slides', []],
+  ['a calendar', ['move 119 30', 'press', 'release', 'opens']],
+  ['a key held', ['holds ArrowRight 150', 'wait 3000']],
+  ['and back', ['holds ArrowLeft 150', 'wait 3000']],
+  ['a button held', ['move 212 64', 'press', 'wait 750', 'release', 'move 300 500']],
+  ['the years', ['move 60 64', 'press', 'release', 'move 300 500']],
+  ['the thumb down', ['move 218 300', 'press', 'wait 1500', 'move 300 500']],
+  ['and let go', ['release']],
+  ['the thumb up', ['move 218 95', 'press', 'wait 1500', 'release', 'move 300 500']],
+  ['a month there', ['move 100 260', 'press', 'release', 'move 300 500']],
+  ['another year', ['move 60 64', 'press', 'release', 'move 100 252', 'press', 'release', 'move 300 500']],
+  ['the days again', ['key Escape']],
+  ['left', ['key Escape']],
+  // The sign has the focus, and the page the keys.
+  ['a key behind it', ['key Escape']],
+  ['months', ['move 589 30', 'press', 'release', 'opens']],
+  ['pulled', ['move 676 60', 'press', 'wait 1500', 'release', 'move 300 500']],
+  ['left without', ['key Escape']],
 ], colours: [
   ['colours', []],
   ['over a colour', ['move 60 52']],
@@ -243,11 +265,11 @@ const isApart = APART.includes(page);
 const asksChrome = async () => {
 said = new Map();
 const { send, pointer, corner, stop } = await chromeWindow(args.chrome, SIZE, FLAGS);
-const key = async (name) => {
+const key = async (name, held = 40) => {
   if (isApart) { for (const isDown of [true, false]) { await pointer.key(CODES[name], isDown); await nap(40); } return; }
   const typed = { key: name === 'Space' ? ' ' : name, code: codeOf(name), windowsVirtualKeyCode: KEYS[name] ?? 81 };
   await send('Input.dispatchKeyEvent', { type: TEXTS[name] ? 'keyDown' : 'rawKeyDown', ...typed, text: TEXTS[name] });
-  await nap(40);
+  await nap(held);
   await send('Input.dispatchKeyEvent', { type: 'keyUp', ...typed });
 };
 await pointer.move(0, 0);
@@ -279,6 +301,7 @@ for (const [name, acts] of steps) {
     if (kind === 'press' || kind === 'release') await pointer.button(1, kind === 'press');
     if (kind === 'wheel') { const of = Number(b) < 0 ? 4 : 5; await pointer.button(of, true); await pointer.button(of, false); }
     if (kind === 'key') await key(a);
+    if (kind === 'holds') for (let i = 0; i < Number(b); i++) { await key(a, 0); }
     if (kind === 'wait') await nap(Number(a));
     await nap(300);
   }
@@ -306,6 +329,7 @@ const dir = mkdtempSync(join(tmpdir(), 'pickers-')), script = join(dir, 'script'
 const moved = (act) => {
   const [kind, a, b] = act.split(' ');
   if (kind === 'move') return `move ${a} ${Number(b) + TOP}`;
+  if (kind === 'holds') return Array(Number(b)).fill(moved(`key ${a}`)).join('\n');
   if (kind !== 'key') return act;
   const text = { Enter: '\\r', Space: '\\s' }[a] ?? TEXTS[a] ?? '';
   return `key ${a === 'Space' ? '\\s' : a} ${codeOf(a)} ${KEYS[a]} ${text}`.trim();
@@ -345,7 +369,7 @@ for (const [i, [name, acts]] of steps.entries()) {
     // Whether a list is there, by a place below each field that only its list covers.
     const [theirs, ours] = [want, own].map((of) => [[160, 95], [330, 110], [470, 95], [160, 500]].map(([x, y]) => of.readUIntBE((y * SIZE[0] + x) * 3, 3) !== 0xeeeeff).join());
     rows.push([`${page}: ${name}`, theirs === ours, `lists: Chrome ${theirs}, host ${ours}`]);
-    if (args.pictures) save(i, want, own);
+    if (differs && args.pictures) save(i, want, own);
     continue;
   }
   rows.push([`${page}: ${name}`, differs === 0 || differs <= few && most <= little, `${differs} pixels differ, by at most ${most}${first ? `, from ${first} to ${last}` : ''}${covered.get(name) ? `; the host's picker came after ${waited.get(name)} ms, Chrome's within ${covered.get(name)[2]}` : ''}`]);

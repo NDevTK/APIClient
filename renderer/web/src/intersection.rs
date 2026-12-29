@@ -411,6 +411,11 @@ fn left_by(view: &View<'_>, asks: &Asks, r: Option<Ref<Node>>, known: &mut Left)
     left
 }
 
+/// What the window and all boxes around an element leave of it, or none where they leave nothing.
+pub fn left_around(view: &View<'_>, r: Ref<Node>) -> Option<Sides> {
+    Clips::default().left_around(view, r)
+}
+
 /// What the window and the boxes around leave of what is asked for, one box after the other while nothing moves.
 pub struct Clips {
     asks: Asks,

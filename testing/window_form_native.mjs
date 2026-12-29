@@ -6,7 +6,7 @@
 import { hostArguments } from './host_session.mjs';
 import { plainAndSecure } from './plain_and_secure.mjs';
 import { scripted } from './scripted_windows.mjs';
-import { TOP, click } from './window_places.mjs';
+import { IS_MAC, TOP, click, command } from './window_places.mjs';
 
 const args = hostArguments('window_form_native.mjs', ['host']);
 
@@ -45,7 +45,7 @@ told = origin;
 
 const press = (i) => [...click(150, TOP + i * 50 + 25), 'wait 700'];
 const SENDS = ['key Tab Tab 9', 'key Tab Tab 9', 'key Enter Enter 13'], ESCAPE = ['key Escape Escape 27', 'wait 300'];
-const BACK = ['wait 300', 'down Alt AltLeft 18', 'key ArrowLeft ArrowLeft 37', 'up Alt AltLeft 18'];
+const LEFT = 'key ArrowLeft ArrowLeft 37', BACK = ['wait 300', ...IS_MAC ? command(LEFT) : ['down Alt AltLeft 18', LEFT, 'up Alt AltLeft 18']];
 await step('the page is there', [], ['ready']);
 await step('a form is not sent before the person says so', press(0), [], ['POST http /post a=1']);
 await step('nor by Enter alone', ['key Enter Enter 13', 'wait 300'], [], ['POST http /post a=1']);

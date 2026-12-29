@@ -250,6 +250,9 @@ pub(crate) struct Requests {
     page: Option<Open>,
     /// Those of which it knows that they did not leave.
     unsent: Trail<Open>,
+    /// The last moment until which an agent computed while no answer came: none that is known later has one before it, or a path that is made again
+    /// would have it sooner than this one had.
+    passed: Option<f64>,
     pub given: Trail<Given>,
     pub count: u32,
 }
@@ -294,11 +297,7 @@ impl Network {
             heard: 0,
             behind: Behind::Nothing,
         };
-        Requests {
-            page: Some(page),
-            ..Requests::default()
-        }
-        .start()
+        Requests::start(Some(page))
     }
 
     /// The place of the entry for the request of a path, which asks at this moment and behind so many acts. Without them, none is asked that nobody asked yet.
@@ -336,24 +335,26 @@ impl Network {
         let (at, behind) = at?;
         let number = u32::try_from(self.entries.len()).expect("requests that are in memory");
         of.push(number);
+        // A method that nobody knows is none that a request could have, and such a one is not asked for.
+        let is_one = !sent.method.is_empty();
         self.entries.push(Entry {
             marks,
             heard: Vec::new(),
             sent: sent.clone(),
             before,
-            came: None,
+            came: (!is_one).then_some(Came::Unsent),
             load: Load::default(),
             at,
             asked: gone,
             waiting: Vec::new(),
         });
-        self.asks.push(Ask {
+        self.asks.extend(is_one.then_some(Ask {
             number,
             marks,
             sent,
             at,
             behind,
-        });
+        }));
         Some(number)
     }
 }
@@ -522,6 +523,11 @@ impl Explorer<'_> {
             self.says(here, asked, says, sent);
             return true;
         }
+        if asked.purpose == Use::Window {
+            // Behind a click that only a path makes, so no visit has its window open.
+            self.leaves_to(here, asked, &sent);
+            return true;
+        }
         let names = matches!(
             sent.destination,
             Destination::Style
@@ -578,6 +584,7 @@ impl Explorer<'_> {
         let marks = Marks::of(&here.way);
         let name = self.without_query(&sent);
         let behind = Behind::of(asked.purpose, sent.mode);
+        let is_script = sent.destination == Destination::Script;
         let at = self.pages.time_of(&self.world, asked.id);
         let since = self.since();
         // A document that a frame has by itself, as `srcdoc` and `data:` say it, is nothing of a server's, nor is what a page keeps.
@@ -606,10 +613,11 @@ impl Explorer<'_> {
                 .is_some_and(|called| called.instead.is_some());
             let is_calls = is_of_a_script(asked.purpose) && (is_new || !is_placed);
             if is_calls || is_new && asked.purpose.runs() {
-                self.has_asked(here);
+                self.has_asked(here, is_new);
             }
             self.asked_new += u64::from(is_new && is_of_a_script(asked.purpose));
             here.brings |= is_new;
+            here.rank.loads |= is_new && is_script;
         }
         if let Some(entry) = entry {
             if names {
@@ -733,18 +741,26 @@ impl Explorer<'_> {
         true
     }
 
+    /// Says the request of a navigation, whose answer the page hears nothing of. Whether the path is there for all it does, and not for one request.
+    fn leaves_to(&mut self, here: &mut Here, asked: Asked, sent: &Sent) -> bool {
+        if here.way.composing.of.is_some() {
+            self.comes_to(here, asked);
+            return false;
+        }
+        if leaves(sent) && !here.is_made_again() {
+            self.assumes(here);
+            here.brings |= self.record(here, asked, None);
+        }
+        true
+    }
+
     /// The page goes to another document. The path goes on as long as it has work, as a page does until the other one is there.
     pub(crate) fn leaves(&mut self, here: &mut Here, to: Leaves, is_visit: bool) {
         let left = match to {
             Leaves::To(asked) => {
                 let sent = self.pages.sent(&self.world, asked);
-                if here.way.composing.of.is_some() {
-                    self.comes_to(here, asked);
+                if !self.leaves_to(here, asked, &sent) {
                     return;
-                }
-                if leaves(&sent) && !here.is_made_again() {
-                    self.assumes(here);
-                    here.brings |= self.record(here, asked, None);
                 }
                 Left::To {
                     sent: Box::new(sent),
@@ -843,6 +859,7 @@ impl Explorer<'_> {
             false => had.or_else(|| self.next_answer(here)),
         };
         let Some(given) = next.filter(|given| given.at <= until) else {
+            here.way.requests.passed = Some(until);
             return;
         };
         match had {
@@ -857,7 +874,7 @@ impl Explorer<'_> {
         let is_composing = here.way.composing.of.is_some();
         let of = &mut here.way.requests;
         let entries = &self.network.entries;
-        let mut unsent = of.unsent.clone();
+        let (mut unsent, passed) = (of.unsent.clone(), of.passed);
         let mut next: Option<Given> = None;
         of.open.retain(|open| {
             let of = &entries[open.entry as usize];
@@ -865,6 +882,7 @@ impl Explorer<'_> {
                 let now = self.pages.time_of(&self.world, open.id);
                 let came = open.at + took;
                 let at = came.max(now);
+                let at = passed.map_or(at, |passed| at.max(passed.next_up()));
                 if next.is_none_or(|next| came < next.came) {
                     let is_none = false;
                     next = Some(Given {
@@ -1166,12 +1184,17 @@ impl Network {
 
 impl Requests {
     /// What the same path knew as it began.
-    pub fn start(&self) -> Requests {
+    /// `page`: see [`Requests::page`].
+    pub fn start(page: Option<Open>) -> Requests {
         Requests {
-            page: self.page,
-            open: self.page.into_iter().collect(),
+            page,
+            open: page.into_iter().collect(),
             ..Requests::default()
         }
+    }
+
+    pub fn page(&self) -> Option<Open> {
+        self.page
     }
 
     /// Whether the request of this number may have an answer to come.

@@ -352,9 +352,10 @@ impl Elements for States<'_> {
             // Chrome 159 counts elements of HTML alone.
             State::ReadOnly => self.mem.get(r).name().is_html() && !self.is_read_write(r),
             // §4.16.3: a shadow host has the focus of what is in its shadow tree.
-            State::Focus => focus::is(self.mem, r),
+            State::Focus => focus::is(self.mem, r) && !self.has_focus_on_sign(r),
             State::FocusVisible => {
-                focus::is_visible(self.mem, self.mem.get(r).owner()) && focus::is(self.mem, r)
+                let is_seen = focus::is_visible(self.mem, self.mem.get(r).owner());
+                is_seen && focus::is(self.mem, r) && !self.has_focus_on_sign(r)
             }
             State::FocusWithin => focus::is_within(self.store, self.mem, r),
             // As in Chrome 159 a disabled control is `:hover`, and a label's control is neither with it.

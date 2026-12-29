@@ -11,7 +11,6 @@ use renderer_css::compute::Environment;
 use renderer_css::counter_style::CounterStyles;
 use renderer_css::media::Machine;
 use renderer_css::pseudo::Element as Pseudo;
-use renderer_css::recalc::Told;
 use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{Rules, Used};
 use renderer_css::scopes::Scopes;
@@ -233,7 +232,7 @@ impl Styled<'_> {
             let step = self.resolver.follow(&mut self.maker, self.rules, of, work);
             assert!(step.is_ready(), "it rests with work left");
             let told = self.resolver.take_told();
-            boxes.changed_in((store, mem), asked.of, told.map(Told::all).as_deref());
+            boxes.changed_in((store, mem), asked.of, told.as_deref());
             let mut builder = Builder::inside(mem, boxes.clone(), asked.of, asked.id, asked.size);
             while builder
                 .step(self, contents, &mut Work::new(piece))

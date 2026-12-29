@@ -29,7 +29,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 /// What a rule asks, each with a declaration that nothing else has.
-const SELECTORS: [&str; 106] = [
+const SELECTORS: [&str; 96] = [
     ".a:has(.b) .c",
     ".b:has(> .c) + *",
     "p:is(:where(.a):has(.c) *)",
@@ -126,25 +126,13 @@ const SELECTORS: [&str; 106] = [
     ".b:has(~ fieldset .b) ~ *",
     ":has(~ .c) + * > *",
     "p:has(+ ul .c) ~ fieldset",
-    ":hover",
-    ".a:hover",
-    ".b:hover > .c",
-    "p:not(:hover) + *",
-    ":hover ~ .b span",
-    "div:hover::before",
-    ".b:is(:hover, .a) .c",
-    "li:hover:first-child *",
-    "div:has(li:hover) .b",
-    "p:has(+ :hover)",
 ];
 
-/// One of so many of the rules, so that one does not hide that another was not asked again. `goes_up`: also those by which one goes by what is
-/// in it or beside it.
-fn sheet(random: &mut Random, of: usize, goes_up: bool) -> String {
+/// One of so many of the rules, so that one does not hide that another was not asked again.
+fn sheet(random: &mut Random, of: usize) -> String {
     let mut css = String::new();
     for (i, selector) in SELECTORS.iter().enumerate() {
-        let is_up = selector.contains(":has") || selector.contains(" of ");
-        if random.below(of) != 0 || is_up && !goes_up {
+        if random.below(of) != 0 {
             continue;
         }
         // Some go on to what is in the element, some do not.
@@ -205,8 +193,7 @@ fn is_same(one: &Style, other: &Style) -> bool {
 fn styles_follow_changes() {
     for seed in 1..=40 {
         let mut random = Random::new(seed);
-        let goes_up = seed % 3 != 0;
-        let css = sheet(&mut random, 3, goes_up);
+        let css = sheet(&mut random, 3);
         let mut page = Page::parse(&change::html());
         let used = |origin, sheet| Used::whole(origin, sheet, None);
         let read = |page: &Page, css: &str| {
@@ -235,27 +222,18 @@ fn styles_follow_changes() {
             let nodes = Changes::told(&page.world.mem, page.document, seen);
             seen = Changes::count(&page.world.mem, page.document);
             let asks = rules.asks(page.store.name("style"));
-            let all = |is: &dyn Fn(Change) -> bool| -> Vec<Ref<Node>> {
-                let all = nodes.iter().filter(|(_, what)| is(*what));
-                all.map(|(r, _)| *r).collect()
-            };
-            let (own, over) = (
-                all(&|of| of == Change::Style),
-                all(&|of| of == Change::Pointed),
-            );
-            resolver.changed(all(&|of| matches!(of, Change::State | Change::Tree)));
-            match asks {
-                true => resolver.changed(own),
-                false => resolver.restyled(own),
-            }
-            resolver.pointed((&page.store, &page.world.mem), &rules, page.document, over);
+            let nodes = nodes.into_iter();
+            let (own, others): (Vec<_>, Vec<_>) =
+                nodes.partition(|(_, what)| *what == Change::Style && !asks);
+            resolver.changed(others.into_iter().map(|(r, _)| r));
+            resolver.restyled(own.into_iter().map(|(r, _)| r));
             // A sheet comes, goes, or takes the place of another, be it before one that is there.
             if random.below(5) == 0 {
                 let at = 1 + random.below(sheets.len());
                 let goes =
                     usize::from(sheets.len() > 2 && at < sheets.len() && random.below(2) == 0);
                 let new = (goes == 0 || random.below(3) == 0)
-                    .then(|| read(&page, &sheet(&mut random, 20, goes_up)));
+                    .then(|| read(&page, &sheet(&mut random, 20)));
                 sheets.splice(at..at + goes, new);
                 let machine = Machine::default();
                 let new = Arc::new(Rules::after(rules.document(), &sheets, &machine));
@@ -376,7 +354,7 @@ fn a_container_reaches_who_asks_for_it() {
     resolver.resize(elements[4], Some([Some(100.0), None]));
     let row = (&mut maker, &mut resolver);
     let new = styles(&page, &rules, row, &elements, u32::MAX);
-    let told = resolver.take_told().expect("few").all();
+    let told = resolver.take_told().expect("few");
     let is_told: Vec<bool> = elements.iter().map(|r| told.contains(r)).collect();
     let is_one = |at: usize| (5..9).contains(&at);
     assert_eq!(is_told, (0..elements.len()).map(is_one).collect::<Vec<_>>());
@@ -425,7 +403,7 @@ fn a_change_costs_what_it_reaches() {
         let mut work = Work::new(u32::MAX);
         let done = resolver.follow(&mut maker, &rules, of, &mut work);
         assert!(done.is_ready());
-        let mut told = resolver.take_told().expect("few").all();
+        let mut told = resolver.take_told().expect("few");
         let mut seen = std::collections::HashSet::new();
         told.retain(|r| seen.insert(*r));
         assert_eq!(told, others);
@@ -574,7 +552,7 @@ fn a_sheet_costs_whom_it_reaches() {
         let done = resolver.follow(&mut maker, &rules, of, &mut Work::new(u32::MAX));
         assert!(done.is_ready());
         assert_eq!(resolver.take_counts()[0], 1);
-        let told = resolver.take_told().expect("few").all();
+        let told = resolver.take_told().expect("few");
         assert_eq!(told, [page.elements()[3]]);
     }
 }

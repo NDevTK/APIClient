@@ -119,9 +119,6 @@ record! {
     /// tree is not part of a world, so it remembers the number of the change it was derived at, and asks for those since.
     pub struct Changes = 19 {
         gap: u16,
-        /// How many nodes the document had, and what `rows` was as they were counted: see `Changes::nodes`.
-        nodes: u32,
-        counted: u32,
         gap_before_log: u32,
         count: u32,
         /// How many of the changes were of children, attributes or text.
@@ -147,45 +144,29 @@ record! {
     }
 }
 
-/// What changed of a node.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+/// What changed of a node. Of several changes the last of these counts.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Change {
-    /// Nothing but its `style` attribute: see `is_of_style`.
+    /// Nothing but what its own style has beside the rules: see `is_of_style`.
     Style,
     /// A state of it, or what was loaded for it.
     State,
     /// Its children, its attributes or its text.
     Tree,
-    /// Whether the pointer is over it or presses it, which nothing goes by but selectors and what a control is drawn as.
-    Pointed,
-    /// What its animations make of its style, which no selector sees.
-    Animated,
 }
 
 impl Change {
     fn of_word(word: u64) -> Change {
-        match word & 7 {
+        match word & 3 {
             0 => Change::Style,
             1 => Change::State,
-            2 => Change::Tree,
-            3 => Change::Pointed,
-            _ => Change::Animated,
-        }
-    }
-
-    /// What of these says enough for both.
-    fn with(self, other: Change) -> Change {
-        match (self, other) {
-            (a, b) if a == b => a,
-            (Change::Tree, _) | (_, Change::Tree) => Change::Tree,
-            (Change::Style, Change::Animated) | (Change::Animated, Change::Style) => Change::Style,
-            _ => Change::State,
+            _ => Change::Tree,
         }
     }
 
     /// The word of an entry of the log.
     fn word(self, number: u32) -> u64 {
-        u64::from(number) << 3 | self as u64
+        u64::from(number) << 2 | self as u64
     }
 }
 
@@ -1488,23 +1469,6 @@ impl Changes {
         state(mem.get(document).own_cell(cell::CHANGES))
     }
 
-    /// How many nodes the document has, with those of its shadow trees, which `count` goes over where children changed since that was asked last.
-    pub fn nodes(
-        mem: &mut Mem,
-        document: Ref<Node>,
-        count: impl FnOnce(&Mem, Ref<Node>) -> u32,
-    ) -> u32 {
-        let r = Changes::of(mem, document);
-        let own = mem.get(r);
-        if own.nodes != 0 && own.counted == own.rows {
-            return own.nodes;
-        }
-        let nodes = count(mem, document);
-        let own = mem.edit(r);
-        (own.nodes, own.counted) = (nodes, own.rows);
-        nodes
-    }
-
     /// See [`observe::watch`].
     pub fn watch(mem: &Mem, document: Ref<Node>) -> Ref<Watch> {
         mem.get(Changes::of(mem, document)).watch
@@ -1518,11 +1482,6 @@ impl Changes {
     /// Notes that a state of `r` changed, or that what it shows was loaded.
     pub fn note(mem: &mut Mem, r: Ref<Node>) {
         Changes::note_as(mem, r, Change::State);
-    }
-
-    /// Notes that the pointer came over `r` or left it, or that it is pressed there or no more.
-    pub fn note_pointed(mem: &mut Mem, r: Ref<Node>) {
-        Changes::note_as(mem, r, Change::Pointed);
     }
 
     fn note_as(mem: &mut Mem, r: Ref<Node>, what: Change) {
@@ -1543,12 +1502,8 @@ impl Changes {
         mem.edit(changes).merged = merged;
     }
 
-    /// Notes that the animations of `r` make another style of it.
-    pub fn note_animated(mem: &mut Mem, r: Ref<Node>) {
-        Changes::note_as(mem, r, Change::Animated);
-    }
-
-    /// The last change, which was of `r`, was of its `style` attribute alone: no selector may see it but by the name of that attribute.
+    /// The last change, which was of `r`, was of its `style` attribute or of its animations alone: no selector may see it but by the name of
+    /// that attribute.
     pub fn is_of_style(mem: &mut Mem, r: Ref<Node>) {
         let changes = Changes::of(mem, mem.get(r).owner());
         let of = mem.edit(changes);
@@ -1582,7 +1537,7 @@ impl Changes {
         let at = log.len().checked_sub(2 * (behind + 1))?;
         let [node, number] = [at, at + 1].map(|at| log.get(mem, at).expect("inside the log"));
         let what = Change::of_word(number);
-        Some((Ref::of_number(node), (number >> 3) as u32, what))
+        Some((Ref::of_number(node), (number >> 2) as u32, what))
     }
 
     fn put(mem: &mut Mem, changes: Ref<Changes>, (r, number, what): (Ref<Node>, u32, Change)) {
@@ -1729,7 +1684,7 @@ impl Changes {
             match at.entry(r) {
                 Entry::Occupied(at) => {
                     let known = &mut all[*at.get()].1;
-                    *known = what.with(*known);
+                    *known = what.max(*known);
                 }
                 Entry::Vacant(new) => {
                     new.insert(all.len());

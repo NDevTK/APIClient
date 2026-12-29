@@ -4,7 +4,7 @@
 mod ahem;
 
 use renderer_solver::record::{Record, Run, Runs};
-use renderer_solver::{Answer, Came, Explorer, Visit, Waits};
+use renderer_solver::{Answer, Came, Explorer, Reply, Visit, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -47,6 +47,7 @@ fn run(ceiling: usize, script: &str) -> Vec<Record> {
             break;
         }
         for ask in asks {
+            assert_ne!(ask.sent.method, "", "nobody can send {}", ask.sent.address);
             explorer.came(ask.number, Came::Unsent);
         }
     }
@@ -184,6 +185,69 @@ fn one_that_asks_leads_to_those_beside_it() {
     assert!(called < 1500, "{called} of 4,030 functions were called");
 }
 
+/// The turn in which each address is asked for that has `/far`, where a call loads this module and nothing else is answered.
+fn asked_behind(markup: &str, far: &str) -> Vec<(u32, String)> {
+    let store = renderer_page::asked_store();
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    let mut all = Vec::new();
+    for turn in 0..4000 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            let url = ask.sent.address.clone();
+            let reply = || Reply {
+                status: 200,
+                body: far.into(),
+                url: url.clone(),
+                headers: vec![("content-type".to_owned(), "text/javascript".to_owned())],
+                ..Reply::default()
+            };
+            let came = match url.ends_with("/far.js") {
+                true => Came::Answer {
+                    answer: Answer::Reply(reply()),
+                    took: 1.0,
+                },
+                false => Came::Unsent,
+            };
+            explorer.came(ask.number, came);
+            if url.contains("/far") {
+                all.push((turn, url));
+            }
+        }
+    }
+    all
+}
+
+/// A path that asked for a script which no other had goes on until that has run: what it brings is code that nobody knew.
+#[test]
+fn a_script_that_is_on_its_way_goes_first() {
+    let other =
+        |i| format!("id => {{ let n; for (n = 0; n < 700; n++); fetch('near/{i}/' + id); }}");
+    let others: Vec<String> = (0..600).map(other).collect();
+    let markup = format!(
+        "<!doctype html><script>const load = async () => {{ await import('/far.js'); }}; const kept = [{}];</script>",
+        others.join(",\n")
+    );
+    let far = "let n; for (n = 0; n < 30000; n++); fetch('/far/');";
+    let all = asked_behind(&markup, far);
+    let [(loaded, _), (ran, _)] = &all[..] else {
+        panic!("{all:?}");
+    };
+    // It has every other turn, and needs some 240.
+    assert!(ran - loaded < 1000, "{all:?}");
+}
+
+/// A function that a call loads stands in the page's table of modules, which is older than the call, and is called as one of the page's own is.
+#[test]
+fn what_a_call_loads_is_called() {
+    let markup = "<!doctype html><script>const load = async () => { return await import('/far.js'); }; const other = id => fetch('near/' + id);</script>";
+    // It has more than one turn, and each begins with the world forked.
+    let far = "let n; for (n = 0; n < 30000; n++); const send = id => fetch('/far/' + id); export { send };";
+    let all = asked_behind(markup, far);
+    let has_called = all.iter().any(|(_, url)| url.contains("/far/"));
+    assert!(has_called, "{all:?}");
+}
+
 /// A text that is tried for an arm which has none may lead a call to wait for what the page asked before it, of which no answer came yet.
 #[test]
 fn a_call_that_waits_for_the_page_s_request_is_over() {
@@ -318,7 +382,7 @@ fn a_body_of_json_is_there() {
 /// What is said of a request does not go through the whole path that makes it, which a build with checks counts.
 #[test]
 fn a_path_of_many_requests_is_not_walked_at_each() {
-    let script = "const each = all => all.map(id => fetch('each/' + id));";
+    let script = "const each = all => all.map((id, i) => fetch('each/' + i + '/' + id));";
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
@@ -406,7 +470,9 @@ fn a_hole_has_what_may_stand_there() {
             tables: () => fetch('tables'),
             find: (q, limit) => fetch('rows?q=' + q + (limit === undefined ? '' : '&limit=' + limit)),
             sorts: (page, { order = 'desc' }) => fetch(`rows?order=${order}`),
-        };";
+            touch: () => { if (window.none) client.push(7, { method: 'PATCH' }); },
+        };
+        window.client = { push: (id, options) => fetch('push/' + id, { method: options.method }) };";
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&[("location.href", ADDRESS)]));
@@ -458,6 +524,7 @@ fn a_hole_has_what_may_stand_there() {
         "folders/{}/update: My folder (as in POST folders/new)",
         "folders/{}/update: folder-id (listed by GET folders/)",
         "folders/{}/update: parent-id (of the server)",
+        "push/{}: PATCH (a call of push)",
         "rows?order={}: desc (as in GET rows, or left out)",
         "rows?q={}&limit={}: 1 (made up, or left out)",
         "rows?q={}&limit={}: text (made up)",
@@ -509,6 +576,105 @@ fn no_member_is_a_function() {
         window.send = data => { if (is(data.pipe) || !is(data.append) && 'symbol' == typeof data) fetch('stream'); else fetch('send'); };";
     let all = all_parts(script).into_iter().map(|[_, to, _]| to);
     assert_eq!(all.collect::<Vec<_>>(), [format!("{ADDRESS}send")]);
+}
+
+/// What a function that nothing in the page called is given has functions as well as values. The one that it has as `fetch` is the browser's, as
+/// SvelteKit gives it to each `load` of a route, and any other gives what nobody knows, the same for the same.
+#[test]
+fn an_argument_has_functions() {
+    let script = "window.load = async ({ fetch: send, url, params, parent }) => {
+        const { user } = await parent(), sort = url.searchParams.get('sort') ?? 'alpha', query = ['sort=' + encodeURIComponent(sort), 'by=' + url.searchParams.get('by')];
+        await send('user/' + user.id);
+        await send(new Request('/things/' + params.id + '?' + query.join('&'), { method: 'PUT' })); };";
+    let mut all = records(script);
+    all.retain(|of| !of.contains("alpha"));
+    let expected = [
+        "a function: GET user/{}",
+        "a function: PUT https://a.test/things/{}?sort={}&by={}",
+    ];
+    assert_eq!(all, expected);
+}
+
+/// How many a list has that the page joins is no fact of the API: a request that has them is said for one, for two and for no more.
+#[test]
+fn a_list_of_any_length_is_one_request() {
+    let script = "window.show = ids => { const all = []; for (const id of ids) all.push(encodeURIComponent(id.name)); fetch('things/' + all.join(',')); };";
+    let expected = ["things/", "things/{}", "things/{},{}"];
+    let expected = expected.map(|of| format!("a function: GET {of}"));
+    assert_eq!(records(script), expected);
+}
+
+/// A method that is a member of what nobody gave is not known, whatever the page does with its letters, and what the page has where there is none is.
+#[test]
+fn a_method_that_nobody_gave_is_not_known() {
+    let script = "window.api = {
+        opens(o) { const x = new XMLHttpRequest(); x.open((o.method || 'put').toUpperCase(), 'one/' + o.id); x.send(); },
+        fetches(o) { fetch('two/' + o.id, { method: o.method || 'post' }).then(() => fetch('behind')); } };";
+    let all = [
+        "fetches: GET behind",
+        "fetches: POST two/{}",
+        "fetches: {} two/{}",
+        "opens: PUT one/{}",
+        "opens: {} one/{}",
+    ];
+    assert_eq!(records(script), all);
+}
+
+/// What a page writes in the place of an object that JSON has no text for is no value of what nobody gave, by whatever it takes that for a window.
+#[test]
+fn an_argument_is_no_window_in_a_message() {
+    let of_window = [
+        "o && o.document && o.location && o.alert && o.setInterval",
+        "o && o.window === o",
+    ];
+    for of_window in of_window {
+        let script = format!("const isWindow = o => {of_window};
+            const write = (key, value) => isWindow(value) ? '$WINDOW' : value && value.$evalAsync && value.$watch ? '$SCOPE' : value;
+            window.api = {{ send(of, next) {{
+                fetch('offer?next=' + JSON.stringify(next, write), {{ method: 'POST', body: JSON.stringify({{ zip: of.zip, kind: 'a' }}, write) }}); }} }};");
+        let all = all_parts(&script);
+        assert!(!all.is_empty(), "{of_window}");
+        for part in all.iter().flatten() {
+            let names = ["$", "document", "window"];
+            assert!(!names.iter().any(|name| part.contains(name)), "{all:?}");
+        }
+        let [zip, next] = [r#"{"zip":{},"kind":"a"}"#, "offer?next={}"];
+        assert!(
+            all.iter().any(|of| of[1].ends_with(next) && of[2] == zip),
+            "{all:?}"
+        );
+    }
+}
+
+/// What a function that nobody called makes a text of is one, or what has a text of its own, and no object whose text says nothing.
+#[test]
+fn an_argument_that_is_joined_is_a_text() {
+    let script = "window.show = o => { fetch('five/' + o + '?m=' + o.mode); };";
+    let all = records(script);
+    assert!(all.contains(&"a function: GET five/{}?m={}".to_owned()));
+    assert!(all.iter().all(|of| !of.contains("bject")), "{all:?}");
+}
+
+/// The names of what a message has beside the members that the page reads are nobody's: a request with all that it has is said for one without any and for
+/// one that has more, and names none.
+#[test]
+fn members_that_nobody_named_are_none_of_a_request() {
+    let script = "window.onmessage = ({ data }) => { if (data.kind) fetch('all', { method: 'POST', body: JSON.stringify(data) }); };";
+    let all = all_parts(script).into_iter().map(|[_, _, body]| body);
+    let mut all: Vec<String> = all.collect();
+    all.sort();
+    // The second has more, and the third is that of the call by nobody.
+    assert_eq!(all, [r#"{"kind":{}}"#, r#"{"kind":{}}"#, "{}"]);
+}
+
+/// What a text begins with decides for each of the unknown what is behind it: whether it is one, and what its first unit is.
+#[test]
+fn the_page_s_own_units_say_what_a_text_begins_with() {
+    let script =
+        "window.show = page => { let query = 'page=' + encodeURIComponent(page) + '&all=1';
+        if (query.startsWith('?')) query = query.substring(1);
+        fetch(query ? 'things?' + query : 'things'); };";
+    assert_eq!(records(script), ["a function: GET things?page={}&all=1"]);
 }
 
 fn all_parts(script: &str) -> Vec<[String; 3]> {
@@ -597,14 +763,15 @@ fn what_a_caller_gives_leaves_the_address_as_it_is() {
         window.api = { all: (more = {}) => send({ path: 'api/v1/all', method: 'GET', format: 'json', ...more }),
             one: (id, more = {}) => send({ path: `api/v1/one/${id}`, method: 'POST', ...more }) };";
     let all = all_parts(script);
-    let first: Vec<_> = all
+    let mut first: Vec<_> = all
         .iter()
         .take(2)
         .map(|[method, to, _]| (&method[..], &to[..]))
         .collect();
+    first.sort_unstable();
     let expected = [
-        ("POST", "https://a.test/p/api/v1/one/{}"),
         ("GET", "https://a.test/p/api/v1/all"),
+        ("POST", "https://a.test/p/api/v1/one/{}"),
     ];
     assert_eq!(first, expected);
 }
@@ -648,4 +815,55 @@ fn a_call_that_waits_for_ever_ends_beside_answers_of_the_page() {
     assert!(!explorer.called.is_empty());
     assert!(explorer.counts.proven > 0);
     assert_eq!(explorer.records.len(), 0);
+}
+
+/// How many turns it took until so many addresses were asked for, by a page of `count` functions of which `of` says the text.
+fn turns_until(count: u32, of: impl Fn(u32) -> String, before: &str, addresses: usize) -> u32 {
+    let functions: Vec<String> = (0..count)
+        .map(|i| format!("const f{i} = {};", of(i)))
+        .collect();
+    let script = format!("{before} {}", functions.join("\n"));
+    let store = renderer_page::asked_store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+    let mut turns = 0;
+    let mut asked = std::collections::BTreeSet::new();
+    while asked.len() < addresses {
+        let waits = explorer.turn(1000);
+        assert!(!matches!(waits, Waits::Nothing), "{} asked", asked.len());
+        turns += 1;
+        asked.extend(explorer.records.drain(..).map(|of| spelled(&of)));
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    turns
+}
+
+const CLIENT: &str = "const client = { get: n => fetch(String.fromCharCode(97 + n % 26) + n) };";
+
+/// Where one led to a request, those that read what it reads are called before the others, though nothing in their text is an address.
+#[test]
+fn who_reads_what_one_reads_that_asked_is_next() {
+    let of = |i: u32| match i % 41 {
+        20 => format!("() => client.get({i})"),
+        _ => format!("a => [a, {i}]"),
+    };
+    let turns = turns_until(1600, of, CLIENT, 39);
+    assert!(turns < 300, "{turns} turns");
+}
+
+/// Of two ways to a server the one whose readers all ask for the same is behind the other once that is known.
+#[test]
+fn who_asks_for_the_same_again_waits() {
+    let of = |i: u32| match i % 40 {
+        20 => format!("() => other.get({i})"),
+        0..20 => "() => client.get(0)".to_owned(),
+        _ => format!("a => [a, {i}]"),
+    };
+    let other = CLIENT.replace("client", "other");
+    let before = format!("{CLIENT} {other} client.get(0);");
+    let turns = turns_until(1600, of, &before, 40);
+    assert!(turns < 300, "{turns} turns");
 }

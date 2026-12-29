@@ -8,7 +8,6 @@ use renderer_layout::style::{
     Collapse, Family, Float, Font as Asked, Length, LineHeight, TextAlign, TextStyle,
 };
 use renderer_layout::unit::LayoutUnit;
-use std::sync::Arc;
 use unicode::segment::Kind;
 
 const AHEM: &[u8] = include_bytes!("../../layout/tests/Ahem.ttf");
@@ -28,8 +27,7 @@ fn style(families: &[&str]) -> TextStyle {
             is_optical: true,
             axes: Vec::new(),
             features: Vec::new(),
-        }
-        .into(),
+        },
         line_height: LineHeight::Normal,
         letter_spacing: Float::of(1.0),
         word_spacing: Float::of(3.0),
@@ -234,7 +232,7 @@ fn a_kept_shape_is_that_of_its_text_alone() {
     let text = units("a bc d\u{5D0}\u{5D1} a bc");
     let (narrow, mut wide, mut large) = (style(&["Ahem"]), style(&["Ahem"]), style(&["Ahem"]));
     wide.letter_spacing = Float::of(7.0);
-    Arc::make_mut(&mut large.font).size = Float::of(31.0);
+    large.font.size = Float::of(31.0);
     let mut kept = ready(&narrow, &text);
     let ranges = [
         (0..4, false),

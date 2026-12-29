@@ -214,9 +214,8 @@ pub fn is_looked(mem: &mut Mem, document: Ref<Node>) {
     of.looked = of.laid;
 }
 
-/// `note` noted a change of the node.
-fn noted(mem: &mut Mem, r: Ref<Node>, note: fn(&mut Mem, Ref<Node>)) {
-    note(mem, r);
+fn note(mem: &mut Mem, r: Ref<Node>) {
+    Changes::note(mem, r);
     let document = mem.get(r).owner();
     let of = edit(mem, document);
     of.noted = of.noted.wrapping_add(1);
@@ -280,7 +279,7 @@ fn tell(store: &Store, mem: &mut Mem, old: Option<Ref<Node>>, new: Option<Ref<No
         only.copied().collect::<Vec<_>>()
     };
     for r in [differ(&old, &new), differ(&new, &old)].concat() {
-        noted(mem, r, Changes::note_pointed);
+        note(mem, r);
     }
 }
 
@@ -297,7 +296,7 @@ pub fn set_over_part(mem: &mut Mem, document: Ref<Node>, part: u32) {
     if std::mem::replace(&mut of.over_part, part) != part
         && let Some(over) = over
     {
-        noted(mem, over, Changes::note);
+        note(mem, over);
     }
 }
 

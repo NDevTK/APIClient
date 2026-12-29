@@ -1447,11 +1447,6 @@ fn transitions_and_animations_go_and_are_told_of_as_in_chrome() {
 }
 
 #[test]
-fn what_moves_leaves_a_control_the_look_that_the_page_gave_it() {
-    check("animated-look");
-}
-
-#[test]
 fn a_script_animates_as_in_chrome() {
     check("web-animations");
 }
@@ -1464,6 +1459,11 @@ fn no_frame_comes_before_the_sheets_of_the_head() {
 #[test]
 fn shadow_trees_and_frames_animate_as_in_chrome() {
     check("animations-in-trees");
+}
+
+#[test]
+fn animations_are_listed_by_their_elements_in_all_trees() {
+    check("animations-in-order");
 }
 
 #[test]
@@ -1885,20 +1885,6 @@ fn a_page_hears_which_picture_is_the_largest() {
 #[test]
 fn a_page_hears_which_boxes_moved() {
     check("layout-shifts");
-}
-
-#[test]
-fn a_page_hears_which_boxes_moved_in_one_that_stands_as_it_did() {
-    check("layout-shifts-lines");
-}
-
-#[test]
-fn a_page_hears_which_boxes_moved_while_they_were_transparent() {
-    const APART: Apart = &[(
-        "it moves as it comes, one in it: 0.00061 l [0 0 300 20 > 0 60 300 20]",
-        "Chrome 159 has a box with a layer of its own be known on where one around it is wholly transparent",
-    )];
-    check_apart("layout-shifts-clear", &MODES, APART);
 }
 
 #[test]

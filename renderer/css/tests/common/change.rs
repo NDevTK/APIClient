@@ -2,10 +2,9 @@
 
 use super::page::Page;
 use super::random::Random;
-use renderer_dom::{Kind, Node, QName, Tree, attributes, focus, node, pointed};
+use renderer_dom::{Kind, Node, QName, Tree, attributes, focus, node};
 use renderer_heap::Mem;
 use renderer_heap::Ref;
-use renderer_js::store::Store;
 use renderer_js::text;
 
 const TAGS: [&str; 9] = [
@@ -25,12 +24,9 @@ pub fn html() -> String {
     format!("<!doctype html><body>{row}")
 }
 
-/// One leaves its place, and the focus with it where that is in it: HTML §6.6.4 "focus fixup". The pointer is over nothing where it was in it.
-fn goes(store: &Store, mem: &mut Mem, r: Ref<Node>) {
+/// One leaves its place, and the focus with it where that is in it: HTML §6.6.4 "focus fixup".
+fn goes(mem: &mut Mem, r: Ref<Node>) {
     let document = mem.get(r).owner();
-    if pointed::is_around(store, mem, r, pointed::over(mem, document)) {
-        pointed::set_over(store, mem, document, None);
-    }
     let has_focus = focus::leaves_with(mem, r);
     node::remove(mem, r);
     if has_focus {
@@ -49,7 +45,7 @@ pub fn change(page: &mut Page, random: &mut Random, outside: &mut Vec<Ref<Node>>
     let within = |mem: &renderer_heap::Mem, r: Ref<Node>, other: Ref<Node>| {
         std::iter::successors(Some(other), |r| mem.get(*r).parent().some()).any(|at| at == r)
     };
-    match random.below(14) {
+    match random.below(13) {
         0..=5 => {
             let (name, values): (&str, &[&str]) = random.of(&[
                 ("class", &["a", "b", "c", "a b", "b c", "a b c", ""][..]),
@@ -61,10 +57,6 @@ pub fn change(page: &mut Page, random: &mut Random, outside: &mut Vec<Ref<Node>>
                 ("disabled", &[""][..]),
                 ("title", &["t", "u"][..]),
                 ("style", &["top: 1px", "font-size: 2em", "--v1: 7"][..]),
-                (
-                    "style",
-                    &["color: red", "opacity: 0.5; color: blue", ""][..],
-                ),
             ]);
             let value = text::of_str(mem, random.of(values));
             let name = QName::plain(store.name(name));
@@ -91,7 +83,7 @@ pub fn change(page: &mut Page, random: &mut Random, outside: &mut Vec<Ref<Node>>
                 node::element(store, mem, document, name, Ref::NONE, 0)
             });
             if mem.get(new).parent().some().is_some() {
-                goes(store, mem, new);
+                goes(mem, new);
             }
             let kids: Vec<_> = node::children(mem, r).collect();
             let before = match random.below(kids.len() + 1) {
@@ -102,7 +94,7 @@ pub fn change(page: &mut Page, random: &mut Random, outside: &mut Vec<Ref<Node>>
             "one goes in".into()
         }
         8..=9 if !elements[..3].contains(&r) => {
-            goes(store, mem, r);
+            goes(mem, r);
             outside.push(r);
             "one goes out".into()
         }
@@ -115,12 +107,6 @@ pub fn change(page: &mut Page, random: &mut Random, outside: &mut Vec<Ref<Node>>
                 false,
             );
             "the focus".into()
-        }
-        13 => {
-            let document = mem.get(r).owner();
-            let over = (random.below(4) != 0).then_some(r);
-            pointed::set_over(store, mem, document, over);
-            "the pointer".into()
         }
         _ => {
             if let Some(text) = mem.get(r).first().some()

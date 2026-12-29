@@ -108,7 +108,7 @@ const FEATURES: Features = {
 };
 
 /// What the queries are asked of.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, Debug)]
 pub struct Machine {
     /// In CSS pixels.
     pub viewport: [f64; 2],

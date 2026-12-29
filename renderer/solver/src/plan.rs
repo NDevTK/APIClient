@@ -179,6 +179,7 @@ impl Plan {
         let part = *self.left.last().expect("a plan that is not at its end");
         let source = source(of, self.source);
         let mut questions = Vec::new();
+        let mut lengths: Vec<(Vec<Stage>, u32, u32)> = Vec::new();
         let is_asked = |fact: &&Rc<Fact>| self.only.is_none() || fact.number.is_none();
         let facts = source.facts.iter().filter(is_asked);
         for fact in facts.chain(&self.only).chain(&self.wish) {
@@ -196,12 +197,42 @@ impl Plan {
             {
                 continue;
             }
-            questions.push(Question {
+            let new = Question {
                 test: fact.test.clone(),
                 yes: fact.yes,
                 stages: sought.stages,
-            });
+            };
+            // A page that goes round for each unit asks at each round whether there is one more: that is one question about its length.
+            let within = |of: &Question| match of.test {
+                Test::Length { least, most } if of.yes => Some((least, most)),
+                Test::Length { least: 0, most } => Some((most.checked_add(1)?, u32::MAX)),
+                Test::Length {
+                    least,
+                    most: u32::MAX,
+                } => Some((0, least.checked_sub(1)?)),
+                _ => None,
+            };
+            let Some((least, most)) = within(&new) else {
+                questions.push(new);
+                continue;
+            };
+            match lengths
+                .iter_mut()
+                .find(|(stages, ..)| *stages == new.stages)
+            {
+                Some((_, low, high)) => (*low, *high) = (least.max(*low), most.min(*high)),
+                None => lengths.push((new.stages, least, most)),
+            }
         }
+        questions.extend(lengths.into_iter().map(|(stages, least, most)| {
+            // None is in an interval that is empty.
+            let test = Test::Length { least, most };
+            Question {
+                test,
+                yes: true,
+                stages,
+            }
+        }));
         if let [part] = self.left[..] {
             let tried = tried.iter().filter(|(source, _)| *source == self.source);
             questions.extend(tried.filter_map(|(_, text)| {

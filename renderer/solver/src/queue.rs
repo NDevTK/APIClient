@@ -10,12 +10,15 @@
 
 use crate::attack::Site;
 use crate::explorer::Item;
+use crate::gone::Gone;
 use crate::in_place::Ground;
 use crate::kept::Visitor;
 use crate::tally::{Stage, Tally};
+use crate::warm::{Behind, Warm};
 use crate::way::Way;
 use renderer_base::hash::Seeded;
 use renderer_js::store::Name;
+use renderer_page::service_workers::made::Made;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::rc::Rc;
@@ -61,6 +64,8 @@ pub(crate) enum To {
     Question((u32, u32), bool),
     /// Where the page takes a message, in this round of acts: one that is loaded further does something else.
     Message(u32),
+    /// Where a service worker has a listener for this.
+    Serve(Made, u32),
     /// Where it takes a click, on an element of this kind.
     Click(Name, u32),
     /// Where it has fields that a person fills, and then clicks a button of this kind, or presses Enter in one of this kind.
@@ -93,6 +98,8 @@ pub(crate) struct Rank {
     pub brought: bool,
     /// In how many turns in a row it went on by its own clock, or by one more answer to the same request, and came to nothing new.
     pub ticks: u32,
+    /// It asked for a script that no path had asked for, and has not come to rest behind that.
+    pub loads: bool,
     /// The arm of the call on its path that nothing in the page made.
     pub call: Option<Arm>,
     /// How many questions its path was asked.
@@ -104,7 +111,7 @@ pub(crate) struct Rank {
     pub turns: u32,
     /// When it was put here first.
     came: Option<u64>,
-    /// It is in what the page does at an act of others: when that began, and how many turns it had.
+    /// It is in what the page does at an act of others, or in what loads a new script: when that began, and how many turns it had.
     pub goes_on: bool,
     began: Option<u64>,
     acted: u32,
@@ -147,6 +154,17 @@ impl Rank {
         }
     }
 
+    /// The same of an arm that leaves a loop at this round of so many that the path went on for, behind so many questions: the first, the second, the
+    /// fourth and so on stand as if they were the first ones, and each other behind as many as it did rounds. What a page does behind few rounds and
+    /// behind many is told by these, and one behind each has the page go round as often as all before it together.
+    pub fn leaves_loop(mut self, round: u32, began: u32) -> Rank {
+        match round.is_power_of_two() {
+            true => (self.led, self.asked) = (self.led + round.ilog2(), began),
+            false => self.led += round,
+        }
+        self
+    }
+
     /// The same before its first turn.
     pub fn as_it_came(&self) -> Rank {
         Rank {
@@ -186,6 +204,8 @@ impl Rank {
 struct Lane {
     /// Each by the number that it came with.
     waiting: HashMap<u64, Item, Seeded>,
+    /// Those of them that are no [`Item::Gone`].
+    warm: Warm,
     /// Who came to something new in the last turn, by how often the arm had been served then, and by its place in the arm.
     fresh: BTreeSet<(u32, Place)>,
     /// Who is in what the page does at an act, by how many turns it had, as the number of its stage, and then by when it began. An act that is
@@ -252,7 +272,7 @@ impl Yield {
 }
 
 /// Among those of an arm: how far the path is from the first, or how often the attack had its turns, and the number.
-type Place = (u32, u64);
+pub(crate) type Place = (u32, u64);
 
 /// Those of a function: how far each is from the first, when it came, the last first, and its number.
 type Paths = BTreeSet<(u32, Reverse<u64>, u64)>;
@@ -299,6 +319,8 @@ pub(crate) struct Queue {
     /// Those whose worlds had gone and were made again: they go on before all others.
     owed: VecDeque<Item>,
     lanes: BTreeMap<Of, Lane>,
+    /// In which lanes the sides are that went, by the numbers of their questions and their own.
+    sides: BTreeMap<(u32, u64), Of>,
     /// The one that had the last turn, and how much work it had before.
     last: Of,
     now: u64,
@@ -311,8 +333,12 @@ pub(crate) struct Queue {
     /// The calls that asked for nothing yet, by their arms: why each was made, as `uncalled::For::kind` says it, and how many turns its paths
     /// had.
     calls: HashMap<Arm, (usize, u32), Seeded>,
+    /// The further kinds that each of them is one of.
+    kinds: HashMap<Arm, Rc<[usize]>, Seeded>,
     /// Of the call that had the last turn: where it stood.
     pub stage: Option<Stage>,
+    /// The same of its further kinds.
+    beside: Vec<Stage>,
     count: u64,
     numbers: HashMap<To, Arm, Seeded>,
     /// How many turns each arm had, by its number.
@@ -327,6 +353,19 @@ enum Next {
 }
 
 impl Lane {
+    /// `behind`: where it stands among those that are there for no arm.
+    fn waits(&mut self, number: u64, item: Item, behind: Behind) {
+        if !matches!(item, Item::Gone(_)) {
+            self.warm.other(number, behind);
+        }
+        self.waiting.insert(number, item);
+    }
+
+    fn leaves(&mut self, number: u64) -> Option<Item> {
+        self.warm.leaves(number);
+        self.waiting.remove(&number)
+    }
+
     fn put_call(&mut self, number: u64, item: Item, arm: Arm, of: (usize, u32)) {
         let rank = item.rank();
         // One path goes on to where it ends or asks, and none for ever.
@@ -334,10 +373,11 @@ impl Lane {
         // Of those that were led to as many, that whose question was asked last: where a path threw, what it was asked just before says more of
         // that than what it was asked first.
         let came = Reverse(rank.came.expect("it was put here"));
+        let behind = (rank.led + rounds, u64::MAX - came.0, number);
         let place = (rank.led + rounds, came, number);
         let new = || (Stage::of(of.0, false, of.1), BTreeSet::new());
         self.by_call.entry(arm).or_insert_with(new).1.insert(place);
-        self.waiting.insert(number, item);
+        self.waits(number, item, behind);
         self.moves(arm, of);
     }
 
@@ -372,7 +412,7 @@ impl Lane {
             self.take_stage(arm);
             self.by_call.remove(&arm);
         }
-        self.waiting.remove(&number)
+        self.leaves(number)
     }
 
     fn put(&mut self, number: u64, item: Item, served: &[u32]) {
@@ -393,12 +433,14 @@ impl Lane {
             }
             let all = self.acting.entry(stage).or_default();
             all.insert((began, number));
-            self.waiting.insert(number, item);
+            self.waits(number, item, (stage, began, number));
             return;
         }
-        let least = rank.arms.iter().map(|arm| served[*arm as usize]).min();
+        let arms = rank.arms.iter().map(|arm| (served[*arm as usize], *arm));
+        let least = arms.min();
+        let turns = least.map_or(rank.turns, |(served, _)| served);
         if rank.brought && !item.is_attack() {
-            self.fresh.insert((least.unwrap_or(rank.turns), place));
+            self.fresh.insert((turns, place));
         }
         for arm in rank.arms.iter() {
             let all = self.by_arm.entry(*arm).or_default();
@@ -410,7 +452,13 @@ impl Lane {
         if rank.arms.is_empty() {
             self.others.insert((rank.turns, place));
         }
-        self.waiting.insert(number, item);
+        match least {
+            Some(arm) if !matches!(item, Item::Gone(_)) => {
+                self.warm.for_arm(arm, place);
+                self.waiting.insert(number, item);
+            }
+            _ => self.waits(number, item, (turns, number, number)),
+        }
     }
 
     /// The first of an arm that is still here.
@@ -440,7 +488,7 @@ impl Lane {
             if !all.is_empty() {
                 self.acting.insert(self.stage, all);
             }
-            let item = self.waiting.remove(&number);
+            let item = self.leaves(number);
             return Some((item.expect("it is still here"), None));
         }
         while (self.fresh.first()).is_some_and(|(_, place)| !self.waiting.contains_key(&place.1)) {
@@ -468,7 +516,7 @@ impl Lane {
         ];
         let next = all.into_iter().flatten().min_by_key(|(place, _)| *place);
         let ((_, _, (_, number)), next) = next?;
-        let item = self.waiting.remove(&number).expect("it is still here");
+        let item = self.leaves(number).expect("it is still here");
         let arm = match next {
             Next::Arm(arm) => {
                 self.by_arm.get_mut(&arm).expect("it has one").pop_first();
@@ -530,12 +578,34 @@ impl Queue {
         self.calls.contains_key(&arm)
     }
 
-    /// The path that has its turn asked for something, for which this call was made.
-    pub fn has_asked(&mut self, arm: Arm) {
-        if let Some(stage) = self.stage {
+    /// The call has its first turn, and is one of these kinds too.
+    pub fn is_also(&mut self, arm: Arm, kinds: Rc<[usize]>) {
+        self.kinds.insert(arm, kinds);
+        self.stands_beside(arm, 0);
+    }
+
+    /// Where the call stands that has its turn, by its further kinds. A path that was led to another arm says little of the function.
+    fn stands_beside(&mut self, arm: Arm, turns: u32) {
+        let of = self
+            .kinds
+            .get(&arm)
+            .filter(|_| !self.stage.is_some_and(Stage::is_led));
+        let of = of.into_iter().flat_map(|of| of.iter());
+        let of = of.map(|kind| Stage::of(*kind, false, turns));
+        self.beside = of
+            .filter(|of| self.stage.is_none_or(|own| own.kind() != of.kind()))
+            .collect();
+    }
+
+    /// The path that has its turn asked for something, for which this call was made. `is_new`: no path had asked for that.
+    pub fn has_asked(&mut self, arm: Arm, is_new: bool) {
+        // Many functions may ask for the same, and the next of them brings it once more.
+        let all = self.stage.into_iter().chain(self.beside.iter().copied());
+        for stage in all.filter(|_| is_new) {
             self.tally.counts_request(stage);
         }
         self.calls.remove(&arm);
+        self.kinds.remove(&arm);
         let mut left = Vec::new();
         for lane in self.lanes.values_mut() {
             left.extend(std::iter::from_fn(|| lane.take_call(arm)));
@@ -574,6 +644,7 @@ impl Queue {
         let item = lane.take_call(arm);
         let mut item = item.expect("the function has a place among the others");
         item.rank_mut().turns += 1;
+        self.stands_beside(arm, self.calls[&arm].1);
         self.counts_turn(arm);
         Turn::Of(item)
     }
@@ -596,19 +667,19 @@ impl Queue {
     }
 
     fn lane_of(&self, item: &Item) -> Of {
-        let call = item.rank().call;
+        let (call, of) = (item.rank().call, item.lane());
         let kind = match call {
             _ if item.is_attack() => Kind::Attack,
             _ if item.rank().only_ticks() => return (0, Kind::Timer, item.rank().ticks.ilog2()),
             Some(arm) if self.calls.contains_key(&arm) => Kind::Call,
             Some(_) => Kind::Called,
-            None if item.is_visits_with_acts() => Kind::Act,
-            None if item.has_items() => Kind::Items,
+            None if of.is_visits_with_acts => Kind::Act,
+            None if of.has_items => Kind::Items,
             None => Kind::Path,
         };
         // A call that nobody made is no act of somebody, and what comes of it is there for that alone.
         let is_calls = matches!(kind, Kind::Call | Kind::Called);
-        (item.steps() - usize::from(is_calls), kind, item.repeats())
+        (of.steps - usize::from(is_calls), kind, of.repeats)
     }
 
     pub fn arm(&mut self, to: To) -> Arm {
@@ -626,7 +697,7 @@ impl Queue {
         let least = lanes.next().map(|((acts, ..), _)| *acts);
         least
             .into_iter()
-            .chain(self.owed.iter().map(Item::steps))
+            .chain(self.owed.iter().map(|item| item.lane().steps))
             .min()
     }
 
@@ -636,7 +707,7 @@ impl Queue {
         for (to, arm) in &self.numbers {
             let of = match to {
                 To::Question(..) => &mut all[0],
-                To::Message(_) | To::Click(..) | To::Fill(..) => &mut all[1],
+                To::Message(_) | To::Serve(..) | To::Click(..) | To::Fill(..) => &mut all[1],
                 To::Site(_)
                 | To::Reply(_)
                 | To::Item(_)
@@ -673,6 +744,9 @@ impl Queue {
         }
         let number = if is_attack { came } else { self.count };
         let of = self.lane_of(&item);
+        if let Some(question) = item.question() {
+            self.sides.insert((question, number), of);
+        }
         let lane = self.lanes.entry(of).or_default();
         // One that had nothing waiting saved nothing up.
         if lane.waiting.is_empty() {
@@ -691,9 +765,13 @@ impl Queue {
     }
 
     /// The last turn took so much work, and the page made so many requests in it that no path had made.
-    pub fn charge(&mut self, work: u64, asked: u64) {
-        if let Some(stage) = self.stage.take() {
+    ///
+    /// Gives the kinds of the call that had it.
+    pub fn charge(&mut self, work: u64, asked: u64) -> Vec<usize> {
+        let mut kinds = Vec::new();
+        for stage in self.stage.take().into_iter().chain(self.beside.drain(..)) {
             self.tally.counts_work(stage, work);
+            kinds.push(stage.kind());
         }
         self.brings.counts(asked, work);
         let lane = self.lanes.entry(self.last).or_default();
@@ -704,6 +782,7 @@ impl Queue {
             _ => lane.brings.share(self.brings),
         };
         lane.had += (work * 4 / share) << Self::halves(self.last);
+        kinds
     }
 
     /// The next one. Its turn is counted.
@@ -724,6 +803,14 @@ impl Queue {
         }
         let lane = self.lanes.get_mut(&self.last).expect("it was found");
         let (mut item, arm) = lane.take().expect("something waits there");
+        if let Some(question) = item.question() {
+            let is_here = |of: &Of, number| self.lanes[of].waiting.contains_key(&number);
+            let all = self.sides_of(question);
+            let gone: Vec<_> = all.filter(|(number, of)| !is_here(of, *number)).collect();
+            for (number, _) in gone {
+                self.sides.remove(&(question, number));
+            }
+        }
         let rank = item.rank_mut();
         // What the page does at an act is one turn, however long it is.
         if rank.goes_on {
@@ -746,24 +833,72 @@ impl Queue {
             if lane.arms.remove(&(*had - 1, arm)) {
                 lane.arms.insert((*had, arm));
             }
+            lane.warm.serves(arm, *had);
         }
     }
 
-    /// Lets the worlds go of those that wait, the ones with the most acts and the youngest first, until there is room.
-    pub fn let_go(&mut self, mut has_room: impl FnMut() -> bool) -> bool {
-        for lane in self.lanes.values_mut().rev() {
-            let mut all: Vec<_> = lane.waiting.iter_mut().collect();
-            all.sort_unstable_by_key(|(number, _)| Reverse(**number));
-            for (_, item) in all {
-                item.let_go();
-                if has_room() {
-                    return true;
-                }
+    /// The path that was asked this is made again, and comes by the question: those of its sides that went are there again, if one that has kept its
+    /// world stands behind them. `side` makes one of it.
+    pub fn comes_by(&mut self, question: u32, mut side: impl FnMut(&Gone) -> Item) {
+        let all: Vec<_> = self.sides_of(question).collect();
+        for (number, of) in all {
+            let lane = self.lanes.get_mut(&of).expect("it waited there");
+            let last = lane.warm.last();
+            let Some(item) = lane.waiting.get_mut(&number) else {
+                self.sides.remove(&(question, number));
+                continue;
+            };
+            let Item::Gone(gone) = item else {
+                unreachable!("its world went");
+            };
+            let first = gone.rank.arms.first();
+            let arm = first.map(|arm| (self.served[*arm as usize], *arm));
+            let place = (gone.rank.asked + gone.rank.led, number);
+            if let Some(arm) = arm.filter(|(served, _)| last > Some((*served, place))) {
+                *item = side(gone);
+                lane.warm.for_arm(arm, place);
+                self.sides.remove(&(question, number));
             }
         }
-        self.owed.iter_mut().rev().any(|item| {
+    }
+
+    fn sides_of(&self, question: u32) -> impl Iterator<Item = (u64, Of)> {
+        let all = self.sides.range((question, 0)..=(question, u64::MAX));
+        all.map(|((_, number), of)| (*number, *of))
+    }
+
+    /// Whether [`Queue::comes_by`] has any to look at.
+    pub fn has_sides(&self, question: u32) -> bool {
+        self.sides_of(question).next().is_some()
+    }
+
+    /// Lets the worlds go of those that wait, those first that have their turn last, until there is room.
+    pub fn let_go(&mut self, mut has_room: impl FnMut() -> bool) -> bool {
+        // Each lane has its share of the work, so the last of the longest waits longest.
+        while let Some((of, lane)) = (self.lanes.iter_mut()).max_by_key(|(_, lane)| lane.warm.len())
+            && let Some(number) = lane.warm.pop_last()
+        {
+            let item = lane.waiting.get_mut(&number).expect("it waits here");
             item.let_go();
-            has_room()
-        })
+            if let Some(question) = item.question() {
+                self.sides.insert((question, number), *of);
+            }
+            if has_room() {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The same of those that go on before all others.
+    pub fn lets_owed_go(&mut self, mut has_room: impl FnMut() -> bool) -> bool {
+        self.owed
+            .iter_mut()
+            .rev()
+            .filter(|item| !matches!(item, Item::Gone(_)))
+            .any(|item| {
+                item.let_go();
+                has_room()
+            })
     }
 }

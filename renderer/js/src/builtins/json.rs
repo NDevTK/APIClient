@@ -755,6 +755,8 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
     const SEEN: usize = OWN + 10;
     /// The text up to the last unknown, which the one in `OUT` goes on.
     const BEFORE: usize = OWN + 11;
+    /// What the replacer is given in the place of the value, or a hole.
+    const STANDS: usize = OWN + 12;
     let store = s.interpreter.store;
     match s.stage() {
         0 => {
@@ -894,8 +896,25 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
         11 => s.to(12),
         12 if s.at(REPLACER) != Value::UNDEFINED => {
             let key = s.key(KEY).value(s.mem);
-            let given = [key, s.at(VALUE)];
-            s.call(s.at(REPLACER), s.at(HOLDER), &given, VALUE, 13)
+            let v = s.at(VALUE);
+            // JSON has a text for what nobody gave, of which nothing is known, whatever a replacer would take that for: one that writes "$WINDOW" for a window
+            // looks for members, and each would be one of the value from then on. It has the text to look at.
+            let is_nobodys = spot::of(s.mem, v).is_some()
+                && unknown::known(s.mem, v).is_none()
+                && spot::may_be_function(store, s.mem, v);
+            if !is_nobodys {
+                return s.call(s.at(REPLACER), s.at(HOLDER), &[key, v], VALUE, 13);
+            }
+            let stands = unknown::without_example(store, s.mem, &[v], Sort::Text);
+            s.set(STANDS, stands);
+            s.call(s.at(REPLACER), s.at(HOLDER), &[key, stands], NOW, 19)
+        }
+        19 => {
+            let new = s.at(NOW);
+            if new != s.at(STANDS) {
+                s.set(VALUE, new);
+            }
+            s.to(13)
         }
         12 => s.to(13),
         13 => {
@@ -976,7 +995,7 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                 None => None,
             };
             if depth > 0 {
-                let mut before = Vec::with_capacity(units.len() + 32);
+                let mut before = Vec::new();
                 if s.at(ANY) == Value::TRUE {
                     before.push(u16::from(b','));
                 }
@@ -1203,36 +1222,34 @@ fn write(s: &mut Step<'_, '_>, out: usize, units: &[u16]) {
 /// §25.5.2.3 QuoteJSONString ( value ).
 pub fn quote(units: &[u16], out: &mut Vec<u16>) {
     let quote = u16::from(b'"');
-    out.reserve(units.len() + 2);
     out.push(quote);
-    let ends = |unit: &u16| matches!(*unit, 0..=0x1F | 0x22 | 0x5C | 0xD800..=0xDFFF);
-    let mut at = 0;
-    while at < units.len() {
-        let rest = &units[at..];
-        let run = rest.iter().position(ends).unwrap_or(rest.len());
-        out.extend_from_slice(&rest[..run]);
-        at += run;
-        let mut say = |text: &str| out.extend(text.bytes().map(u16::from));
-        match units.get(at..) {
-            None | Some([]) => {}
-            // A surrogate pair stands as it is.
-            Some([lead @ 0xD800..=0xDBFF, trail @ 0xDC00..=0xDFFF, ..]) => {
-                out.extend([*lead, *trail]);
-                at += 2;
-            }
-            Some([unit, ..]) => {
-                match *unit {
-                    0x08 => say("\\b"),
-                    0x09 => say("\\t"),
-                    0x0A => say("\\n"),
-                    0x0C => say("\\f"),
-                    0x0D => say("\\r"),
-                    0x22 => say("\\\""),
-                    0x5C => say("\\\\"),
-                    unit => say(&format!("\\u{unit:04x}")),
+    let say = |out: &mut Vec<u16>, text: &str| out.extend(text.bytes().map(u16::from));
+    for (i, unit) in units.iter().enumerate() {
+        match *unit {
+            0x08 => say(out, "\\b"),
+            0x09 => say(out, "\\t"),
+            0x0A => say(out, "\\n"),
+            0x0C => say(out, "\\f"),
+            0x0D => say(out, "\\r"),
+            0x22 => say(out, "\\\""),
+            0x5C => say(out, "\\\\"),
+            unit @ 0..=0x1F => say(out, &format!("\\u{unit:04x}")),
+            unit @ 0xD800..=0xDFFF => {
+                let trails =
+                    |unit: Option<&u16>| unit.is_some_and(|u| (0xDC00..0xE000).contains(u));
+                let leads = |unit: Option<&u16>| unit.is_some_and(|u| (0xD800..0xDC00).contains(u));
+                let paired = if unit < 0xDC00 {
+                    trails(units.get(i + 1))
+                } else {
+                    i > 0 && leads(units.get(i - 1))
+                };
+                if paired {
+                    out.push(unit);
+                } else {
+                    say(out, &format!("\\u{unit:04x}"));
                 }
-                at += 1;
             }
+            unit => out.push(unit),
         }
     }
     out.push(quote);
