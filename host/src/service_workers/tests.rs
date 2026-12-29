@@ -202,6 +202,7 @@ fn told(acts: &[Act]) -> Vec<String> {
         }
         Act::GoesOn(_) => Some("goes on".to_owned()),
         Act::Fails(_) => Some("fails".to_owned()),
+        Act::Again(_) => Some("again".to_owned()),
         Act::Asks(_) | Act::Keeps(_) => None,
     });
     said.collect()
@@ -498,7 +499,7 @@ fn a_request_has_its_answer_from_the_worker() {
     case.all.gone(&at);
     assert_eq!(
         told(&case.acts()),
-        [format!("ends {}", at.worker), "fails".to_owned()]
+        [format!("ends {}", at.worker), "again".to_owned()]
     );
     // The next has a renderer anew.
     case.all.fetches(client, fetch(5));
@@ -521,7 +522,7 @@ fn a_worker_that_does_nothing_ends() {
     assert!(case.acts().is_empty());
     case.all.sweeps(now + IDLE);
     assert_eq!(told(&case.acts()), [format!("ends {}", at.worker)]);
-    // One that is at something too long is ended, and what it was to answer fails.
+    // One that is at something too long is ended, and a document that it was to answer comes from the server.
     case.all
         .reserves((KEY, "https://a.test/"), (FetchId::for_test(9), false));
     let client = Client::Comes(FetchId::for_test(9));
@@ -529,7 +530,7 @@ fn a_worker_that_does_nothing_ends() {
     case.acts();
     case.all.sweeps(Instant::now() + EVENT);
     let acts = told(&case.acts());
-    assert!(acts.contains(&"fails".to_owned()), "{acts:?}");
+    assert!(acts.contains(&"goes on".to_owned()), "{acts:?}");
 }
 
 /// It serves who has it until the last is gone, and is found by nobody. Registered again it is the same one.

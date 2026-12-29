@@ -635,6 +635,7 @@ impl Session {
                 Act::Tells(key, change) => self.tells_change(&key, change),
                 Act::Claims(key, registration) => self.claims(&key, registration),
                 Act::GoesOn(fetch) => self.zone.goes_past_worker(&mut self.net, fetch),
+                Act::Again(fetch) => self.offers(fetch),
                 Act::Fails(fetch) => self.zone.worker_answers(&mut self.net, fetch, None),
                 Act::Keeps(key) => {
                     let kept = self.serving.all.kept(&key);

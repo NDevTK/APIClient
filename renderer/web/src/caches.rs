@@ -554,8 +554,13 @@ pub fn came(s: &mut Step<'_, '_>) -> Next {
     let Some(response) = response else {
         cells.set(s.mem, PROMISE, Value::HOLE);
         let context = cell(s.mem, 2).as_int().expect("the member's context");
-        let why = web(store).refusal(context, "Request failed");
-        let error = s.interpreter.type_error(s.mem, &why);
+        let error = match s.at(C) == Value::TRUE {
+            true => s.at(B),
+            false => {
+                let why = web(store).refusal(context, "Request failed");
+                s.interpreter.type_error(s.mem, &why)
+            }
+        };
         return s.run_last(Machine::Settle, [promise, error, Value::TRUE]);
     };
     cells.set(s.mem, PAIRS + i * 2 + 1, value(response));

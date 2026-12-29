@@ -21,7 +21,6 @@ use super::ports::End;
 use super::replay::Replay;
 use super::worker_replay::Past;
 use super::{PageId, Root, Solving, State, WindowId, json_object};
-use crate::document_place::DocumentPlace;
 use crate::fetch::{DocumentRecord, origin_of_url};
 use crate::page_view;
 use crate::service_workers::At;
@@ -107,12 +106,6 @@ pub struct Begins {
 }
 
 impl Begins {
-    /// Its script is in its address, which gives it an origin that is no one else's.
-    pub fn is_alone(&mut self, opaque: u64) {
-        let url = self.document.url().to_owned();
-        self.document.place = DocumentPlace::new(url, Origin::Opaque(opaque));
-    }
-
     /// What the document of its renderer has of those around the one that made it.
     pub fn within(&self) -> Option<Within> {
         Some(Within {

@@ -69,7 +69,7 @@ const FRAMES = `<iframe name=plain src="http://127.0.0.1:PORT/frame?plain"></ifr
 <iframe sandbox="allow-same-origin" src="/frame?quiet"></iframe>
 <iframe src="http://127.0.0.1:PORT/frame?missing&status=404"></iframe>
 <iframe src="/frame?near&csp=sandbox allow-scripts allow-same-origin"></iframe>
-<iframe data-blob='${tells('blob')}<img src="http://localhost:PORT/image?blob">'></iframe>
+<iframe data-blob='${tells('blob')}<img src="http://localhost:PORT/image?blob"><iframe src="http://127.0.0.1:PORT/frame?deep"></iframe>'></iframe>
 <iframe sandbox="allow-scripts" data-blob='${tells('blob alone')}<img src="http://localhost:PORT/image?blob_alone">'></iframe>
 <iframe sandbox="allow-scripts allow-same-origin" data-blob='${tells('blob allowed')}'></iframe>`;
 
@@ -134,7 +134,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 port = String(server.address().port);
 /* Each address with how many documents of it say something, in any order. Of the first's a frame is refused, two have no document, and one
    runs no script. */
-const SEEDS = [['/', 20], ['/frame?tab&holds&inner=http://localhost:PORT/frame?below&csp=sandbox%20allow-scripts', 3]];
+const SEEDS = [['/', 21], ['/frame?tab&holds&inner=http://localhost:PORT/frame?below&csp=sandbox%20allow-scripts', 3]];
 const all = () => [...[...said].sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([who, what]) => what.map((of) => [who, ...of])), ...asked.map(([of, field]) => [of, ...field.split(/: (.*)/)]).toSorted()];
 const key = (of) => JSON.stringify(of.slice(0, 2)), has = (list, of) => list.filter((one) => key(one) === key(of));
 const rows = [];

@@ -10,7 +10,7 @@ mod kept;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -30,6 +30,9 @@ pub use jobs::{Asks, Fault, Script, Wants};
 /// ServiceWorkerVersion::kRequestTimeout and kStartNewWorkerTimeout, and kServiceWorkerDefaultIdleDelayInSeconds (159.0.8154.112).
 const EVENT: Duration = Duration::from_mins(5);
 const IDLE: Duration = Duration::from_secs(30);
+
+/// How long the script of a worker that is installed may run as that begins: kStartInstalledWorkerTimeout (159.0.8154.112).
+const BEGINS: Duration = Duration::from_mins(1);
 
 /// How much of its time an event of a message is to have left, else it is none.
 const WORTH: Duration = Duration::from_millis(100);
@@ -77,6 +80,8 @@ pub enum Act {
     GoesOn(FetchId),
     /// It is a network error.
     Fails(FetchId),
+    /// The worker ended before it answered, and is to be asked once more.
+    Again(FetchId),
     /// The profile is to have the registrations of the key as they are.
     Keeps(String),
 }
@@ -96,6 +101,8 @@ pub struct ServiceWorkers {
     served: BTreeMap<Client, (String, u32)>,
     /// Those of them that a navigation brought and that ask for something yet, and once they are loaded since when they do not.
     loading: BTreeMap<Client, Loading>,
+    /// The fetches that a worker was asked for once more.
+    again: BTreeSet<FetchId>,
     acts: VecDeque<Act>,
     /// The last number that a job was given.
     jobs: u64,
@@ -161,7 +168,7 @@ struct Run {
     events: BTreeMap<u32, (What, Instant)>,
     /// Since when it has nothing to do.
     idle: Option<Instant>,
-    /// Until when the script of a new worker is to have run.
+    /// Until when its script is to have run.
     begins: Option<Instant>,
 }
 
@@ -613,6 +620,7 @@ impl ServiceWorkers {
         run.events.insert(run.last, (what, until));
         let number = run.last;
         if begins {
+            run.begins = Some(Instant::now() + BEGINS);
             self.does(Act::Begins(at.clone()));
         }
         Some(number)
@@ -629,7 +637,7 @@ impl ServiceWorkers {
                 let of = self.version(by)?;
                 let run = of.run.as_ref()?;
                 let last = run.events.values().map(|(_, until)| *until).max();
-                let last = last.or(run.begins.filter(|_| of.handles.is_none()))?;
+                let last = last.or(run.begins)?;
                 (last >= now + WORTH).then_some(last)?
             }
         };
@@ -675,6 +683,7 @@ impl ServiceWorkers {
 
     /// Tells the workers of the fetches that nobody waits for any more.
     pub fn drops(&mut self, is_there: impl Fn(FetchId) -> bool) {
+        self.again.retain(|fetch| is_there(*fetch));
         let versions = self.keys.values().flat_map(|of| &of.all);
         let versions = versions.flat_map(Registration::versions);
         let mut gone = Vec::new();
@@ -744,6 +753,9 @@ impl ServiceWorkers {
                 let Some(of) = self.version(at) else {
                     return;
                 };
+                if let Some(run) = &mut of.run {
+                    run.begins = None;
+                }
                 if of.handles.is_none() {
                     // A worker that throws as it begins is none.
                     of.handles = is_good.then_some(*handles);
@@ -803,7 +815,8 @@ impl ServiceWorkers {
         }
     }
 
-    /// The renderer of a worker is no more, or could not begin. What it was to do is not done.
+    /// The renderer of a worker is no more, or could not begin. What it was to do is not done: a document that it was to answer comes from the server and
+    /// has no worker, and any other request asks once more, as in Chrome 159.
     pub fn gone(&mut self, at: &At) {
         let Some(version) = self.version(at) else {
             return;
@@ -817,7 +830,16 @@ impl ServiceWorkers {
             match what {
                 What::Installs => self.is_installed(at, false),
                 What::Activates => self.is_activated(at),
-                What::Fetches(fetch) => self.does(Act::Fails(fetch)),
+                What::Fetches(fetch) => {
+                    self.loading.remove(&Client::Comes(fetch));
+                    let is_navigation = self.served.remove(&Client::Comes(fetch)).is_some();
+                    let act = match is_navigation {
+                        true => Act::GoesOn(fetch),
+                        false if self.again.insert(fetch) => Act::Again(fetch),
+                        false => Act::Fails(fetch),
+                    };
+                    self.does(act);
+                }
                 What::Answered => {}
             }
         }
@@ -1024,9 +1046,8 @@ impl ServiceWorkers {
                     let Some(run) = &version.run else {
                         continue;
                     };
-                    let begins = run.begins.filter(|_| version.handles.is_none());
                     let first = run.events.values().map(|(_, until)| *until);
-                    let first = first.chain(begins).min();
+                    let first = first.chain(run.begins).min();
                     if first.is_some_and(&mut due) {
                         late.push(at());
                     } else if run.idle.is_some_and(|since| due(since + IDLE)) {
