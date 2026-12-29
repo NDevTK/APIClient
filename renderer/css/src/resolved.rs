@@ -243,11 +243,16 @@ impl Resolved<'_> {
         }
     }
 
-    /// css-grid-2 §7.2.6.1 Resolved Value of a Standalone Track Listing.
+    /// css-grid-2 §7.2.6.1 Resolved Value of a Standalone Track Listing, and §7.2.6.2 Resolved Value of a Subgridded Track Listing, which has the
+    /// names of each line, be there any, and no sizes.
     fn tracks(&self, tracks: &[Listed]) -> Computed {
         let mut values = Values::default();
+        let is_subgrid = tracks.first().is_some_and(|(_, size)| size.is_none());
+        if is_subgrid {
+            values.items.push(Item::Keyword(self.word("subgrid")));
+        }
         for (names, size) in tracks {
-            if !names.is_empty() {
+            if !names.is_empty() || is_subgrid {
                 values.items.push(Item::Names(names.len() as u32));
                 let names = names.iter().map(|name| Item::Ident(self.store.name(name)));
                 values.items.extend(names);
