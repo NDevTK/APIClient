@@ -1,17 +1,19 @@
 //! Worlds. A `Root` is a world nobody runs: a value that can be forked, dropped and handed to another thread. A `World` is
 //! where a thread runs one, a root at a time.
 
-use crate::arena::Arena;
+use crate::arena::{Arena, CONTENT, RECORDS};
+use crate::block;
 use crate::collect::{collect, each};
 use crate::list::{Plain, Row};
 use crate::mem::{Era, Mem, PLACES, RUN_PLAIN, Shared, YOUNG};
 use crate::park;
-use crate::record::{Kind, Record, Ref};
+use crate::record::{Kind, Record, Ref, words_as};
 use crate::stack::{Stack, Stood};
 use crate::table::Table;
 use crate::value::Value;
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 /// The store of an instance's worlds, and the record types they are made of.
 pub struct Heap {
@@ -346,6 +348,30 @@ impl World {
         show: &mut dyn FnMut(Ref<T>, &T),
     ) -> usize {
         each(&self.mem, &self.stack, &self.roots(Vec::new()), from, show)
+    }
+
+    /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `each_since`.
+    pub fn may_have_since<T: Record + ?Sized>(
+        &self,
+        from: u64,
+        is_it: &dyn Fn(&T) -> bool,
+    ) -> bool {
+        let arena = &self.mem.heap.arena;
+        let mut found = false;
+        self.mem
+            .table
+            .each_from(arena, from / PLACES, &mut |block, unit| {
+                if arena.state(unit) & CONTENT == RECORDS {
+                    let whole = block::copy(arena, unit);
+                    let words = whole.map(AtomicU64::new);
+                    found = block::heads(&whole).any(|(at, kind, places)| {
+                        let is_its = kind == T::KIND && block * PLACES + at as u64 >= from;
+                        is_its && is_it(words_as(&words[at..at + places]))
+                    });
+                }
+                !found
+            });
+        found
     }
 
     /// Records are made in an order: what is behind all that were made so far.

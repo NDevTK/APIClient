@@ -351,7 +351,7 @@ impl Explorer<'_> {
         let Does::Call(called) = &act.does else {
             unreachable!("it calls a function")
         };
-        let of = called.closure.found_in(&self.world);
+        let of = self.walks.find(&self.world, &called.closure);
         let source = called.source;
         if !of.is_some_and(|of| self.pages.call_in_place(&mut self.world, &of, source)) {
             return Some(false);
