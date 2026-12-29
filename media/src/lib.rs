@@ -4,11 +4,12 @@
 //! The bytes are a stranger's. A field that is cut off or that nothing follows ends the reading there, and nothing here is as deep as the
 //! file wants it.
 
-mod isobmff;
+pub mod isobmff;
 mod matroska;
 mod mpeg;
 mod ogg;
 mod riff;
+pub mod track;
 
 /// What is known of a file before a sample of it is decoded.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
