@@ -124,11 +124,21 @@ pub(crate) fn opens(record: &mut Record) -> HashMap<u32, Was> {
         found.insert((at + run) as u32, was);
     }
     at += record.address.len();
-    at += record
-        .headers
-        .iter()
-        .map(|(_, runs)| runs.len())
-        .sum::<usize>();
+    for (_, runs) in &mut record.headers {
+        if let Some(was) = says_nothing(runs) {
+            *runs = vec![part()];
+            found.insert(at as u32, was);
+        } else if let [scheme] = &mut runs[..]
+            && let Some(text) = scheme.text.as_mut().filter(|_| scheme.from.is_empty())
+            && matches!(&text[..], "Bearer" | "Basic" | "Token")
+        {
+            // RFC 9110 §11.4 Credentials: a scheme has something behind it.
+            text.push(' ');
+            runs.push(part());
+            found.insert(at as u32 + 1, Was::Empty);
+        }
+        at += runs.len();
+    }
     match &mut record.body {
         Some(Body::Json { nodes, .. }) => {
             for node in nodes {

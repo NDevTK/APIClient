@@ -385,12 +385,15 @@ fn filler_value(name: Option<&str>, sort: Option<Sort>) -> (Kind, String) {
         "enabled", "disabled", "active", "archived", "pinned", "public", "deleted", "stream",
         "hidden", "required", "force", "visible",
     ];
+    // What a client is told to do or to leave out, where another word says what: `dryRun`, `skipValidation`.
+    let does = matches!(first, "is" | "has" | "can" | "enable" | "allow")
+        || words.len() > 1 && matches!(first, "skip" | "dry" | "auto" | "should");
     const MANY: [&str; 4] = ["ss", "us", "is", "as"];
     if text != "text" {
         is(Kind::Text, text)
     } else if NUMBERS.contains(&last) {
         is(Kind::Number, "1")
-    } else if TRUTHS.contains(&last) || matches!(first, "is" | "has" | "can" | "enable" | "allow") {
+    } else if TRUTHS.contains(&last) || does {
         is(Kind::Truth, "true")
     } else if [
         "data", "meta", "metadata", "params", "config", "settings", "options",
