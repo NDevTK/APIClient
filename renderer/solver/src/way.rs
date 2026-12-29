@@ -113,6 +113,8 @@ pub(crate) struct Way {
     forces: u32,
     /// The comparisons of an unknown's size that a path with a call was asked once, by their arms: see [`Way::goes_round`].
     pub bounds: Table<()>,
+    /// It goes on round a loop: see [`Way::leaps`].
+    pub leap: Option<Leap>,
     /// The arms it comes from.
     pub marks: Trail<Mark>,
     /// How many marks of all paths were set as none of these was.
@@ -143,8 +145,8 @@ pub(crate) struct Way {
     pub heard: u32,
     /// What the page did on it.
     pub work: u64,
-    /// It ran a text, or code that no path had run, so it may have made functions that nobody knows of.
-    pub is_new: bool,
+    /// The functions that it made since it was looked through, or since it called one, that nobody knew of as it did.
+    pub makes: Makes,
     /// What `World::now` gave where it called a function that nothing had called, or 0.
     pub placed: u64,
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
@@ -269,6 +271,79 @@ impl Start {
     }
 }
 
+/// A path that was given the same answer at round after round of a loop has it for some rounds more, which are twice as many the next time. At each
+/// of them what ends the loop there waits as it does otherwise.
+///
+/// Else the n-th round had its turn behind those of all paths that left the loop before, each of which did as many rounds as it stands behind: to get
+/// to a round was the square of its number, and nothing behind a loop over a text that a server's answer or an address has was found.
+#[derive(Clone, Copy)]
+pub(crate) struct Leap {
+    place: (u32, u32),
+    answer: bool,
+    left: u32,
+    size: u32,
+    /// How many rounds it went on so, and how many questions the path had been asked before.
+    pub done: u32,
+    pub began: u32,
+}
+
+/// How many answers of a path are looked at for a loop, and how often it has to have gone round.
+///
+/// A placeholder: a loop with more questions than eight in a round is taken for none.
+const LOOP: usize = 64;
+const ROUNDS: usize = 8;
+
+/// What a question is to a path that goes on round a loop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Round {
+    /// None of the loop's.
+    None,
+    /// Its texts have it go on.
+    Has,
+    /// It goes on though they have it leave.
+    Given(bool),
+}
+
+impl Leap {
+    /// The path is asked at this place, where its texts have this answer.
+    pub fn round(&mut self, place: (u32, u32), likely: Option<bool>) -> Round {
+        let round = match likely {
+            _ if self.place != place => Round::None,
+            Some(likely) if likely == self.answer => Round::Has,
+            Some(_) if self.left > 0 => Round::Given(self.answer),
+            _ => Round::None,
+        };
+        self.left -= u32::from(matches!(round, Round::Given(_)));
+        round
+    }
+
+    /// The same for a path that has a text with which it goes on, and nothing given.
+    pub fn with_text(self) -> Leap {
+        Leap { left: 0, ..self }
+    }
+}
+
+/// Functions by their codes, each once.
+#[derive(Clone, Default)]
+pub(crate) struct Makes(Trail<u32>, Table<()>);
+
+impl Makes {
+    pub fn is_empty(&self) -> bool {
+        self.0.len() == 0
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = u32> {
+        self.0.iter().copied()
+    }
+
+    pub fn push(&mut self, code: u32) {
+        if self.1.get(code).is_none() {
+            self.0 = self.0.with(code);
+            self.1.set(code, ());
+        }
+    }
+}
+
 impl Way {
     /// The path behind its next question, which it answered so. `likely` is the answer that its own operations give for its
     /// texts: any other was given to it, and nowhere else an answer is added, so that none is without that.
@@ -313,6 +388,37 @@ impl Way {
             }
         }
         way
+    }
+
+    /// Whether the last answer is one that the path had at each round of a loop: then it goes on with it for more of them.
+    pub fn leaps(&mut self) -> bool {
+        let last = self.answers.iter().take(LOOP);
+        let mut last = last.map(|of| (of.place, of.answer));
+        let Some((place, answer)) = last.next() else {
+            return false;
+        };
+        let is_loop = last.filter(|of| *of == (place, answer)).count() >= ROUNDS;
+        if is_loop {
+            let before = self
+                .leap
+                .filter(|of| (of.place, of.answer) == (place, answer));
+            let new = Leap {
+                place,
+                answer,
+                left: 0,
+                size: ROUNDS as u32,
+                done: 0,
+                began: self.questions(),
+            };
+            let before = before.unwrap_or(new);
+            let size = before.size.saturating_mul(2);
+            self.leap = Some(Leap {
+                left: size,
+                size,
+                ..before
+            });
+        }
+        is_loop
     }
 
     /// The path with one more thing to be sought of its texts, which they do not have.
@@ -477,6 +583,20 @@ impl Way {
     pub fn let_go(&self) {
         for of in self.sources.iter() {
             of.read.root.borrow_mut().take();
+        }
+    }
+
+    /// The same of a side, whose path has most of its reads with others that parted from there: those behind the last that let its own go. Each side of
+    /// a loop would go through all that the loop read.
+    pub fn let_last_go(&self) {
+        let mut last: Option<&Rc<Read>> = None;
+        for of in self.sources.last_first() {
+            // A value in JSON has the read of the text that it stands in.
+            let is_its = last.is_some_and(|last| Rc::ptr_eq(last, &of.read));
+            if !is_its && of.read.root.borrow_mut().take().is_none() {
+                return;
+            }
+            last = Some(&of.read);
         }
     }
 

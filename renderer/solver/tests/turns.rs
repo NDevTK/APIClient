@@ -199,3 +199,41 @@ fn no_turn_tells_what_the_thread_keeps() {
     assert!(other.is_none(), "another turn: {other:#?}");
     assert_ne!(calls, more, "nothing was kept, or nothing was let go");
 }
+
+/// A page that goes round a loop for each unit of a text, each element of a list or up to a number asks at each round whether there is one more. The
+/// ten thousandth is come to behind some tens of times the work of the thousandth, where it would be a hundred times if each round was sought from the
+/// start, and what the solver does beside is in proportion to the work.
+#[test]
+fn a_loop_is_gone_round_as_often_as_it_takes() {
+    const LOOPS: [&str; 4] = [
+        "const s = location.hash; for (let i = 0; i < s.length; i++) if (i === 1000 || i === 10000) fetch('round/' + i);",
+        "const s = location.hash; let i = 0; while (s.charCodeAt(i) !== 33) if (++i === 1000 || i === 10000) fetch('round/' + i);",
+        "window.go = n => { for (let i = 0; i < n; i++) if (i === 1000 || i === 10000) fetch('round/' + i); };",
+        "window.go = s => { for (let i = 0; i < s.length; i++) if (i === 1000 || i === 10000) fetch('round/' + i); };",
+    ];
+    for script in LOOPS {
+        let store = renderer_page::asked_store();
+        let markup = format!("<!doctype html><script>{script}</script>");
+        let sources = [
+            ("location.href", "https://a.test/#abc"),
+            ("location.hash", "#abc"),
+        ];
+        let mut explorer = Explorer::new(&store, &markup, &Visit::of(&sources));
+        let mut at = Vec::new();
+        while at.len() < 2 {
+            explorer.turn(1000);
+            for ask in explorer.asks() {
+                explorer.came(ask.number, Came::Unsent);
+            }
+            if explorer.records.len() > at.len() {
+                at.push(explorer.steps());
+            }
+        }
+        println!("{at:?}");
+        let [(work, beside), (all, all_beside)] = at[..] else {
+            unreachable!("both came");
+        };
+        assert!(all < 60 * work, "{script}: {at:?}");
+        assert!(all_beside < 60 * beside.max(10_000), "{script}: {at:?}");
+    }
+}

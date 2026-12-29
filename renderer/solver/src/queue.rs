@@ -152,6 +152,17 @@ impl Rank {
         }
     }
 
+    /// The same of an arm that leaves a loop at this round of so many that the path went on for, behind so many questions: the first, the second, the
+    /// fourth and so on stand as if they were the first ones, and each other behind as many as it did rounds. What a page does behind few rounds and
+    /// behind many is told by these, and one behind each has the page go round as often as all before it together.
+    pub fn leaves_loop(mut self, round: u32, began: u32) -> Rank {
+        match round.is_power_of_two() {
+            true => (self.led, self.asked) = (self.led + round.ilog2(), began),
+            false => self.led += round,
+        }
+        self
+    }
+
     /// The same before its first turn.
     pub fn as_it_came(&self) -> Rank {
         Rank {

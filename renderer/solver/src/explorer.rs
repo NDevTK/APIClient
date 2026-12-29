@@ -25,7 +25,7 @@ use crate::stands::{self, Examples};
 use crate::station::{Station, Stations};
 use crate::trail::{self, Trail};
 use crate::uncalled::Uncalled;
-use crate::way::{Acting, Answered, Later, Mark, Way};
+use crate::way::{Acting, Answered, Later, Leap, Mark, Round, Way};
 use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
 use renderer_js::assumed::words;
@@ -108,6 +108,9 @@ pub(crate) struct Aim {
     free: bool,
     /// The texts that were tried for it, those of values in JSON beside what they made.
     tried: Vec<(Name, Text)>,
+    /// The path was asked the question at each round of a loop, so that a text is sought that is twice as far as what it asks for: a page that goes round
+    /// for each unit of a text asks once at each round, and every text that is found has the page do all rounds again.
+    is_far: bool,
     /// How many paths they led.
     led: usize,
     pub arm: Option<Box<Waiting>>,
@@ -140,6 +143,7 @@ impl Aim {
             answer: true,
             free: true,
             tried: Vec::new(),
+            is_far: false,
             led: 0,
             arm: None,
             first: None,
@@ -159,6 +163,7 @@ impl Aim {
             answer: true,
             free: true,
             tried: Vec::new(),
+            is_far: false,
             led: 0,
             arm: None,
             first: None,
@@ -232,6 +237,8 @@ struct Otherwise {
     plans: Vec<Plan>,
     sources: Vec<Name>,
     last: Option<Fact>,
+    /// As [`Aim`] has it.
+    is_far: bool,
 }
 
 pub(crate) enum Item {
@@ -385,7 +392,7 @@ pub const NO_ROOM: &str = "more memory than there is for all paths together";
 pub struct End {
     /// What it printed.
     pub printed: Vec<String>,
-    /// What each source it read held, by the source's name.
+    /// What each source it read held, by the source's name, where [`Explorer::tells_held`].
     pub held: Vec<(String, String)>,
     /// How many answers it was given that its own operations do not give for these texts. A path with none is one that a page
     /// runs which finds these texts.
@@ -495,7 +502,7 @@ pub struct Explorer<'s> {
     marked: u32,
     /// The work of all turns, and how far trails were walked in them.
     pub(crate) worked: u64,
-    walked: u64,
+    pub(crate) walked: u64,
     pub(crate) queue: Queue,
     pub(crate) again: VecDeque<Box<Seek>>,
     /// See `Visit::is_apart`, and whether the page reads the name of its window.
@@ -521,6 +528,10 @@ pub struct Explorer<'s> {
     /// What the visit heard of other renderers, each with its moment on the page's clock: see [`Explorer::is_told`].
     told: Vec<(f64, crate::Input)>,
     pub ended: Vec<End>,
+    /// Whether an [`End`] has the texts of its sources: a path of a long loop has as many as it went round, and many part from one such.
+    pub tells_held: bool,
+    /// Units of work beside the steps of the page, for the texts that were copied for a side of a question.
+    copied: u64,
     pub counts: Counts,
     /// The functions of the page that some path called, by the numbers of their codes.
     pub called: HashSet<u32>,
@@ -690,6 +701,8 @@ impl<'s> Explorer<'s> {
             heard: 0,
             told: Vec::new(),
             ended: Vec::new(),
+            tells_held: false,
+            copied: 0,
             counts: Counts::default(),
             called: HashSet::new(),
             known: HashSet::new(),
@@ -892,7 +905,7 @@ impl<'s> Explorer<'s> {
                 }
             }
         }
-        self.spent = work.charged();
+        self.spent = work.charged() + std::mem::take(&mut self.copied);
         self.checks_walks();
         self.listens.extend(self.pages.listens());
         if self.begun.path.is_some() {
@@ -974,6 +987,8 @@ impl<'s> Explorer<'s> {
 
     /// What is done at each question of a path walks none of its trails, or the path does the square of its length. Walks of a whole
     /// path are for where one begins, ends or is told of, and each unit of work pays for some steps of these.
+    ///
+    /// The same for the records of a world that are looked at for functions behind each call.
     fn checks_walks(&mut self) {
         self.worked += self.spent;
         self.walked += trail::walked();
@@ -983,6 +998,11 @@ impl<'s> Explorer<'s> {
             self.walked,
             self.worked
         );
+    }
+
+    /// How many units of work there were, and how many steps along paths and through worlds beside, in a build with asserts.
+    pub fn steps(&self) -> (u64, u64) {
+        (self.worked, self.walked)
     }
 
     fn is_done(&self, aim: Option<&Aim>) -> bool {
@@ -1153,6 +1173,7 @@ impl<'s> Explorer<'s> {
         aim.led += 1;
         let mut stand = self.back(&of, source, held);
         stand.way.is_led = true;
+        stand.way.leap = arm.leap.filter(|_| aim.is_far).map(Leap::with_text);
         if let Some(from) = aim.fills {
             self.queue.put(Item::World(Box::new(Waiting {
                 stand,
@@ -1368,8 +1389,9 @@ impl<'s> Explorer<'s> {
         };
         drop(self.leave());
         self.pages.interpreter.printed = printed;
-        // The page of no path threw it.
+        // The page of no path threw it, and made these.
         drop(self.pages.threw());
+        self.pages.interpreter.made.get_mut().clear();
         comes
     }
 
@@ -1611,6 +1633,7 @@ impl<'s> Explorer<'s> {
                 Poll::Pending => Rest::Quantum,
                 Poll::Ready(()) => self.pages.run(&mut self.world, work),
             };
+            self.has_made(&mut here);
             let threw = self.pages.threw().into_iter();
             self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
@@ -1672,7 +1695,6 @@ impl<'s> Explorer<'s> {
                     }
                     self.meets(&here, code);
                     here.brings = true;
-                    here.way.is_new = true;
                     self.called.insert(code);
                     self.is_nobodys(&here.way, code);
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the
@@ -1686,7 +1708,6 @@ impl<'s> Explorer<'s> {
                     renderer_js::pattern::make(self.store, id, u32::MAX >> 1);
                 }
                 Rest::Script(Script::Read { text, entry, given }) => {
-                    here.way.is_new = true;
                     self.compiles(&here, &entry, &text, given);
                     let quantum = u32::MAX >> 1;
                     let read = renderer_js::read(self.store, &mut self.world, text, entry, quantum);
@@ -1939,6 +1960,7 @@ impl<'s> Explorer<'s> {
             printed: way.printed.clone(),
             held: way
                 .read()
+                .filter(|_| self.tells_held)
                 .map(|source| (name(&source.name), source.held.to_string()))
                 .collect(),
             given: way.given(),
@@ -2226,7 +2248,14 @@ impl<'s> Explorer<'s> {
         let beside = (here.rank.visitors.map(Visitor::beside))
             .filter(|_| here.way.called().is_none() && given.is_some() && given != likely)
             .filter(|_| self.asks_first(question));
-        let answer = given.or(likely);
+        let round = match &mut here.way.leap {
+            Some(leap) if given.is_none() => leap.round(place, likely),
+            _ => Round::None,
+        };
+        let answer = match round {
+            Round::Given(answer) => Some(answer),
+            Round::Has | Round::None => given.or(likely),
+        };
         let answer = answer.unwrap_or_else(|| here.way.goes_round(question, yes));
         let (mine, other) = (fact(answer), fact(!answer));
         if matches!(&other, Some(Learned::Text(fact)) if fact.is_refuted()) {
@@ -2283,7 +2312,13 @@ impl<'s> Explorer<'s> {
             let aim = Self::arm(&from, stand, !answer, rank);
             self.kept.put(aim.arm.expect("just made"));
         } else if number >= here.from {
-            let rank = here.rank.behind(arm_of(!answer), &arm);
+            let mut rank = here.rank.behind(arm_of(!answer), &arm);
+            let mut is_late = false;
+            if let Some(leap) = here.way.leap.as_mut().filter(|_| round != Round::None) {
+                leap.done += 1;
+                is_late = !leap.done.is_power_of_two();
+                rank = rank.leaves_loop(leap.done, leap.began);
+            }
             let side = Side {
                 from,
                 root: self.world.fork(),
@@ -2293,11 +2328,16 @@ impl<'s> Explorer<'s> {
                 last: other,
                 rank,
             };
-            self.queue.put(Item::Side(side.into()));
+            // One that waits for long is made again: a loop has as many as it goes round.
+            self.queue.put(match is_late {
+                true => Item::Gone(Gone::of_side(&side).into()),
+                false => Item::Side(side.into()),
+            });
         }
         here.way = here.way.with(answer, likely, mine);
         self.tells(answer);
-        match number >= here.from {
+        // One that goes on round a loop for more rounds does so at once.
+        match number >= here.from && round == Round::None {
             true => Forked::Parted,
             false => Forked::Settled,
         }
@@ -2396,11 +2436,18 @@ impl<'s> Explorer<'s> {
             last,
             rank,
         } = side;
-        let arm = Rc::new(from.with(answer, likely, last.clone()));
+        let mut arm = from.with(answer, likely, last.clone());
+        let is_far = arm.leaps();
+        let arm = Rc::new(arm);
         let mut way = (*arm).clone();
         way.printed = printed;
         let stand = Stand::beside(root, way, answer);
         let mut aim = Self::arm(&from, stand, answer, rank.clone());
+        aim.is_far = is_far;
+        if likely == Some(answer) {
+            // Its texts have the answer, and the one that was asked went on with the other.
+            return aim.arm.take().map(Item::World);
+        }
         aim.first = last.as_ref().map(|last| {
             let (path, arm, last) = (from.clone(), arm.clone(), last.clone());
             Rc::new(First { path, arm, last })
@@ -2437,6 +2484,7 @@ impl<'s> Explorer<'s> {
             answer,
             free: from.given() == 0,
             tried: Vec::new(),
+            is_far: false,
             led: 0,
             arm: Some(arm.into()),
             first: None,
@@ -2464,7 +2512,12 @@ impl<'s> Explorer<'s> {
             let source = left.sources.pop()?;
             let last = left.last.as_ref().expect("the sources are of a fact");
             let plans = Plan::of(last, source, &arm.sources).into_iter();
-            left.plans = plans.flat_map(|plan| self.wished(plan)).collect();
+            let far = last.farther().filter(|_| left.is_far).map(Rc::new);
+            let plans = plans.flat_map(|plan| {
+                let far = far.clone().map(|far| plan.wishing(far));
+                far.into_iter().chain(self.wished(plan))
+            });
+            left.plans = plans.collect();
             left.plans.reverse();
         }
     }
@@ -2487,9 +2540,12 @@ impl<'s> Explorer<'s> {
             Some(Learned::Value(wanted)) => {
                 let literal = match wanted.held.is_of(|source| self.is_status(source)) {
                     true => wanted.status(),
-                    false => wanted.literal(),
+                    false => wanted.literal(aim.is_far),
                 };
                 let put = literal.and_then(|is| within(from, &wanted.held, is.as_ref()));
+                if let Some(Put::Source(_, text)) = &put {
+                    self.copied += (text.len() / COPIED) as u64;
+                }
                 return self.puts_in(put, from.clone(), way.clone(), aim);
             }
             Some(Learned::Text(last)) => Some(last),
@@ -2505,6 +2561,7 @@ impl<'s> Explorer<'s> {
             plans: Vec::new(),
             sources,
             last: last.cloned(),
+            is_far: aim.is_far,
         };
         let Some(plan) = self.next_plan(&mut otherwise, way) else {
             return self.given(&mut aim);

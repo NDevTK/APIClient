@@ -95,8 +95,11 @@ pub fn closures(
         code.and_then(Value::as_int)
             .is_some_and(|code| is_wanted(code as u32))
     };
-    if from > 0 && !world.may_have_since(from, &is_one) {
-        return (all, 0);
+    if from > 0 {
+        let (may_have, looked) = world.may_have_since(from, &is_one);
+        if !may_have {
+            return (all, looked);
+        }
     }
     let mut places: Numbered<Value, usize> = Numbered::default();
     let mut looked = world.each_since::<Object>(from, &mut |r, object| {
