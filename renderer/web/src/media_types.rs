@@ -247,3 +247,32 @@ pub fn is_played(kind: &str, is_video: bool, decodes: &[Family]) -> Option<bool>
     let is_one = of.codecs.len() == 1 || of.codecs.is_empty() && !is_video;
     Some(is_one && can_play(kind, decodes) == "probably")
 }
+
+/// Media Source Extensions §3.2 "isTypeSupported": what the type says that a SourceBuffer is to be given, or none for one that is not taken.
+///
+/// Residual. Not covered: WebM, an MPEG transport stream, and bare MPEG and ADTS sound, whose bytes nobody here cuts into frames. The next diff
+/// builds: the frames of WebM in the crate `media`, then these. Absence shows as: a no to them, and a player that takes MP4 where it has it.
+pub fn taken(kind: &str, decodes: &[Family]) -> Option<Vec<Family>> {
+    use Family::*;
+    let Kind {
+        essence, codecs, ..
+    } = parsed(kind)?;
+    let is_video = match &essence[..] {
+        "video/mp4" => true,
+        "audio/mp4" => false,
+        _ => return None,
+    };
+    let taken = |name: &String| {
+        let (family, sure) = codec(name)?;
+        let is_one = match family {
+            H264 | Av1 => is_video,
+            Vp9 => is_video && name.starts_with("vp09"),
+            Aac => !matches!(&name[..], "mp4a.66" | "mp4a.68"),
+            Opus | Flac => true,
+            _ => false,
+        };
+        (is_one && sure > Sure::Vague && decodes.contains(&family)).then_some(family)
+    };
+    let all: Option<Vec<Family>> = codecs.iter().map(taken).collect();
+    all.filter(|all| !all.is_empty())
+}

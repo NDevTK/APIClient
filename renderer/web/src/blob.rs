@@ -306,17 +306,23 @@ pub const URL: &[Built] = &[
     }),
 ];
 
-/// The bytes, a unit for each, and the type of what an address of the store stands for.
+/// What an address of the store was made for.
+pub fn stands_for(interpreter: &Interpreter<'_>, mem: &mut Mem, address: &str) -> Option<Value> {
+    let store = interpreter.store;
+    let all = addresses(interpreter, mem);
+    let bare = address.split('#').next().expect("a first part");
+    let entry = Map::get(store, mem, all, Value::name(store.name(bare).0))?;
+    Some(entry.value)
+}
+
+/// The bytes, a unit for each, and the type of the Blob that an address of the store stands for.
 pub fn found(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     address: &str,
 ) -> Option<(Value, Value)> {
-    let store = interpreter.store;
-    let all = addresses(interpreter, mem);
-    let bare = address.split('#').next().expect("a first part");
-    let entry = Map::get(store, mem, all, Value::name(store.name(bare).0))?;
-    let blob = of(store, mem, entry.value).expect("what an address stands for");
+    let found = stands_for(interpreter, mem, address)?;
+    let blob = of(interpreter.store, mem, found)?;
     let of = mem.get(blob);
     Some((of.bytes, of.kind))
 }

@@ -1555,6 +1555,12 @@ fn types_of_media_are_what_chrome_takes_them_for() {
     check("media-types");
 }
 
+/// What a page puts together from pieces has its frames, its ranges and its events as in Chrome.
+#[test]
+fn a_media_source_goes_as_in_chrome() {
+    check("mediasource");
+}
+
 /// Chrome has none for the pictures of one file, and this browser for those of any.
 #[test]
 fn a_video_that_nobody_decodes_fails_as_in_chrome() {

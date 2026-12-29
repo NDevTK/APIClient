@@ -2,12 +2,13 @@
 //! path. Nothing is decoded and nothing is heard: what a file says of itself is read outside of the renderer, whose answer is the size
 //! and the length.
 //!
-//! Chrome 159 has the whole of a small file at once, so an element goes from no data to all of it in one step here.
+//! Chrome 159 has the whole of a small file at once, so an element goes from no data to all of it in one step here. Of a MediaSource it has what the
+//! page appended, and stands still at the end of that ([`goes_on`]).
 //!
 //! Residual. Not covered: the sound of a file whose pictures nobody decodes, which Chrome plays alone; here such a file fails. The next diff builds:
 //! the codec of each track in what a file says of itself. Absence shows as: `error` where Chrome has a video of no size that plays.
 //!
-//! Residual. Not covered: `srcObject` and MediaSource, text tracks, the pictures of a video, and a file at a `blob:` address, which is one
+//! Residual. Not covered: `srcObject`, text tracks, the pictures of a video, and a file at a `blob:` address, which is one
 //! that fails; and a server that gives no ranges, whose file Chrome cannot seek in. The next diff builds: the text tracks. Absence shows
 //! as: a player that asks for `textTracks` ends there.
 
@@ -16,6 +17,7 @@ use crate::exception;
 use crate::frames;
 use crate::given::Given;
 use crate::image;
+use crate::media_source;
 use crate::media_types::can_play;
 use crate::member::{Built, FACTORY, attribute, does, thread, web};
 use crate::platform;
@@ -25,6 +27,7 @@ use crate::script::{attribute_of, trimmed};
 use crate::tasks;
 use crate::tree::is_connected;
 use crate::window;
+use media::Facts;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{Cells, List, Mem, Ref, Value, record};
@@ -32,7 +35,7 @@ use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
-use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::store::Name;
 use renderer_js::text;
 
@@ -54,6 +57,9 @@ record! {
         content: Ref<Request>,
         /// The source element whose turn it is, or none where `src` says the address.
         source: Ref<Node>,
+        /// The MediaSource that its address stands for, and how far that reaches from the position: without an end for a file.
+        stream: Ref<Object>,
+        limit: f64,
         /// "currentSrc", a text.
         address: Value,
         /// A MediaError, or null.
@@ -93,6 +99,9 @@ mod flag {
     pub const SHIFTS: u32 = 256;
 }
 
+/// The `code` of a MediaError for a file that is none, or whose codecs nobody has.
+const NOT_SUPPORTED: i32 = 4;
+
 const EMPTY: u16 = 0;
 const IDLE: u16 = 1;
 const LOADING: u16 = 2;
@@ -100,6 +109,7 @@ const NO_SOURCE: u16 = 3;
 
 const NOTHING: u32 = 0;
 const METADATA: u32 = 1;
+const CURRENT: u32 = 2;
 const ENOUGH: u32 = 4;
 
 /// Milliseconds between two events `timeupdate`.
@@ -124,7 +134,7 @@ impl Player {
 
     /// §4.8.11.8 "potentially playing".
     fn moves(&self) -> bool {
-        self.has(flag::PLAYS) && self.ready > METADATA + 1 && !self.has(flag::SEEKS)
+        self.has(flag::PLAYS) && self.ready > CURRENT && !self.has(flag::SEEKS)
     }
 
     /// "Official playback position", at this time.
@@ -133,12 +143,12 @@ impl Player {
             true => (now - self.since).max(0.0) / 1000.0 * self.rate,
             false => 0.0,
         };
-        let end = if self.duration.is_nan() {
-            f64::INFINITY
-        } else {
-            self.duration
-        };
-        (self.position + gone).min(end)
+        (self.position + gone).min(self.end())
+    }
+
+    /// Where it comes to a stand by itself.
+    fn end(&self) -> f64 {
+        self.duration.min(self.limit)
     }
 
     /// "Ended playback", but for `loop`.
@@ -196,7 +206,7 @@ fn player(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Ref
     let (new, of) = mem.make::<Player>(0);
     of.flags = flag::AUTOPLAYS;
     (of.address, of.error) = (Value::name(Name::EMPTY.0), Value::NULL);
-    of.duration = f64::NAN;
+    (of.duration, of.limit) = (f64::NAN, f64::INFINITY);
     (of.rate, of.default_rate, of.volume) = (1.0, 1.0, 1.0);
     let key = thread(interpreter).player;
     platform::keep(
@@ -346,6 +356,9 @@ fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     if let Some(old) = std::mem::take(&mut mem.edit(of).content).some() {
         request::cancel(interpreter, mem, old);
     }
+    if let Some(old) = std::mem::take(&mut mem.edit(of).stream).some() {
+        media_source::detaches(interpreter, mem, old);
+    }
     if network != EMPTY {
         fire(interpreter, mem, r, "emptied");
         let of = mem.edit(of);
@@ -354,7 +367,7 @@ fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
             flag::PLAYS | flag::SEEKS | flag::LOADED | flag::WAITS,
             false,
         );
-        of.duration = f64::NAN;
+        (of.duration, of.limit) = (f64::NAN, f64::INFINITY);
         of.played = List::default();
         if std::mem::take(&mut of.position) != 0.0 {
             fire(interpreter, mem, r, "timeupdate");
@@ -471,6 +484,15 @@ fn holds_back(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
 
 /// §4.8.11.5 "resource fetch algorithm".
 fn fetches(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: Value) {
+    let address = text::whole(interpreter.store, mem, to).to_string();
+    if let Some(stream) = media_source::at(interpreter, mem, &address)
+        && media_source::attaches(interpreter, mem, stream, r)
+    {
+        let of = player(interpreter, mem, r);
+        let of = mem.edit(of);
+        (of.address, of.stream) = (to, stream);
+        return;
+    }
     let crossorigin = attribute_of(interpreter, mem, r, "crossorigin");
     let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
     let how = How::of_element(crossorigin.as_deref());
@@ -500,16 +522,22 @@ fn sends(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     request::ask(interpreter, mem, content);
 }
 
-/// "Dedicated media source failure steps".
-fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, why: &str) {
+/// It has an error of this code from now on, and hears of it.
+fn errs(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, (code, why): (i32, &str)) {
     let why = text::of_str(mem, why);
-    let state = List::default().extend(mem, [Value::int(4), why]);
+    let state = List::default().extend(mem, [Value::int(code), why]);
     let state = Row::value(Row::of(mem, state));
     let error = Value::object(platform::make(interpreter, mem, Home::MediaError, state));
     let of = player(interpreter, mem, r);
-    let new = mem.edit(of);
-    (new.error, new.network) = (error, NO_SOURCE);
+    mem.edit(of).error = error;
     fire(interpreter, mem, r, "error");
+}
+
+/// "Dedicated media source failure steps".
+fn fails(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, why: &str) {
+    errs(interpreter, mem, r, (NOT_SUPPORTED, why));
+    let of = player(interpreter, mem, r);
+    mem.edit(of).network = NO_SOURCE;
     let why = "Failed to load because no supported source was found.";
     settle(interpreter, mem, r, Some(("NotSupportedError", why)));
     if mem.get(of).has(flag::PLAYS) {
@@ -581,6 +609,134 @@ pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, asked: Ref<Req
     }
 }
 
+/// "Once enough of the media data has been fetched to determine the duration of the media resource and its dimensions": `content` has them.
+fn is_measured(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, duration: f64) {
+    let of = player(interpreter, mem, r);
+    let new = mem.edit(of);
+    (new.duration, new.ready) = (duration, METADATA);
+    let content = new.content;
+    fire(interpreter, mem, r, "durationchange");
+    if is_video(mem, r) {
+        let facts = Row::at(mem.get(content).answer);
+        if mem.get(facts).cells.get(mem, 0) != Some(Value::int(0)) {
+            image::shows(interpreter, mem, r, content);
+        }
+        fire(interpreter, mem, r, "resize");
+    }
+    fire(interpreter, mem, r, "loadedmetadata");
+}
+
+/// All SourceBuffers of its MediaSource have begun, by which it knows how long that is and how large its pictures are.
+pub fn knows(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+    size: Option<[u32; 2]>,
+    duration: f64,
+) {
+    let of = player(interpreter, mem, r);
+    if mem.get(of).ready != NOTHING {
+        return;
+    }
+    // Its size is asked of it as that of a file is.
+    let content = Request::new(interpreter, mem, mem.get(of).address, How::of_element(None));
+    let facts = Facts {
+        duration,
+        size,
+        has_sound: true,
+    };
+    let answer = request::media(mem, Some(facts));
+    let new = mem.edit(content);
+    new.set_purpose(Use::Media);
+    new.answer = answer;
+    let new = mem.edit(of);
+    (new.content, new.limit) = (content, 0.0);
+    let (start, stream) = (std::mem::take(&mut new.start), new.stream);
+    is_measured(interpreter, mem, r, duration);
+    if start > 0.0 && media_source::seekable(mem, stream).is_some() {
+        seek(interpreter, mem, r, start);
+    }
+    Changes::note(mem, r);
+    goes_on(interpreter, mem, r);
+}
+
+/// What there is of its MediaSource is other than before.
+pub fn goes_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    if r.is_none() {
+        return;
+    }
+    let of = player(interpreter, mem, r);
+    let now = tasks::now(interpreter, mem);
+    let was = mem.get(of);
+    if was.stream.is_none() || was.ready == NOTHING {
+        return;
+    }
+    let (position, ready, beat) = (was.position(now), was.ready, was.beat);
+    let reaches = media_source::reaches(mem, was.stream, position);
+    if was.has(flag::SEEKS) {
+        if reaches.is_some() {
+            let beat = Value::number(beat.into());
+            queue(interpreter, mem, r, Does::Seeks, beat, 0.0);
+        }
+        return;
+    }
+    stands(interpreter, mem, of);
+    mem.edit(of).limit = reaches.unwrap_or(position);
+    if ready > CURRENT {
+        return beats(interpreter, mem, r);
+    }
+    if reaches.is_some() {
+        mem.edit(of).ready = ENOUGH;
+        can_go_on(interpreter, mem, r);
+        delays(interpreter, mem, r, false);
+    }
+}
+
+/// Its MediaSource lasts so long from now on.
+pub fn lasts(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, duration: f64) {
+    let of = player(interpreter, mem, r);
+    stands(interpreter, mem, of);
+    let new = mem.edit(of);
+    new.duration = duration;
+    let (is_behind, is_known) = (new.position > duration, new.ready != NOTHING);
+    fire(interpreter, mem, r, "durationchange");
+    if is_behind && is_known {
+        seek(interpreter, mem, r, duration);
+    } else {
+        beats(interpreter, mem, r);
+    }
+}
+
+/// Its MediaSource ends with an error of this code.
+pub fn breaks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, why: (i32, &str)) {
+    let of = player(interpreter, mem, r);
+    if mem.get(of).ready != NOTHING {
+        mem.edit(of).network = IDLE;
+        return errs(interpreter, mem, r, why);
+    }
+    fails(interpreter, mem, r, why.1);
+    let stream = std::mem::take(&mut mem.edit(of).stream);
+    media_source::detaches(interpreter, mem, stream);
+}
+
+/// Whether it has its metadata.
+pub fn is_known(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> bool {
+    let of = player(interpreter, mem, r);
+    mem.get(of).ready != NOTHING
+}
+
+pub fn is_broken(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> bool {
+    let of = player(interpreter, mem, r);
+    mem.get(of).error != Value::NULL
+}
+
+/// Where it plays, in seconds.
+pub fn position(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> f64 {
+    let now = tasks::now(interpreter, mem);
+    let of = player(interpreter, mem, r);
+    mem.get(of).position(now)
+}
+
 /// All of the file is there: its size and length are known, and it can play through.
 fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let of = player(interpreter, mem, r);
@@ -588,18 +744,10 @@ fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let facts = *mem.get(Row::at(mem.get(content).answer)).cells;
     let duration = facts.get(mem, request::LENGTH).and_then(Value::as_number);
     let start = std::mem::take(&mut mem.edit(of).start);
+    is_measured(interpreter, mem, r, duration.expect("how long a file is"));
     let now = tasks::now(interpreter, mem);
     let of = mem.edit(of);
-    of.duration = duration.expect("how long a file is");
     (of.ready, of.since) = (ENOUGH, now);
-    fire(interpreter, mem, r, "durationchange");
-    if is_video(mem, r) {
-        if facts.get(mem, 0) != Some(Value::int(0)) {
-            image::shows(interpreter, mem, r, content);
-        }
-        fire(interpreter, mem, r, "resize");
-    }
-    fire(interpreter, mem, r, "loadedmetadata");
     if request::is_here(mem, content) {
         // Chrome 159 says so of what the page itself has only once it was read.
         fire(interpreter, mem, r, "progress");
@@ -687,7 +835,7 @@ fn plays(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     if mem.get(of).is_at_end(now) && mem.get(of).rate >= 0.0 {
         seek(interpreter, mem, r, 0.0);
     }
-    let is_ready = mem.get(of).ready > METADATA + 1;
+    let is_ready = mem.get(of).ready > CURRENT;
     if !mem.get(of).has(flag::PLAYS) {
         let is_in = is_connected(mem, r);
         let new = mem.edit(of);
@@ -763,7 +911,7 @@ fn beats(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     if !now.moves() || now.rate == 0.0 {
         return;
     }
-    let left = ((now.duration - now.position) / now.rate * 1000.0).max(0.0);
+    let left = ((now.end() - now.position) / now.rate * 1000.0).max(0.0);
     let beat = Value::number(now.beat.into());
     queue(interpreter, mem, r, Does::Beats, beat, left.min(BEAT));
 }
@@ -777,10 +925,18 @@ fn beat(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     mem.edit(of).set(flag::SHOWN, is_in);
     let now = tasks::now(interpreter, mem);
     // The clock's own steps may be finer than its times.
-    let is_end = mem.get(of).position(now) + 1e-6 >= mem.get(of).duration;
-    if !is_end {
+    let was = mem.get(of);
+    let position = was.position(now) + 1e-6;
+    let (is_before, is_there) = (position < was.duration, position < was.limit);
+    if is_before {
         fire(interpreter, mem, r, "timeupdate");
-        return beats(interpreter, mem, r);
+        if is_there {
+            return beats(interpreter, mem, r);
+        }
+        // What the page appended so far was played.
+        stands(interpreter, mem, of);
+        mem.edit(of).ready = CURRENT;
+        return fire(interpreter, mem, r, "waiting");
     }
     stands(interpreter, mem, of);
     if has(interpreter, mem, r, "loop") {
@@ -797,10 +953,15 @@ fn beat(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
 /// §4.8.11.9 Seeking.
 fn seek(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: f64) {
     let of = player(interpreter, mem, r);
+    let stream = mem.get(of).stream;
+    if !stream.is_none() && media_source::seekable(mem, stream).is_none() {
+        return;
+    }
     stands(interpreter, mem, of);
     let new = mem.edit(of);
     new.position = to.clamp(0.0, new.duration.max(0.0));
-    new.ready = METADATA;
+    // What is there from its new place on is looked at once the seek ends.
+    (new.ready, new.limit) = (METADATA, f64::INFINITY);
     new.set(flag::SEEKS, true);
     let beat = Value::number(new.beat.into());
     let plays = new.has(flag::PLAYS);
@@ -814,6 +975,17 @@ fn seek(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: f64)
 fn sought(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let of = player(interpreter, mem, r);
     let now = tasks::now(interpreter, mem);
+    let was = mem.get(of);
+    if !was.has(flag::SEEKS) {
+        return;
+    }
+    if !was.stream.is_none() {
+        // It waits for a piece that has the place.
+        let Some(limit) = media_source::reaches(mem, was.stream, was.position) else {
+            return;
+        };
+        mem.edit(of).limit = limit;
+    }
     let new = mem.edit(of);
     (new.ready, new.since) = (ENOUGH, now);
     new.set(flag::SEEKS, false);
@@ -887,10 +1059,23 @@ fn this(call: &mut Call<'_, '_>) -> Ref<Player> {
     player(call.interpreter, call.mem, r)
 }
 
-/// All of the file, once it is there.
-fn whole(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+/// A TimeRanges of these, in seconds.
+pub fn ranges_of(call: &mut Call<'_, '_>, all: &[[f64; 2]]) -> Value {
+    let all = all.iter().flatten().map(|at| Value::number(*at));
+    ranges(call, all.collect())
+}
+
+/// All of the file, once it is there, or for a MediaSource what `of_stream` says.
+fn whole(
+    call: &mut Call<'_, '_>,
+    of_stream: impl FnOnce(&Mem, Ref<Object>) -> Vec<[f64; 2]>,
+) -> Result<Value, Stop> {
     let of = this(call);
     let of = call.mem.get(of);
+    if !of.stream.is_none() {
+        let all = of_stream(call.mem, of.stream);
+        return Ok(ranges_of(call, &all));
+    }
     let all = match of.ready {
         NOTHING => Vec::new(),
         _ => vec![Value::number(0.0), Value::number(of.duration)],
@@ -969,8 +1154,13 @@ pub const MEMBERS: &[Built] = &[
         let is_end = call.mem.get(of).is_at_end(now) && !has(call.interpreter, call.mem, r, "loop");
         Ok(Value::boolean(is_end))
     }),
-    does("buffered", whole),
-    does("seekable", whole),
+    does("buffered", |call| whole(call, media_source::buffered)),
+    does("seekable", |call| {
+        whole(call, |mem, of| {
+            let all = media_source::seekable(mem, of);
+            all.into_iter().collect()
+        })
+    }),
     does("played", |call| {
         let of = this(call);
         if call.mem.get(of).moves() {
