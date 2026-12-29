@@ -266,3 +266,7 @@ interface CSPViolationReportBody : ReportBody {
   readonly attribute unsigned long? columnNumber;
   object toJSON();
 };
+
+// Local Network Access §2.1, with a word for none and the name that `local` had before: the getter of a Request in Chrome 159 says the first of one
+// without, and `local` for "private".
+enum IPAddressSpace { "unknown", "public", "private", "local", "loopback" };

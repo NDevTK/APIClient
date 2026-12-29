@@ -12,8 +12,10 @@ use apiclient_messages::streams::{Ends, Wants};
 use apiclient_messages::timing::{Load, Routed};
 use apiclient_messages::visit::NavigationType;
 use apiclient_messages::{
-    Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect, Request, Str,
+    AddressSpace, Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect, Request,
+    Str,
 };
+use apiclient_net::address_space::Space;
 use apiclient_renderer::{Answer, Asked, Comes, Reply};
 use apiclient_zone::chrome_request::{CacheMode, SUBPROTOCOLS};
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
@@ -219,6 +221,11 @@ pub fn request(
         around: Arc::new([]),
         is_attack: false,
         budget: None,
+        target: asked.target.map(|of| match of {
+            AddressSpace::Loopback => Space::Loopback,
+            AddressSpace::Local => Space::Local,
+            AddressSpace::Public => Space::Public,
+        }),
         keepalive: asked.keepalive
             && is_visits
             && asked.body.as_ref().is_none_or(|of| of.len() <= KEPT),
@@ -692,6 +699,7 @@ pub mod tests {
             is_secure: true,
             prohibits_mixed: true,
             permissions: Arc::default(),
+            space: Space::Public,
         }
     }
 
@@ -717,6 +725,7 @@ pub mod tests {
             policy: Policy::Unstated,
             is_prefetch: false,
             keepalive: false,
+            target: None,
             frame: None,
             integrity: String::new(),
             guards: Vec::new(),
@@ -759,6 +768,7 @@ pub mod tests {
             fetch: None,
             is_by_worker: false,
             is_credentialed: false,
+            space: Space::Public,
             timing: crate::fetch_timing::FetchTiming::now(),
             length: 0,
         }

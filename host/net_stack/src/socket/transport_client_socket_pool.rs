@@ -2838,7 +2838,7 @@ mod tests {
             pool,
             id,
             "https://example.test",
-            get(url),
+            (get(url), None),
             RequestPriority::Medium,
             false,
             ProxyChain::direct(),
@@ -3370,7 +3370,7 @@ mod tests {
             pool,
             id,
             "https://example.test",
-            get("https://example.test/a"),
+            (get("https://example.test/a"), None),
             RequestPriority::Medium,
             false,
             ProxyChain::single(crate::base::proxy_server::ProxyServer::new(

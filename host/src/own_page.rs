@@ -3,6 +3,7 @@
 //! it is a link to a fragment, whose words are those of who wrote the document. Its process may be anybody's by the words that stand in it, so
 //! that nothing it says is an act of the person's unless they did something in it: `did`.
 
+use apiclient_net::address_space::Space;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Arc;
@@ -239,6 +240,7 @@ impl OwnPage {
                 is_secure: true,
                 prohibits_mixed: false,
                 permissions: Arc::default(),
+                space: Space::Public,
             },
             opens,
             from: None,
