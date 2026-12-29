@@ -281,7 +281,7 @@ pub fn locks(what: Locks, site: &str, (count, has_password): (usize, bool), why:
         Locks::Protects => (
             format!("Put {site} behind a password?"),
             format!(
-                "What {site} keeps here, your sign-in there too, is sealed with your password. Nobody opens it here without that, and no other site can open it, show it or ask it for anything. It locks when its last tab closes{away}.\n{history}\nA forgotten password cannot be had back. What the site keeps can then only be removed.{}",
+                "What {site} keeps here, your sign-in there too, is sealed with your password. Nobody opens it here without that, and no other site can open it, show it or ask it for anything. It locks when its last tab closes{away}. That you have a password for {site} can still be seen on this computer.\n{history}\nA forgotten password cannot be had back. What the site keeps can then only be removed.{}",
                 match has_password {
                     true => "\nWrite the password that you have for your other sites.",
                     false => "",
