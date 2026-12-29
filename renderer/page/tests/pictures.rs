@@ -347,6 +347,20 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "inner.style.mixBlendMode = 'multiply'",
         "inner.style.mixBlendMode = ''",
         "held.parentNode.style.position = 'relative'",
+        "under.style.background = 'blue'",
+        "glass.textContent = 'xx'",
+        "glass.style.opacity = '.5'",
+        "root.style.clipPath = 'inset(1px)'",
+        "under.style.background = 'red'",
+        "root.style.opacity = '.9'",
+        "glass.parentNode.style.zIndex = 1",
+        "under.style.background = 'blue'",
+        "root.style.cssText = 'will-change: filter'",
+        "blended.style.color = 'red'",
+        "glass.style.backdropFilter = 'none'",
+        "under.style.background = 'red'",
+        "glass.style.backdropFilter = 'blur(2px)'",
+        "blended.style.mixBlendMode = 'normal'",
         "turned.style.transform = 'none'",
         "turned.style.zIndex = 'auto'",
         "deep.style.position = 'fixed'",
@@ -382,6 +396,9 @@ fn parts_of_a_picture_are_those_of_the_next() {
             <div id=inner style='opacity: .5; overflow: hidden; width: 30px'><b>xx</b>
                 <i id=deep style='position: absolute; left: 9px; clip: rect(0 5px 5px 0)'>x</i></div>
             <div style='position: relative; z-index: -1; clip-path: inset(1px)'>x <s>x</s></div></div>
+        <div id=root><div id=under style='position: relative; z-index: 0'><p>x</p></div>
+            <div style='position: relative; z-index: 0'><p>x</p><p id=glass style='backdrop-filter: invert(1); width: 9px'>x</p></div>
+            <div style='position: relative; z-index: 0'><b>x</b><p id=blended style='mix-blend-mode: multiply'>x</p></div></div>
         <div style='opacity: .9'><b id=held style='position: absolute; top: 90px; left: 5px'>x</b> xx</div>
         <script>[{}].forEach((change, at) => setTimeout(change, at * 100 + 50))</script>",
         changes.map(|change| format!("() => {{ {change}; document.body.offsetWidth }}")).join(","),
