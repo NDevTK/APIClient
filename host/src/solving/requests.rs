@@ -8,7 +8,7 @@ use apiclient_messages::caches::{Head, Header as Kept, Kind};
 use apiclient_messages::own::Own;
 use apiclient_messages::service_workers;
 use apiclient_messages::streams::{Ends, Wants};
-use apiclient_messages::timing::Load;
+use apiclient_messages::timing::{Load, Routed};
 use apiclient_messages::visit::NavigationType;
 use apiclient_messages::{
     Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect, Request, Str,
@@ -582,7 +582,16 @@ pub fn load(response: &Response, is_navigation: bool) -> Load {
             let timing = &response.timing;
             timing.told(&response.url_list, &response.headers, is_navigation)
         }),
-        worker: if is_kept { response.timing.worker() } else { 0 },
+        worker: if is_kept {
+            response.timing.worker(is_navigation)
+        } else {
+            0
+        },
+        routed: if is_kept {
+            response.timing.routed()
+        } else {
+            Routed::NONE
+        },
         kind: Str::cut(&kind.unwrap_or_default()),
         status: if is_opaque { 0 } else { response.status.into() },
         length: if response.timing.is_far() {

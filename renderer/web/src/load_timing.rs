@@ -15,7 +15,7 @@ use crate::performance;
 use crate::platform;
 use crate::request::{self, Ahead, Request, Use};
 use crate::tasks;
-use crate::visit::{Load, Navigated, Sizes, Timing};
+use crate::visit::{Load, Navigated, Routed, Sizes, Timing};
 use crate::window;
 use mime_sniff::MimeType;
 use renderer_dom::Tree;
@@ -260,6 +260,8 @@ fn says(store: &Store, mem: &mut Mem, row: Cells<Value>, of: &Timing, start: f64
     }
     let maybe = [
         ("workerStart", of.worker),
+        ("workerRouterEvaluationStart", of.routed.evaluated),
+        ("workerCacheLookupStart", of.routed.looked),
         ("secureConnectionStart", of.secure),
         ("firstInterimResponseStart", of.interim),
         ("finalResponseHeadersStart", of.head),
@@ -279,6 +281,17 @@ fn says(store: &Store, mem: &mut Mem, row: Cells<Value>, of: &Timing, start: f64
     set("contentEncoding", text(&of.encoding));
     set("serverTiming", text(&of.server));
     set("deliveryType", text(of.delivery));
+    is_routed(store, mem, row, &of.routed);
+}
+
+/// Service Workers §2.2 "service worker timing info", what a page has of it that may know no time.
+fn is_routed(store: &Store, mem: &mut Mem, row: Cells<Value>, of: &Routed) {
+    for (part, source) in [
+        (Part::of("workerMatchedRouterSource"), of.matched),
+        (Part::of("workerFinalRouterSource"), of.by),
+    ] {
+        row.set(mem, part.0, Value::name(store.name(source).0));
+    }
 }
 
 /// The answer to the request of this number came, or its head, with this said of it. What a page has of that is told behind the last of it, by
@@ -332,11 +345,12 @@ pub fn answers(
     }
     if load.worker != 0.0 {
         let time = Value::number(start + load.worker);
-        for part in ["workerStart", "fetchStart"] {
-            let part = Part::named(part).expect("one of them");
-            cells.set(mem, part.0, time);
+        cells.set(mem, Part::of("workerStart").0, time);
+        if load.routed.by != "network" {
+            cells.set(mem, Part::of("fetchStart").0, time);
         }
     }
+    is_routed(store, mem, cells, &load.routed);
     if let Some(timing) = &load.timing {
         says(store, mem, cells, timing, start);
         if of_worker {
