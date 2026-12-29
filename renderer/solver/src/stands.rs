@@ -4,6 +4,7 @@
 
 use crate::callers::Callers;
 use crate::fact::{Asks, Fact, Step, Wanted};
+use crate::graphql;
 use crate::record::{
     self, Better, Body, Entry, Hole, Kind, Node, Record, Run, Runs, Stands, Value, Why, Wired,
 };
@@ -476,6 +477,57 @@ fn path_of(address: &Runs) -> Option<(String, Runs)> {
             (Some(text), true) => {
                 let (own, behind) = text
                     .split_once('?')
+/// What the document of a GraphQL request says of the variables beside it: of which sort each is, and whether it may be left out, by the run that stands
+/// for it. GraphQL over HTTP §4.1 GraphQL-over-HTTP Request.
+fn declared(record: &Record) -> HashMap<u32, (Option<Sort>, bool)> {
+    let mut found = HashMap::new();
+    let Some(Body::Json { nodes, .. }) = &record.body else {
+        return found;
+    };
+    let before = record.method.len() + record.address.len();
+    let of_headers = record.headers.iter().map(|(_, runs)| runs.len());
+    let mut at = before + of_headers.sum::<usize>();
+    // Of each request that a list of several has: its document, and its variables by their names.
+    let mut document: Option<String> = None;
+    let mut given: Vec<(String, u32)> = Vec::new();
+    let mut variables_at = None;
+    let mut ends = |document: &mut Option<String>, given: &mut Vec<(String, u32)>| {
+        let given = std::mem::take(given);
+        let Some(document) = document.take() else {
+            return;
+        };
+        for of in graphql::variables(&document) {
+            let run = given.iter().find(|(name, _)| name == of.name);
+            found.extend(run.map(|(_, run)| (*run, (of.sort, of.is_optional))));
+        }
+    };
+    for node in nodes {
+        let name = node.name.as_ref().and_then(whole);
+        at += node.name.as_ref().map_or(0, Vec::len);
+        if variables_at.is_some_and(|depth| node.depth <= depth) {
+            variables_at = None;
+        }
+        match (&node.value, name) {
+            (Value::Object { .. }, Some(name)) if name == "variables" => {
+                variables_at = Some(node.depth);
+            }
+            (Value::Object { .. }, None) => ends(&mut document, &mut given),
+            (Value::Leaf { runs, .. }, Some(name)) if name == "query" => document = whole(runs),
+            (Value::Leaf { runs, .. }, Some(name)) => {
+                if let ([_], true) = (&runs[..], variables_at == Some(node.depth - 1)) {
+                    given.push((name, at as u32));
+                }
+            }
+            _ => {}
+        }
+        if let Value::Leaf { runs, .. } = &node.value {
+            at += runs.len();
+        }
+    }
+    ends(&mut document, &mut given);
+    found
+}
+
                     .map_or((&text[..], None), |(a, b)| (a, Some(b)));
                 path += own;
                 query = behind.map(|behind| {
@@ -701,7 +753,7 @@ impl Examples {
             if run.text.is_some() {
                 continue;
             }
-            let of = knows(run);
+            let mut of = knows(run);
             let is_text = !is_bare[i];
             let is_query =
                 matches!(at, At::Member(_)) && (record.method.len()..in_address).contains(&i);
@@ -709,7 +761,7 @@ impl Examples {
                 run: i as u32,
                 kind: Kind::Text,
                 called: of.called.clone(),
-                is_optional: is_query && of.is_asked_for,
+                is_optional: is_query && of.is_asked_for || declared.is_some_and(|of| of.1),
                 stands: Stands {
                     text: String::new(),
                     why: Why::Made,
@@ -766,6 +818,7 @@ impl Examples {
                     of.push((record.number, hole.clone(), at.clone()));
                 }
             }
+        let declared = declared(record);
             for key in keys {
                 self.open.entry(key).or_default().push(Open {
                     record: record.number,
@@ -773,6 +826,10 @@ impl Examples {
                     sort: of.sort,
                     is_text,
                 });
+            }
+            let declared = declared.get(&(i as u32));
+            if let Some((Some(sort), _)) = declared {
+                of.sort = Some(*sort);
             }
             holes.push(hole);
         }
