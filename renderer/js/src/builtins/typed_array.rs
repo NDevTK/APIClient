@@ -404,7 +404,12 @@ pub fn is_method(s: &Step<'_, '_>) -> bool {
 
 fn walk(s: &mut Step<'_, '_>, how: i32, _: &str) -> Next {
     need!(validate(s, s.frame[THIS]));
-    iterator::of_array(s, s.at(THIS), how)
+    Next::Return(iterator::of_array(
+        s.interpreter,
+        s.mem,
+        s.object(THIS),
+        how,
+    ))
 }
 
 impl Interpreter<'_> {
