@@ -70,6 +70,12 @@ impl Keys {
     }
 }
 
+/// The same of what the system answered.
+pub fn key_of(keys: &Result<Keys, NoKey>, store: &str) -> Result<StoreKey, NoKey> {
+    let of = keys.as_ref().map(|keys| keys.of(store));
+    of.map_err(NoKey::clone)
+}
+
 impl StoreKey {
     /// One that nobody keeps, for what is gone with the session.
     pub fn of_session() -> StoreKey {

@@ -86,6 +86,7 @@ dependencies = [
  "apiclient-net-stack",
  "apiclient-renderer",
  "apiclient-sandbox",
+ "apiclient-seal",
  "apiclient-view",
  "apiclient-window",
  "apiclient-zone",
@@ -195,6 +196,15 @@ dependencies = [
  "crypto",
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "apiclient-seal"
+version = "0.0.0"
+dependencies = [
+ "apiclient-messages",
+ "apiclient-sandbox",
+ "crypto",
 ]
 
 [[package]]
