@@ -19,16 +19,22 @@ def chain(again,end):
     return out[::-1]
 A,B=chain(False,target),chain(True,replay)
 for n,c in (('A',A),('B',B)): print(n,len(c),'runs from',c[0]['a'] if c else None,[ (r['a'],r['b'],r['rest'],r['q']) for r in c][:4])
-skip=re.compile(r'interpret\.rs')
-a=[w for r in A for w in r['w'] if not skip.search(w[2])]; b=[w for r in B for w in r['w'] if not skip.search(w[2])]
-lo=max(A[0]['a'] if A else 0,B[0]['a'] if B else 0)
-a=[w for w in a if w[0]>=lo]; b=[w for w in b if w[0]>=lo]
-i=0
-d=0
-for i,(x,y) in enumerate(zip(a,b)):
-    if x[1:]!=y[1:] or x[0]-y[0]!=d:
-        print('differ at',i); 
-        for n,l in (('A',a),('B',b)):
-            for w in l[max(0,i-6):i+10]: print(n,*w)
-        break
-else: print('no difference in',len(a),len(b)); print(a[-3:],b[-3:])
+skip=re.compile(r'interpret\.rs|renderer/compile|renderer/regexp')
+def all_of(c): return [w for r in c for w in r['w'] if not skip.search(w[2]) and w[1]>0]
+import collections
+a,b=all_of(A),all_of(B)
+lo=max(A[0]['a'],B[0]['a']); 
+ca,cb=collections.Counter(w for w in a if w[0]>=lo),collections.Counter(w for w in b if w[0]>=lo)
+oa,ob=sorted((ca-cb).elements()),sorted((cb-ca).elements())
+print(len(a),len(b),'only in A',len(oa),'only in B',len(ob))
+for n,l in (('A',oa),('B',ob)):
+    print(n,'by place',collections.Counter(w[2] for w in l).most_common(12))
+    for w in l[:25]: print(n,*w)
+first=min([l[0][0] for l in (oa,ob) if l] or [0])
+print('around',first)
+for n,c in (('A',A),('B',B)):
+    for r in c:
+        if r['a']<=first+200 and r['b']>=first-200:
+            print(n,r['a'],r['b'],r['rest']); 
+            for w in r['w']:
+                if first-60<=w[0]<=first+80: print(n,' ',*w)
