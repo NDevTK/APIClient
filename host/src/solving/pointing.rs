@@ -306,6 +306,14 @@ impl Solving {
             return;
         }
         let mut pointer = act.pointer.clone();
+        if matches!(pointer.act, Act::Drag | Act::DragLeave | Act::Drop) {
+            let document = self.root_at(shown, window);
+            let at = [passed.at.0, passed.at.1];
+            if let Some(document) = document.filter(|_| matches!(pointer.act, Act::Drag)) {
+                self.drag_passes(((page, root), passed.act), ((shown, document), at));
+            }
+            return;
+        }
         let from = std::mem::replace(&mut pointer.at, passed.at);
         if passed.leaves {
             pointer.act = Act::Leave;

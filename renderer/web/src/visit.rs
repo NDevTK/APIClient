@@ -550,11 +550,11 @@ pub enum Happened {
     Stops,
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
     Turns([f64; 2]),
-    /// The person drags something of the page from here on: each type with its text, what of `data_transfer::effect` the page allows for it, where it
+    /// The person drags something of the page from here on: each type with its text, the type of each file, what of `data_transfer::effect` the page allows for it, where it
     /// stands in the window, left, top, width and height, and where the pointer is.
     Drags {
         texts: Vec<[String; 2]>,
-        has_files: bool,
+        files: Vec<String>,
         allowed: u32,
         area: Option<[f64; 4]>,
         at: [f64; 2],
@@ -616,6 +616,18 @@ pub enum Happened {
 pub struct Noted {
     pub document: u32,
     pub what: Happened,
+}
+
+/// What a drag that comes over a page has.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Carried<'a> {
+    /// Each type with a text, which is empty until it is dropped.
+    pub texts: &'a [[String; 2]],
+    /// The type of each file, and those themselves once they are dropped.
+    pub files: &'a [String],
+    pub given: Option<&'a [File]>,
+    /// Which of `data_transfer::effect` its source allows.
+    pub allowed: u32,
 }
 
 /// A file of the person's.
@@ -789,14 +801,8 @@ pub enum Changed<'a> {
     /// The person did something with the pointer, or with a key.
     /// In the window of this number, whose container is in another renderer, or in the first document with 0.
     Pointer(u32, Pointer),
-    /// What a drag that comes over this window has, before its first act there: each type with a text, which is empty until it is dropped, and which
-    /// of `data_transfer::effect` its source allows.
-    Dragged {
-        window: u32,
-        texts: &'a [[String; 2]],
-        allowed: u32,
-        has_files: bool,
-    },
+    /// What a drag that comes over this window has, before its first act there, and as it is dropped.
+    Dragged(u32, Carried<'a>),
     /// The drag that began in this window is over, with this effect, where the pointer is by now.
     DragEnds(u32, Pointer, u32),
     Key(Key<'a>),
@@ -926,13 +932,8 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         Changed::Pointer(window, what) => at_root(interpreter, mem, window, |interpreter, mem| {
             pointer::queue(interpreter, mem, &what);
         }),
-        Changed::Dragged {
-            window,
-            texts,
-            allowed,
-            has_files,
-        } => at_root(interpreter, mem, window, |interpreter, mem| {
-            drag::comes(interpreter, mem, texts, (allowed, has_files));
+        Changed::Dragged(window, own) => at_root(interpreter, mem, window, |interpreter, mem| {
+            drag::comes(interpreter, mem, &own);
         }),
         Changed::DragEnds(window, act, effect) => {
             at_root(interpreter, mem, window, |interpreter, mem| {

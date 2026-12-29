@@ -673,9 +673,12 @@ record! {
     /// HTML §6.11.2 "drag data store", as far as another document may know it.
     pub struct Dragged {
         pub texts: List<DragText, 64>,
-        pub has_files: bool,
+        /// The type of each file. Where they are dropped those come by `ToRenderer::File` before.
+        pub files: List<Str<1024>, 4096>,
         /// Of `effect`, what the source allows.
         pub allowed: u32,
+        /// The person let it go: the texts are told, and the files came.
+        pub is_dropped: bool,
     }
 }
 

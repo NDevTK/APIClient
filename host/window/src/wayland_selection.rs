@@ -4,18 +4,25 @@
 //!
 //! wayland-client and the protocols' declarations are the versions that winit has locked. A client of our own could not share that
 //! connection, whose reading libwayland parts among its queues. They go as the window's input becomes this crate's own, with winit's.
+//!
+//! What is dragged over a window comes to the same device, "wl_data_device: drag-and-drop", which winit leaves alone: files are taken, by their list
+//! as `text/uri-list` (RFC 2483 §5), and nothing else.
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use wayland_client::globals::{Global, GlobalList, GlobalListContents, registry_queue_init};
+use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::{
     wl_callback, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
     wl_keyboard, wl_pointer, wl_registry, wl_seat,
@@ -33,6 +40,8 @@ use wayland_protocols::wp::primary_selection::zv1::client::{
 use super::{
     Contents, Done, MOST, MOST_CUSTOM, MOST_MARKUP, MOST_PICTURE, Markup, Picture, Selection, Stamp,
 };
+use crate::files_over::{Does, Said};
+use crate::wayland::Tells;
 
 /// How long the program that holds a selection may send nothing before it is given up, as x11_selection.rs has it.
 const SILENCE: Duration = Duration::from_secs(5);
@@ -57,6 +66,7 @@ const TEXTS: [&str; 5] = [
 const HTML: &str = "text/html";
 const PNG: &str = "image/png";
 const CUSTOM: &str = "chromium/x-web-custom-data";
+const FILES: &str = "text/uri-list";
 
 /// What a selection has, as the program that has it names its forms.
 #[derive(Clone)]
@@ -118,12 +128,32 @@ struct Held {
 #[derive(Default)]
 struct State {
     held: [Held; 2],
+    /// What another program drags over a window.
+    over: Option<Over>,
     /// The last press or key, or the coming of the keys, and in which seat it was.
     serial: Option<(usize, u32)>,
     seats: Vec<Seat>,
     /// How often each had changed where the last stamps were made, by their numbers.
     stamps: VecDeque<(u64, [u64; 2])>,
     last: u64,
+}
+
+struct Over {
+    offer: wl_data_offer::WlDataOffer,
+    surface: usize,
+    /// The loop has the files, or there are none that could be read.
+    is_read: bool,
+    falls: bool,
+}
+
+impl Over {
+    /// It fell, and the other program hears that it was taken.
+    fn is_through(&self, tells: &Tells) {
+        let (surface, does) = (self.surface, Does::Falls);
+        tells(Said { surface, does });
+        self.offer.finish();
+        self.offer.destroy();
+    }
 }
 
 struct Seat {
@@ -143,6 +173,7 @@ pub struct Link {
     clipboards: wl_data_device_manager::WlDataDeviceManager,
     primaries: Option<primary_manager::ZwpPrimarySelectionDeviceManagerV1>,
     state: Arc<Mutex<State>>,
+    tells: Tells,
 }
 
 struct Listener {
@@ -163,8 +194,8 @@ pub fn link() -> Option<&'static Link> {
 }
 
 /// Listens on the connection of winit's windows.
-pub fn follow(connection: Connection) {
-    match open(connection) {
+pub fn follow(connection: Connection, tells: Tells) {
+    match open(connection, tells) {
         Ok((link, listener, queue)) => {
             if LINK.set(link).is_ok() {
                 listens(listener, queue);
@@ -177,7 +208,7 @@ pub fn follow(connection: Connection) {
 
 type Opened = (Link, Listener, EventQueue<Listener>);
 
-fn open(connection: Connection) -> Result<Opened, Box<dyn std::error::Error>> {
+fn open(connection: Connection, tells: Tells) -> Result<Opened, Box<dyn std::error::Error>> {
     let (globals, queue) = registry_queue_init::<Listener>(&connection)?;
     let handle = queue.handle();
     let state = Arc::new(Mutex::new(State::default()));
@@ -187,6 +218,7 @@ fn open(connection: Connection) -> Result<Opened, Box<dyn std::error::Error>> {
         connection,
         queue: handle,
         state: Arc::clone(&state),
+        tells,
     };
     link.seats(&globals);
     Ok((link, Listener { state }, queue))
@@ -347,6 +379,31 @@ impl Link {
         Some(found)
     }
 
+    /// Reads the files that are dragged over a window and tells the loop of them, in a thread of its own, since their program takes its time.
+    fn reads_files(&'static self, over: &wl_data_offer::WlDataOffer, surface: usize) {
+        let offer = Offer::Clipboard(over.clone());
+        let over = over.clone();
+        let of = move || {
+            let list = self.takes(&offer, FILES, MOST).ok().flatten();
+            let files = files(&list.unwrap_or_default());
+            let mut state = lock(&self.state);
+            let Some(own) = state.over.as_mut().filter(|own| own.offer == over) else {
+                return;
+            };
+            own.is_read = true;
+            let does = Does::Comes(files);
+            (self.tells)(Said { surface, does });
+            if own.falls
+                && let Some(own) = state.over.take()
+            {
+                own.is_through(&self.tells);
+            }
+        };
+        let thread = std::thread::Builder::new().name("files over".to_owned());
+        // Where there is none, nothing is said of them.
+        let _ = thread.spawn(of);
+    }
+
     /// The bytes of a form, or none where they are more than that.
     fn takes(&self, offer: &Offer, form: &str, most: usize) -> Result<Option<Vec<u8>>, Silent> {
         let (ours, theirs) = UnixStream::pair().map_err(|_| Silent)?;
@@ -376,6 +433,30 @@ fn taken(mut from: UnixStream, most: usize) -> Result<Option<Vec<u8>>, Silent> {
             Err(_) => return Err(Silent),
         }
     }
+}
+
+/// The files of a `text/uri-list`, whose lines are addresses or begin with `#`. Those of this machine, by their paths.
+fn files(list: &[u8]) -> Vec<PathBuf> {
+    let lines = list.split(|byte| matches!(byte, b'\r' | b'\n'));
+    let paths = lines.filter_map(|line| {
+        let rest = line.strip_prefix(b"file://")?;
+        // A host stands before the path, or none.
+        let path = &rest[rest.iter().position(|byte| *byte == b'/')?..];
+        let mut bytes = Vec::with_capacity(path.len());
+        let mut all = path.iter();
+        while let Some(byte) = all.next() {
+            let hex = |at: usize| char::from(*all.as_slice().get(at)?).to_digit(16);
+            match (*byte, hex(0), hex(1)) {
+                (b'%', Some(high), Some(low)) => {
+                    bytes.push((high * 16 + low) as u8);
+                    all.nth(1);
+                }
+                _ => bytes.push(*byte),
+            }
+        }
+        (!bytes.contains(&0)).then(|| PathBuf::from(OsString::from_vec(bytes)))
+    });
+    paths.collect()
 }
 
 /// The names of what is offered.
@@ -555,8 +636,56 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for Listener {
             wl_data_device::Event::Selection { id } => {
                 lock(&own.state).is_told(Selection::Clipboard, id.map(Offer::Clipboard));
             }
-            // Nothing is taken that is dragged here, which a destroyed offer says.
-            wl_data_device::Event::Enter { id: Some(id), .. } => id.destroy(),
+            wl_data_device::Event::Enter {
+                serial,
+                surface,
+                x,
+                y,
+                id: Some(offer),
+            } => {
+                let has_files = Offer::Clipboard(offer.clone()).has(FILES);
+                let Some(link) = link().filter(|_| has_files) else {
+                    // Nothing else is taken, which a destroyed offer says.
+                    return offer.destroy();
+                };
+                offer.accept(serial, Some(FILES.to_owned()));
+                offer.set_actions(DndAction::Copy, DndAction::Copy);
+                let surface = surface.id().as_ptr() as usize;
+                let (does, over) = (Does::Moves(x, y), offer.clone());
+                (link.tells)(Said { surface, does });
+                lock(&own.state).over = Some(Over {
+                    offer,
+                    surface,
+                    is_read: false,
+                    falls: false,
+                });
+                link.reads_files(&over, surface);
+            }
+            wl_data_device::Event::Motion { x, y, .. } => {
+                if let (Some(over), Some(link)) = (&lock(&own.state).over, link()) {
+                    let does = Does::Moves(x, y);
+                    let surface = over.surface;
+                    (link.tells)(Said { surface, does });
+                }
+            }
+            wl_data_device::Event::Leave => {
+                // It leaves what it fell on too, which has it by then.
+                let over = lock(&own.state).over.take_if(|over| !over.falls);
+                if let (Some(over), Some(link)) = (over, link()) {
+                    let (surface, does) = (over.surface, Does::Leaves);
+                    (link.tells)(Said { surface, does });
+                    over.offer.destroy();
+                }
+            }
+            wl_data_device::Event::Drop => {
+                let mut state = lock(&own.state);
+                if let Some(over) = &mut state.over {
+                    over.falls = true;
+                }
+                if let (Some(over), Some(link)) = (state.over.take_if(|of| of.is_read), link()) {
+                    over.is_through(&link.tells);
+                }
+            }
             _ => {}
         }
     }
@@ -676,6 +805,13 @@ mod tests {
         assert_eq!(sends(b"abc", 3), Ok(Some(b"abc".to_vec())));
         assert_eq!(sends(b"", 3), Ok(Some(Vec::new())));
         assert_eq!(sends(b"abcd", 3), Ok(None));
+    }
+
+    #[test]
+    fn a_list_has_the_files_of_this_machine() {
+        let list = b"# from a manager\r\nfile:///a%20b/%c3%a9%2x\r\nhttp://a.test/c\r\nfile://localhost/d\r\nfile:///e%00\r\n";
+        let paths = ["/a b/\u{e9}%2x", "/d"].map(PathBuf::from);
+        assert_eq!(files(list), paths);
     }
 
     #[test]

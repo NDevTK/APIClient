@@ -10,8 +10,8 @@ use renderer_page::caches::Change;
 use renderer_page::others::From;
 use renderer_page::shared_worker::Thrown;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Clip, Composes, Edit, File, Goes, Key, Keys, Pages,
-    Permits, Pointer, Steps, TextPiece, Visit, Window,
+    Act, Area, Became, Carried, Changed, Choice, Clip, Composes, Edit, File, Goes, Key, Keys,
+    Pages, Permits, Pointer, Steps, TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
@@ -132,8 +132,9 @@ pub enum Input {
     Dragged {
         window: u32,
         texts: Vec<[String; 2]>,
+        files: Vec<String>,
+        given: Option<Vec<File>>,
         allowed: u32,
-        has_files: bool,
     },
     DragEnds(u32, Pointer, u32),
     /// See `Changed::Fills`, and the one behind it.
@@ -312,14 +313,18 @@ impl Input {
             Input::Dragged {
                 window,
                 texts,
+                files,
+                given,
                 allowed,
-                has_files,
-            } => Changed::Dragged {
-                window: *window,
-                texts,
-                allowed: *allowed,
-                has_files: *has_files,
-            },
+            } => Changed::Dragged(
+                *window,
+                Carried {
+                    texts,
+                    files,
+                    given: given.as_deref(),
+                    allowed: *allowed,
+                },
+            ),
             Input::DragEnds(window, pointer, effect) => {
                 Changed::DragEnds(*window, *pointer, *effect)
             }

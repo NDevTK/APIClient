@@ -21,8 +21,8 @@ use crate::pointer::{self, act, at_in, held, inside};
 use crate::state::States;
 use crate::target::OUTSIDE;
 use crate::view::{self, asked};
-use crate::visit::{Act, Happened, Pointer, happened};
-use crate::{activation, capture, context_menu, frames, tasks, typing, window};
+use crate::visit::{Act, Carried, Happened, Pointer, happened};
+use crate::{activation, blob, capture, context_menu, file_chooser, frames, tasks, typing, window};
 use renderer_dom::node::{self, Node};
 use renderer_dom::pointed;
 use renderer_dom::{Kind, Tree, shadow};
@@ -50,9 +50,9 @@ pub use effect::MOVE as MOVES;
 record! {
     /// What the windows of a page have of a drag together.
     pub struct Drag = 185 {
-        /// Whether a drag that comes over the page has files, and what its source allows.
-        has_files: u16,
+        gap: u16,
         press: u32,
+        /// What the source allows, of a drag that comes over the page.
         allowed: u32,
         /// What scrolls on as the pointer is near its edge, and where that is there. `turn` counts them, so that the task of one that ended is known.
         turn: u32,
@@ -69,8 +69,9 @@ record! {
         of: u32,
         /// What the drag did by its last act over the page.
         does: u32,
-        /// Of a drag that comes over the page, a `Row` of each type with its text.
+        /// Of a drag that comes over the page, a `Row` of each type with its text, and of each file as `DataTransfer` has it.
         texts: Value,
+        files: Value,
     }
 }
 
@@ -89,7 +90,8 @@ fn of_page(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Drag> {
         return of;
     }
     let of = mem.make::<Drag>(0).0;
-    (mem.edit(of).transfer, mem.edit(of).texts) = (Value::NULL, Value::NULL);
+    let own = mem.edit(of);
+    (own.transfer, own.texts, own.files) = (Value::NULL, Value::NULL, Value::NULL);
     mem.edit(site).drag = of;
     of
 }
@@ -427,7 +429,11 @@ fn goes(s: &mut Step<'_, '_>, source: Ref<Node>, of: Of) -> Next {
     let own = found(s.interpreter, s.mem).expect("it began");
     let transfer = own.transfer.as_object().expect("it has one");
     let allowed = data_transfer::allowed_of(s.mem, transfer);
-    let (texts, has_files) = data_transfer::texts(s.mem, transfer);
+    let (texts, files) = data_transfer::texts(s.mem, transfer);
+    let files = files
+        .iter()
+        .map(|kind| text::whole(store, s.mem, *kind).to_string());
+    let files = files.collect();
     let texts = texts
         .iter()
         .map(|pair| pair.map(|of| text::whole(store, s.mem, of).to_string()));
@@ -446,7 +452,7 @@ fn goes(s: &mut Step<'_, '_>, source: Ref<Node>, of: Of) -> Next {
     let at = act(s).at;
     happened(s.interpreter, s.mem, || Happened::Drags {
         texts,
-        has_files,
+        files,
         allowed,
         area,
         at,
@@ -454,20 +460,15 @@ fn goes(s: &mut Step<'_, '_>, source: Ref<Node>, of: Of) -> Next {
     Next::Return(Value::TRUE)
 }
 
-/// What a drag that comes over the page has: before its first act there, the types alone, and before the drop all.
-pub fn comes(
-    interpreter: &Interpreter<'_>,
-    mem: &mut Mem,
-    texts: &[[String; 2]],
-    (allowed, has_files): (u32, bool),
-) {
+/// Before its first act over the page, the types alone, and before the drop all.
+pub fn comes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, own: &Carried<'_>) {
     // The order of Blink's DataObject::Create, whatever the source wrote first.
     let first = ["text/plain", "text/uri-list", "text/html"];
     let place = |of: &&[String; 2]| {
         let place = first.iter().position(|kind| *kind == of[0]);
         place.unwrap_or(first.len())
     };
-    let mut texts: Vec<_> = texts.iter().collect();
+    let mut texts: Vec<_> = own.texts.iter().collect();
     texts.sort_by_key(place);
     let mut cells = Vec::new();
     for [kind, own] in texts {
@@ -476,21 +477,44 @@ pub fn comes(
     }
     let cells = List::default().extend(mem, cells);
     let texts = Row::value(Row::of(mem, cells));
+    let mut cells = Vec::new();
+    match own.given {
+        Some(given) => {
+            for of in given {
+                cells.push(Value::name(interpreter.store.name(&of.kind).0));
+                cells.push(file_chooser::file(interpreter, mem, of));
+            }
+        }
+        None => {
+            for kind in own.files {
+                cells.push(Value::name(interpreter.store.name(kind).0));
+                cells.push(data_transfer::UNREAD);
+            }
+        }
+    }
+    let cells = List::default().extend(mem, cells);
+    let files = Row::value(Row::of(mem, cells));
     let of = of_page(interpreter, mem);
     let of = mem.edit(of);
-    (of.texts, of.allowed, of.has_files) = (texts, allowed, has_files.into());
+    (of.texts, of.files, of.allowed) = (texts, files, own.allowed);
+}
+
+/// The pairs that a `Row` of the drag has.
+fn pairs(mem: &Mem, row: Value) -> Vec<[Value; 2]> {
+    let cells: Vec<Value> = match row {
+        Value::NULL => Vec::new(),
+        row => mem.get(Row::at(row)).cells.iter(mem).collect(),
+    };
+    cells.as_chunks().0.to_vec()
 }
 
 /// The text and the markup of what is dropped, each null where there is none.
 pub fn forms(interpreter: &Interpreter<'_>, mem: &Mem) -> [Value; 2] {
     let texts = found(interpreter, mem).map_or(Value::NULL, |of| of.texts);
-    let cells: Vec<Value> = match texts {
-        Value::NULL => Vec::new(),
-        texts => mem.get(Row::at(texts)).cells.iter(mem).collect(),
-    };
+    let texts = pairs(mem, texts);
     let of = |kind: &str| {
         let kind = Value::name(interpreter.store.name(kind).0);
-        let found = cells.as_chunks().0.iter().find(|[own, _]| *own == kind);
+        let found = texts.iter().find(|[own, _]| *own == kind);
         found.map_or(Value::NULL, |[_, own]| *own)
     };
     ["text/plain", "text/html"].map(of)
@@ -499,18 +523,12 @@ pub fn forms(interpreter: &Interpreter<'_>, mem: &Mem) -> [Value; 2] {
 /// The DataTransfer of an event at what the drag is over.
 fn transfer(s: &mut Step<'_, '_>, mode: Mode) -> Value {
     let own = found(s.interpreter, s.mem);
-    let (texts, allowed, has_files) = own.map_or((Value::NULL, 0, 0), |of| {
-        (of.texts, of.allowed, of.has_files)
+    let (texts, files, allowed) = own.map_or((Value::NULL, Value::NULL, 0), |of| {
+        (of.texts, of.files, of.allowed)
     });
-    let cells = match texts {
-        Value::NULL => Vec::new(),
-        texts => s.mem.get(Row::at(texts)).cells.iter(s.mem).collect(),
-    };
-    let pairs = cells.as_chunks().0;
-    let made = data_transfer::of_drag(s.interpreter, s.mem, mode, pairs, Some(allowed));
-    if has_files != 0 {
-        data_transfer::has_files(s.mem, made);
-    }
+    let mut given = pairs(s.mem, texts);
+    given.extend(pairs(s.mem, files));
+    let made = data_transfer::of_drag(s.interpreter, s.mem, mode, &given, Some(allowed));
     Value::object(made)
 }
 
@@ -712,6 +730,20 @@ pub fn over(s: &mut Step<'_, '_>) -> Next {
             if effect == effect::NONE {
                 return done(s);
             }
+            let states = States {
+                store: s.interpreter.store,
+                mem: s.mem,
+            };
+            let files = found(s.interpreter, s.mem).map_or(Value::NULL, |of| of.files);
+            let files: Vec<Value> = pairs(s.mem, files).iter().map(|of| of[1]).collect();
+            if !files.is_empty() && file_chooser::has(states, new) {
+                let files = blob::list(s.interpreter, s.mem, &files);
+                let given = [Value::object(new), files];
+                return s.run(web(s.interpreter.store).files_chosen, given, GOT, ENDS);
+            }
+            if forms(s.interpreter, s.mem) == [Value::NULL; 2] {
+                return done(s);
+            }
             let given = [s.at(A), Value::object(new), Value::int(effect as i32)];
             s.run(web(s.interpreter.store).drop_writes, given, GOT, ENDS)
         }
@@ -761,18 +793,32 @@ fn written(s: &Step<'_, '_>, at: Ref<Node>) -> Option<Ref<Node>> {
     }
 }
 
-/// DragController::OperationForLoad and TryDocumentDrag: what the browser does with a drag that no listener took. A text goes into what is written in, and
-/// one that is dragged from what is written in the same document goes from there, but where Control is down; on the text itself it does nothing.
+/// DragController::TryDocumentDrag: what the browser does with a drag that no listener took. Files go to a field for them, where it takes so many. A
+/// text goes into what is written in, and one that is dragged from what is written in the same document goes from there, but where Control is down; on
+/// the text itself it does nothing. Files are taken there too, and nothing comes of them.
+///
+/// Residual. Not covered: files that are dropped on anything else, which Chrome opens in a tab. The next diff builds: the zone's answer to a `file:`
+/// address of the person's own. Absence shows as: nothing happens as an image is dropped on a page that does not take it.
 fn by_itself(s: &mut Step<'_, '_>, at: Ref<Node>, act: &Pointer) -> Early<u32> {
     let Some(own) = found(s.interpreter, s.mem) else {
         return Ok(effect::NONE);
     };
     let (is_own, allowed) = (own.press == GOES, own.allowed);
-    let has_text = match own.texts {
-        Value::NULL => false,
-        texts => !s.mem.get(Row::at(texts)).cells.is_empty(),
+    let count = |of| pairs(s.mem, of).len();
+    let (texts, files) = (count(own.texts), count(own.files));
+    let states = States {
+        store: s.interpreter.store,
+        mem: s.mem,
     };
-    if !has_text || written(s, at).is_none() {
+    if files > 0 && states.is_input(at, &["file"]) {
+        let is_taken = file_chooser::has(states, at) && (files == 1 || states.has(at, "multiple"));
+        return Ok(if is_taken {
+            effect::COPY & allowed
+        } else {
+            effect::NONE
+        });
+    }
+    if texts + files == 0 || written(s, at).is_none() {
         return Ok(effect::NONE);
     }
     let source = own.source.some().filter(|_| is_own);
@@ -874,7 +920,7 @@ pub fn ended(s: &mut Step<'_, '_>) -> Next {
     let own = s.mem.edit(own);
     own.press = NOTHING;
     (own.source, own.scrolls) = (Ref::NONE, Ref::NONE);
-    (own.transfer, own.texts) = (Value::NULL, Value::NULL);
+    (own.transfer, own.texts, own.files) = (Value::NULL, Value::NULL, Value::NULL);
     Next::Return(Value::UNDEFINED)
 }
 
