@@ -15,6 +15,7 @@ use crate::member::{Act, Built, FACTORY, attribute, does, steps, type_error, web
 use crate::moment;
 use crate::node::set_text_content;
 use crate::platform;
+use crate::select_type;
 use crate::state::States;
 use crate::tasks;
 use crate::tree::{self, Mode as Insert, or_null};
@@ -710,6 +711,9 @@ pub const OPTION: &[Built] = &[
         |call| {
             let (this, to) = (call.this_node(), call.given(0) == Value::TRUE);
             control::choose(call.interpreter.store, call.mem, this, to);
+            if to {
+                select_type::is_chosen(call.interpreter, call.mem, this, false);
+            }
             Ok(Value::UNDEFINED)
         },
     ),
@@ -804,7 +808,7 @@ const SELECTED_INDEX: Built = attribute(
         let (select, options) = options(call);
         let chosen = (to >= 0.0).then(|| options.get(to as usize).copied());
         let chosen: Vec<Ref<Node>> = chosen.flatten().into_iter().collect();
-        control::select(call.interpreter.store, call.mem, select, &chosen);
+        chooses(call, select, &chosen);
         Ok(Value::UNDEFINED)
     },
 );
@@ -943,10 +947,18 @@ pub const SELECT: &[Built] = &[
         let (select, options) = options(call);
         let is = |r: &Ref<Node>| states(call).option_value(*r) == given;
         let chosen: Vec<Ref<Node>> = options.into_iter().find(is).into_iter().collect();
-        control::select(call.interpreter.store, call.mem, select, &chosen);
+        chooses(call, select, &chosen);
         Ok(Value::UNDEFINED)
     }),
 ];
+
+/// The setters of a select's `value` and `selectedIndex`: this option is selected, or none.
+fn chooses(call: &mut Call<'_, '_>, select: Ref<Node>, chosen: &[Ref<Node>]) {
+    control::select(call.interpreter.store, call.mem, select, chosen);
+    if let Some(chosen) = chosen.first() {
+        select_type::is_chosen(call.interpreter, call.mem, *chosen, true);
+    }
+}
 
 /// Web IDL §3.9.11 "invoke an indexed property setter" of a select or of its options: HTML §4.10.7 "set the value of a new indexed
 /// property". The object, the index and the value.

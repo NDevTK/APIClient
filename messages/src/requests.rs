@@ -87,6 +87,8 @@ choice! {
         Blob = 2,
         /// One of a `data:` address, or a worker that such a one made, whose origin is no one else's.
         Data = 3,
+        /// The document of a frame at a `blob:` address, which has the origin of the one around it and no referrer.
+        Frame = 4,
     }
 }
 
@@ -172,6 +174,10 @@ choice! {
         Kept = 16,
         /// The same as `Image`, of a source set: Fetch §2.2.5 "initiator" is "imageset", by which Mixed Content §4.1 tells the two apart.
         ImageSet = 20,
+        /// The same of its service workers, a `service_workers::Does`.
+        Serves = 18,
+        /// Of the script of a service worker and of the modules that it imports. The zone has them, and asks no server where it does.
+        ServiceWorker = 19,
     }
 }
 

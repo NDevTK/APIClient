@@ -8,18 +8,24 @@ use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::caches::Change;
 use renderer_page::others::From;
+use renderer_page::service_workers;
+use renderer_page::service_workers::does::{Client, Worker};
 use renderer_page::shared_worker::Thrown;
 use renderer_page::{
-    Act, Area, Became, Changed, Choice, Clip, Composes, Edit, File, Goes, Key, Keys, Pages,
-    Permits, Pointer, Steps, TextPiece, Visit, Window,
+    Act, Area, Became, Carried, Changed, Choice, Clip, Composes, Edit, File, Goes, Key, Keys,
+    Pages, Permits, Pointer, Steps, TextPiece, Visit, Window,
 };
 use std::collections::VecDeque;
 
 /// Where a message comes from: from the first of these windows to the second, or to the port of this number.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Sender {
     Window([u32; 2]),
     Port(u32),
+    Client(u32, Client),
+    Fellow(u32, Worker),
+    Worker(u32, Worker),
+    Channel(u32, String),
 }
 
 /// A message of another renderer, which that posted on the visit.
@@ -128,6 +134,15 @@ pub enum Input {
         window: u32,
         number: u32,
     },
+    /// See `Changed::Dragged`, and the one behind it.
+    Dragged {
+        window: u32,
+        texts: Vec<[String; 2]>,
+        files: Vec<String>,
+        given: Option<Vec<File>>,
+        allowed: u32,
+    },
+    DragEnds(u32, Pointer, u32),
     /// See `Changed::Fills`, and the one behind it.
     Fills {
         window: u32,
@@ -136,6 +151,11 @@ pub enum Input {
     FrameFills {
         window: u32,
         is_on: bool,
+    },
+    /// See `Changed::FrameSettles`.
+    FrameSettles {
+        window: u32,
+        number: u32,
     },
     /// See `Changed::Menu`.
     Menu(Choice),
@@ -196,6 +216,12 @@ pub enum Input {
         window: u32,
         change: Change,
     },
+    /// See `Changed::Workers`, and the one behind it.
+    Workers {
+        window: u32,
+        change: service_workers::Change,
+    },
+    Event(service_workers::Event),
     /// What a page of the browser's own holds, and the id of the element in it that is to be seen, or nothing.
     Content {
         edits: Vec<Edit>,
@@ -301,6 +327,24 @@ impl Input {
                 window: *window,
                 number: *number,
             },
+            Input::Dragged {
+                window,
+                texts,
+                files,
+                given,
+                allowed,
+            } => Changed::Dragged(
+                *window,
+                Carried {
+                    texts,
+                    files,
+                    given: given.as_deref(),
+                    allowed: *allowed,
+                },
+            ),
+            Input::DragEnds(window, pointer, effect) => {
+                Changed::DragEnds(*window, *pointer, *effect)
+            }
             Input::Fills { window, is_on } => Changed::Fills {
                 window: *window,
                 is_on: *is_on,
@@ -308,6 +352,10 @@ impl Input {
             Input::FrameFills { window, is_on } => Changed::FrameFills {
                 window: *window,
                 is_on: *is_on,
+            },
+            Input::FrameSettles { window, number } => Changed::FrameSettles {
+                window: *window,
+                number: *number,
             },
             Input::Menu(choice) => Changed::Menu(*choice),
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
@@ -358,9 +406,13 @@ impl Input {
             },
             Input::PostsTaken(bytes) => Changed::PostsTaken(*bytes),
             Input::Posted(of) => Changed::Posted {
-                from: match of.from {
-                    Sender::Window(windows) => From::Window(windows, &of.origin),
-                    Sender::Port(number) => From::Port(number),
+                from: match &of.from {
+                    Sender::Window(windows) => From::Window(*windows, &of.origin),
+                    Sender::Port(number) => From::Port(*number),
+                    Sender::Client(number, client) => From::Client(*number, client),
+                    Sender::Fellow(number, worker) => From::Fellow(*number, worker),
+                    Sender::Worker(window, worker) => From::Worker(*window, worker),
+                    Sender::Channel(window, name) => From::Channel(*window, name),
                 },
                 number: of.number,
                 value: &of.value,
@@ -399,6 +451,11 @@ impl Input {
                 window: *window,
                 change,
             },
+            Input::Workers { window, change } => Changed::Workers {
+                window: *window,
+                change,
+            },
+            Input::Event(event) => Changed::Event(event),
             Input::Stored {
                 window,
                 kind,

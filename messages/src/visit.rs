@@ -5,6 +5,7 @@ use crate::caches;
 use crate::custom_data::CUSTOM;
 use crate::field::{choice, record};
 use crate::ports::{self, Port};
+use crate::service_workers::{self, Registration, Runs};
 use crate::standing::{self, Connects, Stands, Thrown};
 use crate::timing::Timing;
 use crate::windows::{Change, Navigable, Post};
@@ -78,6 +79,10 @@ record! {
         pub popups: bool,
         /// The worker that it is there for: no script is to see the document, which the zone made for that.
         pub stands: Option<Stands>,
+        /// What a service worker is, of one that has this renderer: the document is there for it alone.
+        pub runs: Option<Runs>,
+        /// The registration whose active worker serves the document.
+        pub served: Option<Registration>,
         /// Of a document that a frame shows what is around it, or none of the page's own.
         pub within: Option<Within>,
         /// The other windows that it can reach, each as it is there, and who opened its own.
@@ -355,6 +360,14 @@ record! {
 }
 
 record! {
+    /// What became of one, in the file of an area: it is gone where there is no value, and all are where there is no key.
+    pub struct Written {
+        pub key: Option<Text>,
+        pub value: Option<Text>,
+    }
+}
+
+record! {
     /// Another content of an element of a page of the browser's own.
     pub struct Edit {
         /// The id of the element, a child of the body, or nothing for the body itself.
@@ -453,8 +466,12 @@ choice! {
         ConnectFails { port: Port, thrown: Option<Thrown>, } = 56,
         /// The document has the screen for which `Did::Fills` asked, or has it no more: it did not get it, or gave it back, or the person took it.
         Fills { is_on: bool, } = 57,
+        /// The drag that `Did::Drags` began is over, with this of `effect`, where the pointer was then. What it had is on nobody's way any more.
+        DragEnds { pointer: Pointer, effect: u32, } = 59,
         /// The same of what another renderer shows in this window, whose container then has it in the document around, or no more.
         FrameFills { window: Navigable, is_on: bool, } = 58,
+        /// Who runs the page wants to know, by `Did::FrameSettled`, when the container of this window is laid out as it is by all that was said before.
+        FrameSettles { window: Navigable, number: u32, } = 60,
     }
 }
 
@@ -487,6 +504,10 @@ choice! {
         Wheel { by: Place, scrolls: Place, } = 5,
         /// It is there though it did not move, since another document had it until now: what it comes into or goes out of by that hears of it.
         Over = 6,
+        /// A drag goes on over the document, goes out of it, or ends there: see `Stores::Dragged`.
+        Drag = 7,
+        DragLeave = 8,
+        Drop = 9,
     }
 }
 
@@ -613,6 +634,10 @@ choice! {
         Connects { to: Connects, } = 57,
         /// What became of the worker that this renderer is there for.
         Worker { does: standing::Does, } = 56,
+        /// The service worker of this renderer says this.
+        Service { says: service_workers::Says, } = 58,
+        /// The dedicated worker that has this document ended.
+        WorkerEnds = 62,
         /// To an `Input::Finds`, and then to each `Input::FindsNext`: how many places there are, and at which the person is, from 1 on, or 0.
         Found { number: u32, count: u32, active: u32, } = 46,
         /// A script moves or resizes the window that its page is in, which it may where that is a popup.
@@ -639,6 +664,8 @@ choice! {
         HadKey { act: u32, } = 50,
         /// The page came to the `Input::Pings` of this number.
         HadPing { number: u32, } = 52,
+        /// To the `Input::FrameSettles` of this number: the size of what the window shows was said before this where it is another now.
+        FrameSettled { number: u32, } = 63,
         /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: the browser zooms by it.
         LeavesWheel { act: u32, } = 48,
         /// A script or the person stopped the document: nothing more of its text is wanted, and what it goes to by itself is not either.
@@ -647,7 +674,41 @@ choice! {
         FrameStands { window: Navigable, address: Text, text: Bytes<LONGEST>, replaces: bool, } = 55,
         /// Fullscreen §3: an element of the document asks for the whole screen, or the document gives it back. `Input::Fills` is the answer.
         Fills { is_on: bool, } = 59,
+        /// The person drags this of the document from here on: see `Input::DragEnds`. `area`: where it stands in the window, and `at`: how far from its
+        /// corner the pointer is.
+        Drags { data: Dragged, area: Option<Bounds>, at: Place, } = 60,
+        /// What a drag does where it is by the act of this number, as one of `effect`, or 0.
+        DragIs { act: u32, effect: u32, } = 61,
     }
+}
+
+record! {
+    /// HTML §6.11.2 "drag data store", as far as another document may know it.
+    pub struct Dragged {
+        pub texts: List<DragText, 64>,
+        /// The type of each file. Where they are dropped those come by `ToRenderer::File` before.
+        pub files: List<Str<1024>, 4096>,
+        /// Of `effect`, what the source allows.
+        pub allowed: u32,
+        /// The person let it go: the texts are told, and the files came.
+        pub is_dropped: bool,
+    }
+}
+
+record! {
+    /// A text of the store by its type, which is empty until the drag is dropped.
+    pub struct DragText {
+        pub kind: Str<1024>,
+        pub text: Str<CLIPBOARD>,
+    }
+}
+
+/// What a drag does where it is dropped, as bits.
+pub mod effect {
+    pub const COPY: u32 = 1;
+    pub const LINK: u32 = 2;
+    pub const MOVE: u32 = 4;
+    pub const EVERY: u32 = COPY | LINK | MOVE;
 }
 
 record! {
@@ -830,6 +891,12 @@ choice! {
         Stored { area: Area, key: Option<Text>, value: Option<Text>, by: Text, } = 2,
         /// What another renderer's document, or the person, did to its caches.
         Caches { change: caches::Change, } = 3,
+        /// A drag is to come over it with this, or is to be dropped there. It stands before the act by which that is so.
+        Dragged { data: Dragged, } = 4,
+        /// This became of a registration of service workers of the origin.
+        Workers { change: service_workers::Change, } = 5,
+        /// The service worker of this renderer is to do this.
+        Event { event: service_workers::Event, } = 6,
     }
 }
 
@@ -882,6 +949,8 @@ record! {
         pub other: Option<Navigable>,
         /// The person followed a link to it, whose address another than the page's author may have written.
         pub is_of_link: bool,
+        /// HTML §4.10.22.3 Form submission algorithm: a form is sent by it.
+        pub is_of_form: bool,
     }
 }
 
@@ -942,6 +1011,8 @@ impl Opens {
             isolated: false,
             popups: false,
             stands: None,
+            runs: None,
+            served: None,
             within: None,
             others: List::new(Vec::new())?,
             seed: 0,

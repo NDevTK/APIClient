@@ -2,10 +2,9 @@
 //! reads. A row stands in the partition of the origin that this zone stamped on whoever stated it, never the engine's word: a row
 //! that an engine could write into another origin's partition would speak for another page.
 //!
-//! Of it only the reader's splits of an endpoint's guesses outlive the session, in the profile (splits.rs).
+//! Of it only the reader's splits of an endpoint's guesses outlive the session (splits.rs), which who opens it keeps.
 
 use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
 
 use apiclient_view::endpoint::GroupKey;
 use apiclient_view::surface::{
@@ -17,9 +16,6 @@ use crate::groups::{self, Groups, Moved};
 use crate::observed::{self, Endpoint, Exchange, Kept};
 use crate::splits::{self, Splits};
 
-/// The reader's splits, in the store's directory.
-const SPLITS_FILE: &str = "profile.splits";
-
 #[derive(Debug)]
 pub struct RecordStore {
     /// The solver panel's rows.
@@ -28,6 +24,8 @@ pub struct RecordStore {
     gap_totals: HashMap<(String, Construct), (u64, bool)>,
     /// The guesses of an endpoint's unknowns the reader split.
     splits: Splits,
+    /// They are others than `takes_splits` gave last.
+    has_split: bool,
     /// The API records by endpoint.
     groups: Groups,
     /// The endpoints the person's page sent requests to.
@@ -37,14 +35,13 @@ pub struct RecordStore {
 }
 
 impl RecordStore {
-    /// The store in directory `dir` of the profile, made if it does not exist.
-    pub fn open(dir: &Path) -> RecordStore {
-        std::fs::create_dir_all(dir)
-            .unwrap_or_else(|e| panic!("the record store {} cannot be made: {e}", dir.display()));
+    /// One that knows of no page, with what the reader split before.
+    pub fn with(splits: Splits) -> RecordStore {
         RecordStore {
             feed: Feed::default(),
             gap_totals: HashMap::new(),
-            splits: Splits::load(&dir.join(SPLITS_FILE)),
+            splits,
+            has_split: false,
             groups: Groups::default(),
             observed: HashMap::new(),
             seen_in: HashMap::new(),
@@ -209,6 +206,7 @@ impl RecordStore {
         if !self.splits.set(key, segment, split) {
             return false;
         }
+        self.has_split = true;
         for (partition, identity) in self.groups.alike(key) {
             let Some(Row::Api(a)) = self.feed.get(&RowKey::Record(partition, identity)) else {
                 panic!("a group holds a record the feed does not")
@@ -235,6 +233,22 @@ impl RecordStore {
             }
         }
         true
+    }
+
+    /// The reader's splits, once after each change.
+    pub fn takes_splits(&mut self) -> Option<&Splits> {
+        std::mem::take(&mut self.has_split).then_some(&self.splits)
+    }
+
+    pub fn splits(&self) -> &Splits {
+        &self.splits
+    }
+
+    /// No split of an endpoint of this origin holds any more, or none at all.
+    pub fn forgets_splits(&mut self, origin: Option<&str>) {
+        for (key, segment) in self.splits.of_origin(origin) {
+            self.split(&key, segment, false);
+        }
     }
 
     /// The rows `moved` names stated again.
@@ -309,33 +323,18 @@ mod tests {
     use apiclient_view::surface::{AttackerPart, PartKind, Provenance, RecordClass, UrlAuthority};
     use apiclient_view::unknown::{How, Read, Span, Unknown};
     use fetch_metadata::Destination;
-    use std::path::PathBuf;
 
     const PAGE: &str = "https://a.test";
     const A: u128 = 1;
     const B: u128 = 2;
 
-    /// A store in a directory of its own, removed when the test ends.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Scratch {
-            let d = std::env::temp_dir().join(format!(
-                "apiclient-record-store-{}-{name}",
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&d);
-            Scratch(d)
-        }
-        fn open(&self) -> RecordStore {
-            RecordStore::open(&self.0)
-        }
+    fn store() -> RecordStore {
+        RecordStore::with(Splits::default())
     }
 
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    /// That of the next session.
+    fn after(s: &RecordStore) -> RecordStore {
+        RecordStore::with(Splits::read(&s.splits().text()).expect("its own text"))
     }
 
     /// A record of the page whose address is `parts`, each the page's bytes or an unknown, `{<source>.<member>}`.
@@ -409,8 +408,7 @@ mod tests {
     /// The page's requests stand beside the solver's records: neither row changes the other, and a poll adds none.
     #[test]
     fn an_exchange_is_beside_the_records() {
-        let dir = Scratch::new("observed");
-        let mut s = dir.open();
+        let mut s = store();
         let u = "https://a.test/api/me";
         s.solved(record(A, &[u]), 0);
         let x = || observed::tests::exchange("GET", u, Destination::None, "application/json");
@@ -450,8 +448,7 @@ mod tests {
     /// first; of two that take it, the one with more of the page's bytes; and each keeps its own row.
     #[test]
     fn a_page_s_address_belongs_to_the_closest_template() {
-        let dir = Scratch::new("join");
-        let mut s = dir.open();
+        let mut s = store();
         let sent = |s: &mut RecordStore, u: &str| {
             s.observed(
                 observed::tests::exchange("GET", u, Destination::None, ""),
@@ -570,8 +567,7 @@ mod tests {
     /// Two addresses no run determined are one endpoint where they come from one place, and two where they do not.
     #[test]
     fn an_unknown_address_is_its_source_s() {
-        let dir = Scratch::new("unknown-address");
-        let mut s = dir.open();
+        let mut s = store();
         for (id, from) in [(A, "{f.arg0}"), (B, "{g.arg0}")] {
             s.solved(record(id, &[from, "/token"]), 0);
         }
@@ -593,8 +589,7 @@ mod tests {
     /// What stands behind a path that the page asks for is likely of its list, and what stands behind another is of none.
     #[test]
     fn a_part_of_a_path_has_the_list_before_it() {
-        let dir = Scratch::new("list-of");
-        let mut s = dir.open();
+        let mut s = store();
         let item = ["https://a.test/u/", "{r.id}", "/notes/", "{r.note}"];
         s.solved(record(A, &item), 0);
         s.solved(record(B, &["https://a.test/u/"]), 0);
@@ -612,8 +607,7 @@ mod tests {
     /// A record is told what the page sent to its address, whichever came first and by whatever method.
     #[test]
     fn a_record_knows_what_the_page_sent_there() {
-        let dir = Scratch::new("sent-here");
-        let mut s = dir.open();
+        let mut s = store();
         let u = "https://a.test/gql";
         s.solved(record(A, &[u]), 0);
         let row = |s: &RecordStore| {
@@ -641,8 +635,7 @@ mod tests {
     /// A batch is of each operation it states, on both sides, and an operation the solver has no name for takes any.
     #[test]
     fn an_operation_is_an_endpoint() {
-        let dir = Scratch::new("operation");
-        let mut s = dir.open();
+        let mut s = store();
         let gql = |body: &str| Exchange {
             body: Some(body.as_bytes().to_vec()),
             ..observed::tests::exchange(
@@ -696,8 +689,7 @@ mod tests {
     /// own address.
     #[test]
     fn a_split_keeps_what_stands_around_the_identifier() {
-        let dir = Scratch::new("split-file");
-        let mut s = dir.open();
+        let mut s = store();
         let file = "149e9513-01fa-4fb0-aad4-566afd725d1b.jpg.webp";
         let url = format!("https://a.test/1024/live/{file}");
         let x = observed::tests::exchange("GET", &url, Destination::Image, "image/webp");
@@ -724,8 +716,7 @@ mod tests {
     /// session too, and its undoing puts them together again.
     #[test]
     fn a_split_divides_a_guess_and_is_undone() {
-        let dir = Scratch::new("split");
-        let mut s = dir.open();
+        let mut s = store();
         let url = |id: u32| format!("https://a.test/y/{id}/wins");
         s.solved(record(A, &[&url(2024)]), 0);
         s.solved(record(B, &[&url(2025)]), 0);
@@ -772,29 +763,34 @@ mod tests {
             ("/y/2025/wins[1]".to_owned(), 1, 1, vec![2]),
         ];
         assert_eq!(stands(&s), divided);
-        let mut later = dir.open();
+        let mut later = after(&s);
         assert_eq!(later.observed(x(2024), None).len(), 1);
         assert_eq!(later.observed(x(2025), None).len(), 1, "the split is kept");
-        drop(later);
         assert!(s.split(&key, 1, false));
         let mut again = stands(&s);
         again[0].3.sort_unstable();
         assert_eq!(again, whole);
         assert!(!s.split(&key, 1, false));
-        let mut last = dir.open();
+        assert!(s.takes_splits().is_some() && s.takes_splits().is_none());
+        let mut last = after(&s);
         last.observed(x(2024), None);
         assert_eq!(
             last.observed(x(2025), None).len(),
             0,
             "and so is its undoing"
         );
+        assert!(s.split(&key, 1, true));
+        s.forgets_splits(Some("https://b.test"));
+        assert_eq!(stands(&s), divided);
+        s.forgets_splits(Some(&key.origin));
+        assert!(s.splits().all().is_empty());
+        assert_eq!(stands(&s).len(), 1);
     }
 
     /// A record is seen in each document that asked for it, once, and another page's record of the same request in its own.
     #[test]
     fn a_record_was_seen_where_the_zone_says() {
-        let dir = Scratch::new("seen-in");
-        let mut s = dir.open();
+        let mut s = store();
         let mine = record(A, &["https://a.test/api/me"]);
         let other = ApiRow {
             partition: "https://evil.test".to_owned(),
@@ -813,8 +809,7 @@ mod tests {
     /// What two pages of an origin come to is one row, which counts both.
     #[test]
     fn a_gap_is_counted_by_origin() {
-        let dir = Scratch::new("gaps");
-        let mut s = dir.open();
+        let mut s = store();
         let gap = || Construct {
             message: "m".to_owned(),
         };

@@ -35,7 +35,10 @@ record! {
         pub screen_asks: List<Value>,
         /// An element that had the screen left the document, which is still to give it back.
         pub is_screen_left: u32,
-        gap: u32,
+        /// How many rows were put into the `screen_asks` of this document and of those below it, where none is around it here.
+        pub screen_count: u32,
+        /// Who waits for the next frame of this document to be laid out: by turns a number and an element with a frame in it or in a document below.
+        pub screen_waits: List<Value>,
     }
 }
 

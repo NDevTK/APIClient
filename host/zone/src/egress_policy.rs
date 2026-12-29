@@ -360,6 +360,9 @@ struct OriginRow {
     third_party_cookies: Option<usize>,
 }
 
+/// Each origin with a name of the table and its values.
+pub type Table = Vec<(String, &'static str, Vec<&'static str>)>;
+
 #[derive(Clone)]
 pub struct Zone {
     rows: Vec<OriginRow>,
@@ -577,7 +580,7 @@ impl Zone {
 
     /// The table as `state_row` takes it back: per origin, each signal a grant names with the values it
     /// permits there, then the site setting where one is held.
-    pub fn table(&self) -> Vec<(String, &'static str, Vec<&'static str>)> {
+    pub fn table(&self) -> Table {
         let mut rows = Vec::new();
         for r in &self.rows {
             for (s, decl) in SIGNALS.iter().enumerate() {
@@ -633,6 +636,12 @@ impl Zone {
         } else if let Some(i) = self.rows.iter().position(|r| r.origin == origin) {
             self.rows[i].grant[s] &= !bit;
         }
+    }
+
+    /// Nothing is permitted any more at this origin beyond the default, or at any.
+    pub fn revokes(&mut self, origin: Option<&str>) {
+        self.rows
+            .retain(|r| origin.is_some_and(|of| of != r.origin));
     }
 
     /// Every value a grant may name of every gating signal, at one origin.

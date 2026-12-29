@@ -122,8 +122,12 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
     if written != Value::HOLE {
         request::keep_written(store, call.mem, r, written);
     }
-    // Step 13: an init of any member makes the referrer and the policy anew.
+    // Step 13: an init of any member makes the referrer and the policy anew, and a navigation no more of one.
     let is_empty = (0..fields.len()).all(|i| fields.get(call.mem, i) == Some(Value::HOLE));
+    if how.mode == How::NAVIGATE && !is_empty {
+        how.mode = How::SAME_ORIGIN;
+        Request::set_how(call.mem, r, how);
+    }
     if let Some(from) = from {
         let of = call.mem.get(from);
         let (method, integrity, keepalive) = (of.method, of.integrity, of.keepalive);
@@ -299,7 +303,12 @@ pub const REQUEST: &[Built] = &[
         call.mem.edit(r).headers_object = made;
         Ok(made)
     }),
-    does("destination", |call| named(call, "")),
+    does("destination", |call| {
+        match call.mem.get(this(call)).destination() {
+            None => named(call, ""),
+            Some(word) => Ok(word),
+        }
+    }),
     does("mode", |call| {
         let how = call.mem.get(this(call)).how();
         named(call, MODES[usize::from(how.mode)])
@@ -327,6 +336,14 @@ pub const REQUEST: &[Built] = &[
     does("keepalive", |call| {
         Ok(Value::boolean(call.mem.get(this(call)).keepalive != 0))
     }),
+    does("isReloadNavigation", |call| {
+        let of = call.mem.get(this(call));
+        Ok(Value::boolean(of.navigation() == 1))
+    }),
+    does("isHistoryNavigation", |call| {
+        let of = call.mem.get(this(call));
+        Ok(Value::boolean(of.navigation() == 2))
+    }),
     does("signal", |call| {
         let r = this(call);
         let mut signal = call.mem.get(r).signal;
@@ -347,13 +364,18 @@ pub const REQUEST: &[Built] = &[
         let (address, how, method) = (of.address, of.how(), of.method);
         let (integrity, signal, keepalive) = (of.integrity, of.signal, of.keepalive);
         let written = of.written;
-        let (referrer, policy) = (of.referrer, of.policy);
+        let (referrer, policy, destination) = (of.referrer, of.policy, of.destination());
+        let navigation = of.navigation();
         let headers = Headers::copy(s.mem, of.headers);
         let r = Request::new(s.interpreter, s.mem, address, how);
         let new = s.mem.edit(r);
         (new.method, new.headers, new.body) = (method, headers, body);
         (new.integrity, new.keepalive, new.written) = (integrity, keepalive, written);
         (new.referrer, new.policy) = (referrer, policy);
+        if let Some(word) = destination {
+            new.set_destination(word);
+        }
+        new.set_navigation(navigation);
         depends(s.interpreter, s.mem, r, signal);
         let r = platform::make(s.interpreter, s.mem, Home::Request, request::value(r));
         Next::Return(Value::object(r))

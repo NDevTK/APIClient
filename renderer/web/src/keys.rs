@@ -304,7 +304,9 @@ pub fn hears_key(s: &mut Step<'_, '_>) -> Next {
         }
         let is_lost = at == 1 && (is_own || s.at(OWN) == Value::FALSE);
         let at = at - 1 + usize::from(is_lost);
-        if let Some(character) = characters.get(at) {
+        // Those of Backspace and Escape are no characters (`WebKeyboardEvent::IsCharacterKey`).
+        let is_one = |of: &&char| !matches!(of, '\u{8}' | '\u{1b}');
+        if let Some(character) = characters.get(at).filter(is_one) {
             let given = [part(s, Part::Character, &character.to_string())];
             return s.run(types, given, OWN, at as i32 + 2);
         }

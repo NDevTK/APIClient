@@ -59,13 +59,18 @@ one goes on when another is closed and the session ends with the last. `testing/
 off its strip and into that of another window, and looks that its page goes on as it stood. It begins with no address, as the desktop's menu starts it.
 `testing/window_frame_native.mjs` has a window that the system draws no frame for, whose buttons and strip the person uses.
 `testing/window_marker_native.mjs` gives an origin a marker, and looks for it before its address, on its tab and in its popup, and before no other address.
+`testing/window_form_native.mjs` sends forms of an `https:` page by plain HTTP, and sees that the person is asked first.
 `testing/window_isolated_native.mjs` isolates a site and has others open it, frame it, ask it and hold its window in each way there is, and the site lead out and be
 come back to; each row has the same act without the isolation beside it, where it does reach the site.
+`testing/window_cookies_native.mjs` has two tabs of one site read what the other set, ends the process that has the cookies, and starts the browser again. Then the person takes away what the site keeps, and
+the next request, the open page and the next start find nothing.
+`testing/window_drags_native.mjs` drags elements, links and texts in a page and its frame, and files from outside, beside Chrome's window, and compares what each document hears.
 `testing/window_full_screen_native.mjs` has elements of a page, and of one in its frames, take the whole screen, and looks at who gets it, what the browser
-says over it and what ends it.
+says over it and what ends it, and that each document hears of it with its size by that, however late the window or the page around it has its own.
 
 `testing/window_clipboard_native.mjs` copies and pastes beside the system's own programs, under X11 on Linux. `cargo test -p apiclient-window --test wayland`
-has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself.
+has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself. `--test x11_frame`
+has a window manager beside one on an X server of its own, for the shadow, the edges and what the manager is asked for.
 
 `testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
 another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before
@@ -117,8 +122,13 @@ way, `window_lines_native` the browser's own lines with texts that a renderer dr
 In Chrome's window they press and type as a person's hand does, by `testing/x11_pointer.mjs` and `testing/windows_pointer.mjs`.
 `wire_partitioned_native` compares which cookies a page has under which others.
 `wire_mixed_native` compares what an `https:` page and its frames ask plain HTTP for.
+`wire_opaque_native` compares what elements have of blocked answers of another origin, straight, by a service worker and by its cache.
+`wire_strict_native` compares which hosts are never asked by plain HTTP.
+`wire_clear_site_data_native` compares what a server has the browser take away of its site.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
-workers that several documents have together, with a solver beside them that asks the server nothing.
+workers that several documents have together, with a solver beside them that asks the server nothing. `wire_service_workers_native` compares what a page hears of
+its service workers, what these answer, post and ask for, `wire_workers_kept_native` what the profile has of them once the browser was killed or closed in
+the middle of their work, and `wire_worker_policies_native` what each kind of worker may ask for by its own embedder policy.
 `testing/ci/wire_beside_chrome.sh` runs all of these but those of the window, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 

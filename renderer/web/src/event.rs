@@ -331,9 +331,13 @@ pub fn put_behind(mem: &mut Mem, r: Ref<Object>, home: Home, value: Value) {
 }
 
 pub fn behind(mem: &Mem, r: Ref<Object>, home: Home) -> Value {
+    behind_if(mem, r, home).expect("it was put there")
+}
+
+/// The same, or none where nothing was.
+pub fn behind_if(mem: &Mem, r: Ref<Object>, home: Home) -> Option<Value> {
     let cells = *mem.get(mem.get(of(mem, r)).fields).cells;
-    let value = cells.get(mem, convert::fields(made_of(home)).count() as u32);
-    value.expect("it was put there")
+    cells.get(mem, convert::fields(made_of(home)).count() as u32)
 }
 
 pub fn flags(mem: &Mem, r: Ref<Object>) -> u16 {

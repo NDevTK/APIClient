@@ -1339,6 +1339,16 @@ fn a_list_box_has_the_rows_that_it_has_in_chrome() {
 }
 
 #[test]
+fn a_month_that_is_left_is_a_value_of_which_the_page_hears() {
+    check("date-leaves");
+}
+
+#[test]
+fn what_a_script_selects_in_a_list_box_comes_into_view() {
+    check("list-setters");
+}
+
+#[test]
 fn scroll_bars_are_pressed_and_dragged_as_in_chrome() {
     check("scroll-bar-acts");
 }
@@ -1777,6 +1787,11 @@ fn a_document_is_opened_again_as_in_chrome() {
 }
 
 #[test]
+fn a_document_that_no_window_shows_is_written_as_in_chrome() {
+    check("write-apart");
+}
+
+#[test]
 fn a_page_loads_in_the_order_of_chrome() {
     check("load");
 }
@@ -2041,6 +2056,11 @@ fn a_document_that_is_a_drawing_has_boxes_in_it() {
 #[test]
 fn an_image_that_a_policy_blocks_in_one_document_loads_in_another() {
     check("images-beside-policies");
+}
+
+#[test]
+fn a_box_around_a_picture_that_is_a_share_of_it_is_as_wide_as_in_chrome() {
+    check("shares-of-pictures");
 }
 
 #[test]

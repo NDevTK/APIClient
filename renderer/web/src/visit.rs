@@ -6,6 +6,7 @@ use crate::caches::{self, does::Change};
 use crate::channel;
 use crate::context_menu;
 use crate::cookie;
+use crate::drag;
 use crate::editing::composition::{self, Composes};
 use crate::editing::{clipboard, clipboard_promise, text_finder};
 use crate::file_chooser;
@@ -28,6 +29,7 @@ use crate::reporting;
 use crate::root::{self, Around};
 use crate::saving::Piece;
 use crate::security_policy;
+use crate::service_workers;
 use crate::shared_worker;
 use crate::simple_dialog;
 use crate::storage::{self, Kind};
@@ -89,6 +91,10 @@ pub struct Visit<'a> {
     pub encoding: Encoding,
     /// The worker that it is there for, where no script is to see the document.
     pub stands: Option<shared_worker::Stands<'a>>,
+    /// The same of a service worker.
+    pub runs: Option<&'a service_workers::Runs>,
+    /// The registration whose active worker serves the document.
+    pub served: Option<&'a service_workers::Registration>,
     /// What is around it, where a frame of another renderer shows it.
     pub within: Option<Around<'a>>,
     /// The other windows that it can reach, each as it is there, and who opened its own.
@@ -132,7 +138,10 @@ pub struct Timing {
     pub interim: f64,
     pub head: f64,
     pub protocol: String,
-    pub is_cached: bool,
+    /// `deliveryType`: empty for what a server sent.
+    pub delivery: &'static str,
+    /// When a service worker was asked for it.
+    pub worker: f64,
     /// The headers `Content-Encoding` and `Server-Timing`.
     pub encoding: String,
     pub server: String,
@@ -143,6 +152,8 @@ pub struct Timing {
 pub struct Load {
     /// None of one that its server does not allow it to.
     pub timing: Option<Timing>,
+    /// `Timing::worker` where that is none.
+    pub worker: f64,
     /// The essence of its type and its status, or nothing.
     pub kind: String,
     pub status: u32,
@@ -361,6 +372,10 @@ pub enum Act {
     Wheel([f64; 2], [f64; 2]),
     /// It is there though it did not move: what it comes into or goes out of by that hears of it, and nothing of a move.
     Over,
+    /// A drag goes on over the window, goes out of it, or ends there: see `Changed::Dragged`.
+    Drag,
+    DragLeave,
+    Drop,
 }
 
 /// The keys that change what another one or the pointer does, which are down.
@@ -535,6 +550,8 @@ pub enum Happened {
     HadKey(u32),
     /// The page came to the `Changed::Pings` of this number.
     HadPing(u32),
+    /// To the `Changed::FrameSettles` of this number: a `FrameSized` came before where the window has another size.
+    FrameSettled(u32),
     /// An element of the document asks for the screen behind an act of the person, or the document gives it back. `Changed::Fills` is the answer.
     Fills(bool),
     /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: nothing in the page goes by it.
@@ -545,6 +562,20 @@ pub enum Happened {
     Stops,
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
     Turns([f64; 2]),
+    /// The person drags something of the page from here on: each type with its text, the type of each file, what of `data_transfer::effect` the page allows for it, where it
+    /// stands in the window, left, top, width and height, and where the pointer is.
+    Drags {
+        texts: Vec<[String; 2]>,
+        files: Vec<String>,
+        allowed: u32,
+        area: Option<[f64; 4]>,
+        at: [f64; 2],
+    },
+    /// What a drag does where it is by the act of this number, as one of `data_transfer::effect`.
+    DragIs {
+        act: u32,
+        effect: u32,
+    },
     /// The act of this number is for the document that another renderer has in this window, at this place of the container's content box.
     /// `enters`: it was not over it before. `leaves`: it is over it no more.
     Passes {
@@ -565,6 +596,10 @@ pub enum Happened {
     Connects(shared_worker::Connects),
     /// What such a one says of itself, whose renderer this is.
     Worker(shared_worker::Does),
+    /// What a service worker says of itself, whose renderer this is.
+    Service(service_workers::Says),
+    /// The dedicated worker that has this document ended.
+    WorkerEnds,
     /// A field has a picker of this number, for what is seen of it: see `picker`.
     Picks {
         number: u32,
@@ -597,6 +632,18 @@ pub enum Happened {
 pub struct Noted {
     pub document: u32,
     pub what: Happened,
+}
+
+/// What a drag that comes over a page has.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Carried<'a> {
+    /// Each type with a text, which is empty until it is dropped.
+    pub texts: &'a [[String; 2]],
+    /// The type of each file, and those themselves once they are dropped.
+    pub files: &'a [String],
+    pub given: Option<&'a [File]>,
+    /// Which of `data_transfer::effect` its source allows.
+    pub allowed: u32,
 }
 
 /// A file of the person's.
@@ -686,6 +733,11 @@ pub enum Changed<'a> {
         window: u32,
         is_on: bool,
     },
+    /// Who runs the page is to hear once the container of this window is laid out as it is by the changes before this one.
+    FrameSettles {
+        window: u32,
+        number: u32,
+    },
     /// They chose this in the menu that `Happened::Menu` had last.
     Menu(context_menu::Choice),
     /// The cookies that a script of the document in this window may see are these from now on, as [`Visit::cookies`] has them. So many of the
@@ -709,6 +761,13 @@ pub enum Changed<'a> {
         window: u32,
         change: &'a Change,
     },
+    /// This became of a registration of service workers of the storage key of the document in this window.
+    Workers {
+        window: u32,
+        change: &'a service_workers::Change,
+    },
+    /// The service worker whose renderer this is hears this.
+    Event(&'a service_workers::Event),
     /// Another renderer of the page has another window, or one of its windows is gone or has another name.
     Windows(&'a Became),
     /// The history of the page around all, whose window is this one, has these entries, as `messages::visit::Input::History` has it.
@@ -770,6 +829,10 @@ pub enum Changed<'a> {
     /// The person did something with the pointer, or with a key.
     /// In the window of this number, whose container is in another renderer, or in the first document with 0.
     Pointer(u32, Pointer),
+    /// What a drag that comes over this window has, before its first act there, and as it is dropped.
+    Dragged(u32, Carried<'a>),
+    /// The drag that began in this window is over, with this effect, where the pointer is by now.
+    DragEnds(u32, Pointer, u32),
     Key(Key<'a>),
     /// The person made the browser's window larger or smaller, or its container is of another size, or what is around the page in it.
     Window(u32, Window),
@@ -829,6 +892,12 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
                 caches::changed(interpreter, mem, change);
             })
         }
+        Changed::Workers { window, change } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                service_workers::changed(interpreter, mem, change);
+            })
+        }
+        Changed::Event(event) => service_workers::scope::hears(interpreter, mem, event),
         Changed::Windows(what) => others::changed(interpreter, mem, what),
         Changed::History {
             window,
@@ -897,6 +966,14 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         Changed::Pointer(window, what) => at_root(interpreter, mem, window, |interpreter, mem| {
             pointer::queue(interpreter, mem, &what);
         }),
+        Changed::Dragged(window, own) => at_root(interpreter, mem, window, |interpreter, mem| {
+            drag::comes(interpreter, mem, &own);
+        }),
+        Changed::DragEnds(window, act, effect) => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                drag::queue_end(interpreter, mem, &act, effect);
+            });
+        }
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Pastes(clip) => clipboard::queue_paste(interpreter, mem, clip),
         Changed::Composes(what) => composition::queue(interpreter, mem, what),
@@ -944,6 +1021,9 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         }
         Changed::FrameFills { window, is_on } => {
             fullscreen::frame_fills(interpreter, mem, window, is_on);
+        }
+        Changed::FrameSettles { window, number } => {
+            fullscreen::frame_settles(interpreter, mem, window, number);
         }
         Changed::Menu(choice) => context_menu::queue(interpreter, mem, choice),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {
@@ -1009,6 +1089,11 @@ pub fn happened(interpreter: &mut Interpreter<'_>, mem: &Mem, what: impl FnOnce(
         | Happened::Menu(context_menu::Asked { at, .. }) = &mut what
         {
             let zoom = window::sizes(interpreter, mem).zoom;
+            *at = at.map(|side| side * zoom);
+        }
+        if let Happened::Drags { area, at, .. } = &mut what {
+            let zoom = window::sizes(interpreter, mem).zoom;
+            *area = area.map(|area| area.map(|side| side * zoom));
             *at = at.map(|side| side * zoom);
         }
         thread(interpreter).happened.push(Noted { document, what });
@@ -1106,6 +1191,9 @@ fn finds(
     clipboard_promise::permits(interpreter, mem, visit.permits);
     reporting::begin(interpreter, mem, visit.endpoints);
     refresh::plan(interpreter, mem, visit.refresh);
+    if let Some(served) = visit.served {
+        service_workers::is_served(interpreter, mem, served);
+    }
     let address = visit.sources.iter().find(|of| of.0 == "location.href");
     let address = address.map(|of| of.1);
     load_timing::begins(interpreter, mem, &visit.by, (address, kind, visit.status));

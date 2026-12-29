@@ -232,6 +232,27 @@ impl Write {
         }
     }
 
+    /// What is selected in the field was dragged elsewhere.
+    pub fn dragged(states: States<'_>, r: Ref<Node>) -> Write {
+        Write {
+            kind: "deleteByDrag",
+            ..Write::cut(states, r)
+        }
+    }
+
+    /// Which units it takes away.
+    pub fn takes(&self) -> [u32; 2] {
+        [self.from, self.to].map(|at| at as u32)
+    }
+
+    /// A text was dropped in the field, where its caret is.
+    pub fn dropped(states: States<'_>, r: Ref<Node>, given: &str) -> Write {
+        Write {
+            kind: "insertFromDrop",
+            ..Write::pasted(states, r, given)
+        }
+    }
+
     /// A text comes from there, as far as the field takes it.
     pub fn pasted(states: States<'_>, r: Ref<Node>, given: &str) -> Write {
         let units = states.written_in(r);

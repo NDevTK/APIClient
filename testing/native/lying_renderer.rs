@@ -14,6 +14,7 @@ use apiclient_messages::picture::{
 };
 use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::Long;
+use apiclient_messages::service_workers;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::standing::{self, Connects, Script, Stands};
 use apiclient_messages::streams::Wants;
@@ -72,6 +73,7 @@ fn ask(request: u32, address: &str) -> ToHost {
         destination: Destination::Image,
         by: None,
         policy: Policy::Unstated,
+        referrer: None,
         is_prefetch: false,
         keepalive: false,
         frame: None,
@@ -91,12 +93,17 @@ fn with(mut message: ToHost, does: impl FnOnce(&mut ToHost)) -> ToHost {
 
 /// It asks for something of its caches in these words, and hears of it where `is_heard`.
 fn keeps(request: u32, words: &[u8], is_heard: bool) -> Vec<Act> {
+    stays(request, (Destination::Kept, words), is_heard)
+}
+
+/// The same of any request that never leaves the zone.
+fn stays(request: u32, (of, words): (Destination, &[u8]), is_heard: bool) -> Vec<Act> {
     let ask = with(ask(request, "about:caches"), |message| {
         if let ToHost::Ask {
             destination, bytes, ..
         } = message
         {
-            *destination = Destination::Kept;
+            *destination = of;
             *bytes = Some(words.len() as u32);
         }
     });
@@ -105,6 +112,101 @@ fn keeps(request: u32, words: &[u8], is_heard: bool) -> Vec<Act> {
     let heard = is_heard.then_some(Hears(request.0));
     let says = [asks(ask), asks(ToHost::AskBytes { request, bytes })];
     says.into_iter().chain(heard).collect()
+}
+
+/// What it has service workers do, of which it is none and has none, at this address.
+fn serves(script: &str, far: &str) -> Vec<Act> {
+    use service_workers::{Does, Kind, ViaCache};
+    let address = |of: &str| Str::new(of).expect("short");
+    let registers = |script: &str, scope: &str| Does::Registers {
+        address: address(script),
+        scope: address(scope),
+        is_module: false,
+        via_cache: ViaCache::Imports,
+    };
+    let client = || Str::new("x").expect("short");
+    let all = [
+        Does::Finds,
+        registers(far, script),
+        registers(script, far),
+        registers("x", "x"),
+        registers("data:text/javascript,1", script),
+        registers(script, script),
+        Does::Updates { registration: 7 },
+        Does::Unregisters { registration: 7 },
+        Does::Preloads {
+            registration: 7,
+            is_enabled: true,
+        },
+        Does::SetsPreload {
+            registration: 7,
+            value: Bytes::new(*b"a\r\nb: c").expect("short"),
+        },
+        Does::SkipsWaiting,
+        Does::Claims,
+        Does::Names { client: client() },
+        Does::Matches {
+            kind: Some(Kind::Window),
+            is_of_all: true,
+        },
+        Does::Navigates {
+            client: client(),
+            address: address(far),
+        },
+    ];
+    let all = (1..).zip(&all);
+    all.flat_map(|(at, does)| stays(at, (Destination::Serves, &does.bytes()), true))
+        .collect()
+}
+
+/// Words of a service worker, which it is not, and messages to workers, clients and channels that are not there.
+fn speaks_as_a_service() -> Vec<Act> {
+    use service_workers::{Of, Says};
+    let (number, is_good) = (1, true);
+    let of = Of::Reply {
+        request: Request(9),
+    };
+    let bytes = Bytes::new(*b"abc").expect("short");
+    let says = [
+        Says::Fails,
+        Says::Ends { number, is_good },
+        Says::Answers {
+            number,
+            of,
+            has_body: true,
+        },
+        Says::Body { number, bytes },
+        Says::Whole { number, is_good },
+        Says::FailsFor { number },
+    ];
+    let says = says.map(|says| Did::Service { says });
+    let from = Navigable(7);
+    let to = [
+        To::Worker { from, worker: 0 },
+        To::Worker { from, worker: 7 },
+        To::Client {
+            client: Str::new("").expect("none"),
+        },
+        To::Channel {
+            from,
+            name: Str::new("").expect("none"),
+        },
+    ];
+    let posts = to.map(|to| Did::Posts {
+        post: Post {
+            to,
+            ports: List::new(vec![Goes {
+                port: Port(9),
+                is_new: false,
+                heard: 0,
+            }])
+            .expect("one"),
+            value: Bytes::new(*b"abc").expect("short"),
+            came: 9,
+        },
+    });
+    let all = says.into_iter().chain(posts);
+    all.map(|did| asks(did_of(did))).collect()
 }
 
 /// Something that a page may do to a cache which is not there, with a reply that nobody gave it, and with what it made and calls a server's.
@@ -282,6 +384,7 @@ fn to(address: &str) -> Target {
         popup: None,
         other: None,
         is_of_link: false,
+        is_of_form: false,
     }
 }
 
@@ -805,6 +908,21 @@ fn lies(own: &str) -> Vec<Lie> {
             connects_what_it_may_not(&own("shared"), &far("shared")),
         ),
         (
+            "has service workers do what they may not",
+            true,
+            serves(&own("a"), &far("behind")),
+        ),
+        (
+            "speaks as a service worker, and to some that are not there",
+            true,
+            speaks_as_a_service(),
+        ),
+        (
+            "asks for its service workers in words that nobody knows",
+            false,
+            stays(1, (Destination::Serves, &[99, 1]), false),
+        ),
+        (
             "reports what is no report",
             false,
             crosses(&own(""), &json, |of| {
@@ -813,10 +931,17 @@ fn lies(own: &str) -> Vec<Lie> {
             }),
         ),
     ]);
-    let of_solvers = [(
-        "is gone while a request of it waits for the visit's",
-        vec![asks(ask(1, &own("unasked"))), Ends],
-    )];
+    let of_solvers = [
+        (
+            "is gone while a request of it waits for the visit's",
+            vec![asks(ask(1, &own("unasked"))), Ends],
+        ),
+        (
+            "has a service worker of its own",
+            serves(&own("behind"), &far("behind")),
+        ),
+        ("wakes a service worker", speaks_as_a_service()),
+    ];
     let of_visits = of_visits.into_iter().map(|(what, goes_on, acts)| Lie {
         what,
         goes_on,
@@ -2157,6 +2282,21 @@ fn a_left_page_gives_up_its_socket(programs: &Programs) -> Result<(), String> {
     host.stop()
 }
 
+/// What a sealed file of the profile has (apiclient_seal::profile_files), as far as it is written.
+fn unsealed(file: &std::path::Path) -> String {
+    let dir = file.parent().expect("it is in the profile");
+    let name = file.file_name().and_then(|name| name.to_str());
+    let name = name.expect("the profile names its files");
+    let bytes = std::fs::read(file).unwrap_or_default();
+    let keys = apiclient_sandbox::os_crypt::keys(&dir.join("Key"), false);
+    let key = keys.expect("the host made one").of(name);
+    let mut records = apiclient_seal::Records::of(name, &bytes);
+    let texts = std::iter::from_fn(|| records.next(&key.key));
+    texts
+        .map(|text| String::from_utf8(text).expect("a store is a text"))
+        .collect()
+}
+
 /// The history of the tab, which its address bar shows, has the address as the zone spells it. The file of the session says so.
 fn spells_as_the_zone(programs: &Programs) -> Result<(), String> {
     let has = Has {
@@ -2172,7 +2312,7 @@ fn spells_as_the_zone(programs: &Programs) -> Result<(), String> {
     let kept = loop {
         // SessionService's kSaveDelay goes by first.
         host.next(Duration::from_millis(100));
-        let kept = std::fs::read_to_string(&file).unwrap_or_default();
+        let kept = unsealed(&file);
         if kept.contains("bank.test") || Instant::now() > until {
             break kept;
         }
@@ -2202,8 +2342,7 @@ fn own_page_waits_for_the_person(
         if matches!(seen, Seen::Said(line) if is_refused(&line)) {
             host.stop()?;
             let history = programs.profile(own).join("Default").join("History");
-            let history = std::fs::read_to_string(history).expect("the host keeps one");
-            let is_kept = history.contains("/keeps");
+            let is_kept = unsealed(&history).contains("/keeps");
             return is_kept
                 .then_some(())
                 .ok_or_else(|| "the history is gone".to_owned());

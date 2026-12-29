@@ -10,6 +10,7 @@
 
 use apiclient_window::{Key, Modifiers};
 
+use crate::own_list::OwnList;
 use crate::zoom_levels::Zooms;
 
 /// What the browser does by a key, or by a place in one of its menus.
@@ -35,8 +36,8 @@ pub enum Command {
     Location,
     /// The address bar, for words that are looked for: IDC_FOCUS_SEARCH.
     Search,
-    /// The list of the pages that were visited.
-    History,
+    /// One of the lists of what the profile keeps.
+    List(OwnList),
     /// The text of the clipboard into what has the keys: the browser's part of an editing command, since no page reads that.
     Paste,
     /// The bar that finds words in the page, and its next place, or the one before.
@@ -46,6 +47,8 @@ pub enum Command {
     Zoom(Zooms),
     /// The marker of the page's origin, to be written: this browser's own.
     Marker,
+    /// What the browser says of the page's site, by Firefox's key for that, since Chrome has none and gives this one to editors, which hear of it first.
+    Site,
     /// The solver panel, which stands where Chrome's developer tools do.
     Panel,
 }
@@ -81,7 +84,7 @@ impl Command {
             (true, true, false, false, "KeyF") => Command::FullScreen,
             (true, false, true, false, "KeyI") => Command::Panel,
             (true, false, true, false, "KeyF") => Command::Search,
-            (true, false, false, false, "KeyY") => Command::History,
+            (true, false, false, false, "KeyY") => Command::List(OwnList::History),
             // Option writes signs, and Command goes with no key of a table where Ctrl does not stand for it.
             (_, _, true, _, _) | (true, true, ..) | (true, _, _, _, "Tab" | "F4" | "F5") => {
                 return None;
@@ -92,7 +95,8 @@ impl Command {
                 key.modifiers.control = meta || control;
                 key.modifiers.meta = false;
                 // Those with a letter of their own there, whose letters here are the system's and the menu bar's.
-                let own = |of: &Command| !matches!(of, Command::Search | Command::History);
+                let own =
+                    |of: &Command| !matches!(of, Command::Search | Command::List(OwnList::History));
                 return Command::by_table(&key).filter(own);
             }
         };
@@ -129,9 +133,10 @@ impl Command {
                 ("r", _) => Command::Reload,
                 ("l", _) => Command::Location,
                 ("e" | "k", _) => Command::Search,
-                ("h", _) => Command::History,
+                ("h", _) => Command::List(OwnList::History),
                 ("v", _) => Command::Paste,
                 ("f", _) => Command::Find,
+                ("i", _) => Command::Site,
                 ("g", _) => Command::FindNext(true),
                 (_, "F5" | "BrowserRefresh") => Command::ReloadAnew,
                 (_, "Tab" | "PageDown") => Command::Beside(1),
@@ -143,6 +148,7 @@ impl Command {
             },
             (true, false, true) => match (letter, code) {
                 ("t", _) => Command::RestoreTab,
+                (_, "Delete") => Command::List(OwnList::SiteData),
                 ("v", _) => Command::Paste,
                 ("g", _) => Command::FindNext(false),
                 ("w", _) => Command::CloseWindow,
@@ -249,7 +255,7 @@ mod tests {
             ("Cmd+Alt+ArrowRight", Some(Command::Beside(1))),
             ("Cmd+Alt+KeyI", Some(Command::Panel)),
             ("Cmd+Alt+KeyF", Some(Command::Search)),
-            ("Cmd+KeyY", Some(Command::History)),
+            ("Cmd+KeyY", Some(Command::List(OwnList::History))),
             ("Cmd+KeyH", None),
             ("Cmd+KeyK", None),
             ("Escape", Some(Command::Stop)),
@@ -278,6 +284,7 @@ mod tests {
             ("Ctrl+KeyV", Some(Command::Paste)),
             ("Shift+Insert", Some(Command::Paste)),
             ("Ctrl+KeyF", Some(Command::Find)),
+            ("Ctrl+KeyI", Some(Command::Site)),
             ("Shift+F3", Some(Command::FindNext(false))),
             ("F5", Some(Command::Reload)),
             ("Shift+F5", Some(Command::ReloadAnew)),
@@ -288,7 +295,7 @@ mod tests {
             ("Shift+F11", None),
             ("Ctrl+KeyK", Some(Command::Search)),
             ("Ctrl+KeyE", Some(Command::Search)),
-            ("Ctrl+KeyH", Some(Command::History)),
+            ("Ctrl+KeyH", Some(Command::List(OwnList::History))),
             ("KeyT", None),
         ];
         for (chord, does) in all {

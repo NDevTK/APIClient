@@ -23,30 +23,79 @@ permissions:
   contents: read
 
 jobs:
-  look:
-    runs-on: windows-latest
+  programs:
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
+    outputs:
+      built: ${{ steps.built.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
       - name: Toolchain
         run: rustup toolchain install && cargo --version
+      # What the programs compile of others' code. An entry is written once for a lock file, and none of another Rust is taken.
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             target
-          key: look-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          key: programs-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: programs-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Build
-        run: node tools/host_build.mjs dev
-      - name: Tests
         run: |
-          chrome="$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")"
-          for of in composing zoom typing keys sign_in clipboard omnibox; do
-            more=(--chrome "$chrome"); [[ " composing zoom typing keys " != *" $of "* ]] && more=()
-            timeout 900 node testing/window_${of}_native.mjs --host "$PWD/out/apiclient-host.exe" "${more[@]}" > "$RUNNER_TEMP/$of.txt" 2>&1 && echo "PASSED $of" || { echo "RED $of"; grep -v '^  PASS' "$RUNNER_TEMP/$of.txt" | cut -c1-9000; }
-          done
+          node tools/host_build.mjs
+          git rev-parse HEAD > out/COMMIT
+          echo "ARTIFACT=programs-$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        id: built
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: out
+          retention-days: 5
+      # As tests.yml: a runner that restricts user namespaces gets the profile an install would carry.
+      - name: AppArmor profile
+        run: |
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
+            || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
+      # Real apps, which fixtures do not stand for: a landing whose pages end is red here, with its programs kept for whoever looks.
+      - name: Real apps in the window
+        run: node testing/apps_window.mjs out "$RUNNER_TEMP/apps" --pictures "$RUNNER_TEMP/pictures"
+      # Two pictures of a page that moves by itself differ, and a page that shows nothing of that takes no time.
+      - name: What moves in the window
+        if: "!cancelled()"
+        run: node testing/moving_window.mjs out
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled()"
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 5
+
+  # What a server sees of the browser and what a page sees of its replies, beside the followed Chrome on this machine.
+  beside-chrome:
+    needs: programs
+    if: "!cancelled() && inputs.beside_chrome && needs.programs.outputs.built != ''"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.programs.outputs.built }}
+          merge-multiple: true
+          path: out
+      - name: AppArmor profile
+        run: |
+          chmod +x out/apiclient-*
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
+            || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
+      # Chrome runs headed (testing/chrome_launch.mjs), and for some checks the host beside it.
+      - name: Xvfb
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0
+      - name: Letters without hinting, which this browser has none of
+        run: sudo cp testing/ci/unhinted.conf /etc/fonts/conf.d/12-unhinted.conf
+      - name: Run
+        run: bash testing/ci/wire_beside_chrome.sh "$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")" out/apiclient-host

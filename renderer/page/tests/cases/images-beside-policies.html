@@ -6,7 +6,7 @@
   const said = [], named = { 'none': "img-src 'none'", 'any': 'img-src *', 'none again': "img-src 'none'", 'any again': 'img-src *' };
   function told(name, how) {
     said.push(`${name}: ${how}`);
-    if (said.length === 4) print(said.sort().join('\n'));
+    if (said.length === 4) said.sort().forEach((line) => print(line));
   }
   for (const [name, policy] of Object.entries(named)) {
     const frame = document.createElement('iframe'), says = (how) => `parent.told('${name}', '${how}')`;

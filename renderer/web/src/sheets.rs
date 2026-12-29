@@ -8,6 +8,7 @@
 use crate::boxes::{Layouts, Making};
 use crate::frames;
 use crate::member::thread;
+use crate::picker::suggestions;
 use crate::request::{self, How, Request, Use, request};
 use crate::select::Answers;
 use crate::state::States;
@@ -132,6 +133,8 @@ pub struct Styled {
     ids: Mutex<Ids>,
     /// Its canvas elements, those of its shadow trees among them.
     canvases: Arc<OnceLock<Vec<Ref<Node>>>>,
+    /// Its fields that name a `datalist`, each with whether that had an option as its boxes were made, by which it has an arrow or none.
+    arrows: Mutex<Vec<(Ref<Node>, bool)>>,
 }
 
 /// An element of the document that has a sheet which imports none, and what it gives: that is so until something of the element is noted as
@@ -475,7 +478,8 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, a
                     text = Value::name(Name::EMPTY.0);
                 }
                 let address = body::address(store, mem, reply);
-                let cells = [text, address, Value::int(of.number().into())];
+                let is_far = Value::boolean(body::is_opaque(mem, reply));
+                let cells = [text, address, Value::int(of.number().into()), is_far];
                 let sheet = List::default().extend(mem, cells);
                 Row::value(Row::of(mem, sheet))
             } else {
@@ -513,7 +517,10 @@ fn is_text_css(
     let address = text::whole(store, mem, mem.get(r).address).to_string();
     let origin = text::whole(store, mem, window::origin(interpreter, mem)).to_string();
     let rest = address.strip_prefix(&*origin);
-    mem.get(document).has(flag::QUIRKS) && rest.is_some_and(|rest| rest.starts_with('/'))
+    // A service worker may have answered with one of another.
+    mem.get(document).has(flag::QUIRKS)
+        && !body::is_opaque(mem, reply)
+        && rest.is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Whether its text is a sheet.
@@ -540,14 +547,14 @@ pub fn owners(mem: &Mem, scope: Ref<Node>) -> Vec<Ref<Node>> {
 }
 
 /// The text of the sheet that the element has, what its addresses are relative to and the number of its encoding, both holes for those of
-/// the document. None where it has none, or none yet.
-pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[Value; 3]> {
+/// the document, and whether it is of another origin that lets no script read it. None where it has none, or none yet.
+pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[Value; 4]> {
     let store: &Store = interpreter.store;
     if !is_link(mem, r) {
         let is_one = is_css(word(store, mem, r, "type"));
         let is_one = is_one && node::refused(mem, r, Name::EMPTY).is_none();
         let text = is_one.then(|| script::child_text(store, mem, r).ok());
-        return Some([text.flatten()?, Value::HOLE, Value::HOLE]);
+        return Some([text.flatten()?, Value::HOLE, Value::HOLE, Value::FALSE]);
     }
     let key = thread(interpreter).request;
     let kept = interpreter.own_name(mem, r, key)?;
@@ -560,14 +567,15 @@ pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Op
     if asked.answer == Value::NULL {
         // One that nobody gave, or that a policy blocked, is there for Chrome 159, and is empty.
         let encoding = Value::int(Encoding::UTF_8.number().into());
-        return Some([Value::name(Name::EMPTY.0), asked.address, encoding]);
+        let empty = Value::name(Name::EMPTY.0);
+        return Some([empty, asked.address, encoding, Value::FALSE]);
     }
     let sheet = asked.answer.as_handle::<{ tag::STATE }, Row>()?;
     let cells = *mem.get(sheet).cells;
-    Some([0, 1, 2].map(|i| cells.get(mem, i).expect("what `answered` put there")))
+    Some([0, 1, 2, 3].map(|i| cells.get(mem, i).expect("what `answered` put there")))
 }
 
-/// The encoding of a sheet that came: the last cell of the `Row`.
+/// The encoding of a sheet that came, by its `Row`.
 pub fn encoding(mem: &Mem, sheet: Ref<Row>) -> Encoding {
     let number = mem.get(sheet).cells.get(mem, 2);
     of_number(number.expect("what `answered` put there"))
@@ -681,7 +689,7 @@ fn sheets(
             given.push((*r, own.clone()));
             continue;
         }
-        let Some([text, address, encoding]) =
+        let Some([text, address, encoding, _]) =
             own(interpreter, mem, *r).filter(|_| applies(interpreter, mem, *r))
         else {
             continue;
@@ -1002,8 +1010,19 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
             }
         }
     }
+    let mut arrows = old
+        .as_ref()
+        .map_or(Vec::new(), |old| held(&old.arrows).clone());
     let resolver = match changed.zip(old) {
         Some((mut changed, old)) => {
+            let states = States {
+                store: interpreter.store,
+                mem,
+            };
+            if old.tree != tree {
+                let others = suggestions::turned(states, &mut arrows);
+                changed.extend(others.into_iter().map(|r| (r, Change::State)));
+            }
             let mut resolver = match Arc::try_unwrap(old) {
                 Ok(old) => old
                     .resolver
@@ -1052,6 +1071,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         tree,
         ids: Mutex::new(ids),
         canvases,
+        arrows: Mutex::new(arrows),
     });
     all.push((document, Of::Now(new.clone())));
     mem.keep_derived(Arc::new(All(all)));
@@ -1123,6 +1143,7 @@ pub fn staged(
         tree: Changes::of_tree(mem, document),
         ids: Mutex::new(Ids::default()),
         canvases: Arc::default(),
+        arrows: Mutex::default(),
     });
     let mut all = taken(mem);
     all.retain(|(of, _)| *of != document);
@@ -1370,6 +1391,15 @@ impl Styled {
     /// It has a value by the units of a font that was not measured.
     pub fn asks_fonts(&self) -> bool {
         !self.fonts.is_old() && !self.fonts.asked().is_empty()
+    }
+
+    /// The boxes of a field that names a `datalist` are made, with an arrow or without.
+    pub fn has_arrow(&self, field: Ref<Node>, is_one: bool) {
+        let mut arrows = held(&self.arrows);
+        match arrows.iter_mut().find(|(of, _)| *of == field) {
+            Some(of) => of.1 = is_one,
+            None => arrows.push((field, is_one)),
+        }
     }
 
     /// The element of an id in the tree of another: `getElementById`.

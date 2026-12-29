@@ -1,7 +1,3 @@
-<!doctype html>
-<meta charset="utf-8">
-<title>History</title>
-<style>
 body { margin: 0 auto 48px; max-width: 860px; padding: 24px; background: #fff; color: #202124; font: 14px/20px "Liberation Sans", Arial, Helvetica, sans-serif; overflow-wrap: anywhere }
 h1 { margin: 0 0 8px; font-size: 22px; line-height: 32px; font-weight: normal }
 h2 { margin: 24px 0 6px; font-size: 13px; color: #5f6368 }
@@ -19,5 +15,10 @@ a { color: inherit; text-decoration: none; outline: none }
 .ask { margin: 12px 0; padding: 4px 16px 18px; border-radius: 8px; background: #fdf6f5 }
 .pages a { display: inline-block; margin: 20px 8px 0 0; padding: 4px 14px; border: 1px solid #d5dae1; border-radius: 15px; color: #1a73e8 }
 .pages a:hover { background: #f1f6fe }
-</style>
-<body></body>
+.row .page:not([href]):hover b { text-decoration: none }
+.how { margin: 16px 0; padding: 10px 16px; border-radius: 8px; background: #f6f8fc; color: #3c4043 }
+.wrong { background: #fdf6f5; color: #b3261e }
+.pages + .row { margin-top: 14px }
+.beside { position: fixed; inset: 0 }
+.asked { position: relative; background: #fdf6f5 }
+.asked .page span, .asked .gone { color: #b3261e }

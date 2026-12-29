@@ -14,7 +14,7 @@ use crate::visit::Noted;
 use crate::{
     BUILT, canvas, collection, context_menu, custom_elements, event, file_chooser, handler,
     intersection, iterable, module, named, picker, platform, popover, reflect, rendering, resize,
-    script, search_params, sheets, svg, tasks, toggling, url_record, window,
+    script, search_params, service_workers, sheets, svg, tasks, toggling, url_record, window,
 };
 use raster::image::Pixels;
 use renderer_base::Text;
@@ -261,6 +261,8 @@ pub struct Web {
     pub clipboard_writes: Machine,
     pub clipboard_type: Machine,
     pub picker_offers: Machine,
+    pub picker_renews: Machine,
+    pub picker_renewed: Machine,
     pub picker_suggests: Machine,
     pub picker_reads: Machine,
     pub picker_sets: Machine,
@@ -381,6 +383,15 @@ pub struct Web {
     pub worker_failed: Machine,
     pub worker_connects: Machine,
     pub worker_threw: Machine,
+    /// Those of `service_workers`.
+    pub service_changed: Machine,
+    pub service_did: Machine,
+    pub service_event: Machine,
+    pub service_ran: Machine,
+    pub service_waited: Machine,
+    pub service_done: Machine,
+    pub service_answers: Machine,
+    pub service_reads: Machine,
     pub message: Machine,
     pub clicked: Machine,
     pub fills: Machine,
@@ -395,8 +406,17 @@ pub struct Web {
     pub slides: Machine,
     pub types: Machine,
     pub hears_key: Machine,
+    /// Those of `drag`, and `drop::writes`.
+    pub drag_starts: Machine,
+    pub drag_tells: Machine,
+    pub drag_over: Machine,
+    pub drag_ended: Machine,
+    pub drag_scrolls: Machine,
+    pub drop_writes: Machine,
     /// `fullscreen::answers`.
     pub screen_answers: Machine,
+    /// `fullscreen::settles`.
+    pub screen_settles: Machine,
     /// `keys::had_ping`.
     pub had_ping: Machine,
     /// `observer::notify` and `timeline::notify`.
@@ -440,6 +460,7 @@ pub struct Web {
     pub events: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
+    pub writes_apart: Machine,
     pub zooms: Machine,
     pub parse_xml: Machine,
     pub parse_xml_fragment: Machine,
@@ -1151,6 +1172,15 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::shared_worker::connected,
     );
     let worker_threw = machine(&mut tables, "worker threw", 0, crate::shared_worker::threw);
+    let mut service = |name, own, run| machine(&mut tables, name, own, run);
+    let service_changed = service("service changed", 1, service_workers::is_changed);
+    let service_did = service("service did", 0, service_workers::acts::is_done);
+    let service_event = service("service event", 1, service_workers::scope::dispatches);
+    let service_ran = service("service ran", 0, service_workers::scope::ran);
+    let service_waited = service("service waited", 2, service_workers::scope::waited);
+    let service_done = service("service done", 0, service_workers::scope::done);
+    let service_answers = service("service answers", 0, service_workers::scope::answers);
+    let service_reads = service("service reads", 0, crate::streams::body::sends_on);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
     let calls = machine(&mut tables, "calls", 3, crate::uncalled::call);
     let calls_in_place = machine(&mut tables, "calls_in_place", 3, crate::uncalled::in_place);
@@ -1162,7 +1192,14 @@ pub fn tables(is_asked: bool) -> Tables {
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let hears_key = machine(&mut tables, "hears_key", 2, crate::keys::hears_key);
+    let drag_starts = machine(&mut tables, "drag_starts", 3, crate::drag::starts);
+    let drag_tells = machine(&mut tables, "drag_tells", 0, crate::drag::tells_in);
+    let drag_over = machine(&mut tables, "drag_over", 5, crate::drag::over);
+    let drag_ended = machine(&mut tables, "drag_ended", 1, crate::drag::ended);
+    let drag_scrolls = machine(&mut tables, "drag_scrolls", 0, crate::drag::scrolls_on);
+    let drop_writes = machine(&mut tables, "drop_writes", 3, crate::editing::drop::writes);
     let screen_answers = machine(&mut tables, "screen_answers", 1, crate::fullscreen::answers);
+    let screen_settles = machine(&mut tables, "screen_settles", 2, crate::fullscreen::settles);
     let had_ping = machine(&mut tables, "had_ping", 1, crate::keys::had_ping);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
@@ -1179,6 +1216,7 @@ pub fn tables(is_asked: bool) -> Tables {
         2,
         crate::markup::parse_document,
     );
+    let writes_apart = machine(&mut tables, "writes_apart", 1, crate::reopen::writes_apart);
     let zooms = machine(&mut tables, "zooms", 2, crate::picture_document::click);
     let parse_xml = machine(&mut tables, "parse_xml", 1, crate::markup::parse_xml);
     let parse_xml_fragment = machine(&mut tables, "parse_xml", 1, crate::xml_markup::parse);
@@ -1272,6 +1310,8 @@ pub fn tables(is_asked: bool) -> Tables {
     let picker_chose = machine(&mut tables, "picker_chose", 1, picker::chose);
     let picker_draws = machine(&mut tables, "picker_draws", 1, picker::draws);
     let picker_offers = machine(&mut tables, "picker_offers", 0, picker::offers);
+    let picker_renews = machine(&mut tables, "picker_renews", 0, picker::renews);
+    let picker_renewed = machine(&mut tables, "picker_renewed", 4, picker::renewed);
     let picker_suggests = machine(&mut tables, "picker_suggests", 2, picker::suggests);
     let files_chosen = machine(&mut tables, "files_chosen", 1, file_chooser::has_chosen);
     let clipboard_settles = machine(
@@ -1637,6 +1677,8 @@ pub fn tables(is_asked: bool) -> Tables {
         clipboard_type,
         files_chosen,
         picker_offers,
+        picker_renews,
+        picker_renewed,
         picker_suggests,
         picker_reads,
         picker_sets,
@@ -1726,6 +1768,14 @@ pub fn tables(is_asked: bool) -> Tables {
         worker_failed,
         worker_connects,
         worker_threw,
+        service_changed,
+        service_did,
+        service_event,
+        service_ran,
+        service_waited,
+        service_done,
+        service_answers,
+        service_reads,
         message,
         clicked,
         fills,
@@ -1737,7 +1787,14 @@ pub fn tables(is_asked: bool) -> Tables {
         slides,
         types,
         hears_key,
+        drag_starts,
+        drag_tells,
+        drag_over,
+        drag_ended,
+        drag_scrolls,
+        drop_writes,
         screen_answers,
+        screen_settles,
         had_ping,
         notify,
         observe,
@@ -1769,6 +1826,7 @@ pub fn tables(is_asked: bool) -> Tables {
         events,
         extract,
         parse_document,
+        writes_apart,
         zooms,
         parse_xml,
         parse_xml_fragment,
@@ -1861,7 +1919,8 @@ pub fn built(home: Home) -> Option<Vec<Built>> {
         let window = match home {
             Home::WorkerGlobalScope
             | Home::DedicatedWorkerGlobalScope
-            | Home::SharedWorkerGlobalScope => Home::Window,
+            | Home::SharedWorkerGlobalScope
+            | Home::ServiceWorkerGlobalScope => Home::Window,
             Home::WorkerNavigator => Home::Navigator,
             Home::WorkerLocation => Home::Location,
             _ => return Some(own),

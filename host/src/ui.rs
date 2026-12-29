@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::Instant;
@@ -19,6 +20,7 @@ use apiclient_window::{
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
 use crate::context_menu::{self, Came};
+use crate::drag_picture::{DragPicture, Seen};
 use crate::edit_line::Field;
 use crate::embeds::TabView;
 use crate::lettering::{Sheet, plain};
@@ -47,6 +49,10 @@ pub enum PersonAct {
     Points(Field, Points),
     /// A key pressed or let go.
     Key(Key),
+    /// These files of theirs, which another program has, are over the window with the pointer, or none any more.
+    Files(Vec<PathBuf>),
+    /// They let go of them.
+    Falls,
     /// The pointer or the wheel over this page, which the panel's is too.
     Page(Root, visit::Pointer),
     /// The person took a tab to another place among the others.
@@ -59,6 +65,8 @@ pub enum PersonAct {
     Display(Display),
     /// The page's area and the panel's have these sizes now, in the window's pixels.
     Areas([[u32; 2]; 2]),
+    /// The window is done with so many of the changes of `Link::full_screen`, and those of `Areas` are the areas by that.
+    Follows(u32),
     /// The browser's own faces lack these texts, which a renderer draws.
     Texts(Asked),
     /// The window is painted for the first time, so that it is as large as the system has it.
@@ -99,9 +107,11 @@ pub struct Link {
     /// The document has what `PersonAct::Draws` asked by the first number in its frame of the second.
     pub is_drawn: Box<dyn Fn(Root, u32, u32) + Send>,
     /// Says why nothing else is shown yet.
-    pub say: Box<dyn Fn(&'static str) + Send>,
+    pub say: Says,
     /// Has the pointer look so over the page or the panel.
     pub point: Box<dyn Fn(Area, Cursor) + Send>,
+    /// What is dragged, or nothing any more.
+    pub drags: Box<dyn Fn(Option<Seen>) + Send>,
     /// Brings the window to the person's front.
     pub raise: Box<dyn Fn() + Send>,
     /// Gives it the whole screen, or as much as it had before.
@@ -121,6 +131,8 @@ pub struct Link {
 
 /// Hands a window what another had of a page.
 pub type Takes = Arc<dyn Fn(Root, Box<TabView>) + Send + Sync>;
+/// Gives a window words to stand in place of a page.
+pub type Says = Box<dyn Fn(&'static str) + Send + Sync>;
 
 /// What the zone hands the window's thread.
 enum Told {
@@ -130,6 +142,7 @@ enum Told {
     Texts(Writer, Option<Picture>),
     Picks(Option<Offer>),
     Menu(context_menu::Offer),
+    Drags(Option<Seen>),
     Gone(Root),
     /// The page of this document is shown by another window from now on, which takes what is here of it.
     Hands(Root, Takes),
@@ -186,6 +199,8 @@ pub struct Ui {
     origin: (f64, f64),
     confirming: Option<Confirming>,
     menu: Option<context_menu::Open>,
+    /// What is dragged: its picture, once the window was painted since that was said.
+    drags: Option<Result<DragPicture, Seen>>,
     frame: Frame,
     /// The pointer on the window's own frame.
     hold: Hold,
@@ -199,6 +214,9 @@ pub struct Ui {
     /// The last number of `PersonAct::Draws`, and what it was asked of while somebody waits for that: each document with the frame that has it.
     asks: u32,
     asked: BTreeMap<Root, Option<u32>>,
+    /// How many changes to or from the whole screen the window is done with, and of how many of them the zone knows.
+    followed: u32,
+    follows: u32,
 }
 
 /// The pointer over what says nothing of it.
@@ -254,6 +272,7 @@ pub fn ends(
         origin: (0.0, 0.0),
         confirming: None,
         menu: None,
+        drags: None,
         frame: Frame::default(),
         hold: Hold::default(),
         pointed: None,
@@ -262,6 +281,8 @@ pub fn ends(
         is_other: true,
         asks: 0,
         asked: BTreeMap::new(),
+        followed: 0,
+        follows: 0,
     };
     // A window whose loop has ended is told nothing.
     let teller = || {
@@ -278,7 +299,7 @@ pub fn ends(
     let (hands, takes) = (teller(), teller());
     let (raises, fills) = (window.clone(), window.clone());
     let (stands, names) = (window.clone(), window.clone());
-    let (menus, drawn) = (teller(), teller());
+    let (menus, drawn, drags) = (teller(), teller(), teller());
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
         show_page: Box::new(move |picture| pictures(Told::Page(picture))),
@@ -292,6 +313,7 @@ pub fn ends(
         is_drawn: Box::new(move |root, number, frame| drawn(Told::Drawn(root, number, frame))),
         say: Box::new(move |text| says(Told::Says(text))),
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
+        drags: Box::new(move |of| drags(Told::Drags(of))),
         raise: Box::new(move || {
             raises.raise();
         }),
@@ -427,6 +449,12 @@ impl Ui {
             let sizes = places.map(|place| [place.width, place.height]);
             self.act(PersonAct::Areas(sizes));
         }
+        let asked = self.shown.as_ref().map_or(0, |(shown, _)| shown.asked);
+        let follows = self.followed.min(asked);
+        if follows != self.follows {
+            self.follows = follows;
+            self.act(PersonAct::Follows(follows));
+        }
         if let Some(page) = self.page() {
             page.place(places[0]);
         }
@@ -510,6 +538,18 @@ impl Ui {
             self.act(PersonAct::Comes);
             return false;
         }
+        if let Input::Files(files) = input {
+            self.closes_menu(None);
+            self.leaves_picker();
+            // A question of the browser's own is before the page.
+            let is_free = self.confirming.is_none();
+            self.act(PersonAct::Files(if is_free { files } else { Vec::new() }));
+            return true;
+        }
+        if input == Input::Falls {
+            self.act(PersonAct::Falls);
+            return false;
+        }
         if let Input::PointerMoved { x, y, .. } = input {
             self.pointer = (x, y);
             if let Some(held) = self.dragged {
@@ -543,7 +583,7 @@ impl Ui {
             self.point(&input);
         }
         if let Input::PointerMoved { .. } = input {
-            return false;
+            return self.drags.is_some();
         }
         if self.confirming.is_some() {
             self.confirm(input);
@@ -575,7 +615,9 @@ impl Ui {
                 ..
             } => {
                 let shown = self.shown.as_ref().filter(|_| self.writes.is_none());
-                if let Some(act) = shown.and_then(|(_, screen)| screen.at(self.pointer)) {
+                let beside = || shown.filter(|_| self.has_dialog()).map(|_| Act::Beside);
+                let act = shown.and_then(|(_, screen)| screen.at(self.pointer));
+                if let Some(act) = act.or_else(beside) {
                     if let Act::Tab(tab) = act {
                         self.takes(tab);
                     }
@@ -841,7 +883,7 @@ impl Ui {
             Input::PointerButton { pressed, .. } => menu.button(at, *pressed),
             Input::Key(key) if key.pressed => menu.key(&key.key),
             Input::Left => Came::Closes(None),
-            Input::Key(_) | Input::Wheel { .. } | Input::Came => return false,
+            _ => return false,
         };
         let Came::Closes(does) = came else {
             return true;
@@ -896,7 +938,7 @@ impl Ui {
         let mut hand = std::mem::take(&mut self.picker_hand);
         let area = |_| is_over.then_some(Area::Picker);
         let acts = match *input {
-            Input::Key(_) | Input::Came => None,
+            Input::Key(_) | Input::Came | Input::Files(_) | Input::Falls => None,
             Input::Left => {
                 self.leaves_picker();
                 self.page_has_pointer();
@@ -1091,6 +1133,10 @@ impl Shell for Ui {
                 }
                 Told::Picks(offer) => self.is_picked(offer),
                 Told::Menu(offer) => self.opens_menu(offer),
+                Told::Drags(of) => {
+                    self.is_other |= self.drags.is_some();
+                    self.drags = of.map(Err);
+                }
                 Told::Gone(root) => {
                     self.is_other |= self.front.is_some_and(|front| front == root);
                     let is_its = |_: &Root, of: &mut TabView| of.page.root() == Some(root);
@@ -1151,7 +1197,7 @@ impl Shell for Ui {
         let is_covered = shown.is_some_and(|(_, screen)| screen.covers());
         let has_last = has_last && !std::mem::take(&mut self.is_other);
         let has_last = has_last && self.confirming.is_none() && !is_covered;
-        let has_last = has_last && self.menu.is_none();
+        let has_last = has_last && self.menu.is_none() && self.drags.is_none();
         self.lay_out(width, height);
         if !std::mem::replace(&mut self.is_painted, true) {
             self.act(PersonAct::Painted);
@@ -1189,6 +1235,14 @@ impl Shell for Ui {
                 sheet.draw(target, width, whole);
             }
         }
+        if let Some(Err(of)) = &self.drags {
+            let cut = DragPicture::cut(target, width as usize, self.places[0], *of);
+            self.drags = cut.map(Ok);
+        }
+        if let Some(Ok(picture)) = &self.drags {
+            picture.paint(target, width as usize, self.pointer);
+            self.is_other = true;
+        }
         if let Some((_, screen)) = self.shown.as_ref().filter(|_| is_covered) {
             screen.paint_over(target, self.places[0]);
             self.is_other = true;
@@ -1217,6 +1271,11 @@ impl Shell for Ui {
             height: of.height() as u32,
         };
         others.into_iter().map(part).collect()
+    }
+
+    fn followed(&mut self) {
+        self.followed += 1;
+        self.place_pages();
     }
 
     fn cursor(&self) -> Cursor {

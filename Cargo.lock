@@ -50,6 +50,19 @@ name = "apiclient-compression"
 version = "0.0.0"
 
 [[package]]
+name = "apiclient-cookies"
+version = "0.0.0"
+dependencies = [
+ "apiclient-check",
+ "apiclient-messages",
+ "apiclient-sandbox",
+ "cookie_jar",
+ "crypto",
+ "libc",
+ "public_suffix",
+]
+
+[[package]]
 name = "apiclient-fonts"
 version = "0.0.0"
 dependencies = [
@@ -66,16 +79,17 @@ name = "apiclient-host"
 version = "0.0.0"
 dependencies = [
  "apiclient-check",
+ "apiclient-cookies",
  "apiclient-fonts",
  "apiclient-messages",
  "apiclient-net",
  "apiclient-net-stack",
  "apiclient-renderer",
  "apiclient-sandbox",
+ "apiclient-seal",
  "apiclient-view",
  "apiclient-window",
  "apiclient-zone",
- "cookie_jar",
  "crypto",
  "csp",
  "fetch_metadata",
@@ -185,6 +199,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "apiclient-seal"
+version = "0.0.0"
+dependencies = [
+ "apiclient-messages",
+ "apiclient-net-stack",
+ "apiclient-sandbox",
+ "crypto",
+]
+
+[[package]]
 name = "apiclient-view"
 version = "0.0.0"
 
@@ -210,6 +234,8 @@ name = "apiclient-zone"
 version = "0.0.0"
 dependencies = [
  "apiclient-net-stack",
+ "apiclient-sandbox",
+ "apiclient-seal",
  "apiclient-view",
  "crypto",
  "fetch_metadata",

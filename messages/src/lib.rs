@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod caches;
+pub mod cookies;
 pub mod custom_data;
 mod field;
 pub mod fonts;
@@ -13,6 +14,8 @@ pub mod picture;
 pub mod ports;
 pub mod records;
 mod requests;
+pub mod sealed;
+pub mod service_workers;
 pub mod sockets;
 pub mod standing;
 pub mod streams;

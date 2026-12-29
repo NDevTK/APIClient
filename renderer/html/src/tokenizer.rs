@@ -1405,6 +1405,10 @@ impl Step<'_> {
                     && self.matched.take(read, unit as u8);
                 if goes_on {
                     self.remember(unit);
+                    // No name goes on behind it, and what a script writes next may be long in coming.
+                    if unit == SEMICOLON {
+                        self.end_named_reference(source, None);
+                    }
                     return Took::Unit;
                 }
                 self.end_named_reference(source, Some(unit));

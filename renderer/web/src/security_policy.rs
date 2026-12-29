@@ -673,8 +673,8 @@ fn directives(mem: &Mem, r: Ref<Request>) -> &'static [&'static str] {
     use Use::{
         Async, Backdrop, Beacon, BlockingStyle, Blocks, Deferred, Drawing, Events, Exchange, Fetch,
         Font, Frame, FrameLoads, Image, Import, Imported, JsonModule, Kept, LazyImage, Media,
-        Module, Navigation, Ordered, Pauses, Prefetch, RenderBlockingStyle, Report, Says, Shown,
-        Socket, Style, StyleModule, TextModule, Track, Worker,
+        Module, Navigation, Ordered, Pauses, Prefetch, RenderBlockingStyle, Report, Says, Serves,
+        Shown, Socket, Style, StyleModule, TextModule, Track, Worker,
     };
     let of = mem.get(r);
     match of.purpose() {
@@ -691,7 +691,7 @@ fn directives(mem: &Mem, r: Ref<Request>) -> &'static [&'static str] {
         Prefetch => &["default-src"],
         Frame if is_plugin(mem, of.element) => &["object-src", "frame-src"],
         Frame => &["frame-src"],
-        Navigation | FrameLoads | Shown | Says | Report | Kept => &[],
+        Navigation | FrameLoads | Shown | Says | Report | Kept | Serves => &[],
     }
 }
 
@@ -857,7 +857,7 @@ pub fn upgraded(
     let whole = text::whole(store, mem, given).to_string();
     let url = Url::parse(&whole, None).filter(|url| matches!(url.scheme(), "http" | "ws"))?;
     let host = url.host_str().unwrap_or("");
-    let is_elsewhere = || host != window::visited(interpreter, mem, "location.hostname");
+    let is_elsewhere = || host != window::host(interpreter, mem);
     if cookie::is_local(host) || purpose == Use::Navigation && is_elsewhere() {
         return None;
     }

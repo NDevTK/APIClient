@@ -16,7 +16,8 @@ either the mechanism or its absence, and an absence is a finding about this file
 | Renderer process (`apiclient-renderer-process`, `renderer_process`) | untrusted | runs and solves one page: our own memory-safe Rust, whose `unsafe` is in the heap and in the one module of `crypto/` that runs the CPU's own instructions for hashes and ciphers, in a process of its own under the OS sandbox (`host/sandbox`), handed no file and no connection; it speaks typed messages (`messages/`) that `host/renderer` checks, and of the requests it asks for the default sends only those of the path that the visit takes |
 | Network process (`apiclient-net-process`, `host/net_process`) | untrusted input, sandboxed | handed one fully computed request by the zone and returning the reply's raw bytes; no renderer reaches it |
 | DNS socket process (`apiclient-net-process --type=dns-sockets`) | untrusted input, sandboxed | writes the zone's DNS queries and reads the replies over sockets the zone opened, each to one nameserver, and parses nothing; it is not the network process, so what that one reads cannot decide where a name resolves (`host/net_process/src/dns_sockets.rs`) |
-| Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; holds the egress decision, the cookie jar, the HTTP cache and every document record |
+| Cookie process (`apiclient-host --type=cookies`, `host/cookies`) | untrusted input, sandboxed | alone has the cookies of the profile, without a file, a network or a window of its own; the zone asks it what one request carries, checks the answer, and holds the file as sealed bytes |
+| Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; holds the egress decision, the HTTP cache and every document record |
 
 The sandbox backends (`host/sandbox`) follow Chromium's model per OS: on Linux namespaces, an empty root, no
 capabilities, Landlock and a seccomp-bpf allowlist; on Windows a restricted token or an AppContainer, a job object,
@@ -37,6 +38,25 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - What a page finds as it opens is the zone's to say: the cookies that a script of its address may see, never an `HttpOnly` one, and
   the storage of its origin (`host/src/web_storage.rs`). What it says that it wrote is kept under the origin of the zone's record,
   within Chrome's quota, and a page that says that it stands at an address of another origin is ended.
+
+## The person's logins on the disk
+
+- What the sites keep is on the disk sealed alone, by AES-256-GCM: their cookies (`host/cookies/src/sealed.rs`), and their local storage and caches
+  (`host/seal`), whose names and storage keys are in the seal too. So are the pages that the person visited, the tabs of the last session, and what they set
+  for sites: isolated ones, markers, permissions, what the solver may send, how its list is split, and zoom. The font list, the width of the panel and the search
+  engine say nothing of a site and are open. Each store has a key of its own, drawn from one that the person's own system keeps:
+  Windows by their login, macOS in the Keychain, Linux in the service of `org.freedesktop.secrets` (`host/sandbox/src/os_crypt.rs`). Where a Linux
+  system has no such service that key is a file of the profile that the person alone can read, and who copies the whole profile then has both. The
+  browser goes on without what it cannot open, says so, writes nothing beside it and leaves it as it is, until the person removes all. An
+  open file of a version before is taken in the start that makes the key and in no other: later it is one that somebody else put there.
+  Where the key is a file of the profile, as on Windows, who deletes it with every sealed file has made what a version before left, and is believed. Where
+  the system has one key for all profiles of the person, as on macOS and by a keyring of Linux, the open files of a second profile are refused. A start that cannot
+  open the isolated sites says first that they are not isolated, and loads no page before the person went on from there; without a window it ends.
+- A sealed record opens in its own file and at its own place alone. A whole file that is put back as it was earlier is not noticed.
+- A program that runs as the person can ask the system for that key as the browser does, and a script in a page of the site reads what the site keeps.
+  This is no wall against either. What the solver learned of requests is in memory alone.
+- A request whose cookies are not to be had does not leave (`host/cookies/src/cookie_store.rs`), and a site whose cookies end that process again and again
+  has none until the next start.
 
 ## Every send is judged by one rule
 

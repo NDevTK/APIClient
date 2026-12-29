@@ -6,10 +6,14 @@
 
 pub mod clipboard;
 mod event_loop;
+mod files_over;
 mod input_method;
 #[cfg(not(windows))]
 mod keys;
 mod message_box;
+mod pointer_place;
+#[cfg(target_os = "linux")]
+mod rim;
 mod scripted;
 #[cfg(target_os = "linux")]
 mod wayland;
@@ -19,6 +23,8 @@ mod wayland_rim;
 mod windows_frame;
 #[cfg(windows)]
 mod windows_keys;
+#[cfg(target_os = "linux")]
+mod x11_frame;
 #[cfg(target_os = "linux")]
 mod x11_key_code;
 
@@ -163,6 +169,10 @@ pub enum Input {
     Came,
     /// Another window has them.
     Left,
+    /// The person has these files over the window, dragged out of another program, or none any more. The pointer moves meanwhile as ever.
+    Files(Vec<std::path::PathBuf>),
+    /// They let go of them where the pointer is.
+    Falls,
 }
 
 /// A key the person pressed or released, in the terms UI Events §3.5.1 Interface KeyboardEvent states it.
@@ -259,6 +269,8 @@ pub trait Shell {
     fn opened(&mut self, display: Display);
     /// The window was resized or moved, or its scale factor changed: the display it is now on.
     fn resized(&mut self, display: Display);
+    /// The window is as `Waker::fills_screen` asked, which `resized` said before where it has another size: once for each such asking.
+    fn followed(&mut self) {}
     /// The window's pixels, `width` by `height` `0x00RRGGBB` words, row-major. `has_last`: they are what this gave them last. Answers which
     /// parts are others now.
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32, has_last: bool) -> Vec<Part>;
@@ -288,6 +300,9 @@ pub trait Shell {
 enum Wake<S> {
     Opens(Number, Spec, S),
     Tells(Number, Told),
+    /// What the person drags over a window.
+    #[cfg(target_os = "linux")]
+    Over(files_over::Said),
 }
 
 /// What it hands a window.

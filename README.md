@@ -22,10 +22,13 @@ Each page has a tab on top, with its title: **+** or Ctrl+T opens one, its cross
 Ctrl+Tab goes to the next, and you can drag it to another place. A link opens in one behind with Ctrl or the middle button.
 Below stand back, forward, reload or stop, and the address, which you can type in. The label before the address, or Ctrl+Shift+L,
 takes words and a colour of yours for that exact origin, which stand before its address from then on. The button
-at the address isolates a site, with all below its domain: no other site can open it, show it or ask it for anything from then on, and you reach it as ever. The count at the right of the address, or
+at the address, or Ctrl+I, shows what holds for the page's site, to change it there: how its pages come, whether it may see the text that you copied, your
+label, and what it keeps on your disk. It isolates a site too, with all below its domain: no other site can open it, show it or ask it for anything from then
+on, and you reach it as ever. The count at the right of the address, or
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
-Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. Of images it draws PNG, JPEG, GIF,
+Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. You stay signed in to a site
+from one start to the next; Ctrl+Shift+Delete lists the sites that keep something, and takes it away for one or for all. Of images it draws PNG, JPEG, GIF,
 WebP, AVIF, JPEG XL, BMP, ICO and SVG, the first picture of an animation alone.
 
 | Tab | What it lists |
@@ -49,7 +52,7 @@ the victim has to do, such as a click, is written out for you to do by hand, and
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
 Not built yet: a value for each field of a request that the page never sent (many say "no value known"), lists in a
-page's editors, dragging, sound, printing, the system's own choice of files on Windows and macOS, the places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
+page's editors, dragging out of the browser into another program, and a text or a link from one, sound, printing, the system's own choice of files on Windows and macOS, the places that attacker input reached without a proof, the events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 
@@ -90,7 +93,8 @@ xattr -dr com.apple.quarantine .
 
 The profile is kept in `~/.local/share/apiclient`, `%LOCALAPPDATA%\APIClient` or `~/Library/Application Support/APIClient`; `APICLIENT_DATA`
 moves it. Behind a proxy that reads TLS, `APICLIENT_CA_BUNDLE` names a PEM file with its CA, which is added as Chrome's enterprise policy
-would. The file `REVISION` says what it was built from, and `apiclient-host --sandbox-selftest` whether the sandbox holds here. Each build presents
+would. The logins in it (what the sites keep: cookies, local storage, caches, service workers), the history, the last tabs and what you set for sites are sealed with a key that your system keeps, so a copied profile does not sign anybody in; on a Linux
+without a keyring that key is a file beside them, which only you can read. The file `REVISION` says what it was built from, and `apiclient-host --sandbox-selftest` whether the sandbox holds here. Each build presents
 itself as Chrome 159 on the system it runs on; on a system with no measured Chrome, such as an Intel Mac or Windows on Arm, it refuses to
 start and says what is missing.
 
@@ -129,7 +133,7 @@ solves what was proven (`@FOUND`), the requests their code composes (`@RECORD`) 
 | `renderer_process/`, `messages/` | The engine as a program that seals itself in the sandbox, and the typed messages between it and the host. |
 | `audio/` | What Web Audio renders, for the engine: each kind of node, as Blink computes it. |
 | `raster/`, `fonts/`, `url/`, `unicode/`, `cookies/`, `csp/`, `mime_sniff/`, `request_headers/`, `encoding/`, `crypto/`, `math/` | What the engine and the host both build with: the rasterizer, the reader of fonts, the one parser of addresses, Unicode's tables, the rules of cookies, what a content security policy blocks, the types of files, the encodings of texts, cryptography ported from BoringSSL, and Math's functions. |
-| `host/` | The program itself: the window and session (`src/`, `window`), the trusted zone that decides every request (`zone`), the network process (`net_process`) with its own TLS, HTTP and QUIC stack ported from Chromium (`net_stack`), and the sandbox for Linux, Windows and macOS (`sandbox`). |
+| `host/` | The program itself: the window and session (`src/`, `window`), the trusted zone that decides every request (`zone`), the network process (`net_process`) with its own TLS, HTTP and QUIC stack ported from Chromium (`net_stack`), the process that has the cookies (`cookies`), and the sandbox for Linux, Windows and macOS (`sandbox`). |
 | `testing/` | Real-site runs, comparisons against real Chrome, and the CI scripts. `testing/README.md` is the guide. |
 | `tools/` | Build, check and publish tools (Node). None of it ships. |
 

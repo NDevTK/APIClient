@@ -30,7 +30,7 @@ pub struct Went {
 
 pub enum Shows {
     /// One at an entry of its own, or in place of the one that was.
-    New { place: Place, replaces: bool },
+    New { place: Box<Place>, replaces: bool },
     /// That of an entry that it was led back to, which came from this address by this way.
     Back {
         place: Arc<Place>,
@@ -65,6 +65,8 @@ impl Coming {
                 .map(|(name, value)| (name.clone(), latin1(value)))
                 .collect(),
             body: asked.body.clone(),
+            // Mixed content is what keeps one of a frame from going out in the clear.
+            is_one: false,
         };
         let text = asked.body.clone().filter(|_| is_local);
         Coming {
@@ -107,14 +109,14 @@ impl Visited {
                 way: of.way,
             },
             None => Shows::New {
-                place: Place {
+                place: Box::new(Place {
                     address,
                     by: Some(of.by),
                     way: of.way,
                     form: of.form,
                     text: of.text,
                     ..Place::default()
-                },
+                }),
                 replaces: of.replaces,
             },
         };
@@ -134,13 +136,13 @@ impl Visited {
             return Err("a frame at an address that the renderer makes nothing for".to_owned());
         }
         let visit = self.visit.as_ref().expect("it speaks");
-        let place = Place {
+        let place = Box::new(Place {
             address,
             by: Some(visit.record(document, &self.document).clone()),
             text: text.into(),
             is_made: true,
             ..Place::default()
-        };
+        });
         self.went.push((window, Shows::New { place, replaces }));
         self.stands.comes(window, document, None, Instant::now());
         Ok(())
@@ -179,6 +181,7 @@ fn back(number: u32, place: &Arc<Place>, own: &DocumentRecord) -> Option<Going> 
         download: None,
         other: None,
         is_of_link: false,
+        is_of_form: false,
     };
     Some(Going {
         number,

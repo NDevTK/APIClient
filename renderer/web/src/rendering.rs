@@ -107,6 +107,8 @@ record! {
         /// Whether a `style` attribute may name an image, see `shown`, and how many images of styles came.
         pub names: u32,
         pub pictured: u32,
+        /// The images that the document asked for: see `image::listed`.
+        pub images: Ref<Map>,
     }
 }
 
@@ -650,6 +652,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let done = s.number(DONE) as u32;
             let Some(now) = nth(s, done) else {
                 pace::ends(s.interpreter, s.mem);
+                fullscreen::is_laid(s.interpreter, s.mem);
                 return Next::Return(Value::UNDEFINED);
             };
             s.set_number(DONE, f64::from(done + 1));

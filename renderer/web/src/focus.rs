@@ -605,13 +605,12 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
     let related = if now.is_some() { Ref::NONE } else { new };
     match s.stage() {
         0 if !new.is_none() => {
-            let own = frames::value(frames::current(s.interpreter, s.mem));
-            s.run(
-                web(s.interpreter.store).attends,
-                [own, Value::TRUE],
-                GOT,
-                BEGINS,
-            )
+            // By a container that has the focus already what it shows has it.
+            let shown = new.some().filter(|_| now == new.some());
+            let shown = shown.and_then(|new| frames::of_element(s.interpreter, s.mem, new));
+            let to = shown.unwrap_or_else(|| frames::current(s.interpreter, s.mem));
+            let given = [frames::value(to), Value::boolean(shown.is_none())];
+            s.run(web(s.interpreter.store).attends, given, GOT, BEGINS)
         }
         0 | BEGINS => {
             if now == new.some() || new.some().is_some_and(|new| kept::is_going(s.mem, new)) {
@@ -628,12 +627,16 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
                 return s.run(web(s.interpreter.store).dispatch, given, GOT, BEGINS);
             }
             s.set(OLD, Value::object(old));
-            kept::set(s.mem, page, Ref::NONE, false);
-            // §6.6.4 "focus update steps", step 2: what the person typed is committed.
+            // §6.6.4 "focus update steps", step 2: what the person typed is committed, by a date while a field of it has the focus still.
             let store: &Store = s.interpreter.store;
-            let is_changed =
-                temporal::leaves(store, s.mem, old) || typing::is_changed(store, s.mem, page, old);
+            let is_whole = temporal::leaves(store, s.mem, old);
+            kept::set(s.mem, page, Ref::NONE, false);
+            let is_changed = typing::is_changed(store, s.mem, page, old);
             kept::note_before(s.mem, page, None);
+            if is_whole {
+                let given = [Value::object(old), Value::TRUE];
+                return s.run(web(store).choice_tells, given, GOT, CHANGED);
+            }
             if !is_changed {
                 return s.to(CHANGED);
             }

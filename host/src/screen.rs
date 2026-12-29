@@ -17,6 +17,7 @@ use crate::full_screen;
 use crate::hover;
 use crate::lettering::{Sheet, plain};
 use crate::marker::{self, Colour};
+use crate::own_list::OwnList;
 use crate::own_text::OwnTexts;
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
@@ -51,6 +52,8 @@ pub struct Shown {
     pub is_panel_open: bool,
     /// The window has the whole screen, and the page all of it.
     pub is_full: bool,
+    /// How often that was asked of it, or taken back.
+    pub asked: u32,
     /// See `full_screen::FullScreen::words`.
     pub full: Option<[String; 2]>,
     /// It is a popup, whose page has nothing above it but its address.
@@ -113,8 +116,8 @@ pub enum Page {
     None,
     /// It runs, or has run.
     Runs,
-    /// The list of the pages that the person visited.
-    History,
+    /// One of the lists of what the profile keeps.
+    List(OwnList),
     /// Its renderer ended before its work was done.
     Crashed,
     /// Why the address shows none.
@@ -148,6 +151,8 @@ pub enum Act {
     EndsLine(Option<u32>),
     /// Acts in the bar that finds words.
     Find(find_bar::Part),
+    /// None: the press is on nothing of the browser's own, over which a dialog stands.
+    Beside,
     /// Answers the dialog over the page, by OK or not.
     Answers(bool),
     /// The person writes into this one of its fields.
@@ -352,7 +357,7 @@ impl Screen {
             .map(|(of, (area, _))| suggestions::Layout::of(of, *area, parts.scale, texts));
         screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale, texts));
         let (title, said) = match &shown.page {
-            Page::None | Page::Runs | Page::History => ("", String::new()),
+            Page::None | Page::Runs | Page::List(_) => ("", String::new()),
             Page::Crashed => (
                 "This page stopped",
                 "The process that ran it ended. Reload to try again.".to_owned(),
@@ -589,6 +594,7 @@ mod tests {
             refused: None,
             is_panel_open: true,
             is_full: false,
+            asked: 0,
             full: None,
             is_popup: false,
             is_panel_gone: false,
@@ -624,9 +630,9 @@ mod tests {
         let [first, second] = [0, 1].map(|at: usize| shown.tabs[at].id);
         let strip = |x: f64| screen.at((x, 20.0));
         assert_eq!(strip(20.0), Some(Act::Tab(first)));
-        assert_eq!(strip(254.0), Some(Act::CloseTab(first)));
+        assert_eq!(strip(228.0), Some(Act::CloseTab(first)));
         assert_eq!(strip(300.0), Some(Act::Tab(second)));
-        assert_eq!(strip(545.0), Some(Act::NewTab));
+        assert_eq!(strip(502.0), Some(Act::NewTab));
         for nothing in [(800.0, 20.0), (40.0, 300.0), (-1.0, 58.0)] {
             assert_eq!(screen.at(nothing), None);
         }

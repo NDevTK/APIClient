@@ -12,6 +12,7 @@ use renderer_js::interpret;
 use renderer_js::store::Store;
 use renderer_page::picture::{Painting, Parts};
 use renderer_page::{Answer, Changed, Composes, Happened, ImageFile, Pages, Rest, Visit, Window};
+use renderer_paint::Painted;
 use std::task::Poll;
 
 /// As large as `pictures.mjs` has them, in a window of its size.
@@ -129,6 +130,13 @@ impl<'s> Opened<'s> {
 
     /// The same with the place where the next text goes that the person writes.
     fn shown(&mut self, quantum: u32) -> (List, Option<(Rect, Option<u32>)>) {
+        let painted = self.with_gaps(quantum);
+        assert!(painted.gaps.is_empty(), "{:?}", painted.gaps);
+        (painted.list, painted.writes)
+    }
+
+    /// All that is painted, whatever was left out.
+    fn with_gaps(&mut self, quantum: u32) -> Painted {
         let Opened {
             pages,
             world,
@@ -155,8 +163,12 @@ impl<'s> Opened<'s> {
         };
         *parts = std::mem::take(&mut painting.parts);
         world.switch(old);
-        assert!(shown.painted.gaps.is_empty(), "{:?}", shown.painted.gaps);
-        (shown.painted.list.clone(), shown.painted.writes)
+        Painted {
+            list: shown.painted.list.clone(),
+            gaps: shown.painted.gaps.clone(),
+            writes: shown.painted.writes,
+            ..Painted::default()
+        }
     }
 }
 
@@ -220,11 +232,12 @@ fn a_larger_page_is_drawn_as_in_chrome() {
         ("front", 0, 76),
         ("gauges", 28, 0),
         ("layers", 0, 0),
-        ("listed", 14, 360),
+        ("listed", 14, 0),
         ("made-faces", 7, 2498),
         ("parts", 14, 40),
         ("schemes", 5, 42),
         ("selected", 1, 32),
+        ("suggested", 14, 0),
     ];
     let mut others = String::new();
     for (name, most, count) in all {
@@ -648,6 +661,8 @@ fn what_is_composed_has_a_line_below_it() {
 fn a_field_with_suggestions_has_its_arrow() {
     let markup = include_str!("pictures/listed.html");
     check(markup, include_str!("pictures/listed.txt"), 14);
+    let markup = include_str!("pictures/suggested.html");
+    check(markup, include_str!("pictures/suggested.txt"), 14);
 }
 
 /// The lines of a tile's pixels that show something else than those of another, by their edges, and the first colour.
@@ -791,7 +806,13 @@ fn a_caret_blinks_by_the_picture_of_its_first_moment() {
             panic!("the faces are there");
         };
         let group = shown.painted.caret.expect("it has the focus") as usize;
-        assert_eq!(shown.painted.list.groups[group].opacity, 1.0);
+        let list = &shown.painted.list;
+        assert_eq!(list.groups[group].opacity, 1.0);
+        let mut runs = list.runs.iter();
+        assert!(
+            runs.any(|run| run.place.group == Some(group as u32)),
+            "what is drawn of it fades with its group"
+        );
         let (next, motion) = painting.moves();
         assert_eq!(
             next.is_some_and(|next| (next - 500.0).abs() < 0.01),
@@ -809,4 +830,40 @@ fn a_caret_blinks_by_the_picture_of_its_first_moment() {
             assert_eq!(next.is_some(), turns);
         }
     }
+}
+
+/// Every one of them has a box, and what Chrome draws in it and we do not is said by the element that it belongs to; an image that names
+/// no file or is on its way is as empty in Chrome.
+#[test]
+fn what_an_element_does_not_show_is_named() {
+    let left_out = |markup: &str| -> Vec<&'static str> {
+        let store = renderer_page::asked_store();
+        let markup = format!("<!doctype html><body style='width: 300px; height: 300px'>{markup}");
+        let mut opened = Opened::new(&store, &markup);
+        opened.run(&store);
+        opened.with_gaps(1 << 20).gaps.into_iter().collect()
+    };
+    let none: [&str; 0] = [];
+    assert_eq!(left_out("<img width=9 height=9>"), none);
+    assert_eq!(
+        left_out("<img src=https://a.test/comes.png width=9 height=9>"),
+        none
+    );
+    assert_eq!(left_out("<canvas width=9 height=9></canvas>"), none);
+    assert_eq!(left_out("<video width=9 height=9></video>"), none);
+    assert_eq!(
+        left_out("<input type=image src=https://a.test/comes.png>"),
+        none
+    );
+    assert_eq!(left_out("<input type=checkbox><input type=range>"), none);
+    let controls = left_out("<video controls width=9 height=9></video>");
+    assert_eq!(controls, ["the controls of a `video`"]);
+    let object = left_out("<object style='width: 9px; height: 9px'></object>");
+    assert_eq!(object, ["what an `object` shows"]);
+    let refused = left_out("<input type=image src=/no.png>");
+    let said = "the text of an `<input type=image>` whose image was refused or is broken";
+    assert_eq!(refused, [said]);
+    let unnamed = left_out("<input type=image width=9 height=9>");
+    let said = "the text of an `<input type=image>` that names no image";
+    assert_eq!(unnamed, [said]);
 }

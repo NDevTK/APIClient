@@ -1,22 +1,25 @@
 //! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
 
 use crate::caches;
+use crate::service_workers;
 use crate::standing;
 use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
+use apiclient_messages::timing::Delivery;
 use apiclient_messages::visit::{
-    self as told, Area, Bounds, Choice, Copied, DIALOG, Delta, Dialog, Did, Disposition, Goes,
-    Header, How, Input as Given, Item, Menu, Opens, Owner, PIECE, Place, Rows, Size, Stores,
-    Target, Window as Sizes, Zoom,
+    self as told, Area, Bounds, Choice, Copied, DIALOG, Delta, Dialog, Did, Disposition, DragText,
+    Dragged, Goes, Header, How, Input as Given, Item, Menu, Opens, Owner, PIECE, Place, Rows, Size,
+    Stores, Target, Window as Sizes, Zoom, effect,
 };
 use apiclient_messages::windows::{Change, Entered as Stated, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str, custom_data};
 use encoding::Encoding;
 use raster::image::Pixels;
+use renderer_solver::service_workers::{Registration, Runs, Says as OfService};
 use renderer_solver::{
     Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Copied as Copies,
-    Did as Done, Disposition as Stands, Edit, Entry, Flags, Framing, Happened, Hints,
+    Did as Done, Disposition as Stands, Edit, Entry, File, Flags, Framing, Happened, Hints,
     How as Entered, Inherited, Input, Keys, Left, Navigated, NavigationType, Noted, Permits,
     Permitted, Pointer, Says, Sender, Sent, Sizes as Lengths, Steps, Timing, Typed, Visit, Window,
     others,
@@ -52,6 +55,8 @@ pub struct Found<'a> {
     origins: Vec<&'a str>,
     windows: Vec<u32>,
     others: Vec<Became>,
+    runs: Option<Runs>,
+    served: Option<Registration>,
 }
 
 impl<'a> Found<'a> {
@@ -85,6 +90,8 @@ impl<'a> Found<'a> {
                 None => Vec::new(),
             },
             others: of.others.iter().map(became).collect(),
+            runs: of.runs.as_ref().map(service_workers::runs),
+            served: of.served.as_ref().map(service_workers::registration),
             languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
             brands: of
                 .browser
@@ -142,6 +149,8 @@ impl<'a> Found<'a> {
             is_apart: self.of.apart,
             is_isolated: self.of.isolated,
             stands: self.of.stands.as_ref().map(standing::stands),
+            runs: self.runs.as_ref(),
+            served: self.served.as_ref(),
             opens_freely: self.of.popups,
             encoding,
             others: &self.others,
@@ -195,7 +204,12 @@ pub fn timing(of: &told_timing::Timing) -> Timing {
         interim: tenths(of.interim),
         head: tenths(of.head),
         protocol: of.protocol.to_string(),
-        is_cached: of.is_cached,
+        delivery: match of.delivery {
+            Delivery::Server => "",
+            Delivery::Cache => "cache",
+            Delivery::CacheStorage => "cache-storage",
+        },
+        worker: tenths(of.worker),
         encoding: of.encoding.to_string(),
         server: of.server.to_string(),
     }
@@ -265,6 +279,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             window: own,
             number: *number,
         },
+        Given::DragEnds { pointer, effect } => Input::DragEnds(own, points(pointer), *effect),
         Given::Fills { is_on } => Input::Fills {
             window: own,
             is_on: *is_on,
@@ -272,6 +287,10 @@ pub fn done(own: u32, input: &Given) -> Input {
         Given::FrameFills { window, is_on } => Input::FrameFills {
             window: window.0,
             is_on: *is_on,
+        },
+        Given::FrameSettles { window, number } => Input::FrameSettles {
+            window: window.0,
+            number: *number,
         },
         Given::Menu { choice } => Input::Menu(match choice {
             Choice::Copies => Chosen::Copies,
@@ -522,6 +541,14 @@ pub fn posted(of: Posted) -> Input {
         from: match of.from {
             From::Window { from, to } => Sender::Window([from.0, to.0]),
             From::Port { port } => Sender::Port(port.0),
+            From::Client { number, client } => {
+                Sender::Client(number, service_workers::client(&client))
+            }
+            From::Fellow { number, worker } => {
+                Sender::Fellow(number, service_workers::worker(&worker))
+            }
+            From::Worker { to, worker } => Sender::Worker(to.0, service_workers::worker(&worker)),
+            From::Channel { to, name } => Sender::Channel(to.0, name.to_string()),
         },
         origin: of.origin.to_string(),
         number: of.number,
@@ -532,8 +559,8 @@ pub fn posted(of: Posted) -> Input {
     })
 }
 
-/// What the stores of the document in this window have by another.
-pub fn stored(window: u32, stores: Stores) -> Input {
+/// What the stores of the document in this window have by another. `files` came for it.
+pub fn stored(window: u32, stores: Stores, files: &mut Vec<File>) -> Input {
     match stores {
         Stores::Cookies { all, written } => Input::Cookies {
             window,
@@ -555,10 +582,24 @@ pub fn stored(window: u32, stores: Stores) -> Input {
             value: value.map(|value| value.to_string()),
             by: by.to_string(),
         },
+        Stores::Dragged { data } => Input::Dragged {
+            window,
+            texts: (data.texts.iter())
+                .map(|of| [of.kind.to_string(), of.text.to_string()])
+                .collect(),
+            allowed: data.allowed & effect::EVERY,
+            files: data.files.iter().map(|kind| kind.to_string()).collect(),
+            given: data.is_dropped.then(|| std::mem::take(files)),
+        },
         Stores::Caches { change } => Input::Caches {
             window,
             change: caches::change(&change),
         },
+        Stores::Workers { change } => Input::Workers {
+            window,
+            change: service_workers::change(&change),
+        },
+        Stores::Event { event } => Input::Event(service_workers::event(event)),
     }
 }
 
@@ -599,6 +640,9 @@ fn points(of: &told::Pointer) -> Pointer {
             told::Act::Move => Act::Move,
             told::Act::Leave => Act::Leave,
             told::Act::Over => Act::Over,
+            told::Act::Drag => Act::Drag,
+            told::Act::DragLeave => Act::DragLeave,
+            told::Act::Drop => Act::Drop,
             told::Act::Press { button, clicks } => Act::Press(button, clicks),
             told::Act::Release { button, clicks } => Act::Release(button, clicks),
             told::Act::Wheel { by, scrolls } => Act::Wheel(pair(by), pair(scrolls)),
@@ -625,6 +669,12 @@ pub enum Told {
         number: u32,
         says: Says,
         bytes: Vec<u8>,
+    },
+    /// A service worker says this of itself at this moment, which may name a request.
+    Service {
+        document: u32,
+        at: u32,
+        says: OfService,
     },
     /// It read so many more bytes of the answer to the request of this number.
     Took { number: u32, bytes: u32 },
@@ -683,6 +733,13 @@ fn did((at, did): (f64, Done)) -> Told {
                 margin_height: of.margins[1],
             };
             return Told::Sized(number, (Size { width, height }, Zoom::near(zoom), owner));
+        }
+        Done::Here(Noted {
+            document,
+            what: Happened::Service(says),
+        }) => {
+            let at = at as u32;
+            return Told::Service { document, at, says };
         }
         Done::Here(of) => (of.document, happened(of.what)),
         Done::Left(of) => {
@@ -838,6 +895,17 @@ fn happened(of: Happened) -> Option<Did> {
                         target: Str::new(target)?,
                     },
                     others::To::Port(number) => To::Port { port: Port(number) },
+                    others::To::Worker { from, worker } => To::Worker {
+                        from: Navigable(from),
+                        worker,
+                    },
+                    others::To::Client(client) => To::Client {
+                        client: Str::new(client)?,
+                    },
+                    others::To::Channel { from, name } => To::Channel {
+                        from: Navigable(from),
+                        name: Str::new(name)?,
+                    },
                 },
                 ports: List::new(of.ports.iter().map(goes).collect())?,
                 value: Bytes::new(of.value)?,
@@ -850,7 +918,41 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::LeavesKey(act) => Did::LeavesKey { act },
         Happened::HadKey(act) => Did::HadKey { act },
         Happened::Fills(is_on) => Did::Fills { is_on },
+        Happened::Drags {
+            texts,
+            files,
+            allowed,
+            area,
+            at,
+        } => {
+            let texts = texts.into_iter().filter_map(|[kind, text]| {
+                Some(DragText {
+                    kind: Str::new(kind)?,
+                    text: Str::new(text)?,
+                })
+            });
+            let files = files.into_iter().filter_map(Str::new).take(4096);
+            let area = area.map(|[left, top, width, height]| Bounds {
+                left: left.round() as i32,
+                top: top.round() as i32,
+                width: width.round() as u32,
+                height: height.round() as u32,
+            });
+            let corner = area.map_or([0; 2], |area| [area.left, area.top]);
+            Did::Drags {
+                data: Dragged {
+                    texts: List::new(texts.take(64).collect()).expect("so many were taken"),
+                    files: List::new(files.collect()).expect("so many were taken"),
+                    allowed,
+                    is_dropped: false,
+                },
+                area,
+                at: Place(at[0] - f64::from(corner[0]), at[1] - f64::from(corner[1])),
+            }
+        }
+        Happened::DragIs { act, effect } => Did::DragIs { act, effect },
         Happened::HadPing(number) => Did::HadPing { number },
+        Happened::FrameSettled(number) => Did::FrameSettled { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
         Happened::Captures(is_held) => Did::Captures { is_held },
         Happened::Stops => Did::Stops,
@@ -884,6 +986,8 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Worker(does) => Did::Worker {
             does: standing::does(does),
         },
+        Happened::WorkerEnds => Did::WorkerEnds,
+        Happened::Service(_) => unreachable!("it is told with the numbers of requests"),
         Happened::Port(does) => Did::Ports {
             does: match does {
                 others::Does::Starts(of) => ports::Does::Starts { port: Port(of) },
@@ -989,6 +1093,7 @@ fn target(sent: Sent, aim: Aim) -> Option<Target> {
         },
         other: (aim.other != 0).then_some(Navigable(aim.other)),
         is_of_link: aim.is_of_link,
+        is_of_form: aim.is_of_form,
     })
 }
 
