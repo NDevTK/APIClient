@@ -1520,6 +1520,7 @@ impl<'s> Explorer<'s> {
                     here.brings = true;
                     here.way.is_new = true;
                     self.called.insert(code);
+                    self.is_nobodys(&here.way, code);
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the
                     // scheduler orders it; until then a function of megabytes holds every world up when it is first called.
                     if let Err(what) = renderer_js::make(self.store, code, u32::MAX >> 1) {
