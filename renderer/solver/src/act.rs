@@ -139,17 +139,6 @@ impl Act {
         )
     }
 
-    /// The sources that are there by it alone.
-    pub fn sources(&self, store: &Store) -> Vec<Name> {
-        match &self.does {
-            Does::Post(number) => renderer_page::message(*number)
-                .map(|name| store.name(&name))
-                .into(),
-            Does::Fill(filled, _) => filled.fields.iter().map(|(_, _, source)| *source).collect(),
-            _ => Vec::new(),
-        }
-    }
-
     /// The data and the origin of the message that it posts, once a listener of the path has heard that. Until then the path is one that has none.
     pub fn heard(&self, store: &Store, way: &Way) -> Option<[String; 2]> {
         let Does::Post(number) = self.does else {

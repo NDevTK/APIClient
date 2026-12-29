@@ -46,7 +46,7 @@ record! {
 
 /// The key stands there as it is.
 pub const OPEN: u32 = 0;
-/// The key is sealed by one that is made of the person's password (locks.rs) as well: AES Key Wrap (RFC 3394).
+/// The key is sealed by one that is made of the person's password (password.rs) as well: AES Key Wrap (RFC 3394).
 pub const PASSWORD: u32 = 1;
 
 /// The most cookies of a block.

@@ -750,8 +750,8 @@ pub(crate) fn drop_requests(interpreter: &mut Interpreter<'_>, mem: &mut Mem, re
     let requests = *mem.get(window::site(interpreter, mem)).requests;
     for r in Vec::from_iter(requests.iter(mem)) {
         let r = request::request(r);
-        // What it did to its databases is for the other documents that have them too.
-        let is_shared = mem.get(r).purpose() == Use::Databases;
+        // What it did to its databases and locks is for the other documents that have them too.
+        let is_shared = [Use::Databases, Use::Locks].contains(&mem.get(r).purpose());
         if mem.get(r).realm == realm && !is_shared {
             request::orphans(interpreter, mem, r);
         }

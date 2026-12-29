@@ -513,10 +513,11 @@ impl CookieStore {
         Ok(is_open)
     }
 
-    /// It is open no more, or behind no password any more where that is said. The file says so before this is over.
-    pub fn closes(&mut self, site: &str, is_free: bool) {
+    /// It is open no more, or behind no password any more where that is said. The file says so before this is over. Where the process does not answer
+    /// the file has it behind the password as before: a site that was to be free is open yet, and none stays so that was to close.
+    pub fn closes(&mut self, site: &str, is_free: bool) -> Result<(), String> {
         let Some(name) = SiteName::new(site).filter(|_| self.open.contains_key(site)) else {
-            return;
+            return Ok(());
         };
         let question = Question::Closes {
             site: name,
@@ -525,16 +526,15 @@ impl CookieStore {
             now: now(),
         };
         let answer = self.asks(&question, None);
-        self.open.remove(site);
-        self.set += 1;
-        match answer {
-            Ok(answer) => {
-                self.is_sealed(answer);
-                self.writes();
-                self.is_through();
-            }
-            Err(why) => self.says(why),
+        if !is_free || answer.is_ok() {
+            self.open.remove(site);
         }
+        self.set += 1;
+        let answer = answer.inspect_err(|why| self.says(why.clone()))?;
+        self.is_sealed(answer);
+        self.writes();
+        self.is_through();
+        Ok(())
     }
 
     /// `by`: whose cookies the question is about, and whose page asks.

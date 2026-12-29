@@ -103,11 +103,10 @@ pub struct HistoryStore {
     most: u64,
 }
 
-/// A line of the file: a visit with its time and whether the address was typed, the title of an address, or that nothing of it is kept.
+/// A line of the file: a visit with its time and whether the address was typed, or the title of an address.
 enum Line<'a> {
     Visit(u64, bool, &'a str),
     Title(&'a str, &'a str),
-    Gone(&'a str),
 }
 
 impl Line<'_> {
@@ -121,7 +120,6 @@ impl Line<'_> {
             "title" => rest
                 .split_once('\t')
                 .map(|(address, title)| Line::Title(address, title)),
-            "gone" => Some(Line::Gone(rest)),
             _ => None,
         }
     }
@@ -133,7 +131,6 @@ impl Line<'_> {
                 out.push_str(&format!("{kind}\t{time}\t{address}\n"));
             }
             Line::Title(address, title) => out.push_str(&format!("title\t{address}\t{title}\n")),
-            Line::Gone(address) => out.push_str(&format!("gone\t{address}\n")),
         }
     }
 }
@@ -152,7 +149,6 @@ fn takes(all: &mut Pages, line: &Line<'_>, first: u64) {
                 (*title).clone_into(&mut page.title);
             }
         }
-        Line::Gone(address) => _ = all.remove(*address),
     }
 }
 
@@ -161,14 +157,20 @@ fn read(text: &str, first: u64) -> Option<(Pages, u64, bool)> {
     let whole = text.rsplit_once('\n').map_or("", |(whole, _)| whole);
     let mut lines = whole.lines();
     lines.next().filter(|line| *line == MAGIC)?;
-    let (mut all, mut count) = (Pages::new(), 0);
+    let (mut all, mut count, mut is_old) = (Pages::new(), 0, false);
     for line in lines {
+        // So a version before said that an address was taken away, whose lines stand there yet.
+        if let Some(address) = line.strip_prefix("gone\t") {
+            all.remove(address);
+            is_old = true;
+            continue;
+        }
         takes(&mut all, &Line::read(line)?, first);
         count += 1;
     }
     all.retain(|_, page| !page.visits.is_empty());
     let kept: usize = all.values().map(|page| page.visits.len() + 1).sum();
-    let is_long = count > 2 * kept || text.len() > whole.len() + 1;
+    let is_long = is_old || count > 2 * kept || text.len() > whole.len() + 1;
     Some((all, text.len() as u64, is_long))
 }
 
@@ -252,10 +254,10 @@ impl HistoryStore {
         }
     }
 
-    /// The person has nothing of an address kept.
+    /// The person has nothing of an address kept, and the file says nothing of it any more.
     pub fn forgets(&mut self, address: &str) {
-        if self.all.contains_key(address) {
-            self.adds(&Line::Gone(address));
+        if self.all.remove(address).is_some() {
+            self.writes_anew();
         }
     }
 
@@ -269,10 +271,11 @@ impl HistoryStore {
 
     /// The same for all of these.
     pub fn forgets_site(&mut self, host: &str) {
-        let addresses = self.all.keys();
-        let gone = addresses.filter(|address| site::is_at(address, host));
-        let gone: Vec<String> = gone.map(ToString::to_string).collect();
-        gone.iter().for_each(|address| self.forgets(address));
+        let count = self.all.len();
+        self.all.retain(|address, _| !site::is_at(address, host));
+        if self.all.len() < count {
+            self.writes_anew();
+        }
     }
 
     /// Nothing of any page is kept.
@@ -334,6 +337,34 @@ mod tests {
         let again = sessions.next(|path, with| HistoryStore::at(path, with, 6));
         assert!(again.pages().eq(store.pages()));
         assert_eq!(again.pages().count(), 1);
+    }
+
+    /// The length of the file says so: a row behind the others would leave those as they were.
+    #[test]
+    fn what_goes_is_in_the_file_no_more() {
+        let mut sessions = Sessions::new("history-goes");
+        let gone = "visit\t5\thttps://b.test/\ngone\thttps://b.test/\n";
+        let own = format!("{MAGIC}\nvisit\t5\thttps://a.test/\ntitle\thttps://a.test/\tone\n");
+        // A version before had such a row.
+        std::fs::write(sessions.file(), format!("{own}{gone}")).expect("a file");
+        let goes: [fn(&mut HistoryStore); 3] = [
+            |_| {},
+            |store| {
+                store.visits("https://b.test/", false, 5);
+                store.forgets("https://b.test/");
+            },
+            |store| {
+                store.visits("https://b.test/", false, 5);
+                store.forgets_site("b.test");
+            },
+        ];
+        for goes in goes {
+            let mut store = sessions.next(|path, with| HistoryStore::at(path, with, 6));
+            goes(&mut store);
+            sessions.ends();
+            let size = std::fs::metadata(sessions.file()).expect("it was written");
+            assert_eq!(size.len(), (own.len() + MORE) as u64);
+        }
     }
 
     #[test]

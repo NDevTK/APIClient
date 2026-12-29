@@ -8,7 +8,7 @@ pub mod cookie_process;
 mod cookie_store;
 mod parts;
 pub mod password;
-mod sealed;
+pub mod sealed;
 pub mod server;
 
 pub use cookie_store::{Carried, CookieStore, Kept};

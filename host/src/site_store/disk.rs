@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{Cache, Change, Does, Done, Entry, Head, Kind, New, Of};
 use apiclient_messages::databases;
+use apiclient_messages::own::{ROOM, Weighs};
 use apiclient_messages::sealed::{Entry as Sealed, OPEN, Shelf, Shelves};
 use apiclient_messages::{Bytes, Field, List, Piece, Str};
 use apiclient_net_stack::json_object;
@@ -97,6 +98,11 @@ impl Quota {
             remains: (all / 100).min(1 << 30),
         }
     }
+}
+
+/// See `ROOM`. `all`: the size of the disk.
+fn told_room(all: u64) -> u64 {
+    all.div_ceil(1 << 30).saturating_mul(1 << 30).min(ROOM)
 }
 
 fn now() -> u64 {
@@ -413,6 +419,15 @@ impl Disk {
         Ok(())
     }
 
+    /// How much a key keeps.
+    pub fn weighs(&mut self, key: &str) -> Weighs {
+        let room = (self.room)(&self.dir);
+        let room = room.map_or(ROOM, |(all, _)| told_room(all));
+        let known = self.known(key);
+        let of = known.map_or(Weighs::NOTHING, |(_, site)| site.kinds());
+        Weighs { room, ..of }
+    }
+
     /// The names and the versions of the databases of a key.
     pub fn lists_databases(&mut self, key: &str) -> Vec<databases::Listed> {
         let known = self.known(key);
@@ -613,7 +628,17 @@ fn site(of: &Shelf) -> Option<(String, Site)> {
 impl Site {
     /// How many bytes it is taken to keep.
     fn weighs(&mut self) -> u64 {
-        self.caches().bytes() + self.workers + self.databases.bytes()
+        let of = self.kinds();
+        of.caches + of.workers + of.databases
+    }
+
+    fn kinds(&mut self) -> Weighs {
+        Weighs {
+            caches: self.caches().bytes(),
+            databases: self.databases.bytes(),
+            workers: self.workers,
+            ..Weighs::NOTHING
+        }
     }
 
     fn files<'a>(&'a self, dir: &'a Path) -> Files<'a> {
@@ -1113,6 +1138,33 @@ mod tests {
             disk.keeps_database("https://b.test", &name, &of),
             Came::IsKept
         );
+    }
+
+    /// A page hears of what it keeps, and of the size of a small disk alone, in whole GiB.
+    #[test]
+    fn a_page_is_told_no_more_of_the_disk_than_in_chrome() {
+        let of = |mb: u64| told_room(mb << 20) >> 30;
+        assert_eq!(
+            [900, 3500, 4096, 9500, 11 << 10, 252 << 10].map(of),
+            [1, 4, 4, 10, 10, 10]
+        );
+        let dir = Dir::new("databases-weight");
+        let mut disk = Disk::with(dir.0.clone(), Some(key(2)), |_| {
+            Ok((3500 << 20, 3000 << 20))
+        });
+        assert_eq!(
+            disk.weighs(KEY),
+            Weighs {
+                room: 4 << 30,
+                ..Weighs::NOTHING
+            }
+        );
+        let of = commit(1, true, 1, &[7; 5000]);
+        let name = Bytes::new(&b"a"[..]).unwrap();
+        assert_eq!(disk.keeps_database(KEY, &name, &of), Came::IsKept);
+        let found = disk.weighs(KEY);
+        assert!(found.databases > 5000 && found.caches + found.workers == 0);
+        assert_eq!(disk.sites[KEY].bytes, found.databases);
     }
 
     /// So does the file of the names, which is written whole and so has an end of its own.

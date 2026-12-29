@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+const show = v => JSON.stringify(v, (k, v) => v === undefined ? "undefined" : v);
+const PARTS = ["protocol", "username", "password", "hostname", "port", "pathname", "search", "hash"];
+const tell = (name, run) => { try { print(name, run()); } catch (error) { print(name, "threw", error.name + ": " + error.message); } };
+/* What a pattern is, and what it finds in each of the inputs. */
+const has = (given, ...inputs) => tell(show(given), () => { const p = new URLPattern(...given); return PARTS.map(k => p[k]).join(" | ") + " " + p.hasRegExpGroups; }) ?? inputs.forEach(input => tell("  " + show(input), () => {
+  const p = new URLPattern(...given), found = p.exec(...input); if (p.test(...input) !== !!found) return "test and exec differ"; if (!found) return "no";
+  return show(found.inputs) + " " + PARTS.filter(k => Object.keys(found[k].groups).length || found[k].input).map(k => k + ": " + show(found[k])).join("; "); }));
+print(Object.getOwnPropertyNames(URLPattern.prototype).sort().join(), Object.getOwnPropertyNames(URLPattern).join(), URLPattern.length, String(new URLPattern), Object.keys(new URLPattern().exec()).join());
+has(["https://*.shop.test/item/:id(\\d+)/:rest*\\?q=:q#:part"], ["https://a.shop.test/item/12/b/c?q=x#top"], ["https://a.shop.test/item/x"], ["http://a.shop.test/item/1"]);
+has([{ pathname: "/:lang(en|de)?/docs/*.{:ext}?" }], [{ pathname: "/docs/a.b" }], ["https://any.test/en/docs/x.html?y"], [{ pathname: "/fr/docs/a" }]);
+has([{ pathname: "/a{/:b}*{/c}?{-d}+" }], [{ pathname: "/a/1/2/c-d-d" }], [{ pathname: "/a-d" }], [{ pathname: "/a" }]);
+has(["/x/:y", "https://user:pw@base.test:8443/dir/file?q#h"], ["https://base.test:8443/x/1"], ["../x/2", "https://base.test:8443/a/b"], ["/x/3"]);
+has([{ search: "a=:a&*", baseURL: "https://base.test/p(1)?z" }], ["https://base.test/p(1)?a=1&b"], [{ search: "?a=2&", baseURL: "https://base.test/p(1)" }]);
+has([{ hash: ":h", baseURL: "https://base.test/p?z#y" }], ["https://base.test/p?z#w"]); has([{ pathname: "rel/*", baseURL: "https://base.test/dir/file" }], ["https://base.test/dir/rel/x"]);
+has(["data\\:text/:kind"], ["data:text/plain"]); has(["data:text/:kind"], ["data:text/plain"]); has(["http{s}?://*:*/"], ["https://a.test:1/"], ["ws://a.test/"]); has(["(custom|https)://h.test/a b"], ["https://h.test/a%20b"]);
+has(["https://[\\:\\:1]/*"], ["https://[::1]/x"]); has([{ hostname: "{[\\:\\:ab\\::num]}" }], [{ hostname: "[::ab:1]" }]); has([{ hostname: "caf\u00e9.test" }], ["https://caf\u00e9.test/"]); has([{ protocol: "https:", port: "443" }], ["https://a.test:443/"], ["https://a.test:1/"]);
+has([{ pathname: "/Caf\u00e9/../\u00fc/:n" }, { ignoreCase: true }], ["https://a.test/%C3%BC/X"], [{ pathname: "/\u00fc/x" }]); has([{ pathname: "/AbC" }, { ignoreCase: true }], [{ pathname: "/aBc" }]); has(["HTTPS://A.test/AbC", { ignoreCase: false }], ["https://a.test/abc"]);
+has([{ username: ":u", password: "p*" }], ["https://me:pass@a.test/"]); has(["https://u:p@h.test"], ["https://u:p@h.test/"]); has(["?q=*", "https://a.test/b"], ["https://a.test/b?q=1"]); has(["#x", "https://a.test/b?c"], ["https://a.test/b?c#x"]);
+has([{ pathname: "/:\u540d\u524d/(.*)" }], [{ pathname: "/a/b" }]); has([{ pathname: "/{:a}b/:c\\d/([^\\/]+?)" }], [{ pathname: "/1b/2d/3" }]); has([{ pathname: "/(a)?(b)?" }], [{ pathname: "/b" }]); has([{ pathname: ":a:b" }], [{ pathname: "xyz" }]);
+has([], [], [{}], ["not an address"], ["https://a.test/", "no base"], [{ port: "x" }], [{ protocol: "1" }]);
+for (const wrong of ["/(", "/()", "/(?a)", "/(a", "/(\\", "/((a))", "/((?:a)b)", "/(\u00e9)", "/(\\\u00e9)", "/\\", "/:", "/{a", "/a}", "/{:a(b)(c)}", "/{:a:b}", "/((", "/{a{b}}", "/{a*}", "/{(a)*}", "/a+", "/**", "/*?*", "/:a/:a", "/:a(\\m)", "/:a:", "/{:a\\", "/([)"]) has([{ pathname: wrong }]);
+has([{ hostname: "bad host" }]); has([{ hostname: "a?" }]); has([{ hostname: "a/b" }]); has([{ hostname: "[g]" }]); has([{ hostname: "[\\:x]" }]); has([{ port: "70000" }]); has([{ port: "8a" }]); has([{ protocol: "1a" }]); has([{ protocol: "(" }]); has(["(a:b"]);
+has(["/x"]); has([""]); has([{}, "https://a.test"]); has([{ baseURL: "no" }]); has(["/x", "no"]); has([1]); has([null]); has(["https://a.test/", {}, {}]); tell("called", () => URLPattern()); tell("symbol", () => new URLPattern(Symbol()));
+tell("test with a base", () => new URLPattern().test({}, "https://a.test")); tell("exec with a base", () => new URLPattern().exec({ pathname: "/" }, "https://a.test")); tell("a match of a bad base", () => show(new URLPattern().exec({ baseURL: "no" })));
+</script>

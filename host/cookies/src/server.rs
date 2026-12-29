@@ -192,7 +192,7 @@ impl Server {
                 self.jar.gives(self.are_there(&all), now);
                 own
             }
-            None => Drawn::of(drawn).next(),
+            None => Drawn::of(drawn).bytes(),
         };
         self.open.insert(site, (by, own));
         true
@@ -316,7 +316,7 @@ impl Server {
         all.truncate(sealed::COOKIES);
         loop {
             let locked = self.locked.iter().chain(&own);
-            let drawn = Drawn::of(drawn.next());
+            let drawn = Drawn::of(drawn.bytes());
             match write(&self.keys[0], drawn, &self.saves(&all), locked) {
                 Some(bytes) => {
                     let bytes = Bytes::new(bytes);

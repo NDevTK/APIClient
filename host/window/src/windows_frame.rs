@@ -16,10 +16,6 @@ use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, HMONITOR, InvalidateRect, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
     MonitorFromRect, MonitorFromWindow, ScreenToClient,
 };
-use windows_sys::Win32::System::Power::RegisterSuspendResumeNotification;
-use windows_sys::Win32::System::RemoteDesktop::{
-    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
-};
 use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -30,21 +26,21 @@ use windows_sys::Win32::UI::Shell::{
     ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, EnableMenuItem, FindWindowW,
-    GWL_STYLE, GWLP_WNDPROC, GetClientRect, GetSystemMenu, GetWindowLongW, HTCAPTION, HTCLIENT,
-    HTCLOSE, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsWindow, IsZoomed,
-    MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, NCCALCSIZE_PARAMS, PBT_APMSUSPEND, PostMessageW, SC_CLOSE,
-    SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SM_CXPADDEDBORDER, SM_CXSIZEFRAME,
-    SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SetMenuDefaultItem, SetWindowLongPtrW, SetWindowPos, TPM_RETURNCMD, TrackPopupMenu,
-    WM_DPICHANGED, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-    WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCRBUTTONUP, WM_POWERBROADCAST, WM_SYSCHAR,
-    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_WTSSESSION_CHANGE, WNDPROC, WS_THICKFRAME, WTS_SESSION_LOCK,
+    CallWindowProcW, DefWindowProcW, EnableMenuItem, FindWindowW, GWL_STYLE, GWLP_WNDPROC,
+    GetClientRect, GetSystemMenu, GetWindowLongW, HTCAPTION, HTCLIENT, HTCLOSE, HTMAXBUTTON,
+    HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsWindow, IsZoomed, MF_BYCOMMAND, MF_ENABLED,
+    MF_GRAYED, NCCALCSIZE_PARAMS, PostMessageW, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE,
+    SC_RESTORE, SC_SIZE, SM_CXPADDEDBORDER, SM_CXSIZEFRAME, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetMenuDefaultItem, SetWindowLongPtrW,
+    SetWindowPos, TPM_RETURNCMD, TrackPopupMenu, WM_DPICHANGED, WM_NCCALCSIZE, WM_NCDESTROY,
+    WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
+    WM_NCMOUSEMOVE, WM_NCRBUTTONUP, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WNDPROC,
+    WS_THICKFRAME,
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
-use crate::{Buttons, FrameLaid, FramePart, Input};
+use crate::{Buttons, FrameLaid, FramePart};
 
 /// How far from its upper edge the window is made larger by, and how much of that is a corner, in logical pixels: `kTabStripPadding`, and
 /// `kResizeCornerWidth` without the side.
@@ -99,12 +95,8 @@ pub(crate) fn take(window: &Window) {
         pointed: None,
     };
     FRAMED.with_borrow_mut(|all| all.insert(hwnd as isize, framed));
-    // SAFETY: a window of this thread, which hears of the lock and of the sleep until it is gone. One that cannot is told of neither.
-    unsafe {
-        SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, STAYS | SWP_FRAMECHANGED);
-        WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
-        RegisterSuspendResumeNotification(hwnd, DEVICE_NOTIFY_WINDOW_HANDLE);
-    }
+    // SAFETY: a window of this thread.
+    unsafe { SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, STAYS | SWP_FRAMECHANGED) };
 }
 
 /// Gives the window such an inner size, in its pixels.
@@ -379,17 +371,7 @@ unsafe extern "system" fn hears(hwnd: HWND, what: u32, w: WPARAM, l: LPARAM) -> 
     // SAFETY: winit's procedure with what this one was given.
     let passes = || unsafe { CallWindowProcW(behind, hwnd, what, w, l) };
     match what {
-        WM_WTSSESSION_CHANGE if w as u32 == WTS_SESSION_LOCK => {
-            crate::windows_keys::hears_of(hwnd, Input::Away);
-            passes()
-        }
-        WM_POWERBROADCAST if w as u32 == PBT_APMSUSPEND => {
-            crate::windows_keys::hears_of(hwnd, Input::Away);
-            passes()
-        }
         WM_NCDESTROY => {
-            // SAFETY: a window that registered as it was made.
-            unsafe { WTSUnRegisterSessionNotification(hwnd) };
             let result = passes();
             FRAMED.with_borrow_mut(|all| all.remove(&(hwnd as isize)));
             crate::windows_keys::forgets(hwnd);

@@ -1,13 +1,14 @@
 //! The sites that the person put behind their password. What such a one keeps (cookies, storage, caches) is sealed by a key that the password alone
 //! makes, beside the system's seal, and nothing goes there or to its server until the person opened it in the browser's own box. It is open until its
-//! last tab closes, the person locks it or leaves the machine, or the browser ends. There is one password, and each site and store has a key of its own of it
+//! last tab closes, the person locks it or the browser ends. There is one password, and each site and store has a key of its own of it
 //! (`apiclient_cookies::password`): what opens one site opens no other.
 //!
 //! This file has the names, what the password is known by, and how dear a guess is. A wrong password costs the same time as the right one and says
 //! nothing else, and no count of tries keeps the person out.
 //!
-//! Residual. Not covered: another program of the person's that reads this one's memory while a site is open. The next diff builds: a key that Windows
-//! gives to this program alone, and memory that no other reads. Absence shows as: the cookies of an open site in a dump of the browser's memory.
+//! Residual. Not covered: the machine that sleeps or whose screen is locked, and another program of the person's that reads this one's memory while a site
+//! is open. The next diff builds: both as reasons to lock, on Windows first, and there a key that the system gives to this program alone. Absence shows
+//! as: a site that is open still when the person comes back to the machine.
 //!
 //! Residual. Not covered: another password in the place of the one that is there. The next diff builds: a box that asks for both and wraps the keys of
 //! all stores anew. Absence shows as: a person who takes each site out of the password's reach to have another one.
@@ -18,9 +19,9 @@ use std::path::PathBuf;
 use apiclient_cookies::password::COST;
 use apiclient_messages::Bytes;
 use apiclient_messages::cookies::SiteName;
-use apiclient_messages::locks::{Asks, Cost};
+use apiclient_messages::password::{Asks, Cost};
 use apiclient_sandbox::platform::fill_random;
-use apiclient_seal::profile_files::{Standing, StoreFile, With};
+use apiclient_seal::profile_files::{ProfileFiles, Standing, StoreFile, With};
 
 const MAGIC: &str = "apiclient-protected-sites/1";
 
@@ -150,8 +151,29 @@ impl ProtectedSites {
         })
     }
 
+    /// Puts a site behind the password. This list says so first, and the stores seal by it then: were it the other way around, and the browser killed
+    /// between, nobody would know that the site opens by one. Where either cannot be done the site is behind none, and what it keeps stands as before.
+    pub fn puts(
+        &mut self,
+        (asked, check): (&Asks, [u32; 8]),
+        was_isolated: bool,
+        files: &ProfileFiles,
+        stores: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        self.protects(asked, check, was_isolated);
+        files.is_through();
+        let done = match self.standing() {
+            Standing::Kept => stores(),
+            _ => Err("This cannot be kept on the disk now, so nothing was changed.".to_owned()),
+        };
+        if done.is_err() {
+            self.frees(&asked.site);
+        }
+        done
+    }
+
     /// The site is behind the password that was `asked` for and is known by `check`, and open. `was_isolated`: before that.
-    pub fn protects(&mut self, asked: &Asks, check: [u32; 8], was_isolated: bool) {
+    fn protects(&mut self, asked: &Asks, check: [u32; 8], was_isolated: bool) {
         self.known.get_or_insert(Known {
             cost: asked.cost,
             salt: asked.salt,
@@ -202,6 +224,10 @@ impl ProtectedSites {
 mod tests {
     use super::*;
     use crate::test_sessions::Sessions;
+    use apiclient_cookies::CookieStore;
+    use apiclient_sandbox::os_crypt::StoreKey;
+    use apiclient_sandbox::secret::Secret;
+    use std::ffi::OsString;
 
     #[test]
     fn a_site_stays_protected_and_is_locked_at_each_start() {
@@ -229,5 +255,34 @@ mod tests {
         assert!(all.has_password());
         assert_eq!(all.frees(bank), Some(false));
         assert!(!sessions.next(ProtectedSites::at).has_password());
+    }
+
+    /// The cookies stand in the open where their process does not take the key, and the list is not to say otherwise.
+    #[test]
+    fn a_site_whose_cookies_are_not_sealed_is_behind_no_password() {
+        let mut sessions = Sessions::new("protected-refused");
+        // This program runs no test of that name, and ends.
+        let program = std::env::current_exe().expect("this binary's path");
+        let args = ["tests", "no such test"].map(OsString::from).to_vec();
+        let (file, key) = (
+            sessions.file().with_file_name("Cookies"),
+            Ok(StoreKey::of_session()),
+        );
+        let mut cookies = CookieStore::of_program((program, args), file, key, false);
+        let mut all = sessions.next(ProtectedSites::at);
+        let asked = all.asks(b"one", "bank.test").expect("it is short");
+        let seals = || {
+            cookies
+                .opens("bank.test", Secret::of(&mut [1; 32]))
+                .map(|_| ())
+        };
+        let done = all.puts((&asked, [7; 8]), false, sessions.files(), seals);
+        assert!(done.is_err(), "no process of the cookies answers");
+        assert!(!all.has("bank.test") && !all.has_password());
+        let mut all = sessions.next(ProtectedSites::at);
+        assert!(!all.has("bank.test"));
+        let done = all.puts((&asked, [7; 8]), false, sessions.files(), || Ok(()));
+        assert_eq!(done, Ok(()));
+        assert!(sessions.next(ProtectedSites::at).is_locked("bank.test"));
     }
 }

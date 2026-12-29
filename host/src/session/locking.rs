@@ -1,6 +1,10 @@
 //! What the session does for the sites behind the person's password (protected_sites.rs): it asks for that in a box of the browser's own, has the stores
 //! seal and open by the keys that come of it, and locks a site once no tab has it any more. What it had of the site in memory goes with that:
-//! its pages and their solvers, what those stated, what servers answered, and the connections by which a server would know the browser again.
+//! its pages and their solvers, what those stated, what servers answered, the credentials that they were given, the downloads that are over, and the
+//! connections by which a server would know the browser again. Its workers end too, and hold no site open: nobody sees them.
+//!
+//! What stays: an open tab and one that may be had again, each at the site's first page without a title; a download that still comes, which the person
+//! asked for, and each file that came, which is theirs; and what the person decided about the site, its zoom, its permissions and its marker.
 //!
 //! Residual. Not covered: this process' own memory where any of that stood, and the password as the person wrote it, which is overwritten only where it
 //! left the box. The next diff builds: pages of this process that no other program reads, where the system has such. Absence shows as: words of a
@@ -8,8 +12,8 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use apiclient_cookies::password;
-use apiclient_messages::locks::{Answers, Asks, Keys};
+use apiclient_cookies::{CookieStore, password};
+use apiclient_messages::password::{Answers, Asks, Keys};
 use apiclient_sandbox::secret::Secret;
 use apiclient_seal::Lock;
 use crypto::mem::openssl_cleanse;
@@ -33,6 +37,21 @@ fn secret(words: &[u32; 8]) -> Secret {
         *four = word.to_le_bytes();
     }
     Secret::of(&mut key)
+}
+
+/// What a site keeps is behind the key of the password from now on, or was, and is open by it. The cookies are the first, which alone can refuse: the
+/// others are as they were then.
+fn opens_stores(
+    (cookies, local, sites): (&mut CookieStore, &mut LocalStorage, &mut SiteStore),
+    host: &str,
+    keys: &Keys,
+) -> Result<(), String> {
+    if !cookies.opens(host, secret(&keys.cookies))? {
+        return Err("What it keeps is damaged and does not open by the password.".into());
+    }
+    local.locks(host, Lock::Opens(secret(&keys.local_storage)));
+    sites.locks(host, Lock::Opens(secret(&keys.site_storage)));
+    Ok(())
 }
 
 /// Those of a host, which one password opens.
@@ -155,10 +174,7 @@ impl Session {
         let why = match answer {
             Ok(Answers::Keys { check, keys }) => match tried.what {
                 Locks::Protects => self.protects(&tried, check, &keys),
-                Locks::Frees => {
-                    self.frees(&site);
-                    Ok(())
-                }
+                Locks::Frees => self.frees(&site),
                 Locks::Opens => self.opens_site(&site, &keys),
                 Locks::Now => unreachable!("no password is asked for that"),
             },
@@ -197,23 +213,19 @@ impl Session {
         }
     }
 
-    /// The list says first that the site is behind the password, and the stores seal by it then: were it the other way around, and the browser killed
-    /// between, nobody would know that the site opens by one.
     fn protects(&mut self, tried: &Tried, check: [u32; 8], keys: &Keys) -> Result<(), String> {
         let host = tried.asks.site.to_string();
         let sites = sites(&host);
         let was_isolated = sites.iter().any(|site| self.zone.isolation.has(site));
-        let protected = &mut self.zone.protected;
-        protected.protects(&tried.asks, check, was_isolated);
-        self.profile_files.is_through();
-        if self.zone.protected.standing() != Standing::Kept {
-            self.zone.protected.frees(&host);
-            return Err("This cannot be kept on the disk now, so nothing was changed.".into());
-        }
+        let stores = (&mut self.zone.cookies, &mut self.local, &mut self.sites);
+        let asked = (&tried.asks, check);
+        (self.zone.protected).puts(asked, was_isolated, &self.profile_files, || {
+            opens_stores(stores, &host, keys)
+        })?;
+        self.site_data = None;
         for site in &sites {
             self.zone.isolation.isolates(site, true);
         }
-        self.opens_stores(&host, keys)?;
         self.visited.forgets_site(&host);
         self.kept.changes(Instant::now());
         // Whoever has a hold on its pages lost that.
@@ -222,40 +234,32 @@ impl Session {
         Ok(())
     }
 
-    fn opens_stores(&mut self, host: &str, keys: &Keys) -> Result<(), String> {
-        let is_open = self.zone.cookies.opens(host, secret(&keys.cookies))?;
-        if !is_open {
-            return Err("What it keeps is damaged and does not open by the password.".into());
-        }
-        self.local
-            .locks(host, Lock::Opens(secret(&keys.local_storage)));
-        self.sites
-            .locks(host, Lock::Opens(secret(&keys.site_storage)));
-        self.site_data = None;
-        Ok(())
-    }
-
     fn opens_site(&mut self, host: &str, keys: &Keys) -> Result<(), String> {
-        self.opens_stores(host, keys)?;
+        let stores = (&mut self.zone.cookies, &mut self.local, &mut self.sites);
+        opens_stores(stores, host, keys)?;
+        self.site_data = None;
+        // What was asked while it was locked found nothing.
+        self.serving
+            .forgets(|key| site_data_page::is_of(key, Some(host)));
         self.zone.protected.opens(host);
         Ok(())
     }
 
-    /// The stores have all of it in the open first, for the same reason.
-    fn frees(&mut self, host: &str) {
-        self.zone.cookies.closes(host, true);
+    /// The stores have all of it in the open before the list says so, as they were behind it first (`ProtectedSites::puts`).
+    fn frees(&mut self, host: &str) -> Result<(), String> {
+        self.zone.cookies.closes(host, true)?;
         self.local.locks(host, Lock::Goes);
         self.sites.locks(host, Lock::Goes);
         // An error is a thread that has ended, behind all that it was told.
         let _ = self.sites.lists().recv();
         self.is_protected_no_more(host);
+        Ok(())
     }
 
     /// What the site keeps goes behind this, which has the stores free of its lock first where it is open.
     pub(super) fn removes_protection(&mut self, host: &str) {
-        match self.zone.protected.is_locked(host) {
-            true => self.is_protected_no_more(host),
-            false => self.frees(host),
+        if self.zone.protected.is_locked(host) || self.frees(host).is_err() {
+            self.is_protected_no_more(host);
         }
     }
 
@@ -295,34 +299,30 @@ impl Session {
             || self.solving.visits_site(host)
     }
 
-    /// Every site that is open locks.
-    pub(super) fn locks_all(&mut self) {
-        let open: Vec<String> = self.zone.protected.open().map(str::to_owned).collect();
-        open.iter().for_each(|site| self.locks_now(site));
-    }
-
-    /// Ends the pages of the site without a word of theirs. Their tabs stay, each at the first page of the site, and ask for the password.
+    /// Closes the tabs of the site without a word of their pages, by which it locks once those have ended.
     fn locks_now(&mut self, host: &str) {
-        let all = self.tabs_of(host);
-        for tab in &all {
-            self.unload(*tab);
-            let of = &mut self.tabs[*tab];
-            of.window = self.solving.parts(of.window);
-        }
-        self.locks(host);
-        for tab in all {
-            let address = self.tabs[tab].history.current_url().map(str::to_owned);
-            if let Some(address) = address {
-                self.goes_on_to(tab, &address);
+        for tab in self.tabs_of(host) {
+            let is_last = self.tabs.of(tab).is_some_and(|at| {
+                let strip = self.tabs.strip(at);
+                strip.ids().count() == 1
+            });
+            if is_last {
+                let at = self.tabs.of(tab).expect("just seen");
+                self.opens_empty(at);
             }
+            self.closed(tab);
         }
     }
 
     /// Nothing of the site stays here but sealed.
     fn locks(&mut self, host: &str) {
         let is_its = |key: &str| site_data_page::is_of(key, Some(host));
+        // Its workers go before the renderers that they are in.
+        self.serving.forgets(is_its);
+        self.acts_of_workers();
         self.solving.ends_site(host);
-        self.zone.cookies.closes(host, false);
+        // An error is a process that ended, and the next one has not the key.
+        let _ = self.zone.cookies.closes(host, false);
         self.local.locks(host, Lock::Closes);
         self.sites.locks(host, Lock::Closes);
         // Behind the lock: whoever waits for its turn is to find nothing there.
@@ -333,12 +333,17 @@ impl Session {
             of.is_some_and(|of| of.top_level_site.host() == Some(host))
         };
         self.store.forgets(is_its, is_document);
+        self.downloads.forgets(host);
+        for view in self.views.values_mut() {
+            view.panel_page.forgets();
+        }
         self.zone.forgets_site(host);
         self.net.forgets();
         for tab in self.tabs.tabs() {
             let tab = &mut self.tabs[tab];
             tab.history.forgets(host);
             tab.session.removes(&is_its);
+            tab.icon.forgets(host);
         }
         for tab in self.closed.iter_mut().flat_map(|of| &mut of.tabs) {
             tab.history.forgets(host);

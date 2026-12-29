@@ -18,7 +18,6 @@ use crate::plan::Plan;
 use crate::queue::{BESIDE, Queue, Rank, To, Turn};
 use crate::record::{self, Better, Record};
 use crate::recorder::Recorder;
-use crate::shorter::Asks;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand, drifts};
 use crate::stands::{self, Examples};
@@ -120,8 +119,6 @@ pub(crate) struct Aim {
     fills: Option<u32>,
     /// How many made up replies the path had that it is led after.
     pub made: u32,
-    /// The path is to ask for this with fewer steps, and nothing else.
-    pub asks: Option<Asks>,
 }
 
 impl Seek {
@@ -150,17 +147,6 @@ impl Aim {
             attack: Some(attack),
             fills: None,
             made: 0,
-            asks: None,
-        }
-    }
-
-    /// To ask for something with fewer steps.
-    pub fn to_ask(asks: Asks, rank: Rank) -> Aim {
-        Aim {
-            asks: Some(asks),
-            fills: None,
-            rank,
-            ..Aim::fill(&Way::default())
         }
     }
 
@@ -180,7 +166,6 @@ impl Aim {
             rank: Rank::default(),
             fills: Some(of.questions()),
             made: of.made.len(),
-            asks: None,
         }
     }
 
@@ -518,6 +503,8 @@ pub struct Explorer<'s> {
     /// How many requests differ in no more than their queries, headers and bodies, by the rest: see `is_another`.
     pub(crate) asked_of: HashMap<Name, u32>,
     spent: u64,
+    /// How much of it the visit's pictures were.
+    painted: u64,
     /// How many arms a text has led to that ran, or waited, with their answers given.
     marked: u32,
     /// The work of all turns, and how far trails were walked in them.
@@ -691,6 +678,7 @@ impl<'s> Explorer<'s> {
             idles: None,
             asked_of: HashMap::new(),
             spent: 0,
+            painted: 0,
             worked: 0,
             walked: 0,
             marked: 0,
@@ -820,6 +808,11 @@ impl<'s> Explorer<'s> {
         self.spent
     }
 
+    /// The work of its paths in the last turn, which is the same however much of a picture is painted anew.
+    pub fn of_paths(&self) -> u64 {
+        self.spent - self.painted
+    }
+
     /// What the last turn cost, as units of work: what it did, and what each turn takes beside that.
     pub fn price(&self) -> u64 {
         self.spent + if self.begun.path.is_none() { BESIDE } else { 0 }
@@ -858,12 +851,11 @@ impl<'s> Explorer<'s> {
 
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
+        (self.spent, self.painted) = (0, 0);
         if self.is_full() {
-            self.spent = 0;
             return Waits::Full;
         }
         if self.begun.is_outside {
-            self.spent = 0;
             return Waits::Answers;
         }
         let next = match self.begun.path.take() {
@@ -976,11 +968,8 @@ impl<'s> Explorer<'s> {
     }
 
     fn is_done(&self, aim: Option<&Aim>) -> bool {
-        let Some(aim) = aim else {
-            return false;
-        };
-        aim.attack.as_ref().is_some_and(|of| self.is_moot(of))
-            || aim.asks.is_some_and(|of| self.attacks_on.is_moot(&of))
+        let attack = aim.and_then(|aim| aim.attack.as_ref());
+        attack.is_some_and(|attack| self.is_moot(attack))
     }
 
     /// Puts a search where it waits.
@@ -1069,10 +1058,6 @@ impl<'s> Explorer<'s> {
     /// What goes on in its place.
     fn given(&mut self, aim: &mut Aim) -> Option<Item> {
         if let Some(attack) = aim.attack.take() {
-            // The longer one stays as it was told.
-            if attack.shorter.is_some() {
-                return None;
-            }
             return Some(Item::Attack(attack.next(false).into()));
         }
         let arm = aim.arm.take()?;
@@ -1579,7 +1564,9 @@ impl<'s> Explorer<'s> {
                 true => self.paints(work),
                 false => Poll::Ready(()),
             };
-            counted += work.charged() - before;
+            let of_picture = work.charged() - before;
+            counted += of_picture;
+            self.painted += of_picture;
             let rest = match painted {
                 Poll::Pending => Rest::Quantum,
                 Poll::Ready(()) => self.pages.run(&mut self.world, work),
@@ -2332,7 +2319,6 @@ impl<'s> Explorer<'s> {
             rank,
             question: from.questions(),
             made: from.made.len(),
-            asks: None,
             before: from.answers().clone(),
             answer,
             free: from.given() == 0,

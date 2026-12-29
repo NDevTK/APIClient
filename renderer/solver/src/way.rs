@@ -366,15 +366,6 @@ impl Way {
         self.sources.push(source);
     }
 
-    /// What it found, but for these sources.
-    pub fn texts_but(&self, sources: &[Name]) -> Later {
-        let mut texts = Table::default();
-        for of in self.read().filter(|of| !sources.contains(&of.name)) {
-            texts.set(of.name.0, of.held.clone());
-        }
-        Later::of(texts)
-    }
-
     /// What it found and is to find, for one that is to do the same again.
     pub fn all_texts(&self) -> Later {
         let found = self.sources.texts();

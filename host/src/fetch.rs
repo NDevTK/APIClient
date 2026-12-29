@@ -1696,6 +1696,7 @@ impl ZoneFetch {
         self.cache.forgets(is_at);
         self.record.forgets(|act| is_at(&act.request.url));
         self.preflights = PreflightCache::new();
+        self.server_auth.forgets(is_at);
         let is_its = |(_, of): &(usize, &RefusedRequest)| is_at(&of.url);
         let its: BTreeSet<usize> = { self.refused.iter().enumerate() }
             .filter(is_its)

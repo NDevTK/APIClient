@@ -268,7 +268,7 @@ fn the_password() {
             sets(&mut store, "evil.test", b"BREAK=1");
         }
         assert_eq!(header(&mut store, "bank.test"), own);
-        store.closes("bank.test", false);
+        assert_eq!(store.closes("bank.test", false), Ok(()));
         assert_eq!(header(&mut store, "bank.test"), "");
         let sites = store.lists().expect("an answer");
         let of = |site: &str| sites.iter().find(|of| &*of.site == site);
@@ -284,7 +284,7 @@ fn the_password() {
         assert_eq!(header(&mut store, "other.test"), "o=1");
         assert_eq!(store.opens("bank.test", key(1)), Ok(true));
         assert_eq!(header(&mut store, "bank.test"), "login=kept-secret");
-        store.closes("bank.test", true);
+        assert_eq!(store.closes("bank.test", true), Ok(()));
         store.ends();
         drop(store);
         let mut store = profile.store(&[SWITCH], false);

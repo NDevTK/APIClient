@@ -123,6 +123,7 @@ use crate::zoom_levels::{ZoomLevels, Zooms};
 
 mod clients;
 mod databases;
+mod locks;
 mod posts;
 mod workers;
 
@@ -148,9 +149,11 @@ enum Then {
         address: String,
         suggested: String,
         origin: Origin,
+        /// The hosts of the page's sites.
+        sites: Vec<String>,
     },
     /// The icon at this address, for a tab.
-    Icon(TabId, String),
+    Icon(TabId, String, Option<Root>),
     /// A script that a job of the service workers asked for.
     WorkerScript(Box<service_workers::Asks>),
     /// One that a new service worker imports.
@@ -502,6 +505,7 @@ pub struct Session {
     listing: Option<Receiver<Lists>>,
     keeps: HashMap<u64, (solving::Owed, String)>,
     databases: databases::All,
+    locks: locks::All,
     /// What the disk was asked for of these, by the numbers of `sites`.
     on_disk: HashMap<u64, databases::OnDisk>,
     serving: workers::Serving,
@@ -931,6 +935,7 @@ impl Session {
             listing: None,
             keeps: HashMap::new(),
             databases: databases::All::new(),
+            locks: locks::All::default(),
             on_disk: HashMap::new(),
             serving: workers::Serving::default(),
             zooms,
@@ -1986,7 +1991,7 @@ impl Session {
             Some((page, _)) if !self.may_keep(page, &response.url_list[0]) => {
                 self.lets_go(response.stream);
             }
-            _ => self.keeps(response, ""),
+            _ => self.keeps(response, "", self.sites_of(page.map(|(page, _)| page))),
         }
         // A window that a page opened for it shows nothing else.
         if is_pages && is_empty && count > 1 {
@@ -2019,9 +2024,8 @@ impl Session {
                 cfg!(windows),
             );
             self.are_changed();
-            return self
-                .downloads
-                .begins(&name, Some(body.len() as u64), body, From::Nobody);
+            let of = (&name[..], self.sites_of(Some(page)));
+            return (self.downloads).begins(of, Some(body.len() as u64), body, From::Nobody);
         }
         let url = Url::parse(&address, None);
         let url = url.filter(|url| matches!(url.scheme(), "http" | "https"));
@@ -2041,19 +2045,25 @@ impl Session {
             address,
             suggested: suggested.to_owned(),
             origin,
+            sites: self.sites_of(Some(page)),
         };
         self.waiting.insert(fetch, then);
     }
 
     /// This came of such a link. What it calls the file counts where that is of its own origin.
-    fn keeps_answer(&mut self, address: &str, suggested: &str, origin: &Origin, outcome: Outcome) {
+    fn keeps_answer(
+        &mut self,
+        (address, sites): (&str, Vec<String>),
+        (suggested, origin): (&str, &Origin),
+        outcome: Outcome,
+    ) {
         self.are_changed();
         let why = match visit::response(address, outcome) {
             Ok(response) if (200..300).contains(&response.status) && response.status != 204 => {
                 let url = response.url_list.last().expect("a response has an address");
                 let is_own = origin_of_url(&Url::parse(url, None).expect("the zone asked for it"))
                     == *origin;
-                return self.keeps(response, if is_own { suggested } else { "" });
+                return self.keeps(response, if is_own { suggested } else { "" }, sites);
             }
             Ok(response) => {
                 self.lets_go(response.stream);
@@ -2065,10 +2075,20 @@ impl Session {
                 "another site asked for it, and you isolated this one".to_owned()
             }
         };
-        self.downloads.fails(address, &why);
+        self.downloads.fails((address, sites), &why);
     }
 
-    fn keeps(&mut self, response: Response, suggested: &str) {
+    /// The hosts of the sites of a page: its own, and that of the page around it.
+    fn sites_of(&self, page: Option<solving::PageId>) -> Vec<String> {
+        let page = page.map(|page| (page, solving::DOCUMENT));
+        let own = page.and_then(|(page, _)| self.solving.own_site(page));
+        let around = page.and_then(|root| self.solving.site(root));
+        let all = own.into_iter().chain(around);
+        all.filter_map(|of| of.host().map(str::to_owned)).collect()
+    }
+
+    /// `sites`: those of the page that it is kept from.
+    fn keeps(&mut self, response: Response, suggested: &str, mut sites: Vec<String>) {
         let url = response.url_list.last().expect("a response has an address");
         let url = Url::parse(url, None).expect("the zone asked for it");
         let disposition = get(&response.headers, "Content-Disposition");
@@ -2088,7 +2108,8 @@ impl Session {
             json_object!("url": url.as_str(), "name": &name)
         );
         let from = response.stream.map_or(From::Nobody, From::Stream);
-        self.downloads.begins(&name, whole, response.body, from);
+        sites.extend(site::host(&url).map(str::to_owned));
+        (self.downloads).begins((&name, sites), whole, response.body, from);
         self.are_changed();
     }
 
@@ -2113,7 +2134,7 @@ impl Session {
     fn downloads_go_on(&mut self) {
         for (page, response) in self.solving.kept() {
             match self.may_keep(page, &response.url_list[0]) {
-                true => self.keeps(response, ""),
+                true => self.keeps(response, "", self.sites_of(Some(page))),
                 false => self.lets_go(response.stream),
             }
         }
@@ -2123,9 +2144,11 @@ impl Session {
                 continue;
             }
             self.are_changed();
-            self.downloads.saves(root, &piece);
+            let sites = self.sites_of(Some(root.0));
+            self.downloads.saves((root, sites), &piece);
         }
-        let Some(wrote) = self.downloads.goes_on() else {
+        let protected = &self.zone.protected;
+        let Some(wrote) = self.downloads.goes_on(|of| protected.is_locked(of)) else {
             return;
         };
         self.are_changed();
@@ -2243,6 +2266,7 @@ impl Session {
                 length: document.length,
                 is_anew: self.tabs[tab].is_anew,
                 is_for_own_site: document.is_for_own_site,
+                is_unstored: document.is_unstored,
                 reached: document.reached,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
@@ -3485,6 +3509,14 @@ impl Session {
                     self.asks_workers(owed, (key, document), does);
                     continue;
                 }
+                solving::Asks::Weighs => {
+                    self.asks_weight(owed, key);
+                    continue;
+                }
+                solving::Asks::Locks(does) => {
+                    self.asks_lock(owed, key, does);
+                    continue;
+                }
                 solving::Asks::Databases(does) => {
                     self.asks_database(owed, key, does);
                     continue;
@@ -3526,7 +3558,8 @@ impl Session {
                 }
                 answer @ (Answer::Databases(number, _)
                 | Answer::Database(number, _)
-                | Answer::Committed(number, _)) => {
+                | Answer::Committed(number, _)
+                | Answer::Weighs(number, _)) => {
                     self.disk_said(number, answer);
                     continue;
                 }
@@ -4189,7 +4222,8 @@ impl Session {
         let request = tab_icon::request(&address, document);
         let site = Some(Site::of_origin(document.origin()));
         let fetch = self.zone.begin(&mut self.net, request, site);
-        self.waiting.insert(fetch, Then::Icon(tab, address));
+        let of = self.tabs[tab].solved;
+        self.waiting.insert(fetch, Then::Icon(tab, address, of));
     }
 
     /// The page asks for another document in its place (HTML §7.4.2.2 Beginning navigation).
@@ -5095,8 +5129,14 @@ impl Session {
                     address,
                     suggested,
                     origin,
-                } => self.keeps_answer(&address, &suggested, &origin, outcome),
-                Then::Icon(tab, address) => {
+                    sites,
+                } => self.keeps_answer((&address, sites), (&suggested, &origin), outcome),
+                Then::Icon(tab, address, of) => {
+                    if let (Outcome::Response(icon), Some(of)) = (&outcome, of)
+                        && visit::is_unstored(&icon.headers)
+                    {
+                        self.solving.had_unstored(of);
+                    }
                     if let Some(tab) = self.tabs.get_mut(tab) {
                         tab.icon.came(address, &outcome);
                     }
@@ -5164,6 +5204,7 @@ impl Session {
                 }
             }
             self.databases_leave();
+            self.locks_leave();
             self.caches_go_on();
             self.hears_listed();
             let mut zone = solving::Zone {
@@ -5634,7 +5675,6 @@ impl Session {
                 }
             }
             PersonAct::Closes => self.window_closes(at),
-            PersonAct::Away => self.locks_all(),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
             PersonAct::Texts(asked) => view.text_pages[asked.whose as usize].asks(asked),

@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, channel as answers};
 use std::time::Instant;
 
 use apiclient_messages::cookies::PART;
-use apiclient_messages::locks::{Answers, Asks, Cost, Keys};
+use apiclient_messages::password::{Answers, Asks, Cost, Keys};
 use apiclient_sandbox::pump::Waker;
 use apiclient_sandbox::{
     END_GRACE, Priority, Role, Sandboxed, Spec, channel, ended_record, lockdown, process_record,

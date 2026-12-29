@@ -113,16 +113,6 @@ impl Stand {
         }
     }
 
-    /// A path that has yet to begin.
-    pub fn new(way: Way) -> Stand {
-        Stand {
-            root: None,
-            way,
-            replay: None,
-            owed: 0,
-        }
-    }
-
     /// The path `of` as it was when it read the source first, `way`, where it finds this text, and in others what it held.
     pub fn behind(way: &Way, of: &Way, source: Name, held: Text) -> Stand {
         let mut start = way.start(Later::behind(&Way::default(), of, source, held));

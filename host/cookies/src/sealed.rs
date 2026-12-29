@@ -30,7 +30,7 @@ impl Drawn {
         Drawn { from, count: 0 }
     }
 
-    pub fn next<const N: usize>(&mut self) -> [u8; N] {
+    pub fn bytes<const N: usize>(&mut self) -> [u8; N] {
         self.count += 1;
         let mut out = [0; N];
         let count = self.count.to_le_bytes();
@@ -40,7 +40,7 @@ impl Drawn {
 }
 
 fn seals(drawn: &mut Drawn, key: &Key, what: &[u8], value: &impl Field) -> Vec<u8> {
-    let nonce: [u8; AEAD_NONCE_SIZE] = drawn.next();
+    let nonce: [u8; AEAD_NONCE_SIZE] = drawn.bytes();
     let mut text = Vec::new();
     value.write(&mut text);
     [&nonce[..], &gcm(key).seal_vec(&nonce, what, &text)].concat()
@@ -113,7 +113,7 @@ pub fn write<'l>(
     cookies: &Cookies,
     locked: impl Iterator<Item = &'l Locked>,
 ) -> Option<Vec<u8>> {
-    let own: Key = drawn.next();
+    let own: Key = drawn.bytes();
     let entry = Entry {
         site: None,
         lock: OPEN,
