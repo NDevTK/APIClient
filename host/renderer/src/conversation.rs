@@ -158,6 +158,7 @@ enum Asks {
 fn names_what_it_has(frame: &Frame) -> bool {
     let Frame {
         scrollers,
+        stickies,
         layers,
         tiles,
         backdrops,
@@ -181,13 +182,23 @@ fn names_what_it_has(frame: &Frame) -> bool {
         map: _,
         ground: _,
     } = frame;
-    // Each is moved by one that is before it, so that no two move each other.
-    let stands = |on: &Ground, before: usize| match on {
-        Ground::Window | Ground::Page => true,
+    // Each is moved by one that is before it, or by what sticks in one that is, so that no two move each other.
+    let is_scroller = |on: &Ground, before: usize| match on {
+        Ground::Page => true,
         Ground::Scroller { at } => (*at as usize) < before,
+        Ground::Window | Ground::Sticky { .. } => false,
+    };
+    let stands = |on: &Ground, before: usize| match on {
+        Ground::Window => true,
+        Ground::Sticky { at } => {
+            let own = stickies.get(*at as usize);
+            own.is_some_and(|own| is_scroller(&own.on, before))
+        }
+        on => is_scroller(on, before),
     };
     let is_layer = |of: u32| (of as usize) < layers.len();
     (scrollers.iter().enumerate()).all(|(at, of)| stands(&of.on, at))
+        && stickies.iter().all(|of| is_scroller(&of.on, scrollers.len()))
         && layers.iter().all(|of| stands(&of.on, scrollers.len()))
         && (tiles.iter()).all(|of| (of.place as usize) < TILES && is_layer(of.layer))
         && backdrops.iter().all(|of| is_layer(of.layer))
@@ -821,7 +832,9 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use apiclient_messages::picture::{Area, Layer, Number, Tile, Wanted};
+    use apiclient_messages::picture::{
+        Area, Cut, Held, Layer, Number, Scroller, Sticky, Tile, Wanted,
+    };
     use apiclient_messages::sockets::{Hears, Says};
     use apiclient_messages::streams::{Ends, Wants};
     use apiclient_messages::visit::{Owner, Size, Zoom};
@@ -1083,6 +1096,45 @@ mod tests {
         }
     }
 
+    /// A frame with a box that scrolls in one that sticks to it.
+    fn circles() -> ToHost {
+        let mut said = drawn(1, 1, 0);
+        let ToHost::Drawn { frame, .. } = &mut said else {
+            unreachable!("it was just made");
+        };
+        let area = Area {
+            left: 0,
+            top: 0,
+            right: 1,
+            bottom: 1,
+        };
+        let scroller = Scroller {
+            number: 0,
+            on: Ground::Sticky { at: 0 },
+            port: area.clone(),
+            cut: Cut {
+                area,
+                corners: [Number(0.0); 4],
+            },
+            width: 1,
+            height: 1,
+            left: 0,
+            top: 0,
+        };
+        let held = Held {
+            end: None,
+            start: None,
+        };
+        let sticky = Sticky {
+            on: Ground::Scroller { at: 0 },
+            across: held.clone(),
+            down: held,
+        };
+        frame.scrollers = List::new(vec![scroller]).expect("one");
+        frame.stickies = List::new(vec![sticky]).expect("one");
+        said
+    }
+
     fn drawn(document: u32, number: u32, place: u32) -> ToHost {
         let tile = Tile {
             place,
@@ -1109,6 +1161,7 @@ mod tests {
             thumb: 0,
             track: 0,
             scrollers: List::new(Vec::new()).expect("none"),
+            stickies: List::new(Vec::new()).expect("none"),
             layers: List::new(vec![layer]).expect("one"),
             tiles: List::new(vec![tile]).unwrap(),
             backdrops: List::new(Vec::new()).unwrap(),
@@ -1448,6 +1501,8 @@ mod tests {
             (vec![drawn(1, 0, 0)], Broken::Frame(0)),
             (vec![drawn(1, 2, 0)], Broken::Frame(2)),
             (vec![drawn(1, 1, TILES as u32)], Broken::Frame(1)),
+            // No two of its grounds are on each other.
+            (vec![circles()], Broken::Frame(1)),
             (
                 vec![drawn(1, 1, 0), drawn(1, 2, 0), drawn(1, 3, 0)],
                 Broken::Frame(3),

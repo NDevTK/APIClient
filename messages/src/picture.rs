@@ -23,6 +23,8 @@ pub const LAYERS: u32 = 32;
 /// How many boxes that scroll a frame has layers for at most. A placeholder, measured on no real site: what a page has beyond them is drawn
 /// with what is around it, so that a scroll of it takes longer and nothing of it is missing.
 pub const SCROLLERS: usize = 16;
+/// The same of boxes that stick.
+pub const STICKIES: usize = 16;
 /// How much the window puts together for a picture at most, so many times the pixels that it shows of the page: the thread that does it has
 /// the close button too. Both sides count by `covers`: a renderer has fewer layers before a page would go beyond it, by which that page is
 /// slower and shows the same, and the zone leaves out what one that lies has above it. A placeholder as `SCROLLERS` is.
@@ -88,6 +90,8 @@ record! {
         pub ground: u32,
         /// The boxes that have layers of their own, each behind the one that it is in.
         pub scrollers: List<Scroller, SCROLLERS>,
+        /// What sticks and has layers of its own.
+        pub stickies: List<Sticky, STICKIES>,
         /// From below. The window puts them together, each from its own tiles.
         pub layers: List<Layer, { LAYERS as usize }>,
         /// Those that are seen as one thing, none of which has another in it.
@@ -139,6 +143,8 @@ choice! {
         Page = 1,
         /// By its place among the frame's.
         Scroller { at: u32, } = 2,
+        /// The same. What is on it has its places as if it did not stick.
+        Sticky { at: u32, } = 3,
     }
 }
 
@@ -174,6 +180,53 @@ record! {
         pub height: u32,
         pub left: u32,
         pub top: u32,
+    }
+}
+
+record! {
+    /// css-position-3 §3.4 Scroll Position of Sticky Positioned Boxes: what is moved by as much as the page or the box is scrolled that it is in.
+    pub struct Sticky {
+        /// The page or a scroller.
+        pub on: Ground,
+        pub across: Held,
+        pub down: Held,
+    }
+}
+
+record! {
+    /// What holds it along an axis: for an inset of its end and of its start how far it would have to be moved to be inside of that, where nothing is
+    /// scrolled, and how far it may be. The first is more by as much as is scrolled.
+    pub struct Held {
+        pub end: Option<[Number; 2]>,
+        pub start: Option<[Number; 2]>,
+    }
+}
+
+impl Held {
+    /// How many pixels it is moved, as `renderer_layout::place::Held` has it.
+    pub fn moved(&self, scrolled: f64) -> f64 {
+        let of = |of: &[Number; 2]| of.map(|of| f64::from(of.0));
+        let back = self.end.as_ref().map(of);
+        let back = back.map_or(0.0, |[over, room]| {
+            (over + scrolled).min(0.0).max(room.min(0.0))
+        });
+        let on = self.start.as_ref().map(of);
+        let on = on.map_or(0.0, |[over, room]| {
+            (over + scrolled - back)
+                .max(0.0)
+                .min((room - back).max(0.0))
+        });
+        // The nearest, of two the greater.
+        (back + on + 0.5).floor()
+    }
+
+    /// How far it is moved at the least and at the most.
+    pub fn reach(&self) -> [f64; 2] {
+        let room = |of: &Option<[Number; 2]>| of.map_or(0.0, |[_, room]| f64::from(room.0));
+        [
+            room(&self.end).min(0.0).floor(),
+            room(&self.start).max(0.0).ceil(),
+        ]
     }
 }
 

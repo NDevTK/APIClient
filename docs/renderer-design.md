@@ -290,8 +290,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **The renderer rasters.** Threads, one less than there are processors and four at most, read a finished display list and draw it into
   tiles of shared memory: first the tiles that are seen, with a row of them above and below, and the others for a frame of their own if the
   page has no other picture by then. They begin before the process seals itself, and the solver's renderer has none. `Drawn` names the
-  tiles, by layers from below, each with what moves it: the page, the window, or a box of the page that scrolls, which has a place, a part of it
-  that is seen, with round corners, and an offset. A layer of its own has what is fixed, what is in such a box, and an element whose transform or
+  tiles, by layers from below, each with what moves it: the page, the window, a box of the page that scrolls, which has a place, a part of it
+  that is seen, with round corners, and an offset, or a box that sticks to one of these, which has how far it may be moved and from where on
+  (`Sticky`). A layer of its own has what is fixed, what is in such a box, and an element whose transform or
   opacity is animated; what else is painted goes with what is below it, unless something between them may lie over it. The host moves a layer by
   whole pixels, cuts it, lets it be seen by its opacity, and filters what is below it where the frame says so (filter-effects-2 §2.1), and
   nothing more: what turns, is scaled or stands in 3D the renderer draws into its tiles. So no list crosses the edge, no renderer's matrix is
