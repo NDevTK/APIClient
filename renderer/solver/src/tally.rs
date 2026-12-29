@@ -91,7 +91,7 @@ pub(crate) struct Tally(HashMap<(bool, u32), [Brought; STAGES]>);
 
 /// Whether the first turns of a call of that kind are one stage: see `WHOLE`.
 fn is_whole(kind: usize) -> bool {
-    kind == IN_PLACE || kind >= READS
+    kind == IN_PLACE || (NAMES..READS_OF).contains(&kind)
 }
 
 impl Stage {
@@ -152,7 +152,7 @@ impl Tally {
             kind == IN_PLACE || names.contains(&kind) && (kind - NAMES).is_multiple_of(2);
         let calls = if is_likely { LIKELY } else { 1.0 };
         let like = match kind.checked_sub(READS_OF) {
-            Some(of) => self.value(Stage::of(READS + of % 2, false, 0)) * TURN * f64::from(WHOLE),
+            Some(of) => self.value(Stage::of(READS + of % 2, false, 0)) * TURN,
             None => calls,
         };
         let (mut requests, mut work, mut most) = (like, 0.0, 0.0);
