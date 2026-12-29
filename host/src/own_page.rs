@@ -142,6 +142,10 @@ impl OwnPage {
         let page = self.page.expect("it is ready");
         let mut all = Vec::new();
         for (of, new) in parts {
+            debug_assert!(
+                new.iter().all(|of| is_one(of)),
+                "each is one element: {new:?}"
+            );
             let given = self.given.iter_mut().find(|(own, _)| *own == of);
             let old = match given {
                 Some((_, old)) => std::mem::take(old),
@@ -160,6 +164,12 @@ impl OwnPage {
         if !content.edits.is_empty() || !seen.is_empty() {
             solving.fill(page, &content);
         }
+    }
+
+    /// Its body holds this and nothing else: elements that go together, as one, since `fill` counts by elements.
+    pub fn fill_whole(&mut self, solving: &mut Solving, markup: &str) {
+        let whole = format!("<div>{markup}</div>");
+        self.fill(solving, vec![("", vec![whole])], "");
     }
 
     /// The person did what a link is followed by.
@@ -255,6 +265,38 @@ const POLICY: &str = "sandbox allow-same-origin allow-top-navigation";
 const EDITS: usize = 1 << 12;
 /// So many bytes of markup are in one edit, and what of one element goes beyond that.
 const MARKUP: usize = 1 << 20;
+
+/// Whether the zone wrote one element there, and nothing beside it.
+fn is_one(markup: &str) -> bool {
+    const EMPTY: [&str; 5] = ["br", "hr", "img", "input", "wbr"];
+    let (mut depth, mut rest) = (0, markup);
+    while let Some(tag) = rest.strip_prefix('<') {
+        let mut quote = None;
+        let ends = tag.char_indices().find(|(_, of)| {
+            match quote {
+                None if matches!(of, '"' | '\'') => quote = Some(*of),
+                Some(open) if open == *of => quote = None,
+                _ => {}
+            }
+            quote.is_none() && *of == '>'
+        });
+        let Some((end, _)) = ends else {
+            return false;
+        };
+        let name = tag[..end].split([' ', '/']).next().unwrap_or_default();
+        if tag.starts_with('/') {
+            depth -= 1;
+        } else if !EMPTY.contains(&name) && !tag[..end].ends_with('/') {
+            depth += 1;
+        }
+        rest = &tag[end + 1..];
+        if depth == 0 {
+            return rest.is_empty();
+        }
+        rest = &rest[rest.find('<').unwrap_or(rest.len())..];
+    }
+    false
+}
 
 /// By what an element that holds the old ones comes to hold the new ones. What both have in the same order stays, but for some of what stands
 /// elsewhere now.
@@ -399,6 +441,27 @@ mod tests {
     use super::*;
     use apiclient_messages::Bytes;
     use apiclient_messages::visit::How;
+
+    #[test]
+    fn elements_beside_one_another_are_not_one() {
+        for one in [
+            "<p>a</p>",
+            "<div class='a>b'><br>a<i/><b>c</b></div>",
+            "<hr>",
+        ] {
+            assert!(is_one(one), "{one}");
+        }
+        for other in [
+            "",
+            "a",
+            "<p>a</p><p>b</p>",
+            "<p>a</p>b",
+            "<p>a",
+            "<h1>a</h1><div></div>",
+        ] {
+            assert!(!is_one(other), "{other}");
+        }
+    }
 
     /// Whatever stood there, the edits lead to what is to stand there, and what is in both in the same order is not written again.
     #[test]

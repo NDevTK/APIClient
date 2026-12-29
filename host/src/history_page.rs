@@ -113,7 +113,7 @@ impl HistoryPage {
             self.given = self.late.take().expect("just seen");
             self.count += 1;
             let markup = self.given.body.replace(MARK, &self.count.to_string());
-            self.own.fill(solving, vec![("", vec![markup])], "");
+            self.own.fill_whole(solving, &markup);
         }
     }
 
