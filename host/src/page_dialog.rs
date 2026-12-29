@@ -195,8 +195,37 @@ pub fn waits(frame: Option<(&str, &str)>) -> Shown {
     }
 }
 
-/// What a site may have by the person's word, which they can take back, and whether it is isolated, which the one row turns on and off.
-pub fn of_site(origin: &PermittedOrigin, may_read: Permitted, site: (&Site, bool)) -> Shown {
+/// What the person turns on and off for a site, each by a row of its box.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SiteRow {
+    /// See `isolation`.
+    Isolated,
+}
+
+impl SiteRow {
+    fn name(self, site: &Site) -> String {
+        match self {
+            SiteRow::Isolated => format!("Isolate {site} and all below it"),
+        }
+    }
+
+    /// What it is for the person that it is on, or not.
+    fn says(self, is_on: bool) -> &'static str {
+        match (self, is_on) {
+            (SiteRow::Isolated, true) => {
+                "No other site can open it, show it or ask it for anything. Its open pages begin anew once you close this."
+            }
+            (SiteRow::Isolated, false) => "Other sites can open it and ask it for things as you.",
+        }
+    }
+}
+
+/// What a site may have by the person's word, which they can take back, and its rows, each with whether it is on.
+pub fn of_site(
+    origin: &PermittedOrigin,
+    may_read: Permitted,
+    (site, rows): (&Site, &[(SiteRow, bool)]),
+) -> Shown {
     let (said, can_ask) = match may_read {
         Permitted::Allowed => ("It may see the text that you copied.", true),
         Permitted::Blocked => ("It may not see the text that you copied.", true),
@@ -205,26 +234,21 @@ pub fn of_site(origin: &PermittedOrigin, may_read: Permitted, site: (&Site, bool
             false,
         ),
     };
-    let (site, is_on) = site;
-    let walls = match is_on {
-        true => {
-            "No other site can open it, show it or ask it for anything. Its open pages begin anew once you close this."
-        }
-        false => "Other sites can open it and ask it for things as you.",
-    };
     let (ok, cancel) = match can_ask {
         true => ("Ask again", Some("Close".into())),
         false => ("Close", None),
     };
-    let row = Row {
-        name: format!("Isolate {site} and all below it"),
+    let row = |(row, is_on): &(SiteRow, bool)| Row {
+        name: row.name(site),
         note: String::new(),
         sign: None,
-        mark: Some(is_on),
+        mark: Some(*is_on),
     };
+    let says = rows.iter().map(|(row, is_on)| row.says(*is_on));
+    let said: Vec<&str> = [said].into_iter().chain(says).collect();
     Shown {
         title: "This site".to_owned(),
-        said: format!("{origin}\n{said}\n{walls}"),
+        said: format!("{origin}\n{}", said.join("\n")),
         ok: ok.into(),
         cancel,
         is_question: false,
@@ -232,7 +256,7 @@ pub fn of_site(origin: &PermittedOrigin, may_read: Permitted, site: (&Site, bool
         fields: Vec::new(),
         at: 0,
         rows: Some(Rows {
-            all: vec![row],
+            all: rows.iter().map(row).collect(),
             at: 0,
             first: 0,
             other: None,
