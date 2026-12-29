@@ -137,9 +137,9 @@ async function drives({ opens, does, names }) {
       await does(step);
       await nap(250);
       for (const end = Date.now() + LATE; said.length === count && Date.now() < end;) await nap(50);
-      // Of a drag that is under way its source hears the end.
+      // Of a drag that is under way its source hears the end, but for one that is gone, since its tab took the link.
       const has = (kind) => said.some(([, line]) => line.split(' ')[1] === kind);
-      if (step === 'UP' && has('drag')) {
+      if (step === 'UP' && has('drag') && name !== 'link_to_tab') {
         for (const end = Date.now() + ENDS; !has('dragend') && Date.now() < end;) await nap(100);
         if (!has('dragend')) said.push([Date.now(), `page: no dragend within ${ENDS / 1000} s of the button`, at]);
       }

@@ -18,7 +18,7 @@ const COLORS = { open: '00c800', in: 'c80000', none: '0000c8' };
 const server = createServer((req, res) => {
   if (req.url === '/favicon.ico') { res.writeHead(404); return res.end(); }
   const { authorization } = req.headers, is = authorization === RIGHT;
-  heard.push(`${req.url} ${authorization ? Buffer.from(authorization.slice(6), 'base64') : '-'}`);
+  notes(`SERVER ${req.url}`); heard.push(`${req.url} ${authorization ? Buffer.from(authorization.slice(6), 'base64') : '-'}`);
   const page = (name, rest = '') => `<!doctype html><title>${name}</title><body style="margin:0;background:#${COLORS[name]}">${rest}`;
   const asks = req.url.startsWith('/in/') || req.url.startsWith('/other/');
   const realm = req.url.startsWith('/in/') ? 'r' : 'another';
@@ -34,7 +34,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 
 const rows = [], at = (path) => go(`127.0.0.1:${port}${path}`);
-const { put, picture, text, close } = panelWindow(args.host, `http://127.0.0.1:${port}/`, ['--disable-solver']);
+const { put, picture, text, close, log, notes } = panelWindow(args.host, `http://127.0.0.1:${port}/`, ['--disable-solver']);
 const dark = (of) => of.replace(/../g, (side) => (parseInt(side, 16) >> 1).toString(16).padStart(2, '0'));
 /** Does this, and waits until the page is of the colour that it is to have, a dark one while the window asks, behind so many of the server's requests. */
 async function step(what, acts, page, asks, count) {
@@ -72,4 +72,5 @@ rows.push(['what the server heard', heard.join() === wanted.join(), heard.join('
 rows.push(['no log has the password', !/bWU6/.test(text()), '']);
 rows.push(['the host ends', !crash && /@PROFILERELEASED/.test(text()), crash]);
 if (args.log) writeFileSync(args.log, text());
+if (!rows.every((r) => r[1])) console.log(log.slice(-160).join('\n'));
 report(rows);

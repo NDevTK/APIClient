@@ -85,6 +85,9 @@ function build(args, copies, to = OUT, env = {}) {
   return { paths, revision };
 }
 
+/* Whether something was built here with debug assertions, so that a driver takes no build of all that it stands on. */
+export const hasBuild = () => existsSync(join(TARGET, "debug"));
+
 /* A driver of the tests, the example or the binary `name` of the host's package `pkg`, built with debug assertions armed. `env`
    adds what the package's build script reads. Each answers the driver's path. */
 export const hostExample = (pkg, name, env) =>

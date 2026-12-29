@@ -1,5 +1,4 @@
-//! Windows with no screen, for a test: `run` at the `Shell` boundary by what a person does, in a script that only who starts the process names.
-//! It has one act a line, but for blank lines and those that begin with `#`:
+//! Windows with no screen, for a test: `run` at the `Shell` boundary by what a person does, by a script that only who starts the process names. A line is an act:
 //!   window <number> | resize <width> <height>   what follows is for the one opened as that, from 1, once it is there | its inner area, in pixels
 //!   fills <width> <height> <ms> | wait <ms>   one that gets the whole screen is so large, and takes so long to and from that | nothing
 //!   move <x> <y> | carries [<form> <data>]... | fall   the pointer, in window pixels, be it outside with a button held | has these from outside, or none | lets go
