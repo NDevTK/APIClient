@@ -93,7 +93,8 @@ pub fn latched(mem: &Mem, document: Ref<Node>, turned: Turned) -> Option<Ref<Nod
     let of = of(mem, document)?;
     let is_far = turned.place.is_some_and(|[left, top]| {
         let [from_left, from_top] = of.latched_from;
-        (left - from_left).hypot(top - from_top) > SLOP
+        let (x, y) = (left - from_left, top - from_top);
+        x * x + y * y > SLOP * SLOP
     });
     let is_on = !is_far && turned.at - of.latched_last < PAUSE;
     let is_whole = |r: &Ref<Node>| *r == document || is_there(mem, document, *r).is_some();
