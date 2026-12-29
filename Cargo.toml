@@ -3,40 +3,7 @@
 # for every program and test. A crate reaches what its own dependencies name and nothing else: no crate of host/'s zone names one of
 # renderer/, and none of renderer/ names one of host/. The fuzzers are workspaces of their own, for the library that drives them.
 [workspace]
-members = [
-    "cookies",
-    "crypto",
-    "csp",
-    "encoding",
-    "fonts",
-    "host",
-    "host/check",
-    "host/compression",
-    "host/cookies",
-    "host/seal",
-    "host/fonts",
-    "host/images",
-    "host/modules/*",
-    "host/net",
-    "host/net_process",
-    "host/net_stack",
-    "host/renderer",
-    "host/sandbox",
-    "host/view",
-    "host/window",
-    "host/zone",
-    "audio",
-    "math",
-    "media",
-    "messages",
-    "mime_sniff",
-    "raster",
-    "renderer/*",
-    "renderer_process",
-    "request_headers",
-    "unicode",
-    "url",
-]
+members = ["renderer/heap"]
 exclude = ["host/net_stack/fuzz", "host/renderer/fuzz"]
 resolver = "3"
 
@@ -44,66 +11,6 @@ resolver = "3"
 version = "0.0.0"
 edition = "2024"
 publish = false
-
-[workspace.dependencies]
-apiclient-check = { path = "host/check" }
-apiclient-compression = { path = "host/compression" }
-apiclient-cookies = { path = "host/cookies" }
-apiclient-seal = { path = "host/seal" }
-apiclient-fonts = { path = "host/fonts" }
-apiclient-images = { path = "host/images" }
-apiclient-messages = { path = "messages" }
-apiclient-net = { path = "host/net" }
-apiclient-net-stack = { path = "host/net_stack" }
-apiclient-renderer = { path = "host/renderer" }
-apiclient-sandbox = { path = "host/sandbox" }
-apiclient-view = { path = "host/view" }
-apiclient-window = { path = "host/window" }
-apiclient-zone = { path = "host/zone" }
-cookie_jar = { path = "host/modules/cookie_jar" }
-cookies = { path = "cookies" }
-crypto = { path = "crypto" }
-csp = { path = "csp" }
-encoding = { path = "encoding" }
-fetch_metadata = { path = "host/modules/fetch_metadata" }
-fonts = { path = "fonts" }
-http_cache = { path = "host/modules/http_cache" }
-audio = { path = "audio" }
-math = { path = "math" }
-media = { path = "media" }
-mime_sniff = { path = "mime_sniff" }
-request_headers = { path = "request_headers" }
-public_suffix = { path = "host/modules/public_suffix" }
-raster = { path = "raster" }
-renderer-base = { path = "renderer/base" }
-renderer-compile = { path = "renderer/compile" }
-renderer-content = { path = "renderer/content" }
-renderer-css = { path = "renderer/css" }
-renderer-dom = { path = "renderer/dom" }
-renderer-faces = { path = "renderer/faces" }
-renderer-heap = { path = "renderer/heap" }
-renderer-html = { path = "renderer/html" }
-renderer-wasm = { path = "renderer/wasm" }
-renderer-xml = { path = "renderer/xml" }
-renderer-idl = { path = "renderer/idl" }
-renderer-js = { path = "renderer/js" }
-renderer-layout = { path = "renderer/layout" }
-renderer-locale = { path = "renderer/locale" }
-renderer-temporal = { path = "renderer/temporal" }
-renderer-page = { path = "renderer/page" }
-renderer-canvas = { path = "renderer/canvas" }
-renderer-paint = { path = "renderer/paint" }
-renderer-svg = { path = "renderer/svg" }
-renderer-regexp = { path = "renderer/regexp" }
-renderer-solver = { path = "renderer/solver" }
-renderer-string-domain = { path = "renderer/string_domain" }
-renderer-web = { path = "renderer/web" }
-unicode = { path = "unicode" }
-url = { path = "url" }
-libc = "0.2.191"
-serde_json = "1.0.145"
-# The Windows backend's Win32 bindings.
-windows-sys = "=0.61.2"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
