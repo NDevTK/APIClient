@@ -25,6 +25,7 @@ use renderer_paint::{
 use renderer_web::animation::moving;
 use renderer_web::boxes::{self, View};
 use renderer_web::editing::{composition, frame_selection, text_finder};
+use renderer_web::image::Images;
 use renderer_web::select::Answers;
 use renderer_web::sheets::Styled;
 use renderer_web::{
@@ -258,7 +259,7 @@ impl One {
         let mem = &*mem;
         let store = interpreter.store;
         let frames = mem.get(mem.get(tasks::of(interpreter, mem)).frames);
-        let images = boxes::images(interpreter, mem);
+        let images = Images::of(interpreter, mem);
         // Not the empty one that a frame begins with.
         let is_around =
             || !frames::is_initial(interpreter, mem) && scheme::is_around(interpreter, mem);

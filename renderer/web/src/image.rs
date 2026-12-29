@@ -2,6 +2,7 @@
 //! renderer, whose answer is the size.
 
 use crate::address::{self, Resolved};
+use crate::frames;
 use crate::given::Given;
 use crate::member::{Act, Built, FACTORY, ReadsImage, Thread, does, steps, thread, web};
 use crate::picture_document;
@@ -142,11 +143,24 @@ fn selected(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Selec
     }
 }
 
-/// The "list of available images", the key of an image in it, and what it has of that: its size, or a hole while it is under way, and who
-/// asked for it first.
+/// The "list of available images", the key of an image in it, and what it has of that: its size, or a hole for one that is under way or
+/// failed, and who asked for it first.
 type Listed = (Ref<Map>, Value, Option<(Value, Ref<Request>)>);
 
-fn listed(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value, how: How) -> Listed {
+/// Whose an entry of the list is: that of an image which is there belongs to every document of the origin, and that of a request to the one
+/// that asked, since the next has a policy of its own that the answer goes by.
+#[derive(Clone, Copy)]
+enum Of {
+    All,
+    Document(u32),
+}
+
+fn listed(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    of: Of,
+    (address, how): (Value, How),
+) -> Listed {
     let site = window::site(interpreter, mem);
     let all = match mem.get(site).images.some() {
         Some(all) => all,
@@ -156,16 +170,22 @@ fn listed(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value, how: How
             new
         }
     };
-    let key = text::whole(interpreter.store, mem, address).to_string();
-    let key = Value::name(interpreter.store.name(&key_of(&key, how)).0);
+    let address = text::whole(interpreter.store, mem, address).to_string();
+    let key = Value::name(interpreter.store.name(&key_of(of, &address, how)).0);
     let found = Map::get(interpreter.store, mem, all, key);
     let found = found.map(|entry| (entry.value, request::request(entry.beside)));
     (all, key, found)
 }
 
 /// By what the image of an address is listed that was asked for so.
-fn key_of(address: &str, how: How) -> String {
-    format!("{} {} {address}", how.mode, how.credentials)
+fn key_of(of: Of, address: &str, how: How) -> String {
+    let How {
+        mode, credentials, ..
+    } = how;
+    match of {
+        Of::All => format!("{mode} {credentials} {address}"),
+        Of::Document(number) => format!("{number} {mode} {credentials} {address}"),
+    }
 }
 
 /// The address of a request without its fragment, and that.
@@ -175,18 +195,26 @@ fn parts(store: &Store, mem: &Mem, r: Ref<Request>) -> (String, String) {
     (file.to_owned(), fragment.to_owned())
 }
 
-/// Who asked for the file of the image, if that is under way still or an image: HTML has each ask for itself, and Chrome 159 one for
-/// all, whatever fragment each names.
+/// Who asked for the file of the image, if that is an image or under way still for the same document: HTML has each ask for itself, and
+/// Chrome 159 one for all of a document, whatever fragment each names, and none for two.
+///
+/// Residual. Not covered: an image whose answer says `no-store` is another document's too. The next diff builds: an answer that states
+/// whether it may be kept. Absence shows as: one request for it, where Chrome sends one of each document.
 pub fn asked_by(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Request>,
 ) -> Option<Ref<Request>> {
     let (file, _) = parts(interpreter.store, mem, r);
-    let file = text::of_str(mem, &file);
-    let (_, _, found) = listed(interpreter, mem, file, mem.get(r).how());
-    let (image, first) = found?;
-    (image != Value::HOLE || mem.get(first).answer == Value::HOLE).then_some(first)
+    let file = (text::of_str(mem, &file), mem.get(r).how());
+    let (_, _, there) = listed(interpreter, mem, Of::All, file);
+    if let Some((_, first)) = there {
+        return Some(first);
+    }
+    let own = Of::Document(mem.get(r).document);
+    let (_, _, asked) = listed(interpreter, mem, own, file);
+    let (_, first) = asked?;
+    (mem.get(first).answer == Value::HOLE).then_some(first)
 }
 
 /// Who decodes the images of the page, if anyone does.
@@ -219,46 +247,46 @@ pub fn part(
     }
 }
 
-/// Notes that the request is under way. `is_first`: nobody asked for its file before.
+/// Notes that its document asked for it. `is_first`: it is sent, and nobody asked for its file before.
 pub fn begins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_first: bool) {
-    if is_first {
-        return list(interpreter, mem, r, Value::HOLE);
-    }
-    let (address, how) = (mem.get(r).address, mem.get(r).how());
-    let (all, key, found) = listed(interpreter, mem, address, how);
-    if found.is_none() {
-        Map::add(
-            interpreter.store,
-            mem,
-            all,
-            key,
-            Value::HOLE,
-            request::value(r),
-        );
+    let own = Of::Document(mem.get(r).document);
+    for address in addresses(interpreter, mem, r) {
+        let (_, _, found) = listed(interpreter, mem, own, (address, mem.get(r).how()));
+        if is_first || found.is_none() {
+            note(interpreter, mem, (r, own), address, Value::HOLE);
+        }
     }
 }
 
-/// Notes the answer of a request by its address and by its file, or that it is under way.
+/// Notes the image that came, by its address and by its file.
 pub fn list(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, answer: Value) {
-    let (file, fragment) = parts(interpreter.store, mem, r);
-    if !fragment.is_empty() {
-        let file = text::of_str(mem, &file);
-        note(interpreter, mem, (r, file), answer);
+    if answer == Value::NULL {
+        return;
     }
-    note(interpreter, mem, (r, mem.get(r).address), answer);
+    for address in addresses(interpreter, mem, r) {
+        note(interpreter, mem, (r, Of::All), address, answer);
+    }
+}
+
+/// The address of a request, and that of its file where it is another.
+fn addresses(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Vec<Value> {
+    let (file, fragment) = parts(interpreter.store, mem, r);
+    let mut all = vec![mem.get(r).address];
+    if !fragment.is_empty() {
+        all.push(text::of_str(mem, &file));
+    }
+    all
 }
 
 fn note(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
-    (r, address): (Ref<Request>, Value),
-    answer: Value,
+    (r, of): (Ref<Request>, Of),
+    address: Value,
+    size: Value,
 ) {
-    let (all, key, _) = listed(interpreter, mem, address, mem.get(r).how());
-    let size = match answer {
-        Value::NULL => Value::HOLE,
-        answer => answer,
-    };
+    let by = (address, mem.get(r).how());
+    let (all, key, _) = listed(interpreter, mem, of, by);
     match Map::find(interpreter.store, mem, all, key) {
         Some(at) => Map::set(mem, all, at, size, request::value(r)),
         None => {
@@ -316,17 +344,15 @@ pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     }
     if let Resolved::Is(address) = address::resolve(interpreter, mem, document, to.address) {
         let how = how(interpreter, mem, r);
-        let (_, _, found) = listed(interpreter, mem, address, how);
+        let (_, _, found) = listed(interpreter, mem, Of::All, (address, how));
         // In Chrome 159 a policy judges one that is there too, which then goes the way of the others.
-        let found = found
-            .filter(|found| found.0 != Value::HOLE)
-            .map(|(size, _)| {
-                let new = Request::new(interpreter, mem, address, how);
-                let of = mem.edit(new);
-                of.set_purpose(Use::Image);
-                (of.element, of.answer) = (r, size);
-                new
-            });
+        let found = found.map(|(size, _)| {
+            let new = Request::new(interpreter, mem, address, how);
+            let of = mem.edit(new);
+            of.set_purpose(Use::Image);
+            (of.element, of.answer) = (r, size);
+            new
+        });
         if let Some(new) =
             found.filter(|new| !security_policy::would_violate(interpreter, mem, *new))
         {
@@ -543,8 +569,9 @@ pub fn of_style(
 ) {
     let how = How::of_element(by_cors.then_some("anonymous"));
     let address = text::of_str(mem, address);
-    let (_, _, found) = listed(interpreter, mem, address, how);
-    if let Some((_, first)) = found {
+    let own = Of::Document(frames::number(interpreter, mem));
+    let found = [own, Of::All].map(|of| listed(interpreter, mem, of, (address, how)).2);
+    if let Some((_, first)) = found.into_iter().flatten().next() {
         let of = mem.get(first);
         let is_new = of.purpose() != Use::Backdrop && of.is_in_style == 0;
         let is_there = of.answer != Value::HOLE;
@@ -579,34 +606,50 @@ pub fn is_in_style(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     mem.edit(frames).pictured += 1;
 }
 
+/// The list as a document reads it.
+#[derive(Clone, Copy)]
+pub struct Images {
+    all: Ref<Map>,
+    document: u32,
+}
+
+impl Images {
+    /// That of the document whose realm runs.
+    pub fn of(interpreter: &Interpreter<'_>, mem: &Mem) -> Images {
+        Images {
+            all: mem.get(window::site(interpreter, mem)).images,
+            document: frames::number(interpreter, mem),
+        }
+    }
+}
+
 /// What is listed of the image of this address that was asked for by CORS or not: what it has, and who asked first.
 fn entry(
     store: &Store,
     mem: &Mem,
-    images: Ref<Map>,
+    images: Images,
     (address, by_cors): (&str, bool),
 ) -> Option<(Value, Value)> {
-    let all = images.some()?;
+    let all = images.all.some()?;
     let how = How::of_element(by_cors.then_some("anonymous"));
-    let key = Value::name(store.name(&key_of(address, how)).0);
-    let found = Map::get(store, mem, all, key)?;
+    let of = [Of::All, Of::Document(images.document)];
+    let mut found = of.into_iter().map(|of| {
+        let key = Value::name(store.name(&key_of(of, address, how)).0);
+        Map::get(store, mem, all, key)
+    });
+    let found = found.find_map(|found| found)?;
     Some((found.value, found.beside))
 }
 
 /// The image of this address that was asked for by CORS or not, once it is there.
-pub fn named(
-    store: &Store,
-    mem: &Mem,
-    images: Ref<Map>,
-    address: (&str, bool),
-) -> Option<ImageFile> {
+pub fn named(store: &Store, mem: &Mem, images: Images, address: (&str, bool)) -> Option<ImageFile> {
     let (found, _) = entry(store, mem, images, address)?;
     let cells = *mem.get(found.as_handle::<{ tag::STATE }, Row>()?).cells;
     Some(ImageFile::read(mem, cells))
 }
 
 /// Whether an image that was asked for so has no answer yet.
-pub fn comes(store: &Store, mem: &Mem, images: Ref<Map>, address: (&str, bool)) -> bool {
+pub fn comes(store: &Store, mem: &Mem, images: Images, address: (&str, bool)) -> bool {
     let is_asked = |of: &(Value, Value)| request::request(of.1);
     let first = entry(store, mem, images, address).as_ref().map(is_asked);
     first.is_some_and(|first| mem.get(first).answer == Value::HOLE)
@@ -671,7 +714,7 @@ pub fn painted(
     store: &Store,
     mem: &Mem,
     (r, key): (Ref<Node>, Name),
-    images: Ref<Map>,
+    images: Images,
     style: &Style,
 ) -> Vec<Painted> {
     let of = |address: Value, answer: Value, layer: Option<usize>, since: Option<f64>| {
@@ -723,7 +766,7 @@ pub fn awaits(
     store: &Store,
     mem: &Mem,
     (r, key): (Ref<Node>, Name),
-    images: Ref<Map>,
+    images: Images,
     style: &Style,
 ) -> bool {
     let kept = property::kept(store, mem, r, key);

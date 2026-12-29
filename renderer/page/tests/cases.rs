@@ -2039,6 +2039,11 @@ fn a_document_that_is_a_drawing_has_boxes_in_it() {
 }
 
 #[test]
+fn an_image_that_a_policy_blocks_in_one_document_loads_in_another() {
+    check("images-beside-policies");
+}
+
+#[test]
 fn images_of_drawings_load_as_in_chrome() {
     check("svg-image");
 }
