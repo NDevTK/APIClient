@@ -10,7 +10,7 @@ use crate::visit::timing;
 use apiclient_messages::caches::Done;
 use apiclient_messages::databases::Done as DatabaseDone;
 use apiclient_messages::locks::Done as LockDone;
-use apiclient_messages::own::Own as ToZone;
+use apiclient_messages::own::{Own as ToZone, Weighs as Weighed};
 use apiclient_messages::service_workers::{Done as Serves, Registration};
 use apiclient_messages::streams::{Comes as Told, Ends as Ended, Wants as How};
 use apiclient_messages::visit::{Owner, Size, Zoom};
@@ -24,7 +24,7 @@ use renderer_solver::caches::Does;
 use renderer_solver::service_workers::Registration as Known;
 use renderer_solver::{
     Answer, Ask, Came, Client as From, Comes, Destination as For, Ends, Filter as Seen, Heard,
-    Load, Own, Reply, Says, Sent, Sizes, Wants, fragment_of,
+    Load, Own, Reply, Says, Sent, Sizes, Wants, Weighs, fragment_of,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -36,6 +36,7 @@ enum Of {
     Workers,
     Databases,
     Locks,
+    Weighs,
 }
 
 /// A request that has no answer yet.
@@ -151,6 +152,7 @@ impl Requests {
             Own::Workers(does) => service_workers::does(does).map(|does| ToZone::Workers { does }),
             Own::Databases(does) => databases::does(does).map(|does| ToZone::Databases { does }),
             Own::Locks(does) => locks::does(does).map(|does| ToZone::Locks { does }),
+            Own::Weighs => Some(ToZone::Weighs),
         });
         let ahead = ask.sent.ahead_of.map(service_workers::goes_ahead);
         let own = own.or(ahead.map(|does| Some(ToZone::Workers { does })));
@@ -179,6 +181,7 @@ impl Requests {
                 Some(Own::Workers(_)) => Some(Of::Workers),
                 Some(Own::Databases(_)) => Some(Of::Databases),
                 Some(Own::Locks(_)) => Some(Of::Locks),
+                Some(Own::Weighs) => Some(Of::Weighs),
             },
             served: Vec::new(),
             registration: None,
@@ -504,6 +507,14 @@ impl Requests {
                             Of::Databases => {
                                 let done = DatabaseDone::of(body).expect(is_said);
                                 Answer::Databases(databases::done(&done))
+                            }
+                            Of::Weighs => {
+                                let of = Weighed::of(body).expect(is_said);
+                                Answer::Weighs(Weighs {
+                                    caches: of.caches,
+                                    databases: of.databases,
+                                    workers: of.workers,
+                                })
                             }
                             Of::Locks => {
                                 Answer::Locks(locks::done(&LockDone::of(body).expect(is_said)))

@@ -29,6 +29,7 @@ pub use renderer_web::caches::does as caches;
 pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;
 pub use renderer_web::editing::composition::Composes;
+pub use renderer_web::estimate::Weighs;
 use renderer_web::filling;
 pub use renderer_web::filling::{Offers, Sort as Entered};
 use renderer_web::frames::Frame;
@@ -322,6 +323,8 @@ pub enum Answer {
     Databases(databases::Done),
     /// The same of its locks.
     Locks(locks::Done),
+    /// So much its storage key keeps.
+    Weighs(Weighs),
     /// The document of a frame is in another renderer, or one there is loaded.
     Elsewhere,
     /// Nothing, or not what was asked for.
@@ -1019,6 +1022,10 @@ impl<'s> Pages<'s> {
             }
             Answer::Locks(done) => {
                 request::lock_did(&mut self.interpreter, mem, id, &done);
+                return Pages::has_news(world);
+            }
+            Answer::Weighs(of) => {
+                request::weighed(&mut self.interpreter, mem, id, of);
                 return Pages::has_news(world);
             }
             Answer::Served(done) => {

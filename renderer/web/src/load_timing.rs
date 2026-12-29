@@ -511,7 +511,13 @@ fn initiator(store: &Store, mem: &Mem, r: Ref<Request>) -> Option<String> {
         Use::Import | Use::Backdrop => "css",
         _ if is_links || element.as_deref() == Some("link") => "link",
         Use::Navigation | Use::FrameLoads | Use::Shown => return None,
-        Use::Says | Use::Socket | Use::Kept | Use::Serves | Use::Databases | Use::Locks => {
+        Use::Says
+        | Use::Socket
+        | Use::Kept
+        | Use::Serves
+        | Use::Databases
+        | Use::Locks
+        | Use::Weighs => {
             return None;
         }
         Use::Blocks | Use::Deferred | Use::Async | Use::Ordered => "script",
