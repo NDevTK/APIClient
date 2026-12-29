@@ -4951,8 +4951,9 @@ impl Session {
             self.room = None;
             return;
         }
+        (self.solving).end_full(shown, room.saturating_sub(RESERVE));
         while self.solving.has_slot() {
-            let next = self.solving.ready(Instant::now());
+            let next = (self.solving).ready(Instant::now(), shown, room.saturating_sub(RESERVE));
             let Some((page, _)) = next.min_by_key(|(page, had)| (Some(*page) != shown, *had))
             else {
                 return;
@@ -5270,6 +5271,9 @@ impl Session {
             Some(solving::Standing::Works) => Solver::Running,
             Some(solving::Standing::Gone) => Solver::Stopped,
             Some(solving::Standing::Paused) => Solver::Paused,
+            // The one before the person goes on with what it has.
+            Some(solving::Standing::Stands) if at == self.tabs.front() => Solver::Running,
+            Some(solving::Standing::Stands) => Solver::Stands,
             Some(solving::Standing::Full(memory)) => Solver::Full(memory),
         }
     }
