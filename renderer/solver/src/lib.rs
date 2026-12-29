@@ -36,6 +36,7 @@ mod tally;
 mod trail;
 mod uncalled;
 mod units;
+mod warm;
 mod way;
 
 pub use attack::{Finding, Sink};

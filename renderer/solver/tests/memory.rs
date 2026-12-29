@@ -45,7 +45,7 @@ fn a_page_with_more_paths_than_memory_ends_with_what_was_found() {
     let asks = (0..60).map(|i| format!("if (unknown('h{i}', '') === 'a') n++;"));
     let source: String = asks.collect();
     let markup = format!("<script>var n = 0; {source} print(n);</script>");
-    let mut explorer = Explorer::within(3 << 25, &store, &markup, &Visit::of(&[]));
+    let mut explorer = Explorer::within(1 << 25, &store, &markup, &Visit::of(&[]));
     explorer.calls_uncalled = false;
     let mut turns = 0;
     while explorer.turn(1000) != Waits::Full {

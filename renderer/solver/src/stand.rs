@@ -220,11 +220,11 @@ impl Stand {
 }
 
 impl Explorer<'_> {
-    /// Lets worlds go until there is memory for the next step of the path that runs. Those go first that would wait longest,
-    /// twice as many each time, since only a look at the whole heap says what that gave back. Whether there is any: without
-    /// it nothing that waits has a world left.
+    /// Lets what waits go until there is memory for the next step of the path that runs, and for a part of all beside that, so that it is not looked at
+    /// again with the next. Those go first that would wait longest, twice as many each time, since only a look at the whole heap says what that
+    /// gave back. Whether there is any: without it nothing that waits has a world left.
     pub(crate) fn make_room(&mut self) -> bool {
-        let heap = self.heap.clone();
+        let (heap, most) = (self.heap.clone(), self.most);
         let (mut gone, mut look) = (0, 1);
         let mut has_room = || {
             gone += 1;
@@ -233,8 +233,16 @@ impl Explorer<'_> {
             }
             look *= 2;
             heap.trim();
+            let beside = renderer_heap::taken().saturating_sub(heap.taken());
+            heap.limit((most - most / SPARE).saturating_sub(beside));
             heap.has_room()
         };
+        self.lets_go(&mut has_room);
+        // What there is may do, though less went than was to.
+        self.has_memory()
+    }
+
+    fn lets_go(&mut self, mut has_room: &mut dyn FnMut() -> bool) -> bool {
         for seek in self.again.iter_mut().rev() {
             seek.let_go();
             if has_room() {
@@ -260,6 +268,10 @@ impl Explorer<'_> {
                 return true;
             }
         }
+        // One that comes back goes on before all others until it has done more than that took.
+        if self.queue.lets_owed_go(&mut has_room) {
+            return true;
+        }
         if self.person.is_some() {
             // What the person did to it would not be done to it again.
             return false;
@@ -274,6 +286,11 @@ impl Explorer<'_> {
             }
         }
         self.heap.trim();
-        self.heap.has_room()
+        false
     }
 }
+
+/// One part in so many of all memory is won back at once.
+///
+/// A placeholder: a part of what waits goes earlier than it had to, and is made again for that if its turn comes meanwhile.
+const SPARE: usize = 16;

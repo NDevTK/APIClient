@@ -77,6 +77,7 @@ impl Stations {
             costs.sort_unstable();
             for (_, at) in &costs[..costs.len().div_ceil(2)] {
                 all[*at].root.borrow_mut().take();
+                all[*at].way.let_go();
                 if has_room() {
                     return true;
                 }
@@ -89,7 +90,8 @@ impl Explorer<'_> {
     /// The path that is about to go on leaves its world behind, where the last one is far enough back.
     pub(crate) fn leaves_station(&mut self, here: &mut Here) {
         // A person's visit is not made again, and neither is a path that makes a request again. One on its way back has not come to its own yet.
-        if self.person.is_some() || here.is_made_again() || here.way.composing.of.is_some() {
+        let is_none = here.is_made_again() || here.way.composing.of.is_some();
+        if self.person.is_some() || is_none || !self.heap.has_room() {
             return;
         }
         let before = here.way.station.as_ref().map_or(0, |of| of.way.work);
