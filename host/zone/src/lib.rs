@@ -7,6 +7,7 @@
 //! `operation` reads and the splits `splits` keeps), and what the person typed into the address bar (`omnibox`).
 
 pub mod chrome_request;
+pub mod clear_site_data;
 pub mod cors;
 pub mod cors_preflight;
 pub mod egress_policy;

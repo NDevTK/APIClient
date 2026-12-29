@@ -120,6 +120,7 @@ way, `window_lines_native` the browser's own lines with texts that a renderer dr
 `wire_partitioned_native` compares which cookies a page has under which others.
 `wire_mixed_native` compares what an `https:` page and its frames ask plain HTTP for.
 `wire_strict_native` compares which hosts are never asked by plain HTTP.
+`wire_clear_site_data_native` compares what a server has the browser take away of its site.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
 workers that several documents have together, with a solver beside them that asks the server nothing. `wire_service_workers_native` compares what a page hears of
 its service workers, what these answer, post and ask for, `wire_workers_kept_native` what the profile has of them once the browser was killed or closed in

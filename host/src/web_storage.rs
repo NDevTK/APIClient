@@ -52,6 +52,11 @@ impl StorageAreas {
         self.all.get(origin)?.of.get(key).map(|value| &value[..])
     }
 
+    /// All goes that the origins have of which this is true.
+    pub fn removes(&mut self, is_its: &dyn Fn(&str) -> bool) {
+        self.all.retain(|origin, _| !is_its(origin));
+    }
+
     /// A page of the origin wrote an item, took it away where there is no value, or took all away where there is no key. Whether it stands.
     pub fn stored(&mut self, origin: &str, (key, value): (Option<&str>, Option<&str>)) -> bool {
         let all = &mut self.all;

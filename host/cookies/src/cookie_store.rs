@@ -14,7 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::Bytes;
 use apiclient_messages::cookies::{
-    Answer, KEYS, OfSite, Place, Question, Refused, Sent, SiteName, Source,
+    Answer, KEYS, OfSite, Partition, Place, Question, Refused, Sent, SiteName, Source,
 };
 use apiclient_sandbox::os_crypt::{Keeper, NoKey, StoreKey};
 use apiclient_sandbox::platform::fill_random;
@@ -619,6 +619,7 @@ impl CookieStore {
         if let Side::Here(_) = self.side {
             let question = Question::Removes {
                 site: None,
+                within: None,
                 drawn: drawn(),
                 now: now(),
             };
@@ -656,6 +657,7 @@ impl CookieStore {
     pub fn removes(&mut self, site: SiteName) {
         let question = Question::Removes {
             site: Some(site),
+            within: None,
             drawn: drawn(),
             now: now(),
         };
@@ -666,6 +668,21 @@ impl CookieStore {
                 self.writes();
                 self.is_through();
             }
+            Err(why) => self.says(why),
+        }
+    }
+
+    /// A server has those of its site go, which are not partitioned or are by the pages that it answers in: `cookie_jar::Jar::clears`.
+    pub fn clears(&mut self, site: SiteName, within: Partition) {
+        let question = Question::Removes {
+            site: Some(site),
+            within: Some(within),
+            drawn: drawn(),
+            now: now(),
+        };
+        self.set += 1;
+        match self.asks(&question, None) {
+            Ok(answer) => self.is_sealed(answer),
             Err(why) => self.says(why),
         }
     }

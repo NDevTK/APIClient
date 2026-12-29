@@ -12,6 +12,7 @@ names=(
   frame_pictures
   pickers
   wire_caches
+  wire_clear_site_data
   wire_clusters
   wire_events
   wire_frame_goes

@@ -3828,21 +3828,7 @@ impl Session {
     fn removes_site(&mut self, site: Option<&str>) {
         let of_site = site.map(str::to_owned);
         let is_its = move |key: &str| site_data_page::is_of(key, of_site.as_deref());
-        let gone = Stores::Stored {
-            area: Area::Local,
-            key: None,
-            value: None,
-            by: Str::cut(""),
-        };
-        let change = caches::Change::Ends;
-        for stores in [gone, Stores::Caches { change }] {
-            self.solving.stored(None, &stores, |document, site| {
-                Session::storage_key(document, site).is_some_and(|key| is_its(&key))
-            });
-        }
-        self.serving.clears(&is_its);
-        // The pages hear of it before a reply that has them look.
-        self.acts_of_workers();
+        self.loses_stores(&is_its);
         match site.map(|site| (site, SiteName::new(site))) {
             None => self.removes_all(),
             Some((host, site)) => {
@@ -3857,6 +3843,45 @@ impl Session {
         }
         self.site_data = None;
         self.listing = Some(self.sites.lists());
+    }
+
+    /// The pages of the storage keys of which this is true find nothing any more in what they have of the stores, and their service workers end.
+    fn loses_stores(&mut self, is_its: &dyn Fn(&str) -> bool) {
+        for tab in self.tabs.all().map(|(id, _)| id).collect::<Vec<_>>() {
+            self.tabs[tab].session.removes(is_its);
+        }
+        let gone = |area| Stores::Stored {
+            area,
+            key: None,
+            value: None,
+            by: Str::cut(""),
+        };
+        let change = caches::Change::Ends;
+        for stores in [
+            gone(Area::Local),
+            gone(Area::Session),
+            Stores::Caches { change },
+        ] {
+            self.solving.stored(None, &stores, |document, site| {
+                Session::storage_key(document, site).is_some_and(|key| is_its(&key))
+            });
+        }
+        self.serving.clears(is_its);
+        // The pages hear of it before a reply that has them look.
+        self.acts_of_workers();
+    }
+
+    /// Clear Site Data §4.2.4 "Clear DOM-accessible storage for origin".
+    ///
+    /// Residual. Not covered: databases, which each renderer has for itself. The next diff builds: databases of the zone, beside the caches of their key.
+    /// Absence shows as: a page that finds its database behind `Clear-Site-Data: "storage"`, or behind the person's "Remove" while it is open.
+    fn clears_storage(&mut self) {
+        for own in self.zone.take_cleared() {
+            let is_its = move |key: &str| key == own;
+            self.loses_stores(&is_its);
+            self.local.removes(is_its.clone());
+            self.sites.removes(is_its);
+        }
     }
 
     /// The files of all the stores go, those that did not open too. A key that is lost for good has nothing left to open then, and another takes its
@@ -4801,8 +4826,9 @@ impl Session {
             self.solving.opens(owed, socket, &mut zone);
         }
         while self.zone.has_finished() {
-            // What a reply sets is there before a script has the reply.
+            // What a reply sets or takes away is there or gone before a script has the reply.
             self.tells_cookies();
+            self.clears_storage();
             let Some((fetch, outcome)) = self.zone.next_finished() else {
                 return;
             };

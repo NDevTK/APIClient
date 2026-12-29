@@ -34,6 +34,7 @@ use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, SUBPROTOCOLS, WebSocketComposition,
     compose, compose_preflight, compose_websocket,
 };
+use apiclient_zone::clear_site_data;
 use apiclient_zone::cors::cors_check;
 use apiclient_zone::cors_preflight::{self, Asked, Matched, PreflightCache};
 use apiclient_zone::egress_policy::{
@@ -1174,6 +1175,8 @@ pub struct ZoneFetch {
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
     /// Every act that was sent, or answered from the HTTP cache, with its answer.
+    /// See `take_cleared`.
+    cleared: Vec<String>,
     pub record: AnswerRecord,
     /// Every exchange of the observed world, answered or not, in the order it ended.
     passive: Vec<PassiveSend>,
@@ -1232,6 +1235,7 @@ impl ZoneFetch {
             opaque: 0,
             cache: HttpCache::new(platform::machine_memory()),
             preflights: PreflightCache::new(),
+            cleared: Vec::new(),
             record: AnswerRecord::default(),
             passive: Vec::new(),
             refused: Vec::new(),
@@ -1487,6 +1491,43 @@ impl ZoneFetch {
         if let Some(place) = h.place() {
             self.cookies.sets(place, source, cookie);
         }
+    }
+
+    /// Clear Site Data §4.2 "Clear data for response", for one to the visit that a secure origin gives and that might set cookies. Whether they went.
+    fn clears(&mut self, h: &Hop, headers: &[Header]) -> bool {
+        let its = headers.iter();
+        let its = its.filter(|of| of.name.eq_ignore_ascii_case(b"clear-site-data"));
+        let all = clear_site_data::cleared(its.map(|of| &of.value[..]));
+        let origin = origin_of_url(&h.current);
+        let is_let = h.answerer == Answerer::Person
+            && h.include_credentials
+            && potentially_trustworthy(&origin);
+        if !is_let {
+            return false;
+        }
+        let within = &h.cookie_partition;
+        let site = site::host(&h.current).and_then(Str::new);
+        if let Some(site) = site.filter(|_| all.cookies) {
+            self.cookies.clears(site, within.clone());
+        }
+        let origin = serialized_origin(&origin);
+        if all.cache {
+            self.cache.clears(&h.partition, &origin);
+        }
+        if all.storage {
+            // Chrome 159 has it go by the page alone, whoever is between that and who asks.
+            let key = match Site::of_url(&h.current).key() == h.partition {
+                true => origin,
+                false => format!("{origin}^{}", h.partition),
+            };
+            self.cleared.push(key);
+        }
+        all.cookies
+    }
+
+    /// The storage keys whose servers had all go that they keep, since the last call. That is to be gone before anybody has a reply.
+    pub fn take_cleared(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.cleared)
     }
 
     /// The observed world's exchanges after the first `n` it recorded, in the order they ended.
@@ -2995,8 +3036,9 @@ impl ZoneFetch {
             let now = history_store::now();
             self.strict.states(&h.current, &stated.value, now);
         }
-        // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
-        if let (true, Some(reply)) = (h.include_credentials, &network) {
+        let is_cleared = self.clears(&h, &reply.headers);
+        // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies, but for a reply that has them go.
+        if let (true, false, Some(reply)) = (h.include_credentials, is_cleared, &network) {
             for c in reply
                 .headers
                 .iter()
