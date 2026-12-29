@@ -6,6 +6,7 @@ use crate::fact::{Fact, Held, Learned, Step, Wanted, digest};
 use crate::network::{Made, Requests};
 use crate::shared::Shared;
 use crate::sources::{Read, Source, Sources};
+use crate::station::Station;
 use crate::step;
 use crate::table::Table;
 use crate::trail::Trail;
@@ -40,6 +41,15 @@ impl Later {
         texts.set(source.0, held);
         let left = texts.len() - way.sources.texts().len();
         Later { texts, left }
+    }
+
+    /// The same for a path that goes on from there, where it read so many sources already.
+    pub fn from(&self, read: u32) -> Later {
+        let left = self.texts.len() - read;
+        Later {
+            texts: self.texts.clone(),
+            left,
+        }
     }
 
     pub fn get(&self, source: Name) -> Option<&Text> {
@@ -145,6 +155,8 @@ pub(crate) struct Way {
     pub missed: Option<&'static str>,
     /// Whether it is there to make a request again, and how far it is.
     pub composing: Composing,
+    /// The last on its way: see station.rs.
+    pub station: Option<Rc<Station>>,
 }
 
 impl Way {
@@ -342,7 +354,22 @@ impl Way {
             is_kept: self.is_kept,
             is_led: self.is_led,
             lacks: self.lacks.clone(),
+            station: self.station.clone(),
             ..Way::default()
+        }
+    }
+
+    /// A path at its start, as [`Way::start`] gives it, where it stood at this station on its way, `there`.
+    pub fn starts_at(&self, there: &Way, station: Rc<Station>) -> Way {
+        Way {
+            marks: self.marks.clone(),
+            later: self.later.from(there.sources.texts().len()),
+            due: self.due.iter().skip(there.acts.len()).cloned().collect(),
+            is_kept: self.is_kept,
+            is_led: self.is_led,
+            lacks: self.lacks.clone(),
+            station: Some(station),
+            ..there.clone()
         }
     }
 

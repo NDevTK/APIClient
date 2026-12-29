@@ -3,6 +3,7 @@
 
 use crate::explorer::{Explorer, Item};
 use crate::network::Given;
+use crate::trail::Trail;
 use crate::way::{Later, Way};
 use renderer_base::Text;
 use renderer_heap::Root;
@@ -11,11 +12,11 @@ use std::rc::Rc;
 
 /// Where a path stood whose world went.
 pub(crate) struct Replay {
-    answers: Vec<bool>,
+    answers: Trail<bool>,
     /// How many of them its texts do not give, which the page has to say again.
     given: u32,
-    /// The answers to its requests that it had, the first first.
-    came: Vec<Given>,
+    /// The answers to its requests that it had.
+    came: Trail<Given>,
     /// How many acts were done to it.
     acts: usize,
     /// What the page did until there.
@@ -24,14 +25,10 @@ pub(crate) struct Replay {
 
 impl Replay {
     fn of(way: &Way) -> Rc<Replay> {
-        let mut answers: Vec<bool> = way.answers().iter().copied().collect();
-        answers.reverse();
-        let mut came: Vec<Given> = way.requests.given.iter().copied().collect();
-        came.reverse();
         Rc::new(Replay {
-            answers,
+            answers: way.answers().clone(),
             given: way.given_answers(),
-            came,
+            came: way.requests.given.clone(),
             acts: way.acts.len(),
             work: way.work,
         })
@@ -39,25 +36,25 @@ impl Replay {
 
     /// Whether the page has come to where the path stood.
     pub fn is_there(&self, way: &Way) -> bool {
-        way.questions() as usize >= self.answers.len()
+        way.questions() >= self.answers.len()
             && way.work >= self.work
-            && way.requests.count as usize >= self.came.len()
+            && way.requests.count >= self.came.len()
             && way.acts.len() >= self.acts
     }
 
     /// The next answer to a request, if the path had one more.
     pub fn given(&self, way: &Way) -> Option<Given> {
-        self.came.get(way.requests.count as usize).copied()
+        self.came.get(way.requests.count).copied()
     }
 
     /// The answer to the next question, or `None` where the path had not come to it.
     pub fn next(&self, way: &Way) -> Option<bool> {
-        self.answers.get(way.questions() as usize).copied()
+        self.answers.get(way.questions()).copied()
     }
 
     /// Whether the page answered the questions of the path by itself where it did, once it was asked them all.
     pub fn has_answered(&self, way: &Way) -> bool {
-        (way.questions() as usize) < self.answers.len() || way.given_answers() == self.given
+        way.questions() < self.answers.len() || way.given_answers() == self.given
     }
 
     /// How far the path is on its way there.
@@ -93,7 +90,8 @@ pub(crate) fn drifts(words: &str) {
 }
 
 pub(crate) struct Stand {
-    /// `None` where a page has to run again with the path's texts from the start, and is told its answers.
+    /// `None` where a page has to run again with the path's texts, from the last station on its way that stands or from the start, and is told its
+    /// answers.
     pub root: Option<Root>,
     pub way: Way,
     /// The answers, as long as the page is on its way there.
@@ -136,9 +134,6 @@ impl Stand {
     }
 
     /// Lets the world go.
-    ///
-    /// Residual: it is made again from the page's start and not from the nearest world that still stands on its way there. The diff that
-    /// keeps some of those for the paths that parted behind them shortens the way back; it shows as turns in which nothing new is asked.
     pub fn let_go(&mut self) {
         self.way.let_go();
         if self.root.take().is_none() {
@@ -198,6 +193,9 @@ impl Explorer<'_> {
             if has_room() {
                 return true;
             }
+        }
+        if self.stations.let_go(&mut has_room) {
+            return true;
         }
         if let Some(pictures) = &mut self.pictures {
             pictures.let_go();

@@ -21,6 +21,7 @@ use crate::recorder::Recorder;
 use crate::sources::{Read, Source};
 use crate::stand::{Replay, Stand, drifts};
 use crate::stands::{self, Examples};
+use crate::station::Stations;
 use crate::trail::{self, Trail};
 use crate::uncalled::Uncalled;
 use crate::way::Acting;
@@ -429,6 +430,8 @@ pub struct Counts {
     pub strayed: u32,
     /// The arm ran with its answer given: no text was sought or found, or not in time.
     pub given: u32,
+    /// How many units of the work were those of paths whose worlds had gone, on their way to where they had stood.
+    pub again: u64,
 }
 
 /// What still waits.
@@ -538,6 +541,9 @@ pub struct Explorer<'s> {
     /// it out.
     pub threw: Vec<(String, bool)>,
     pub(crate) kept: Kept,
+    pub(crate) stations: Stations,
+    /// The path that has its turn is on its way to where it stood.
+    is_way_back: bool,
     pub(crate) network: Network,
     /// The requests that the paths made, whether they left or not, each once. Who reads them takes them out.
     pub records: Vec<Record>,
@@ -676,6 +682,8 @@ impl<'s> Explorer<'s> {
             assumed: [0; 2],
             threw: Vec::new(),
             kept: Kept::default(),
+            stations: Stations::default(),
+            is_way_back: false,
             network,
             records: Vec::new(),
             offers: HashMap::new(),
@@ -789,6 +797,8 @@ impl<'s> Explorer<'s> {
         self.is_short = !self.heap.has_room() && !self.make_room();
     }
 
+    pub fn limit_worlds(&mut self, most: usize) { self.heap.limit(most); self.is_short = !self.heap.has_room() && !self.make_room(); }
+
     /// Whether the paths that wait take all that they may beside their worlds. The worlds go where memory is short, and are made again; but
     /// what makes them again stays, and there is more of it with each path. A program that counts what it takes, as [`Counting`] does,
     /// comes to its end here and not where the system refuses it the next byte.
@@ -865,6 +875,9 @@ impl<'s> Explorer<'s> {
             }
         }
         self.spent = work.charged();
+        if std::mem::take(&mut self.is_way_back) {
+            self.counts.again += self.spent;
+        }
         let asked = std::mem::take(&mut self.asked_new);
         self.checks_walks();
         if !self.had_visit {
@@ -1314,10 +1327,15 @@ impl<'s> Explorer<'s> {
         others: Trail<(u32, u32)>,
         aim: Option<Aim>,
     ) -> Here {
-        let root = stand.root.unwrap_or_else(|| self.first_world());
+        let (root, way) = match stand.root {
+            Some(root) => (root, stand.way),
+            None => {
+                (self.from_station(&stand.way)).unwrap_or_else(|| (self.first_world(), stand.way))
+            }
+        };
         self.enter(root);
         Here {
-            way: stand.way,
+            way,
             replay: stand.replay,
             owed: stand.owed,
             from,
@@ -1433,6 +1451,8 @@ impl<'s> Explorer<'s> {
         } = *waiting;
         let mut here = self.stand(stand, from, others, aim);
         here.rank = rank;
+        self.leaves_station(&mut here);
+        self.is_way_back = here.is_made_again();
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         let mut gap = None;
         let mut counted = 0;
