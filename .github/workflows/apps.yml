@@ -65,7 +65,7 @@ jobs:
           [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
           for m in 6000M; do
             echo "LIMIT $m" >> "$RUNNER_TEMP/table"
-            timeout 400 sudo systemd-run --scope -p MemoryMax=$m -p MemorySwapMax=0 --uid=$(id -u) --gid=$(id -g) env HOME="$HOME" PATH="$PATH" node testing/two_tabs.mjs out "$RUNNER_TEMP/tabs" "$RUNNER_TEMP/pictures-$m" 45 >> "$RUNNER_TEMP/table" 2>&1 || echo "rc $?" >> "$RUNNER_TEMP/table"
+            timeout 700 sudo systemd-run --scope -p MemoryMax=$m -p MemorySwapMax=0 --uid=$(id -u) --gid=$(id -g) env HOME="$HOME" PATH="$PATH" node testing/two_tabs.mjs out "$RUNNER_TEMP/tabs" "$RUNNER_TEMP/pictures-$m" 45 >> "$RUNNER_TEMP/table" 2>&1 || echo "rc $?" >> "$RUNNER_TEMP/table"
           done
           echo '```' >> "$RUNNER_TEMP/table"
           for f in "$RUNNER_TEMP"/pictures-*/*.ppm; do [ -f "$f" ] || continue; python3 - "$f" >> "$RUNNER_TEMP/table" <<'E'

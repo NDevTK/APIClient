@@ -21,14 +21,14 @@ for (const name of ['directus', 'nocodb']) {
   at[name] = `http://127.0.0.1:${server.address().port}${APPS[name].page ?? '/'}`;
 }
 const F12 = 'key F12 F12 123', W = 1400;
-for (let run = 0; run < 14; run++) {
+for (let run = 0; run < 40; run++) {
   const profile = mkdtempSync(join(tmpdir(), 'two-'));
-  const script = [F12, 'wait 14000', `says run-${run}`, 'close'];
+  const script = [F12, 'wait 7000', `says run-${run}`, 'close'];
   console.log('RUN', run);
 const host = spawn(join(resolve(programs), 'apiclient-host'), ['--user-data-dir', join(profile, 'profile'), '--scripted-window', '-', `--window-size=${W},800`, '--seed', at.directus], { stdio: ['pipe', 'ignore', 'pipe'] });
 host.stdin.on('error', () => {}); host.stdin.write(script.join('\n') + '\n');
 const began = Date.now(), t = () => ((Date.now() - began) / 1000).toFixed(0);
-host.stderr.on('data', (d) => { for (const line of String(d).split('\n')) if (/@SAYS|@SOLVER|@E |@PAUSED|panicked|crash/i.test(line)) console.log(t(), line.slice(0, 400)); });
+host.stderr.on('data', (d) => { for (const line of String(d).split('\n')) if (/@SAYS|@SOLVER|@E |@PAUSED|panicked|crash/i.test(line)) console.log(t(), line.slice(0, 900)); });
 const every = setInterval(() => {
   const all = [];
   for (const pid of readdirSync('/proc').filter((of) => /^\d+$/.test(of))) try {
@@ -38,7 +38,7 @@ const every = setInterval(() => {
     all.push(`${pid}:${/renderer/.test(cmd) ? 'r' : /net/.test(cmd) ? 'n' : 'h'} ${(rss / 1024).toFixed(0)}MB ${((Number(ticks[11]) + Number(ticks[12])) / 100).toFixed(0)}s`);
   } catch {}
   console.log(t(), all.join(' | '));
-}, 3000);
+}, 6000);
   await new Promise((done) => host.on('close', (code, signal) => { console.log('ended', code, signal); done(); }));
   clearInterval(every);
 }
