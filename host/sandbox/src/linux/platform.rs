@@ -253,3 +253,14 @@ pub(crate) fn raise_close_request() {
     let rc = unsafe { libc::kill(libc::getpid(), libc::SIGINT) };
     assert!(rc == 0, "kill failed: {}", std::io::Error::last_os_error());
 }
+
+/// Whether these pages are left out of a core dump: madvise(2), MADV_DONTDUMP. A kernel that has no such thing has them in it.
+pub(crate) fn leaves_out(pages: *mut std::ffi::c_void, length: usize, is_out: bool) {
+    let advice = if is_out {
+        libc::MADV_DONTDUMP
+    } else {
+        libc::MADV_DODUMP
+    };
+    // SAFETY: whole pages of the caller's, whose contents the call leaves as they are.
+    unsafe { libc::madvise(pages, length, advice) };
+}

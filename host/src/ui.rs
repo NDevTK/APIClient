@@ -99,7 +99,7 @@ pub struct Link {
     /// The document has what `PersonAct::Draws` asked by the first number in its frame of the second.
     pub is_drawn: Box<dyn Fn(Root, u32, u32) + Send>,
     /// Says why nothing else is shown yet.
-    pub say: Box<dyn Fn(&'static str) + Send>,
+    pub say: Says,
     /// Has the pointer look so over the page or the panel.
     pub point: Box<dyn Fn(Area, Cursor) + Send>,
     /// Brings the window to the person's front.
@@ -121,6 +121,8 @@ pub struct Link {
 
 /// Hands a window what another had of a page.
 pub type Takes = Arc<dyn Fn(Root, Box<TabView>) + Send + Sync>;
+/// Gives a window words to stand in place of a page.
+pub type Says = Box<dyn Fn(&'static str) + Send + Sync>;
 
 /// What the zone hands the window's thread.
 enum Told {
