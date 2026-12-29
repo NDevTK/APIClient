@@ -119,7 +119,7 @@ step('is left without its answer', go(`127.0.0.1:${port}/guard`), 'guard');
 lines.push(...page, 'wait 300', 'close', 'wait 900', 'close', 'wait 20000');
 const script = join(dir, 'script');
 writeFileSync(script, lines.flat().join('\n') + '\n');
-const last = await hostSession(args, `http://127.0.0.1:${port}/asks`, { done: () => false, ms: 180000, extra: ['--scripted-window', script] });
+const last = await hostSession(args, `http://127.0.0.1:${port}/asks`, { solves: true, done: () => false, ms: 180000, extra: ['--scripted-window', script] });
 server.close();
 
 const seen = rows.map(([what, file, page, asks]) => {

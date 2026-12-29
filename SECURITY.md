@@ -17,7 +17,7 @@ either the mechanism or its absence, and an absence is a finding about this file
 | Network process (`apiclient-net-process`, `host/net_process`) | untrusted input, sandboxed | handed one fully computed request by the zone and returning the reply's raw bytes; no renderer reaches it |
 | DNS socket process (`apiclient-net-process --type=dns-sockets`) | untrusted input, sandboxed | writes the zone's DNS queries and reads the replies over sockets the zone opened, each to one nameserver, and parses nothing; it is not the network process, so what that one reads cannot decide where a name resolves (`host/net_process/src/dns_sockets.rs`) |
 | Cookie process (`apiclient-host --type=cookies`, `host/cookies`) | untrusted input, sandboxed | alone has the cookies of the profile, without a file, a network or a window of its own; the zone asks it what one request carries, checks the answer, and holds the file as sealed bytes |
-| Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; holds the egress decision, the HTTP cache and every document record |
+| Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; sends every request, holds the HTTP cache and every document record |
 
 The sandbox backends (`host/sandbox`) follow Chromium's model per OS: on Linux namespaces, an empty root, no
 capabilities, Landlock and a seccomp-bpf allowlist; on Windows a restricted token or an AppContainer, a job object,
@@ -58,18 +58,20 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - A request whose cookies are not to be had does not leave (`host/cookies/src/cookie_store.rs`), and a site whose cookies end that process again and again
   has none until the next start.
 
-## Every send is judged by one rule
+## What is sent
 
-- The egress decision (`host/zone/src/egress_policy.rs`, `Zone::decide`) is one rule
-  over one computed signal vector for every act that reaches another party. The unconfigured default admits
-  only the page's own act on its unforced run, the attacker site the zone answers, the load the person
-  asked for, and a script that a path of the solver loads; a request with a part that has no example never leaves;
-  anything else leaves only where the person permitted every gating signal's value at its origin. The unit test
-  `the_default_sends_the_person_own_act_only` holds the default and its refusals.
-- A script that a path of the solver loads is fetched without cookies (`ZoneFetch::hop_facts` in `host/src/fetch.rs`), and nothing in the page or
-  its address decides whether it is. No cookie of its reply is kept, and the visit and its cache do not have it. What that costs: a renderer of the
-  solver that lies, as a page that has its solver do so, can send a GET without cookies to any address that a page may ask a script of, with
-  what it knows in the address. The visit of the same page can do as much, with cookies.
+- No policy weighs a request. A page's own visit sends what the page likes, as in every browser, so weighing what the solver sends would hold
+  nothing off. What decides is what a process is for, which the host knows by its own record of each renderer and never by what that says of itself.
+- The visit sends what its page asks for, and the person's Send the one request that the window has shown.
+- The solver fetches what its paths ask for with a method that is safe (RFC 9110 §9.2.1; `Fetch::is_asked` in `host/src/fetch.rs`), as the page's
+  own request would go: the credentials mode by Fetch, the cookies by their rules, the preflight where one is due. Any other request is a record,
+  which only the person can send. That a GET changes nothing is a convention between sites and browsers and no wall: a link that signs out signs
+  the person out when the solver finds it, the cookies that a reply sets are kept, and a script address that does something does it.
+- A renderer of the solver that lies, as a page that has its solver do so, can ask any server for anything with a GET, with the person's cookies
+  where their rules have them go along. The visit of the same page can do as much. What it reads of the reply is what Fetch lets the page read.
+- The solver's requests go behind the visit's, two at a time to an origin and ten in a second at the most, and to none that answered 429 or
+  `Retry-After` before that time is over (`host/src/fetch/pace.rs`). One page has a budget of them, and the panel says when it is spent.
+- The walls that the person put up, an isolated site and the password, stand before every request at each redirect, whoever asks.
 - A request speaks as a document only with the Origin and Referer the zone derives from its own record
   (`host/zone/src/request_referrer.rs`, Referrer Policy §8.3 and Fetch §3.2), with the cookies the followed
   Chromium's defaults would send (`host/modules/cookie_jar`) and the fetch metadata it computes
@@ -128,6 +130,5 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 ## Known residuals
 
 Each is a named residual at the site that would close it, stating what is not covered, what the next diff
-builds and how its absence shows. `node tools/residuals.mjs host` lists them; among them are credential
-lineage (every request reads `lineage=unknown`), Local Network Access's address-space gate, the destructive-path
-deny list under the tool's own autonomy, and the Windows sandbox's unbuilt parts.
+builds and how its absence shows. `node tools/residuals.mjs host` lists them; among them are
+Local Network Access's address-space gate and the Windows sandbox's unbuilt parts.

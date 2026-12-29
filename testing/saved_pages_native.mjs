@@ -35,7 +35,7 @@ const rows = [];
 for (const name of names.filter((n) => !only || only.includes(n))) {
   const server = await serve(join(args.pages, name)), solver = solverResult();
   const session = await hostSession(args, `http://127.0.0.1:${server.address().port}/`,
-                                    { done: () => solver.document().gone.length > 0, ms: seconds * 1000, line: (n, r) => solver.take(n, r) });
+                                    { solves: true, done: () => solver.document().gone.length > 0, ms: seconds * 1000, line: (n, r) => solver.take(n, r) });
   server.closeAllConnections();
   server.close();
   const of = solver.document(), some = (list) => `${list.length}${list.length ? ': ' + list.slice(0, 12).join('; ') : ''}`;
