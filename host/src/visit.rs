@@ -25,7 +25,7 @@ use crate::fetch::{
     DocumentRecord, FetchRequest, Outcome, Response, UNASKED_REDIRECT, address_of, get,
     is_attachment, isomorphic, origin_of_url, stated_policy,
 };
-use crate::opener_policy;
+use crate::opener_policy::{self, SentOn};
 use crate::page_leave::Whose;
 
 /// The name of the document at the root of the person's page.
@@ -180,6 +180,8 @@ pub struct Document {
     /// See `permissions`.
     pub permissions: String,
     pub opener_policy: opener_policy::Policy,
+    /// The responses that sent the navigation on.
+    pub sent_on: Box<[SentOn]>,
     /// See `embedder_policy::is_isolated`.
     pub is_isolated: bool,
     pub computed_type: String,
@@ -288,6 +290,7 @@ pub fn document(
         policies,
         permissions,
         opener_policy,
+        sent_on: response.sent_on,
         is_isolated: embedder_policy::is_isolated(opener_policy, embedder),
         record: DocumentRecord {
             name: ROOT.to_owned(),
@@ -368,12 +371,13 @@ mod tests {
                     name: name.as_bytes().to_vec(),
                     value: value.as_bytes().to_vec(),
                 }],
-                url_list: vec![address.to_owned()],
+                url_list: [address.to_owned()].into(),
                 body: Vec::new(),
                 stream: None,
                 tainting: "basic",
                 referrer: None,
                 violates: Box::default(),
+                sent_on: Box::default(),
                 is_posted: false,
                 is_for_own_site: false,
                 timing: crate::fetch_timing::FetchTiming::now(),
