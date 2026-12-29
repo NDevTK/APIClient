@@ -342,11 +342,37 @@ impl World {
 
     /// Shows every record of the type `T` that the world can reach, in the order in which they were made. How many it reached of any type.
     pub fn each<T: Record + ?Sized>(&self, show: &mut dyn FnMut(Ref<T>, &T)) -> usize {
-        each(&self.mem, &self.stack, &self.roots(Vec::new()), 0, show)
+        each(
+            &self.mem,
+            &self.stack,
+            &self.roots(Vec::new()),
+            0,
+            None,
+            show,
+        )
     }
 
-    /// Whether such a record of the type `T` was made since the world gave this for [`World::now`], alive or not: what is cheap to ask before
-    /// `each_since`. And how many blocks were looked at for that.
+    /// The same of those made since the world gave this for [`World::now`], where `before` is what was forked from it then. Without that what the
+    /// world wrote before it was forked again into a record that is older is not looked at.
+    pub fn each_since<T: Record + ?Sized>(
+        &self,
+        from: u64,
+        before: Option<&Root>,
+        show: &mut dyn FnMut(Ref<T>, &T),
+    ) -> usize {
+        let before = before.map(|before| &before.records);
+        each(
+            &self.mem,
+            &self.stack,
+            &self.roots(Vec::new()),
+            from,
+            before,
+            show,
+        )
+    }
+
+    /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `each_since`. And how many blocks were
+    /// looked at for that.
     pub fn may_have_since<T: Record + ?Sized>(
         &self,
         from: u64,
@@ -369,39 +395,6 @@ impl World {
                 !found
             });
         (found, looked)
-    }
-
-    /// Shows every record of the type `T` that was made since then and is not reclaimed, in the order in which they were made: also one that
-    /// nothing holds any more. What holds one is not asked, since that may be an older record, and nothing says which of those were written
-    /// since then once the world was forked. How many blocks were looked at.
-    pub fn each_since<T: Record + ?Sized>(
-        &self,
-        from: u64,
-        show: &mut dyn FnMut(Ref<T>, &T),
-    ) -> usize {
-        let arena = &self.mem.heap.arena;
-        let mut all = Vec::new();
-        self.mem
-            .table
-            .each_from(arena, from / PLACES, &mut |block, unit| {
-                all.push((block, unit));
-                true
-            });
-        all.sort_unstable();
-        for (block, unit) in all.iter().copied() {
-            if arena.state(unit) & CONTENT != RECORDS {
-                continue;
-            }
-            let whole = block::copy(arena, unit);
-            let words = whole.map(AtomicU64::new);
-            for (at, kind, places) in block::heads(&whole) {
-                let number = block * PLACES + at as u64;
-                if kind == T::KIND && number >= from {
-                    show(Ref::at(number), words_as(&words[at..at + places]));
-                }
-            }
-        }
-        all.len()
     }
 
     /// Records are made in an order: what is behind all that were made so far.

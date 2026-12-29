@@ -901,7 +901,8 @@ fn each_record_that_a_world_reaches_is_shown_once() {
     assert_eq!((shown, count), (expected, 133));
 }
 
-/// Of those made since a moment also what a record of before names by now, though the world was forked once more since.
+/// Of those made since a moment also what a record of before names by now, though a world that stands beside this one shares that record: once
+/// the world was forked again only where it is said what it was before.
 #[test]
 fn each_record_made_since_is_shown() {
     let heap = Heap::new(&[Kind::of::<Node>()], 1 << 30);
@@ -912,24 +913,34 @@ fn each_record_made_since_is_shown() {
     world.set_anchor(top);
     let beside = world.fork();
     let from = world.now();
-    for count in [1, 2] {
+    for count in [1, 2, 3] {
         let (r, node) = world.mem.make::<Node>(0);
         node.count = count;
-        let to = world.mem.edit(if count == 1 { old } else { top });
-        to.right = Value::handle::<NODE, _>(r);
+        if count < 3 {
+            let to = world.mem.edit(if count == 1 { old } else { top });
+            to.right = Value::handle::<NODE, _>(r);
+        }
     }
-    let shown = |world: &World, from| {
+    let shown = |world: &World, from, before: Option<&Root>| {
         let mut shown = Vec::new();
-        world.each_since::<Node>(from, &mut |_, node| shown.push(node.count));
+        world.each_since::<Node>(from, before, &mut |_, node| shown.push(node.count));
         shown
     };
-    assert_eq!(shown(&world, from), [1, 2]);
-    drop(world.fork());
-    assert_eq!(shown(&world, from), [1, 2]);
-    assert_eq!(shown(&world, 0), [0, 0, 1, 2]);
+    for before in [None, Some(&beside)] {
+        assert_eq!(shown(&world, from, before), [1, 2]);
+        assert_eq!(shown(&world, 0, before), [0, 0, 1, 2]);
+    }
+    let again = world.fork();
+    assert_eq!(shown(&world, from, None), []);
+    assert_eq!(shown(&world, from, Some(&beside)), [1, 2]);
+    // The same where the table of the one has more levels than that of the other.
+    for _ in 0..40_000 {
+        world.mem.make::<Node>(0);
+    }
+    assert_eq!(shown(&world, from, Some(&beside)), [1, 2]);
     let mine = world.switch(beside);
-    assert_eq!(shown(&world, from), []);
-    drop(mine);
+    assert_eq!(shown(&world, from, None), []);
+    drop((mine, again));
 }
 
 /// Bytes read and written through `load` and `store` beside the same through words and a plain vector, in worlds that fork.

@@ -37,6 +37,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
+          fetch-depth: 0
       - name: Build
         shell: bash
         run: |
@@ -61,25 +62,26 @@ jobs:
             return "${PIPESTATUS[0]}"
           }
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          node tools/host_build.mjs > "$RUNNER_TEMP/build" 2>&1 || tail -20 "$RUNNER_TEMP/build" >> "$RUNNER_TEMP/table"
-          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
-          for m in 1400M 6000M; do
-            echo "LIMIT $m" >> "$RUNNER_TEMP/table"
-            timeout 400 sudo systemd-run --scope -p MemoryMax=$m -p MemorySwapMax=0 --uid=$(id -u) --gid=$(id -g) env HOME="$HOME" PATH="$PATH" node testing/two_tabs.mjs out "$RUNNER_TEMP/tabs" "$RUNNER_TEMP/pictures-$m" 45 >> "$RUNNER_TEMP/table" 2>&1 || echo "rc $?" >> "$RUNNER_TEMP/table"
+          one() { # <name>
+            for app in $APP; do
+              for seed in 0 1 2; do
+                d="$RUNNER_TEMP/a-$1-$seed"; mkdir -p "$d"
+                node testing/apps.mjs --explore "$RUNNER_TEMP/x-$1" --dir "$d" --memory 1500 --seed $seed --at 100,200 $app > "$d/out-$app" 2>&1 || echo "$app $seed $1 ended with $?" >> "$RUNNER_TEMP/r-$1"
+                grep "M:" "$d/out-$app" | cut -c1-330 | sed "s/^/$app $seed $1/" >> "$RUNNER_TEMP/r-$1" || true
+                f="$d/$app/said.txt"
+                grep -a "panicked\|^it ended\|MB of memory\|units of work to come\|functions called\|files asked" "$f" | cut -c1-200 | sed "s/^/$app $seed $1 S /" >> "$RUNNER_TEMP/r-$1" || true
+                rm -f "$f"
+              done
+            done
+          }
+          for of in b:60c5b4b4f0a5f98d97f1749dc0e613209b2b9d6d m:c09992e3eb t:e6334ff765c634f36c398fcce24219286d91a27f; do
+            git worktree add -q "$RUNNER_TEMP/w-${of%%:*}" "${of#*:}"
+            (cd "$RUNNER_TEMP/w-${of%%:*}" && CARGO_TARGET_DIR="$RUNNER_TEMP/target" cargo build --locked --profile corpus -p renderer-solver --example explore 2>&1 | tail -1)
+            cp "$RUNNER_TEMP/target/corpus/examples/explore" "$RUNNER_TEMP/x-${of%%:*}"
           done
-          echo '```' >> "$RUNNER_TEMP/table"
-          for f in "$RUNNER_TEMP"/pictures-*/*.ppm; do python3 - "$f" >> "$RUNNER_TEMP/table" <<'E'
-          import sys,zlib,struct,base64
-          b=open(sys.argv[1],'rb').read(); h=b.split(b"\n",3) if b[2:3]==b"\n" else b.split(None,4)
-          import re
-          m=re.match(rb'P6\s+(\d+)\s+(\d+)\s+(\d+)\s',b); w,hh=int(m[1]),int(m[2]); d=b[m.end():]
-          raw=b''.join(b'\0'+d[y*w*3:(y+1)*w*3] for y in range(hh))
-          c=lambda t,x: struct.pack('>I',len(x))+t+x+struct.pack('>I',zlib.crc32(t+x))
-          png=b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,hh,8,2,0,0,0))+c(b'IDAT',zlib.compress(raw,9))+c(b'IEND',b'')
-          print('PNG',sys.argv[1].split('/')[-2]+'/'+sys.argv[1].split('/')[-1],base64.b64encode(png).decode())
-          E
-          done
-          (cd "$RUNNER_TEMP" && tar -czf said.tar.gz pictures-*) || true
+          one b & one m & one t & wait
+          cat "$RUNNER_TEMP"/r-* | sort -k1,1 -k2,2 -k3,3 -s >> "$RUNNER_TEMP/table"
+          (cd "$RUNNER_TEMP" && tar -czf said.tar.gz r-*) || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"
