@@ -534,6 +534,7 @@ fn transitions(
     customs.sort_by_key(|name| store.text(*name).to_string());
     customs.dedup();
     let longhands = motion::in_order().iter().copied();
+    let longhands = longhands.filter(|at| !old.is_empty() || after.has_other(before, *at));
     let longhands = longhands.filter(|at| motion::may_change(*at));
     let all = longhands.map(|at| Of::Property(Property(at)));
     let all = all.chain(customs.into_iter().map(Of::Custom));
