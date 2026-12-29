@@ -5,12 +5,14 @@
 <script>/*print*/</script>
 <script>
   // Who observes the reports about a document hears of them before the event, one task for each who does, and what a report is.
+  // Chrome's page has a longer script in the place of the first one, so a line is said from here on.
+  const here = Number(Error().stack.match(/:(\d+):\d+\)?$/m)[1]);
   const lines = [], say = (...given) => lines.push(given.join(" ").replaceAll(location.host, "HOST"));
   const wait = (time) => new Promise(done => setTimeout(done, time));
   const tried = (f) => { try { return String(f()); } catch (e) { return `${e.name}: ${e.message}`; } };
   const shape = (o) => {
     for (let p = Object.getPrototypeOf(o); p !== Object.prototype; p = Object.getPrototypeOf(p)) {
-      const keys = Reflect.ownKeys(p).map(k => { const d = Object.getOwnPropertyDescriptor(p, k); return String(k) + (d.enumerable ? "e" : "") + (d.get ? "g" : "v") + (d.set ? "s" : ""); });
+      const keys = Reflect.ownKeys(p).map(k => { const d = Object.getOwnPropertyDescriptor(p, k); return String(k) + (d.enumerable ? "e" : "") + (d.get ? "g" : "v") + (d.set ? "s" : ""); }).sort();
       say("  is", p[Symbol.toStringTag], keys, p.constructor === Object ? "no constructor" : p.constructor.name);
     }
   };
@@ -27,7 +29,7 @@
       say("first", ++calls, Array.isArray(reports), reports.length, rest.length, rest[0] === first, this === first);
       for (const r of reports) {
         if (calls === 1) { shape(r); shape(r.body); }
-        say("  says", JSON.stringify(r), r.body === r.body, r.toJSON().body === r.body, "json" in r);
+        say("  says", JSON.stringify(r).replace(/"lineNumber":(\d+)/, (_, line) => `"lineNumber":here+${line - here}`), r.body === r.body, r.toJSON().body === r.body, "json" in r);
         kept.push(r);
       }
       if (calls === 1) throw Error("of the first");
@@ -68,6 +70,6 @@
     late.observe();
     say("again", late.takeRecords().length);
     const w = new Worker(URL.createObjectURL(new Blob(["postMessage([typeof ReportingObserver, typeof ReportBody, typeof CSPViolationReportBody])"])));
-    w.onmessage = e => { say("a worker has", e.data); print(lines.join("\n")); };
+    w.onmessage = e => { say("a worker has", e.data); lines.forEach(line => print(line)); };
   })();
 </script>

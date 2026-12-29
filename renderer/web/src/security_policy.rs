@@ -347,7 +347,7 @@ fn violates(
     let destination = parsed.directive("report-to");
     let destination = destination.and_then(|of| of.value.first());
     let to = (KIND, destination.map_or("", |name| &name[..]));
-    reporting::generate(interpreter, mem, to, (BODY, &body));
+    reporting::generate(interpreter, mem, to, (BODY, &body, place));
     let violation = Row::value(violation);
     let machine = web(interpreter.store).violation;
     tasks::queue(interpreter, mem, machine, [violation]);
@@ -418,7 +418,7 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// The address of a script as Chrome 159 says it, which leaves its query out too, and says nothing of what is no address.
-fn source_file(address: String) -> String {
+pub fn source_file(address: String) -> String {
     match Url::parse(&address, None) {
         None => String::new(),
         Some(_) => {
@@ -484,7 +484,7 @@ fn fields(
 const KIND: &str = "csp-violation";
 const BODY: Home = Home::CSPViolationReportBody;
 
-/// The body of the report of a violation: a value for each of `reporting::VIOLATION`.
+/// The body of the report of a violation: a value for each of `reporting::VIOLATION`, null for its place.
 fn observed(interpreter: &Interpreter<'_>, mem: &mut Mem, fields: &Fields) -> [Value; 11] {
     let store: &Store = interpreter.store;
     let text = |name: &str| {
@@ -496,9 +496,8 @@ fn observed(interpreter: &Interpreter<'_>, mem: &mut Mem, fields: &Fields) -> [V
         let found = fields.texts.iter().find(|(of, _)| *of == own)?;
         Some(&found.1)
     };
-    let has_place = fields.numbers[1].1.is_some();
     reporting::VIOLATION.map(|name| match text(name) {
-        Some(_) if name == "sourceFile" && !has_place => Value::NULL,
+        Some(_) if name == "sourceFile" => Value::NULL,
         Some(text) => Value::name(store.name(text).0),
         None if name == "sample" => {
             Value::name(store.intern(text::whole(store, mem, fields.sample)).0)
