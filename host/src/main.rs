@@ -80,6 +80,7 @@ mod toolbar;
 mod ui;
 mod visit;
 mod web_storage;
+mod window_frame;
 mod wire_body;
 mod zoom_levels;
 

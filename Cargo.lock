@@ -197,6 +197,7 @@ dependencies = [
  "objc2-foundation 0.2.2",
  "softbuffer",
  "wayland-client",
+ "wayland-cursor",
  "wayland-protocols",
  "wayland-protocols-wlr",
  "windows-sys 0.61.2",
