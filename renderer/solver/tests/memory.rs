@@ -346,3 +346,20 @@ fn what_a_click_brings_is_called_behind_the_click() {
     assert!((0..8).all(has), "{free:?}");
     assert_eq!(short, free);
 }
+
+/// What somebody does to a page behind the work of a worker they do behind that work again.
+#[test]
+fn an_act_behind_a_worker_comes_behind_it_again() {
+    let worker = "onmessage = () => { let n; for (n = 0; n < 200; n++); };";
+    let markup = format!(
+        "<button>Go</button><script>new Worker('data:text/javascript,' + encodeURIComponent(`{worker}`)).postMessage(1);
+            onclick = () => {{ if (unknown('h', '') === 'a') print('a'); else print('b'); }};</script>"
+    );
+    let [(free, _), (short, again)] = [false, true].map(|is_short| comes_to(&markup, is_short));
+    assert!(again > 0);
+    assert!(
+        ["a", "b"].iter().all(|of| free.contains(&(*of).to_owned())),
+        "{free:?}"
+    );
+    assert_eq!(short, free);
+}
