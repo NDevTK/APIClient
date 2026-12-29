@@ -9,6 +9,7 @@ mod hands;
 mod heard;
 mod images;
 mod layers;
+mod locks;
 mod raster;
 mod records;
 mod requests;

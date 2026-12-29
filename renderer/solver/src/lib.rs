@@ -59,5 +59,5 @@ pub use renderer_page::{
     Own, Permits, Permitted, Pointer, Post, Reply, Says, Sent, Sizes, Steps, TextPiece, Timing,
     Visit, Wants, Window, fragment_of, others, picker,
 };
-pub use renderer_page::{caches, databases};
+pub use renderer_page::{caches, databases, locks};
 pub use step::{Key, Step};
