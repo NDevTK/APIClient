@@ -33,11 +33,12 @@ jobs:
       REF: ${{ inputs.ref || github.sha }}
       APP: ${{ inputs.app }}
       MILLIONS: ${{ inputs.millions || '500' }}
+      CARGO_PROFILE_CORPUS_STRIP: none
+      CARGO_PROFILE_CORPUS_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.sha }}
-          fetch-depth: 0
       - name: Build
         shell: bash
         run: |
@@ -62,22 +63,16 @@ jobs:
             return "${PIPESTATUS[0]}"
           }
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          for rev in 88afe155df cdcea8fe61 7c9a716326 38de9fa610; do
-            git worktree add -q "$RUNNER_TEMP/w-$rev" "$rev"
-            (cd "$RUNNER_TEMP/w-$rev" && CARGO_TARGET_DIR="$RUNNER_TEMP/target" cargo build --locked --profile corpus -p renderer-solver --example explore 2>&1 | tail -1)
-            cp "$RUNNER_TEMP/target/corpus/examples/explore" "$RUNNER_TEMP/x-$rev"
-            printf '#!/bin/bash\n/usr/bin/time -a -o %s/times -f "%s $WHAT user %%U s, system %%S s, %%M KB" %s/x-%s "$@"\n' "$RUNNER_TEMP" "$rev" "$RUNNER_TEMP" "$rev" > "$RUNNER_TEMP/t-$rev"
-            chmod +x "$RUNNER_TEMP/t-$rev"
+          said="$RUNNER_TEMP/apps/$APP/said.txt"
+          for w in ${MEMORIES:-1000 500}; do
+            if [ $w = 700 ]; then export WEIGHX=1; else unset WEIGH; fi
+            echo "MEMORY $w MB" >> "$RUNNER_TEMP/table"
+            timeout -s INT 1500 node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory $w --seed 0 --at "40,$MILLIONS" "$APP" > "$RUNNER_TEMP/out" 2>&1 || rc=$?
+            { grep "M:\|ended\|units" "$RUNNER_TEMP/out" | cut -c1-210; grep -a "panicked\|to come back\|^MEMORY" -A1 "$said" | tail -6 | cut -c1-300; } >> "$RUNNER_TEMP/table" || true
+            cp "$said" "$RUNNER_TEMP/apps/$APP/said-$w.txt"
           done
-          for round in 1 2; do for app in open-webui directus nocodb; do for m in 40 100; do
-            for rev in 88afe155df cdcea8fe61 7c9a716326 38de9fa610; do
-              export WHAT="$app $m"
-              node testing/apps.mjs --explore "$RUNNER_TEMP/t-$rev" --dir "$RUNNER_TEMP/apps" --memory 10000 --seed 0 --at $m $app > "$RUNNER_TEMP/out" 2>&1 || rc=$?
-              grep "M:" "$RUNNER_TEMP/out" | cut -c1-120 | sed "s/^/$rev $app /" >> "$RUNNER_TEMP/named" || true
-            done
-          done; done; done
-          sort "$RUNNER_TEMP/times" >> "$RUNNER_TEMP/table"; sort -u "$RUNNER_TEMP/named" >> "$RUNNER_TEMP/table"
-          (cd "$RUNNER_TEMP" && tar -czf said.tar.gz times named) || true
+          { grep -a "^TIME" "$RUNNER_TEMP/apps/$APP/said-1000.txt" | cut -c1-600 | head -300; } >> "$RUNNER_TEMP/table" || true
+          (cd "$RUNNER_TEMP/apps/$APP" && tar -czf "$RUNNER_TEMP/said.tar.gz" said-*.txt) || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"
