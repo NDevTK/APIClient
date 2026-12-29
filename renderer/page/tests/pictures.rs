@@ -353,6 +353,9 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "scroller.scrollTop = 9",
         "scroller.style.isolation = 'isolate'",
         "scroller.scrollTop = 5",
+        "around.firstChild.style.opacity = '.5'",
+        "around.style.overflow = 'auto'",
+        "around.querySelector('.in').style.clipPath = 'inset(2px)'",
         "h.focus()",
         "getSelection().collapse(h.firstChild, 1)",
         "getSelection().collapse(e, 0)",
@@ -365,7 +368,7 @@ fn parts_of_a_picture_are_those_of_the_next() {
         "<!doctype html><style>
             body {{ margin: 0; font: 10px/1.2 Ahem; height: 900px }} p {{ margin: 3px; border: 1px solid }} a.on {{ color: red }}
             .q {{ container-type: inline-size; width: 100px }} @container (width > 120px) {{ i {{ color: green }} }}
-            #scroller {{ height: 20px; overflow: auto }} #faded {{ opacity: .5; background: silver }}
+            .in {{ border: 1px solid; padding: 2px }} #scroller {{ height: 20px; overflow: auto }} #faded {{ opacity: .5; background: silver }}
             #cut {{ width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }}
         </style>
         <svg width=0 height=0><symbol id=s viewBox='0 0 9 9'><rect width=5 height=5 fill=url(#grad) /></symbol>
@@ -383,6 +386,7 @@ fn parts_of_a_picture_are_those_of_the_next() {
                 <i id=deep style='position: absolute; left: 9px; clip: rect(0 5px 5px 0)'>x</i></div>
             <div style='position: relative; z-index: -1; clip-path: inset(1px)'>x <s>x</s></div></div>
         <div style='opacity: .9'><b id=held style='position: absolute; top: 90px; left: 5px'>x</b> xx</div>
+        <div id=around><div>x<div class=in>x<div class=in>x</div></div><div class=in>x</div></div></div>
         <script>[{}].forEach((change, at) => setTimeout(change, at * 100 + 50))</script>",
         changes.map(|change| format!("() => {{ {change}; document.body.offsetWidth }}")).join(","),
     );
@@ -503,19 +507,29 @@ fn the_top_layer_is_painted_over_all_else() {
 }
 
 /// An element out of the document asked for the file first, so that the style has no request of its own. The page is painted before that comes,
-/// and before the style asks or behind it.
+/// and before the style asks or behind it. A box is masked by it, in a context of its own, and a frame's document has it by the list of the origin.
 #[test]
-fn a_background_is_seen_when_the_image_of_an_element_comes() {
-    for asks_first in [true, false] {
-        background_of_an_element(asks_first);
+fn a_style_shows_the_image_of_an_element_when_that_comes() {
+    let style = |says: &str| format!("<style>div {{ {says}; height: 9px }}</style><div></div>");
+    let ground = "background: url(https://a.test/i)";
+    let all = [
+        style(ground),
+        style("mask: url(https://a.test/i); background: red"),
+        format!("<iframe srcdoc='{}'></iframe>", style(ground)),
+    ];
+    for markup in &all {
+        for asks_first in [true, false] {
+            image_of_an_element(markup, asks_first);
+        }
     }
 }
 
-fn background_of_an_element(asks_first: bool) {
-    let markup = "<!doctype html><style>div { background: url(https://a.test/i); height: 9px }</style><div></div>
-        <script>new Image().src = 'https://a.test/i'</script>";
+fn image_of_an_element(markup: &str, asks_first: bool) {
+    let markup = format!(
+        "<!doctype html>{markup}<script>for (const crossOrigin of [null, '']) Object.assign(new Image(), {{ crossOrigin }}).src = 'https://a.test/i'</script>"
+    );
     let store = renderer_page::asked_store();
-    let mut opened = Opened::new(&store, markup);
+    let mut opened = Opened::new(&store, &markup);
     opened.run(&store);
     let frame = |opened: &mut Opened<'_>| {
         opened.pages.pass(&mut opened.world, 17.0);
@@ -530,17 +544,16 @@ fn background_of_an_element(asks_first: bool) {
             |of: &(_, &Item)| matches!(of.1.paint, Paint::Image(..) | Paint::Repeated(..));
         list.items().filter(is_image).count()
     };
-    assert_eq!(images(&mut opened), 0);
-    let [id] = opened.asks[..] else {
-        panic!("asked for {:?}", opened.asks);
-    };
-    let file = Answer::Image(ImageFile::of([200, 9], 1));
-    opened.pages.answer(&mut opened.world, id, id, file);
+    assert_eq!(images(&mut opened), 0, "{markup}");
+    for id in std::mem::take(&mut opened.asks) {
+        let file = Answer::Image(ImageFile::of([200, 9], 1));
+        opened.pages.answer(&mut opened.world, id, id, file);
+    }
     opened.run(&store);
     if !asks_first {
         frame(&mut opened);
     }
-    assert_eq!(images(&mut opened), 1);
+    assert_eq!(images(&mut opened), 1, "{markup}");
 }
 
 /// As Chrome 159, whose page is white then.
