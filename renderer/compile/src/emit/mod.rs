@@ -1028,6 +1028,15 @@ impl Emitter<'_> {
         })
     }
 
+    /// The comparison with a literal on its right, if one stands on either side: it asks nothing, so it may as well stand there.
+    fn literal_last(&self, compare: Compare, a: At, b: At) -> (Compare, At, At) {
+        if self.literal(a).is_some() && self.literal(b).is_none() {
+            (turned(compare), b, a)
+        } else {
+            (compare, a, b)
+        }
+    }
+
     /// The place of a literal among the constants, if an instruction beside whose jump it stands can name it.
     fn near_constant(&mut self, at: At) -> Option<u8> {
         let value = self.literal(at)?;
@@ -1145,9 +1154,19 @@ impl Emitter<'_> {
                 tasks.extend([Task::Emit(op), Task::Emit(Op::Move { to: this, from: of })]);
             }
             Node::Member { object, .. } => {
-                object_into(self, object);
-                let load = self.load(callee, this, 0, from);
-                tasks.push(load);
+                let Some(cell) = self.cell_of(object) else {
+                    object_into(self, object);
+                    let load = self.load(callee, this, 0, from);
+                    tasks.push(load);
+                    tasks.push(Task::Free(free));
+                    return self.plan(&tasks);
+                };
+                match self.load(callee, cell, 0, from) {
+                    Task::Emit(Op::GetProperty { to, object, site }) => {
+                        tasks.push(Task::Emit(Op::GetMethod { to, object, site }));
+                    }
+                    load => tasks.extend([Task::Value(object, this), load]),
+                }
             }
             Node::Index { object, key } => {
                 object_into(self, object);
@@ -1186,10 +1205,28 @@ impl Emitter<'_> {
                     },
                 ]);
             }
-            _ => tasks.extend([Task::Value(callee, from), Task::Value(0, this)]),
+            _ => tasks.push(Task::Value(callee, from)),
         }
         tasks.push(Task::Free(free));
         self.plan(&tasks);
+    }
+
+    /// Whether what is called has no `this`, for which `callee` puts nothing into the cell then.
+    fn is_bare(&mut self, callee: At) -> bool {
+        let mut callee = callee;
+        while let Node::Optional(of) | Node::Chain(of) = self.node(callee) {
+            callee = of;
+        }
+        match self.node(callee) {
+            Node::Member { .. } | Node::Index { .. } | Node::PrivateMember { .. } => false,
+            Node::Identifier { .. } => !self.asks(callee),
+            _ => true,
+        }
+    }
+
+    /// Puts undefined into the cell behind `from` where `callee` left that to who calls.
+    fn no_this(&mut self, callee: At, from: Reg) -> Option<Task> {
+        self.is_bare(callee).then_some(Task::Value(0, from + 1))
     }
 
     /// Whether evaluating the node writes its cell once and last, so that the cell may be one the node reads.
@@ -2582,9 +2619,21 @@ impl Emitter<'_> {
                 self.operates(math, to, a, b, &mut tasks);
             }
             Node::Compare { compare, a, b } => {
+                let (compare, a, b) = self.literal_last(compare, a, b);
                 let a = self.operand(a, &[b], &mut tasks);
-                let b = self.operand(b, &[], &mut tasks);
-                tasks.push(Task::Emit(Op::Compare { compare, to, a, b }));
+                let op = match self.near_constant(b) {
+                    Some(index) => Op::CompareConstant {
+                        compare,
+                        to,
+                        a,
+                        index,
+                    },
+                    None => {
+                        let b = self.operand(b, &[], &mut tasks);
+                        Op::Compare { compare, to, a, b }
+                    }
+                };
+                tasks.push(Task::Emit(op));
             }
             Node::Unary { unary, a } => {
                 if unary == Unary::TypeOf
@@ -2648,8 +2697,16 @@ impl Emitter<'_> {
                 self.take();
                 tasks.push(Task::Callee(callee, from));
                 let call = match self.arguments(arguments, &mut tasks) {
-                    Some(count) => Op::Call { to, from, count },
-                    None => Op::CallWith { to, from },
+                    Some(count) => Op::Call {
+                        to,
+                        from,
+                        count,
+                        is_bare: self.is_bare(callee),
+                    },
+                    None => {
+                        tasks.extend(self.no_this(callee, from));
+                        Op::CallWith { to, from }
+                    }
                 };
                 tasks.push(Task::Emit(call));
             }
@@ -2680,6 +2737,7 @@ impl Emitter<'_> {
                 // More than any count of cells is an array of them.
                 let count = self.arguments(of.arguments, &mut tasks);
                 let count = count.unwrap_or(SPREADS);
+                tasks.extend(self.no_this(of.callee, from));
                 tasks.push(Task::Emit(Op::Eval {
                     to,
                     from,
@@ -2713,7 +2771,12 @@ impl Emitter<'_> {
                         tasks.push(Task::Value(*value, cell));
                     }
                     let count = values.len() as u8 + 1;
-                    tasks.push(Task::Emit(Op::Call { to, from, count }));
+                    tasks.push(Task::Emit(Op::Call {
+                        to,
+                        from,
+                        count,
+                        is_bare: self.is_bare(tag),
+                    }));
                 } else {
                     // An array of the arguments stands in the cell of the first.
                     let (array, value) = (object, self.take());
@@ -2734,6 +2797,7 @@ impl Emitter<'_> {
                             Task::Emit(Op::Push { array, value }),
                         ]);
                     }
+                    tasks.extend(self.no_this(tag, from));
                     tasks.push(Task::Emit(Op::CallWith { to, from }));
                 }
             }
@@ -2872,13 +2936,7 @@ impl Emitter<'_> {
                 ]);
             }
             Node::Compare { compare, a, b } => {
-                // A literal asks nothing, so it may as well stand on the right.
-                let turns = self.literal(a).is_some() && self.literal(b).is_none();
-                let (compare, a, b) = if turns {
-                    (turned(compare), b, a)
-                } else {
-                    (compare, a, b)
-                };
+                let (compare, a, b) = self.literal_last(compare, a, b);
                 let a = self.operand(a, &[b], &mut tasks);
                 let (compare, when) = match compare {
                     Compare::StrictNotEqual => (Compare::StrictEqual, !when),

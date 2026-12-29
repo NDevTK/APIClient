@@ -138,6 +138,7 @@ impl Emitter<'_> {
                         to: f,
                         from: f,
                         count: 0,
+                        is_bare: false,
                     }),
                 ]);
             }
