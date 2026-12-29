@@ -613,7 +613,12 @@ impl Interpreter<'_> {
 
     /// ECMAScript §10.1.8.1 OrdinaryGet ( O, P, Receiver ) up to what has to be called.
     pub fn get(&mut self, mem: &mut Mem, from: Ref<Object>, key: Key) -> Got {
-        let mut at = from;
+        if let Key::Name(name) = key
+            && let Some(got) = self.ways.find(mem, from, name)
+        {
+            return got;
+        }
+        let (mut at, mut climbs) = (from, 0);
         loop {
             let object = mem.get(at);
             if object.is(Class::Proxy) {
@@ -631,13 +636,23 @@ impl Interpreter<'_> {
                 return Got::Ask(question);
             }
             if let Some(property) = self.own(mem, at, key) {
+                if let (Key::Name(name), Place::Cell(cell)) = (key, property.place) {
+                    let found = Some((cell, property.is_accessor()));
+                    self.ways.note(mem, (from, name), climbs, found);
+                }
                 return got(mem, property);
             }
             // §10.4.5.4: a numeric key of a typed array is asked of nobody else.
             match above.some().filter(|_| !ends) {
                 Some(above) => at = above,
-                None => return Got::Absent,
+                None => {
+                    if let Key::Name(name) = key {
+                        self.ways.note(mem, (from, name), climbs, None);
+                    }
+                    return Got::Absent;
+                }
             }
+            climbs += 1;
         }
     }
 
