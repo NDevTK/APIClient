@@ -69,6 +69,20 @@ fn values_are_those_of_chrome() {
     );
 }
 
+/// Its items can be read in 2^40 ways and more, none of which fits what is behind them. As in Chrome 159.
+#[test]
+fn a_long_list_is_refused_as_soon() {
+    let store = Store::new();
+    let list = |item: &str, end: &str| vec![item; 40].join(",") + end;
+    for (name, item) in [
+        ("animation", "a 1s ease 2s 3 both"),
+        ("transition", "opacity 1s ease 2s"),
+    ] {
+        assert!(written(&store, name, &list(item, ""), 1000).is_some());
+        assert_eq!(written(&store, name, &list(item, ",'x' 'y'"), 1000), None);
+    }
+}
+
 #[test]
 fn each_longhand_has_an_initial_value() {
     let store = Store::new();

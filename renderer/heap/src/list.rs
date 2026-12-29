@@ -8,7 +8,7 @@ use crate::mem::{Mem, PLACES, RUN_PLAIN, RUN_VALUES};
 use crate::record::Field;
 use crate::value::Value;
 use std::marker::PhantomData;
-use std::ops::Deref;
+use std::ops::{Deref, Range};
 
 /// Words of the longest list that lies in a row: the longer ones take whole blocks.
 const ROW: u32 = 15;
@@ -238,6 +238,21 @@ impl<T: Item> Cells<T> {
     /// The items as they stand now.
     pub fn iter(self, mem: &Mem) -> impl DoubleEndedIterator<Item = T> + ExactSizeIterator {
         (0..self.len()).map(move |i| self.get(mem, i).expect("inside the list"))
+    }
+
+    /// Hands on the items from the one to before the other, which are inside the list, a word of them at a time.
+    #[inline]
+    pub fn each(self, mem: &Mem, range: Range<u32>, mut does: impl FnMut(T)) {
+        assert!(range.end <= self.len, "a read past a list's end");
+        let mut next = range.start;
+        while next < range.end {
+            let end = next + (range.end - next).min(Self::EACH - next % Self::EACH);
+            let word = mem.word(self.place + u64::from(next / Self::EACH));
+            for i in next..end {
+                does(T::low(word >> (i % Self::EACH * T::BITS)));
+            }
+            next = end;
+        }
     }
 
     /// Writes the item at `index`, which is inside the list.
