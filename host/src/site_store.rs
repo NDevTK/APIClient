@@ -1,5 +1,5 @@
 //! What sites keep in the profile, by the storage key of their documents: Storage Standard §4.5 "storage shelf", of which the caches of Service
-//! Workers §5.5 and the databases are there. A page asks for it by a request that never leaves (`own::Own`), and `disk` has the files, on a thread of its own:
+//! Workers §5.5 and the databases are there. A page asks for it by a request that never leaves (`Destination::Kept`), and `disk` has the files, on a thread of its own:
 //! no page waits for another's, and the session for none.
 
 mod databases;

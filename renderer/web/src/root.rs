@@ -8,7 +8,6 @@ use crate::caches::Caches;
 use crate::cookie::Cookies;
 use crate::frames::{self, Frame};
 use crate::indexed_db::Factory;
-use crate::locks::Queue;
 use crate::storage::Area;
 use crate::window::{self, Site};
 pub use csp::permissions::Inherited;
@@ -76,7 +75,8 @@ record! {
         /// Its `sessionStorage` in each tab: the `Frame` of the tab's own window, and the `Area` behind that.
         pub sessions: List<Value>,
         pub cookies: Ref<Cookies>,
-        pub locks: Ref<Queue>,
+        /// See `locks`: a `Row` of the requests.
+        pub locks: Ref<Row>,
         /// The channels of `broadcast` that are open.
         pub channels: List<Value>,
         /// Those of `service_workers`, one of each realm that has one.

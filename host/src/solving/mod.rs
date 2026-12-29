@@ -46,8 +46,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::databases;
-use apiclient_messages::locks;
-use apiclient_messages::own::Own;
 use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
@@ -617,6 +615,11 @@ impl Owed {
     }
 }
 
+/// Whether what a request asks for is the session's, and no server hears of it.
+fn is_own(asked: &Asked) -> bool {
+    asked.kept.is_some() || asked.serves.is_some() || asked.databases.is_some()
+}
+
 /// What a document asks that no server is asked for.
 pub struct Keeps {
     pub owed: Owed,
@@ -633,8 +636,6 @@ pub enum Asks {
     Workers(service_workers::Does),
     /// The same of its databases: `Solving::databases_did`.
     Databases(databases::Does),
-    /// The same of its locks: `Solving::locks_did`.
-    Locks(locks::Does),
     /// A service worker asks for a script of its own at this address: `Solving::answered`, or `imports` first.
     Script(String),
 }
@@ -3346,22 +3347,18 @@ impl Solving {
         let mut all = Vec::new();
         for page in self.pages.values_mut() {
             while let Some(owed) = page.keeps.pop_front() {
-                let does = match &owed.asked.own {
-                    Some(Own::Caches { does }) => Some(does),
-                    _ => None,
-                };
+                let does = owed.asked.kept.as_ref();
                 if does.is_some_and(|does| page.waits_for_body(does)) {
                     // Those behind it come behind it.
                     page.keeps.push_front(owed);
                     break;
                 }
                 let asked = &owed.asked;
-                let what = match &asked.own {
-                    Some(Own::Caches { does }) => Asks::Caches(page.with_heads(does)),
-                    Some(Own::Workers { does }) => Asks::Workers(does.clone()),
-                    Some(Own::Databases { does }) => Asks::Databases(does.clone()),
-                    Some(Own::Locks { does }) => Asks::Locks(does.clone()),
-                    None => Asks::Script(asked.address.clone()),
+                let what = match (does, &asked.serves, &asked.databases) {
+                    (Some(does), _, _) => Asks::Caches(page.with_heads(does)),
+                    (None, Some(does), _) => Asks::Workers(does.clone()),
+                    (None, None, Some(does)) => Asks::Databases(does.clone()),
+                    (None, None, None) => Asks::Script(asked.address.clone()),
                 };
                 let worker = match owed.who.is_visits {
                     true => page.visit.as_ref(),
@@ -3385,12 +3382,6 @@ impl Solving {
 
     /// This came of what a document did to its databases.
     pub fn databases_did(&mut self, owed: Owed, done: &databases::Done) {
-        let answer = Answer::of_kept(done.bytes());
-        self.keeps_did(owed, answer);
-    }
-
-    /// This came of what a document asked of its locks.
-    pub fn locks_did(&mut self, owed: Owed, done: &locks::Done) {
         let answer = Answer::of_kept(done.bytes());
         self.keeps_did(owed, answer);
     }
@@ -4564,7 +4555,7 @@ impl Visited {
             self.workers.waits.push(replay::summed(&asked));
             return Ok(None);
         }
-        if asked.own.is_some() {
+        if is_own(&asked) {
             // Of what it would put there no more is needed than what tells it from another: a solver keeps nothing.
             self.replay.asks(Box::new(replay::summed(&asked)));
             return Ok(None);
@@ -4612,7 +4603,7 @@ impl Visited {
             Destination::Script => asked.mode == Mode::NoCors,
             _ => false,
         };
-        if asked.own.is_some() || self.is_service && is_script {
+        if is_own(&asked) || self.is_service && is_script {
             self.keeps.push_back(Owed {
                 who,
                 asked,

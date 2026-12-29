@@ -116,7 +116,6 @@ use crate::zoom_levels::{ZoomLevels, Zooms};
 
 mod clients;
 mod databases;
-mod locks;
 mod posts;
 mod workers;
 
@@ -476,7 +475,6 @@ pub struct Session {
     listing: Option<Receiver<Lists>>,
     keeps: HashMap<u64, (solving::Owed, String)>,
     databases: databases::All,
-    locks: locks::All,
     /// What the disk was asked for of these, by the numbers of `sites`.
     on_disk: HashMap<u64, databases::OnDisk>,
     serving: workers::Serving,
@@ -903,7 +901,6 @@ impl Session {
             listing: None,
             keeps: HashMap::new(),
             databases: databases::All::new(),
-            locks: locks::All::default(),
             on_disk: HashMap::new(),
             serving: workers::Serving::default(),
             zooms,
@@ -3388,10 +3385,6 @@ impl Session {
                     self.asks_workers(owed, (key, document), does);
                     continue;
                 }
-                solving::Asks::Locks(does) => {
-                    self.asks_lock(owed, key, does);
-                    continue;
-                }
                 solving::Asks::Databases(does) => {
                     self.asks_database(owed, key, does);
                     continue;
@@ -5011,7 +5004,6 @@ impl Session {
                 }
             }
             self.databases_leave();
-            self.locks_leave();
             self.caches_go_on();
             self.hears_listed();
             let mut zone = solving::Zone {

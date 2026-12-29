@@ -6,7 +6,7 @@ use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_page::databases::{Change, Commit, Does, Done, Store};
-use renderer_page::{Answer, Changed, Own, Pages, Rest, Visit};
+use renderer_page::{Answer, Changed, Pages, Rest, Visit};
 
 const HELPS: &str = "const asked = (r) => new Promise((good, bad) => { r.onsuccess = () => good(r.result); r.onerror = () => bad(r.error); });
     const over = (t) => new Promise((r) => { t.oncomplete = () => r('complete'); t.onabort = () => r('abort ' + t.error?.name); });
@@ -37,10 +37,8 @@ fn run(
     loop {
         match pages.run(&mut world, &mut Work::new(1 << 20)) {
             Rest::Ask(asked) => {
-                let own = pages.sent(&world, asked).own;
-                let Some(Own::Databases(asks)) = own else {
-                    panic!("it asks for nothing else");
-                };
+                let asks = pages.sent(&world, asked).databases;
+                let asks = asks.expect("it asks for nothing else");
                 does.push(asks.clone());
                 open.push((asked.id, asks));
             }
@@ -86,11 +84,11 @@ fn alone(found: &Commit) -> impl FnMut(&Does) -> (Done, Vec<Change>) {
 }
 
 fn commits(does: &[Does]) -> Vec<&Commit> {
-    let commit = |does| match does {
-        &Does::Commits { ref commit, .. } => Some(commit),
+    let all = does.iter().filter_map(|does| match does {
+        Does::Commits { commit, .. } => Some(commit),
         _ => None,
-    };
-    does.iter().filter_map(commit).collect()
+    });
+    all.collect()
 }
 
 fn names(does: &[Does]) -> Vec<String> {
