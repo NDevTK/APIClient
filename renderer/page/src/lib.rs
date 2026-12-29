@@ -29,7 +29,6 @@ pub use renderer_web::caches::does as caches;
 pub use renderer_web::context_menu::Choice;
 use renderer_web::cookie;
 pub use renderer_web::editing::composition::Composes;
-pub use renderer_web::estimate::Weighs;
 use renderer_web::filling;
 pub use renderer_web::filling::{Offers, Sort as Entered};
 use renderer_web::frames::Frame;
@@ -38,7 +37,6 @@ pub use renderer_web::indexed_db::does as databases;
 use renderer_web::load_timing;
 use renderer_web::loading;
 pub use renderer_web::loading::Reads;
-pub use renderer_web::locks::does as locks;
 pub use renderer_web::markup::Gives;
 pub use renderer_web::member::{Faces, Images, Played, ReadsImage};
 use renderer_web::member::{thread, web};
@@ -49,8 +47,8 @@ pub use renderer_web::picker;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{
-    Aim, Client, Destination, Disposition, Filter, ImageFile, Own, Parts, Parts as RequestParts,
-    Reply, Says, Sent, Sides, SourceGuard, Use, Wants, fragment_of,
+    Aim, Client, Destination, Disposition, Filter, ImageFile, Parts, Parts as RequestParts, Reply,
+    Says, Sent, Sides, SourceGuard, Use, Wants, fragment_of,
 };
 pub use renderer_web::request::{Comes, Ends};
 pub use renderer_web::root::{Around, Flags, Inherited};
@@ -321,10 +319,6 @@ pub enum Answer {
     Served(service_workers::Done),
     /// The same of its databases.
     Databases(databases::Done),
-    /// The same of its locks.
-    Locks(locks::Done),
-    /// So much its storage key keeps.
-    Weighs(Weighs),
     /// The document of a frame is in another renderer, or one there is loaded.
     Elsewhere,
     /// Nothing, or not what was asked for.
@@ -1018,14 +1012,6 @@ impl<'s> Pages<'s> {
             }
             Answer::Databases(done) => {
                 request::database_did(&mut self.interpreter, mem, id, &done);
-                return Pages::has_news(world);
-            }
-            Answer::Locks(done) => {
-                request::lock_did(&mut self.interpreter, mem, id, &done);
-                return Pages::has_news(world);
-            }
-            Answer::Weighs(of) => {
-                request::weighed(&mut self.interpreter, mem, id, of);
                 return Pages::has_news(world);
             }
             Answer::Served(done) => {

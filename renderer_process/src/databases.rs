@@ -68,12 +68,12 @@ pub fn does(does: &Does) -> Option<zone::Does> {
     })
 }
 
-pub fn bytes_of(units: &Units) -> Option<zone::Units> {
+fn bytes_of(units: &Units) -> Option<zone::Units> {
     let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_le_bytes()).collect();
     Bytes::new(bytes)
 }
 
-pub fn units_of(bytes: &zone::Units) -> Units {
+fn units_of(bytes: &zone::Units) -> Units {
     let (all, _) = bytes.as_chunks::<2>();
     all.iter().map(|unit| u16::from_le_bytes(*unit)).collect()
 }

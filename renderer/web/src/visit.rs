@@ -18,7 +18,6 @@ use crate::kept;
 use crate::keys;
 use crate::load_timing;
 use crate::loading;
-use crate::locks;
 use crate::member::{thread, web};
 use crate::others::{self, Became, Does, From, Post};
 use crate::own_page;
@@ -761,11 +760,6 @@ pub enum Changed<'a> {
         window: u32,
         change: &'a indexed_db::does::Change,
     },
-    /// The same of its locks.
-    Locks {
-        window: u32,
-        change: locks::does::Broken,
-    },
     /// This became of a registration of service workers of the storage key of the document in this window.
     Workers {
         window: u32,
@@ -900,11 +894,6 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         Changed::Databases { window, change } => {
             at_root(interpreter, mem, window, |interpreter, mem| {
                 keeping::changed(interpreter, mem, change);
-            })
-        }
-        Changed::Locks { window, change } => {
-            at_root(interpreter, mem, window, |interpreter, mem| {
-                locks::changed(interpreter, mem, change);
             })
         }
         Changed::Workers { window, change } => {

@@ -2,7 +2,6 @@
 
 use crate::caches;
 use crate::databases;
-use crate::locks;
 use crate::service_workers;
 use crate::standing;
 use apiclient_messages::ports::{self, Port};
@@ -596,10 +595,6 @@ pub fn stored(window: u32, stores: Stores, files: &mut Vec<File>) -> Input {
         Stores::Databases { change } => Input::Databases {
             window,
             change: databases::change(&change),
-        },
-        Stores::Locks { change } => Input::Locks {
-            window,
-            change: locks::broken(&change),
         },
         Stores::Workers { change } => Input::Workers {
             window,

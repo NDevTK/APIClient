@@ -116,7 +116,6 @@ use crate::zoom_levels::{ZoomLevels, Zooms};
 
 mod clients;
 mod databases;
-mod locks;
 mod posts;
 mod workers;
 
@@ -144,7 +143,7 @@ enum Then {
         origin: Origin,
     },
     /// The icon at this address, for a tab.
-    Icon(TabId, String, Option<Root>),
+    Icon(TabId, String),
     /// A script that a job of the service workers asked for.
     WorkerScript(Box<service_workers::Asks>),
     /// One that a new service worker imports.
@@ -476,7 +475,6 @@ pub struct Session {
     listing: Option<Receiver<Lists>>,
     keeps: HashMap<u64, (solving::Owed, String)>,
     databases: databases::All,
-    locks: locks::All,
     /// What the disk was asked for of these, by the numbers of `sites`.
     on_disk: HashMap<u64, databases::OnDisk>,
     serving: workers::Serving,
@@ -903,7 +901,6 @@ impl Session {
             listing: None,
             keeps: HashMap::new(),
             databases: databases::All::new(),
-            locks: locks::All::default(),
             on_disk: HashMap::new(),
             serving: workers::Serving::default(),
             zooms,
@@ -2144,7 +2141,6 @@ impl Session {
                 length: document.length,
                 is_anew: self.tabs[tab].is_anew,
                 is_for_own_site: document.is_for_own_site,
-                is_unstored: document.is_unstored,
                 reached: document.reached,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
@@ -3389,14 +3385,6 @@ impl Session {
                     self.asks_workers(owed, (key, document), does);
                     continue;
                 }
-                solving::Asks::Weighs => {
-                    self.asks_weight(owed, key);
-                    continue;
-                }
-                solving::Asks::Locks(does) => {
-                    self.asks_lock(owed, key, does);
-                    continue;
-                }
                 solving::Asks::Databases(does) => {
                     self.asks_database(owed, key, does);
                     continue;
@@ -3438,8 +3426,7 @@ impl Session {
                 }
                 answer @ (Answer::Databases(number, _)
                 | Answer::Database(number, _)
-                | Answer::Committed(number, _)
-                | Answer::Weighs(number, _)) => {
+                | Answer::Committed(number, _)) => {
                     self.disk_said(number, answer);
                     continue;
                 }
@@ -4065,8 +4052,7 @@ impl Session {
         let request = tab_icon::request(&address, document);
         let site = Some(Site::of_origin(document.origin()));
         let fetch = self.zone.begin(&mut self.net, request, site);
-        let of = self.tabs[tab].solved;
-        self.waiting.insert(fetch, Then::Icon(tab, address, of));
+        self.waiting.insert(fetch, Then::Icon(tab, address));
     }
 
     /// The page asks for another document in its place (HTML §7.4.2.2 Beginning navigation).
@@ -4951,12 +4937,7 @@ impl Session {
                     suggested,
                     origin,
                 } => self.keeps_answer(&address, &suggested, &origin, outcome),
-                Then::Icon(tab, address, of) => {
-                    if let (Outcome::Response(icon), Some(of)) = (&outcome, of)
-                        && visit::is_unstored(&icon.headers)
-                    {
-                        self.solving.had_unstored(of);
-                    }
+                Then::Icon(tab, address) => {
                     if let Some(tab) = self.tabs.get_mut(tab) {
                         tab.icon.came(address, &outcome);
                     }
@@ -5023,7 +5004,6 @@ impl Session {
                 }
             }
             self.databases_leave();
-            self.locks_leave();
             self.caches_go_on();
             self.hears_listed();
             let mut zone = solving::Zone {

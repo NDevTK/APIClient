@@ -5,7 +5,6 @@ use crate::coming;
 use crate::event;
 use crate::exception;
 use crate::given::Given;
-use crate::locks;
 use crate::member::{Built, NEW, does, steps, web};
 use crate::platform;
 use crate::request::{self, Request};
@@ -31,7 +30,7 @@ record! {
         /// "Abort algorithms": by turns the list a listener is taken out of, and the listener.
         removes: List<Value>,
         /// The same of streams, `Row`s of tasks for `streams::run`, promises that are rejected with the reason, requests of `fetch()` that
-        /// are given up, those of `locks`, and each CloseWatcher that is destroyed.
+        /// are given up, and each CloseWatcher that is destroyed.
         does: List<Value>,
         sources: List<Value>,
         dependents: List<Value>,
@@ -312,10 +311,7 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
             close_watcher::destroys(s.interpreter, s.mem, r);
             return s.to(1);
         }
-        let mut promise = match locks::of_value(s.mem, tasks) {
-            Some(r) => locks::withdraws(s.interpreter, s.mem, r),
-            None => tasks,
-        };
+        let mut promise = tasks;
         if let Some(r) = request::of_value(s.mem, tasks) {
             request::cancel(s.interpreter, s.mem, r);
             promise = s.mem.get(r).promise;

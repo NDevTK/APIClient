@@ -53,8 +53,8 @@ pub use renderer_page::{
     Act, Aim, Answer, Area, Around, Asks, Became, Bounds, Browser, Choice, Client, Clip, Comes,
     Copied, Destination, Disposition, Edit, Ends, Entry, File, Filter, Flags, Framing, Goes,
     Happened, Heard, Hints, How, Images, Inherited, Keys, Load, Navigated, NavigationType, Noted,
-    Own, Permits, Permitted, Pointer, Post, Reply, Says, Sent, Sizes, Steps, TextPiece, Timing,
-    Visit, Wants, Weighs, Window, fragment_of, others, picker,
+    Permits, Permitted, Pointer, Post, Reply, Says, Sent, Sizes, Steps, TextPiece, Timing, Visit,
+    Wants, Window, fragment_of, others, picker,
 };
-pub use renderer_page::{caches, databases, locks};
+pub use renderer_page::{caches, databases};
 pub use step::{Key, Step};

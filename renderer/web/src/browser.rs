@@ -8,10 +8,9 @@
 //! the zone draws. Absence shows as: a page that asks where the person is and hears that it may not.
 
 use crate::editing::clipboard_promise;
-use crate::estimate::{self, To};
 use crate::given::{Given, GivenText};
 use crate::load_timing;
-use crate::member::{Built, attribute, does, next_type_error, steps, type_error, web};
+use crate::member::{Built, attribute, does, next_type_error, steps, web};
 use crate::{ambient, auxiliary, exception, frames, media, platform, root, tasks, window};
 use csp::sandbox::Flags;
 use renderer_heap::{List, Mem, Value};
@@ -236,12 +235,14 @@ fn quota(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     platform::same(call, "webkitTemporaryStorage", Home::DeprecatedStorageQuota)
 }
 
+/// What `StorageManager` says too.
+const QUOTA: f64 = 10_737_418_240.0;
+
 /// The callbacks that `queryUsageAndQuota` and `requestQuota` are given.
 pub const STORAGE_QUOTA: &[Built] = &[
     does("queryUsageAndQuota", |call| {
-        let callback = call.given(0);
-        estimate::asks(call.interpreter, call.mem, To::Callback(callback));
-        Ok(Value::UNDEFINED)
+        let (callback, given) = (call.given(0), [Value::int(0), Value::number(QUOTA)]);
+        later(call, callback, &given)
     }),
     does("requestQuota", |call| {
         let (asked, callback) = (call.given(0), call.given(1));
@@ -253,15 +254,11 @@ pub const STORAGE_QUOTA: &[Built] = &[
 ];
 
 /// Calls a callback of the page in a task of its own.
-pub fn calls_with(interpreter: &Interpreter<'_>, mem: &mut Mem, callback: Value, given: &[Value]) {
-    let given = List::default().extend(mem, given.iter().copied());
-    let given = Row::value(Row::of(mem, given));
-    let calls = web(interpreter.store).calls_back;
-    tasks::queue(interpreter, mem, calls, [callback, given]);
-}
-
 fn later(call: &mut Call<'_, '_>, callback: Value, given: &[Value]) -> Result<Value, Stop> {
-    calls_with(call.interpreter, call.mem, callback, given);
+    let given = List::default().extend(call.mem, given.iter().copied());
+    let given = Row::value(Row::of(call.mem, given));
+    let calls = web(call.interpreter.store).calls_back;
+    tasks::queue(call.interpreter, call.mem, calls, [callback, given]);
     Ok(Value::UNDEFINED)
 }
 
@@ -320,31 +317,20 @@ pub const ACTIVATION: &[Built] = &[
     }),
 ];
 
-/// Whether the document has a storage key.
-fn has_storage(call: &mut Call<'_, '_>) -> Result<(), Stop> {
-    if root::has_origin(call.interpreter, call.mem) {
-        return Ok(());
-    }
-    Err(type_error(
-        call,
-        "The operation is not supported in this context.",
-    ))
-}
-
 pub const STORAGE: &[Built] = &[
-    does("persisted", |call| {
-        has_storage(call)?;
-        kept(call, Value::FALSE)
-    }),
-    does("persist", |call| {
-        has_storage(call)?;
-        kept(call, Value::FALSE)
-    }),
+    does("persisted", |call| kept(call, Value::FALSE)),
+    does("persist", |call| kept(call, Value::FALSE)),
     does("estimate", |call| {
-        has_storage(call)?;
-        let promise = call.interpreter.new_promise(call.mem);
-        estimate::asks(call.interpreter, call.mem, To::Promise(promise));
-        Ok(promise)
+        let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
+        let details = object(interpreter, mem, []);
+        let quota = Value::number(QUOTA);
+        let all = [
+            ("quota", quota),
+            ("usage", Value::int(0)),
+            ("usageDetails", details),
+        ];
+        let all = object(interpreter, mem, all);
+        kept(call, all)
     }),
 ];
 

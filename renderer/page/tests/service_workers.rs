@@ -6,7 +6,7 @@ use renderer_html::Parser;
 use renderer_js::interpret;
 use renderer_page::service_workers::does::{Error, State, Worker};
 use renderer_page::service_workers::{Change, Does, Done, Registration};
-use renderer_page::{Answer, Changed, Own, Pages, Rest, Visit};
+use renderer_page::{Answer, Changed, Pages, Rest, Visit};
 
 fn registration(state: State) -> Registration {
     let worker = Worker {
@@ -61,10 +61,7 @@ fn run(script: &str, says: Vec<Vec<Says>>) -> (Vec<Does>, Vec<String>) {
         match pages.run(&mut world, &mut Work::new(1 << 20)) {
             Rest::Ask(asked) => {
                 let sent = pages.sent(&world, asked);
-                let Some(Own::Workers(asks)) = sent.own else {
-                    panic!("it asks for nothing else");
-                };
-                does.push(asks);
+                does.push(sent.serves.expect("it asks for nothing else"));
                 open.push(asked.id);
             }
             Rest::Waits { .. } | Rest::Done => {

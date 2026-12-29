@@ -11,7 +11,7 @@ use super::{
     value_of,
 };
 use crate::member::web;
-use crate::request::{self, Request as Asked, Use};
+use crate::request::{self, How, Request as Asked, Use};
 use crate::{exception, frames, kept, tasks};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::bytes::Bytes;
@@ -58,8 +58,19 @@ fn asks(
     act: i32,
     what: impl IntoIterator<Item = Value>,
 ) {
-    let cells = std::iter::once(Value::int(act)).chain(what);
-    request::asks_own(interpreter, mem, Use::Databases, "about:databases", cells);
+    let cells = List::default().push(mem, Value::int(act));
+    let cells = cells.extend(mem, what);
+    let cells = Row::value(Row::of(mem, cells));
+    let address = Value::name(interpreter.store.name("about:databases").0);
+    let how = How {
+        mode: How::SAME_ORIGIN,
+        ..How::FETCH
+    };
+    let r = Asked::new(interpreter, mem, address, how);
+    let new = mem.edit(r);
+    new.set_purpose(Use::Databases);
+    new.module = cells;
+    request::send(interpreter, mem, r, false);
 }
 
 /// §4.3 databases().

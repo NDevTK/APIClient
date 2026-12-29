@@ -673,9 +673,8 @@ fn directives(mem: &Mem, r: Ref<Request>) -> &'static [&'static str] {
     use Use::{
         Async, Backdrop, Beacon, BlockingStyle, Blocks, Databases, Deferred, Drawing, Events,
         Exchange, Fetch, Font, Frame, FrameLoads, Image, Import, Imported, JsonModule, Kept,
-        LazyImage, Locks, Media, Module, Navigation, Ordered, Pauses, Prefetch,
-        RenderBlockingStyle, Report, Says, Serves, Shown, Socket, Style, StyleModule, TextModule,
-        Track, Weighs, Worker,
+        LazyImage, Media, Module, Navigation, Ordered, Pauses, Prefetch, RenderBlockingStyle,
+        Report, Says, Serves, Shown, Socket, Style, StyleModule, TextModule, Track, Worker,
     };
     let of = mem.get(r);
     match of.purpose() {
@@ -692,8 +691,7 @@ fn directives(mem: &Mem, r: Ref<Request>) -> &'static [&'static str] {
         Prefetch => &["default-src"],
         Frame if is_plugin(mem, of.element) => &["object-src", "frame-src"],
         Frame => &["frame-src"],
-        Navigation | FrameLoads | Shown | Says | Report | Kept | Serves | Databases | Locks
-        | Weighs => &[],
+        Navigation | FrameLoads | Shown | Says | Report | Kept | Serves | Databases => &[],
     }
 }
 
