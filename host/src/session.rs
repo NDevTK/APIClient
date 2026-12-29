@@ -3388,6 +3388,10 @@ impl Session {
                     self.asks_workers(owed, (key, document), does);
                     continue;
                 }
+                solving::Asks::Weighs => {
+                    self.asks_weight(owed, key);
+                    continue;
+                }
                 solving::Asks::Locks(does) => {
                     self.asks_lock(owed, key, does);
                     continue;
@@ -3433,7 +3437,8 @@ impl Session {
                 }
                 answer @ (Answer::Databases(number, _)
                 | Answer::Database(number, _)
-                | Answer::Committed(number, _)) => {
+                | Answer::Committed(number, _)
+                | Answer::Weighs(number, _)) => {
                     self.disk_said(number, answer);
                     continue;
                 }
