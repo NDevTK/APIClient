@@ -1462,6 +1462,11 @@ fn shadow_trees_and_frames_animate_as_in_chrome() {
 }
 
 #[test]
+fn animations_are_listed_by_their_elements_in_all_trees() {
+    check("animations-in-order");
+}
+
+#[test]
 fn what_is_in_a_drawing_animates_as_in_chrome() {
     check("animations-in-drawings");
 }
