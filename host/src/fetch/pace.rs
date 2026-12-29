@@ -1,7 +1,10 @@
 //! When a request of the solver goes to its server: behind those of the visit, a few at a time to each origin, not while that asks for rest, and
-//! only while the budget of its page lasts. A site that blocks this browser teaches nothing, to the solver or to the person.
+//! only while the budget of its page lasts; and where pages want the same origin, that of the one that the person sees goes first. A site that
+//! blocks this browser teaches nothing, to the solver or to the person.
 //!
-//! None of the numbers was measured on a real site: each is a placeholder.
+//! What pages need was counted, of ten without a network: four that real sites had given and six published apps, each at 100M units of work. Beside
+//! what the visit asks for, their paths ask for 5 to 662 things of which the page knows every part, half of the pages for fewer than 100. What a site
+//! puts up with was not measured: `AT_ONCE`, `APART`, `SLOWLY`, `BEHIND`, `REST` and `BYTES` are placeholders.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -23,14 +26,18 @@ const AT_ONCE: usize = 2;
 const LISTENS: usize = 1;
 /// What lies between two to an origin: ten a second is less than a browser asks of a server while it loads a page.
 const APART: Duration = Duration::from_millis(100);
+/// An origin has so many at that pace from all pages together, which is what seven of the ten asked of any, and then one each `SLOWLY`, by which the
+/// others come back.
+const AT_FIRST: u32 = 110;
+const SLOWLY: Duration = Duration::from_millis(500);
 /// How long one waits at most for answers to the visit, which may ask for one that never comes.
 const BEHIND: Duration = Duration::from_secs(2);
 /// How long an origin rests behind a 429 that says no time.
 const REST: Duration = Duration::from_secs(60);
 /// The longest rest that is kept to by the clock. No session is longer.
 const LONGEST: Duration = Duration::from_secs(365 * 24 * 60 * 60);
-/// What the solver has for one page: many times what a heavy page asks for as it loads.
-const REQUESTS: u32 = 1000;
+/// What the solver has for one page: a little more than the largest of the ten asked for.
+const REQUESTS: u32 = 700;
 const BYTES: u64 = 128 << 20;
 
 /// What was fetched for the paths of one page, of what may be. A page can name addresses without end.
@@ -39,6 +46,7 @@ pub struct Budget {
     requests: AtomicU32,
     bytes: AtomicU64,
     is_spent: AtomicBool,
+    is_shown: AtomicBool,
 }
 
 /// How far a budget went, for the person.
@@ -51,6 +59,11 @@ pub struct Fetched {
 }
 
 impl Budget {
+    /// Whether the person has the page before them, as the turns of work have it.
+    pub fn is_shown(&self, is_shown: bool) {
+        self.is_shown.store(is_shown, Relaxed);
+    }
+
     /// Whether one more request may go out.
     pub(super) fn has_room(&self) -> bool {
         let has_room = self.requests.load(Relaxed) < REQUESTS && self.has_bytes();
@@ -92,11 +105,25 @@ struct Line {
     next: Option<Instant>,
 }
 
+impl Line {
+    /// The place of the next: the first of the page that is shown, or else the first.
+    fn next(&self) -> Option<usize> {
+        let is_shown = |(_, p): &(Instant, Parked)| {
+            let budget = p.x.budget.as_ref();
+            budget.is_some_and(|of| of.is_shown.load(Relaxed))
+        };
+        let shown = self.waits.iter().position(is_shown);
+        shown.or((!self.waits.is_empty()).then_some(0))
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Pace {
     lines: BTreeMap<To, Line>,
     /// The origins that asked for rest, and until when.
     rests: BTreeMap<String, Instant>,
+    /// When each has all of `AT_FIRST` again: `SLOWLY` for each that went.
+    full: BTreeMap<String, Instant>,
     /// The bodies that come in pieces, by their sends, with the budget that they are of.
     comes: BTreeMap<u64, (To, Option<Arc<Budget>>)>,
 }
@@ -152,6 +179,8 @@ impl Pace {
     /// One goes to this origin.
     pub(super) fn goes(&mut self, to: &To, now: Instant) {
         self.lines.entry(to.clone()).or_default().next = Some(now + APART);
+        let full = self.full.entry(to.0.clone()).or_insert(now);
+        *full = now.max(*full) + SLOWLY;
     }
 
     pub(super) fn drops(&mut self, stays: impl Fn(&Parked) -> bool) {
@@ -179,6 +208,8 @@ impl ZoneFetch {
     pub(super) fn turn(&self, x: &Exchange, since: Instant, now: Instant) -> Turn {
         let next = self.pace.lines.get(&x.to).and_then(|line| line.next);
         let next = next.max(self.pace.rests.get(&x.to.0).copied());
+        let full = self.pace.full.get(&x.to.0);
+        let next = next.max(full.map(|full| *full - SLOWLY * (AT_FIRST - 1)));
         if let Some(next) = next.filter(|next| *next > now) {
             return Turn::At(next);
         }
@@ -203,12 +234,13 @@ impl ZoneFetch {
         for to in all {
             loop {
                 let line = self.pace.lines.get_mut(&to).expect("none is taken away");
-                let Some((since, p)) = line.waits.pop_front() else {
+                let place = line.next();
+                let Some((since, p)) = place.and_then(|at| line.waits.remove(at)) else {
                     break;
                 };
                 if self.turn(&p.x, since, now) != Turn::Now {
                     let line = self.pace.lines.get_mut(&to).expect("just seen");
-                    line.waits.push_front((since, p));
+                    line.waits.insert(place.expect("just seen"), (since, p));
                     break;
                 }
                 self.starts(net, p, since);
@@ -217,11 +249,13 @@ impl ZoneFetch {
         let is_past = |at: Option<Instant>| at.is_none_or(|at| at <= now);
         (self.pace.lines).retain(|_, line| !line.waits.is_empty() || !is_past(line.next));
         self.pace.rests.retain(|_, until| *until > now);
+        self.pace.full.retain(|_, full| *full > now);
     }
 
     /// When the next one's turn is, where nothing has to be over first.
     pub(super) fn next_turn(&self, now: Instant) -> Option<Instant> {
-        let first = self.pace.lines.values().filter_map(|of| of.waits.front());
+        let first = self.pace.lines.values();
+        let first = first.filter_map(|of| Some(&of.waits[of.next()?]));
         let turns = first.filter_map(|(since, p)| match self.turn(&p.x, *since, now) {
             Turn::Now => Some(now),
             Turn::At(at) => Some(at),
@@ -269,6 +303,58 @@ mod tests {
         assert_eq!(z.turn(&x, now, now), Turn::Later);
         z.pace.hears(0, None);
         assert_eq!(z.turn(&x, now, now), Turn::Now);
+    }
+
+    #[test]
+    fn an_origin_has_some_at_first_and_then_few() {
+        let (mut z, x, now) = (zone_fetch(), exchange(Asker::Solver), Instant::now());
+        let mut at = now;
+        for _ in 0..AT_FIRST {
+            assert_eq!(z.turn(&x, at, at), Turn::Now);
+            z.pace.goes(&x.to, at);
+            at += APART;
+        }
+        // Some came back meanwhile.
+        for _ in 0..at.duration_since(now).as_millis() / SLOWLY.as_millis() {
+            assert_eq!(z.turn(&x, at, at), Turn::Now);
+            z.pace.goes(&x.to, at);
+            at += APART;
+        }
+        let mut behind = 0;
+        for _ in 0..1000 {
+            match z.turn(&x, at, at) {
+                Turn::Now => {
+                    z.pace.goes(&x.to, at);
+                    behind += 1;
+                }
+                Turn::At(next) => at = next,
+                Turn::Later => panic!("none is out"),
+            }
+        }
+        let took = at.duration_since(now);
+        let most = AT_FIRST + (took.as_millis() / SLOWLY.as_millis()) as u32 + 1;
+        assert!(
+            behind > 100 && behind + AT_FIRST <= most,
+            "{behind} in {took:?}"
+        );
+    }
+
+    #[test]
+    fn the_page_that_is_shown_goes_first() {
+        let (now, budget) = (Instant::now(), Arc::new(Budget::default()));
+        let of = |id, budget| {
+            let mut x = exchange(Asker::Solver);
+            x.budget = budget;
+            let (fetch, leg) = (FetchId::for_test(id), Leg::Actual);
+            (now, Parked { fetch, leg, x })
+        };
+        let mut line = Line::default();
+        assert_eq!(line.next(), None);
+        line.waits
+            .extend([of(1, None), of(2, Some(budget.clone()))]);
+        assert_eq!(line.next(), Some(0));
+        budget.is_shown(true);
+        assert_eq!(line.next(), Some(1));
     }
 
     #[test]
