@@ -4,10 +4,11 @@
 use std::sync::Arc;
 
 use apiclient_messages::caches::Head;
+use apiclient_messages::routes::{MOST, Route};
 use apiclient_messages::service_workers::{Handles, Registration as Told, State};
 use apiclient_messages::{Bytes, Field, List, Piece, Str, ToRenderer, Wrong};
 
-use super::{At, Keyed, Registration, Script, ServiceWorkers, Version};
+use super::{At, Keyed, Registration, Routes, Script, ServiceWorkers, Version};
 
 type Address = Str<{ ToRenderer::ADDRESS }>;
 
@@ -16,7 +17,7 @@ const SCRIPT: usize = 1 << 28;
 const SCRIPTS: usize = 1 << 16;
 
 /// The first of all, by which one of another making is none.
-const MAGIC: u32 = 0x5357_0001;
+const MAGIC: u32 = 0x5357_0002;
 
 struct Kept {
     of: Told,
@@ -29,6 +30,7 @@ struct KeptWorker {
     is_module: bool,
     handles: Handles,
     skips_waiting: bool,
+    routes: List<Route, MOST>,
     scripts: List<KeptScript, SCRIPTS>,
 }
 
@@ -58,7 +60,7 @@ macro_rules! fields {
 
 fields! {
     Kept { of checked waiting active }
-    KeptWorker { is_module handles skips_waiting scripts }
+    KeptWorker { is_module handles skips_waiting routes scripts }
     KeptScript { address head body }
 }
 
@@ -95,6 +97,7 @@ impl Version {
             is_module: self.is_module,
             handles: self.handles?,
             skips_waiting: self.skips_waiting,
+            routes: List::new(self.routes.stated.clone())?,
             scripts: List::new(scripts.collect::<Option<_>>()?)?,
         })
     }
@@ -116,6 +119,7 @@ impl Version {
             scripts: scripts.collect(),
             handles: Some(of.handles),
             skips_waiting: of.skips_waiting,
+            routes: Routes::of(of.routes.to_vec()),
             run: None,
             held: Vec::new(),
         }

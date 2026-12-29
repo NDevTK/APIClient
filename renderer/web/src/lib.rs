@@ -446,7 +446,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ExtendableEvent, &[event::NEW_ONE, service_workers::scope::EXTENDABLE]),
     (Home::ExtendableMessageEvent, &[event::NEW_ONE]),
     (Home::FetchEvent, &[event::NEW_ONE, service_workers::fetch_event::FETCH]),
-    (Home::InstallEvent, &[event::NEW_ONE]),
+    (Home::InstallEvent, &[event::NEW_ONE, service_workers::routes::INSTALL]),
     (Home::NavigationPreloadManager, &[service_workers::PRELOAD]),
     (Home::ServiceWorker, &[service_workers::WORKER]),
     (Home::ServiceWorkerContainer, &[service_workers::CONTAINER]),

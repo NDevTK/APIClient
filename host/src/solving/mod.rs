@@ -594,6 +594,11 @@ impl Owed {
         self.asked.frame.is_some()
     }
 
+    /// Whether it asks for what a navigation brings, by which it follows no redirect.
+    pub fn is_navigation(&self) -> bool {
+        self.asked.mode == Mode::Navigate
+    }
+
     /// Whether what it asks for has an origin that is no one else's, by its container's word or since the one that asks has.
     pub fn is_apart(&self) -> bool {
         let frame = self.asked.frame.as_ref();
