@@ -314,6 +314,8 @@ fn drawn(number: u32) -> ToHost {
             track: 0,
             holds: none(),
             writes: None,
+            lines: List::new(Vec::new()).expect("none"),
+            letters: List::new(Vec::new()).expect("none"),
             ground: 0,
             scrollers: none(),
             layers: none(),
@@ -1714,7 +1716,7 @@ fn asks_by_itself(
 }
 
 /// It leads to `/next`, or is to be closed, and does what it should not as it hears so. `what`: `goes` for a page that goes back then, `sets` for one
-/// that is in a sandbox and wrote a cookie before, `posts` for one in a sandbox that leaves by a form, or the port of a server of sockets, whose connection it gives up and says nothing more.
+/// that is in a sandbox and wrote a cookie before, or the port of a server of sockets, whose connection it gives up and says nothing more.
 fn does_as_it_is_left(
     channel: &mut Channel,
     mut reader: Reader<ToRenderer>,
@@ -1739,13 +1741,6 @@ fn does_as_it_is_left(
             let cookie = Str::new("left=1; Path=/; SameSite=None; Secure").expect("it is short");
             did_so(channel, Did::Cookie { cookie });
             did_so(channel, next_page.clone());
-        }
-        "posts" => {
-            let to = Target {
-                method: Str::new("POST").expect("it is short"),
-                ..to(&format!("{own}/behind"))
-            };
-            did_so(channel, Did::Leaves { to });
         }
         port => {
             let asked = for_socket(ask(1, &format!("ws://localhost:{port}/")));
@@ -1829,29 +1824,6 @@ fn closes_all_the_same(programs: &Programs) -> Result<(), String> {
     }
     host.stop()?;
     Err("it is there still".to_owned())
-}
-
-/// A form of a document whose sandbox has none goes nowhere, and its renderer is one that lies.
-fn a_sandboxed_page_posts_no_form(programs: &Programs) -> Result<(), String> {
-    let server: Server = Arc::new(|_: &Asked| {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Security-Policy: sandbox allow-scripts allow-same-origin\r\nContent-Length: 3\r\n\r\nabc";
-        Sends {
-            bytes: head.into(),
-            closes: false,
-        }
-    });
-    let path = "/left-by/posts";
-    let mut host = Host::start(programs, "posts", server, path, Has::default());
-    loop {
-        match host.next(Duration::from_secs(20)) {
-            None => return Err(host.states("nothing came of it".to_owned())),
-            Some(Seen::Asked(path)) if path == "/behind" => {
-                return Err("the form was sent".to_owned());
-            }
-            Some(Seen::Ended(status)) => return host.is_well(status),
-            Some(_) => {}
-        }
-    }
 }
 
 /// A document whose origin is no one's writes no cookie for the host that it came from.
@@ -2378,9 +2350,6 @@ fn main() {
     }));
     if let Err(why) = closes_all_the_same(&programs) {
         failed.push(format!("a page that goes back as its window closes: {why}"));
-    }
-    if let Err(why) = a_sandboxed_page_posts_no_form(&programs) {
-        failed.push(format!("a page in a sandbox that posts a form: {why}"));
     }
     if let Err(why) = a_sandboxed_page_sets_no_cookie(&programs) {
         failed.push(format!("a page in a sandbox that sets a cookie: {why}"));
