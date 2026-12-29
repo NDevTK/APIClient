@@ -9,6 +9,7 @@ use crate::origin::{Bound, Cutting, Places, Window};
 use crate::store::{Name, Store};
 use crate::unknown::Unknown;
 use renderer_base::{Text, decode};
+use renderer_content::store::{LONGEST_INDEX, index_of};
 use renderer_heap::{List, Mem, Ref, Value, record};
 
 record! {
@@ -969,6 +970,18 @@ pub fn whole(store: &Store, mem: &Mem, v: Value) -> Text {
     let mut units = [0; PIECE];
     read(store, mem, v, 0, &mut units[..len]);
     Text::from_units(&units[..len])
+}
+
+/// The array index that a text is.
+#[track_caller]
+pub fn index(store: &Store, mem: &Mem, v: Value) -> Option<u32> {
+    let len = len(store, mem, v) as usize;
+    if len > LONGEST_INDEX {
+        return None;
+    }
+    let mut units = [0; LONGEST_INDEX];
+    read(store, mem, v, 0, &mut units[..len]);
+    index_of(len, units[..len].iter().copied())
 }
 
 /// The store's name of the whole text.

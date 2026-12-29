@@ -447,22 +447,25 @@ impl Named {
         let hash = text
             .units()
             .fold(0x811C_9DC5, |h, unit| mix(h, u32::from(unit)));
-        let index = index_of(&text).unwrap_or(NO_INDEX);
+        let index = index_of(text.len(), text.units()).unwrap_or(NO_INDEX);
         Named { text, hash, index }
     }
 }
 
-/// The array index whose Number::toString is the text.
-fn index_of(text: &Text) -> Option<u32> {
-    let len = text.len();
-    if len == 0 || len > 10 || len > 1 && text.unit(0) == Some(u16::from(b'0')) {
+/// How long the text of an array index is at most.
+pub const LONGEST_INDEX: usize = 10;
+
+/// The array index whose Number::toString is the text of so many units.
+pub fn index_of(len: usize, units: impl IntoIterator<Item = u16>) -> Option<u32> {
+    if len == 0 || len > LONGEST_INDEX {
         return None;
     }
     let mut value = 0u64;
-    for unit in text.units() {
-        let digit = unit
-            .checked_sub(u16::from(b'0'))
-            .filter(|digit| *digit < 10)?;
+    for (at, unit) in units.into_iter().enumerate() {
+        let digit = unit.checked_sub(u16::from(b'0'))?;
+        if digit > 9 || at == 0 && digit == 0 && len > 1 {
+            return None;
+        }
         value = value * 10 + u64::from(digit);
     }
     u32::try_from(value).ok().filter(|index| *index != NO_INDEX)
