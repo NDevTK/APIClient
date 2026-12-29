@@ -540,7 +540,7 @@ pub enum LineHeight {
 /// What a text is laid out by, nearly all of it inherited.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct TextStyle {
-    pub font: Font,
+    pub font: Arc<Font>,
     pub line_height: LineHeight,
     pub letter_spacing: Float,
     pub word_spacing: Float,
@@ -686,6 +686,7 @@ pub struct Styled {
 pub struct Styles {
     boxes: Ones<BoxStyle>,
     texts: Ones<TextStyle>,
+    fonts: Ones<Font>,
     /// The page's faces, and their number among all that it had.
     faces: (Arc<PageFaces>, u32),
     known: HashMap<Arc<PageFaces>, u32, Seeded>,
@@ -710,9 +711,12 @@ impl Styles {
         let lines = crate::grid::style::lines(store, style);
         let says = lines.iter().flatten().any(|line| *line != GridLine::Auto);
         own.item.lines = says.then(|| Arc::new(lines));
+        let mut text = TextStyle::of(store, style, &self.faces.0);
+        // Two that share a font have it in one place, or each look for its faces would compare all that it says.
+        text.font = self.fonts.share(text.font);
         let styled = Styled {
             own: self.boxes.put(own),
-            text: self.texts.put(TextStyle::of(store, style, &self.faces.0)),
+            text: self.texts.put(text),
             counts: Some(counters::said(style))
                 .filter(|all| !all.is_empty())
                 .map(Arc::new),
@@ -1533,7 +1537,7 @@ impl TextStyle {
         };
         let letter_spacing = spacing("letter-spacing");
         TextStyle {
-            font: Font::of(store, style, face, faces, letter_spacing.get() != 0.0),
+            font: Font::of(store, style, face, faces, letter_spacing.get() != 0.0).into(),
             line_height: height("line-height"),
             letter_spacing,
             word_spacing: spacing("word-spacing"),
