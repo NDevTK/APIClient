@@ -2,12 +2,18 @@
 //! it stands where it is told to. On Linux it runs where there is an X server (`xvfb-run`), and says so where there is none.
 
 #[cfg(windows)]
+#[path = "system/windows_drags.rs"]
+mod windows_drags;
+#[cfg(windows)]
 #[path = "system/windows_drops.rs"]
 mod windows_drops;
 #[cfg(windows)]
 #[path = "system/windows_frame.rs"]
 mod windows_frame;
 
+#[cfg(target_os = "linux")]
+#[path = "system/x11_drags.rs"]
+mod x11_drags;
 #[cfg(target_os = "linux")]
 #[path = "system/x11_drops.rs"]
 mod x11_drops;
@@ -266,9 +272,13 @@ fn drives(windows: &Windows<Says>) {
         windows_frame::holds(&titled('B'), &b, &mut heard);
         let place = windows_frame::middle(&titled('B'));
         windows_drops::falls(place, &mut heard);
+        windows_drags::goes(place, &b, &mut heard);
     }
     #[cfg(target_os = "linux")]
-    x11_drops::falls(&titled('B'), &mut heard);
+    {
+        x11_drops::falls(&titled('B'), &mut heard);
+        x11_drags::goes(&titled('B'), &b, &mut heard);
+    }
     b.close();
 }
 

@@ -86,6 +86,30 @@ impl Carried {
         }
     }
 
+    /// Each name that a program may ask by, with the bytes of it.
+    pub fn forms(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let mut all = Vec::new();
+        if let Some(address) = &self.address {
+            let title = self.contents.text.as_ref().unwrap_or(address);
+            let both = format!("{address}\n{}", title.lines().next().unwrap_or_default());
+            let units = both.encode_utf16().flat_map(u16::to_ne_bytes);
+            all.push(("text/uri-list", format!("{address}\r\n").into_bytes()));
+            all.push(("text/x-moz-url", units.collect()));
+            all.push(("_NETSCAPE_URL", both.into_bytes()));
+        }
+        if let Some(html) = &self.contents.html {
+            all.push(("text/html", html.text.clone().into_bytes()));
+        }
+        if let Some(text) = &self.contents.text {
+            for name in ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"] {
+                all.push((name, text.clone().into_bytes()));
+            }
+        }
+        let custom = self.contents.custom.iter();
+        all.extend(custom.map(|of| ("chromium/x-web-custom-data", of.clone())));
+        all
+    }
+
     /// All forms came. A file manager has the addresses of its files for a text too, which is none.
     pub fn is_whole(&mut self) {
         let text = &mut self.contents.text;

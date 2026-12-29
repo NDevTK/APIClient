@@ -2,36 +2,22 @@
 //! names a proxy (its §"XdndProxy"), which hears the messages for it: a window here, on a connection and a thread of its own. x11rb is the connection
 //! that winit links.
 
-use std::error::Error;
-use std::sync::OnceLock;
+use std::collections::BTreeSet;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
-    Atom, AtomEnum, ClientMessageEvent, ConnectionExt, CreateWindowAux, EventMask, PropMode,
-    Property, SelectionNotifyEvent, Timestamp, Window, WindowClass,
+    Atom, AtomEnum, ConnectionExt, CreateWindowAux, EventMask, MapState, PropMode, Property,
+    SelectionNotifyEvent, Timestamp, Window, WindowClass,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::drag_over::{self, Carried, Does, Said, Tells, effect};
+use crate::drag_over::{self, Carried, Does, Said, Tells};
 use crate::drop_forms::{NAMES, wanted};
+use crate::xdnd::{self, Atoms, Failed, OLDEST, VERSION};
 
-x11rb::atom_manager! {
-    Atoms: AtomsCookie {
-        INCR,
-        XdndActionCopy, XdndActionLink, XdndActionList, XdndActionMove, XdndAware, XdndDrop, XdndEnter, XdndFinished, XdndLeave,
-        XdndPosition, XdndProxy, XdndSelection, XdndStatus, XdndTypeList,
-        ANSWERED: b"_APICLIENT_DRAG_DOES",
-        TRANSFER: b"_APICLIENT_DROP",
-    }
-}
-
-type Failed = Box<dyn Error>;
-
-const VERSION: u32 = 5;
-/// The first version whose messages have a time and an action.
-const OLDEST: u32 = 3;
 /// How many names of forms are read of a program.
 const FORMS: u32 = 1 << 10;
 
@@ -42,6 +28,14 @@ struct Link {
 }
 
 static LINK: OnceLock<Option<Link>> = OnceLock::new();
+/// The windows that `takes` was told of.
+static OWN: Mutex<BTreeSet<Window>> = Mutex::new(BTreeSet::new());
+
+/// Whether the window is one of this process.
+pub fn is_own(window: Window) -> bool {
+    let own = OWN.lock().unwrap_or_else(PoisonError::into_inner);
+    own.contains(&window)
+}
 
 fn link() -> Option<&'static Link> {
     LINK.get()?.as_ref()
@@ -96,6 +90,9 @@ fn open() -> Result<(Link, [Atom; NAMES.len()]), Failed> {
 
 /// What is dragged over this window is heard here from now on.
 pub fn takes(window: Window) {
+    let mut all = OWN.lock().unwrap_or_else(PoisonError::into_inner);
+    all.insert(window);
+    drop(all);
     let Some(Link { c, own, atoms }) = link() else {
         return;
     };
@@ -120,8 +117,11 @@ pub fn is_answered() {
 /// What is over a window now.
 struct Over {
     source: Window,
-    /// The window that the messages are for.
+    /// The window that the messages are for, and which the answers name.
     to: Window,
+    /// The one that the pointer is over: Chromium's browsers name the proxy (crbug.com/41278320), which stands for all of ours. None before the first
+    /// place, and beside them.
+    window: Option<Window>,
     /// What the shell is to have, of which `forms` are still to come, by their places in `NAMES`, the last first.
     carried: Carried,
     forms: Vec<usize>,
@@ -190,9 +190,49 @@ impl Drops {
     }
 
     fn leaves(&mut self) {
-        if let Some(over) = self.over.take() {
-            self.tells(over.to, Does::Leaves);
+        if let Some(window) = self.over.take().and_then(|over| over.window) {
+            self.tells(window, Does::Leaves);
         }
+    }
+
+    /// Which of our windows is at this place of the screen, the uppermost of them, where the messages are for the proxy. What stands over it is no matter:
+    /// the picture of what is dragged does.
+    fn window_at(&self, root: Window, [x, y]: [i16; 2]) -> Result<Option<Window>, Failed> {
+        let own = OWN.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let mut there = Vec::new();
+        for window in own {
+            // One that closed is an error, and is nowhere.
+            let Ok(shown) = self.c.get_window_attributes(window)?.reply() else {
+                continue;
+            };
+            let size = self.c.get_geometry(window)?.reply();
+            let at = self.c.translate_coordinates(root, window, x, y)?.reply();
+            let is_in = |at: i16, side: u16| (0..i32::from(side)).contains(&at.into());
+            if let (Ok(size), Ok(at)) = (size, at)
+                && shown.map_state == MapState::VIEWABLE
+                && is_in(at.dst_x, size.width)
+                && is_in(at.dst_y, size.height)
+            {
+                there.push(window);
+            }
+        }
+        if there.len() < 2 {
+            return Ok(there.pop());
+        }
+        // From the lowest on up, each perhaps in a frame of the window manager's.
+        let all = self.c.query_tree(root)?.reply()?.children;
+        let mut heights = Vec::new();
+        for window in there {
+            let mut top = window;
+            while let of = self.c.query_tree(top)?.reply()?.parent
+                && of != root
+                && of != x11rb::NONE
+            {
+                top = of;
+            }
+            heights.push((all.iter().position(|of| *of == top), window));
+        }
+        Ok(heights.into_iter().max().map(|of| of.1))
     }
 
     /// "XdndEnter": the source, its version with whether it has more than three forms, and the first three.
@@ -214,12 +254,13 @@ impl Drops {
         let mut forms = wanted(|at| offered.contains(&self.names[at]));
         forms.reverse();
         let allowed = atoms(self.atoms.XdndActionList)?;
-        let allowed = allowed.into_iter().map(|of| self.effect(of));
+        let allowed = allowed.into_iter().map(|of| self.atoms.effect(of));
         let allowed = allowed.fold(0, |all, of| all | of);
         drag_over::begins();
         self.over = Some(Over {
             source,
             to,
+            window: (to != self.own).then_some(to),
             carried: Carried {
                 allowed,
                 ..Carried::default()
@@ -234,37 +275,51 @@ impl Drops {
         Ok(())
     }
 
-    fn effect(&self, action: Atom) -> u32 {
-        let atoms = self.atoms;
-        match action {
-            of if of == atoms.XdndActionCopy => effect::COPY,
-            of if of == atoms.XdndActionLink => effect::LINK,
-            of if of == atoms.XdndActionMove => effect::MOVE,
-            _ => 0,
-        }
-    }
-
     /// "XdndPosition": where the pointer is on the screen, the time and the action that the person asks for.
     fn moves(&mut self, [_, _, at, time, action]: [u32; 5]) -> Result<(), Failed> {
-        let its = self.effect(action);
+        let its = self.atoms.effect(action);
         let over = self.over.as_mut().expect("the caller saw it");
         if over.since.is_none() {
             over.since = Some(time);
             over.carried.allowed |= its;
             self.asks()?;
         }
-        let to = self.over.as_ref().expect("just seen").to;
-        let root = self.c.query_tree(to)?.reply()?.root;
+        let root = self.c.query_tree(self.own)?.reply()?.root;
         let (x, y) = ((at >> 16) as i16, at as i16);
-        let at = self.c.translate_coordinates(root, to, x, y)?.reply()?;
-        self.tells(to, Does::Moves(at.dst_x.into(), at.dst_y.into()));
+        let to = self.over.as_ref().expect("just seen").to;
+        let window = match to == self.own {
+            true => self.window_at(root, [x, y])?,
+            false => Some(to),
+        };
+        self.stands_over(window);
+        if let Some(window) = window {
+            let at = self.c.translate_coordinates(root, window, x, y)?.reply()?;
+            self.tells(window, Does::Moves(at.dst_x.into(), at.dst_y.into()));
+        }
         self.answers(true)
+    }
+
+    /// It is over this one of our windows now.
+    fn stands_over(&mut self, window: Option<Window>) {
+        let over = self.over.as_mut().expect("the caller saw it");
+        let was = std::mem::replace(&mut over.window, window);
+        if was == window {
+            return;
+        }
+        drag_over::begins();
+        let carried = over.is_read.then(|| over.carried.clone());
+        if let Some(was) = was {
+            self.tells(was, Does::Leaves);
+        }
+        if let Some((window, carried)) = window.zip(carried) {
+            self.tells(window, Does::Comes(carried));
+        }
     }
 
     /// "XdndStatus", which each place has for an answer, and which follows it where the shell says another thing later.
     fn answers(&mut self, is_asked: bool) -> Result<(), Failed> {
         let does = drag_over::does();
-        let action = self.action(does);
+        let action = self.atoms.action(does);
         let Some(over) = self.over.as_mut().filter(|of| of.since.is_some()) else {
             return Ok(());
         };
@@ -275,23 +330,8 @@ impl Drops {
         // Bit 1: each place is wanted, and not those alone that are outside of a part of the window.
         let flags = u32::from(action != x11rb::NONE) | 2;
         let (source, to) = (over.source, over.to);
-        self.says(source, self.atoms.XdndStatus, [to, flags, 0, 0, action])
-    }
-
-    fn action(&self, effect: u32) -> Atom {
-        match effect {
-            effect::COPY => self.atoms.XdndActionCopy,
-            effect::LINK => self.atoms.XdndActionLink,
-            effect::MOVE => self.atoms.XdndActionMove,
-            _ => x11rb::NONE,
-        }
-    }
-
-    fn says(&self, to: Window, kind: Atom, data: [u32; 5]) -> Result<(), Failed> {
-        let of = ClientMessageEvent::new(32, to, kind, data);
-        self.c.send_event(false, to, EventMask::NO_EVENT, of)?;
-        self.c.flush()?;
-        Ok(())
+        let data = [to, flags, 0, 0, action];
+        xdnd::says(self.c, (source, source), self.atoms.XdndStatus, data)
     }
 
     /// Asks for the next form, or tells the shell of the drag where all came.
@@ -308,8 +348,10 @@ impl Drops {
         }
         over.is_read = true;
         over.carried.is_whole();
-        let (to, of) = (over.to, over.carried.clone());
-        self.tells(to, Does::Comes(of));
+        let of = over.window.map(|window| (window, over.carried.clone()));
+        if let Some((window, of)) = of {
+            self.tells(window, Does::Comes(of));
+        }
         self.is_through()
     }
 
@@ -390,10 +432,14 @@ impl Drops {
         let Some(over) = self.over.take_if(|of| of.falls && of.is_read) else {
             return Ok(());
         };
-        self.tells(over.to, Does::Falls);
-        let action = self.action(drag_over::does());
+        // What it does now: the shell is through with it once it hears of the fall.
+        let action = self.atoms.action(drag_over::does());
+        if let Some(window) = over.window {
+            self.tells(window, Does::Falls);
+        }
         let is_taken = u32::from(action != x11rb::NONE);
         let data = [over.to, is_taken, action, 0, 0];
-        self.says(over.source, self.atoms.XdndFinished, data)
+        let to = (over.source, over.source);
+        xdnd::says(self.c, to, self.atoms.XdndFinished, data)
     }
 }

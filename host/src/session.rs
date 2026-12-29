@@ -3762,7 +3762,8 @@ impl Session {
     fn drags(&mut self, of: Root, data: Dragged, area: Option<Bounds>, at: At) {
         let corner = self.solving.drags(of, data);
         self.shows_drag();
-        let Some(tab) = self.solving.dragged().map(solving::Drag::tab) else {
+        let drag = self.solving.dragged();
+        let Some((tab, carried)) = drag.map(|drag| (drag.tab(), drag.carried())) else {
             return;
         };
         let picture = area.zip(corner).map(|(area, [left, top])| {
@@ -3774,7 +3775,8 @@ impl Session {
             (own, [at.0, at.1])
         });
         if let Some(view) = self.tab_of(tab).and_then(|tab| self.view_mut(tab)) {
-            (view.link.drags)(Some(picture));
+            let seen = picture;
+            (view.link.drags)(Some(ui::Dragged { carried, seen }));
             view.drags = true;
         }
     }
@@ -3883,10 +3885,10 @@ impl Session {
         true
     }
 
-    /// The window hears what would become of that which another program has over it.
+    /// The window hears what would become of that which is dragged over it.
     fn says_drag(&mut self) {
-        let drag = self.solving.dragged().filter(|drag| !drag.is_own());
-        let now = drag.map(|drag| (drag.tab(), self.drag_does(drag)));
+        let now = self.solving.dragged();
+        let now = now.map(|drag| (drag.tab(), self.drag_does(drag)));
         if now == self.drag_said {
             return;
         }
@@ -3902,8 +3904,8 @@ impl Session {
     /// What the drag does where it is: where no page is, a copy, as in Chrome.
     fn drag_does(&self, drag: &solving::Drag) -> u32 {
         match self.onto {
-            Some(_) => drag.for_browser().map_or(0, |of| of.does),
-            None => drag.effect(),
+            Some(_) if !drag.is_outside() => drag.for_browser().map_or(0, |of| of.does),
+            _ => drag.effect(),
         }
     }
 
@@ -5924,7 +5926,8 @@ impl Session {
             self.keeps_marking(tab);
         }
         let is_let_go = matches!(&act, PersonAct::Page(_, of) if matches!(of.act, OfPointer::Release { button: 0, .. }));
-        let is_dragged = self.solving.dragged().is_some_and(solving::Drag::is_own);
+        let drag = self.solving.dragged();
+        let is_dragged = drag.is_some_and(|drag| drag.is_own() && !drag.is_outside());
         if is_let_go && is_dragged && self.falls_onto(at) {
             return;
         }
@@ -6049,6 +6052,10 @@ impl Session {
                 if let Some(root) = self.front(at).filter(|_| is_free || of.is_none()) {
                     self.solving.carries(root, of.map(|of| *of));
                 }
+            }
+            PersonAct::Outside(does) => {
+                self.solving.drag_is_outside(does);
+                self.shows_drag();
             }
             PersonAct::Falls => {
                 if !self.falls_onto(at) {

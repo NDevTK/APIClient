@@ -36,6 +36,14 @@ use crate::text_edit::Points;
 use crate::toolbar;
 use crate::window_frame::{self, Hold};
 
+/// What a page has dragged.
+pub struct Dragged {
+    /// For other programs.
+    pub carried: Carried,
+    /// What is seen of it under the pointer.
+    pub seen: Option<Seen>,
+}
+
 /// Where something is dragged to that no page has.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Onto {
@@ -64,6 +72,8 @@ pub enum PersonAct {
     Carries(Option<Box<Carried>>),
     /// What is dragged is over this now, or over nothing of the browser's own any more.
     Onto(Option<Onto>),
+    /// What a page has dragged is over another program: see `Input::Outside`.
+    Outside(Option<u32>),
     /// They let go of it.
     Falls,
     /// The pointer or the wheel over this page, which the panel's is too.
@@ -123,8 +133,8 @@ pub struct Link {
     pub say: Says,
     /// Has the pointer look so over the page or the panel.
     pub point: Box<dyn Fn(Area, Cursor) + Send>,
-    /// A page has something dragged, of which this is seen under the pointer, or nothing any more.
-    pub drags: Box<dyn Fn(Option<Option<Seen>>) + Send>,
+    /// A page has this dragged, or nothing any more.
+    pub drags: Box<dyn Fn(Option<Dragged>) + Send>,
     /// What would become of what `PersonAct::Carries` said, were it let go: see `Shell::drag_does`.
     pub drag_does: Box<dyn Fn(u32) + Send>,
     /// Brings the window to the person's front.
@@ -323,7 +333,7 @@ pub fn ends(
     let (goes, picks) = (teller(), teller());
     let (hands, takes) = (teller(), teller());
     let (raises, fills) = (window.clone(), window.clone());
-    let (stands, names) = (window.clone(), window.clone());
+    let (stands, names, goes_out) = (window.clone(), window.clone(), window.clone());
     let (menus, drawn, drags, does) = (teller(), teller(), teller(), teller());
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
@@ -338,7 +348,11 @@ pub fn ends(
         is_drawn: Box::new(move |root, number, frame| drawn(Told::Drawn(root, number, frame))),
         say: Box::new(move |text| says(Told::Says(text))),
         point: Box::new(move |over, cursor| cursors(Told::Cursor(over, cursor))),
-        drags: Box::new(move |of| drags(Told::Drags(of))),
+        drags: Box::new(move |of| {
+            let (carried, seen) = of.map(|of: Dragged| (of.carried, of.seen)).unzip();
+            goes_out.drags(carried);
+            drags(Told::Drags(seen));
+        }),
         drag_does: Box::new(move |of| does(Told::DragDoes(of))),
         raise: Box::new(move || {
             raises.raise();
@@ -578,6 +592,10 @@ impl Ui {
             self.act(PersonAct::Carries(of));
             self.goes_onto();
             return true;
+        }
+        if let Input::Outside(of) = input {
+            self.act(PersonAct::Outside(of));
+            return false;
         }
         if input == Input::Falls {
             self.act(PersonAct::Falls);
@@ -1002,7 +1020,12 @@ impl Ui {
         let mut hand = std::mem::take(&mut self.picker_hand);
         let area = |_| is_over.then_some(Area::Picker);
         let acts = match *input {
-            Input::Key(_) | Input::Came | Input::Carries(_) | Input::Falls | Input::Away => None,
+            Input::Key(_)
+            | Input::Came
+            | Input::Carries(_)
+            | Input::Outside(_)
+            | Input::Falls
+            | Input::Away => None,
             Input::Left => {
                 self.leaves_picker();
                 self.page_has_pointer();

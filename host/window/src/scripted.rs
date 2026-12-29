@@ -3,6 +3,7 @@
 //!   window <number> | resize <width> <height>   what follows is for the one opened as that, from 1, once it is there | its inner area, in pixels
 //!   fills <width> <height> <ms> | wait <ms>   one that gets the whole screen is so large, and takes so long to and from that | nothing
 //!   move <x> <y> | carries [<form> <data>]... | fall   the pointer, in window pixels, be it outside with a button held | has these from outside, or none | lets go
+//!   outside [nothing | copy | link | move]   what the page has dragged is over another program that would do this, or over none any more
 //!   press | release [secondary | auxiliary]   a button of the pointer, the primary one where none is named
 //!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
 //!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms, `\r` for the text of Enter and `\s` for a space
@@ -144,6 +145,17 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
             }
             ("away", 1) => acts.push(Act::Input(Input::Away)),
             ("fall", 1) => acts.push(Act::Input(Input::Falls)),
+            ("outside", 1 | 2) => {
+                let does = match f.get(1).copied() {
+                    None => None,
+                    Some("nothing") => Some(0),
+                    Some("copy") => Some(effect::COPY),
+                    Some("link") => Some(effect::LINK),
+                    Some("move") => Some(effect::MOVE),
+                    Some(_) => return Err(line.to_owned()),
+                };
+                acts.push(Act::Input(Input::Outside(does)));
+            }
             ("wheel", 3) => {
                 acts.push(Act::Input(Input::Wheel {
                     delta: (d(1)?.into(), d(2)?.into()),
@@ -226,7 +238,12 @@ fn modified(mut input: Input, down: &mut Modifiers) -> Input {
         Input::Wheel { delta, modifiers } => {
             (*delta, *modifiers) = (crate::way_of(*delta, *down), *down);
         }
-        Input::Came | Input::Left | Input::Carries(_) | Input::Falls | Input::Away => {}
+        Input::Came
+        | Input::Left
+        | Input::Carries(_)
+        | Input::Outside(_)
+        | Input::Falls
+        | Input::Away => {}
         Input::Key(key) => key.modifiers = *down,
     }
     input
@@ -433,6 +450,18 @@ impl<S: Shell> Screen<S> {
             Told::Raise => open.says("@RAISED"),
             // It has no frame.
             Told::Named(_) => {}
+            Told::Drags(of) => {
+                let of = of.map(|of| {
+                    let html = of.contents.html.map(|html| html.text);
+                    [
+                        of.address,
+                        of.contents.text,
+                        html,
+                        Some(of.allowed.to_string()),
+                    ]
+                });
+                open.says(&format!("@DRAGS {of:?}"));
+            }
             Told::FillsScreen(is_full) => {
                 open.fills
                     .push_back((Instant::now() + self.filled.1, is_full));
