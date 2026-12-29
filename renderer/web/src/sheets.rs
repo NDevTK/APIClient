@@ -891,13 +891,17 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         .as_ref()
         .filter(|old| old.sizes == sizes && !old.boxes.took_examples());
     let told = sound.map(|old| Changes::told(mem, document, old.seen));
-    // Those of which nothing but their own style changed, apart.
-    let (mut changed, mut restyled) = (None, Vec::new());
-    if let Some(told) = told {
-        let is_own = |(_, what): &Changed| *what == Change::Style;
-        let (own, others): (Vec<_>, Vec<_>) = told.into_iter().partition(is_own);
-        restyled = own.into_iter().map(|(r, _)| r).collect();
-        changed = Some(others);
+    let mut changed = told.is_some().then(Vec::new);
+    // Apart those of which no more is another than their own style.
+    let (mut restyled, mut animated, mut pointed) = (Vec::new(), Vec::new(), Vec::new());
+    for (r, what) in told.into_iter().flatten() {
+        let others = changed.get_or_insert_default();
+        match what {
+            Change::Style => restyled.push(r),
+            Change::Animated => animated.push(r),
+            Change::Pointed => pointed.push(r),
+            _ => others.push((r, what)),
+        }
     }
     let tree = Changes::of_tree(mem, document);
     // The other trees may be gone, and have others in their places.
@@ -1024,7 +1028,8 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
                 changed.extend(restyled.drain(..).map(|r| (r, Change::Style)));
             }
             resolver.changed(changed.into_iter().map(|(r, _)| r));
-            resolver.restyled(restyled);
+            resolver.restyled(restyled.into_iter().chain(animated));
+            resolver.pointed((interpreter.store, mem), &scopes, document, pointed);
             if let Some(by) = &by {
                 resolver.exchange(mem, &scopes, document, by);
             }
