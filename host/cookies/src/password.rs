@@ -25,7 +25,7 @@ pub const SWITCH: &str = "--type=password";
 
 /// What a first password is given. A later version may raise it as the person opens a site: what was made stands beside its cost.
 pub const COST: Cost = Cost {
-    n: 1 << 17,
+    n: 1 << 18,
     r: 8,
     p: 1,
 };
