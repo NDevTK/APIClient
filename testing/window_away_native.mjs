@@ -46,15 +46,21 @@ await scripted.ends(() => scripted.host.stdin.end('close\n'));
 
 const leaves = await desktop();
 asked = 0;
-const real = starts();
-holds('the real window asks for the password', await real.says('@LOCKED') && asked === 0);
+const real = starts('--window');
+await real.says('@ISOLATED');
 const hand = await pointerOf(real.host.pid).catch((why) => {
   console.log(`${why.message}\nthe host, which ended with ${real.host.exitCode ?? 'nothing yet'}, wrote:\n${real.text().split('\n').slice(-60).map((line) => line.slice(0, 300)).join('\n')}`);
   process.exit(1);
 });
+/* By X11's codes. */
+const presses = async (...codes) => { for (const code of codes) { await hand.key(code, true); await hand.key(code, false); await nap(50); } };
+const O = 32, P = 33, E = 26, N = 57, TAB = 23, RETURN = 36;
+/* Another program leads to a site that is isolated, and the person goes there: Enter alone does nothing in that box. */
 await nap(1500);
-/* X11's codes of o, p, e, n and Enter. */
-for (const code of [32, 33, 26, 57, 36]) { await hand.key(code, true); await hand.key(code, false); await nap(50); }
+await presses(TAB, RETURN);
+holds('the real window asks for the password', await real.says('@LOCKED') && asked === 0);
+await nap(1500);
+await presses(O, P, E, N, RETURN);
 holds('and opens the site by it', await until(() => asked > 0), `asked ${asked} times`);
 await nap(3000);
 holds('it stays open while the person is there', !real.text().includes('@LOCKS'));
