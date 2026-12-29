@@ -9,7 +9,7 @@
  * It takes the file out of the memory of a process, so on Linux alone. Which visit it is chance says, as long as a page loads; from then on every count is of
  * that one. A build that does the same in the same turns runs any file of an older one. */
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, closeSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -69,7 +69,9 @@ async function rests() {
 }
 await rests();
 if (acts !== null) {
-  host.stdin.write(`${acts.trim()}\n`);
+  const last = join(dir, 'done.ppm');
+  host.stdin.write(`${acts.trim()}\npicture ${last}\n`);
+  while (!existsSync(last) && host.exitCode === null) await nap(100);
   await rests();
 }
 if (host.exitCode === null) {
