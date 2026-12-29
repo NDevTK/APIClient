@@ -97,4 +97,6 @@ pub enum Done {
     Apart,
     /// It is more than the site may keep.
     TooMuch,
+    /// The status of an opaque reply is 206, by which none is kept.
+    IsPart,
 }

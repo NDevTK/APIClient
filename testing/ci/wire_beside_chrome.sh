@@ -19,6 +19,7 @@ names=(
   wire_frames
   wire_h1
   wire_mixed
+  wire_opaque
   wire_partitioned
   wire_pieces
   wire_ports

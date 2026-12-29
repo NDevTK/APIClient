@@ -549,6 +549,8 @@ struct Visited {
 struct Had {
     head: caches::Head,
     brought: Brought,
+    /// Whether its last address is of another origin than the document that asked.
+    is_far: bool,
 }
 
 /// A request of a page that the zone's fetch is out for.
@@ -622,8 +624,8 @@ pub struct Keeps {
 }
 
 pub enum Asks {
-    /// What it does to its caches, where that names no reply that nobody has. `Solving::caches_did` is owed.
-    Caches(Option<Does>),
+    /// What it does to its caches, or what comes of it where that is known already. `Solving::caches_did` is owed.
+    Caches(Result<Does, caches::Done>),
     /// The same of its service workers: `Solving::workers_did`.
     Workers(service_workers::Does),
     /// A service worker asks for a script of its own at this address: `Solving::answered`, or `imports` first.
@@ -3900,7 +3902,14 @@ impl Visited {
                     delivery: Delivery::Server,
                 },
             };
-            let had = Had { head, brought };
+            let own = self.visit.as_ref();
+            let own = own.map(|of| of.record(owed.asked.document, &self.document).origin());
+            let from = Url::parse(&head.address, None).map(|of| origin_of_url(&of));
+            let had = Had {
+                is_far: own != from.as_ref(),
+                head,
+                brought,
+            };
             self.heads.insert(owed.asked.request.0, had);
             if self.heads.len() > HEADS {
                 self.heads.pop_first();
@@ -3919,11 +3928,21 @@ impl Visited {
         })
     }
 
-    /// The same with the zone's own word of each reply in it, or none where it has none.
-    fn with_heads(&self, does: &Does) -> Option<Does> {
+    /// The same with the zone's own word of each reply in it. Nothing is kept of what names one that it has none of.
+    fn with_heads(&self, does: &Does) -> Result<Does, caches::Done> {
         let Does::Puts { cache, entries } = does else {
-            return Some(does.clone());
+            return Ok(does.clone());
         };
+        let is_part = |new: &caches::New| match &new.of {
+            Of::Reply { request } => {
+                let head = self.heads.get(&request.0).map(|had| &had.head);
+                head.is_some_and(|of| of.kind == caches::Kind::Opaque && of.status == 206)
+            }
+            _ => false,
+        };
+        if entries.iter().any(is_part) {
+            return Err(caches::Done::IsPart);
+        }
         let new = |new: &caches::New| {
             let mut body = new.body.clone();
             let of = match &new.of {
@@ -3949,11 +3968,10 @@ impl Visited {
                 body,
             })
         };
-        let entries = entries.iter().map(new).collect::<Option<Vec<_>>>()?;
-        Some(Does::Puts {
-            cache: *cache,
-            entries: List::new(entries)?,
-        })
+        let entries = entries.iter().map(new).collect::<Option<Vec<_>>>();
+        let entries = entries.and_then(List::new).ok_or(caches::Done::Apart)?;
+        let cache = *cache;
+        Ok(Does::Puts { cache, entries })
     }
 
     /// The visit wants the socket of this request no more.
