@@ -10,6 +10,7 @@ use crate::style::tokenized;
 use crate::visit::Window;
 use crate::{event, frames, platform, rendering, target, window};
 use renderer_base::Text;
+use renderer_base::hash::Seeded;
 use renderer_css::media::{Machine, Media};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -20,6 +21,8 @@ use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::store::Name;
 use renderer_js::text;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 pub fn machine(window: Window) -> Machine {
     Machine {
@@ -36,11 +39,29 @@ pub fn machine(window: Window) -> Machine {
     }
 }
 
+thread_local! {
+    /// Which queries match on the machine that was asked last: a frame asks all that a page listens to.
+    static ANSWERS: RefCell<(Option<Machine>, HashMap<Text, bool, Seeded>)> = RefCell::default();
+}
+
+/// So many are remembered.
+const MOST: usize = 256;
+
 /// Whether a list of queries matches.
 pub fn matches(interpreter: &Interpreter<'_>, mem: &Mem, text: &Text) -> bool {
     let store = interpreter.store;
-    let media = tokenized(text, |text| Media::read(store, text, 0..text.end()));
-    media.matches(&machine(window::sizes(interpreter, mem)))
+    let now = Some(machine(window::sizes(interpreter, mem)));
+    ANSWERS.with_borrow_mut(|(of, known)| {
+        if *of != now || known.len() >= MOST {
+            known.clear();
+            *of = now;
+        }
+        let matches = || {
+            let media = tokenized(text, |text| Media::read(store, text, 0..text.end()));
+            media.matches(of.as_ref().expect("it was just put there"))
+        };
+        *known.entry(text.clone()).or_insert_with(matches)
+    })
 }
 
 /// The cells of a MediaQueryList's `Row`: its text, and what its listeners know its answer to be.

@@ -8,10 +8,11 @@ use crate::code::{Code, Op};
 use crate::source::{Entry, Plan, Source};
 use crate::tree::{Node, Tree};
 use renderer_base::hash::Seeded;
+use renderer_base::text::hash_units;
 use renderer_base::{Shelf, Text};
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -443,26 +444,26 @@ const NAMES_END: u32 = 1 << 29;
 
 impl Named {
     fn new(text: Arc<Text>) -> Named {
-        let mix = |hash: u32, unit: u32| (hash ^ unit).wrapping_mul(0x0100_0193);
-        let hash = text
-            .units()
-            .fold(0x811C_9DC5, |h, unit| mix(h, u32::from(unit)));
-        let index = index_of(&text).unwrap_or(NO_INDEX);
+        let hash = Units::of(&text).hashed(Seeded::ALIKE) as u32;
+        let index = index_of(text.len(), text.units()).unwrap_or(NO_INDEX);
         Named { text, hash, index }
     }
 }
 
-/// The array index whose Number::toString is the text.
-fn index_of(text: &Text) -> Option<u32> {
-    let len = text.len();
-    if len == 0 || len > 10 || len > 1 && text.unit(0) == Some(u16::from(b'0')) {
+/// How long the text of an array index is at most.
+pub const LONGEST_INDEX: usize = 10;
+
+/// The array index whose Number::toString is the text of so many units.
+pub fn index_of(len: usize, units: impl IntoIterator<Item = u16>) -> Option<u32> {
+    if len == 0 || len > LONGEST_INDEX {
         return None;
     }
     let mut value = 0u64;
-    for unit in text.units() {
-        let digit = unit
-            .checked_sub(u16::from(b'0'))
-            .filter(|digit| *digit < 10)?;
+    for (at, unit) in units.into_iter().enumerate() {
+        let digit = unit.checked_sub(u16::from(b'0'))?;
+        if digit > 9 || at == 0 && digit == 0 && len > 1 {
+            return None;
+        }
         value = value * 10 + u64::from(digit);
     }
     u32::try_from(value).ok().filter(|index| *index != NO_INDEX)
@@ -470,7 +471,11 @@ fn index_of(text: &Text) -> Option<u32> {
 
 /// A text of the shelf, which is found by its units whoever has them: see `Sought`.
 #[derive(PartialEq, Eq)]
-struct Held(Arc<Text>);
+struct Held {
+    /// Of its units, so that no text is read again when the table grows.
+    hash: u64,
+    text: Arc<Text>,
+}
 
 /// The units of a text that is looked up, as bytes where each fits one.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -479,19 +484,20 @@ enum Units<'a> {
     Wide(&'a [u16]),
 }
 
+/// What is found by its units, and their hash as this table has them.
 trait Sought {
-    fn units(&self) -> Units<'_>;
+    fn sought(&self) -> (u64, Units<'_>);
 }
 
-impl Sought for Units<'_> {
-    fn units(&self) -> Units<'_> {
+impl Sought for (u64, Units<'_>) {
+    fn sought(&self) -> (u64, Units<'_>) {
         *self
     }
 }
 
 impl Sought for Held {
-    fn units(&self) -> Units<'_> {
-        Units::of(&self.0)
+    fn sought(&self) -> (u64, Units<'_>) {
+        (self.hash, Units::of(&self.text))
     }
 }
 
@@ -502,20 +508,32 @@ impl Units<'_> {
             Text::Units(units) => Units::Wide(units),
         }
     }
+
+    fn hashed(self, by: Seeded) -> u64 {
+        let mut state = by.build_hasher();
+        match self {
+            Units::Bytes(units) => hash_units(units, &mut state),
+            Units::Wide(units) => hash_units(units, &mut state),
+        }
+        state.finish()
+    }
 }
 
 impl Hash for dyn Sought + '_ {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        match self.units() {
-            Units::Bytes(bytes) => state.write(bytes),
-            Units::Wide(units) => units.iter().for_each(|unit| state.write_u16(*unit)),
-        }
+        state.write_u64(self.sought().0);
     }
 }
 
 impl PartialEq for dyn Sought + '_ {
     fn eq(&self, other: &Self) -> bool {
-        self.units() == other.units()
+        let ((hash, one), (other_hash, other)) = (self.sought(), other.sought());
+        // The bytes of a reply are the store's own from the second path on that has it.
+        let is_it = match (one, other) {
+            (Units::Bytes(one), Units::Bytes(other)) => std::ptr::eq(one, other),
+            _ => false,
+        };
+        hash == other_hash && (is_it || one == other)
     }
 }
 
@@ -536,6 +554,8 @@ impl<'a> Borrow<dyn Sought + 'a> for Held {
 #[derive(Default)]
 struct Indexes {
     names: HashMap<Held, Name, Seeded>,
+    /// What the hashes of the names' units begin with.
+    seed: Seeded,
     symbols: HashMap<Symbol, Name>,
     /// The sources of each digest.
     digests: HashMap<u64, Vec<u32>>,
@@ -552,6 +572,14 @@ struct Indexes {
     /// for a form.
     pairs: HashSet<u64>,
     in_markup: HashSet<u64>,
+}
+
+impl Indexes {
+    fn found(&self, text: &Text) -> Option<&Name> {
+        let units = Units::of(text);
+        let asked = (units.hashed(self.seed), units);
+        self.names.get(&asked as &dyn Sought)
+    }
 }
 
 fn literals(tree: &Tree) -> HashSet<Name> {
@@ -663,17 +691,18 @@ impl Store {
     /// The name of the units, which are held by this text where nobody named them yet.
     fn called(&self, units: Units<'_>, text: impl FnOnce() -> Arc<Text>) -> Name {
         let mut indexes = self.indexes();
-        match indexes.names.get(&units as &dyn Sought) {
+        let hash = units.hashed(indexes.seed);
+        match indexes.names.get(&(hash, units) as &dyn Sought) {
             Some(&name) => name,
-            None => self.named(&mut indexes, text()),
+            None => self.named(&mut indexes, hash, text()),
         }
     }
 
-    fn named(&self, indexes: &mut Indexes, text: Arc<Text>) -> Name {
+    fn named(&self, indexes: &mut Indexes, hash: u64, text: Arc<Text>) -> Name {
         let name = Name(u32::try_from(indexes.names.len()).expect("2^32 names"));
         assert!(name.0 < NAMES_END, "2^29 names");
         self.names.put(name.0, Named::new(text.clone()));
-        indexes.names.insert(Held(text), name);
+        indexes.names.insert(Held { hash, text }, name);
         name
     }
 
@@ -825,7 +854,7 @@ impl Store {
     /// Whether a function that was called has the text as a constant.
     pub fn is_written(&self, text: &Text) -> bool {
         let indexes = self.indexes();
-        let name = indexes.names.get(&Units::of(text) as &dyn Sought);
+        let name = indexes.found(text);
         name.is_some_and(|name| indexes.written.contains(name))
     }
 
@@ -853,7 +882,7 @@ impl Store {
     /// Whether the text stands so in a source: it does from when that came on, so that the answer goes by no path.
     pub fn is_literal(&self, text: &Text) -> bool {
         let indexes = self.indexes();
-        let name = indexes.names.get(&Units::of(text) as &dyn Sought);
+        let name = indexes.found(text);
         name.is_some_and(|name| indexes.literals.contains(name))
     }
 

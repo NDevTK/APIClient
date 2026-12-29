@@ -122,7 +122,7 @@ fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Said>, 
             let is_visit = ask.marks == Default::default();
             let answer = Answer::Reply(Reply {
                 status: 200,
-                body: reply.as_bytes().to_vec(),
+                body: reply.as_bytes().into(),
                 ..Reply::default()
             });
             let came = match is_visit {

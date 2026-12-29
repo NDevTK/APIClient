@@ -6,8 +6,10 @@
 //! and as it rests. The pages of a thread that ended stay its own: the threads of the renderer end with the process.
 //!
 //! What a free block says of the next one is coded with a number of its thread, and a block that is no block of its page ends the process, so
-//! what was written over leads nowhere of somebody's choice. A build with asserts knows which blocks are in use, and ends at one that is given
-//! back twice or as another size, at a write behind the end of a block, and at one into a free block.
+//! what was written over leads nowhere of somebody's choice, and so does one that is given back twice in a row, or to a page with none in use. A
+//! build with asserts knows which blocks are in use, and ends at any that is given back twice or as another size, at a write behind the end of a
+//! block, and at one into a free block. A release does not see one that is given back twice with others of its page between the two, which nothing
+//! but `unsafe` code could do.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -615,8 +617,13 @@ impl Page {
                 Page::notes(page, block);
                 block.cast::<u8>().write_bytes(FREE, (*page).size as usize);
             }
-            let used = (*page).used.get() - 1;
-            let next = (*page).free.get().expose_provenance() ^ (*own).code;
+            let first = (*page).free.get();
+            // One that went back twice in a row, or that is of a page with none in use: the page would be given to two.
+            let used = (*page).used.get().checked_sub(1);
+            let used = used
+                .filter(|_| first != block)
+                .expect("a block goes back once");
+            let next = first.expose_provenance() ^ (*own).code;
             block.write(Block { next });
             (*page).free.set(block);
             (*page).used.set(used);
@@ -814,7 +821,7 @@ mod tests {
     #[test]
     fn each_block_is_one_owners() {
         let _alone = alone();
-        let count = if cfg!(miri) { 800 } else { 80_000 };
+        let count = if cfg!(miri) { 300 } else { 80_000 };
         let mut x = 88172645463325252u64;
         let mut next = || {
             x ^= x << 13;
@@ -841,8 +848,8 @@ mod tests {
     fn what_is_empty_goes_back() {
         let (_alone, before) = alone();
         const LARGE: usize = MOST - ZONE;
-        let many = if cfg!(miri) { 40 } else { 2000_usize };
-        // Seven of these are in a page.
+        // Seven of these are in a page. Miri has two pages of each size, or it would be at it for an hour.
+        let many = if cfg!(miri) { 9 } else { 2000_usize };
         let one: Vec<Filled> = (0..many).map(|_| Filled::new(LARGE, 1)).collect();
         let most = regions();
         assert!(cfg!(miri) || most > before + 10, "they fill many regions");
@@ -860,7 +867,7 @@ mod tests {
     #[test]
     fn what_another_thread_gives_back_comes_by_mail() {
         let (_alone, before) = alone();
-        let many = if cfg!(miri) { 40 } else { 2000_usize };
+        let many = if cfg!(miri) { 24 } else { 2000_usize };
         let mut most = 0;
         for turn in 0..4 {
             let mut all: Vec<Filled> = (0..many).map(|_| Filled::new(3000, 3)).collect();
@@ -895,7 +902,7 @@ mod tests {
     }
 
     /// Each does what no one may, for which Miri would end them itself.
-    #[cfg(all(debug_assertions, not(miri)))]
+    #[cfg(not(miri))]
     mod wrong {
         use super::*;
 
@@ -911,6 +918,19 @@ mod tests {
         }
 
         #[test]
+        #[should_panic = "a block goes back once"]
+        fn twice_beside_another() {
+            let _alone = alone();
+            let _other = std::mem::ManuallyDrop::new(Filled::new(100, 1));
+            let own = Filled::new(100, 1);
+            let (at, size) = (own.0, own.1);
+            drop(own);
+            // SAFETY: none: it went.
+            unsafe { Counting.dealloc(at, layout(size)) };
+        }
+
+        #[test]
+        #[cfg(debug_assertions)]
         #[should_panic = "a block goes back as the size that it was asked for"]
         fn as_another_size() {
             let _alone = alone();
@@ -920,6 +940,7 @@ mod tests {
         }
 
         #[test]
+        #[cfg(debug_assertions)]
         #[should_panic = "somebody wrote behind the end of a block"]
         fn behind_the_end() {
             let _alone = alone();
@@ -932,6 +953,7 @@ mod tests {
         }
 
         #[test]
+        #[cfg(debug_assertions)]
         #[should_panic = "somebody wrote into a free block"]
         fn into_a_free_block() {
             let _alone = alone();

@@ -87,7 +87,7 @@ fn turns(page: &str, forgets: bool) -> (Vec<String>, usize) {
         for ask in explorer.asks() {
             let reply = Reply {
                 status: 200,
-                body: b"{}".to_vec(),
+                body: b"{}"[..].into(),
                 url: ask.sent.address.clone(),
                 ..Reply::default()
             };

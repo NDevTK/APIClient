@@ -32,7 +32,7 @@ fn came(ask: &Ask, worker: &str) -> Came {
         url: ask.sent.address.clone(),
         status: 200,
         headers,
-        body,
+        body: body.into(),
         ..Reply::default()
     });
     Came::Answer { answer, took: 5.0 }
@@ -267,7 +267,7 @@ fn solved(
                 url: ask.sent.address.clone(),
                 status: 200,
                 headers: vec![("content-type".to_owned(), "text/javascript".to_owned())],
-                body: if is_script { script.into() } else { Vec::new() },
+                body: if is_script { script.into() } else { Vec::new() }.into(),
                 ..Reply::default()
             };
             // The browser knows of no service worker, and whatever a path does to one is in its own world.

@@ -55,6 +55,8 @@ struct Open {
     done: Option<Of>,
     /// The answer as far as it came, and what `Violates` said of it.
     reply: Reply,
+    /// Its body as far as it came.
+    body: Vec<u8>,
     violates: Vec<u32>,
     /// What `FrameIs` said.
     referrer: Option<String>,
@@ -186,6 +188,7 @@ impl Requests {
             served: Vec::new(),
             registration: None,
             reply: Reply::default(),
+            body: Vec::new(),
             violates: Vec::new(),
             referrer: None,
         };
@@ -350,7 +353,7 @@ impl Requests {
                 status: load.status,
                 sizes: Sizes {
                     encoded: load.length,
-                    decoded: open.reply.body.len() as u64,
+                    decoded: open.body.len() as u64,
                 },
             };
             return Some((open.document, open.number, News::Loaded(load)));
@@ -401,7 +404,9 @@ impl Requests {
                 status_text,
                 ..
             } => {
-                self.open.get_mut(&request).expect(OPEN).reply = Reply {
+                let open = self.open.get_mut(&request).expect(OPEN);
+                debug_assert!(open.body.is_empty(), "a request is answered once");
+                open.reply = Reply {
                     url: address.to_string(),
                     status: u16::try_from(status).expect("a status has three digits"),
                     status_text: units(&status_text),
@@ -431,8 +436,8 @@ impl Requests {
                 None
             }
             ToRenderer::AnswerBytes { request, bytes } => {
-                let reply = &mut self.open.get_mut(&request).expect(OPEN).reply;
-                reply.body.extend_from_slice(&bytes);
+                let open = self.open.get_mut(&request).expect(OPEN);
+                open.body.extend_from_slice(&bytes);
                 None
             }
             ToRenderer::FrameIs {
@@ -489,14 +494,14 @@ impl Requests {
                     End::Whole if let Some(fragment) = &open.image => {
                         let drawn = open.reply.is_drawing().then_some(&**fragment);
                         let is_alone = open.reply.is_alone();
-                        let file = self.files.read(open.reply.body, drawn);
+                        let file = self.files.read(open.body, drawn);
                         file.map_or(Answer::Failed, |file| {
                             Answer::Image(ImageFile { is_alone, ..file })
                         })
                     }
-                    End::Whole if open.is_media => played(&open.reply),
+                    End::Whole if open.is_media => played(open.reply.status, &open.body),
                     End::Whole if let Some(of) = open.done => {
-                        let (body, is_said) = (&open.reply.body, "the zone says what came of it");
+                        let (body, is_said) = (&open.body, "the zone says what came of it");
                         match of {
                             Of::Caches => {
                                 Answer::Kept(caches::done(Done::of(body).expect(is_said)))
@@ -524,6 +529,7 @@ impl Requests {
                         }
                     }
                     End::Whole => Answer::Reply(Reply {
+                        body: open.body.into(),
                         violates: open.violates,
                         referrer: open.referrer,
                         served: open.registration.map(Box::new),
@@ -761,10 +767,10 @@ pub fn credentials_mode(of: &str) -> Credentials {
 ///
 /// Residual. Not covered: a file is read once all of it came, and all of it comes. The next diff builds: `Cancel` behind the bytes that say
 /// it, and the rest as it plays. Absence shows as: a page with a long video whose `loadedmetadata` comes late.
-fn played(reply: &Reply) -> Answer {
-    if !(200..300).contains(&reply.status) {
+fn played(status: u16, body: &[u8]) -> Answer {
+    if !(200..300).contains(&status) {
         return Answer::Failed;
     }
-    let facts = media::facts(&reply.body);
+    let facts = media::facts(body);
     Answer::Media(facts.map(|of| (of.size.unwrap_or_default(), of.duration)))
 }

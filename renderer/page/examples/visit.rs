@@ -87,7 +87,7 @@ fn main() {
                         url: address,
                         status: 200,
                         headers: vec![("content-type".to_owned(), "text/javascript".to_owned())],
-                        body: std::fs::read(file).expect("a file that is read"),
+                        body: std::fs::read(file).expect("a file that is read").into(),
                         ..Reply::default()
                     }),
                     None => {

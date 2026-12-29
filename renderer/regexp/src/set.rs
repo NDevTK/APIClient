@@ -47,7 +47,10 @@ impl Ranges {
             .before(first)
             .filter(|range| range.1 >= first.saturating_sub(1))
         {
-            (first, last) = (begins, last.max(ends));
+            if ends >= last {
+                return;
+            }
+            first = begins;
         }
         while let Some((&begins, &ends)) = self.0.range(first..=last.saturating_add(1)).next() {
             self.0.remove(&begins);

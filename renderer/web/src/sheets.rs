@@ -21,6 +21,7 @@ use crate::{platform, scheme, script, stylesheet, svg_files, tasks, window};
 use ::fonts::Face;
 use encoding::Encoding;
 use renderer_base::hash::Seeded;
+use renderer_base::text::Sought;
 use renderer_base::{Text, Work};
 use renderer_css::cascade::Origin;
 use renderer_css::compute::{Environment, Fonts, Shares, Wide};
@@ -32,7 +33,7 @@ use renderer_css::media::Media;
 use renderer_css::motion;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
-use renderer_css::recalc::{Moved, Past};
+use renderer_css::recalc::{Moved, Past, Told};
 use renderer_css::resolver::{Maker, Resolver, Said};
 use renderer_css::rules::{InLayer, Rules, Used};
 use renderer_css::scheme::Schemes;
@@ -75,7 +76,7 @@ struct Set {
 #[derive(Default)]
 pub struct Read {
     /// Sheets by their texts and whether their document is in quirks mode.
-    sheets: HashMap<(Text, bool), Arc<Sheet>, Seeded>,
+    sheets: HashMap<(Sought, bool), Arc<Sheet>, Seeded>,
     /// The rows of sheets that were used last.
     sets: Vec<Set>,
     /// Those that register a property each: see `css::sheet_of`.
@@ -634,8 +635,8 @@ pub fn parsed(interpreter: &mut Interpreter<'_>, text: &Text, quirks: bool) -> A
     if read.len() >= SHEETS {
         read.clear();
     }
-    read.entry((text.clone(), quirks))
-        .or_insert_with_key(|(text, quirks)| Arc::new(whole(store, text, *quirks)))
+    read.entry((Sought(text.clone()), quirks))
+        .or_insert_with_key(|(text, quirks)| Arc::new(whole(store, &text.0, *quirks)))
         .clone()
 }
 
@@ -894,13 +895,17 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         .as_ref()
         .filter(|old| old.sizes == sizes && !old.boxes.took_examples());
     let told = sound.map(|old| Changes::told(mem, document, old.seen));
-    // Those of which nothing but their own style changed, apart.
-    let (mut changed, mut restyled) = (None, Vec::new());
-    if let Some(told) = told {
-        let is_own = |(_, what): &Changed| *what == Change::Style;
-        let (own, others): (Vec<_>, Vec<_>) = told.into_iter().partition(is_own);
-        restyled = own.into_iter().map(|(r, _)| r).collect();
-        changed = Some(others);
+    let mut changed = told.is_some().then(Vec::new);
+    // Apart those of which no more is another than their own style.
+    let (mut restyled, mut animated, mut pointed) = (Vec::new(), Vec::new(), Vec::new());
+    for (r, what) in told.into_iter().flatten() {
+        let others = changed.get_or_insert_default();
+        match what {
+            Change::Style => restyled.push(r),
+            Change::Animated => animated.push(r),
+            Change::Pointed => pointed.push(r),
+            _ => others.push((r, what)),
+        }
     }
     let tree = Changes::of_tree(mem, document);
     // The other trees may be gone, and have others in their places.
@@ -1038,7 +1043,8 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
                 changed.extend(restyled.drain(..).map(|r| (r, Change::Style)));
             }
             resolver.changed(changed.into_iter().map(|(r, _)| r));
-            resolver.restyled(restyled);
+            resolver.restyled(restyled.into_iter().chain(animated));
+            resolver.pointed((interpreter.store, mem), &scopes, document, pointed);
             if let Some(by) = &by {
                 resolver.exchange(mem, &scopes, document, by);
             }
@@ -1592,7 +1598,7 @@ impl Styled {
     }
 
     /// `Resolver::take_told`, once all changes are followed up.
-    pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Vec<Ref<Node>>>> {
+    pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Told>> {
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
         let step = resolver.follow(&mut maker, &self.scopes, of, work);

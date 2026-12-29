@@ -4,12 +4,13 @@
 //! goes on where it was at the next call. The parser asks for a token again where the grammar's goal symbol is another than
 //! the lexer assumed: a slash that begins a regular expression, and a brace that ends a template's substitution.
 
+use renderer_base::hash::Seeded;
 use renderer_base::number::{Binary, Decimal, Exponent};
 use renderer_base::{Text, Work};
 use renderer_content::store::{Name, Store};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hash, Hasher};
+use std::hash::Hash;
 use std::sync::Arc;
 
 /// A unit of a source text in one of `Text`'s two forms, so that a lexer is made for each and asks at no unit which it is.
@@ -111,24 +112,8 @@ impl SyntaxError {
 
 const UNEXPECTED: &str = "Invalid or unexpected token";
 
-/// FNV-1a over the units of a name: the table is the parse's own, and its order is never read.
-#[derive(Default)]
-struct UnitHasher(u64);
-
-impl Hasher for UnitHasher {
-    fn finish(&self) -> u64 {
-        self.0 ^ self.0 >> 32
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
-        }
-    }
-}
-
 /// The names this source has used, so that one is asked of the store, behind its lock, once.
-type Names<U> = HashMap<Box<[U]>, Name, BuildHasherDefault<UnitHasher>>;
+type Names<U> = HashMap<Box<[U]>, Name, Seeded>;
 
 /// Where a token's reading stands. Every state but `Between` is inside of the token at `Lexer::start`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -204,6 +189,8 @@ pub struct Lexer<U> {
     pub legacy: Option<Legacy>,
     /// What is wrong with an escape of the template read last.
     pub bad_escape: Option<SyntaxError>,
+    /// The address that the last comment of a source that has one gives it: see `says`.
+    pub said: Option<Name>,
     /// The end of the token before.
     pub end_before: usize,
     cooked: Vec<u16>,
@@ -303,6 +290,7 @@ impl<U: Unit> Lexer<U> {
             escaped: false,
             legacy: None,
             bad_escape: None,
+            said: None,
             end_before: 0,
             cooked: Vec::new(),
             raw: Vec::new(),
@@ -398,7 +386,7 @@ impl<U: Unit> Lexer<U> {
             let ready = match self.scan {
                 Scan::Between => unreachable!("the loop ends between two tokens"),
                 Scan::Space => self.space(units)?,
-                Scan::LineComment => self.line_comment(units),
+                Scan::LineComment => self.line_comment(units, store),
                 Scan::BlockComment => self.block_comment(units)?,
                 Scan::Word { private } => self.word(units, store, private)?,
                 Scan::EscapedWord { private } => self.escaped_word(units, store, private)?,
@@ -558,7 +546,7 @@ impl<U: Unit> Lexer<U> {
         self.done(Token::Mark(token))
     }
 
-    fn line_comment(&mut self, units: &[U]) -> bool {
+    fn line_comment(&mut self, units: &[U], store: &Store) -> bool {
         let end = units.len().min(self.at + PIECE);
         match units[self.at..end]
             .iter()
@@ -575,7 +563,32 @@ impl<U: Unit> Lexer<U> {
                 }
             }
         }
+        if self.scan == Scan::Space {
+            self.says(&units[self.start..self.at], store);
+        }
         false
+    }
+
+    /// ECMA-426 §11 Extracting source map URLs has the form of such a comment, and Chrome reads `//# sourceURL=` so: one more behind the
+    /// address, but white space, and the source has none.
+    fn says(&mut self, comment: &[U], store: &Store) {
+        let is = |unit: Option<&U>, of: &[u8]| {
+            unit.is_some_and(|unit| of.iter().any(|byte| u32::from(*byte) == unit.code()))
+        };
+        let name = b"sourceURL=".iter().zip(4..);
+        let begins = is(comment.get(1), b"/")
+            && is(comment.get(2), b"#@")
+            && comment.get(3).is_some_and(|unit| is_space(unit.code()));
+        if !begins || !{ name }.all(|(byte, at)| is(comment.get(at), &[*byte])) {
+            return;
+        }
+        let mut all = comment[14..]
+            .split(|unit| is_space(unit.code()))
+            .filter(|part| !part.is_empty());
+        self.said = match (all.next(), all.next()) {
+            (Some(address), None) => Some(store.intern(U::text(address))),
+            _ => None,
+        };
     }
 
     fn block_comment(&mut self, units: &[U]) -> Result<bool, SyntaxError> {
@@ -1283,5 +1296,53 @@ b' "\8" "it's""#,
         };
         assert_eq!(store.text(pattern).to_string(), "=[/\\]]\\/");
         assert_eq!(store.text(flags).to_string(), "gi");
+    }
+
+    /// Each as Chrome 159 has it in the stack of an error.
+    #[test]
+    fn a_source_says_its_address_in_a_comment() {
+        fn said<U: Unit>(source: Arc<Text>) -> Option<String> {
+            let store = Store::new();
+            let mut lexer = Lexer::<U>::new(source, false);
+            loop {
+                while !lexer.read(&store, &mut Work::new(1)).expect("a token") {}
+                if lexer.token == Token::End {
+                    return lexer.said.map(|name| store.text(name).to_string());
+                }
+                lexer.advance();
+            }
+        }
+        for (source, expected) in [
+            ("a\n//# sourceURL=a.js", Some("a.js")),
+            ("//@\tsourceURL= a.js \u{a0}\nb", Some("a.js")),
+            ("//# sourceURL=a'\".js\u{2028}b", Some("a'\".js")),
+            (
+                "(function(){\n//# sourceURL=\u{e9}\u{4e2d}.js\n})",
+                Some("\u{e9}\u{4e2d}.js"),
+            ),
+            (
+                "//# sourceURL=a.js\n//# sourceURLx=b.js\n//# sourceURL",
+                Some("a.js"),
+            ),
+            ("//# sourceURL=a.js\n//# sourceURL=b.js", Some("b.js")),
+            ("//# sourceURL=a.js\n//# sourceURL=b c.js", None),
+            ("//# sourceURL=a.js\n//# sourceURL=", None),
+            ("//#  sourceURL=a.js", None),
+            ("//#sourceURL=a.js", None),
+            ("//# sourceURL =a.js", None),
+            ("//# x sourceURL=a.js", None),
+            ("// x //# sourceURL=a.js", None),
+            ("/*\n//# sourceURL=a.js\n*/", None),
+            ("'//# sourceURL=a.js'", None),
+            ("`\n//# sourceURL=a.js\n`", None),
+            ("\n<!--# sourceURL=a.js", None),
+        ] {
+            let text = Arc::new(Text::from(source));
+            let said = match &*text {
+                Text::Latin1(_) => said::<u8>(text),
+                Text::Units(_) => said::<u16>(text),
+            };
+            assert_eq!(said.as_deref(), expected, "{source}");
+        }
     }
 }
