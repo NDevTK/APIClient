@@ -294,7 +294,11 @@ impl Network {
             heard: 0,
             behind: Behind::Nothing,
         };
-        Requests::start(Some(page))
+        Requests {
+            page: Some(page),
+            ..Requests::default()
+        }
+        .start()
     }
 
     /// The place of the entry for the request of a path, which asks at this moment and behind so many acts. Without them, none is asked that nobody asked yet.
@@ -1162,17 +1166,12 @@ impl Network {
 
 impl Requests {
     /// What the same path knew as it began.
-    /// `page`: see [`Requests::page`].
-    pub fn start(page: Option<Open>) -> Requests {
+    pub fn start(&self) -> Requests {
         Requests {
-            page,
-            open: page.into_iter().collect(),
+            page: self.page,
+            open: self.page.into_iter().collect(),
             ..Requests::default()
         }
-    }
-
-    pub fn page(&self) -> Option<Open> {
-        self.page
     }
 
     /// Whether the request of this number may have an answer to come.

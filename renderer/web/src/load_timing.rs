@@ -289,6 +289,9 @@ fn is_routed(store: &Store, mem: &mut Mem, row: Cells<Value>, of: &Routed) {
     for (part, source) in [
         (Part::of("workerMatchedRouterSource"), of.matched),
         (Part::of("workerFinalRouterSource"), of.by),
+        // As Chrome 159 had them before.
+        (Part::of("workerMatchedSourceType"), of.matched),
+        (Part::of("workerFinalSourceType"), of.by),
     ] {
         row.set(mem, part.0, Value::name(store.name(source).0));
     }

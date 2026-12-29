@@ -9,7 +9,7 @@ import { pageOf, pagesBeside } from './pages_beside.mjs';
 const args = hostArguments('wire_routes_native.mjs', ['host', 'chrome']);
 
 const HELPS = `const c = navigator.serviceWorker, plain = (of) => String(of).replaceAll(/:\\d+/g, '');
-const timed = (of) => of && [of.workerMatchedRouterSource, of.workerFinalRouterSource, of.workerRouterEvaluationStart > 0, of.workerCacheLookupStart > 0, of.workerStart > 0, of.workerStart <= of.fetchStart || !of.workerStart, of.deliveryType, of.transferSize > 0].join('|');
+const timed = (of) => of && [of.workerMatchedRouterSource, of.workerFinalRouterSource, of.workerRouterEvaluationStart > 0, of.workerCacheLookupStart > 0, of.workerMatchedSourceType === of.workerMatchedRouterSource && of.workerFinalSourceType === of.workerFinalRouterSource, of.workerStart > 0, of.workerFinalRouterSource === 'network' || of.workerStart <= of.fetchStart || !of.workerStart, of.deliveryType, of.transferSize > 0].join('|');
 const shot = async (what, url, options) => { const to = new URL(url, location).href; let is; try { const r = await fetch(to, options); is = [r.type, r.status, plain(await r.text())]; } catch (e) { is = [e.name, e.message]; }
   /* What nobody reads is taken 50 ms behind its head. */
   await wait(is[0] === 'opaque' ? 300 : 30); say(what, ...is, timed(performance.getEntriesByName(to).at(-1))); };
@@ -35,6 +35,8 @@ const PAGES = {
     await shot('cors', '/mode');
     await shot('cross', at('b', '/cross'));
     await shot('cross net', at('b', '/net/x'));
+    await shot('near', '/near');
+    await shot('near for another host', at('b', '/near'));
     await shot('opaque', at('b', '/opaque'), { mode: 'no-cors' });
     await shot('opaque for cors', at('b', '/opaque'));
     await shot('moves', '/moves');
@@ -60,6 +62,8 @@ const PAGES = {
     await shot('handler passes, server says no', '/race/missing?pass');
     await shot('handler never answers', '/race/quick?never');
     await shot('a redirect', '/race/moves?slow');
+    /* Where the handler leaves a redirect, and where it is over before what it asked for came, Chrome 159 has no answer at all; WPT has the first. */
+    await shot('a handler that asks for a redirect', '/race/moves?asks');
     await shot('handler asks for a copy', '/race/slow?asks copy');
     await shot('handler fails', '/race/slow?fails');
     await shot('handler asks', '/race/slow?asks');
@@ -140,7 +144,7 @@ const SCRIPTS = {
         { condition: { urlPattern: '/both/*', not: undefined, requestMethod: 'GET', requestMode: 'cors' }, source: 'network' },
         { condition: { or: [{ urlPattern: '/either/1' }, { not: { or: [{ not: { urlPattern: '/other/*' } }] } }] }, source: 'network' },
         { condition: { urlPattern: '/method', requestMethod: 'post' }, source: 'network' }, { condition: { urlPattern: '/mode', requestMode: 'same-origin' }, source: 'network' }, { condition: { urlPattern: '/dest/*', requestDestination: 'image' }, source: 'network' },
-        at('/query?a=1', 'network'), at('relative/*', 'network'), at({ pathname: '/init/*' }, 'network'), at({ hostname: 'b.localhost', pathname: '/cross' }, 'network'), at({ pathname: '/opaque', hostname: 'b.localhost' }, 'cache'), at('/moves', 'network'),
+        at('/query?a=1', 'network'), at('relative/*', 'network'), at({ pathname: '/init/*' }, 'network'), at({ hostname: 'b.localhost', pathname: '/cross' }, 'network'), at({ pathname: '/near' }, 'network'), at({ pathname: '/opaque', hostname: 'b.localhost' }, 'cache'), at('/moves', 'network'),
         { condition: { urlPattern: '/runs/*', runningStatus: 'running' }, source: 'network' }, { condition: { urlPattern: '/still/*', runningStatus: 'not-running' }, source: 'network' },
         at('/f/net', 'network'), at('/f/cached', 'cache'), at('/f/uncached', 'cache'), at('/f/handler', 'fetch-event'), at('/f/pass', 'fetch-event'), at('/f/race\\\\?*', 'race-network-and-fetch-handler'),
         ...['/two', '/vary', '/leads'].map((of) => at(of, 'cache')), ...['/h#x', '/sub/*', new URLPattern({ pathname: '/lower' }, { ignoreCase: true }), '/q?b', '/\u00e9', '/a%2Fb', '/u/:name', '/w/*', '/opt{ional}?', '/rep/:part+'].map((of) => at(of, 'network')), at('/race/*', 'race-network-and-fetch-handler')]);
@@ -155,12 +159,12 @@ const answers = (name, { url, res, req, text }) => {
   if (name === 'moves') { res.writeHead(302, { location: '/cached' }); return res.end(); }
   if (name === 'race/moves') { res.writeHead(302, { location: '/net/y' }); return res.end(); }
   if (name === 'race/missing') { res.writeHead(404); return res.end('missing'); }
-  if (name === 'race/slow') return setTimeout(() => text('text/html', 'slow server'), 1500);
+  if (name === 'race/slow' || name === 'f/race' && url.search === '?quick') return setTimeout(() => text('text/html', 'slow server'), 1500);
   return text(name.endsWith('.js') ? 'text/javascript' : 'text/html', name.endsWith('.js') ? '1' : 'server ' + req.url, own);
 };
 const headers = ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'referer', 'origin', 'accept'];
 /* The server's part of a race is given up where the worker answers at once, and may not have left by then. When a script is asked for again, by itself, is
    for `wire_service_workers_native`. */
-const races = (of) => /race\/slow\?(quick|fails)|referer=\S+\.js/.test(of);
-const { rows } = await pagesBeside(args, { name: 'routes', first: 'a', last: ORDER.at(-1), headers, answers, races }, 60);
+const races = (of) => /race(\/slow)?\?(quick|fails)|referer=\S+\.js/.test(of);
+const { rows } = await pagesBeside(args, { name: 'routes', first: 'a', last: ORDER.at(-1), headers, answers, races, solves: false }, 60);
 report(rows);

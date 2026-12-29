@@ -87,23 +87,33 @@ fn new(s: &mut Step<'_, '_>) -> Next {
     let ignores_case = s.given_field(options, 0) == Value::TRUE;
     let store = s.interpreter.store;
     let context = web(store).context_of(store, s.mem, s.object(A));
-    creates(s, (s.given(0), base, ignores_case), context, |s, state| {
+    let given = (s.given(0), Base::Given(base), ignores_case);
+    creates(s, given, context, |s, state| {
         let object = platform::make(s.interpreter, s.mem, Home::URLPattern, state);
         platform::made_by(s, object)
     })
 }
 
 /// The same for a member whose argument is a URLPatternCompatible (§4 "build a URL pattern from a Web IDL value"), which `A` has as it was converted,
-/// but for a URLPattern itself. `B` is the base of a text, and `C` the context of the member. It gives back a `Pattern`.
+/// but for a URLPattern itself. `B` is the base of one that has none, and `C` the context of the member. It gives back a `Pattern`.
 pub fn makes(s: &mut Step<'_, '_>) -> Next {
     let context = s.at(C).as_int().expect("a number");
-    let given = (s.at(A), s.at(B), false);
+    let given = (s.at(A), Base::Lacking(s.at(B)), false);
     creates(s, given, context, |_, state| Next::Return(state))
+}
+
+/// The base of a pattern, a text or a hole.
+#[derive(Clone, Copy)]
+enum Base {
+    /// By the script, beside a text alone.
+    Given(Value),
+    /// That of any pattern that has none itself.
+    Lacking(Value),
 }
 
 fn creates(
     s: &mut Step<'_, '_>,
-    (given, base, ignores_case): (Value, Value, bool),
+    (given, base, ignores_case): (Value, Base, bool),
     context: i32,
     made: fn(&mut Step<'_, '_>, Value) -> Next,
 ) -> Next {
@@ -144,8 +154,16 @@ fn creates(
     };
     match s.stage() {
         0 => {
-            let base = text::is_text(base).then(|| text::whole(store, s.mem, base).to_string());
-            let given = input(store, s.mem, given);
+            let (Base::Given(own) | Base::Lacking(own)) = base;
+            let own = text::is_text(own).then(|| text::whole(store, s.mem, own).to_string());
+            let mut given = input(store, s.mem, given);
+            let base = match (&mut given, base) {
+                (Input::Init(init), Base::Lacking(_)) => {
+                    init.base = init.base.take().or(own);
+                    None
+                }
+                _ => own,
+            };
             let is_special = s.at(IS_SPECIAL);
             let is_special = (is_special != Value::HOLE).then_some(is_special == Value::TRUE);
             let pattern = match pattern::create(&given, base.as_deref(), ignores_case, is_special) {

@@ -571,6 +571,8 @@ pub struct TextStyle {
 /// What a face is chosen by, and its size in pixels.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Font {
+    /// Names, and the generic ones with a mark.
+    pub families: Vec<Family>,
     pub size: Float,
     pub weight: Float,
     /// In percent.
@@ -584,8 +586,6 @@ pub struct Font {
     pub axes: Vec<([u8; 4], Float)>,
     /// §6: features and their values, of which the last of a tag counts.
     pub features: Vec<([u8; 4], u32)>,
-    /// Names, and the generic ones with a mark: the last that two are compared by, since most of a page have the same.
-    pub families: Vec<Family>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]

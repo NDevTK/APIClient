@@ -217,13 +217,8 @@ fn adds(s: &mut Step<'_, '_>) -> Next {
                 let state = url_pattern::state(s.mem, given);
                 return s.give(GOT, state, IS_MADE);
             }
-            let base = match text::is_text(given) {
-                true => {
-                    let own = window::window(s.interpreter, s.mem);
-                    window::held_by(s.mem, own, "location.href")
-                }
-                false => Value::HOLE,
-            };
+            let own = window::window(s.interpreter, s.mem);
+            let base = window::held_by(s.mem, own, "location.href");
             let context = web(store).context_of(store, s.mem, s.object(A));
             let given = [given, base, Value::int(context)];
             s.run(web(store).url_pattern, given, GOT, IS_MADE)

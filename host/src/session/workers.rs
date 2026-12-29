@@ -73,12 +73,15 @@ struct Race {
     said: Option<Box<Outcome>>,
     /// The worker leaves it to the server, whatever that says.
     is_passed: bool,
+    /// Whether the event is over.
+    is_over: bool,
 }
 
 /// The same for somebody else.
 fn again(of: &Outcome) -> Outcome {
     match of {
         Outcome::Response(response) => Outcome::Response(response.clone()),
+        Outcome::Redirect(paused) => Outcome::Redirect(paused.clone()),
         _ => Outcome::NetworkError {
             why: "the server has no answer".to_owned(),
         },
@@ -610,6 +613,7 @@ impl Session {
                 asks: None,
                 said: None,
                 is_passed: false,
+                is_over: false,
             };
             self.serving.races.insert(of, race);
         }
@@ -620,8 +624,11 @@ impl Session {
         let Some(race) = self.serving.races.get_mut(&of) else {
             return;
         };
-        let (owed, is_passed) = (race.asks.take(), race.is_passed);
         race.said = Some(Box::new(again(&outcome)));
+        let (owed, is_passed) = (race.asks.take(), race.is_passed);
+        if race.is_over {
+            self.serving.races.remove(&of);
+        }
         let is_good = matches!(&outcome, Outcome::Response(of) if (200..300).contains(&of.status));
         if let Some(owed) = owed {
             self.answers_asker(owed, again(&outcome));
@@ -635,11 +642,27 @@ impl Session {
     fn server_answers(&mut self, of: FetchId, outcome: Outcome) {
         match outcome {
             Outcome::Response(response) => self.zone.is_raced(&mut self.net, of, response),
+            Outcome::Redirect(paused) => self.zone.is_led_on(&mut self.net, of, *paused),
             _ => self.zone.goes_past_worker(&mut self.net, of),
         }
     }
 
+    /// The worker has this for what it asked for as the request of its event.
     fn answers_asker(&mut self, owed: Owed, outcome: Outcome) {
+        let outcome = match outcome {
+            Outcome::Redirect(paused) if !owed.is_navigation() => {
+                match self.zone.follows(&mut self.net, *paused) {
+                    Some(fetch) => {
+                        self.waiting.insert(fetch, Then::Solving(owed));
+                        return;
+                    }
+                    None => Outcome::NetworkError {
+                        why: "nobody follows that redirect".to_owned(),
+                    },
+                }
+            }
+            outcome => outcome,
+        };
         let mut zone = solving::Zone {
             net: &mut self.net,
             fetch: &mut self.zone,
@@ -661,12 +684,14 @@ impl Session {
         }
     }
 
-    /// The event is over, or its worker, for which nobody asks any more. What the server is to answer yet has its answer.
+    /// The event is over, or its worker. What somebody waits for has its answer yet.
     fn ends_races(&mut self, is_its: impl Fn(&At, u32) -> bool) {
         let zone = &self.zone;
         let is_over = |of: &FetchId, race: &mut Race| {
-            let waits = race.is_passed && race.said.is_none() && zone.at_worker(*of).is_some();
-            is_its(&race.event.0, race.event.1) && !waits
+            let is_its = is_its(&race.event.0, race.event.1);
+            let is_wanted = race.asks.is_some() || race.is_passed && zone.at_worker(*of).is_some();
+            race.is_over |= is_its;
+            is_its && !(race.said.is_none() && is_wanted)
         };
         let gone = self.serving.races.extract_if(.., is_over);
         for (_, race) in gone.collect::<Vec<_>>() {
@@ -927,13 +952,9 @@ impl Session {
                 ..Opens::at(document.url())?
             })
         };
-        let room = platform::commit_room();
-        let opens = opens().filter(|_| room > RESERVE);
+        let opens = opens().filter(|_| platform::commit_room() > RESERVE);
         let of = (document, site);
-        let script = self.serving.all.digest(at);
-        let room = room.saturating_sub(RESERVE);
-        self.solving
-            .begins_service(&self.pump, (at, script), of, opens, room)
+        self.solving.begins_service(&self.pump, at, of, opens)
     }
 
     pub(super) fn loses(&mut self, at: &At) {

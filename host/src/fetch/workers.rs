@@ -16,8 +16,8 @@ use std::time::Instant;
 use url::Url;
 
 use super::{
-    Answer, DocumentRecord, Exchange, Fetch, FetchId, Leg, Outcome, Response, Tainting, ZoneFetch,
-    computed_type, origin_of_url,
+    Answer, DocumentRecord, Exchange, Fetch, FetchId, Leg, Outcome, Paused, Response, Tainting,
+    ZoneFetch, computed_type, origin_of_url,
 };
 use crate::embedder_policy;
 use crate::fetch_timing::FetchTiming;
@@ -302,6 +302,37 @@ impl ZoneFetch {
             f.page.push((name, value, Holds::Concrete));
         }
         Some(self.begins(net, f))
+    }
+
+    /// The same request that was sent beside this one's worker was led on by its server: this one goes on from there.
+    pub fn is_led_on(&mut self, net: &mut NetProcess, id: FetchId, mut paused: Paused) {
+        let Some(mut f) = self.fetches.remove(&id) else {
+            return;
+        };
+        let act = f.act();
+        f.timing.is_of_race(&paused.f.timing);
+        f.timing.redirects();
+        let next = &mut paused.f;
+        (next.r.asks_redirects, next.r.streams) = (f.r.asks_redirects, f.r.streams);
+        (next.r.travels, next.r.by_worker) = (f.r.travels, f.r.by_worker);
+        (next.asks_worker, next.timing) = (true, f.timing);
+        self.release_behind(net, &act);
+        if next.r.asks_redirects {
+            let outcome = Outcome::Redirect(Box::new(paused));
+            self.finished.push_back((id, outcome));
+        } else if paused.resumable {
+            self.fetches.insert(id, paused.f);
+            self.hop(net, id);
+        } else {
+            let why = format!("no browser follows a redirect to {}", paused.target);
+            self.finished.push_back((id, Outcome::NetworkError { why }));
+        }
+    }
+
+    /// The worker asks for the request of its event, which was led on so: the fetch that follows that, or none where nobody does.
+    pub fn follows(&mut self, net: &mut NetProcess, mut paused: Paused) -> Option<FetchId> {
+        paused.f.r.asks_redirects = false;
+        paused.resumable.then(|| self.begins(net, paused.f))
     }
 
     /// What the same request brought that was sent beside this one's worker is the answer to it.

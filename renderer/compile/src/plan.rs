@@ -28,10 +28,6 @@ impl Planner {
     /// Goes on until the plan is whole or the work is done.
     pub fn step(&mut self, tree: &Tree, work: &mut Work) -> Option<Plan> {
         let plan = &mut self.plan;
-        if plan.writes.is_empty() {
-            plan.writes.reserve_exact(tree.nodes.len());
-            plan.homes.reserve_exact(tree.bindings.len());
-        }
         // Nodes stand behind those inside of them.
         while let Some(node) = tree.nodes.get(plan.writes.len()) {
             if work.is_done() {
