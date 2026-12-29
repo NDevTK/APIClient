@@ -84,8 +84,10 @@ impl Replay {
         way.questions() < self.answers.len() || way.given_answers() == self.given
     }
 
-    /// The path is asked its next question at this place. In a build with asserts, whether that is where the path of before was asked it, and for the
-    /// side of a question whether the page did as much until there.
+    /// The path is asked its next question at this place. In a build with asserts, whether that is where the path of before was asked it.
+    ///
+    /// Residual. Not covered: whether the page did as much until there. The next diff compares the units too, once what is charged does not go by
+    /// where a turn ends any more. Absence shows as: a path that is made again and rests a few units from where it rested.
     #[cfg(not(debug_assertions))]
     pub fn meets(&self, _: &Way, _: (u32, u32)) {}
 
@@ -97,12 +99,6 @@ impl Replay {
             drifts(&format!(
                 "it is asked at {place:?} what was asked at {was:?}: {}",
                 self.says(way)
-            ));
-        }
-        if self.parts.is_some() && number == self.answers.len() && way.work != self.work {
-            drifts(&format!(
-                "it did {} units until the question at {place:?}, and {} before",
-                way.work, self.work
             ));
         }
     }

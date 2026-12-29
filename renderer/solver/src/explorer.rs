@@ -822,7 +822,7 @@ impl<'s> Explorer<'s> {
     /// [`Counting`]: renderer_heap::Counting
     fn is_full(&mut self) -> bool {
         // The person's visit is one path, which nobody ends.
-        let is_over = |of: &Self| renderer_heap::taken() > of.most;
+        let is_over = |of: &Self| renderer_heap::taken().saturating_sub(of.heap.spare()) > of.most;
         if self.person.is_some() || !self.is_short && !is_over(self) {
             return false;
         }
