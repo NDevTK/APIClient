@@ -1,4 +1,4 @@
-//! The network process protocol, version 22: a message crosses a pipe as frames, each a u32 little-endian payload length and the payload:
+//! The network process protocol, version 23: a message crosses a pipe as frames, each a u32 little-endian payload length and the payload:
 //! a byte saying whether another piece of the message follows (1) or not (0), and the piece. A message is the magic `ACNP`, the version
 //! as a u16, a kind byte and the kind's fields; an integer is little-endian, a byte string its u64 length and its bytes. The zone's first
 //! message is one Configure. Every Send is answered by one Reply or Error carrying its id, as its transfer ends. While a send is out the
@@ -9,7 +9,8 @@
 //! RestartWithAuth, CancelAuth or ProxyAuthFailed (docs/net-stack-design.md §3, HTTP authentication). A send the zone gives up (Cancel)
 //! is answered too, by an Error the zone drops. Where a Send says that its body `streams`, its Reply is the head alone, and the body
 //! follows in the pieces of `FromStream`, for as many bytes as the zone has room (Taken); one that is given up behind its head says no
-//! more. A WebSocket has its own messages (Socket).
+//! more. A WebSocket has its own messages (Socket). One of either whose connection reaches a space that it was not let go to waits before a byte of
+//! it goes over that (Reaches), and the zone has it go on (GoesOn) or gives it up.
 //!
 //! Each side refuses a message that does not decode to exactly one well-formed one. The process asserts on the zone's frames, which this
 //! codebase computed; the zone refuses the process's as input, since the process parses every server's bytes.
@@ -18,6 +19,7 @@ use std::collections::BTreeMap;
 
 use apiclient_sandbox::frame::{BadFrame, FrameBuffer, FrameReader};
 
+use crate::address_space::{Space, Spaces};
 use crate::load_timing::LoadTiming;
 use crate::stream::FromStream;
 use crate::web_socket::{FromSocket, ToSocket};
@@ -28,7 +30,7 @@ pub use apiclient_net_stack::socket::transport_client_socket_pool::{
 };
 
 const MAGIC: &[u8; 4] = b"ACNP";
-pub const VERSION: u16 = 22;
+pub const VERSION: u16 = 23;
 
 /// The largest frame payload either side writes or reads. A message of any length crosses, in as many frames
 /// as its pieces need.
@@ -96,7 +98,8 @@ pub enum ToProcess {
     /// `privacy_mode`, which with the partition keys the connections and TLS sessions it may share, its
     /// connections made through `proxy` (`http://host:port` or `socks5h://host:port`) or straight to the URL's
     /// host; the zone's broker decides the peer each Connect reaches. `supports_spdy`: whether the server spoke HTTP/2 in this partition
-    /// before (GetSupportsSpdy). `streams`: whether the reply's body is wanted as it comes. `body_length` is None for a request with no
+    /// before (GetSupportsSpdy). `streams`: whether the reply's body is wanted as it comes. `spaces`: what it may reach without a question.
+    /// `body_length` is None for a request with no
     /// body, else the length of its body, whose bytes follow in UploadChunk messages.
     Send {
         id: u64,
@@ -107,6 +110,7 @@ pub enum ToProcess {
         proxy: Option<String>,
         supports_spdy: bool,
         streams: bool,
+        spaces: Spaces,
     },
     /// The next bytes of send `id`'s body; `last` on the body's last chunk, which only that one may leave empty.
     UploadChunk {
@@ -152,6 +156,10 @@ pub enum ToProcess {
         id: u64,
         bytes: u64,
     },
+    /// The send or the WebSocket of a Reaches goes on over the connection that it has, and over any other to a space that is as public.
+    GoesOn {
+        id: u64,
+    },
     /// Each connection that no send has now is closed.
     ClosesIdle,
     Socket {
@@ -182,6 +190,11 @@ pub enum FromProcess {
     /// `job` is over and asks no more. A connection that is being made for it is wanted no more.
     JobEnded {
         job: u64,
+    },
+    /// The send or the WebSocket has a connection to this space, none of its own, and waits.
+    Reaches {
+        id: u64,
+        space: Space,
     },
     /// Every byte of send `id`'s request, its head and its body, has been handed to the connection's transport,
     /// so nothing of it remains for the process to send but what the transport holds. At most once per send,
@@ -229,6 +242,7 @@ const SOCKET: u8 = 9;
 const RESOLVED: u8 = 10;
 const TAKEN: u8 = 11;
 const CLOSES_IDLE: u8 = 12;
+const GOES_ON: u8 = 13;
 
 /// A Send's body kinds.
 const NO_BODY: u8 = 0;
@@ -243,6 +257,7 @@ const PROXY_AUTH_CHALLENGE: u8 = 0x87;
 const FROM_SOCKET: u8 = 0x88;
 const JOB_ENDED: u8 = 0x89;
 const FROM_STREAM: u8 = 0x8A;
+const REACHES: u8 = 0x8B;
 
 /// A Connected's TLS kinds.
 const CLEARTEXT: u8 = 0;
@@ -571,6 +586,14 @@ impl<'a> Reader<'a> {
             b => Err(Malformed(format!("{what} flag of {b}"))),
         }
     }
+    pub(crate) fn space(&mut self) -> Result<Space, Malformed> {
+        let of = Space::ALL.get(usize::from(self.u8()?)).copied();
+        of.ok_or_else(|| Malformed("an address space past the three".to_owned()))
+    }
+    pub(crate) fn spaces(&mut self) -> Result<Spaces, Malformed> {
+        let of = Spaces::of_bits(self.u8()?);
+        of.ok_or_else(|| Malformed("address spaces past the three".to_owned()))
+    }
     pub(crate) fn privacy_mode(&mut self) -> Result<PrivacyMode, Malformed> {
         PrivacyMode::ALL
             .get(usize::from(self.u8()?))
@@ -616,6 +639,7 @@ impl ToProcess {
                 proxy,
                 supports_spdy,
                 streams,
+                spaces,
             } => {
                 let mut w = Writer::new(SEND);
                 w.u64(*id);
@@ -640,6 +664,7 @@ impl ToProcess {
                 }
                 w.u8(u8::from(*supports_spdy));
                 w.u8(u8::from(*streams));
+                w.u8(spaces.bits());
                 w.u8(r.priority as u8);
                 w.u8(u8::from(r.priority_incremental));
                 w.frame()
@@ -714,6 +739,11 @@ impl ToProcess {
                 w.frame()
             }
             ToProcess::ClosesIdle => Writer::new(CLOSES_IDLE).frame(),
+            ToProcess::GoesOn { id } => {
+                let mut w = Writer::new(GOES_ON);
+                w.u64(*id);
+                w.frame()
+            }
             ToProcess::Taken { id, bytes } => {
                 let mut w = Writer::new(TAKEN);
                 w.u64(*id);
@@ -765,6 +795,7 @@ impl ToProcess {
                     b => return Err(Malformed(format!("an HTTP/2 flag of {b}"))),
                 };
                 let streams = r.flag("a stream")?;
+                let spaces = r.spaces()?;
                 let priority = match RequestPriority::ALL.get(usize::from(r.u8()?)) {
                     Some(&p) => p,
                     None => return Err(Malformed("a request priority past HIGHEST".to_owned())),
@@ -789,6 +820,7 @@ impl ToProcess {
                     proxy,
                     supports_spdy,
                     streams,
+                    spaces,
                 }
             }
             UPLOAD_CHUNK => {
@@ -843,6 +875,7 @@ impl ToProcess {
             CANCEL_AUTH => ToProcess::CancelAuth { job: r.u64()? },
             CANCEL => ToProcess::Cancel { id: r.u64()? },
             CLOSES_IDLE => ToProcess::ClosesIdle,
+            GOES_ON => ToProcess::GoesOn { id: r.u64()? },
             TAKEN => ToProcess::Taken {
                 id: r.u64()?,
                 bytes: r.u64()?,
@@ -876,6 +909,7 @@ impl FromProcess {
                 w.bytes(&reply.body);
                 reply.timing.write(&mut w);
                 w.u64(reply.encoded_length);
+                w.u8(reply.space as u8);
                 w.frame()
             }
             FromProcess::Error { id, error } => {
@@ -898,6 +932,12 @@ impl FromProcess {
                     ConnectCause::AuthReconnect => 1,
                     ConnectCause::AuthReconnectAfterClose => 2,
                 });
+                w.frame()
+            }
+            FromProcess::Reaches { id, space } => {
+                let mut w = Writer::new(REACHES);
+                w.u64(*id);
+                w.u8(*space as u8);
                 w.frame()
             }
             FromProcess::Written { id } => {
@@ -962,6 +1002,7 @@ impl FromProcess {
                 let body = r.bytes()?;
                 let timing = LoadTiming::read(&mut r)?;
                 let encoded_length = r.u64()?;
+                let space = r.space()?;
                 FromProcess::Reply {
                     id,
                     reply: Reply {
@@ -972,6 +1013,7 @@ impl FromProcess {
                         body,
                         timing,
                         encoded_length,
+                        space,
                     },
                 }
             }
@@ -992,6 +1034,10 @@ impl FromProcess {
                 },
             },
             WRITTEN => FromProcess::Written { id: r.u64()? },
+            REACHES => FromProcess::Reaches {
+                id: r.u64()?,
+                space: r.space()?,
+            },
             SESSIONS => {
                 let connection = r.u64()?;
                 let n = r.u64()?;
@@ -1105,6 +1151,7 @@ mod tests {
                 proxy: Some("http://127.0.0.1:3128".into()),
                 supports_spdy: false,
                 streams: false,
+                spaces: Spaces::ALL,
             },
             ToProcess::Send {
                 id: 6,
@@ -1121,6 +1168,7 @@ mod tests {
                 proxy: None,
                 supports_spdy: false,
                 streams: false,
+                spaces: Spaces::ALL,
             },
             ToProcess::Configure {
                 additional_trust_anchors: vec![vec![0x30, 0x82], vec![]],
@@ -1184,6 +1232,7 @@ mod tests {
             ToProcess::Resolved { job: 9 },
             ToProcess::Cancel { id: 9 },
             ToProcess::ClosesIdle,
+            ToProcess::GoesOn { id: 5 },
             ToProcess::Taken {
                 id: 9,
                 bytes: 70000,
@@ -1219,6 +1268,7 @@ mod tests {
                         head_start: 12,
                     },
                     encoded_length: 3,
+                    space: Space::Local,
                 },
             },
             FromProcess::Error {
@@ -1254,6 +1304,10 @@ mod tests {
                 message: FromStream::Ended(Err(SendError::Network("reset".into()))),
             },
             FromProcess::Written { id: 8 },
+            FromProcess::Reaches {
+                id: 8,
+                space: Space::Loopback,
+            },
             FromProcess::Sessions {
                 connection: 4,
                 sessions: vec![vec![0x30], vec![]],
@@ -1288,6 +1342,7 @@ mod tests {
                 body: vec![],
                 timing: LoadTiming::default(),
                 encoded_length: 0,
+                space: Space::Public,
             },
         };
         let p = payload(&m.encode()).to_vec();
@@ -1383,6 +1438,7 @@ mod tests {
             proxy: None,
             supports_spdy: false,
             streams: false,
+            spaces: Spaces::ALL,
         };
         let p = payload(&m.encode()).to_vec();
         let n = p.len();

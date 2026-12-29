@@ -219,6 +219,7 @@ pub fn request(
         around: Arc::new([]),
         is_attack: false,
         budget: None,
+        target: None,
         keepalive: asked.keepalive
             && is_visits
             && asked.body.as_ref().is_none_or(|of| of.len() <= KEPT),
@@ -692,6 +693,7 @@ pub mod tests {
             is_secure: true,
             prohibits_mixed: true,
             permissions: Arc::default(),
+            space: apiclient_net::address_space::Space::Public,
         }
     }
 
@@ -759,6 +761,7 @@ pub mod tests {
             fetch: None,
             is_by_worker: false,
             is_credentialed: false,
+            space: apiclient_net::address_space::Space::Public,
             timing: crate::fetch_timing::FetchTiming::now(),
             length: 0,
         }

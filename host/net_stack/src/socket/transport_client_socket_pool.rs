@@ -2842,6 +2842,7 @@ mod tests {
             RequestPriority::Medium,
             false,
             ProxyChain::direct(),
+            None,
         )
     }
 
@@ -3377,6 +3378,7 @@ mod tests {
                 crate::base::proxy_server::Scheme::Http,
                 HostPortPair::new("proxy.test", 3128),
             )),
+            None,
         )
     }
 

@@ -103,6 +103,8 @@ record! {
     #[derive(Copy)]
     pub struct Permits {
         pub clipboard_read: Permitted,
+        pub local_network: Permitted,
+        pub loopback_network: Permitted,
     }
 }
 
@@ -111,6 +113,9 @@ choice! {
     #[derive(Copy, PartialOrd, Ord)]
     pub enum Permission {
         ClipboardRead = 1,
+        /// Local Network Access §3.3: the servers of the network around this machine, and those of the machine.
+        LocalNetwork = 2,
+        LoopbackNetwork = 3,
     }
 }
 
@@ -1026,6 +1031,8 @@ impl Opens {
             secret: [0; 4],
             permits: Permits {
                 clipboard_read: Permitted::Asks,
+                local_network: Permitted::Allowed,
+                loopback_network: Permitted::Blocked,
             },
         })
     }

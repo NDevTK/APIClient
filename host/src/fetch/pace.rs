@@ -51,14 +51,15 @@ pub struct Fetched {
 }
 
 impl Budget {
-    /// One more request goes out, where there is room for one.
-    pub(super) fn takes(&self) -> bool {
+    /// Whether one more request may go out.
+    pub(super) fn has_room(&self) -> bool {
         let has_room = self.requests.load(Relaxed) < REQUESTS && self.has_bytes();
-        match has_room {
-            true => _ = self.requests.fetch_add(1, Relaxed),
-            false => self.is_spent.store(true, Relaxed),
-        }
+        self.is_spent.fetch_or(!has_room, Relaxed);
         has_room
+    }
+
+    pub(super) fn goes(&self) {
+        self.requests.fetch_add(1, Relaxed);
     }
 
     /// Whether more may come of what is under way.
@@ -301,12 +302,15 @@ mod tests {
     #[test]
     fn a_budget_says_that_it_is_spent_once_something_was_kept_back() {
         let of = Budget::default();
-        assert!((0..REQUESTS).all(|_| of.takes()));
+        for _ in 0..REQUESTS {
+            assert!(of.has_room());
+            of.goes();
+        }
         assert!(!of.fetched().is_spent);
-        assert!(!of.takes() && of.fetched().is_spent);
+        assert!(!of.has_room() && of.fetched().is_spent);
         assert_eq!(of.fetched().requests, REQUESTS);
         let of = Budget::default();
         of.comes(BYTES as usize);
-        assert!(!of.has_bytes() && !of.takes() && of.fetched().is_spent);
+        assert!(!of.has_bytes() && !of.has_room() && of.fetched().is_spent);
     }
 }

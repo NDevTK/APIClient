@@ -148,6 +148,7 @@ fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
     let answer = |r: &ObservedRequest| match &r.outcome {
         Outcome::Answered { status, .. } => status.to_string(),
         Outcome::NetworkError(_) => "not answered".to_owned(),
+        Outcome::Unsent(_) => "not sent".to_owned(),
     };
     let requests = || sent.iter().flat_map(|o| &o.requests);
     let answers = requests().map(answer).collect::<BTreeSet<String>>();
