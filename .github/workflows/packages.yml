@@ -132,7 +132,7 @@ jobs:
       # The window's X11 keyboard library, which a desktop install has.
       - name: Xvfb
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0 xclip
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0 xclip xdotool imagemagick
       - uses: actions/download-artifact@v4
         with:
           name: packages
@@ -146,6 +146,13 @@ jobs:
       - name: What it said
         if: always()
         run: tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/opens.md"
+      # The whole screen of its system with the browser's first window on it, for who has no such system before them.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-${{ matrix.platform }}
+          path: ${{ runner.temp }}/result/screen.png
+          retention-days: 14
       - name: It opens
         if: always()
         id: opens
