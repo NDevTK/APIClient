@@ -61,12 +61,25 @@ jobs:
             return "${PIPESTATUS[0]}"
           }
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          said="$RUNNER_TEMP/apps/$APP/said.txt"
-          export W_LO=26770000 W_HI=26779676
-          timeout -s INT 420 node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory 1500 --seed 0 --at "40,$MILLIONS" "$APP" > "$RUNNER_TEMP/out" 2>&1 || true
-          { grep "M:" "$RUNNER_TEMP/out" | cut -c1-210; grep -a "^a page that ran" "$said" | cut -c1-400; } >> "$RUNNER_TEMP/table" || true
-          python3 wcmp.py "$said" $((26779676 - 60)) 26778747 'code: 25570, at: 0' >> "$RUNNER_TEMP/table" 2>&1 || true
-          (cd "$RUNNER_TEMP/apps/$APP" && tar -czf "$RUNNER_TEMP/said.tar.gz" said.txt) || true
+          node tools/host_build.mjs > "$RUNNER_TEMP/build" 2>&1 || tail -20 "$RUNNER_TEMP/build" >> "$RUNNER_TEMP/table"
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] || sudo bash host/sandbox/apparmor/install.sh "$PWD/out/**"
+          for m in 1400M 6000M; do
+            echo "LIMIT $m" >> "$RUNNER_TEMP/table"
+            timeout 400 sudo systemd-run --scope -p MemoryMax=$m -p MemorySwapMax=0 --uid=$(id -u) --gid=$(id -g) env HOME="$HOME" PATH="$PATH" node testing/two_tabs.mjs out "$RUNNER_TEMP/tabs" "$RUNNER_TEMP/pictures-$m" 45 >> "$RUNNER_TEMP/table" 2>&1 || echo "rc $?" >> "$RUNNER_TEMP/table"
+          done
+          echo '```' >> "$RUNNER_TEMP/table"
+          for f in "$RUNNER_TEMP"/pictures-*/*.ppm; do python3 - "$f" >> "$RUNNER_TEMP/table" <<'E'
+          import sys,zlib,struct,base64
+          b=open(sys.argv[1],'rb').read(); h=b.split(b"\n",3) if b[2:3]==b"\n" else b.split(None,4)
+          import re
+          m=re.match(rb'P6\s+(\d+)\s+(\d+)\s+(\d+)\s',b); w,hh=int(m[1]),int(m[2]); d=b[m.end():]
+          raw=b''.join(b'\0'+d[y*w*3:(y+1)*w*3] for y in range(hh))
+          c=lambda t,x: struct.pack('>I',len(x))+t+x+struct.pack('>I',zlib.crc32(t+x))
+          png=b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',w,hh,8,2,0,0,0))+c(b'IDAT',zlib.compress(raw,9))+c(b'IEND',b'')
+          print('PNG',sys.argv[1].split('/')[-2]+'/'+sys.argv[1].split('/')[-1],base64.b64encode(png).decode())
+          E
+          done
+          (cd "$RUNNER_TEMP" && tar -czf said.tar.gz pictures-*) || true
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/apps-$APP.md"

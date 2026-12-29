@@ -865,9 +865,6 @@ impl<'s> Explorer<'s> {
         self.is_short
     }
 
-    pub fn heap_taken(&self) -> usize { self.heap.taken() }
-    pub fn says_queue(&self) -> String { self.queue.says() }
-
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
         (self.spent, self.painted) = (0, 0);
@@ -1642,19 +1639,6 @@ impl<'s> Explorer<'s> {
                 self.happened(&here);
             } else if is_as_visits {
                 drop(self.pages.happened(&mut self.world));
-            }
-            {
-                use std::sync::OnceLock; static W: OnceLock<(u64, u64)> = OnceLock::new();
-                let (lo, hi) = *W.get_or_init(|| { let of = |n: &str| std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(0); (of("W_LO"), of("W_HI")) });
-                if hi > 0 {
-                    let end = here.way.work + work.charged() - counted;
-                    let all = renderer_base::LOG.with(|log| std::mem::take(&mut *log.borrow_mut()));
-                    if end >= lo && here.way.work <= hi {
-                        println!("WRUN again {} of {} q {} {} to {end} {rest:?}", here.is_made_again(), here.way.acts.len(), here.way.questions(), here.way.work);
-                        for (c, units, at) in all { let cum = here.way.work + c.saturating_sub(counted); if cum >= lo && cum <= hi { println!("W {cum} {units} {}:{}", at.file(), at.line()); } }
-                    }
-                }
-                renderer_base::LOGS.set(hi > 0);
             }
             here.way.work += work.charged() - counted;
             counted = work.charged();
@@ -2444,7 +2428,6 @@ impl<'s> Explorer<'s> {
 
     /// What has the first turn of a side: the search for a text that leads there, or the side itself with its answer given.
     fn opens(&mut self, side: Side) -> Option<Item> {
-        crate::queue::OPENED.set(crate::queue::OPENED.get() + 1);
         let Side {
             from,
             root,

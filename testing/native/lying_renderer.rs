@@ -16,7 +16,7 @@ use apiclient_messages::picture::{
     Area, Backdrop, Cut, Embed, Frame, Ground, Group, Layer, Number, Scroller, Step, Tile,
 };
 use apiclient_messages::ports::{Goes, Port};
-use apiclient_messages::records::Long;
+use apiclient_messages::records::{Long, Question, What};
 use apiclient_messages::service_workers;
 use apiclient_messages::sockets::Says;
 use apiclient_messages::standing::{self, Connects, Script, Stands};
@@ -1086,6 +1086,10 @@ fn lies(own: &str) -> Vec<Lie> {
         ("wakes a service worker", speaks_as_a_service()),
         ("does something to databases", does_to_databases()),
         ("asks for locks", asks_for_locks()),
+        (
+            "asks without a method, and goes on for longer than the zone reads at once",
+            asks_and_says(&own("behind")),
+        ),
     ];
     let of_visits = of_visits.into_iter().map(|(what, goes_on, acts)| Lie {
         what,
@@ -1100,6 +1104,33 @@ fn lies(own: &str) -> Vec<Lie> {
         acts,
     });
     of_visits.chain(of_solvers).collect()
+}
+
+/// A request that no page makes, and behind it many questions, each of which names the one before it.
+fn asks_and_says(address: &str) -> Vec<Act> {
+    let wrong = with(ask(1, address), |message| {
+        if let ToHost::Ask { method, .. } = message {
+            *method = Str::new("").expect("short");
+        }
+    });
+    let questions = (0..50_000).map(|number| {
+        let question = Question {
+            number,
+            before: number.checked_sub(1),
+            sources: none(),
+            of: none(),
+            what: What::Json,
+            yes: true,
+            given: false,
+        };
+        let bytes = Long::Question { question }.bytes().expect("it has room");
+        ToHost::Part {
+            document: PAGE,
+            bytes: Bytes::new(bytes).expect("short"),
+            last: true,
+        }
+    });
+    [wrong].into_iter().chain(questions).map(asks).collect()
 }
 
 /// The renderer's side.
