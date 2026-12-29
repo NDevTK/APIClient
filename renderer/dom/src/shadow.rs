@@ -146,7 +146,7 @@ fn named(store: &Store, mem: &Mem, r: Ref<Node>, attribute: Name) -> Name {
 fn name_of(store: &Store, mem: &Mem, value: Value) -> Name {
     match value.as_name() {
         Some(name) => Name(name),
-        None => store.intern(text::whole(store, mem, value)),
+        None => text::name(store, mem, value),
     }
 }
 

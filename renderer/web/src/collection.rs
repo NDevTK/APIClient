@@ -219,7 +219,7 @@ pub fn names(store: &Store, mem: &Mem, r: Ref<Object>) -> Vec<Name> {
         let has_name = mem.get(at).name().is_html() && (!is_all || is_all_named(mem, at));
         for (attribute, counts) in [(store.name("id"), true), (Name::NAME, has_name)] {
             let value = Attributes::find(mem, of, QName::plain(attribute)).filter(|_| counts);
-            let name = value.map(|value| store.intern(text::whole(store, mem, value)));
+            let name = value.map(|value| text::name(store, mem, value));
             names.extend(name.filter(|name| *name != Name::EMPTY && !names.contains(name)));
         }
     }

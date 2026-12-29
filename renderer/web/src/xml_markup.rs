@@ -75,7 +75,7 @@ fn declared(store: &Store, mem: &Mem, name: QName, value: Value) -> Option<[Name
     };
     let uri = match value.as_name() {
         Some(uri) => Name(uri),
-        None => store.intern(text::whole(store, mem, value)),
+        None => text::name(store, mem, value),
     };
     Some([prefix, uri])
 }
