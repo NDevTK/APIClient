@@ -18,6 +18,7 @@ use crate::imports;
 use crate::indexed_db::{self, keeping};
 use crate::links;
 use crate::load_timing;
+use crate::locks;
 use crate::member::{Played, Thread, web};
 use crate::module;
 use crate::picture_document;
@@ -207,6 +208,8 @@ pub enum Use {
     Serves,
     /// The same of its databases: see `indexed_db`.
     Databases,
+    /// The same of its locks: see `locks`.
+    Locks,
 }
 
 /// What a page does with a socket that is open, or with any request ([`Says::Drops`]).
@@ -253,7 +256,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 37] = [
+const USES: [Use; 38] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -291,6 +294,7 @@ const USES: [Use; 37] = [
     Use::Kept,
     Use::Serves,
     Use::Databases,
+    Use::Locks,
 ];
 
 /// What record answers a request.
@@ -1297,6 +1301,46 @@ pub fn database_did(
     });
 }
 
+/// This came of what the page does to its locks by the request of this number.
+pub fn lock_did(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    id: u32,
+    done: &locks::does::Done,
+) {
+    let r = by_number(interpreter, mem, id);
+    if mem.get(r).answer != Value::HOLE {
+        return;
+    }
+    answer(interpreter, mem, id, Value::TRUE);
+    let realm = mem.get(r).realm;
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        locks::did(interpreter, mem, r, done);
+    });
+}
+
+/// Asks who runs the page for something of a storage key: `Own`. `what`: the cells of the `Row` that it has for its `module`.
+pub fn asks_own(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    purpose: Use,
+    address: &str,
+    what: impl IntoIterator<Item = Value>,
+) {
+    let cells = List::default().extend(mem, what);
+    let cells = Row::value(Row::of(mem, cells));
+    let address = Value::name(interpreter.store.name(address).0);
+    let how = How {
+        mode: How::SAME_ORIGIN,
+        ..How::FETCH
+    };
+    let r = Request::new(interpreter, mem, address, how);
+    let new = mem.edit(r);
+    new.set_purpose(purpose);
+    new.module = cells;
+    send(interpreter, mem, r, false);
+}
+
 /// This came of what the page does to its service workers by the request of this number.
 pub fn served(
     interpreter: &mut Interpreter<'_>,
@@ -1487,6 +1531,12 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
                 keeping::did(interpreter, mem, r, &indexed_db::does::Done::Apart);
             }
         }
+        Use::Locks => {
+            mem.edit(r).answer = answer;
+            if answer != Value::TRUE {
+                locks::did(interpreter, mem, r, &locks::does::Done::Apart);
+            }
+        }
         Use::Serves => {
             mem.edit(r).answer = answer;
             // Nobody had anything to say of it.
@@ -1650,6 +1700,7 @@ pub enum Own {
     /// The same of its service workers.
     Workers(service_workers::Does),
     Databases(indexed_db::does::Does),
+    Locks(locks::does::Does),
 }
 
 /// Who asks, of those that are one document to who sends it: HTML §10.2.4 Processing model, steps "set up a worker environment settings
@@ -1853,7 +1904,8 @@ impl Sent {
             own: caches::of_request(store, mem, r)
                 .map(Own::Caches)
                 .or_else(|| service_workers::acts::of_request(store, mem, r).map(Own::Workers))
-                .or_else(|| keeping::of_request(interpreter, mem, r).map(Own::Databases)),
+                .or_else(|| keeping::of_request(interpreter, mem, r).map(Own::Databases))
+                .or_else(|| locks::of_request(interpreter, mem, r).map(Own::Locks)),
             ahead_of: of.ahead_of(),
             referrer: (of.purpose() == Use::Fetch)
                 .then_some(of.referrer)
@@ -1874,7 +1926,7 @@ impl Sent {
                     Destination::None
                 }
                 Use::Report => Destination::Report,
-                Use::Kept | Use::Serves | Use::Databases => Destination::Own,
+                Use::Kept | Use::Serves | Use::Databases | Use::Locks => Destination::Own,
                 Use::Socket | Use::Says => Destination::Socket,
                 Use::Events => Destination::Events,
                 Use::Worker => worker::destination(mem, worker::for_whom(mem, r)),

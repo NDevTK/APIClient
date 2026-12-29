@@ -2,7 +2,7 @@
 //! (`Destination::Own`) that never leaves. Its answer is the `Done` of the same module.
 
 use crate::field::{choice, whole};
-use crate::{caches, databases, service_workers};
+use crate::{caches, databases, locks, service_workers};
 
 choice! {
     pub enum Own {
@@ -10,6 +10,7 @@ choice! {
         Caches { does: caches::Does, } = 1,
         Workers { does: service_workers::Does, } = 2,
         Databases { does: databases::Does, } = 3,
+        Locks { does: locks::Does, } = 4,
     }
 }
 
@@ -25,7 +26,7 @@ impl Own {
             Own::Databases { does } => Own::Databases {
                 does: does.summed(sum),
             },
-            Own::Workers { .. } => self.clone(),
+            Own::Workers { .. } | Own::Locks { .. } => self.clone(),
         }
     }
 }

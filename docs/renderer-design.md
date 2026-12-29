@@ -548,6 +548,12 @@ visit's answers as it has all others, and the change of another path is not made
   that are read back. Each key has a quota and all have one. An entry stands in the list only once its file is whole and written, and a file that no
   entry names is deleted as the profile is opened.
 
+**The databases and the locks.** The zone has both by the storage key, and the pages of the person's visits have the same ones. What stands in a
+database a page has whole from the moment it opens it, and works on it in its own world; the zone says whose turn it is to open, to upgrade or to
+delete one and which transactions may go on beside one another, keeps what each leaves changed, and tells the pages that have it too. Of a lock the zone
+says when a request has it: in the order in which they came, whatever page they are of. A page's word is about its own turn, transaction and request
+and no other's, and what a page holds goes with it. A path of the solver's has its own from what stood there, and no other hears of it.
+
 **Which requests a worker has.** The zone decides it, by its record of the client and never by what a renderer says: for a navigation the active
 version of the longest scope that the address begins with, unless the person loads it past the cache; for all else of a document the version that
 controls it, and of a dedicated worker that of its own address. Where a worker redirects one it is asked for the next address too, and behind a
