@@ -110,8 +110,8 @@ await c.stop();
 [said, isReady] = [new Map(), false];
 const dir = mkdtempSync(join(tmpdir(), 'frame-acts-')), script = join(dir, 'script');
 const lines = ACTS.map(act).flatMap(({ kind, key, code, number, text }) => (kind === 'key' ? ['down', 'up'] : [kind]).flatMap((half) => [`${half} ${key} ${code} ${number} ${text.replace('\r', '\\r')}`.trim(), 'wait 300']));
-// The keys go to the page once the panel beside it is shut.
-writeFileSync(script, ['wait 1000', 'key F12 F12 123', 'wait 13000', ...lines, 'wait 60000'].join('\n') + '\n');
+// No panel is beside the page, which has the keys.
+writeFileSync(script, ['wait 14000', ...lines, 'wait 60000'].join('\n') + '\n');
 const last = await hostSession(args, seed, { done: ended, ms: 60000, extra: ['--scripted-window', script] });
 server.close();
 rmSync(dir, { recursive: true, force: true });

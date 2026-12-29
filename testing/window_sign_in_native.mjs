@@ -34,7 +34,7 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 
 const rows = [], at = (path) => go(`127.0.0.1:${port}${path}`);
-const { put, picture, text, close } = panelWindow(args.host, `http://127.0.0.1:${port}/`);
+const { put, picture, text, close } = panelWindow(args.host, `http://127.0.0.1:${port}/`, ['--disable-solver']);
 const dark = (of) => of.replace(/../g, (side) => (parseInt(side, 16) >> 1).toString(16).padStart(2, '0'));
 /** Does this, and waits until the page is of the colour that it is to have, a dark one while the window asks, behind so many of the server's requests. */
 async function step(what, acts, page, asks, count) {
@@ -53,9 +53,7 @@ async function step(what, acts, page, asks, count) {
   await nap(700);
 }
 const ENTER = 'key Enter Enter 13', TAB = 'key Tab Tab 9', ESCAPE = 'key Escape Escape 27';
-// Without the panel, which is there at the start.
 await step('a page that asks for nothing', [], 'open', false, 1);
-put('key F12 F12 123');
 await step('one that does', at('/in/one'), 'open', true, 2);
 await step('asks again for a wrong one', [...type('me'), TAB, ...type('no'), ENTER], 'open', true, 3);
 // The second field, by the pointer, then the first.
