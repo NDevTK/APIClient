@@ -44,6 +44,7 @@ mod drag;
 pub mod editing;
 pub mod element;
 pub mod encoding;
+pub mod estimate;
 pub mod event;
 pub mod event_source;
 pub mod event_timing;
@@ -73,7 +74,7 @@ pub mod hyperlink;
 pub mod image;
 pub mod import_map;
 pub mod imports;
-mod indexed_db;
+pub mod indexed_db;
 mod inner_text;
 pub mod intersection;
 pub mod iterable;
@@ -179,7 +180,8 @@ mod typing;
 pub mod uncalled;
 pub mod unload;
 pub mod url;
-pub mod url_record;
+pub mod url_pattern;
+mod url_record;
 pub mod validity;
 pub mod view;
 pub mod visibility;
@@ -259,6 +261,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<picker::Dates>(),
     Kind::of::<picker::Colours>(),
     Kind::of::<picker::Suggested>(),
+    Kind::of::<picker::Choices>(),
     Kind::of::<others::Posting>(),
     Kind::of::<blob::Blob>(),
     Kind::of::<file_reader::Reader>(),
@@ -297,6 +300,9 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<indexed_db::Request>(),
     Kind::of::<indexed_db::Cursor>(),
     Kind::of::<indexed_db::StoreHandle>(),
+    Kind::of::<locks::Queue>(),
+    Kind::of::<locks::Request>(),
+    Kind::of::<url_pattern::Pattern>(),
 ];
 
 /// Web IDL §3.3.11 [LegacyWindowAlias], of what is built, and Chrome 159's own alias.
@@ -441,7 +447,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ExtendableEvent, &[event::NEW_ONE, service_workers::scope::EXTENDABLE]),
     (Home::ExtendableMessageEvent, &[event::NEW_ONE]),
     (Home::FetchEvent, &[event::NEW_ONE, service_workers::fetch_event::FETCH]),
-    (Home::InstallEvent, &[event::NEW_ONE]),
+    (Home::InstallEvent, &[event::NEW_ONE, service_workers::routes::INSTALL]),
     (Home::NavigationPreloadManager, &[service_workers::PRELOAD]),
     (Home::ServiceWorker, &[service_workers::WORKER]),
     (Home::ServiceWorkerContainer, &[service_workers::CONTAINER]),
@@ -748,6 +754,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::TreeWalker, &[traversal::WALKER]),
     (Home::UIEvent, &[event::NEW_ONE, event::UI]),
     (Home::URL, &[url::URL, blob::URL]),
+    (Home::URLPattern, &[url_pattern::PATTERNS]),
     (Home::URLSearchParams, &[search_params::PARAMS]),
         (Home::UserActivation, &[browser::ACTIVATION]),
     (Home::ValidityState, &[validity::STATE]),

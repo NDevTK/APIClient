@@ -21,8 +21,13 @@ use super::pointing::Space;
 use super::{PageId, Root, Solving};
 use crate::download_name::kind_of;
 
-/// How often a drag that stands still is told again: kRepeatMouseMoveTimeout of Chromium's x11_drag_drop_client, where the person's system has no such.
-const AGAIN: Duration = Duration::from_millis(350);
+/// How often a drag that stands still is told again: OLE's DD_DEFDRAGINTERVAL on Windows, and elsewhere kRepeatMouseMoveTimeout of Chromium's
+/// x11_drag_drop_client, where the person's system has no such.
+const AGAIN: Duration = Duration::from_millis(if cfg!(windows) { 50 } else { 350 });
+/// Whether what is dragged is told of where it begins. OLE's loop, by which Chromium drags on Windows, tells it by the first way from there.
+const IS_TOLD_AT_ONCE: bool = !cfg!(windows);
+/// The buttons that are down as it falls: OLE has them as they are by then.
+const FALLS_WITH: u32 = if cfg!(windows) { 0 } else { 1 };
 /// How long a page may take to say what the drag does over it once the button is let go.
 const ANSWERS: Duration = Duration::from_secs(1);
 const NO_KEYS: Keys = Keys {
@@ -63,7 +68,8 @@ pub struct Drag {
     is_behind: bool,
     /// What it does there.
     effect: u32,
-    told: Instant,
+    /// When somebody was last told of it, or none before that.
+    told: Option<Instant>,
     /// When the button was let go.
     dropped: Option<Instant>,
 }
@@ -110,7 +116,7 @@ impl Drag {
             asked: None,
             is_behind: false,
             effect: 0,
-            told: Instant::now(),
+            told: Some(Instant::now()),
             dropped: None,
         }
     }
@@ -156,9 +162,13 @@ impl Solving {
         let mut drag = Drag::of(Some(source), (data, Vec::new()), (held.tab(), at));
         // The person may have let go before the page came to say it.
         drag.dropped = (buttons & 1 == 0).then(Instant::now);
+        let is_told = IS_TOLD_AT_ONCE || drag.dropped.is_some();
+        drag.told = None;
         self.drag = Some(drag);
         self.held = None;
-        self.goes_over();
+        if is_told {
+            self.goes_over();
+        }
         Some(corner)
     }
 
@@ -249,7 +259,7 @@ impl Solving {
         drag.dropped = is_let_go.then(Instant::now);
         match drag.asked {
             // The document said by now what the drag does there.
-            None if is_let_go && is_same => self.drops(),
+            None if is_let_go && is_same && drag.told.is_some() => self.drops(),
             None => self.goes_over(),
             Some(_) => drag.is_behind |= !is_same,
         }
@@ -295,7 +305,7 @@ impl Solving {
             return;
         };
         drag.is_behind = false;
-        drag.told = Instant::now();
+        drag.told = Some(Instant::now());
         drag.is_nowhere = is_nowhere;
         match under {
             // One that is around the document that it is over says whether it is there still.
@@ -462,7 +472,7 @@ impl Solving {
                     ..drag.data.clone()
                 };
                 let pointer = Pointer {
-                    buttons: 1,
+                    buttons: FALLS_WITH,
                     ..drag.at.clone()
                 };
                 self.falls = Some(Given {
@@ -554,19 +564,19 @@ impl Solving {
     /// Tells it again where the pointer stands still, and drops where nobody answers. When that is next.
     pub fn drag_goes_on(&mut self) -> Option<Instant> {
         let due = |drag: &Drag| match drag.dropped {
-            Some(at) => at + ANSWERS,
-            None => drag.told + AGAIN,
+            Some(at) => Some(at + ANSWERS),
+            None => drag.told.map(|told| told + AGAIN),
         };
         let drag = self.drag.as_ref()?;
-        if due(drag) <= Instant::now() {
+        if due(drag)? <= Instant::now() {
             match (drag.dropped, drag.asked) {
                 (Some(_), _) => self.drops(),
                 (None, None) => self.goes_over(),
                 (None, Some(_)) => {
-                    self.drag.as_mut().expect("just seen").told = Instant::now();
+                    self.drag.as_mut().expect("just seen").told = Some(Instant::now());
                 }
             }
         }
-        self.drag.as_ref().map(due)
+        self.drag.as_ref().and_then(due)
     }
 }

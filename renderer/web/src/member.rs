@@ -261,6 +261,8 @@ pub struct Web {
     pub clipboard_writes: Machine,
     pub clipboard_type: Machine,
     pub picker_offers: Machine,
+    pub picker_renews: Machine,
+    pub picker_renewed: Machine,
     pub picker_suggests: Machine,
     pub picker_reads: Machine,
     pub picker_sets: Machine,
@@ -322,6 +324,9 @@ pub struct Web {
     pub fail_request: Machine,
     pub tell_abort: Machine,
     pub proceed: Machine,
+    pub keeps_commit: Machine,
+    pub hears_of_version: Machine,
+    pub force_close: Machine,
     /// `player::run`.
     pub player: Machine,
     /// `image::updates`.
@@ -388,6 +393,7 @@ pub struct Web {
     pub service_ran: Machine,
     pub service_waited: Machine,
     pub service_done: Machine,
+    pub url_pattern: Machine,
     pub service_answers: Machine,
     pub service_reads: Machine,
     pub message: Machine,
@@ -413,6 +419,8 @@ pub struct Web {
     pub drop_writes: Machine,
     /// `fullscreen::answers`.
     pub screen_answers: Machine,
+    /// `fullscreen::settles`.
+    pub screen_settles: Machine,
     /// `keys::had_ping`.
     pub had_ping: Machine,
     /// `observer::notify` and `timeline::notify`.
@@ -1192,6 +1200,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let service_ran = service("service ran", 0, service_workers::scope::ran);
     let service_waited = service("service waited", 2, service_workers::scope::waited);
     let service_done = service("service done", 0, service_workers::scope::done);
+    let url_pattern = service("URL pattern", 6, crate::url_pattern::makes);
     let service_answers = service("service answers", 0, service_workers::scope::answers);
     let service_reads = service("service reads", 0, crate::streams::body::sends_on);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
@@ -1212,6 +1221,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let drag_scrolls = machine(&mut tables, "drag_scrolls", 0, crate::drag::scrolls_on);
     let drop_writes = machine(&mut tables, "drop_writes", 3, crate::editing::drop::writes);
     let screen_answers = machine(&mut tables, "screen_answers", 1, crate::fullscreen::answers);
+    let screen_settles = machine(&mut tables, "screen_settles", 2, crate::fullscreen::settles);
     let had_ping = machine(&mut tables, "had_ping", 1, crate::keys::had_ping);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
@@ -1322,6 +1332,8 @@ pub fn tables(is_asked: bool) -> Tables {
     let picker_chose = machine(&mut tables, "picker_chose", 1, picker::chose);
     let picker_draws = machine(&mut tables, "picker_draws", 1, picker::draws);
     let picker_offers = machine(&mut tables, "picker_offers", 0, picker::offers);
+    let picker_renews = machine(&mut tables, "picker_renews", 0, picker::renews);
+    let picker_renewed = machine(&mut tables, "picker_renewed", 4, picker::renewed);
     let picker_suggests = machine(&mut tables, "picker_suggests", 2, picker::suggests);
     let files_chosen = machine(&mut tables, "files_chosen", 1, file_chooser::has_chosen);
     let clipboard_settles = machine(
@@ -1434,6 +1446,24 @@ pub fn tables(is_asked: bool) -> Tables {
         crate::indexed_db::transaction::tell_abort,
     );
     let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
+    let keeps_commit = machine(
+        &mut tables,
+        "keeps_commit",
+        5,
+        crate::indexed_db::keeping::commits,
+    );
+    let hears_of_version = machine(
+        &mut tables,
+        "hears_of_version",
+        4,
+        crate::indexed_db::open::hears_of_version,
+    );
+    let force_close = machine(
+        &mut tables,
+        "force_close",
+        4,
+        crate::indexed_db::open::force_close,
+    );
     let player = machine(&mut tables, "player", 2, crate::player::run);
     let fill = machine(&mut tables, "fill", 2, crate::own_page::fill);
     let nears = machine(&mut tables, "nears", 2, crate::own_page::nears);
@@ -1687,6 +1717,8 @@ pub fn tables(is_asked: bool) -> Tables {
         clipboard_type,
         files_chosen,
         picker_offers,
+        picker_renews,
+        picker_renewed,
         picker_suggests,
         picker_reads,
         picker_sets,
@@ -1740,6 +1772,9 @@ pub fn tables(is_asked: bool) -> Tables {
         fail_request,
         tell_abort,
         proceed,
+        keeps_commit,
+        hears_of_version,
+        force_close,
         selection_changed,
         field_selection_changed,
         selected,
@@ -1782,6 +1817,7 @@ pub fn tables(is_asked: bool) -> Tables {
         service_ran,
         service_waited,
         service_done,
+        url_pattern,
         service_answers,
         service_reads,
         message,
@@ -1802,6 +1838,7 @@ pub fn tables(is_asked: bool) -> Tables {
         drag_scrolls,
         drop_writes,
         screen_answers,
+        screen_settles,
         had_ping,
         notify,
         observe,

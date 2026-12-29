@@ -170,12 +170,10 @@ choice! {
         SharedWorker = 17,
         /// Of a report of what a Content Security Policy forbids, whose answer nobody hears.
         Report = 15,
-        /// Of no resource: what a script does to its caches, a `caches::Does`, and what came of it. It never leaves the zone.
-        Kept = 16,
+        /// Of no resource: what a page asks of the zone itself, an `own::Own`.
+        Own = 16,
         /// The same as `Image`, of a source set: Fetch §2.2.5 "initiator" is "imageset", by which Mixed Content §4.1 tells the two apart.
         ImageSet = 20,
-        /// The same of its service workers, a `service_workers::Does`.
-        Serves = 18,
         /// Of the script of a service worker and of the modules that it imports. The zone has them, and asks no server where it does.
         ServiceWorker = 19,
     }

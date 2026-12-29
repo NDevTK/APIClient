@@ -14,17 +14,20 @@ names=(
   wire_caches
   wire_clear_site_data
   wire_clusters
+  wire_databases
   wire_events
   wire_frame_goes
   wire_frames
   wire_h1
   wire_images
+  wire_locks
   wire_mixed
   wire_opaque
   wire_partitioned
   wire_pieces
   wire_ports
   wire_reports
+  wire_routes
   wire_scripts
   wire_service_workers
   wire_shared_workers

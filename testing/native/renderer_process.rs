@@ -189,6 +189,10 @@ fn server(asked: &Asked) -> Answer {
     if asked.frame.is_some() && !asked.address.starts_with("http://page.test/") {
         return Answer::Elsewhere;
     }
+    // What a page asks of the zone itself, which keeps nothing for it here.
+    if asked.address.starts_with("about:") {
+        return Answer::Failed;
+    }
     let address = asked
         .address
         .split(['?', '#'])

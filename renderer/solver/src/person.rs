@@ -7,6 +7,8 @@ use crate::network::Given;
 use crate::stand::Stand;
 use renderer_heap::Value;
 use renderer_page::caches::Change;
+use renderer_page::databases;
+use renderer_page::locks;
 use renderer_page::others::From;
 use renderer_page::service_workers;
 use renderer_page::service_workers::does::{Client, Worker};
@@ -147,10 +149,16 @@ pub enum Input {
     Fills {
         window: u32,
         is_on: bool,
+        number: u32,
     },
     FrameFills {
         window: u32,
         is_on: bool,
+    },
+    /// See `Changed::FrameSettles`.
+    FrameSettles {
+        window: u32,
+        number: u32,
     },
     /// See `Changed::Menu`.
     Menu(Choice),
@@ -210,6 +218,16 @@ pub enum Input {
     Caches {
         window: u32,
         change: Change,
+    },
+    /// The same of its databases.
+    Databases {
+        window: u32,
+        change: databases::Change,
+    },
+    /// The same of its locks.
+    Locks {
+        window: u32,
+        change: locks::Broken,
     },
     /// See `Changed::Workers`, and the one behind it.
     Workers {
@@ -340,13 +358,22 @@ impl Input {
             Input::DragEnds(window, pointer, effect) => {
                 Changed::DragEnds(*window, *pointer, *effect)
             }
-            Input::Fills { window, is_on } => Changed::Fills {
+            Input::Fills {
+                window,
+                is_on,
+                number,
+            } => Changed::Fills {
                 window: *window,
                 is_on: *is_on,
+                number: *number,
             },
             Input::FrameFills { window, is_on } => Changed::FrameFills {
                 window: *window,
                 is_on: *is_on,
+            },
+            Input::FrameSettles { window, number } => Changed::FrameSettles {
+                window: *window,
+                number: *number,
             },
             Input::Menu(choice) => Changed::Menu(*choice),
             Input::PickerRefused(number) => Changed::PickerRefused(*number),
@@ -441,6 +468,14 @@ impl Input {
             Input::Caches { window, change } => Changed::Caches {
                 window: *window,
                 change,
+            },
+            Input::Databases { window, change } => Changed::Databases {
+                window: *window,
+                change,
+            },
+            Input::Locks { window, change } => Changed::Locks {
+                window: *window,
+                change: *change,
             },
             Input::Workers { window, change } => Changed::Workers {
                 window: *window,

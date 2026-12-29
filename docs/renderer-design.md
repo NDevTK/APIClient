@@ -536,7 +536,7 @@ whether it hears `fetch`; and the caches. The jobs of a scope (register, update,
 
 **The caches.** What stands in them, but the bodies, a path asks for as it first needs it, and has in its own world from then on, and it is told of
 each change of another before anything that this one says later. So one algorithm finds an entry, on every path. A change, and a body that a script
-wants, is a request to the zone that never leaves (`Destination::Kept`): a change holds once it is answered. So the solver's unforced path has the
+wants, is a request to the zone that never leaves (`Destination::Own`): a change holds once it is answered. So the solver's unforced path has the
 visit's answers as it has all others, and the change of another path is not made and stays in its world.
 - A put of a server's reply names the request that the zone answered with it. Its address, type, status and headers are those of the zone's
   record of that answer, so no renderer keeps words of its own as those of a server. The bytes are the renderer's, which could read them.
@@ -548,6 +548,12 @@ visit's answers as it has all others, and the change of another path is not made
   that are read back. Each key has a quota and all have one. An entry stands in the list only once its file is whole and written, and a file that no
   entry names is deleted as the profile is opened.
 
+**The databases and the locks.** The zone has both by the storage key, and the pages of the person's visits have the same ones. What stands in a
+database a page has whole from the moment it opens it, and works on it in its own world; the zone says whose turn it is to open, to upgrade or to
+delete one and which transactions may go on beside one another, keeps what each leaves changed, and tells the pages that have it too. Of a lock the zone
+says when a request has it: in the order in which they came, whatever page they are of. A page's word is about its own turn, transaction and request
+and no other's, and what a page holds goes with it. A path of the solver's has its own from what stood there, and no other hears of it.
+
 **Which requests a worker has.** The zone decides it, by its record of the client and never by what a renderer says: for a navigation the active
 version of the longest scope that the address begins with, unless the person loads it past the cache; for all else of a document the version that
 controls it, and of a dedicated worker that of its own address. Where a worker redirects one it is asked for the next address too, and behind a
@@ -558,6 +564,9 @@ a request of a worker of a `data:` address or of the solver, or one that the per
   answered has its origin and address by the request, and its policies by the head that the worker gave.
 - One that it leaves alone goes on as if there were no worker, from the zone's own copy. So it does where the worker does not begin, or there is
   no room for it; where the worker breaks behind the event, it fails.
+- The static routes of a worker (`addRoutes()`) are kept with it in the zone, which asks them before the worker: a pattern with a regular expression of
+  the page's is none, so the zone needs no machine for these, and the routes of one request have a budget there. A route leads to the server, by the
+  rules of any request, to a cache of the key, or to the server and the worker at once, where the first good answer is the answer.
 - One that the worker sends is the worker's, whatever it was made from: judged by the worker's record, with the referrer of the request that it
   passes on where that is of its own origin. A navigation that it passes on is that one itself, from the zone's copy: its client, its cookies and
   the redirects before it are what they were, and no script can make another. What Chrome sends then (`Sec-Fetch-*`, cookies with SameSite, the referrer) is measured first.
@@ -589,7 +598,8 @@ forced path registers, stores or answers stays in its world.
 3. Registration, `install`, `activate`, `ready`, the controller, and `fetch` for documents and all that they ask for, over WPT `/service-workers/`.
 4. Messages, clients, update, unregister, navigation preload (3.4%).
 5. Its solver, with what others reach of it.
-6. Static routes (2.3%); push, sync and notifications stay absent until something can send one.
+6. Static routes (2.3%).
+7. Push, sync and notifications stay absent until something can send one.
 
 ### Two loops
 

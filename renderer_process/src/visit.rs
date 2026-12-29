@@ -1,6 +1,8 @@
 //! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
 
 use crate::caches;
+use crate::databases;
+use crate::locks;
 use crate::service_workers;
 use crate::standing;
 use apiclient_messages::ports::{self, Port};
@@ -21,8 +23,8 @@ use renderer_solver::{
     Act, Aim, Area as Kind, Around, Asks, Became, Browser, Choice as Chosen, Copied as Copies,
     Did as Done, Disposition as Stands, Edit, Entry, File, Flags, Framing, Happened, Hints,
     How as Entered, Inherited, Input, Keys, Left, Navigated, NavigationType, Noted, Permits,
-    Permitted, Pointer, Says, Sender, Sent, Sizes as Lengths, Steps, Timing, Typed, Visit, Window,
-    others,
+    Permitted, Pointer, Routed, Says, Sender, Sent, Sizes as Lengths, Steps, Timing, Typed, Visit,
+    Window, others,
 };
 
 /// What the person allows, in the page's terms.
@@ -189,6 +191,22 @@ fn tenths(of: u32) -> f64 {
     f64::from(of) / 10.0
 }
 
+pub fn routed(of: &told_timing::Routed) -> Routed {
+    let word = |of: Option<told_timing::Source>| match of {
+        None => "",
+        Some(told_timing::Source::Cache) => "cache",
+        Some(told_timing::Source::FetchEvent) => "fetch-event",
+        Some(told_timing::Source::Network) => "network",
+        Some(told_timing::Source::Race) => "race-network-and-fetch-handler",
+    };
+    Routed {
+        evaluated: tenths(of.evaluated),
+        looked: tenths(of.looked),
+        matched: word(of.matched),
+        by: word(of.by),
+    }
+}
+
 /// When the parts of a request were done, as the page has it.
 pub fn timing(of: &told_timing::Timing) -> Timing {
     let span = |of: &told_timing::Span| [tenths(of.start), tenths(of.end)];
@@ -210,6 +228,7 @@ pub fn timing(of: &told_timing::Timing) -> Timing {
             Delivery::CacheStorage => "cache-storage",
         },
         worker: tenths(of.worker),
+        routed: routed(&of.routed),
         encoding: of.encoding.to_string(),
         server: of.server.to_string(),
     }
@@ -280,13 +299,18 @@ pub fn done(own: u32, input: &Given) -> Input {
             number: *number,
         },
         Given::DragEnds { pointer, effect } => Input::DragEnds(own, points(pointer), *effect),
-        Given::Fills { is_on } => Input::Fills {
+        Given::Fills { is_on, number } => Input::Fills {
             window: own,
             is_on: *is_on,
+            number: *number,
         },
         Given::FrameFills { window, is_on } => Input::FrameFills {
             window: window.0,
             is_on: *is_on,
+        },
+        Given::FrameSettles { window, number } => Input::FrameSettles {
+            window: window.0,
+            number: *number,
         },
         Given::Menu { choice } => Input::Menu(match choice {
             Choice::Copies => Chosen::Copies,
@@ -590,6 +614,14 @@ pub fn stored(window: u32, stores: Stores, files: &mut Vec<File>) -> Input {
         Stores::Caches { change } => Input::Caches {
             window,
             change: caches::change(&change),
+        },
+        Stores::Databases { change } => Input::Databases {
+            window,
+            change: databases::change(&change),
+        },
+        Stores::Locks { change } => Input::Locks {
+            window,
+            change: locks::broken(&change),
         },
         Stores::Workers { change } => Input::Workers {
             window,
@@ -913,7 +945,7 @@ fn happened(of: Happened) -> Option<Did> {
         },
         Happened::LeavesKey(act) => Did::LeavesKey { act },
         Happened::HadKey(act) => Did::HadKey { act },
-        Happened::Fills(is_on) => Did::Fills { is_on },
+        Happened::Fills(is_on, number) => Did::Fills { is_on, number },
         Happened::Drags {
             texts,
             files,
@@ -948,6 +980,7 @@ fn happened(of: Happened) -> Option<Did> {
         }
         Happened::DragIs { act, effect } => Did::DragIs { act, effect },
         Happened::HadPing(number) => Did::HadPing { number },
+        Happened::FrameSettled(number) => Did::FrameSettled { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
         Happened::Captures(is_held) => Did::Captures { is_held },
         Happened::Stops => Did::Stops,

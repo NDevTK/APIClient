@@ -88,7 +88,7 @@ impl States<'_> {
         }
         put(flag::PATTERN_MISMATCH, self.mismatches(r, &kind, &value));
         if let Some(number) = to_number(&kind, &value) {
-            let [under, over] = self.leaves(r, &kind, number);
+            let [under, over] = self.is_beyond(r, &kind, number);
             put(flag::RANGE_UNDERFLOW, under);
             put(flag::RANGE_OVERFLOW, over);
             let near = stepped_near(self, r, number);
@@ -101,7 +101,7 @@ impl States<'_> {
     }
 
     /// Whether the number lies below the minimum, and above the maximum. A range of times may go over midnight.
-    fn leaves(self, r: Ref<Node>, kind: &str, number: f64) -> [bool; 2] {
+    pub fn is_beyond(self, r: Ref<Node>, kind: &str, number: f64) -> [bool; 2] {
         // A range has its value within its bounds.
         if kind == "range" {
             return [false; 2];
@@ -117,6 +117,11 @@ impl States<'_> {
             least.is_some_and(|least| number < least),
             most.is_some_and(|most| number > most),
         ]
+    }
+
+    /// Whether a time of it has seconds by its step.
+    pub fn has_seconds(self, r: Ref<Node>) -> bool {
+        self.step(r).is_some_and(|(step, _)| step % 60_000.0 != 0.0)
     }
 
     /// Whether it "suffers from being missing": §4.10.5.3.4, §4.10.7 and §4.10.11 The required attribute.
@@ -286,7 +291,7 @@ impl States<'_> {
         if has(flag::PATTERN_MISMATCH) {
             return "Please match the requested format.".to_owned();
         }
-        let shown = |number: f64| shown(&kind, number);
+        let shown = |number: f64| shown(&kind, number, self.has_seconds(r));
         let is_moment = kind != "number";
         let [least, most] = self
             .bounds(r)
@@ -322,8 +327,9 @@ impl States<'_> {
     }
 }
 
-/// A number of a control as its message writes it.
-fn shown(kind: &str, number: f64) -> String {
+/// A number of a control as its message writes it, and a suggestion for it: BaseTemporalInputType::LocalizeValue. `has_seconds`: a time says them where there
+/// are none.
+pub fn shown(kind: &str, number: f64, has_seconds: bool) -> String {
     const MONTHS: [&str; 12] = [
         "January",
         "February",
@@ -349,9 +355,14 @@ fn shown(kind: &str, number: f64) -> String {
         let (hour, rest) = of.split_once(':').unwrap_or((of, ""));
         let hour: u32 = hour.parse().unwrap_or(0);
         let half = if hour < 12 { "AM" } else { "PM" };
+        let none = if has_seconds && rest.len() == 2 {
+            ":00"
+        } else {
+            ""
+        };
         // Between the two stands U+202F NARROW NO-BREAK SPACE.
         format!(
-            "{}:{rest}\u{202F}{half}",
+            "{}:{rest}{none}\u{202F}{half}",
             if hour.is_multiple_of(12) {
                 12
             } else {

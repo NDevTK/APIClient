@@ -1,14 +1,15 @@
 //! Service Workers: what the zone, which has the registrations, and the renderers say to each other of them (docs/renderer-design.md §12). What a script
-//! does to a registration is a request (`Destination::Serves`) whose body is a `Does` and whose answer is a `Done`: it never leaves the zone. What
+//! does to a registration is a request (`own::Own`) that has a `Does` and whose answer is a `Done`: it never leaves the zone. What
 //! becomes of one is told each document of its storage key (`Stores::Workers`). The worker has a renderer of its own, which hears an `Event` and says
 //! what came of it.
 
 use crate::caches::{Head, Header};
-use crate::field::{choice, record};
+use crate::field::{choice, record, whole};
 use crate::requests::{Cache, Credentials, Mode, Policy, Redirect};
+use crate::routes::{self, Route};
 use crate::visit::{LONGEST, NavigationType, PIECE};
 use crate::windows::Navigable;
-use crate::{Bytes, Field, List, Piece, Request, Str, ToRenderer, Wrong};
+use crate::{Bytes, List, Request, Str, ToRenderer};
 
 type Address = Str<{ ToRenderer::ADDRESS }>;
 
@@ -119,8 +120,10 @@ choice! {
         Matches { kind: Option<Kind>, is_of_all: bool, } = 10,
         /// §4.2.11 navigate().
         Navigates { client: Id, address: Address, } = 11,
-        /// §3.6: the request of this event, sent beside it. No `Done` is its answer but the reply of the server.
+        /// The request of this event, sent beside it: see `Beside`. No `Done` is its answer but the reply of the server.
         Ahead { number: u32, } = 12,
+        /// §4.5.1 addRoutes() of the worker that asks.
+        Routes { routes: List<Route, { routes::MOST }>, } = 13,
     }
 }
 
@@ -206,12 +209,23 @@ record! {
 }
 
 choice! {
+    /// Why a request is sent beside its event.
+    #[derive(Copy)]
+    pub enum Beside {
+        /// §3.6 NavigationPreloadManager: `FetchEvent.preloadResponse` has the reply.
+        Preload = 1,
+        /// §4.5 "race-network-and-fetch-handler": who asks for `FetchEvent.request` has it.
+        Race = 2,
+    }
+}
+
+choice! {
     /// What the worker is told, by numbers of its own that begin anew with each renderer.
     pub enum Event {
         Installs { number: u32, } = 1,
         Activates { number: u32, } = 2,
-        /// `is_ahead`: the worker is to have the request sent beside the event: `Does::Ahead`.
-        Fetches { number: u32, asked: Box<Asked>, client: Str<64>, resulting: Str<64>, is_ahead: bool, } = 3,
+        /// `beside`: the request is sent beside the event, of which the worker is to have the reply: `Does::Ahead`.
+        Fetches { number: u32, asked: Box<Asked>, client: Str<64>, resulting: Str<64>, beside: Option<Beside>, } = 3,
         /// So many more bytes of what it answered this one with are taken: it sends no more than `AHEAD` that are not.
         Takes { number: u32, bytes: u32, } = 4,
         /// Nobody waits any more for what this one is answered with.
@@ -271,23 +285,7 @@ choice! {
 /// `Event` goes in parts of it, with all that `LONGEST` allows and the body of a request.
 pub const EVENT: usize = LONGEST + Request::BODY;
 
-macro_rules! whole {
-    ($($kind:ident)*) => {
-        $(impl $kind {
-            pub fn bytes(&self) -> Vec<u8> {
-                let mut bytes = Vec::new();
-                self.write(&mut bytes);
-                bytes
-            }
-
-            pub fn of(bytes: &[u8]) -> Result<$kind, Wrong> {
-                Piece::whole(bytes)
-            }
-        })*
-    };
-}
-
-whole!(Does Done Registration);
+whole!(Done Registration);
 
 impl Registration {
     /// §A "Get Newest Worker".

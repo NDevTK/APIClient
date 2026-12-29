@@ -2,12 +2,14 @@
 //! thread reads the channel; this one runs the documents and says what comes of them, and where one is seen others draw it. It ends where the channel does.
 
 mod caches;
+mod databases;
 mod document;
 mod faces;
 mod hands;
 mod heard;
 mod images;
 mod layers;
+mod locks;
 mod raster;
 mod records;
 mod requests;
@@ -502,13 +504,13 @@ fn solves(
                         Asks::Came(came) => of.came(ask.number, came),
                         Asks::Unsaid => {
                             say(&gap("a request that no message holds").of(document));
-                            // What a path does to its caches or its workers is then in its own world alone.
-                            let is_kept = ask.sent.kept.is_some() || ask.sent.serves.is_some();
+                            // What a path asks of the zone itself is then in its own world alone.
+                            let is_own = ask.sent.own.is_some();
                             let failed = Came::Answer {
                                 answer: Answer::Failed,
                                 took: 0.0,
                             };
-                            of.came(ask.number, if is_kept { failed } else { Came::Unsent });
+                            of.came(ask.number, if is_own { failed } else { Came::Unsent });
                         }
                     }
                 }

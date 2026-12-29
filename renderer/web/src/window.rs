@@ -110,8 +110,6 @@ record! {
         creator: Ref<Window>,
         /// The worker whose global object it stands for, whose document no script finds: it has the address of the worker. Else none.
         pub worker: Ref<Worker>,
-        /// What its document knows of service workers, once it asked or was served by one.
-        pub services: Ref<service_workers::Container>,
     }
 }
 
@@ -665,6 +663,7 @@ fn stays_for(
     past: Ref<Past>,
 ) -> Ref<Window> {
     let window = window(interpreter, mem);
+    service_workers::is_left(interpreter, mem, interpreter.realm);
     let agent = mem.get(mem.get(window).site).agent;
     let address = held.get(mem, 1).expect("a text for each source");
     shows(interpreter, mem, document, address, agent);
@@ -672,7 +671,6 @@ fn stays_for(
     (of.document, of.held, of.past) = (document, held, past);
     (of.address, of.refresh, of.body) = (Value::HOLE, Value::HOLE, Ref::NONE);
     (of.creator, of.fonts, of.container) = (Ref::NONE, Ref::NONE, Ref::NONE);
-    of.services = Ref::NONE;
     of.policy = 0;
     let tasks = of.tasks;
     tasks::begins_again(interpreter.store, mem, tasks);

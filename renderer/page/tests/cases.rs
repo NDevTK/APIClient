@@ -449,7 +449,7 @@ fn serves(
             Happened::Copies(clip) => *clipboard = held(clip),
             Happened::Chooses { number, .. } => *asked = number,
             Happened::ReadsClipboard(number) => read = Some(number),
-            Happened::Fills(is_on) => fills.push(is_on),
+            Happened::Fills(is_on, number) => fills.push((is_on, number)),
             _ => {}
         }
     }
@@ -462,10 +462,20 @@ fn serves(
         };
         pages.changed(world, &answer);
     }
-    for is_on in &fills {
+    for (is_on, number) in &fills {
+        if *number == 1 {
+            // It is taken from the document, which has none, before the answer to what that asked for since.
+            let taken = Changed::Fills {
+                window: 0,
+                is_on: false,
+                number: 0,
+            };
+            pages.changed(world, &taken);
+        }
         let answer = Changed::Fills {
             window: 0,
             is_on: *is_on,
+            number: *number,
         };
         pages.changed(world, &answer);
     }
@@ -1339,6 +1349,16 @@ fn a_list_box_has_the_rows_that_it_has_in_chrome() {
 }
 
 #[test]
+fn a_month_that_is_left_is_a_value_of_which_the_page_hears() {
+    check("date-leaves");
+}
+
+#[test]
+fn what_a_script_selects_in_a_list_box_comes_into_view() {
+    check("list-setters");
+}
+
+#[test]
 fn scroll_bars_are_pressed_and_dragged_as_in_chrome() {
     check("scroll-bar-acts");
 }
@@ -1774,6 +1794,11 @@ fn streams_carry_bodies_as_in_chrome() {
 #[test]
 fn a_document_is_opened_again_as_in_chrome() {
     check("reopened");
+}
+
+#[test]
+fn a_script_that_was_prepared_in_a_document_without_a_window_runs_nowhere() {
+    check("scripts-apart");
 }
 
 #[test]
@@ -2768,4 +2793,9 @@ fn commands_write_in_a_field_as_in_chrome() {
 #[test]
 fn a_line_of_a_field_is_deleted_as_in_chrome() {
     check("field-lines");
+}
+
+#[test]
+fn patterns_of_addresses_are_those_of_chrome() {
+    check("url-patterns");
 }

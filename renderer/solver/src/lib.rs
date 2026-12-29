@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod act;
+mod alike;
 mod attack;
 mod attacked;
 mod breakout;
@@ -45,7 +46,6 @@ pub use network::{Ask, Came, Left, Marks};
 pub use person::{Finds, Input, Posted, Sender, Typed};
 pub use pictures::Shown;
 pub use renderer_heap::{Counting, rests, taken};
-pub use renderer_page::caches;
 pub use renderer_page::own_lines::Line as OwnLine;
 pub use renderer_page::picture::{Further, Picture, ScrollArea};
 pub use renderer_page::service_workers;
@@ -54,7 +54,8 @@ pub use renderer_page::{
     Act, Aim, Answer, Area, Around, Asks, Became, Bounds, Browser, Choice, Client, Clip, Comes,
     Copied, Destination, Disposition, Edit, Ends, Entry, File, Filter, Flags, Framing, Goes,
     Happened, Heard, Hints, How, Images, Inherited, Keys, Load, Navigated, NavigationType, Noted,
-    Permits, Permitted, Pointer, Post, Reply, Says, Sent, Sizes, Steps, TextPiece, Timing, Visit,
-    Wants, Window, fragment_of, others, picker,
+    Own, Permits, Permitted, Pointer, Post, Reply, Routed, Says, Sent, Sizes, Steps, TextPiece,
+    Timing, Visit, Wants, Weighs, Window, fragment_of, others, picker,
 };
+pub use renderer_page::{caches, databases, locks};
 pub use step::{Key, Step};

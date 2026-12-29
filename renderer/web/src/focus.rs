@@ -627,12 +627,16 @@ pub fn refocus(s: &mut Step<'_, '_>) -> Next {
                 return s.run(web(s.interpreter.store).dispatch, given, GOT, BEGINS);
             }
             s.set(OLD, Value::object(old));
-            kept::set(s.mem, page, Ref::NONE, false);
-            // §6.6.4 "focus update steps", step 2: what the person typed is committed.
+            // §6.6.4 "focus update steps", step 2: what the person typed is committed, by a date while a field of it has the focus still.
             let store: &Store = s.interpreter.store;
-            let is_changed =
-                temporal::leaves(store, s.mem, old) || typing::is_changed(store, s.mem, page, old);
+            let is_whole = temporal::leaves(store, s.mem, old);
+            kept::set(s.mem, page, Ref::NONE, false);
+            let is_changed = typing::is_changed(store, s.mem, page, old);
             kept::note_before(s.mem, page, None);
+            if is_whole {
+                let given = [Value::object(old), Value::TRUE];
+                return s.run(web(store).choice_tells, given, GOT, CHANGED);
+            }
             if !is_changed {
                 return s.to(CHANGED);
             }

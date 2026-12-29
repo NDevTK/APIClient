@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::caches::{Head, Header as Kept, Kind};
+use apiclient_messages::own::Own;
 use apiclient_messages::service_workers;
 use apiclient_messages::streams::{Ends, Wants};
-use apiclient_messages::timing::Load;
+use apiclient_messages::timing::{Load, Routed};
 use apiclient_messages::visit::NavigationType;
 use apiclient_messages::{
     Cache, Client, Credentials, Destination, Filter, Mode, Policy, Redirect, Request, Str,
@@ -389,9 +390,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Audio => To::Audio,
         Destination::Video => To::Video,
         Destination::ServiceWorker => To::ServiceWorker,
-        Destination::Socket | Destination::Events | Destination::Kept | Destination::Serves => {
-            To::None
-        }
+        Destination::Socket | Destination::Events | Destination::Own => To::None,
     }
 }
 
@@ -501,7 +500,12 @@ pub fn kept_head(asked: &Asked, outcome: &Outcome) -> Option<Head> {
         Outcome::Response(of) => (of, Kind::Basic),
         _ => return None,
     };
-    let is_ahead = matches!(asked.serves, Some(service_workers::Does::Ahead { .. }));
+    let is_ahead = matches!(
+        asked.own,
+        Some(Own::Workers {
+            does: service_workers::Does::Ahead { .. }
+        })
+    );
     if asked.destination != Destination::None && !is_ahead {
         return None;
     }
@@ -578,7 +582,16 @@ pub fn load(response: &Response, is_navigation: bool) -> Load {
             let timing = &response.timing;
             timing.told(&response.url_list, &response.headers, is_navigation)
         }),
-        worker: if is_kept { response.timing.worker() } else { 0 },
+        worker: if is_kept {
+            response.timing.worker(is_navigation)
+        } else {
+            0
+        },
+        routed: if is_kept {
+            response.timing.routed()
+        } else {
+            Routed::NONE
+        },
         kind: Str::cut(&kind.unwrap_or_default()),
         status: if is_opaque { 0 } else { response.status.into() },
         length: if response.timing.is_far() {
@@ -625,6 +638,12 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
                 true => 200,
                 false => 0,
             },
+            // Its own worker the page may know of.
+            load: Box::new(Load {
+                worker: response.timing.worker(false),
+                routed: response.timing.routed(),
+                ..Load::none()
+            }),
             ..nothing()
         },
         "opaque" => Reply {
@@ -729,8 +748,7 @@ pub mod tests {
             guards: Vec::new(),
             headers: vec![("X-A".to_owned(), b"1".to_vec())],
             body: Some(b"{}".to_vec()),
-            kept: None,
-            serves: None,
+            own: None,
             wants: Wants::Whole,
         }
     }

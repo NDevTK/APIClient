@@ -45,6 +45,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{self, Does, Of};
+use apiclient_messages::databases;
+use apiclient_messages::locks;
+use apiclient_messages::own::{Own, Weighs};
 use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
@@ -217,6 +220,8 @@ pub struct Page {
     pub is_anew: bool,
     /// See `fetch::Response::is_for_own_site`.
     pub is_for_own_site: bool,
+    /// See `visit::Document::is_unstored`.
+    pub is_unstored: bool,
     pub reached: Reached,
 }
 
@@ -404,6 +409,9 @@ pub type Root = (PageId, Document);
 struct Shown {
     /// None of one that a tab shows.
     around: Option<Around>,
+    /// See `Page::is_unstored`, and whether a script of the page had such an answer: `Solving::is_let_go`.
+    is_unstored: bool,
+    had_unstored: bool,
     /// The site of the outermost document of its tab.
     site: Site,
     /// The number of its window in its own renderer, and how large it was told that this is.
@@ -586,6 +594,11 @@ impl Owed {
         self.asked.frame.is_some()
     }
 
+    /// Whether it asks for what a navigation brings, by which it follows no redirect.
+    pub fn is_navigation(&self) -> bool {
+        self.asked.mode == Mode::Navigate
+    }
+
     /// Whether what it asks for has an origin that is no one else's, by its container's word or since the one that asks has.
     pub fn is_apart(&self) -> bool {
         let frame = self.asked.frame.as_ref();
@@ -633,6 +646,12 @@ pub enum Asks {
     Caches(Result<Does, caches::Done>),
     /// The same of its service workers: `Solving::workers_did`.
     Workers(service_workers::Does),
+    /// The same of its databases: `Solving::databases_did`.
+    Databases(databases::Does),
+    /// The same of its locks: `Solving::locks_did`.
+    Locks(locks::Does),
+    /// How much its storage key keeps: `Solving::weighed`.
+    Weighs,
     /// A service worker asks for a script of its own at this address: `Solving::answered`, or `imports` first.
     Script(String),
 }
@@ -1332,6 +1351,8 @@ impl Solving {
         if let Some(id) = self.cluster(tab, page.document.origin()) {
             let shown = Shown {
                 around: None,
+                is_unstored: page.is_unstored,
+                had_unstored: false,
                 site: page.top_level_site,
                 window: Navigable::OWN,
                 sizes: page.opens.window.clone(),
@@ -1430,6 +1451,8 @@ impl Solving {
         };
         let shown = Shown {
             around: None,
+            is_unstored: false,
+            had_unstored: false,
             site: Site::of_origin(document.origin()),
             window,
             sizes: sizes.clone(),
@@ -1639,6 +1662,8 @@ impl Solving {
         let is_of_frame = around.is_some();
         let shown = Shown {
             around,
+            is_unstored: page.is_unstored,
+            had_unstored: false,
             site: page.top_level_site.clone(),
             window: Navigable::OWN,
             sizes: page.opens.window.clone(),
@@ -2749,6 +2774,8 @@ impl Solving {
         if let Some(page) = self.cluster(place, document.record.origin()) {
             let shown = Shown {
                 around: Some(around),
+                is_unstored: document.is_unstored,
+                had_unstored: false,
                 site: framed.top_level_site,
                 window: Navigable::OWN,
                 sizes,
@@ -2787,6 +2814,7 @@ impl Solving {
             length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
             is_for_own_site: document.is_for_own_site,
+            is_unstored: document.is_unstored,
             reached: document.reached,
         };
         let nothing = page_view::first([0; 2]);
@@ -2884,6 +2912,26 @@ impl Solving {
             }
             self.does(page, |renderer, at| renderer.stores(document, at, &stores));
         }
+    }
+
+    /// The page hears of this about what the storage key has, by the key that `of` gives a document and the site of its tab.
+    pub fn tells_page(
+        &mut self,
+        page: PageId,
+        stores: Stores,
+        mut is_its: impl FnMut(&DocumentRecord, &Site) -> bool,
+    ) {
+        let Some(of) = self.pages.get(&page) else {
+            return;
+        };
+        let Some(visit) = of.visit.as_ref() else {
+            return;
+        };
+        let mut roots = of.roots.iter();
+        let root = roots
+            .find(|(document, shown)| is_its(visit.record(**document, &of.document), &shown.site));
+        let to = root.map(|(document, _)| ((page, *document), stores));
+        self.tells_stores(to.into_iter().collect());
     }
 
     /// A document of this page, or the person where there is none, did this to what a storage key has, by the key that `of` gives a document and the site of its tab.
@@ -3324,16 +3372,23 @@ impl Solving {
         let mut all = Vec::new();
         for page in self.pages.values_mut() {
             while let Some(owed) = page.keeps.pop_front() {
-                let does = owed.asked.kept.as_ref();
+                let does = match &owed.asked.own {
+                    Some(Own::Caches { does }) => Some(does),
+                    _ => None,
+                };
                 if does.is_some_and(|does| page.waits_for_body(does)) {
                     // Those behind it come behind it.
                     page.keeps.push_front(owed);
                     break;
                 }
-                let what = match (does, &owed.asked.serves) {
-                    (Some(does), _) => Asks::Caches(page.with_heads(does)),
-                    (None, Some(does)) => Asks::Workers(does.clone()),
-                    (None, None) => Asks::Script(owed.asked.address.clone()),
+                let asked = &owed.asked;
+                let what = match &asked.own {
+                    Some(Own::Caches { does }) => Asks::Caches(page.with_heads(does)),
+                    Some(Own::Workers { does }) => Asks::Workers(does.clone()),
+                    Some(Own::Databases { does }) => Asks::Databases(does.clone()),
+                    Some(Own::Locks { does }) => Asks::Locks(does.clone()),
+                    Some(Own::Weighs) => Asks::Weighs,
+                    None => Asks::Script(asked.address.clone()),
                 };
                 let worker = match owed.who.is_visits {
                     true => page.visit.as_ref(),
@@ -3355,15 +3410,26 @@ impl Solving {
         all
     }
 
-    /// This came of what a document did to its caches.
-    pub fn caches_did(&mut self, owed: Owed, kept: Kept) {
+    /// This came of what a document did to its databases.
+    pub fn databases_did(&mut self, owed: Owed, done: &databases::Done) {
+        let answer = Answer::of_kept(done.bytes());
+        self.keeps_did(owed, answer);
+    }
+
+    /// So much the storage key of the document keeps that asked.
+    pub fn weighed(&mut self, owed: Owed, of: &Weighs) {
+        self.keeps_did(owed, Answer::of_kept(of.bytes()));
+    }
+
+    /// This came of what a document asked of its locks.
+    pub fn locks_did(&mut self, owed: Owed, done: &locks::Done) {
+        let answer = Answer::of_kept(done.bytes());
+        self.keeps_did(owed, answer);
+    }
+
+    fn keeps_did(&mut self, owed: Owed, answer: Answer) {
         let Some(page) = self.pages.get_mut(&owed.who.page) else {
             return;
-        };
-        let answer = match kept {
-            Kept::Done(done) => Answer::of_kept(done.bytes()),
-            Kept::Body(Some(body)) => Answer::of_kept(body),
-            Kept::Body(None) => Answer::Failed,
         };
         let took = took(owed.since);
         if let Some(place) = owed.place {
@@ -3372,10 +3438,20 @@ impl Solving {
         page.answers(owed.who.is_visits, &owed.asked, answer, took);
     }
 
+    /// This came of what a document did to its caches.
+    pub fn caches_did(&mut self, owed: Owed, kept: Kept) {
+        let answer = match kept {
+            Kept::Done(done) => Answer::of_kept(done.bytes()),
+            Kept::Body(Some(body)) => Answer::of_kept(body),
+            Kept::Body(None) => Answer::Failed,
+        };
+        self.keeps_did(owed, answer);
+    }
+
     /// The fetch for a request ended.
     /// The document that it brings the visit's renderer, where it is one.
     pub fn answered(&mut self, owed: Owed, outcome: Outcome, zone: &mut Zone<'_>) -> Option<Root> {
-        let Some(page) = self.pages.get_mut(&owed.who.page) else {
+        if !self.pages.contains_key(&owed.who.page) {
             if let Outcome::Response(Response {
                 stream: Some(stream),
                 ..
@@ -3384,7 +3460,22 @@ impl Solving {
                 zone.fetch.drop_stream(zone.net, stream);
             }
             return None;
+        }
+        let of = &owed.asked;
+        // Of `fetch()` and XMLHttpRequest.
+        let is_scripts = of.destination == Destination::None && !of.keepalive && !of.is_prefetch;
+        let is_unstored = owed.who.is_visits
+            && is_scripts
+            && matches!(&outcome, Outcome::Response(of) if crate::visit::is_unstored(&of.headers));
+        let document = (owed.who.page, of.document);
+        let top = match is_unstored {
+            true => self.top_of(document),
+            false => None,
         };
+        if let Some(top) = top {
+            self.had_unstored(top);
+        }
+        let page = self.pages.get_mut(&owed.who.page).expect("just seen");
         if owed.asked.wants != Wants::Whole {
             page.begins(owed, outcome, zone);
             return None;
@@ -4514,7 +4605,7 @@ impl Visited {
             self.workers.waits.push(replay::summed(&asked));
             return Ok(None);
         }
-        if asked.kept.is_some() || asked.serves.is_some() {
+        if asked.own.is_some() {
             // Of what it would put there no more is needed than what tells it from another: a solver keeps nothing.
             self.replay.asks(Box::new(replay::summed(&asked)));
             return Ok(None);
@@ -4562,7 +4653,7 @@ impl Visited {
             Destination::Script => asked.mode == Mode::NoCors,
             _ => false,
         };
-        if asked.kept.is_some() || asked.serves.is_some() || self.is_service && is_script {
+        if asked.own.is_some() || self.is_service && is_script {
             self.keeps.push_back(Owed {
                 who,
                 asked,

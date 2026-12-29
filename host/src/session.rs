@@ -31,8 +31,10 @@ use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_seal::profile_files::{ProfileFiles, Standing, StoreFile};
 use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
-use apiclient_view::surface::{BROWSER, Construct, RefusedRow, RefusedWitness, Row, RowKey};
-use apiclient_view::unknown::spelled;
+use apiclient_view::surface::{
+    ApiRow, BROWSER, BodyContent, Construct, Param, RefusedRow, RefusedWitness, Row, RowKey,
+};
+use apiclient_view::unknown::{Unknown, spelled};
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
 use apiclient_window::{
     Composes, Cursor, CursorIcon, Display, Key, Modifiers, Rect, Spec, Windows,
@@ -41,6 +43,7 @@ use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
 use apiclient_zone::groups;
+use apiclient_zone::json_fields;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -64,7 +67,7 @@ use crate::fetch::{
 use crate::file_chooser::{self, Accept, FileChooser, For, Giving};
 use crate::find_bar::{self, Find, ToNext};
 use crate::font_service::FontService;
-use crate::full_screen::{self, FullScreen, Owed};
+use crate::full_screen::{self, FullScreen, Tell, Tells};
 use crate::history_page;
 use crate::history_store::{self, Budget, HistoryStore};
 use crate::isolation::{self, Stopped, Travels, Wall};
@@ -117,6 +120,8 @@ use crate::web_storage::StorageAreas;
 use crate::zoom_levels::{ZoomLevels, Zooms};
 
 mod clients;
+mod databases;
+mod locks;
 mod posts;
 mod workers;
 
@@ -144,13 +149,15 @@ enum Then {
         origin: Origin,
     },
     /// The icon at this address, for a tab.
-    Icon(TabId, String),
+    Icon(TabId, String, Option<Root>),
     /// A script that a job of the service workers asked for.
     WorkerScript(Box<service_workers::Asks>),
     /// One that a new service worker imports.
     Import(Box<solving::Owed>, service_workers::At),
     /// The request of the event of this number, which nobody asked for the reply of yet.
     Ahead(service_workers::At, u32),
+    /// The same request as this one, which a service worker is asked for at the same time.
+    Race(FetchId),
 }
 
 /// What stands in a tab, which is all that another one has of its own.
@@ -334,6 +341,25 @@ const BESIDE: u32 = 4;
 /// How long a reading of the machine's free memory holds.
 const READING: Duration = Duration::from_millis(100);
 
+/// The names of what a request has in its query, its headers and its body, each parameter with what stands there or was read there.
+fn asks(row: &ApiRow) -> Vec<String> {
+    let param = |of: &Param| {
+        let read = of.unknown.as_ref().map(Unknown::spelled);
+        let text = of.examples.first().map(|of| of.text.clone());
+        let is = read.or(text).unwrap_or_default();
+        format!("{}={is}", of.name)
+    };
+    let headers = row.headers.iter();
+    let headers = headers.map(|of| format!("{}: {}", of.name, spelled(&of.value)));
+    let nodes = row.body.iter().flat_map(|body| match &body.content {
+        BodyContent::Composed(of) => json_fields::ways(&of.nodes).collect(),
+        _ => Vec::new(),
+    });
+    let nodes = nodes.map(|way| way.join("."));
+    let params = row.params.iter().map(param);
+    params.chain(headers).chain(nodes).collect()
+}
+
 /// What the page has under the pointer: where a link leads, and words for it, which are shown once the pointer rests there.
 struct Under {
     link: String,
@@ -476,6 +502,10 @@ pub struct Session {
     removal: Removal,
     listing: Option<Receiver<Lists>>,
     keeps: HashMap<u64, (solving::Owed, String)>,
+    databases: databases::All,
+    locks: locks::All,
+    /// What the disk was asked for of these, by the numbers of `sites`.
+    on_disk: HashMap<u64, databases::OnDisk>,
     serving: workers::Serving,
     zooms: ZoomLevels,
     /// Of the splits that the record store has.
@@ -900,6 +930,9 @@ impl Session {
             removal: Removal::default(),
             listing: None,
             keeps: HashMap::new(),
+            databases: databases::All::new(),
+            locks: locks::All::default(),
+            on_disk: HashMap::new(),
             serving: workers::Serving::default(),
             zooms,
             visited,
@@ -2122,9 +2155,8 @@ impl Session {
         let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page) && !owed.is_keepalive());
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
         let mut fetches: BTreeSet<FetchId> = waiting.map(|(fetch, _)| *fetch).collect();
-        match may_leave {
-            true => fetches.retain(|fetch| self.zone.is_out(*fetch)),
-            false => self.zone.withdraw(&mut self.net, &mut fetches),
+        if !may_leave {
+            self.zone.withdraw(&mut self.net, &mut fetches);
         }
         // A WebSocket whose handshake left ends with the others of its page.
         fetches.retain(
@@ -2141,12 +2173,12 @@ impl Session {
     }
 
     /// Gives up what documents asked for that are over: each once the network process has written it, which wakes the pump, or once its time is
-    /// over, as a server that takes no connection would keep it for ever. When the next one's is.
+    /// over: a server that takes no connection would keep it for ever, and it may wait for a service worker or its moment. When the next one's is.
     fn gives_up_written(&mut self, now: Instant) -> Option<Instant> {
         let mut orphans = std::mem::take(&mut self.orphans);
         orphans.retain(|fetch, _| self.waiting.contains_key(fetch));
         for (fetch, until) in orphans {
-            if until > now && self.zone.is_unwritten(&self.net, fetch) {
+            if until > now && self.zone.is_unwritten(|send| self.net.written(send), fetch) {
                 self.orphans.insert(fetch, until);
             } else {
                 self.gives_up(fetch);
@@ -2193,6 +2225,7 @@ impl Session {
                 length: document.length,
                 is_anew: self.tabs[tab].is_anew,
                 is_for_own_site: document.is_for_own_site,
+                is_unstored: document.is_unstored,
                 reached: document.reached,
             };
             let area = self.view(tab).map_or([0; 2], |view| view.areas[0]);
@@ -2554,6 +2587,15 @@ impl Session {
             }
             Did::HadKey { act } => return self.solving.had_key(page, act),
             Did::HadPing { number } => return self.solving.had_ping(page, number),
+            Did::FrameSettled { number } => {
+                for at in self.tabs.ids() {
+                    if let Some(view) = self.views.get_mut(&at) {
+                        view.full.has_settled(page, number);
+                    }
+                    self.tells_full(at);
+                }
+                return;
+            }
             Did::LeavesKey { act } => {
                 // It had the keys all the time since, so it stands in the window that the person used last.
                 let at = self.tabs.front();
@@ -2575,7 +2617,9 @@ impl Session {
                 return;
             }
             Did::Places { bounds } => return self.places((page, of), &bounds),
-            Did::Fills { is_on } => return self.fills((page, of), is_on, &document),
+            Did::Fills { is_on, number } => {
+                return self.fills((page, of), (is_on, number), &document);
+            }
             Did::Drags { data, area, at } => return self.drags((page, of), data, area, at),
             Did::DragIs { act, effect } => {
                 self.solving.drag_is((page, of), act, effect);
@@ -2766,6 +2810,7 @@ impl Session {
             | Did::LeavesKey { .. }
             | Did::HadKey { .. }
             | Did::HadPing { .. }
+            | Did::FrameSettled { .. }
             | Did::LeavesWheel { .. }
             | Did::Stops
             | Did::FrameStands { .. }
@@ -3219,7 +3264,8 @@ impl Session {
             | Then::Icon(..)
             | Then::WorkerScript(_)
             | Then::Import(..)
-            | Then::Ahead(..) => None,
+            | Then::Ahead(..)
+            | Then::Race(..) => None,
         }
     }
 
@@ -3431,6 +3477,18 @@ impl Session {
                     self.asks_workers(owed, (key, document), does);
                     continue;
                 }
+                solving::Asks::Weighs => {
+                    self.asks_weight(owed, key);
+                    continue;
+                }
+                solving::Asks::Locks(does) => {
+                    self.asks_lock(owed, key, does);
+                    continue;
+                }
+                solving::Asks::Databases(does) => {
+                    self.asks_database(owed, key, does);
+                    continue;
+                }
                 solving::Asks::Script(address) => {
                     self.asks_script(owed, &address);
                     continue;
@@ -3464,6 +3522,13 @@ impl Session {
                 Answer::Kept(number, kept) => (number, kept),
                 Answer::Workers(key, bytes) => {
                     self.workers_are_known(key, bytes.as_deref());
+                    continue;
+                }
+                answer @ (Answer::Databases(number, _)
+                | Answer::Database(number, _)
+                | Answer::Committed(number, _)
+                | Answer::Weighs(number, _)) => {
+                    self.disk_said(number, answer);
                     continue;
                 }
                 Answer::Reply(number, reply) => {
@@ -3954,14 +4019,16 @@ impl Session {
                 }
                 self.zone.strict.forgets(host);
                 self.local.removes(is_its.clone());
-                self.sites.removes(is_its);
+                self.sites.removes(is_its.clone());
             }
         }
+        self.databases_end(&is_its);
         self.site_data = None;
         self.listing = Some(self.sites.lists());
     }
 
-    /// The pages of the storage keys of which this is true find nothing any more in what they have of the stores, and their service workers end.
+    /// The pages of the storage keys of which this is true find nothing any more in what they have of the stores, and their service workers end. Behind it the
+    /// disk loses what it has, and then the databases end: whoever waits for its turn is to find nothing there.
     fn loses_stores(&mut self, is_its: &dyn Fn(&str) -> bool) {
         for tab in self.tabs.all().map(|(id, _)| id).collect::<Vec<_>>() {
             self.tabs[tab].session.removes(is_its);
@@ -3988,15 +4055,13 @@ impl Session {
     }
 
     /// Clear Site Data §4.2.4 "Clear DOM-accessible storage for origin".
-    ///
-    /// Residual. Not covered: databases, which each renderer has for itself. The next diff builds: databases of the zone, beside the caches of their key.
-    /// Absence shows as: a page that finds its database behind `Clear-Site-Data: "storage"`, or behind the person's "Remove" while it is open.
     fn clears_storage(&mut self) {
         for own in self.zone.take_cleared() {
             let is_its = move |key: &str| key == own;
             self.loses_stores(&is_its);
             self.local.removes(is_its.clone());
-            self.sites.removes(is_its);
+            self.sites.removes(is_its.clone());
+            self.databases_end(&is_its);
         }
     }
 
@@ -4097,7 +4162,8 @@ impl Session {
         let request = tab_icon::request(&address, document);
         let site = Some(Site::of_origin(document.origin()));
         let fetch = self.zone.begin(&mut self.net, request, site);
-        self.waiting.insert(fetch, Then::Icon(tab, address));
+        let of = self.tabs[tab].solved;
+        self.waiting.insert(fetch, Then::Icon(tab, address, of));
     }
 
     /// The page asks for another document in its place (HTML §7.4.2.2 Beginning navigation).
@@ -4868,7 +4934,7 @@ impl Session {
                     "[host] @RECORD {}",
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
-                                       "provenance": format!("{:?}", row.provenance),
+                                       "provenance": format!("{:?}", row.provenance), "asks": asks(&row),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
@@ -4985,6 +5051,7 @@ impl Session {
                 Then::WorkerScript(asks) => self.has_script(&asks, outcome),
                 Then::Import(owed, at) => self.has_import(*owed, &at, outcome),
                 Then::Ahead(at, number) => self.has_ahead(at, number, outcome),
+                Then::Race(of) => self.has_race(of, outcome),
                 Then::Seed {
                     tab,
                     entry,
@@ -4995,7 +5062,12 @@ impl Session {
                     suggested,
                     origin,
                 } => self.keeps_answer(&address, &suggested, &origin, outcome),
-                Then::Icon(tab, address) => {
+                Then::Icon(tab, address, of) => {
+                    if let (Outcome::Response(icon), Some(of)) = (&outcome, of)
+                        && visit::is_unstored(&icon.headers)
+                    {
+                        self.solving.had_unstored(of);
+                    }
                     if let Some(tab) = self.tabs.get_mut(tab) {
                         tab.icon.came(address, &outcome);
                     }
@@ -5061,6 +5133,8 @@ impl Session {
                     self.says_gone(who, &document, &gone);
                 }
             }
+            self.databases_leave();
+            self.locks_leave();
             self.caches_go_on();
             self.hears_listed();
             let mut zone = solving::Zone {
@@ -5362,48 +5436,46 @@ impl Session {
                 self.solving.window(root, new);
             }
         }
-        // Behind the size that the window has for it.
-        while let Some(view) = self.views.get_mut(&at) {
-            let (own, now) = (view.areas[0], Instant::now());
-            let size = |of: Owed| match of {
-                Owed::Has(_) | Owed::Left(..) => own,
-                Owed::Frame(root, _) => self.solving.size_of(root),
-            };
-            let Some(owed) = view.full.owes(size, now) else {
-                break;
-            };
-            let framed = match owed {
-                Owed::Frame(root, is_on) => {
-                    self.solving.fills(root, is_on);
-                    None
-                }
-                Owed::Has(root) if self.solving.around(root.0, root.1).is_some() => {
-                    self.solving.frames_fill(root, true);
-                    Some((root, true))
-                }
-                Owed::Has(root) => {
-                    self.solving.fills(root, true);
-                    None
-                }
-                Owed::Left(tab, root) => {
-                    let is_framed = self.solving.around(root.0, root.1).is_some();
-                    let later = is_framed.then_some(root);
-                    if self.tabs.of(tab).is_some() {
-                        self.solving.leave_screen(self.tabs[tab].window, later);
+        self.tells_full(at);
+    }
+
+    /// What the documents of the window are to hear of its size now, behind that.
+    fn tells_full(&mut self, at: BrowserId) {
+        let Some(view) = self.views.get_mut(&at) else {
+            return;
+        };
+        while let Some(then) = view.full.then() {
+            match then {
+                full_screen::Then::Has(root, number) => {
+                    let outer = |of: &(Root, _)| self.solving.container(of.0);
+                    let all = std::iter::successors(self.solving.container(root), outer);
+                    for (root, window) in all.collect::<Vec<_>>().into_iter().rev() {
+                        view.full.owes(root, Tells::Frame(window, true));
                     }
-                    later.map(|root| (root, false))
+                    view.full.owes(root, Tells::Own(true, number));
                 }
-            };
-            if let Some((root, is_on)) = framed {
-                let size = self.solving.size_of(root);
-                view.full.frame(root, is_on, size, now);
+                full_screen::Then::Left(tab, by) if self.tabs.of(tab).is_some() => {
+                    for root in self.solving.documents_of(self.tabs[tab].window) {
+                        let number = by.filter(|by| by.0 == root).map_or(0, |by| by.1);
+                        view.full.owes(root, Tells::Own(false, number));
+                    }
+                }
+                full_screen::Then::Left(..) => {}
             }
+        }
+        let solving = &mut self.solving;
+        while let Some(tell) = view
+            .full
+            .next(|of| solving.container(of), |of| solving.is_seen(of))
+        {
+            solving.fills(tell);
         }
     }
 
     /// An element of a document asks for the screen, or the document gives it back. It gets it for an act of the person's just now in the page that
     /// they have before them, where the policy of the document has it, as FullscreenController of Chrome 159.
-    fn fills(&mut self, root: Root, is_on: bool, document: &DocumentRecord) {
+    fn fills(&mut self, root: Root, (is_on, number): (bool, u32), document: &DocumentRecord) {
+        let root = self.solving.outermost(root);
         let act = self.may_copy(root).ok().filter(|_| is_on);
         let act = act.filter(|_| document.permissions.has("fullscreen"));
         let tab = self.tab_of(root);
@@ -5417,34 +5489,38 @@ impl Session {
         let act = act.filter(takes);
         match (tab.filter(|_| act.is_some()), view) {
             (Some(tab), Some(view)) => {
-                let size = view.areas[0];
                 let becomes =
-                    (view.full).enters((tab, root), document.origin(), size, Instant::now());
+                    (view.full).enters((tab, root, number), document.origin(), Instant::now());
                 view.has_screen(becomes);
             }
-            (_, Some(view)) if !is_on && self.solving.around(root.0, root.1).is_none() => {
-                // Another tab's cannot take it.
-                match view.full.page().filter(|(of, _)| Some(*of) == tab) {
-                    Some(_) => {
-                        let becomes = view.full.leaves(view.areas[0], Instant::now());
-                        view.has_screen(becomes);
-                    }
-                    None => self.solving.fills(root, false),
+            (_, Some(view)) if !is_on => match self.solving.container(root) {
+                // The one around it has it no more by that, or an element of its own again.
+                Some((around, window)) => {
+                    view.full.owes(around, Tells::Frame(window, false));
+                    view.full.owes(root, Tells::Own(false, number));
                 }
-            }
-            (_, Some(view)) if !is_on => {
-                let size = self.solving.size_of(root);
-                view.full.frame(root, false, size, Instant::now());
-                self.solving.frames_fill(root, false);
-            }
-            _ => self.solving.fills(root, false),
+                // Another tab's cannot take it.
+                None if view.full.page().is_some_and(|(of, _)| Some(of) == tab) => {
+                    let becomes = view.full.leaves(Some((root, number)));
+                    view.has_screen(becomes);
+                }
+                None => view.full.owes(root, Tells::Own(false, number)),
+            },
+            _ => self.solving.fills(Tell {
+                root,
+                tells: Tells::Own(false, number),
+                frames: Vec::new(),
+            }),
+        }
+        if let Some(at) = at {
+            self.tells_full(at);
         }
     }
 
     /// The page before the person in this window has the screen no more.
     fn leaves_screen(&mut self, at: BrowserId) {
         if let Some(view) = self.views.get_mut(&at) {
-            let becomes = view.full.leaves(view.areas[0], Instant::now());
+            let becomes = view.full.leaves(None);
             view.has_screen(becomes);
         }
     }
@@ -5505,6 +5581,7 @@ impl Session {
                 | PersonAct::Page(..)
                 | PersonAct::Sees(_)
                 | PersonAct::Draws(..)
+                | PersonAct::Follows(_)
                 | PersonAct::Picker(_)
         );
         let is_rest = match &act {
@@ -5533,6 +5610,7 @@ impl Session {
             PersonAct::Closes => self.window_closes(at),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
+            PersonAct::Follows(asked) => view.full.follows(asked),
             PersonAct::Texts(asked) => view.text_pages[asked.whose as usize].asks(asked),
             PersonAct::Painted => match self.walls {
                 Walls::Stand => self.opens_first(at, tab),
@@ -6104,7 +6182,19 @@ impl Session {
         let is_pressed = matches!(pointer.act, OfPointer::Press { .. });
         let is_button = is_pressed || matches!(pointer.act, OfPointer::Release { .. });
         let is_released = matches!(pointer.act, OfPointer::Release { button: 0, .. });
+        // On Windows a window that has no button held any more is told once more where the pointer is, behind ReleaseCapture, and Chrome 159's pages
+        // hear of that as of a move.
+        let is_told_again =
+            cfg!(windows) && is_button && pointer.buttons == 0 && self.solving.dragged().is_none();
+        let again = is_told_again.then(|| Pointer {
+            act: OfPointer::Move,
+            moved: At(0.0, 0.0),
+            ..pointer.clone()
+        });
         self.solving.person(root, Input::Pointer { pointer });
+        if let Some(pointer) = again {
+            self.solving.person(root, Input::Pointer { pointer });
+        }
         let view = self
             .views
             .get_mut(&at)
@@ -6231,7 +6321,7 @@ impl Session {
                     .views
                     .get_mut(&at)
                     .expect("the person acts in a window");
-                let becomes = view.full.is_pressed(view.areas[0], Instant::now());
+                let becomes = view.full.is_pressed(Instant::now());
                 return view.has_screen(becomes);
             }
             Command::List(list) => return self.opens_list(at, list),
@@ -6602,6 +6692,7 @@ impl Session {
             refused: of.refused.clone(),
             is_panel_open: view.is_panel_open,
             is_full: view.full.is_on(),
+            asked: view.full.asked(),
             full: view.full.words(Instant::now()),
             is_popup: view.is_popup,
             is_panel_gone,

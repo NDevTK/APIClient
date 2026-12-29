@@ -224,6 +224,8 @@ pub struct Document {
     pub length: u64,
     /// See `Response::is_for_own_site`.
     pub is_for_own_site: bool,
+    /// Its response says `no-store`.
+    pub is_unstored: bool,
     pub reached: Reached,
     /// When the navigation began, how it leads here, and what is said of its request.
     pub began: Instant,
@@ -257,6 +259,13 @@ pub fn sandbox(policies: &[(bool, String)]) -> Flags {
 /// Permissions Policy §9.1 "Process response policy": the values of its header, as one.
 pub fn permissions(headers: &[Header]) -> String {
     isomorphic(&get(headers, "Permissions-Policy").unwrap_or_default())
+}
+
+/// HTTP Caching §5.2.2.5 no-store.
+pub fn is_unstored(headers: &[Header]) -> bool {
+    let words = isomorphic(&get(headers, "Cache-Control").unwrap_or_default());
+    let mut words = words.split(',').map(str::trim);
+    words.any(|word| word.eq_ignore_ascii_case("no-store"))
 }
 
 /// How a page of another site reaches the document of this response, which such a page is not known to be named by.
@@ -324,6 +333,7 @@ pub fn document(
         how,
         length: response.length,
         is_for_own_site: response.is_for_own_site,
+        is_unstored: is_unstored(&response.headers),
         reached,
         referrer: response.referrer.unwrap_or_default(),
         refresh: isomorphic(&refresh),
