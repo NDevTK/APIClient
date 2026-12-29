@@ -17,8 +17,10 @@ mod vectors;
 mod visit;
 
 use ::raster::spare as raster_memory;
+use apiclient_messages::fonts::{File, Shared as SharedFont};
 use apiclient_messages::visit::Input as Given;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
+use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
 use hands::Hands;
@@ -30,7 +32,7 @@ use renderer_faces::Shared;
 use renderer_solver::{Answer, Came, Counting};
 use requests::{Asks, News, Requests};
 use std::collections::{HashMap, VecDeque};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::num::NonZero;
 use std::process::exit;
 use std::sync::mpsc::{Sender, channel};
@@ -64,6 +66,7 @@ pub fn says(message: &ToHost, mut zone: &Channel) -> std::io::Result<()> {
 
 /// Sends a message. Where that fails the zone has closed the channel, and this process ends as where it reads that.
 fn say(message: &ToHost) {
+    heard::says_one();
     let (channel, says) = CHANNEL.get().expect("it is set before anything runs");
     let _says = SAYS.lock().unwrap_or_else(PoisonError::into_inner);
     if says(message, channel).is_err() {
@@ -82,17 +85,21 @@ fn crashed(panic: &std::panic::PanicHookInfo<'_>) {
 /// What the documents' thread hears.
 enum Hears {
     Zone(ToRenderer),
+    /// The bytes of a font of the machine's, or none of one that is there no more.
+    Font(File, Option<&'static [u8]>),
     /// The window takes another picture of the document, or no more until it is told that it does.
     Looks(Number, bool),
 }
 
 fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
     let (channel, _) = CHANNEL.get().expect("it is set before anything runs");
-    let mut channel: &Channel = channel;
+    let mut inbox = Inbox::default();
     let mut reader = Reader::default();
     let mut bytes = vec![0; 64 * 1024];
     loop {
-        let count = channel.read(&mut bytes).expect("the channel is read");
+        let count = channel
+            .read_receiving(&mut bytes, &mut inbox)
+            .expect("the channel is read");
         if count == 0 {
             exit(0);
         }
@@ -106,6 +113,10 @@ fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
                 } => {
                     let draw = draw.expect("the zone is shown what it gave memory for");
                     draw.send(Draws::Shown(document, frame, wants)).is_ok()
+                }
+                ToRenderer::FontBytes { file, bytes } => {
+                    let map = |of: SharedFont| inbox.take_memory(&of.handle, of.length as usize);
+                    to.send(Hears::Font(file, bytes.map(map))).is_ok()
                 }
                 message => to.send(Hears::Zone(message)).is_ok(),
             };
@@ -164,6 +175,16 @@ fn asks_drawn(
     }
 }
 
+/// A font came, for which any of the documents may have waited.
+fn go_on(documents: &mut HashMap<Number, Document<'_>>, running: &mut VecDeque<Number>) {
+    for (document, of) in documents {
+        if of.goes_on() {
+            running.push_back(*document);
+        }
+        say_moves(*document, of);
+    }
+}
+
 /// Runs the documents within `most` bytes of memory.
 fn solves(
     ears: &mut Ears,
@@ -180,7 +201,8 @@ fn solves(
     let mut requests = Requests::new(files.clone());
     loop {
         let is_painted = documents.values().any(Document::is_painted);
-        let next = ears.next(running.is_empty() && !is_painted);
+        let done = documents.values().map(|of| of.done).sum();
+        let next = ears.next(running.is_empty() && !is_painted, done);
         let next = match next {
             Some(Hears::Zone(message)) => Some(message),
             Some(Hears::Looks(document, is_on)) => {
@@ -191,6 +213,11 @@ fn solves(
                     running.push_back(page);
                 }
                 say_moves(page, of);
+                continue;
+            }
+            Some(Hears::Font(file, bytes)) => {
+                faces.table().came(file.0, bytes.map(Into::into));
+                go_on(&mut documents, &mut running);
                 continue;
             }
             None => None,
@@ -406,12 +433,7 @@ fn solves(
             }
             Some(message) => {
                 let Some(message) = faces::hear(&mut faces.table(), message) else {
-                    for (document, of) in &mut documents {
-                        if of.goes_on() {
-                            running.push_back(*document);
-                        }
-                        say_moves(*document, of);
-                    }
+                    go_on(&mut documents, &mut running);
                     continue;
                 };
                 if let Some((document, number, news)) = requests.hear(message, &say) {
@@ -447,7 +469,7 @@ fn solves(
                 };
                 let of = documents.get_mut(&document).expect("it was committed");
                 let quantum = if of.is_visits() { VISITS } else { QUANTUM };
-                let time = ears.time(of);
+                let time = ears.time(of.time(), done);
                 let waits = of.turn((quantum, time), &mut |said| say(&said.of(document)));
                 asks_drawn(&requests, document, of, draw);
                 // Each request behind what the page did before it: a cookie that it set, or an address that it took.
@@ -530,7 +552,7 @@ pub fn runs_again(heard: Vec<u8>, says: Says) -> ! {
     std::thread::spawn(move || drawn.iter().for_each(drop::<Draws>));
     let faces = Shared::default();
     let files = Arc::new(Files::new(true, faces.clone()));
-    let mut ears = Ears::Again(heard, 0);
+    let mut ears = Ears::Again(heard::Again::new(heard));
     solves(&mut ears, Some(&tell), (&files, &faces), u64::MAX)
 }
 

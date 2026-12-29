@@ -3,7 +3,6 @@
 //! that says so. A value that comes later than the record is told behind it.
 
 use crate::fact::{Asks, Fact, Step};
-use crate::literals::{Literals, Spelled};
 use crate::record::{
     self, Better, Body, Entry, Hole, Kind, Node, Record, Run, Runs, Stands, Value, Why, Wired,
 };
@@ -60,7 +59,6 @@ pub(crate) struct Examples {
     /// What the addresses of the run name many of, each as one, and the holes behind a word that may be such a thing.
     things: HashSet<String>,
     behind: HashMap<String, Vec<(u32, Hole, At)>>,
-    pub literals: Literals,
     /// The parts of records of which a better one was told.
     told: HashSet<(u32, u32)>,
     /// Those of which the request was told that lists its identifiers.
@@ -459,58 +457,6 @@ fn path_of(address: &Runs) -> Option<(String, Runs)> {
     Some((path[behind + at..].to_owned(), query.unwrap_or_default()))
 }
 
-/// Of each run of a member's value the names of the members that stand beside it, and its own: in the query, in a form, or in an object of JSON.
-fn beside(record: &Record, query: &Runs) -> HashMap<u32, Rc<[String]>> {
-    let mut all = HashMap::new();
-    let names = |entries: &[Entry]| -> Rc<[String]> {
-        entries.iter().filter_map(|of| whole(&of.name)).collect()
-    };
-    let mut at = (record.method.len() + record.address.len()) as u32;
-    let of_query = names(&structure::fields_of(query));
-    if !of_query.is_empty() {
-        all.extend((record.method.len() as u32..at).map(|i| (i, of_query.clone())));
-    }
-    let headers = record.headers.iter().map(|(_, runs)| runs.len() as u32);
-    at += headers.sum::<u32>();
-    match &record.body {
-        Some(Body::Form { entries, .. }) => {
-            let of = names(entries);
-            all.extend((at..record.runs().len() as u32).map(|i| (i, of.clone())));
-        }
-        Some(Body::Json { nodes, .. }) => {
-            // The nodes right in each container, by its place.
-            let mut held: HashMap<usize, Vec<String>> = HashMap::new();
-            let mut open: Vec<usize> = Vec::new();
-            let mut runs = Vec::new();
-            for (i, node) in nodes.iter().enumerate() {
-                open.truncate(node.depth as usize);
-                let name = node.name.as_ref();
-                at += name.map_or(0, |name| name.len() as u32);
-                if let (Some(name), Some(holder)) = (name.and_then(whole), open.last()) {
-                    held.entry(*holder).or_default().push(name);
-                    if let Value::Leaf { runs: of, .. } = &node.value {
-                        runs.extend((at..at + of.len() as u32).map(|i| (i, *holder)));
-                    }
-                }
-                if let Value::Leaf { runs: of, .. } = &node.value {
-                    at += of.len() as u32;
-                }
-                open.push(i);
-            }
-            let held: HashMap<usize, Rc<[String]>> = held
-                .into_iter()
-                .map(|(at, names)| (at, names.into()))
-                .collect();
-            all.extend(
-                runs.into_iter()
-                    .map(|(i, holder)| (i, held[&holder].clone())),
-            );
-        }
-        _ => {}
-    }
-    all
-}
-
 /// Whether a value says something that another request may have in its place.
 fn is_value((kind, text): &(Kind, String)) -> bool {
     !matches!(
@@ -700,7 +646,6 @@ impl Examples {
     /// records that were said before. `knows`: what the path knows of a run. `learns`: whether it does the second.
     pub fn says(
         &mut self,
-        store: &Store,
         record: &mut Record,
         knows: impl Fn(&Run) -> Knows,
         learns: bool,
@@ -713,14 +658,13 @@ impl Examples {
         );
         let (path, query) = path_of(&record.address).unwrap_or_default();
         let is_bare = record.are_bare();
-        let beside = beside(record, &query);
         let mut holes = Vec::new();
         let in_address = record.method.len() + record.address.len();
         for (i, (run, at)) in runs.iter().zip(&places).enumerate() {
             if run.text.is_some() {
                 continue;
             }
-            let mut of = knows(run);
+            let of = knows(run);
             let is_text = !is_bare[i];
             let is_query =
                 matches!(at, At::Member(_)) && (record.method.len()..in_address).contains(&i);
@@ -741,20 +685,6 @@ impl Examples {
             if let Some((value, said)) = known {
                 holes.push(hole.with(&value, said));
                 continue;
-            }
-            // An object of the code says nothing of what stands in an address: it is of another thing.
-            let is_in_body = i >= in_address;
-            if let (At::Member(name), Some(beside)) = (at, beside.get(&(i as u32)))
-                && of.asked.is_none()
-                && is_in_body
-            {
-                match self.literals.find(store, name, beside) {
-                    Some(Spelled::Value(kind, text, said)) => {
-                        of.asked = Some((kind, text, Why::Page(said)));
-                    }
-                    Some(Spelled::Sort(sort)) => of.sort = of.sort.or(Some(sort)),
-                    None => {}
-                }
             }
             let is_named = matches!(of.sort, None | Some(Sort::Text | Sort::Number));
             let thing = thing(at, of.called.as_deref(), &path);

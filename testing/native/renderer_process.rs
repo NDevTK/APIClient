@@ -25,6 +25,7 @@ use apiclient_messages::{
 };
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
+use apiclient_sandbox::read_only::ReadOnlyMemory;
 use apiclient_sandbox::region::Region;
 use apiclient_sandbox::{
     Channel, END_GRACE, Exit, Priority, Role, Sandboxed, Spec, abort_exit, available, channel,
@@ -35,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 const RENDERER: &str = env!("CARGO_BIN_EXE_apiclient-renderer-process");
@@ -140,7 +141,10 @@ impl Heard {
                 });
                 self.renderer.say(&ToRenderer::Face { ask: *ask, font });
             }
-            Event::Said(ToHost::AskFont { file }) => self.renderer.font(*file, AHEM),
+            Event::Said(ToHost::AskFont { file }) => {
+                let ahem = ReadOnlyMemory::of(AHEM).expect("memory");
+                self.renderer.font(*file, Some(Arc::new(ahem)));
+            }
             _ => return false,
         }
         true
@@ -824,6 +828,7 @@ fn a_visit_finds_what_another_left() {
         stands: Disposition::Front,
         popup: None,
         other: None,
+        is_of_link: false,
     };
     let expected = [
         Did::Cookie {
@@ -878,6 +883,7 @@ fn a_visit_finds_what_another_left() {
             owner: Owner::NONE,
             is_hidden: false,
             is_popup: false,
+            is_full: false,
         },
         referrer: text("https://b.test/"),
         cookies: List::new(vec![text("c=1; Path=/")]).expect("short"),

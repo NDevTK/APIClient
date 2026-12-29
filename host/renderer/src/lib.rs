@@ -11,14 +11,16 @@ pub use conversation::{Broken, Conversation, Heard};
 use requests::is_first_of_worker;
 pub use requests::{Answer, Asked, Comes, Reply};
 
-use apiclient_messages::fonts::File;
+use apiclient_messages::fonts::{File, Shared};
 use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::{Compose, Long};
 use apiclient_messages::visit::{Clip, Content, Goes, Input, Opens, Size, Stores, Window};
 use apiclient_messages::windows::{Navigable, Posted};
 use apiclient_messages::{Bytes, Document, Paths, Request, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
+use apiclient_sandbox::read_only::ReadOnlyMemory;
 use apiclient_sandbox::region::Region;
+use apiclient_sandbox::socket::HandOff;
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
 use std::ffi::OsStr;
 use std::path::Path;
@@ -56,6 +58,8 @@ pub struct Renderer {
     last: u32,
     paths: Paths,
     memory: Option<Arc<Region>>,
+    /// The machine's fonts that it has, each once in memory as long as any renderer has it.
+    fonts: Vec<Arc<ReadOnlyMemory>>,
 }
 
 impl Renderer {
@@ -96,6 +100,7 @@ impl Renderer {
             last: 0,
             paths,
             memory: memory.map(Arc::new),
+            fonts: Vec::new(),
         })
     }
 
@@ -116,13 +121,21 @@ impl Renderer {
     }
 
     pub fn say(&mut self, message: &ToRenderer) {
+        self.says(message, None);
+    }
+
+    /// Says it, with what goes beside it.
+    fn says(&mut self, message: &ToRenderer, beside: Option<HandOff>) {
         self.conversation.say(message);
         if self.is_broken {
             return;
         }
         let bytes = frame(message);
         let size = bytes.len();
-        self.peer.send(bytes);
+        match beside {
+            Some(beside) => self.peer.send_handing(bytes, beside),
+            None => self.peer.send(bytes),
+        }
         self.unread.adds(message, size, Instant::now());
         self.unread();
     }
@@ -248,12 +261,22 @@ impl Renderer {
     }
 
     /// Gives the bytes of a font file that it asked for, none of one that is there no more.
-    pub fn font(&mut self, file: File, bytes: &[u8]) {
-        self.pieces(bytes, |bytes, last| ToRenderer::FontBytes {
-            file,
-            bytes,
-            last,
-        });
+    pub fn font(&mut self, file: File, bytes: Option<Arc<ReadOnlyMemory>>) {
+        let handed = bytes.map(|of| (self.peer.hand_memory(&of), of));
+        let (beside, bytes) = match handed {
+            None => (None, None),
+            // Its process has ended, of which the pump tells.
+            Some((Err(_), _)) => return,
+            Some((Ok(beside), of)) => {
+                let shared = Shared {
+                    length: u32::try_from(of.len()).expect("a font, whose places have 32 bits"),
+                    handle: Bytes::new(&beside.bytes[..]).expect("a handle has 8 bytes at most"),
+                };
+                self.fonts.push(of);
+                (Some(beside), Some(shared))
+            }
+        };
+        self.says(&ToRenderer::FontBytes { file, bytes }, beside);
     }
 
     /// Has a page of the browser's own hold this, so many milliseconds after it began.

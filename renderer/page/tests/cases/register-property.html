@@ -1,0 +1,23 @@
+<!DOCTYPE html><div id=a><b id=b>x</b></div>
+<script>/*print*/
+const t = (d) => { try { print(JSON.stringify(d), "=>", CSS.registerProperty(d)); } catch (e) { print(JSON.stringify(d), "=>", e.name, e.message, e instanceof DOMException); } };
+try { CSS.registerProperty(); } catch (e) { print(e.name, e.message); }
+const of = (name, inherits, syntax, initialValue) => t({ name, inherits, syntax, initialValue });
+t(1); t(null); t({}); t({ name: "--a" }); t({ inherits: true }); of("a", true); of("--", true); of("--a", true); of("--a", true); of("a", true, "<x>"); of("--b", true, "<x>"); of("--b", true, ""); of("--b", true, "<length>");
+for (const v of ["2em", "red", "var(--a)", "inherit", ""]) of("--b", true, "<length>", v);
+for (const v of ["var(--a)", ")", "a;b", "a!b", "initial", "env(x)", "calc(1em)"]) of("--b" + v.length, true, "*", v);
+of("--c", true, "*", "rgb(1"); of("--f", true, "*", ""); of("--g", false, "<length>", "10px"); of("--h", true, "<color>", "red"); of("--i", true, "<custom-ident>", "inherit"); of("--j k", true); of("--n", 0, "<number>|auto", " 7 "); of("--t", true, "<transform-list>", "translateX(1px) scale(2)");
+print(typeof CSS.registerProperty, CSS.registerProperty.length, document.styleSheets.length, JSON.stringify(Object.getOwnPropertyDescriptor(CSS, "registerProperty")));
+const order = []; try { CSS.registerProperty(new Proxy({ name: "--o", inherits: 1 }, { get(o, k) { order.push(k); return o[k]; } })); } catch (e) { print(e.message); } print(order.join());
+// What a registered one comes to, whether it is inherited, and by what it goes.
+const v = (e, ...n) => n.map((n) => getComputedStyle(e).getPropertyValue(n)).join("|"), say = (...n) => print(v(a, ...n), "/", v(b, ...n));
+say("--g", "--h", "--n", "--c", "--f", "--j k"); a.style.cssText = "font-size:20px;--g:2em;--h:rgb(1 2 3 / 50%);--n:auto"; say("--g", "--h", "--n"); a.style.setProperty("--g", "blue"); a.style.setProperty("--n", "x"); say("--g", "--h", "--n");
+// It goes before a sheet's, whatever comes later.
+const s = document.createElement("style"); s.textContent = "@property --g{syntax:'*';inherits:true} @property --s{syntax:'<length>';inherits:false;initial-value:3px} #a{--g:1em;--s:1em;--late:1em;width:var(--late)}"; document.head.append(s);
+say("--g", "--s", "--late"); of("--late", false, "<length>", "5px"); say("--late"); print(getComputedStyle(b).width === "auto", getComputedStyle(a).width); of("--s", true, "<length>", "4px"); say("--s"); s.remove(); say("--g", "--s", "--late");
+// It is animated by its type, and one that is not registered by steps.
+const at = (name, from, to, ...o) => { const n = a.animate([{ [name]: from }, { [name]: to }], { duration: 100, ...o[0] }); n.pause(); n.currentTime = 25; const r = v(a, name); n.cancel(); return r; };
+print(at("--g", "0px", "100px"), at("--h", "black", "white"), at("--n", "0", "8"), at("--t", "translateX(0px)", "translateX(40px)"), at("--u", "0px", "100px"));
+print(at("--g", "0px", "100px", { easing: "linear(0, 1 50%, 0)" }), at("--g", "0px", "100px", { easing: "linear(0 0% 40%, 1)" }), at("--g", "0px", "100px", { easing: "linear(0, 0.2, 1)" }), CSS.supports("transition-timing-function", "linear(0, 1)"));
+const f = document.createElement("iframe"); document.body.append(f); f.contentWindow.CSS.registerProperty({ name: "--g", inherits: true }); print("another document has its own");
+</script>

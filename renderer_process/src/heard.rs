@@ -1,116 +1,163 @@
 //! What the thread of the documents hears, by which alone a visit goes one way and not another: the messages of the zone, the word of the
 //! thread that draws, and the time. A program that counts keeps it, and runs the same visit again with nobody around it:
-//! testing/native/heard_renderer.rs.
+//! testing/native/heard_renderer.rs. Each word is kept with how much work was done and how many messages were said before it, and is heard
+//! again no sooner than both are so, which holds for a program that takes other turns than the one that kept it.
 
-use crate::{Document, Hears};
+use crate::Hears;
+use apiclient_messages::fonts::File;
 use apiclient_messages::{Document as Number, Reader, ToRenderer, frame};
+use std::cell::Cell;
 use std::sync::mpsc::Receiver;
 
 /// Takes the next bytes of what is heard.
 pub type Keeps = fn(&[u8]);
 
-const NOTHING: u8 = 0;
-const ZONE: u8 = 1;
-const LOOKS: u8 = 2;
-const TIME: u8 = 3;
+const ZONE: u64 = 0;
+const LOOKS: u64 = 1;
+const TIME: u64 = 2;
+const FONT: u64 = 3;
+
+thread_local! {
+    /// How many messages this thread said.
+    static SAID: Cell<u64> = const { Cell::new(0) };
+}
+
+pub fn says_one() {
+    SAID.set(SAID.get() + 1);
+}
 
 /// Where it comes from.
 pub enum Ears {
     Now(Receiver<Hears>, Option<Keeps>),
-    /// What was kept, and how much of it was heard again.
-    Again(Vec<u8>, usize),
+    Again(Again),
+}
+
+/// What was kept, and how much of it was heard again.
+pub struct Again {
+    all: Vec<u8>,
+    at: usize,
+    /// The last time of it.
+    time: Option<f64>,
 }
 
 impl Ears {
-    /// The next word, for which it waits where the documents have nothing to do.
-    pub fn next(&mut self, waits: bool) -> Option<Hears> {
+    /// The next word, for which it waits where the documents have nothing to do. `done`: how much work they did.
+    pub fn next(&mut self, waits: bool, done: u64) -> Option<Hears> {
         let (from, keeps) = match self {
-            Ears::Again(..) => return self.next_again(waits),
+            Ears::Again(again) => return again.next(waits, done),
             Ears::Now(from, keeps) => (from, keeps),
         };
         let next = match waits {
             true => Some(from.recv().expect("the listener ends the process")),
             false => from.try_recv().ok(),
         };
-        if let Some(keeps) = keeps {
-            match &next {
-                None => keeps(&[NOTHING]),
-                Some(Hears::Zone(message)) => {
-                    keeps(&[ZONE]);
-                    keeps(&frame(message));
+        if let Some((keeps, next)) = keeps.zip(next.as_ref()) {
+            let (kind, word) = match next {
+                Hears::Zone(message) => (ZONE, frame(message)),
+                Hears::Font(file, bytes) => {
+                    let head = [file.0, u32::from(bytes.is_some())].map(u32::to_le_bytes);
+                    (FONT, [&*head.concat(), bytes.unwrap_or_default()].concat())
                 }
-                Some(Hears::Looks(document, is_on)) => {
-                    keeps(&[LOOKS, u8::from(*is_on)]);
-                    keeps(&document.0.to_le_bytes());
+                Hears::Looks(document, is_on) => {
+                    let word = [document.0, u32::from(*is_on)].map(u32::to_le_bytes);
+                    (LOOKS, word.concat())
                 }
-            }
+            };
+            put(keeps, (kind, done), &word);
         }
         next
     }
 
-    fn next_again(&mut self, waits: bool) -> Option<Hears> {
-        loop {
-            let [kind] = self.taken();
-            match kind {
-                NOTHING if waits => {}
-                NOTHING => return None,
-                ZONE => {
-                    let length: [u8; 4] = self.taken();
-                    let own = self.piece(u32::from_le_bytes(length) as usize).to_vec();
-                    let mut reader = Reader::default();
-                    reader.push(&length);
-                    reader.push(&own);
-                    let message: Option<ToRenderer> = reader.take().expect("it was one");
-                    return Some(Hears::Zone(message.expect("it is whole")));
-                }
-                LOOKS => {
-                    let [is_on] = self.taken();
-                    let document = Number(u32::from_le_bytes(self.taken()));
-                    return Some(Hears::Looks(document, is_on == 1));
-                }
-                // This program takes another number of turns than the one that kept it.
-                TIME => {
-                    self.taken::<8>();
-                }
-                kind => panic!("{kind} is none of what is kept"),
-            }
-        }
-    }
-
-    /// How many milliseconds old the page of a document is, by the person's clock.
-    pub fn time(&mut self, of: &Document<'_>) -> Option<f64> {
-        let now = of.time()?;
+    /// The time, of which `now` is that on this machine's clock.
+    pub fn time(&mut self, now: Option<f64>, done: u64) -> Option<f64> {
         match self {
-            Ears::Now(_, keeps) => {
-                if let Some(keeps) = keeps {
-                    keeps(&[TIME]);
-                    keeps(&now.to_le_bytes());
-                }
-                Some(now)
+            Ears::Again(again) => {
+                again.time_at(done);
+                now.and(again.time)
             }
-            Ears::Again(all, at) if all.get(*at) == Some(&TIME) => {
-                *at += 1;
-                Some(f64::from_le_bytes(self.taken()))
+            Ears::Now(_, None) => now,
+            Ears::Now(_, Some(keeps)) => {
+                let time = now?;
+                put(*keeps, (TIME, done), &time.to_le_bytes());
+                now
             }
-            // It stands until the next one.
-            Ears::Again(..) => None,
+        }
+    }
+}
+
+fn put(keeps: Keeps, (kind, done): (u64, u64), word: &[u8]) {
+    let head = [kind, done, SAID.get(), word.len() as u64];
+    keeps(&head.map(u64::to_le_bytes).concat());
+    keeps(word);
+}
+
+/// Two numbers, and what is behind them.
+fn two(word: &[u8]) -> ([u32; 2], &[u8]) {
+    let (head, rest) = word.split_at(8);
+    let (head, _) = head.as_chunks::<4>();
+    ([head[0], head[1]].map(u32::from_le_bytes), rest)
+}
+
+impl Again {
+    pub fn new(all: Vec<u8>) -> Again {
+        Again {
+            all,
+            at: 0,
+            time: None,
         }
     }
 
-    fn taken<const N: usize>(&mut self) -> [u8; N] {
-        *self.piece(N).as_array().expect("as many as were asked for")
-    }
-
-    /// The next bytes of what was kept, behind which this program ends.
-    fn piece(&mut self, length: usize) -> &[u8] {
-        let Ears::Again(all, at) = self else {
-            unreachable!("only what was kept is taken");
+    /// The next of what was kept, with its kind, and what was done and said before it. This program ends behind the last.
+    fn first(&self) -> ([u64; 3], &[u8]) {
+        let Some((head, rest)) = self.all[self.at..].split_at_checked(32) else {
+            std::process::exit(0);
         };
-        let from = *at;
-        *at += length;
-        match all.get(from..*at) {
-            Some(piece) => piece,
-            None => std::process::exit(0),
+        let (head, _) = head.as_chunks::<8>();
+        let [kind, done, said, length] = [0, 1, 2, 3].map(|at: usize| u64::from_le_bytes(head[at]));
+        ([kind, done, said], &rest[..length as usize])
+    }
+
+    fn passes(&mut self) {
+        self.at += 32 + self.first().1.len();
+    }
+
+    /// Takes the times up to this work.
+    fn time_at(&mut self, done: u64) {
+        while let ([TIME, was, _], word) = self.first()
+            && was <= done
+        {
+            let time = word.as_array().expect("eight bytes");
+            self.time = Some(f64::from_le_bytes(*time));
+            self.passes();
         }
+    }
+
+    fn next(&mut self, waits: bool, done: u64) -> Option<Hears> {
+        self.time_at(if waits { u64::MAX } else { done });
+        let ([kind, was, said], word) = self.first();
+        if !waits && (kind == TIME || was > done || said > SAID.get()) {
+            return None;
+        }
+        let word = match kind {
+            ZONE => {
+                let mut reader = Reader::default();
+                reader.push(word);
+                let message: Option<ToRenderer> = reader.take().expect("it was one");
+                Hears::Zone(message.expect("it is whole"))
+            }
+            FONT => {
+                let ([file, is_there], bytes) = two(word);
+                // The process has it to its end, as it has the machine's.
+                let bytes = (is_there != 0).then(|| &*bytes.to_vec().leak());
+                Hears::Font(File(file), bytes)
+            }
+            LOOKS => {
+                let ([document, is_on], _) = two(word);
+                Hears::Looks(Number(document), is_on != 0)
+            }
+            kind => panic!("{kind} is none of what is kept"),
+        };
+        self.passes();
+        Some(word)
     }
 }

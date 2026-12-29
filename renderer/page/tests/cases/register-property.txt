@@ -1,0 +1,50 @@
+# Google Chrome for Testing 159.0.8154.112
+TypeError Failed to execute 'registerProperty' on 'CSS': 1 argument required, but only 0 present.
+1 => TypeError Failed to execute 'registerProperty' on 'CSS': The provided value is not of type 'PropertyDefinition'. false
+null => TypeError Failed to execute 'registerProperty' on 'CSS': The provided value is not of type 'PropertyDefinition'. false
+{} => TypeError Failed to execute 'registerProperty' on 'CSS': Failed to read the 'inherits' property from 'PropertyDefinition': Required member is undefined. false
+{"name":"--a"} => TypeError Failed to execute 'registerProperty' on 'CSS': Failed to read the 'inherits' property from 'PropertyDefinition': Required member is undefined. false
+{"inherits":true} => TypeError Failed to execute 'registerProperty' on 'CSS': Failed to read the 'name' property from 'PropertyDefinition': Required member is undefined. false
+{"name":"a","inherits":true} => SyntaxError Failed to execute 'registerProperty' on 'CSS': Custom property names must start with '--'. true
+{"name":"--","inherits":true} => SyntaxError Failed to execute 'registerProperty' on 'CSS': Custom property names must start with '--'. true
+{"name":"--a","inherits":true} => undefined
+{"name":"--a","inherits":true} => InvalidModificationError Failed to execute 'registerProperty' on 'CSS': The name provided has already been registered. true
+{"name":"a","inherits":true,"syntax":"<x>"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': Custom property names must start with '--'. true
+{"name":"--b","inherits":true,"syntax":"<x>"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The syntax provided is not a valid custom property syntax. true
+{"name":"--b","inherits":true,"syntax":""} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The syntax provided is not a valid custom property syntax. true
+{"name":"--b","inherits":true,"syntax":"<length>"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': An initial value must be provided if the syntax is not '*' true
+{"name":"--b","inherits":true,"syntax":"<length>","initialValue":"2em"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided is not computationally independent. true
+{"name":"--b","inherits":true,"syntax":"<length>","initialValue":"red"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided does not parse for the given syntax. true
+{"name":"--b","inherits":true,"syntax":"<length>","initialValue":"var(--a)"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided does not parse for the given syntax. true
+{"name":"--b","inherits":true,"syntax":"<length>","initialValue":"inherit"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided does not parse for the given syntax. true
+{"name":"--b","inherits":true,"syntax":"<length>","initialValue":""} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided does not parse for the given syntax. true
+{"name":"--b8","inherits":true,"syntax":"*","initialValue":"var(--a)"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided is not computationally independent. true
+{"name":"--b1","inherits":true,"syntax":"*","initialValue":")"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided does not parse for the given syntax. true
+{"name":"--b3","inherits":true,"syntax":"*","initialValue":"a;b"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided does not parse for the given syntax. true
+{"name":"--b3","inherits":true,"syntax":"*","initialValue":"a!b"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided does not parse for the given syntax. true
+{"name":"--b7","inherits":true,"syntax":"*","initialValue":"initial"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided does not parse for the given syntax. true
+{"name":"--b6","inherits":true,"syntax":"*","initialValue":"env(x)"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided is not computationally independent. true
+{"name":"--b9","inherits":true,"syntax":"*","initialValue":"calc(1em)"} => undefined
+{"name":"--c","inherits":true,"syntax":"*","initialValue":"rgb(1"} => undefined
+{"name":"--f","inherits":true,"syntax":"*","initialValue":""} => undefined
+{"name":"--g","inherits":false,"syntax":"<length>","initialValue":"10px"} => undefined
+{"name":"--h","inherits":true,"syntax":"<color>","initialValue":"red"} => undefined
+{"name":"--i","inherits":true,"syntax":"<custom-ident>","initialValue":"inherit"} => SyntaxError Failed to execute 'registerProperty' on 'CSS': The initial value provided does not parse for the given syntax. true
+{"name":"--j k","inherits":true} => undefined
+{"name":"--n","inherits":0,"syntax":"<number>|auto","initialValue":" 7 "} => undefined
+{"name":"--t","inherits":true,"syntax":"<transform-list>","initialValue":"translateX(1px) scale(2)"} => undefined
+function 1 0 {"writable":true,"enumerable":true,"configurable":true}
+inherits,initialValue,name,syntax
+10px|rgb(255, 0, 0)|7|rgb(1|| / 10px|rgb(255, 0, 0)|7|rgb(1||
+40px|rgba(1, 2, 3, 0.5)|auto / 10px|rgba(1, 2, 3, 0.5)|7
+10px|rgba(1, 2, 3, 0.5)|7 / 10px|rgba(1, 2, 3, 0.5)|7
+10px|20px|1em / 10px|3px|1em
+{"name":"--late","inherits":false,"syntax":"<length>","initialValue":"5px"} => undefined
+20px / 5px
+true 20px
+{"name":"--s","inherits":true,"syntax":"<length>","initialValue":"4px"} => undefined
+20px / 20px
+10px|4px|5px / 10px|4px|5px
+25px rgb(64, 64, 64) 2 translateX(10px) 0px
+50px 0px 10px true
+another document has its own

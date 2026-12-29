@@ -25,7 +25,7 @@ fn answer(table: &mut FaceTable, ask: &Ask) {
     };
     match ask {
         Ask::Question(number, _) => table.answered(*number, Some(OWN)),
-        Ask::File(file) => table.came(*file, AHEM, true),
+        Ask::File(file) => table.came(*file, Some(AHEM.into())),
     }
 }
 

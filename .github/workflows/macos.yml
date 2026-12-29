@@ -1,0 +1,73 @@
+# A page that the browser's own programs open on macOS, under that system's sandbox, whose renderers end where their profile lacks what they do.
+# tools/ghtest.mjs starts it beside the tests of what main holds, and for a lane by its asking (`--macos`). Macs are few and a run may get
+# none, so it is a workflow of its own that nothing waits for. The name of its job `verdict` says what came of it, with a run that no Mac saw
+# through apart from one that is red.
+name: macos
+run-name: "macos ${{ inputs.ref }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision to open a page with (branch, tag or full SHA)"
+        required: true
+        default: main
+
+# The same revision is not run twice at once.
+concurrency:
+  group: macos-${{ inputs.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  page:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    outputs:
+      came_to: ${{ steps.page.outcome }}
+      built: ${{ steps.build.outcome }}
+    # As tests.yml: cargo judges a kept build by its files' content, and these programs reach nobody.
+    env:
+      RUSTC_BOOTSTRAP: 1
+      CARGO_UNSTABLE_CHECKSUM_FRESHNESS: true
+      CARGO_BUILD_FINGERPRINT: content
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      # As in programs.yml: written once for a lock file.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: programs-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: programs-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Build
+        id: build
+        run: node tools/host_build.mjs dev
+      - name: A page and its solver
+        id: page
+        run: node testing/page_alone_native.mjs --host out/apiclient-host
+
+  verdict:
+    needs: page
+    if: always()
+    name: >-
+      ${{ needs.page.result == 'success' && 'a page stands on macOS'
+      || contains(fromJSON('["failure", "cancelled"]'), needs.page.outputs.came_to) && 'no page stands on macOS'
+      || needs.page.outputs.built == 'failure' && 'it does not build on macOS'
+      || 'not run, no Mac saw it through' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Red for what the programs do alone.
+      - name: Verdict
+        env:
+          IS_RED: ${{ contains(fromJSON('["failure", "cancelled"]'), needs.page.outputs.came_to) || needs.page.outputs.built == 'failure' }}
+        run: '[ "$IS_RED" = false ]'
