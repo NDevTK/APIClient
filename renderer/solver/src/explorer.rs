@@ -804,6 +804,76 @@ impl<'s> Explorer<'s> {
                 || renderer_heap::taken().saturating_sub(self.heap.taken()) > self.beside)
     }
 
+    pub fn weigh(&mut self) {
+        use renderer_heap::Kinds;
+        let heap = self.heap.clone();
+        let mut kinds = Kinds::default();
+        let mut before: std::collections::BTreeMap<u8, usize> = Default::default();
+        let mut say = |name: &str, count: usize, kinds: &Kinds| {
+            let mut all: Vec<(usize, u8)> = kinds.bytes.iter().map(|(kind, bytes)| (bytes - before.get(kind).unwrap_or(&0), *kind)).filter(|of| of.0 > 0).collect();
+            all.sort_unstable_by(|a, b| b.cmp(a));
+            let total: usize = all.iter().map(|of| of.0).sum();
+            let said: Vec<String> = all.iter().take(14).map(|(bytes, kind)| format!("{kind}:{:.1}", *bytes as f64 / 1e6)).collect();
+            eprintln!("WEIGH {name}: {count} worlds, {:.1} MB more: {}", total as f64 / 1e6, said.join(" "));
+            before = kinds.bytes.clone();
+        };
+        fn way<'a>(of: &'a Way, seen: &mut std::collections::HashSet<*const crate::sources::Read>, show: &mut dyn FnMut(&Root)) {
+            for source in of.sources.iter() {
+                if seen.insert(Rc::as_ptr(&source.read)) && let Some(root) = &*source.read.root.borrow() { show(root); }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        eprintln!("WEIGH all {:.1} MB, heap {:.1} MB", renderer_heap::taken() as f64 / 1e6, heap.taken() as f64 / 1e6);
+        let first = self.first.iter().chain(self.empty.iter());
+        for root in first { kinds.add(&heap, root); }
+        say("first", 1, &kinds);
+        let mut count = 0;
+        let mut ways: Vec<Way> = Vec::new();
+        let visit = self.visit.iter_mut().map(|path| &mut **path);
+        for path in visit { if let Some(root) = &path.stand.root { count += 1; kinds.add(&heap, root); } ways.push(path.stand.way.clone()); }
+        say("visit", count, &kinds); count = 0;
+        for path in self.kept.paths() { if let Some(root) = &path.stand.root { count += 1; kinds.add(&heap, root); } ways.push(path.stand.way.clone()); }
+        say("kept", count, &kinds); count = 0;
+        for path in self.network.paths() { if let Some(root) = &path.stand.root { count += 1; kinds.add(&heap, root); } ways.push(path.stand.way.clone()); }
+        say("rest for replies", count, &kinds); count = 0;
+        let [mut worlds, mut sides, mut seeks, mut attacks] = [0; 4];
+        for item in self.queue.items() {
+            match item {
+                Item::World(path) => { worlds += 1; if let Some(root) = &path.stand.root { count += 1; kinds.add(&heap, root); } ways.push(path.stand.way.clone()); }
+                Item::Side(side) => { sides += 1; ways.push((*side.from).clone()); }
+                Item::Seek(seek) => { seeks += 1; ways.push((*seek.of).clone()); }
+                Item::Attack(_) => attacks += 1,
+            }
+        }
+        say("queue worlds", count, &kinds); count = 0;
+        eprintln!("WEIGH queue has {worlds} worlds, {sides} sides, {seeks} seeks, {attacks} attacks");
+        for item in self.queue.items() { if let Item::Side(side) = item && let Some(root) = &side.root { count += 1; kinds.add(&heap, root); } }
+        say("queue sides", count, &kinds); count = 0;
+        for item in self.queue.items() { if let Item::Seek(seek) = item && let Some(arm) = &seek.aim.arm && let Some(root) = &arm.stand.root { count += 1; kinds.add(&heap, root); } }
+        say("arms of seeks", count, &kinds); count = 0;
+        for base in self.uncalled.bases.iter() { if let Some(root) = &base.stand.root { count += 1; kinds.add(&heap, root); } ways.push(base.stand.way.clone()); }
+        for base in self.uncalled.in_place.bases() { if let Some(root) = &base.stand.root { count += 1; kinds.add(&heap, root); } }
+        say("bases of calls", count, &kinds); count = 0;
+        for of in &ways { way(of, &mut seen, &mut |root| { count += 1; kinds.add(&heap, root); }); }
+        say("reads of sources", count, &kinds);
+        drop(ways);
+        let taken = || renderer_heap::taken() as f64 / 1e6;
+        let mut last = taken();
+        let mut step = |name: &str| { heap.trim(); let now = taken(); eprintln!("WEIGH gone with {name}: {:.1} MB", last - now); last = now; };
+        self.queue.let_go(&mut || false); step("the worlds of the queue");
+        for base in self.uncalled.bases.iter_mut() { base.stand.let_go(); } 
+        for base in self.uncalled.in_place.bases() { base.stand.let_go(); }
+        step("the bases");
+        for path in self.network.paths() { path.stand.let_go(); }
+        for path in self.kept.paths() { path.stand.let_go(); }
+        for path in self.visit.iter_mut() { path.stand.let_go(); }
+        step("the rest of the worlds");
+        self.queue = Default::default(); step("the queue itself");
+        self.network.forget_all(); step("the requests and replies");
+        self.uncalled = Default::default(); step("the calls");
+        eprintln!("WEIGH left {:.1} MB", taken());
+    }
+
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
         if self.is_full() {

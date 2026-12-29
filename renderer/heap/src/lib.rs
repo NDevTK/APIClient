@@ -20,7 +20,7 @@ mod table;
 mod value;
 mod world;
 
-pub use census::Census;
+pub use census::{Census, Kinds};
 pub use counting::{Counting, taken};
 pub use derived::Derived;
 pub use list::{Cells, Item, List};

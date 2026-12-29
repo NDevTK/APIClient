@@ -782,6 +782,10 @@ impl Queue {
         }
     }
 
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        self.lanes.values().flat_map(|lane| lane.waiting.values())
+    }
+
     /// Lets the worlds go of those that wait, the ones with the most acts and the youngest first, until there is room.
     pub fn let_go(&mut self, mut has_room: impl FnMut() -> bool) -> bool {
         for lane in self.lanes.values_mut().rev() {
