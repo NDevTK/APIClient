@@ -7,7 +7,7 @@
 //!
 //!   cargo test --workspace --test changed_words -- [--seed <number>] [--seconds <number>] [--changes <changes>]
 //!
-//! With `--changes` what the server and the test see of the one run is shown.
+//! A page with no change comes first, and has to come to the end of its script. With `--changes` what the server and the test see of the one run is shown.
 
 // The others that use it need more of it.
 #[allow(dead_code)]
@@ -30,6 +30,7 @@ use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_s
 use apiclient_sandbox::Channel;
 use hosts::{Asked, Chance, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
 use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -698,8 +699,17 @@ fn server(changes: &str, asked: &Asked) -> Sends {
     }
 }
 
-/// Runs a host at a page of these changes, of which the seed says the kind. Why it ended, where it is not well.
-fn run(programs: &Programs, name: &str, changes: &Changes, seed: u64) -> Result<(), String> {
+/// How far a page came.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Came {
+    /// No script of its own ran.
+    Nowhere,
+    ToItsScript,
+    ToItsEnd,
+}
+
+/// Runs a host at a page of these changes, of which the seed says the kind. Why the host ended, where it is not well.
+fn run(programs: &Programs, name: &str, changes: &Changes, seed: u64) -> Result<Came, String> {
     let written = changes.written();
     let answers: Server = Arc::new(move |asked: &Asked| server(&written, asked));
     let path = if seed.is_multiple_of(7) {
@@ -715,6 +725,7 @@ fn run(programs: &Programs, name: &str, changes: &Changes, seed: u64) -> Result<
     };
     let mut host = Host::start(programs, name, answers, path, has);
     let is_shown = said("--changes").is_some();
+    let mut came = Came::Nowhere;
     let began = Instant::now();
     loop {
         let next = host.next(REST).filter(|_| began.elapsed() < MOST);
@@ -722,9 +733,13 @@ fn run(programs: &Programs, name: &str, changes: &Changes, seed: u64) -> Result<
             println!("{seen:?}");
         }
         match next {
-            Some(Seen::Ended(status)) => return host.is_well(status),
-            Some(Seen::Asked(path)) if path == "/over" => return host.stop(),
-            None => return host.stop(),
+            Some(Seen::Ended(status)) => return host.is_well(status).map(|()| came),
+            Some(Seen::Asked(path)) if path == "/over" => {
+                return host.stop().map(|()| Came::ToItsEnd);
+            }
+            None => return host.stop().map(|()| came),
+            // No markup names this address.
+            Some(Seen::Asked(path)) if path == "/moves" => came = Came::ToItsScript,
             Some(_) => {}
         }
     }
@@ -770,20 +785,33 @@ fn main() {
         Some(seconds) => began.elapsed() >= seconds,
         None => next >= from + RUNS || given.is_some() && next > from,
     };
+    // A host over renderers that all end at once is as well as any. A slow machine may leave a page no time, once.
+    let none = Changes(Vec::new());
+    let comes = |time| run(&programs, &format!("none-{time}"), &none, 1) == Ok(Came::ToItsEnd);
+    assert!(
+        (0..5).any(comes),
+        "no renderer that says what it means came to the end of the page, so nothing would be tested"
+    );
+    let (scripts, ends) = (AtomicUsize::new(0), AtomicUsize::new(0));
     while !is_over(next) {
         let seeds: Vec<u64> = (next..next + if given.is_some() { 1 } else { 20 }).collect();
         next += seeds.len() as u64;
         failed.extend(all(3, &seeds, |seed| {
             let changes = given.clone().unwrap_or_else(|| Changes::of(*seed));
             let result = run(&programs, &seed.to_string(), &changes, *seed);
-            result.map_err(|why| fewest(&programs, changes, *seed, why))
+            let came = result.map_err(|why| fewest(&programs, changes, *seed, why))?;
+            scripts.fetch_add(usize::from(came != Came::Nowhere), Ordering::Relaxed);
+            ends.fetch_add(usize::from(came == Came::ToItsEnd), Ordering::Relaxed);
+            Ok(())
         }));
     }
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!(
-        "{} runs from the seed {from} on, {} failed",
+        "{} runs from the seed {from} on, {} failed, and the script of {} pages ran, of {} to its end",
         next - from,
-        failed.len()
+        failed.len(),
+        scripts.into_inner(),
+        ends.into_inner()
     );
     drop(programs);
     assert!(
