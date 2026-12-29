@@ -67,7 +67,7 @@ use crate::navigation_controller::{
 use crate::opener_policy::{self, Stands};
 use crate::own_page::{Own, OwnPage};
 use crate::own_text::{self, TextPage, Writer};
-use crate::page_dialog::{self, Asker, By, PageDialog, SignIn};
+use crate::page_dialog::{self, Asker, By, PageDialog, SignIn, SiteRow};
 use crate::page_leave::{self, Load, PageLeave, Whose, Why};
 use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
@@ -1352,19 +1352,32 @@ impl Session {
         }
     }
 
-    /// The person turns on or off in the box about a site whether it is isolated.
-    fn turns_wall(&mut self, tab: TabId) {
+    /// The rows of the box about this site, each with whether it is on.
+    fn site_rows(&self, site: &Site) -> [(SiteRow, bool); 1] {
+        [(SiteRow::Isolated, self.zone.isolation.has(site))]
+    }
+
+    /// The person turns this row of that box on, or off.
+    fn turns_site_row(&mut self, tab: TabId, place: usize) {
         let (Some(origin), Some(site)) = (self.site_of(tab), self.own_site(tab)) else {
             return;
         };
-        let is_on = !self.zone.isolation.has(&site);
-        self.zone.isolation.isolates(&site, is_on);
-        let may_read = self.permits(Some(&origin)).clipboard_read;
-        if let Some(dialog) = &mut self.tabs[tab].dialog {
-            dialog.shown = page_dialog::of_site(&origin, may_read, (&site, is_on));
+        match self.site_rows(&site).get(place) {
+            Some((SiteRow::Isolated, was_on)) => {
+                self.zone.isolation.isolates(&site, !was_on);
+                self.walled.retain(|of| *of != site);
+                self.walled.extend((!was_on).then(|| site.clone()));
+            }
+            None => return,
         }
-        self.walled.retain(|of| *of != site);
-        self.walled.extend(is_on.then_some(site));
+        let may_read = self.permits(Some(&origin)).clipboard_read;
+        let mut shown = page_dialog::of_site(&origin, may_read, (&site, &self.site_rows(&site)));
+        if let Some(rows) = &mut shown.rows {
+            rows.at = place;
+        }
+        if let Some(dialog) = &mut self.tabs[tab].dialog {
+            dialog.shown = shown;
+        }
         self.is_changed(tab);
     }
 
@@ -2983,10 +2996,18 @@ impl Session {
                 _ => self.chooses(tab, |of| of.key(key)),
             };
         }
-        if dialog.by == By::Site && key.key == " " {
-            return if is_meant {
-                self.turns_wall(tab)
-            };
+        if let (By::Site, Some(rows)) = (dialog.by, &mut dialog.shown.rows) {
+            let (at, last) = (rows.at, rows.all.len() - 1);
+            match &key.key[..] {
+                "ArrowUp" => rows.at = at.saturating_sub(1),
+                "ArrowDown" => rows.at = (at + 1).min(last),
+                " " if is_meant => return self.turns_site_row(tab, at),
+                " " => return,
+                _ => {}
+            }
+            if rows.at != at {
+                return self.is_changed(tab);
+            }
         }
         let is_waited_for = matches!(dialog.by, By::Silent(_));
         let shown = &mut dialog.shown;
@@ -4786,8 +4807,8 @@ impl Session {
                 if let Some(site) = site.filter(|_| is_free) {
                     let may_read = self.permits(Some(&site)).clipboard_read;
                     let own = self.own_site(tab).expect("the origin has one");
-                    let is_on = self.zone.isolation.has(&own);
-                    let shown = page_dialog::of_site(&site, may_read, (&own, is_on));
+                    let rows = self.site_rows(&own);
+                    let shown = page_dialog::of_site(&site, may_read, (&own, &rows));
                     let mut dialog = PageDialog::of(shown, By::Site);
                     dialog.origin = Some(site);
                     self.shows_dialog(tab, dialog);
@@ -4809,7 +4830,7 @@ impl Session {
                 let now = Instant::now();
                 let dialog = self.tabs[tab].dialog.as_ref();
                 match dialog.filter(|of| of.is_meant(now)).map(|of| of.by) {
-                    Some(By::Site) => self.turns_wall(tab),
+                    Some(By::Site) => self.turns_site_row(tab, row),
                     Some(_) => self.chooses(tab, |of| of.presses(row, now)),
                     None => {}
                 }
