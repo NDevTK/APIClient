@@ -23,15 +23,8 @@ use renderer_content::store::{Symbol, SymbolSort};
 use renderer_heap::{List, Mem, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
-    quick(
-        Global,
-        "Map",
-        0,
-        |call| empty(call, Class::Map),
-        3,
-        |s| construct(s, Class::Map),
-    )
-    .constructor(MapConstructor, MapPrototype),
+    steps(Global, "Map", 0, 3, |s| construct(s, Class::Map))
+        .constructor(MapConstructor, MapPrototype),
     steps(MapConstructor, "groupBy", 2, 2, group_by),
     now(MapConstructor, "@@species", 0, |call| Ok(call.this)).getter(),
     quick(
@@ -99,15 +92,8 @@ pub const NATIVES: &[Native] = &[
         next(call, Class::Map)
     })
     .is(MapIteratorNext),
-    quick(
-        Global,
-        "Set",
-        0,
-        |call| empty(call, Class::Set),
-        3,
-        |s| construct(s, Class::Set),
-    )
-    .constructor(SetConstructor, SetPrototype),
+    steps(Global, "Set", 0, 3, |s| construct(s, Class::Set))
+        .constructor(SetConstructor, SetPrototype),
     now(SetConstructor, "@@species", 0, |call| Ok(call.this)).getter(),
     quick(
         SetPrototype,
@@ -816,17 +802,6 @@ fn construct(s: &mut Step<'_, '_>, class: Class) -> Next {
         }
         _ => Next::Return(s.at(MADE)),
     }
-}
-
-/// `construct` of nothing, by a `new` of the function itself: its `prototype` is the one that it was made with.
-fn empty(call: &mut Call<'_, '_>, class: Class) -> Option<Value> {
-    let is_empty = [Value::UNDEFINED, Value::NULL].contains(&call.argument(0));
-    if !is_empty || call.new_target != Value::object(call.callee) {
-        return None;
-    }
-    let above = (call.interpreter).class_above(call.mem, call.callee, call.new_target);
-    let map = Value::handle::<STATE, _>(Map::new(call.mem));
-    Some(call.make(class, above, &[map]))
 }
 
 /// ECMAScript §24.1.1.2 AddEntriesFromIterable ( target, iterable, adder ).
