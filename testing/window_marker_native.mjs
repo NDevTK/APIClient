@@ -5,7 +5,7 @@
 "use strict";
 import { hostArguments } from './host_session.mjs';
 import { scripted } from './scripted_windows.mjs';
-import { TOP, click, command, type } from './window_places.mjs';
+import { BACK, TOP, click, command, type } from './window_places.mjs';
 
 const args = hostArguments('window_marker_native.mjs', ['host']);
 const { origin, step, seen, holds, told, ends } = await scripted(args.host, (pathname, res) => {
@@ -32,7 +32,7 @@ await seen('has it before its address', ['window 2', 'drawn'], [[16, 16]], '400x
 await step('another origin', ['close', 'window 1', ...click(150, TOP + 50)], ['/other loads']);
 await looks('has none of it', [], NONE, 'ffffff');
 await looks('the keys for it write another, which a press on the page keeps', [...command('down Shift ShiftLeft 16', 'key L KeyL 76', 'up Shift ShiftLeft 16'), ...type('two'), ...colour(3), ...click(500, 400)], GREEN, '1e8e3e');
-await step('back', ['down Alt AltLeft 18', 'key ArrowLeft ArrowLeft 37', 'up Alt AltLeft 18'], ['/ loads']);
+await step('back', BACK, ['/ loads']);
 await looks('is the first', [], RED, 'd93025');
 await looks('no words are no marker', [...PLACE, 'key Delete Delete 46', 'key Enter Enter 13'], NONE, 'ffffff');
 await ends();
