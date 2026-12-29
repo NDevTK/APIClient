@@ -2059,15 +2059,10 @@ impl ZoneFetch {
         (1 << 32) + self.opaque
     }
 
-    /// Whether a request of this fetch is on its way.
-    pub fn is_out(&self, id: FetchId) -> bool {
-        self.sends.values().any(|of| of.fetch == id)
-    }
-
-    /// Whether a request of this fetch is on its way that the network process has not written to its connection yet.
+    /// Whether this fetch goes on and has a request to send that the network process has not written to its connection yet.
     pub fn is_unwritten(&self, net: &NetProcess, id: FetchId) -> bool {
         let mut sends = self.sends.iter().filter(|(_, of)| of.fetch == id);
-        sends.any(|(&send, _)| !net.written(send))
+        self.fetches.contains_key(&id) && sends.all(|(&send, _)| !net.written(send))
     }
 
     /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them. The others stay

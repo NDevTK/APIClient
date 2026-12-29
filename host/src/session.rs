@@ -2071,9 +2071,8 @@ impl Session {
         let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page) && !owed.is_keepalive());
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
         let mut fetches: BTreeSet<FetchId> = waiting.map(|(fetch, _)| *fetch).collect();
-        match may_leave {
-            true => fetches.retain(|fetch| self.zone.is_out(*fetch)),
-            false => self.zone.withdraw(&mut self.net, &mut fetches),
+        if !may_leave {
+            self.zone.withdraw(&mut self.net, &mut fetches);
         }
         // A WebSocket whose handshake left ends with the others of its page.
         fetches.retain(
@@ -2090,7 +2089,7 @@ impl Session {
     }
 
     /// Gives up what documents asked for that are over: each once the network process has written it, which wakes the pump, or once its time is
-    /// over, as a server that takes no connection would keep it for ever. When the next one's is.
+    /// over: a server that takes no connection would keep it for ever, and it may wait for a service worker or its moment. When the next one's is.
     fn gives_up_written(&mut self, now: Instant) -> Option<Instant> {
         let mut orphans = std::mem::take(&mut self.orphans);
         orphans.retain(|fetch, _| self.waiting.contains_key(fetch));
