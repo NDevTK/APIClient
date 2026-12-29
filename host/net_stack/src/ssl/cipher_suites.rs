@@ -138,7 +138,7 @@ pub fn tls12_cipher(id: u16) -> Option<SslCipher> {
 mod tests {
     use super::*;
 
-    /// Chrome 155's suites on an x86-64 machine with AES-NI (host-matrix measure job, Linux), after its GREASE.
+    /// Chrome 155's suites on an x86-64 machine with AES-NI (measure-chrome.yml, Linux), after its GREASE.
     #[test]
     fn chrome_order_with_aes_hardware() {
         let all: Vec<u16> = tls13_cipher_suites(true)

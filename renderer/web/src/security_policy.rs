@@ -15,14 +15,18 @@ use crate::handler;
 use crate::headers::Headers;
 use crate::html_element;
 use crate::member::{Thread, web};
+use crate::reporting;
 use crate::request::{self, How, Request, SourceGuard, Use};
+use crate::root;
 use crate::script;
+use crate::source_set;
 use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::tree::is_connected;
 use crate::trusted_types;
 use crate::window::{self, Window};
 use crypto::digest::EvpMd;
+use csp::mixed_content::{self, Mixed};
 use csp::sandbox::Flags;
 use csp::{Algorithm, Inline, Load, Policy as Parsed};
 use encoding::Encoding;
@@ -339,13 +343,21 @@ fn violates(
         Row::value(place),
     ];
     let cells = List::default().extend(mem, cells);
-    let violation = Row::value(Row::of(mem, cells));
+    let violation = Row::of(mem, cells);
+    // Those who observe reports hear of it before the event, as in Chrome 159.
+    let fields = fields(interpreter, mem, violation, r);
+    let body = observed(interpreter, mem, &fields);
+    let destination = parsed.directive("report-to");
+    let destination = destination.and_then(|of| of.value.first());
+    let to = (KIND, destination.map_or("", |name| &name[..]));
+    reporting::generate(interpreter, mem, to, (BODY, &body, place));
+    let violation = Row::value(violation);
     let machine = web(interpreter.store).violation;
     tasks::queue(interpreter, mem, machine, [violation]);
 }
 
 /// §5.4 "Strip URL for use in reports", where Chrome 159 keeps the address of a socket as well.
-fn stripped(address: &str) -> String {
+pub fn stripped(address: &str) -> String {
     let Some(url) = Url::parse(address, None) else {
         return address.to_owned();
     };
@@ -383,7 +395,7 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
         }
         None => document,
     };
-    let fields = fields(s, policy);
+    let fields = fields(s.interpreter, s.mem, s.row(A), policy);
     let mut given: Vec<(&str, Value)> = Vec::new();
     for (name, value) in &fields.texts {
         given.push((name, text::of_str(s.mem, value)));
@@ -409,7 +421,7 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// The address of a script as Chrome 159 says it, which leaves its query out too, and says nothing of what is no address.
-fn source_file(address: String) -> String {
+pub fn source_file(address: String) -> String {
     match Url::parse(&address, None) {
         None => String::new(),
         Some(_) => {
@@ -427,20 +439,26 @@ struct Fields {
     numbers: [(&'static str, Option<f64>); 3],
 }
 
-fn fields(s: &mut Step<'_, '_>, policy: Ref<Policy>) -> Fields {
-    let container = container(s.interpreter, s.mem);
-    let status = s.mem.get(container).status;
-    let store: &Store = s.interpreter.store;
-    let cells = *s.mem.get(s.row(A)).cells;
-    let at = |i| cells.get(s.mem, i).expect("each part of a violation");
-    let text = |v| text::whole(store, s.mem, v).to_string();
-    let visited = |name| window::visited(s.interpreter, s.mem, name);
-    let place = *s.mem.get(Row::at(at(PLACE))).cells;
-    let number = |i| place.get(s.mem, i).and_then(Value::as_number);
-    let source = place.get(s.mem, 0).map_or(String::new(), text);
+/// Those of the violation in this `Row`.
+fn fields(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    violation: Ref<Row>,
+    policy: Ref<Policy>,
+) -> Fields {
+    let container = container(interpreter, mem);
+    let status = mem.get(container).status;
+    let store: &Store = interpreter.store;
+    let cells = *mem.get(violation).cells;
+    let at = |i| cells.get(mem, i).expect("each part of a violation");
+    let text = |v| text::whole(store, mem, v).to_string();
+    let visited = |name| window::visited(interpreter, mem, name);
+    let place = *mem.get(Row::at(at(PLACE))).cells;
+    let number = |i| place.get(mem, i).and_then(Value::as_number);
+    let source = place.get(mem, 0).map_or(String::new(), text);
     let referrer = visited("document.referrer");
     let directive = text(at(DIRECTIVE));
-    let is_enforced = s.mem.get(policy).is_enforced != 0;
+    let is_enforced = mem.get(policy).is_enforced != 0;
     let reports = |address: String| match address.is_empty() {
         true => address,
         false => stripped(&address),
@@ -452,7 +470,7 @@ fn fields(s: &mut Step<'_, '_>, policy: Ref<Policy>) -> Fields {
             ("blockedURI", text(at(RESOURCE))),
             ("violatedDirective", directive.clone()),
             ("effectiveDirective", directive),
-            ("originalPolicy", text(s.mem.get(policy).text)),
+            ("originalPolicy", text(mem.get(policy).text)),
             ("disposition", disposition(is_enforced)),
             ("sourceFile", source_file(source)),
         ],
@@ -465,6 +483,39 @@ fn fields(s: &mut Step<'_, '_>, policy: Ref<Policy>) -> Fields {
     }
 }
 
+/// The type and the body of the reports of §5.5.
+const KIND: &str = "csp-violation";
+const BODY: Home = Home::CSPViolationReportBody;
+
+/// The body of the report of a violation: a value for each of `reporting::VIOLATION`, null for its place.
+fn observed(interpreter: &Interpreter<'_>, mem: &mut Mem, fields: &Fields) -> [Value; 11] {
+    let store: &Store = interpreter.store;
+    let text = |name: &str| {
+        let own = match name {
+            "documentURL" => "documentURI",
+            "blockedURL" => "blockedURI",
+            name => name,
+        };
+        let found = fields.texts.iter().find(|(of, _)| *of == own)?;
+        Some(&found.1)
+    };
+    reporting::VIOLATION.map(|name| match text(name) {
+        Some(_) if name == "sourceFile" => Value::NULL,
+        Some(text) => Value::name(store.name(text).0),
+        None if name == "sample" => {
+            Value::name(store.intern(text::whole(store, mem, fields.sample)).0)
+        }
+        None => {
+            let (_, number) = fields
+                .numbers
+                .iter()
+                .find(|(of, _)| *of == name)
+                .expect("one of them");
+            number.map_or(Value::NULL, Value::number)
+        }
+    })
+}
+
 /// §5.5, its last steps: a request to each address of `report-uri`, unless `report-to` stands beside it. Chrome 159 sends one report once.
 fn sends(s: &mut Step<'_, '_>, policy: Ref<Policy>) {
     let parsed = parsed(s.interpreter, s.mem, policy);
@@ -475,7 +526,7 @@ fn sends(s: &mut Step<'_, '_>, policy: Ref<Policy>) {
         return;
     };
     let store: &Store = s.interpreter.store;
-    let fields = fields(s, policy);
+    let fields = fields(s.interpreter, s.mem, s.row(A), policy);
     let body = body_of(&fields, &text::whole(store, s.mem, fields.sample));
     let container = container(s.interpreter, s.mem);
     let sent = *s.mem.get(container).reported;
@@ -529,21 +580,15 @@ fn send_to(
     }
 }
 
-/// The same where `frame-ancestors` of the document that came for a frame, at `own`, forbids those around it: no event tells of it, and the
-/// report names no address but the document's origin.
+/// The same where `frame-ancestors` of the document that came for a frame, at `own` and with these `endpoints` in its header, forbids those around
+/// it: no event tells of it, and the report names no address but the document's origin.
 pub fn reports_frame(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     (is_enforced, text, policy): &(bool, String, Parsed),
-    own: &Url,
+    (own, endpoints): (&Url, &str),
     status: u16,
 ) {
-    let Some(to) = policy
-        .directive("report-uri")
-        .filter(|_| policy.directive("report-to").is_none())
-    else {
-        return;
-    };
     let (origin, directive) = (format!("{}/", own.origin()), "frame-ancestors".to_owned());
     let fields = Fields {
         texts: [
@@ -563,16 +608,22 @@ pub fn reports_frame(
             ("columnNumber", None),
         ],
     };
-    let body = interpreter.store.name(&body_of(&fields, &Text::from("")));
-    let to = (&to.value[..], Some(own));
-    send_to(interpreter, mem, to, body, Some("no-referrer"));
+    if let Some(to) = policy.directive("report-to") {
+        let body = observed(interpreter, mem, &fields);
+        let to = (KIND, to.value.first().map_or("", |name| &name[..]));
+        reporting::generate_for_none(interpreter, mem, (own, endpoints), to, (BODY, &body));
+    } else if let Some(to) = policy.directive("report-uri") {
+        let body = interpreter.store.name(&body_of(&fields, &Text::from("")));
+        let to = (&to.value[..], Some(own));
+        send_to(interpreter, mem, to, body, Some("no-referrer"));
+    }
 }
 
 fn disposition(is_enforced: bool) -> String {
     if is_enforced { "enforce" } else { "report" }.to_owned()
 }
 
-fn quoted(text: &Text) -> String {
+pub fn quoted(text: &Text) -> String {
     let mut out = Vec::new();
     json::quote(&text.units().collect::<Vec<u16>>(), &mut out);
     Text::from_units(&out).to_string()
@@ -710,8 +761,64 @@ impl Asked {
 /// is its "upgrade insecure navigations set".
 pub fn upgrade(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let of = mem.get(r);
-    if let Some(to) = upgraded(interpreter, mem, of.address, of.purpose()) {
+    let to = upgraded(interpreter, mem, of.address, of.purpose());
+    let to = to.or_else(|| {
+        let of = mem.get(r);
+        let is_upgradeable = match of.purpose() {
+            Use::Image | Use::LazyImage => {
+                let element = of.element.some();
+                !element.is_some_and(|element| source_set::is_used(interpreter, mem, element))
+            }
+            Use::Backdrop | Use::Media => true,
+            _ => false,
+        };
+        let address = is_upgradeable.then_some(of.address)?;
+        unmixed(interpreter, mem, address)
+    });
+    if let Some(to) = to {
         mem.edit(r).address = to;
+    }
+}
+
+/// Mixed Content §4.1: the address by `https:` of a picture, a sound or a video, where the document may not have it by plain HTTP. The zone does the
+/// same at each hop, and blocks what may not be had at all; the page reads this one of its element, and a policy judges it.
+pub fn unmixed(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value) -> Option<Value> {
+    if becomes(interpreter, mem, address, true) != Mixed::Upgraded {
+        return None;
+    }
+    let store: &Store = interpreter.store;
+    let rest = text::len(store, mem, address) - 4;
+    let rest = text::cut(store, mem, address, 4, rest);
+    let scheme = Value::name(store.name("https").0);
+    text::join(store, mem, scheme, rest).ok()
+}
+
+/// What becomes of a request for this address of the document whose realm runs: Mixed Content §4.3 looks at it and at those around it.
+pub fn becomes(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    address: Value,
+    is_upgradeable: bool,
+) -> Mixed {
+    let store: &Store = interpreter.store;
+    let whole = text::whole(store, mem, address).to_string();
+    let url = Url::parse(&whole, None).filter(|url| matches!(url.scheme(), "http" | "ws"));
+    let Some(url) = url else {
+        return Mixed::Goes;
+    };
+    let is_https = |v| text::whole(store, mem, v).to_string().starts_with("https:");
+    let around = std::iter::successors(Some(frames::current(interpreter, mem)), |frame| {
+        frames::above(mem, *frame)
+    });
+    let mut windows = around
+        .filter_map(|frame| mem.get(frame).realm.some())
+        .map(|realm| window::of_realm(mem, realm));
+    let is_prohibited = window::is_of_https(interpreter, mem)
+        || windows.any(|window| is_https(window::held_by(mem, window, "location.origin")))
+        || root::origins(interpreter, mem).into_iter().any(is_https);
+    match is_prohibited {
+        true => mixed_content::becomes(&url, is_upgradeable),
+        false => Mixed::Goes,
     }
 }
 

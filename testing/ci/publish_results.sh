@@ -17,7 +17,7 @@ publish() (
   find "$results" -maxdepth 1 \( -name '*.md' -o -name '*.tsv' \) -exec cp {} "$dir/" \;
   git add "$dir"
   git diff --cached --quiet && return 0
-  git -c user.name=host-matrix -c user.email=host-matrix@users.noreply.github.com \
+  git -c user.name=ci-results -c user.email=ci-results@users.noreply.github.com \
     commit -q -m "$GITHUB_WORKFLOW: $1 (run $GITHUB_RUN_ID)"
   git push -q origin HEAD:ci-results
 )

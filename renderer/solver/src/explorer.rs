@@ -868,7 +868,8 @@ impl<'s> Explorer<'s> {
         let asked = std::mem::take(&mut self.asked_new);
         self.checks_walks();
         if !self.had_visit {
-            self.queue.charge(self.price(), asked);
+            let kinds = self.queue.charge(self.price(), asked);
+            self.uncalled.readers.stand(&kinds, &self.queue.tally);
         } else if let Some(had) = &mut self.idles {
             *had += self.spent + BESIDE;
         }

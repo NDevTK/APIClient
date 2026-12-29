@@ -1,5 +1,6 @@
 //! The Linux arms of crate::platform.
 
+pub(crate) use crate::unix_console::{is_heard, leaves_console, meets_console, says_to};
 pub(crate) use crate::unix_time_zone::time_zone;
 
 pub(crate) fn monotonic_ns() -> u64 {
@@ -251,4 +252,15 @@ pub(crate) fn raise_close_request() {
     // SAFETY: integer arguments only.
     let rc = unsafe { libc::kill(libc::getpid(), libc::SIGINT) };
     assert!(rc == 0, "kill failed: {}", std::io::Error::last_os_error());
+}
+
+/// Whether these pages are left out of a core dump: madvise(2), MADV_DONTDUMP. A kernel that has no such thing has them in it.
+pub(crate) fn leaves_out(pages: *mut std::ffi::c_void, length: usize, is_out: bool) {
+    let advice = if is_out {
+        libc::MADV_DONTDUMP
+    } else {
+        libc::MADV_DODUMP
+    };
+    // SAFETY: whole pages of the caller's, whose contents the call leaves as they are.
+    unsafe { libc::madvise(pages, length, advice) };
 }

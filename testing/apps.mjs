@@ -27,7 +27,10 @@
  * where one went another way than before ends early. The program exits with 1 where a run ended early.
  * A reply comes behind some work, as in a browser, and not in the order of the requests: --seed draws another one, and has
  * the paths take turns at other places. With several of them each has
- * a run, and it is said how far these lie apart: a change of the solver that moves a number by no more than that shows nothing.
+ * a run, and it is said how far these lie apart: a change of the solver that moves a number by no more than that shows nothing. How many
+ * seeds each of two programs needs for a gain of 5 % to be seen comes of that: 2 (1.96 s / d)^2, of the deviation s and the difference d.
+ * With several apps their sums are said too, seed by seed: one app says little by itself. Each run names its program by the
+ * beginning of the SHA-256 of the file: two of one name are one program, whatever their commits say.
  * --defaults gives the app's files to the visit alone, as the product does where nobody allowed more: a request of a forced path, for a further
  * file of the app too, is recorded and not sent. --read reads what the last run said without a new one. --list names each endpoint that is
  * counted, and the wrong requests. Where one in scripts that no request went to is spelled:
@@ -36,6 +39,7 @@
  *   not come     no path had the file */
 
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { APPS, die, filesOf, prepared } from './published_apps.mjs';
@@ -385,6 +389,24 @@ const names = given.length ? given : Object.keys(APPS);
 if (!marks.every((of) => of > 0)) die('--at wants numbers of millions of units');
 mkdirSync(dir, { recursive: true });
 
+const program = isRead ? 'an earlier program' : createHash('sha256').update(readFileSync(explore)).digest('hex').slice(0, 12);
+const sums = new Map();
+
+/* How far the seeds lie apart. */
+function says(counts, of) {
+  if (seeds.length < 2) return console.log(`  one seed: how far two of them lie apart is not known, and --seed 0,1 says it`);
+  for (const [most, all] of counts) {
+    const each = ['named', 'usable', 'fields with a value'].map((what, i) => {
+      const numbers = all.map((one) => one[i]);
+      const mean = numbers.reduce((a, b) => a + b) / numbers.length;
+      const deviation = Math.sqrt(numbers.reduce((a, b) => a + (b - mean) ** 2, 0) / (numbers.length - 1));
+      const needs = Math.max(2, Math.ceil(2 * (1.96 * deviation / (0.05 * mean)) ** 2));
+      return `${Math.min(...numbers)} to ${Math.max(...numbers)} ${what} (mean ${mean.toFixed(1)}, 5 % is seen with ${mean ? needs : 'no'} seeds)`;
+    });
+    console.log(`  ${most}M, ${of}, seeds ${seeds.join(', ')}: ${each.join(', ')}`);
+  }
+}
+
 for (const name of names) {
   const app = APPS[name] ?? die(`no app is called ${name}: ${Object.keys(APPS).join(', ')}`);
   const own = prepared(name, dir);
@@ -421,7 +443,7 @@ for (const name of names) {
     const work = lines.map((line) => /^\d+ records, (\d+) work$/.exec(line)).find((of) => of)?.[1];
     const why = lines.map((line) => /^it ended as (.+)$/.exec(line)?.[1]).find((of) => of);
     const end = work ? `${Math.floor(work / 1e6)}M units${why ? `, where ${why}` : ''}` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
-    console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}${isDefault ? ', its files for the visit alone' : ''}, in ${said}`);
+    console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}${isDefault ? ', its files for the visit alone' : ''}, in ${said}, by ${program}`);
     if (!work && !isRead) process.exitCode = 1;
     const functions = lines.filter((line) => line.startsWith('{"came":')).map((line) => JSON.parse(line));
     const came = new Map(functions.map((of) => [of.came, of.functions]));
@@ -480,9 +502,7 @@ for (const name of names) {
       for (const of of [...last.unstated].sort()) console.log(`  only in the scripts: ${of}`);
     }
   }
-  if (seeds.length < 2) console.log('  one seed: how far two of them lie apart is not known, and --seed 0,1 says it');
-  else for (const [most, all] of counts) {
-    const [named, usable, valued] = [0, 1, 2].map((i) => all.map((of) => of[i])).map((of) => Math.max(...of) - Math.min(...of));
-    console.log(`  ${most}M, how far the seeds ${seeds.join(', ')} lie apart: ${named} named, ${usable} usable, ${valued} fields with a value`);
-  }
+  says(counts, name);
+  if (seeds.length > 1) for (const [most, all] of counts) sums.set(most, all.map((of, i) => of.map((n, k) => n + (sums.get(most)?.[i][k] ?? 0))));
 }
+if (names.length > 1 && seeds.length > 1) says(sums, `the sum of ${names.length} apps`);

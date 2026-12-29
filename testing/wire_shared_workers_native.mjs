@@ -78,7 +78,7 @@ const PAGES = {
     frame.remove();
     await wait(300);
     say('its next one', await has('/worker.js?a', 'of the frame').next());`,
-  inner: `say('inner', await has('/worker.js?a', 'of the frame').next()); parent.postMessage(1, '*');`,
+  inner: `say('inner', await has('/worker.js?a', 'of the frame').next(), await has('/missing.js?inner').next()); parent.postMessage(1, '*');`,
   policy: `say('own', await has('/worker.js?policy').asks('fetch'));
     say('its page has it', await has(URL.createObjectURL(new Blob(["onconnect = (e) => fetch(origin + '/api?blocked').then(() => e.source.postMessage('fetched'), () => e.source.postMessage('refused'))"]))).next());
     say('elsewhere', await has('data:text/javascript,1').next(500));`,
@@ -160,9 +160,10 @@ async function told(run, isDone = async () => {}) {
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
 const MAPS = 'MAP * 127.0.0.1';
 const [chrome, wanted] = await told((profile, address) => spawn(args.chrome, ['--headless', '--no-sandbox', '--no-first-run', '--no-proxy-server', '--disable-popup-blocking', `--user-data-dir=${profile}`, `--host-resolver-rules=${MAPS}`, address], { stdio: ['ignore', 'ignore', 'pipe'], env }));
-/* What the solver says, until it said nothing for a while. */
+/* What the solver says, until it said what it is asked for: how long that takes is the machine's. */
+const HIDDEN = '/hidden?by=worker';
 let said = '';
-const isSolved = async () => { for (let n = -1, i = 0; n !== said.length && i < 12; i++) { n = said.length; await new Promise((r) => setTimeout(r, 4000)); } };
+const isSolved = async () => { for (const end = Date.now() + 90000; !said.includes(HIDDEN) && Date.now() < end;) await new Promise((r) => setTimeout(r, 500)); };
 const [ours, asked, end] = await told((profile, address) => spawn(args.host, ['--user-data-dir', profile, '--disable-popup-blocking', '--host-resolver-rules', MAPS, '--seed', address], { stdio: ['ignore', 'ignore', 'pipe'], env }).on('spawn', function () { this.stderr.on('data', (of) => { said += of; }); }), isSolved);
 const rows = [...new Set([...chrome.keys(), ...ours.keys()])].map((what) => {
   const [want, got] = [chrome, ours].map((of) => of.get(what));
@@ -174,7 +175,7 @@ rows.push(['Chrome said something', chrome.size > 20, `${chrome.size} lines, ${w
 for (const of of more(wanted, asked)) rows.push(['a request of Chrome\'s', false, of]);
 for (const of of more(asked, wanted)) rows.push(['a request that Chrome does not make', false, of]);
 const records = said.split('\n').filter((line) => line.startsWith('[host] @RECORD ')).map((line) => JSON.parse(line.slice(15)));
-const hidden = records.find((of) => of.resolved?.includes('/hidden?by=worker'));
+const hidden = records.find((of) => of.resolved?.includes(HIDDEN));
 rows.push(['the solver finds what the worker does by another name', hidden?.provenance === 'Derived', JSON.stringify(hidden ?? null)]);
 const broke = said.split('\n').filter((line) => /@(SOLVER|PAGE|WORKER|FRAME)GONE/.test(line));
 rows.push(['no renderer ended', broke.length === 0, broke.join(' ')]);

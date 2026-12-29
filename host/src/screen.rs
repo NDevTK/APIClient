@@ -4,7 +4,7 @@
 
 use std::cell::RefCell;
 
-use apiclient_window::Frame;
+use apiclient_window::{Frame, FrameLaid};
 use raster::path::{Area, Rect};
 
 use url::Url;
@@ -17,6 +17,7 @@ use crate::full_screen;
 use crate::hover;
 use crate::lettering::{Sheet, plain};
 use crate::marker::{self, Colour};
+use crate::own_list::OwnList;
 use crate::own_text::OwnTexts;
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
@@ -113,8 +114,8 @@ pub enum Page {
     None,
     /// It runs, or has run.
     Runs,
-    /// The list of the pages that the person visited.
-    History,
+    /// One of the lists of what the profile keeps.
+    List(OwnList),
     /// Its renderer ended before its work was done.
     Crashed,
     /// Why the address shows none.
@@ -216,6 +217,10 @@ pub struct Parts {
     line: u32,
     /// Who draws the window's frame.
     pub frame: Frame,
+    /// The button of it that the system says the pointer is on, and whether that is held down.
+    pub pointed: Option<(window_frame::Part, bool)>,
+    /// The person writes in another window.
+    pub is_behind: bool,
 }
 
 impl Parts {
@@ -232,6 +237,8 @@ impl Parts {
             edge: edge.saturating_sub(line),
             line,
             frame: Frame::default(),
+            pointed: None,
+            is_behind: false,
         }
     }
 
@@ -292,8 +299,14 @@ pub struct Screen {
 impl Screen {
     /// `pointer`: where that is, in the window's pixels.
     pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64), texts: &mut OwnTexts) -> Screen {
+        texts.is_behind = parts.is_behind;
         let mut sheet = Sheet::default();
-        let whole = (parts.width, parts.frame);
+        let whole = toolbar::Over {
+            width: parts.width,
+            frame: parts.frame,
+            pointed: parts.pointed,
+            is_behind: parts.is_behind,
+        };
         let bar = toolbar::lay_out(shown, whole, parts.scale, &mut sheet, texts);
         let mut screen = Screen {
             parts,
@@ -340,7 +353,7 @@ impl Screen {
             .map(|(of, (area, _))| suggestions::Layout::of(of, *area, parts.scale, texts));
         screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale, texts));
         let (title, said) = match &shown.page {
-            Page::None | Page::Runs | Page::History => ("", String::new()),
+            Page::None | Page::Runs | Page::List(_) => ("", String::new()),
             Page::Crashed => (
                 "This page stopped",
                 "The process that ran it ended. Reload to try again.".to_owned(),
@@ -425,6 +438,19 @@ impl Screen {
             window_frame::Part::Grip if self.at(at).is_some() => None,
             part => Some(part),
         }
+    }
+
+    /// The parts of that frame for a system that asks for them.
+    pub fn frame_laid(&self) -> FrameLaid {
+        let place =
+            |area: &Rect| [area.left, area.top, area.right, area.bottom].map(|of| of as i32);
+        let is_grip = |of: &&(Rect, window_frame::Part)| of.1 == window_frame::Part::Grip;
+        let part = |of: &(Rect, window_frame::Part)| (place(&of.0), Some(of.1));
+        let own = self.bar.places.iter().map(|(area, _)| (place(area), None));
+        let frame = &self.bar.frame;
+        let grips = frame.iter().filter(is_grip).map(part);
+        let buttons = frame.iter().filter(|of| !is_grip(of)).map(part);
+        grips.chain(own).chain(buttons).collect()
     }
 
     /// The line that the person writes in at this window pixel.

@@ -21,6 +21,7 @@ mod plan;
 mod program;
 mod protobuf;
 mod queue;
+mod readers;
 pub mod record;
 mod recorder;
 mod shared;

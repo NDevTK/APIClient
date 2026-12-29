@@ -19,11 +19,15 @@ use region::Region;
 
 pub mod frame;
 pub mod local_socket;
+pub mod os_crypt;
 pub mod platform;
 pub mod pump;
 pub mod read_only;
 pub mod region;
+pub mod secret;
 pub mod socket;
+#[cfg(unix)]
+mod unix_console;
 #[cfg(unix)]
 mod unix_local_socket;
 #[cfg(unix)]
@@ -63,6 +67,8 @@ pub enum Role {
     Network,
     /// The reader of the machine's font files, whose bytes it asks the zone for: under the renderer's policy.
     Fonts,
+    /// What alone has the cookies of the profile, for which it answers the zone: under the renderer's policy.
+    Cookies,
 }
 
 /// How the OS shares a busy machine's cores with a process, set as it starts and inherited by all of its threads
@@ -213,6 +219,7 @@ fn role_name(role: Role) -> &'static str {
         Role::Renderer => "renderer",
         Role::Network => "network",
         Role::Fonts => "fonts",
+        Role::Cookies => "cookies",
     }
 }
 
@@ -330,7 +337,7 @@ pub fn lockdown(role: Role, read: &[&Path]) -> Locked {
 fn data_size_limit(role: Role, machine: u64) -> u64 {
     const GIB: u64 = 1 << 30;
     match (role, machine / GIB) {
-        (Role::Network | Role::Fonts, _) => 4 * GIB,
+        (Role::Network | Role::Fonts | Role::Cookies, _) => 4 * GIB,
         (Role::Renderer, 32..) => 32 * GIB,
         (Role::Renderer, 16..) => 16 * GIB,
         (Role::Renderer, _) => 8 * GIB,

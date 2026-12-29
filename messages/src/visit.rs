@@ -66,6 +66,8 @@ record! {
         pub policies: List<Policy, 1024>,
         /// The values of its header `Permissions-Policy`, or nothing.
         pub permissions: Text,
+        /// Those of its header `Reporting-Endpoints`, or nothing.
+        pub endpoints: Text,
         /// The parameter `charset` of its Content-Type, or empty.
         pub charset: Str<64>,
         /// Whether who opens the page has no hold on its window: no message is posted to it, and nobody gave it a name.
@@ -353,6 +355,14 @@ record! {
 }
 
 record! {
+    /// What became of one, in the file of an area: it is gone where there is no value, and all are where there is no key.
+    pub struct Written {
+        pub key: Option<Text>,
+        pub value: Option<Text>,
+    }
+}
+
+record! {
     /// Another content of an element of a page of the browser's own.
     pub struct Edit {
         /// The id of the element, a child of the body, or nothing for the body itself.
@@ -451,6 +461,8 @@ choice! {
         ConnectFails { port: Port, thrown: Option<Thrown>, } = 56,
         /// The document has the screen for which `Did::Fills` asked, or has it no more: it did not get it, or gave it back, or the person took it.
         Fills { is_on: bool, } = 57,
+        /// The drag that `Did::Drags` began is over, with this of `effect`, where the pointer was then. What it had is on nobody's way any more.
+        DragEnds { pointer: Pointer, effect: u32, } = 59,
         /// The same of what another renderer shows in this window, whose container then has it in the document around, or no more.
         FrameFills { window: Navigable, is_on: bool, } = 58,
     }
@@ -485,6 +497,10 @@ choice! {
         Wheel { by: Place, scrolls: Place, } = 5,
         /// It is there though it did not move, since another document had it until now: what it comes into or goes out of by that hears of it.
         Over = 6,
+        /// A drag goes on over the document, goes out of it, or ends there: see `Stores::Dragged`.
+        Drag = 7,
+        DragLeave = 8,
+        Drop = 9,
     }
 }
 
@@ -645,7 +661,41 @@ choice! {
         FrameStands { window: Navigable, address: Text, text: Bytes<LONGEST>, replaces: bool, } = 55,
         /// Fullscreen §3: an element of the document asks for the whole screen, or the document gives it back. `Input::Fills` is the answer.
         Fills { is_on: bool, } = 59,
+        /// The person drags this of the document from here on: see `Input::DragEnds`. `area`: where it stands in the window, and `at`: how far from its
+        /// corner the pointer is.
+        Drags { data: Dragged, area: Option<Bounds>, at: Place, } = 60,
+        /// What a drag does where it is by the act of this number, as one of `effect`, or 0.
+        DragIs { act: u32, effect: u32, } = 61,
     }
+}
+
+record! {
+    /// HTML §6.11.2 "drag data store", as far as another document may know it.
+    pub struct Dragged {
+        pub texts: List<DragText, 64>,
+        /// The type of each file. Where they are dropped those come by `ToRenderer::File` before.
+        pub files: List<Str<1024>, 4096>,
+        /// Of `effect`, what the source allows.
+        pub allowed: u32,
+        /// The person let it go: the texts are told, and the files came.
+        pub is_dropped: bool,
+    }
+}
+
+record! {
+    /// A text of the store by its type, which is empty until the drag is dropped.
+    pub struct DragText {
+        pub kind: Str<1024>,
+        pub text: Str<CLIPBOARD>,
+    }
+}
+
+/// What a drag does where it is dropped, as bits.
+pub mod effect {
+    pub const COPY: u32 = 1;
+    pub const LINK: u32 = 2;
+    pub const MOVE: u32 = 4;
+    pub const EVERY: u32 = COPY | LINK | MOVE;
 }
 
 record! {
@@ -828,6 +878,8 @@ choice! {
         Stored { area: Area, key: Option<Text>, value: Option<Text>, by: Text, } = 2,
         /// What another renderer's document, or the person, did to its caches.
         Caches { change: caches::Change, } = 3,
+        /// A drag is to come over it with this, or is to be dropped there. It stands before the act by which that is so.
+        Dragged { data: Dragged, } = 4,
     }
 }
 
@@ -934,6 +986,7 @@ impl Opens {
             status: 0,
             policies: List::new(Vec::new())?,
             permissions: none(),
+            endpoints: none(),
             charset: Str::new("")?,
             apart: false,
             isolated: false,

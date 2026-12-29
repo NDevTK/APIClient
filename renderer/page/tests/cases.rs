@@ -726,7 +726,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         path.map_or("of another server", |path| &path[1..])
                             .to_owned()
                     });
-                    let is_image = sent.destination == Destination::Image;
+                    let is_image = sent.destination.is_image();
                     let answer = match std::fs::read(file(&address)) {
                         // Who runs the page compares, and no case names the right one.
                         _ if !sent.integrity.is_empty() => Answer::Failed,
@@ -1565,6 +1565,11 @@ fn an_isolated_page_shares_memory_as_in_chrome() {
 #[test]
 fn a_page_that_is_not_isolated_shares_none_as_in_chrome() {
     check("shared-memory-alone");
+}
+
+#[test]
+fn reports_are_observed_as_in_chrome() {
+    check("reports-observed");
 }
 
 #[test]

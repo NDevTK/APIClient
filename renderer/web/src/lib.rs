@@ -40,6 +40,7 @@ pub mod devices;
 mod dialog;
 mod direction;
 pub mod document;
+mod drag;
 pub mod editing;
 pub mod element;
 pub mod encoding;
@@ -125,6 +126,7 @@ pub mod refresh;
 pub mod remote;
 pub mod rendering;
 pub mod reopen;
+pub mod reporting;
 pub mod request;
 pub mod resize;
 pub mod root;
@@ -256,9 +258,11 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
     Kind::of::<security_policy::Policy>(),
+    Kind::of::<reporting::Reporting>(),
     Kind::of::<security_policy::Container>(),
     Kind::of::<simple_dialog::Dialog>(),
     Kind::of::<editing::clipboard_promise::Leave>(),
+    Kind::of::<drag::Drag>(),
     Kind::of::<storage::Area>(),
     Kind::of::<streams::readable::Readable>(),
     Kind::of::<streams::readable::Reader>(),
@@ -653,6 +657,10 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ReadableStreamDefaultController, &[streams::DEFAULT_CONTROLLER]),
     (Home::ReadableStreamDefaultReader, &[streams::DEFAULT_READER]),
     (Home::Request, &[fetch::REQUEST, body::BODY]),
+    (Home::ReportingObserver, &[reporting::OBSERVER]),
+    (Home::Report, &[reporting::REPORT]),
+    (Home::ReportBody, &[reporting::REPORT_BODY]),
+    (Home::CSPViolationReportBody, &[reporting::VIOLATION_BODY]),
     (Home::ResizeObserver, &[resize::OBSERVER]),
     (Home::ResizeObserverEntry, &[resize::ENTRY]),
     (Home::ResizeObserverSize, &[resize::SIZE]),

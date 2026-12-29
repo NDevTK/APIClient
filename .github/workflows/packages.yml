@@ -1,6 +1,7 @@
 # The browser as a person downloads it, for Linux, Windows and macOS: built, opened on a system of its own, and made the newest release
 # (testing/ci/release.mjs). Once a night after a change to what is shipped. By hand it does the same for any revision, and releases only
-# one that main holds.
+# one that main holds. Macs are few, so there one does it all, with the tests of its sandbox behind the package; where none is had, the package of macOS that
+# was there last stays.
 name: packages
 run-name: "packages ${{ inputs.ref || github.sha }}"
 
@@ -21,8 +22,11 @@ jobs:
   ask:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: write   # the release's tag
     outputs:
       run: ${{ steps.ask.outputs.run }}
+      tag: ${{ steps.tag.outputs.tag }}
       sha: ${{ steps.ask.outputs.sha }}
       on_main: ${{ steps.ask.outputs.on_main }}
     steps:
@@ -41,6 +45,14 @@ jobs:
             git merge-base --is-ancestor "$sha" origin/main && echo "on_main=true" || echo "on_main=false"
             [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && echo "run=true" || node testing/ci/release.mjs ask "$sha"
           } | tee -a "$GITHUB_OUTPUT"
+      # Now, as this token makes no tag of a revision whose workflows are not those of the default branch, which may go on while this builds.
+      - name: Its tag
+        id: tag
+        if: steps.ask.outputs.run == 'true' && steps.ask.outputs.on_main == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node testing/ci/release.mjs tag "${{ steps.ask.outputs.sha }}" | tee -a "$GITHUB_OUTPUT"
 
   build:
     needs: ask
@@ -51,7 +63,6 @@ jobs:
         include:
           - { os: ubuntu-24.04, platform: linux-x64 }
           - { os: windows-latest, platform: windows-x64 }
-          - { os: macos-latest, platform: macos-arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -109,7 +120,6 @@ jobs:
         include:
           - { os: ubuntu-latest, platform: linux-x64 }
           - { os: windows-latest, platform: windows-x64 }
-          - { os: macos-latest, platform: macos-arm64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -122,11 +132,7 @@ jobs:
       # The window's X11 keyboard library, which a desktop install has.
       - name: Xvfb
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0 xclip
-      # smoke_package.sh stops each run with GNU timeout, which macOS does not ship.
-      - name: GNU coreutils
-        if: runner.os == 'macOS'
-        run: brew install coreutils && echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+        run: sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb libxkbcommon-x11-0 xclip xdotool imagemagick
       - uses: actions/download-artifact@v4
         with:
           name: packages
@@ -140,6 +146,13 @@ jobs:
       - name: What it said
         if: always()
         run: tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/result/opens.md"
+      # The whole screen of its system with the browser's first window on it, for who has no such system before them.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-${{ matrix.platform }}
+          path: ${{ runner.temp }}/result/screen.png
+          retention-days: 14
       - name: It opens
         if: always()
         id: opens
@@ -152,8 +165,60 @@ jobs:
           compression-level: 0
           retention-days: 5
 
+  # The package of macOS: built, opened as README.md tells a person to, and kept before the rest is tried.
+  macos:
+    needs: ask
+    if: needs.ask.outputs.run == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.ask.outputs.sha }}
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      # smoke_package.sh stops each run with GNU timeout, which macOS does not ship.
+      - name: GNU coreutils
+        run: brew install coreutils && echo "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
+      - name: Build
+        run: bash testing/ci/build_host.sh "$RUNNER_TEMP/result/build.md" "$RUNNER_TEMP/built"
+      - name: Package
+        if: "!cancelled()"
+        run: bash testing/ci/package.sh macos-arm64 "$RUNNER_TEMP/built" "$RUNNER_TEMP/packages"
+      - name: Run
+        if: "!cancelled()"
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked" && tar -xzf "$RUNNER_TEMP/packages/apiclient-macos-arm64.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          bash testing/ci/smoke_package.sh "$RUNNER_TEMP/unpacked/apiclient-macos-arm64" https://example.com/ 60 "$RUNNER_TEMP/result/opens.md"
+      - name: It opens
+        if: "!cancelled()"
+        id: opens
+        run: '[ -f "$RUNNER_TEMP/result/opens" ]'
+      - uses: actions/upload-artifact@v4
+        if: "!cancelled() && steps.opens.outcome == 'success'"
+        with:
+          name: opened-macos-arm64
+          path: ${{ runner.temp }}/packages/apiclient-macos-arm64.tar.gz
+          compression-level: 0
+          retention-days: 5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-macos-arm64
+          path: ${{ runner.temp }}/result/screen.png
+          retention-days: 14
+      - name: What the sandbox refuses
+        if: "!cancelled()"
+        run: bash testing/ci/sandbox_checks.sh "$RUNNER_TEMP/result/sandbox.md"
+      - name: What each said
+        if: always()
+        run: cat "$RUNNER_TEMP"/result/*.md | tee -a "$GITHUB_STEP_SUMMARY"
+
   release:
-    needs: [ask, opens]
+    needs: [ask, opens, macos]
     if: ${{ !cancelled() && needs.ask.outputs.run == 'true' && needs.ask.outputs.on_main == 'true' && needs.opens.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -175,4 +240,4 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node testing/ci/release.mjs publish "${{ needs.ask.outputs.sha }}" "$RUNNER_TEMP/opened"
+        run: node testing/ci/release.mjs publish "${{ needs.ask.outputs.sha }}" "${{ needs.ask.outputs.tag }}" "$RUNNER_TEMP/opened"

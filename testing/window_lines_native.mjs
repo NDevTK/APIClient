@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments, killsLate, report } from './host_session.mjs';
-import { ADDRESS, TOP, click, command } from './window_places.mjs';
+import { ADDRESS, TOP, MIDDLE, click, command } from './window_places.mjs';
 
 const args = hostArguments('window_lines_native.mjs', ['host'], ' [--times 1] [--pictures <dir>]');
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -98,6 +98,7 @@ function ends(of, [left, top, right, bottom], is) {
   const all = Array.from({ length: right - left }, (_, i) => left + i).filter(has);
   return [all[0], all.at(-1)];
 }
+const isCaret = ([r, g, b]) => r === 0x1a && g === 0x73 && b === 0xe8;
 const isInk = ([r, g, b]) => r < 200 || g < 200 || b < 200, isSelected = ([r, g, b]) => r === 0xb9 && g === 0xd6 && b === 0xfb;
 
 const rows = [], row = (what, is, detail) => rows.push([what, is, detail]);
@@ -105,7 +106,7 @@ if (!await until(() => said.length, 60000)) row('the page is there', false, log.
 await nap(500);
 /* The page has the keys. */
 const inPage = click(300, 400);
-const FIELD = [118, 47, 650, 69];
+const FIELD = [118, MIDDLE - 11, 650, MIDDLE + 11];
 
 // As the page has it.
 text = MIXED;
@@ -114,7 +115,7 @@ await until(() => said.some(([of]) => of === 'F2'));
 const page = await looks('page');
 const width = ends(page, [128, 200 + TOP, 700, 230 + TOP], isInk)[1] - 128;
 row('the page has the text', width > 60, `${width} pixels`);
-const down = 200 + TOP - 43, [, one, both] = said.find(([of]) => of === 'F2');
+const down = 200 + TOP - (MIDDLE - 15), [, one, both] = said.find(([of]) => of === 'F2');
 const isNear = (x, is) => Math.abs(x - 128 - is) <= 2;
 
 if (args.times) {
@@ -136,10 +137,12 @@ if (args.times) {
 // The address, whose place for the text begins at 128 and 43: but for the caret behind the text.
 await does(...ADDRESS, enters(MIXED));
 const address = await looks('address');
-row('the address looks as the page does', others(address, page, within([128, 47, 128 + width, 69]), [0, down]) === 'none', others(address, page, within([128, 47, 128 + width, 69]), [0, down]));
+// The caret stands behind the last letter, or on its last columns where that reaches over its own width.
+const [caretFrom = Infinity] = ends(address, [128, ...FIELD.slice(1)], isCaret), isText = within([128, MIDDLE - 11, Math.min(128 + width, caretFrom), MIDDLE + 11]);
+row('the address looks as the page does', caretFrom > 128 + width - 3 && others(address, page, isText, [0, down]) === 'none', `${others(address, page, isText, [0, down])}; the text is ${width} wide, and the caret at ${caretFrom - 128}`);
 // A press right behind the first sign.
-await does(...click(Math.round(128 + one + 1), 58));
-const [caret] = ends(await looks('press'), [128, 47, 128 + both + 10, 69], ([r, g, b]) => r === 0x1a && g === 0x73 && b === 0xe8);
+await does(...click(Math.round(128 + one + 1), MIDDLE));
+const [caret] = ends(await looks('press'), [128, MIDDLE - 11, 128 + both + 10, MIDDLE + 11], isCaret);
 row('a press goes between the signs that are there', isNear(caret, one), `the caret at ${caret}, and the sign ends at ${128 + one}`);
 await does(key('Home'), 'down Shift ShiftLeft 16', key('ArrowRight'), key('ArrowRight'), 'up Shift ShiftLeft 16');
 const two = ends(await looks('selected'), FIELD, isSelected);
@@ -153,7 +156,7 @@ await nap(500);
 
 // Nothing reaches out of its line. The rows below the address are for each text others.
 await does(...ADDRESS, ...command('key a KeyA 65'), enters('x'));
-const still = await looks('still'), isAround = (x, y) => (y < 42 || y >= 75 || x < 112 || x > 656) && y < TOP;
+const still = await looks('still'), isAround = (x, y) => (y < MIDDLE - 16 || y >= MIDDLE + 17 || x < 112 || x > 656) && y < TOP;
 for (const [what, own] of [['marks and turns', WILD], ['a long text', LONG]]) {
   await does(...command('key a KeyA 65'), enters(own));
   const now = await looks(what.replaceAll(' ', '-'));
@@ -166,7 +169,7 @@ for (const [what, own] of [['a mixed title', MIXED], ['marks and turns', WILD], 
   said = [];
   await does(...inPage, key('F4'));
   await until(() => said.length);
-  const now = await looks(`title-${what.replaceAll(' ', '-')}`), title = [38, 6, 242, 36];
+  const now = await looks(`title-${what.replaceAll(' ', '-')}`), title = [38, 6, 242, 40];
   const around = (x, y) => y < TOP && !within(title)(x, y);
   row(`${what} on a tab stays there`, others(now, bare, around) === 'none' && others(now, bare, within(title)) !== 'none', others(now, bare, around));
 }

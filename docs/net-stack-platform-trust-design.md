@@ -91,7 +91,7 @@ TrustStoreCollection[TrustStoreNSS, TrustStoreChrome], with the platform store f
   CKA_NSS_MOZILLA_CA_POLICY decides whether Chrome trusts them. The measured box's libnssckbi.so is libnss3's own
   (`dpkg -S`), so the question needs a Fedora runner.
 
-### Windows and macOS (from the code; to be measured on the host-matrix runners)
+### Windows and macOS (from the code; to be measured on GitHub's runners)
 
 **Windows** (TrustStoreWin). Its stores are gathered from these locations:
 - LOCAL_MACHINE, LOCAL_MACHINE_GROUP_POLICY, LOCAL_MACHINE_ENTERPRISE, CURRENT_USER and
@@ -202,7 +202,7 @@ by software running as the person, so it is untrusted input, and the trusted zon
 - **Windows: crypt32 (the OS's own API):** CertOpenStore over the five locations and four stores in 1.3,
   CertEnumCertificatesInStore, and CertGetEnhancedKeyUsage. It runs in a restricted-token process that may
   read the certificate-store registry keys and files. Whether a lowered token can still read the
-  machine's enterprise stores is a probe the host-matrix job runs first.
+  machine's enterprise stores is a probe that a runner has first.
 - **macOS: Security.framework:** SecTrustSettingsCopyCertificates and SecTrustSettingsCopyTrustSettings
   over the user and admin domains. It runs under a Seatbelt profile that allows the mach-lookups trustd
   and securityd need, and nothing else.
@@ -223,7 +223,7 @@ world must be the one a person on Chrome gets.
   reach CertVerifyProc as InstanceParams' additional_trust_anchors and distrusted_certs, configured in the
   zone by the person, not read from the OS.
 - Distrust of a Chrome Root Store root through the platform store is code-read (TrustStoreCollection's
-  distrust-wins rule), cited at the site, until a host-matrix runner measures it. The p11-kit-trust distros
+  distrust-wins rule), cited at the site, until a runner measures it. The p11-kit-trust distros
   are unmeasured (§1).
 
 ### 2.4 Order of diffs
@@ -233,7 +233,7 @@ world must be the one a person on Chrome gets.
 2. The snapshot's wire format and its place on the Send and in the recipe, by digest.
 3. The Linux reader role over NSS, with the measurement harness re-run against the product's verdicts on
    the same nine rows.
-4. The Windows and macOS readers, each with its sandbox probe and a host-matrix measurement of Chrome on
+4. The Windows and macOS readers, each with its sandbox probe and a runner's measurement of Chrome on
    that OS.
 
 Residuals each step leaves:

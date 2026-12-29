@@ -112,7 +112,7 @@ const DOCUMENTS = {
   offrame: `says("finds", () => [seen(opener), opener.parent === opener, opener.parent.opener, name]); addEventListener("load", () => done());`,
 };
 
-const HIGH = 40, names = Object.keys(STEPS).filter((name) => !args.only || args.only.split(',').includes(name));
+const HIGH = 24, names = Object.keys(STEPS).filter((name) => !args.only || args.only.split(',').includes(name));
 let said = new Map(), port;
 const filled = (text) => text.replaceAll('PORT', port);
 const PAGE = () => `<!doctype html><title>top</title><body style="margin:0">${names.map((name) => `<div id="${name}" style="height:${HIGH}px;width:300px"></div>`).join('')}<script>${COMMON}
@@ -141,14 +141,16 @@ const goes = async (click) => {
   await nap(1500);
   for (const [i, name] of names.entries()) {
     await nap(300);
-    await click(50, HIGH * i + 15);
+    await click(50, HIGH * i + 12);
     if (name === 'frame' && await heard('frame there')) { await nap(700); await click(60, 200); }
     if (!await heard(`${name} over`)) said.set(`${name} over`, [['it ended', 'no']]);
   }
 };
 
 const devtools = 9300 + (process.pid % 500);
-const c = launchChrome(args.chrome, seed, ['--no-proxy-server', '--host-resolver-rules=MAP * 127.0.0.1', '--site-per-process', `--remote-debugging-port=${devtools}`]);
+const c = launchChrome(args.chrome, seed, ['--no-proxy-server', '--host-resolver-rules=MAP * 127.0.0.1', '--site-per-process', `--remote-debugging-port=${devtools}`,
+  // A window of Windows that another one covers is hidden to its page, and no two of the test's stand side by side.
+  '--disable-features=CalculateNativeWinOcclusion']);
 let page = null;
 for (let i = 0; !page && i < 100; i++) {
   await nap(200);
@@ -179,7 +181,8 @@ host.stderr.on('data', (d) => { text += d; });
 host.stdin.on('error', () => { /* it ended, which `close` reads */ });
 const ended = new Promise((r) => host.on('close', (code, signal) => r(signal ?? String(code))));
 await goes(async (x, y) => { host.stdin.write(`move ${x} ${TOP + y}\npress\nrelease\n`); });
-host.kill('SIGTERM');
+// Its windows close with the script, which each system has, as it has no signal.
+host.stdin.end();
 const kill = killsLate(host, 20000);
 const code = await ended;
 clearTimeout(kill);

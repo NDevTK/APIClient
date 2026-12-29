@@ -1,9 +1,11 @@
 //! How large the person has each site, as Chrome's HostZoomMap has it: one zoom for all documents of a host, whatever its scheme and port. The
-//! profile keeps them in one file, a line for each, written over by rename so a crash leaves the old ones or the new ones.
+//! profile keeps them in one file (apiclient_seal::profile_files), a line for each.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use apiclient_sandbox::os_crypt::{Keys, NoKey};
+use apiclient_seal::profile_files::{Standing, StoreFile, With};
 use url::Url;
 
 const MAGIC: &str = "apiclient-zoom-levels/1";
@@ -24,34 +26,52 @@ pub enum Zooms {
 }
 
 pub struct ZoomLevels {
-    path: PathBuf,
+    file: StoreFile,
     /// Those of the hosts that have another than `WHOLE`.
     all: BTreeMap<String, u32>,
 }
 
 impl ZoomLevels {
-    /// Those kept at `path`, a file the profile names; it need not exist yet. One that this host did not write in this format is a corrupt
-    /// profile, which the host refuses to start on.
-    pub fn at(path: &Path) -> ZoomLevels {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("{MAGIC}\n"),
-            Err(e) => panic!("{} cannot be read: {e}", path.display()),
-        };
-        let mut lines = text.lines();
+    /// Those kept at `path`, which need not exist yet.
+    pub fn at(path: PathBuf, with: With<'_>) -> ZoomLevels {
         let one = |line: &str| {
             let (host, hundredths) = line.rsplit_once('\t')?;
             let hundredths = hundredths.parse().ok()?;
             let is_step = STEPS.contains(&hundredths) && hundredths != WHOLE;
             is_step.then(|| (host.to_owned(), hundredths))
         };
-        let is_own = lines.next() == Some(MAGIC);
-        let all: Option<BTreeMap<String, u32>> = lines.map(one).collect();
-        let all = all.filter(|_| is_own);
+        let reads = |text: &str| {
+            let mut lines = text.lines();
+            lines.next().filter(|first| *first == MAGIC)?;
+            lines.map(one).collect::<Option<_>>()
+        };
+        let (file, all) = StoreFile::open(path, with, reads);
         ZoomLevels {
-            path: path.to_owned(),
-            all: all.unwrap_or_else(|| panic!("{} holds no zooms of this host", path.display())),
+            file,
+            all: all.unwrap_or_default(),
         }
+    }
+
+    /// Each host that has one, with it in hundredths.
+    pub fn all(&self) -> impl Iterator<Item = (&str, u32)> {
+        self.all.iter().map(|(host, of)| (&host[..], *of))
+    }
+
+    /// The host has none any more.
+    pub fn forgets(&mut self, host: &str) {
+        if self.all.remove(host).is_some() {
+            self.keep();
+        }
+    }
+
+    /// No site has another than a page has by itself.
+    pub fn clears(&mut self, keys: &Result<Keys, NoKey>) {
+        self.all.clear();
+        self.file.clears(keys);
+    }
+
+    pub fn standing(&self) -> Standing {
+        self.file.standing()
     }
 
     /// That of the site of an address, in hundredths.
@@ -93,10 +113,7 @@ impl ZoomLevels {
         for (host, hundredths) in &self.all {
             text.push_str(&format!("{host}\t{hundredths}\n"));
         }
-        let new = self.path.with_extension("new");
-        std::fs::write(&new, text)
-            .and_then(|()| std::fs::rename(&new, &self.path))
-            .unwrap_or_else(|e| panic!("{} cannot be written: {e}", self.path.display()));
+        self.file.is(text);
     }
 }
 
@@ -112,17 +129,18 @@ fn site(address: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_sessions::Sessions;
 
     #[test]
     fn a_site_has_its_zoom_again() {
-        let path = std::env::temp_dir().join(format!("zoom-levels-{}", std::process::id()));
-        let mut zooms = ZoomLevels::at(&path);
+        let mut sessions = Sessions::new("zoom-levels");
+        let mut zooms = sessions.next(ZoomLevels::at);
         assert!(zooms.does(Zooms::In, "https://a.test/x"));
         assert!(zooms.does(Zooms::In, "http://a.test:8000/"));
         assert!(zooms.does(Zooms::Out, "https://b.test/"));
         assert!(zooms.does(Zooms::Out, "file:///tmp/a#b"));
         assert!(!zooms.does(Zooms::Reset, "https://c.test/"));
-        let mut again = ZoomLevels::at(&path);
+        let mut again = sessions.next(ZoomLevels::at);
         let all = |zooms: &ZoomLevels| {
             [
                 "https://a.test/y",
@@ -138,7 +156,6 @@ mod tests {
             again.does(Zooms::Out, "https://b.test/");
         }
         assert_eq!(again.factor("https://b.test/"), 0.25);
-        assert_eq!(all(&ZoomLevels::at(&path)), [100, 25, 90, 100]);
-        std::fs::remove_file(&path).expect("it was written");
+        assert_eq!(all(&sessions.next(ZoomLevels::at)), [100, 25, 90, 100]);
     }
 }

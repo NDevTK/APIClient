@@ -2157,6 +2157,21 @@ fn a_left_page_gives_up_its_socket(programs: &Programs) -> Result<(), String> {
     host.stop()
 }
 
+/// What a sealed file of the profile has (apiclient_seal::profile_files), as far as it is written.
+fn unsealed(file: &std::path::Path) -> String {
+    let dir = file.parent().expect("it is in the profile");
+    let name = file.file_name().and_then(|name| name.to_str());
+    let name = name.expect("the profile names its files");
+    let bytes = std::fs::read(file).unwrap_or_default();
+    let keys = apiclient_sandbox::os_crypt::keys(&dir.join("Key"), false);
+    let key = keys.expect("the host made one").of(name);
+    let mut records = apiclient_seal::Records::of(name, &bytes);
+    let texts = std::iter::from_fn(|| records.next(&key.key));
+    texts
+        .map(|text| String::from_utf8(text).expect("a store is a text"))
+        .collect()
+}
+
 /// The history of the tab, which its address bar shows, has the address as the zone spells it. The file of the session says so.
 fn spells_as_the_zone(programs: &Programs) -> Result<(), String> {
     let has = Has {
@@ -2172,7 +2187,7 @@ fn spells_as_the_zone(programs: &Programs) -> Result<(), String> {
     let kept = loop {
         // SessionService's kSaveDelay goes by first.
         host.next(Duration::from_millis(100));
-        let kept = std::fs::read_to_string(&file).unwrap_or_default();
+        let kept = unsealed(&file);
         if kept.contains("bank.test") || Instant::now() > until {
             break kept;
         }
@@ -2202,8 +2217,7 @@ fn own_page_waits_for_the_person(
         if matches!(seen, Seen::Said(line) if is_refused(&line)) {
             host.stop()?;
             let history = programs.profile(own).join("Default").join("History");
-            let history = std::fs::read_to_string(history).expect("the host keeps one");
-            let is_kept = history.contains("/keeps");
+            let is_kept = unsealed(&history).contains("/keeps");
             return is_kept
                 .then_some(())
                 .ok_or_else(|| "the history is gone".to_owned());

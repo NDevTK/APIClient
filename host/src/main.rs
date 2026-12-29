@@ -2,15 +2,16 @@
 //! every request leaves from the network process, once the zone allows it. The same binary is the font process when started
 //! with `--type=fonts`.
 //!
-//!   apiclient-host --user-data-dir <dir> [--seed <url>] [--window]
-//!
 //! The network process and the renderer are the programs beside this one.
+
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod accelerators;
 mod answer_record;
 mod backdrop;
 mod browser_list;
 mod clipboard_reads;
+mod command_line;
 mod compose;
 mod confirmation;
 mod context_menu;
@@ -20,6 +21,7 @@ mod document_place;
 mod download_box;
 mod download_name;
 mod downloads;
+mod drag_picture;
 mod edit_line;
 mod egress_list;
 mod embedder_policy;
@@ -38,9 +40,11 @@ mod history_store;
 mod hover;
 mod isolation;
 mod lettering;
+mod local_storage;
 mod marker;
 mod navigation_controller;
 mod opener_policy;
+mod own_list;
 mod own_page;
 mod own_text;
 mod page_dialog;
@@ -72,11 +76,15 @@ mod send_form;
 mod session;
 mod session_store;
 mod site;
+mod site_data_page;
+mod site_settings_page;
 mod site_store;
 mod solving;
 mod suggestions;
 mod tab_icon;
 mod tab_strip_model;
+#[cfg(test)]
+mod test_sessions;
 mod text_edit;
 mod text_filter;
 mod toolbar;
@@ -91,27 +99,22 @@ use apiclient_window::Behind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use apiclient_cookies::{CookieStore, cookie_process};
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
-use apiclient_sandbox::Refused;
+use apiclient_sandbox::os_crypt::{self, Keys, NoKey};
 use apiclient_sandbox::pump::Pump;
+use apiclient_sandbox::{Refused, platform};
+use apiclient_seal::profile_files::{ProfileFiles, StoreFile};
 use apiclient_zone::record_store::RecordStore;
+use apiclient_zone::splits::Splits;
 
+use command_line::{has, option};
 use history_store::HistoryStore;
 use process_singleton::{Asked, ProcessSingleton};
 use search_engine::SearchEngine;
 use session::Session;
 use session_store::SessionStore;
-
-/// The value of an option of the command line.
-fn option(name: &str) -> Option<String> {
-    let mut args = std::env::args().skip_while(|arg| arg != name);
-    args.nth(1)
-}
-
-fn has(name: &str) -> bool {
-    std::env::args().any(|arg| arg == name)
-}
 
 /// `--window-size=<width>,<height>`, as Chromium has it: the window's inner area in its own pixels, the toolbar in it.
 fn window_size() -> Option<[u32; 2]> {
@@ -143,6 +146,7 @@ fn net_process() -> PathBuf {
 fn main() {
     // The source revision that tools/host_build.mjs built this program from, and reads back of it.
     if std::env::args().nth(1).as_deref() == Some("--version") {
+        platform::meets_console();
         let revision = option_env!("APICLIENT_REVISION").unwrap_or("unknown");
         println!("apiclient-host {revision}");
         return;
@@ -151,7 +155,16 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some(font_process::SWITCH) {
         font_process::main(&std::env::args().collect::<Vec<_>>());
     }
+    if std::env::args().nth(1).as_deref() == Some(cookie_process::SWITCH) {
+        cookie_process::main(&std::env::args().collect::<Vec<_>>());
+    }
+    let has_console = platform::meets_console();
     apiclient_check::install();
+    apiclient_check::route_person(|why| {
+        if !platform::is_heard() {
+            apiclient_window::tells("APIClient", &format!("APIClient cannot go on.\n\n{why}"));
+        }
+    });
     if has("--sandbox-selftest") {
         sandbox_selftest();
     }
@@ -160,8 +173,8 @@ fn main() {
     if let Err(why) = apiclient_zone::followed_chromium::identity() {
         panic!("{why}");
     }
-    apiclient_sandbox::platform::arm_stop_request();
-    if !has("--window") && !has(SCRIPT) {
+    platform::arm_stop_request();
+    if !command_line::has_window() {
         return host_main(None, None);
     }
     // Asked before a window opens, so a start another host takes shows none of its own.
@@ -172,6 +185,13 @@ fn main() {
             held => held,
         },
     };
+    // As Chrome's, the log is nobody's but where it is asked for: in the profile. A console that a person closes ends what has it.
+    if has("--enable-logging") {
+        let file = command_line::user_data_dir().join("apiclient_debug.log");
+        platform::says_to(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    } else if has_console {
+        platform::leaves_console();
+    }
     window_main(held);
 }
 
@@ -179,9 +199,9 @@ fn main() {
 fn ask_for_profile(window: bool) -> Asked {
     let start = process_singleton::Start {
         window,
-        seed: option("--seed"),
+        seed: command_line::address(),
     };
-    process_singleton::ask(Path::new(&option("--user-data-dir").expect(USAGE)), &start)
+    process_singleton::ask(&command_line::user_data_dir(), &start)
 }
 
 /// The hold `asked` came to; None for a start another host took, which then has nothing to do. A directory another
@@ -195,6 +215,7 @@ fn taken(asked: Asked) -> Option<ProcessSingleton> {
         }
         Asked::Refused(why) => {
             eprintln!("[host] the user data directory is in use: {why}");
+            apiclient_check::tells_person(&why);
             std::process::exit(1);
         }
         Asked::Finishing => unreachable!("the caller waits for a finishing host"),
@@ -206,7 +227,7 @@ fn taken(asked: Asked) -> Option<ProcessSingleton> {
 fn profile_once_free(window: bool) -> Option<ProcessSingleton> {
     loop {
         match ask_for_profile(window) {
-            Asked::Finishing if apiclient_sandbox::platform::stop_requested() => return None,
+            Asked::Finishing if platform::stop_requested() => return None,
             Asked::Finishing => std::thread::sleep(process_singleton::RETRY_EVERY),
             other => return taken(other),
         }
@@ -243,8 +264,7 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
         let file = file.unwrap_or_else(|e| panic!("the window's script {path} is unreadable: {e}"));
         (Box::new(std::io::BufReader::new(file)), Behind::Stand)
     });
-    let dir = option("--user-data-dir").expect(USAGE);
-    let width = profile::Profile::open(Path::new(&dir)).panel_width();
+    let width = profile::Profile::open(&command_line::user_data_dir()).panel_width();
     let kept = panel_width::PanelWidth::at(&width);
     let (width, is_panel_open) = (kept.read(), panel_opens(&kept));
     let mut zone = None;
@@ -377,13 +397,40 @@ pub fn refused(r: &Refused) -> ! {
         line!(),
         &r.0,
     ));
+    apiclient_check::tells_person(&r.0);
     std::process::exit(1);
 }
 
-const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> [--seed <url>] [--window | --scripted-window <script | ->] [--window-size=<width>,<height>] [--restore-last-session] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--download-dir <dir>] | --sandbox-selftest | --version";
-
 /// What opens another window, and when the zone's thread rests.
 type Windowed = (apiclient_window::Windows<ui::Ui>, Arc<quit_watch::Rests>);
+
+/// The keys of the profile's stores, for which the system is asked once. `says` gives the window words to stand in place of a page.
+fn profile_keys(profile: &profile::Profile, says: Option<&ui::Says>) -> Result<Keys, NoKey> {
+    // The system asks nobody for a key where nobody sits before a window.
+    let asks = says.is_some() && !has(SCRIPT);
+    let keys = || os_crypt::keys(&profile.key(), asks);
+    let Some(says) = says else {
+        return keys();
+    };
+    let (ends, ended) = std::sync::mpsc::channel();
+    std::thread::scope(|threads| {
+        threads.spawn(move || {
+            // Longer than a system needs that asks nobody.
+            let waited = ended.recv_timeout(std::time::Duration::from_millis(500));
+            if waited == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                says(if cfg!(target_os = "macos") {
+                    "macOS asks you whether this browser may have the key of what it saved. It asks again after each update, because the download has no signature."
+                } else {
+                    "Waiting for your system to give the key of what this browser saved..."
+                });
+            }
+        });
+        let keys = keys();
+        // It ends the wait, where that is not over yet.
+        let _ = ends.send(());
+        keys
+    })
+}
 
 /// `link`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where it has it
 /// already.
@@ -401,19 +448,17 @@ fn host_main(
         return;
     };
     // In a window the person may write the address.
-    let seed = option("--seed");
-    assert!(seed.is_some() || link.is_some(), "{USAGE}");
-    let dir = option("--user-data-dir").expect(USAGE);
-    let profile = profile::Profile::open(Path::new(&dir));
-    let store = RecordStore::open(&profile.record_store());
+    let seed = command_line::address();
+    assert!(seed.is_some() || link.is_some(), "{}", command_line::USAGE);
+    let dir = command_line::user_data_dir();
+    let profile = profile::Profile::open(&dir);
     // The zone's one event loop over its sandboxed processes.
     let pump = Pump::new();
     // `--host-resolver-rules`, a test switch of Chromium's name, maps hosts in the zone's resolver, so a test server's names
-    // reach its listener. `--additional-trust-anchors` names a PEM file of roots the verifier trusts beside the Chrome Root
-    // Store, as Chrome's enterprise policy adds them: a test server's, or a TLS-intercepting proxy's.
-    let anchors = option("--additional-trust-anchors").map_or_else(Vec::new, |pem| {
-        apiclient_net::read_trust_anchors(Path::new(&pem))
-            .unwrap_or_else(|why| panic!("--additional-trust-anchors: {why}"))
+    // reach its listener.
+    let anchors = command_line::trust_anchors().map_or_else(Vec::new, |pem| {
+        apiclient_net::read_trust_anchors(&pem)
+            .unwrap_or_else(|why| panic!("the roots of {}: {why}", pem.display()))
     });
     let program = net_process();
     let net = match option("--host-resolver-rules") {
@@ -424,22 +469,37 @@ fn host_main(
     };
     let net = net.unwrap_or_else(|r| refused(&r));
     // The person's egress grants, which the zone states before any request is judged.
-    let mut zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
-    zone.isolation = isolation::Isolation::at(&profile.isolated_sites());
+    let says = link.as_ref().map(|((link, _), _)| &link.say);
+    let keys = profile_keys(&profile, says);
+    let files = ProfileFiles::start();
+    let with = (&files, &keys);
+    let grants = grant_store::GrantStore::at(profile.egress_grants(), with);
+    let (splits_file, splits) = StoreFile::open(profile.splits(), with, Splits::read);
+    let store = RecordStore::with(splits.unwrap_or_default());
+    let key = os_crypt::key_of(&keys, cookie_process::STORE);
+    let cookies = CookieStore::start(profile.cookies(), key, has("--restore-last-session"));
+    let mut zone = fetch::ZoneFetch::new(grants, cookies);
+    zone.isolation = isolation::Isolation::at(profile.isolated_sites(), with);
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
     // `--download-dir`, a test switch, names where files go in place of the person's own directory for them.
     let downloads = option("--download-dir").map(PathBuf::from);
-    let downloads = downloads.or_else(apiclient_sandbox::platform::downloads);
-    let downloads = downloads.unwrap_or_else(|| Path::new(&dir).join("Downloads"));
-    let zooms = zoom_levels::ZoomLevels::at(&profile.zoom_levels());
-    let visited = HistoryStore::at(&profile.history(), history_store::now());
-    let windows = SessionStore::at(&profile.session());
+    let downloads = downloads.or_else(platform::downloads);
+    let downloads = downloads.unwrap_or_else(|| dir.join("Downloads"));
+    let zooms = zoom_levels::ZoomLevels::at(profile.zoom_levels(), with);
+    let visited = HistoryStore::at(profile.history(), with, history_store::now());
+    let windows = SessionStore::at(profile.session(), with);
     let engine = SearchEngine::at(&profile.search_engine());
-    let permissions = permission_store::PermissionStore::at(&profile.permissions());
-    let markers = marker::MarkerStore::at(&profile.markers());
+    let permissions = permission_store::PermissionStore::at(profile.permissions(), with);
+    let markers = marker::MarkerStore::at(profile.markers(), with);
     let kept = (zooms, visited, windows, engine, permissions, markers);
-    let sites = site_store::SiteStore::start(profile.site_storage(), pump.waker());
-    let mut session = Session::new(pump, net, zone, store, (fonts, sites), downloads, kept);
+    let key = os_crypt::key_of(&keys, site_store::STORE).ok();
+    let sites = site_store::SiteStore::start(profile.site_storage(), key, pump.waker());
+    let key = os_crypt::key_of(&keys, local_storage::STORE);
+    let local = local_storage::LocalStorage::at(profile.local_storage(), key, pump.waker());
+    // The key of all of them is overwritten.
+    drop(keys);
+    let own = (fonts, sites, local, (profile.key(), files, splits_file));
+    let mut session = Session::new(pump, net, zone, store, own, downloads, kept);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {
         session.disable_solver();

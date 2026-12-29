@@ -395,6 +395,13 @@ pub struct Web {
     pub slides: Machine,
     pub types: Machine,
     pub hears_key: Machine,
+    /// Those of `drag`, and `drop::writes`.
+    pub drag_starts: Machine,
+    pub drag_tells: Machine,
+    pub drag_over: Machine,
+    pub drag_ended: Machine,
+    pub drag_scrolls: Machine,
+    pub drop_writes: Machine,
     /// `fullscreen::answers`.
     pub screen_answers: Machine,
     /// `keys::had_ping`.
@@ -402,6 +409,9 @@ pub struct Web {
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
+    /// Those of `reporting`.
+    pub tells_reports: Machine,
+    pub delivers: Machine,
     /// Those of `module`, and the native that reports a rejection.
     pub arrived: Machine,
     pub run_module: Machine,
@@ -831,7 +841,7 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             continue;
         }
         match convert::now(call.interpreter, call.mem, to, v) {
-            Now::Is(v) => converted.push(v),
+            Now::Is(v) if !convert::is_in_pieces(store, call.mem, to, v) => converted.push(v),
             Now::Wrong(why) => {
                 // Web IDL §3.7.6 Attributes: a text that is no value of an enumeration changes nothing.
                 if bound.side == Side::Set && convert::is_enumeration(to) {
@@ -842,7 +852,7 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             }
             Now::Gap(gap) => return Err(Stop::Gap(gap)),
             // Nothing of the page has run, so the machine begins anew.
-            Now::Runs | Now::Asks(_) => {
+            Now::Is(_) | Now::Runs | Now::Asks(_) => {
                 let given = List::default().extend(call.mem, call.arguments.iter().copied());
                 let given = Row::value(Row::of(call.mem, given));
                 let callee = Value::object(call.callee);
@@ -1159,6 +1169,12 @@ pub fn tables(is_asked: bool) -> Tables {
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let hears_key = machine(&mut tables, "hears_key", 2, crate::keys::hears_key);
+    let drag_starts = machine(&mut tables, "drag_starts", 3, crate::drag::starts);
+    let drag_tells = machine(&mut tables, "drag_tells", 0, crate::drag::tells_in);
+    let drag_over = machine(&mut tables, "drag_over", 5, crate::drag::over);
+    let drag_ended = machine(&mut tables, "drag_ended", 1, crate::drag::ended);
+    let drag_scrolls = machine(&mut tables, "drag_scrolls", 0, crate::drag::scrolls_on);
+    let drop_writes = machine(&mut tables, "drop_writes", 3, crate::editing::drop::writes);
     let screen_answers = machine(&mut tables, "screen_answers", 1, crate::fullscreen::answers);
     let had_ping = machine(&mut tables, "had_ping", 1, crate::keys::had_ping);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
@@ -1205,6 +1221,8 @@ pub fn tables(is_asked: bool) -> Tables {
     let leaves_page = machine(&mut tables, "leaves_page", 3, crate::channel::says);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
+    let tells_reports = machine(&mut tables, "tells_reports", 1, crate::reporting::tells);
+    let delivers = machine(&mut tables, "delivers", 0, crate::reporting::delivers);
     let traverse = machine(&mut tables, "traverse", 0, crate::history::traverse);
     let entered = machine(&mut tables, "entered", 1, crate::history::tells);
     let goes = machine(&mut tables, "goes", 2, crate::navigation::goes);
@@ -1732,10 +1750,18 @@ pub fn tables(is_asked: bool) -> Tables {
         slides,
         types,
         hears_key,
+        drag_starts,
+        drag_tells,
+        drag_over,
+        drag_ended,
+        drag_scrolls,
+        drop_writes,
         screen_answers,
         had_ping,
         notify,
         observe,
+        tells_reports,
+        delivers,
         arrived,
         run_module,
         import_map,

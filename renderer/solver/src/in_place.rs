@@ -431,7 +431,9 @@ impl Explorer<'_> {
         };
         let place = called.place;
         self.uncalled.all.insert(place, goes);
-        self.queue.is_of_kind(arm, self.uncalled.kind(why, place));
+        let (kind, also) = (self.uncalled).kinds_of_call(why, place, &self.queue.tally);
+        self.queue.is_of_kind(arm, kind);
+        self.queue.is_also(arm, also);
         self.queue.counts_turn(arm);
         let does = Does::Call(Rc::new(called));
         stand.way.due = vec![Act { at, does }].into();

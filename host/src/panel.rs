@@ -63,7 +63,7 @@ fn sent_outcome(o: &Outcome) -> Sent {
         Outcome::Declined(why) | Outcome::NetworkError { why } | Outcome::Lost { why } => {
             Sent::Failed(why.clone())
         }
-        Outcome::Forbidden(_) | Outcome::Walled(_) => {
+        Outcome::Forbidden(_) | Outcome::Walled(_) | Outcome::Mixed => {
             unreachable!("nothing guards what the person sends, which is no navigation")
         }
         Outcome::Redirect(p) => Sent::Redirected {
@@ -641,16 +641,14 @@ mod tests {
     use super::*;
     use crate::fetch::tests::zone_fetch;
     use apiclient_view::unknown::Span;
+    use apiclient_zone::splits::Splits;
     use std::sync::mpsc;
 
     /// The panel's process says which state a press was on, and says what it likes: a line of the form that stood there before is no line of
     /// what stands there now.
     #[test]
     fn a_press_reaches_only_the_record_that_was_seen() {
-        let dir = std::env::temp_dir().join(format!("panel-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let (mut store, mut zone) = (RecordStore::open(&dir), zone_fetch());
+        let (mut store, mut zone) = (RecordStore::with(Splits::default()), zone_fetch());
         let long = crate::record_detail::tests_row();
         let mut short = long.clone();
         short.identity.digest += 1;
@@ -710,6 +708,5 @@ mod tests {
         };
         opens("/users");
         opens("/short");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

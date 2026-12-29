@@ -68,6 +68,7 @@ pub fn request(to: To<'_>) -> FetchRequest {
     });
     let headers = form.headers.into_iter();
     FetchRequest {
+        is_upgradeable: false,
         // Blink's DetermineCacheMode validates for a form that posts, which the same Chrome sends as `max-age=0`.
         cache_mode: match form.method.as_str() {
             "POST" => CacheMode::NoCache,
@@ -141,6 +142,7 @@ pub fn attackers_page() -> DocumentRecord {
         sandbox: Flags::NONE,
         embedder: embedder_policy::Policy::UnsafeNone,
         is_secure: true,
+        prohibits_mixed: true,
         permissions: Arc::default(),
     }
 }
@@ -159,6 +161,7 @@ pub fn file(address: &str, by: &DocumentRecord, is_own: bool) -> FetchRequest {
         form: None,
     });
     FetchRequest {
+        is_upgradeable: false,
         destination: match is_own {
             true => Destination::None,
             false => request.destination,
@@ -191,6 +194,8 @@ pub struct Document {
     pub policies: Vec<(bool, String)>,
     /// See `permissions`.
     pub permissions: String,
+    /// See `endpoints`.
+    pub endpoints: String,
     pub opener_policy: opener_policy::Policy,
     /// The responses that sent the navigation on.
     pub sent_on: Box<[SentOn]>,
@@ -251,6 +256,11 @@ pub fn reached(headers: &[Header], url: &Url, policy: opener_policy::Policy) -> 
     }
 }
 
+/// Reporting API §3.2 The Reporting-Endpoints HTTP Response Header Field: its values, as one.
+pub fn endpoints(headers: &[Header]) -> String {
+    isomorphic(&get(headers, "Reporting-Endpoints").unwrap_or_default())
+}
+
 /// The document of a visit of `address`, or none where the page stays that is there: HTML §7.4.5
 /// Populating a session history entry makes none of a 204 or a 205. What is a file does not come here (`is_file`).
 ///
@@ -301,6 +311,7 @@ pub fn document(
         status: response.status,
         policies,
         permissions,
+        endpoints: endpoints(&response.headers),
         opener_policy,
         sent_on: response.sent_on,
         is_isolated: embedder_policy::is_isolated(opener_policy, embedder),
@@ -319,6 +330,7 @@ pub fn document(
             sandbox,
             embedder,
             is_secure,
+            prohibits_mixed: own_url.scheme() == "https",
             permissions: Arc::new(permits),
         },
         computed_type: response.computed_type,
@@ -343,6 +355,7 @@ pub fn response(address: &str, outcome: Outcome) -> Result<Response, Missing> {
         Outcome::NetworkError { why } | Outcome::Lost { why } => Err(Missing::Error(format!(
             "{address} is a network error: {why}"
         ))),
+        Outcome::Mixed => unreachable!("a tab goes to plain HTTP too"),
         Outcome::Forbidden(_) => unreachable!("nothing guards a visit"),
         Outcome::Redirect(_) => unreachable!("{UNASKED_REDIRECT}"),
     }

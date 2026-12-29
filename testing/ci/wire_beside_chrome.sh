@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs each check that compares what goes over the wire, and what a page and a person see of it, with Chrome's (testing/README.md): $1 is Chrome's
-# binary and $2 apiclient-host. It says what does not hold, and fails if anything does not.
+# binary and $2 apiclient-host. Those of the window are testing/window_tests.mjs's, in tests.yml. It says what does not hold, and fails if anything does not.
 set -u
 chrome="$1" host="$2" red=0
 cd "$(dirname "$0")/../.."
@@ -11,22 +11,17 @@ names=(
   frame_acts
   frame_pictures
   pickers
-  window_composing
-  window_history
-  window_keys
-  window_lines
-  window_openers
-  window_typing
-  window_zoom
   wire_caches
   wire_clusters
   wire_events
   wire_frame_goes
   wire_frames
   wire_h1
+  wire_mixed
   wire_partitioned
   wire_pieces
   wire_ports
+  wire_reports
   wire_scripts
   wire_shared_workers
   wire_timing

@@ -21,6 +21,10 @@ window, over two sessions that share a profile, and keeps pictures of the window
 node testing/window_native.mjs --host out/apiclient-host
 ```
 
+`testing/window_tests.mjs --host <apiclient-host> [--chrome <binary>]` runs every `testing/window_*_native.mjs` that there is, several at a time, and
+counts what passed, what is red and what cannot run where it is, which says why (`notRun` of `testing/host_session.mjs`). `tests.yml` has it on Linux
+and Windows before a landing, with Chrome, and `testing/ci/smoke_package.sh` on the three systems for a package, without.
+
 `--window-size=<width>,<height>` gives that window its size, the toolbar in it, before the first page loads; a `resize` comes behind that. The
 solver panel is shut where `--disable-solver` leaves it nothing to show, and else as the profile has it. `testing/window_size_native.mjs` starts
 the host many times, with the panel open and shut, and has a page say in its first script how wide it is, which has to be so ever after.
@@ -57,6 +61,9 @@ off its strip and into that of another window, and looks that its page goes on a
 `testing/window_marker_native.mjs` gives an origin a marker, and looks for it before its address, on its tab and in its popup, and before no other address.
 `testing/window_isolated_native.mjs` isolates a site and has others open it, frame it, ask it and hold its window in each way there is, and the site lead out and be
 come back to; each row has the same act without the isolation beside it, where it does reach the site.
+`testing/window_cookies_native.mjs` has two tabs of one site read what the other set, ends the process that has the cookies, and starts the browser again. Then the person takes away what the site keeps, and
+the next request, the open page and the next start find nothing.
+`testing/window_drags_native.mjs` drags elements, links and texts in a page and its frame, and files from outside, beside Chrome's window, and compares what each document hears.
 `testing/window_full_screen_native.mjs` has elements of a page, and of one in its frames, take the whole screen, and looks at who gets it, what the browser
 says over it and what ends it.
 
@@ -101,19 +108,20 @@ request the page makes twice; given `--chrome` alone, each reads the same page i
 requests. `connections_native` compares over how many connections they go, and `wire_timing_native` what the page is told of
 when each part of its loads was done and how large they were. `wire_websocket_native` compares a page's WebSockets over either,
 `wire_events_native` its event streams, its cache modes and the requests that it gives up, `wire_pieces_native` what it sees of itself and of
-replies as they come, `wire_scripts_native` what its modules and its workers ask for and see, `wire_frames_native` what documents of
+replies as they come, `wire_reports_native` what its documents report of themselves and when, `wire_scripts_native` what its modules and its workers ask for and see, `wire_frames_native` what documents of
 other origins in its frames find and ask for, `wire_frame_goes_native` where such documents go and have others go, `wire_clusters_native` how
 those of one origin reach each other, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
-where the focus and the keys go among them, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
+where the focus and the keys go among them, and of those of the window, which `testing/window_tests.mjs` runs, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
 window without a screen, `window_history_native` where Back and Forward lead in a page with frames and what each document finds of the one history,
 and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
 way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
+`wire_mixed_native` compares what an `https:` page and its frames ask plain HTTP for.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
 workers that several documents have together, with a solver beside them that asks the server nothing.
-`testing/ci/wire_beside_chrome.sh` runs all of these, as `programs.yml` does for each landing on main, and for a lane's revision by
+`testing/ci/wire_beside_chrome.sh` runs all of these but those of the window, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 
 ## The host against who it cannot trust
@@ -143,6 +151,18 @@ node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/
 ```
 
 `testing/usecounters.mjs` ranks what is not built by Chrome's use counters.
+
+## What the main thread of a page costs
+
+`testing/heard.mjs` keeps all that the renderer of a visit hears in the host's window until the page rests: each message, and each look at the clock.
+`heard_renderer --again <file>` runs that visit by itself, with no host, no sandbox and nothing by chance, so valgrind counts its instructions, and two builds
+are compared by one number that no load of the machine moves. The file has the pages of who serves them, so it stays out of the repository.
+
+```
+cargo build --release -p apiclient-renderer-process --example heard_renderer
+node testing/heard.mjs out target/release/examples/heard_renderer <file> https://example.com/
+valgrind --tool=callgrind target/release/examples/heard_renderer --again <file>
+```
 
 ## Published apps, against what their servers state
 

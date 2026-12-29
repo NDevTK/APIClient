@@ -62,9 +62,9 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 use renderer_web::uncalled;
 pub use renderer_web::visit::{
-    Act, Bounds, Browser, Changed, Clip, Copied, Entry, File, Framing, Goes, Happened, Hints, How,
-    Key, Keys, Load, Navigated, NavigationType, Noted, Permits, Permitted, Pointer, Sizes,
-    TextPiece, Timing, Visit, Window,
+    Act, Bounds, Browser, Carried, Changed, Clip, Copied, Entry, File, Framing, Goes, Happened,
+    Hints, How, Key, Keys, Load, Navigated, NavigationType, Noted, Permits, Permitted, Pointer,
+    Sizes, TextPiece, Timing, Visit, Window,
 };
 pub use renderer_web::web_socket::Heard;
 use renderer_web::{
@@ -965,6 +965,11 @@ impl<'s> Pages<'s> {
         let path = self.path_of(world, id);
         self.interpreter.stand(&world.mem, path);
         let mem = &mut world.mem;
+        // A frame that stays where it is without a 204 of a server is no load of a page's: Chrome 159.
+        let is_none = |load: &Load| {
+            load.status == 0 && matches!(&answer, Answer::Reply(reply) if reply.status == 204)
+        };
+        let load = load.filter(|load| !is_none(load));
         let row = load.and_then(|load| load_timing::answers(&mut self.interpreter, mem, id, load));
         let sizes = load.map(|load| load.sizes).unwrap_or_default();
         let is_reply = matches!(answer, Answer::Reply(_));

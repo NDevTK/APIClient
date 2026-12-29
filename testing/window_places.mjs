@@ -1,7 +1,7 @@
 // Where the parts of the host's window are for a --scripted-window script, in a window of the scale 1: host/src/{toolbar,screen}.rs lay them out.
 
-// The first pixel below the toolbar, where the page and the panel begin, and the width that the panel has by itself.
-export const TOP = 80;
+// The first pixel below the toolbar, where the page and the panel begin, the middle of the toolbar, and the width that the panel has by itself.
+export const TOP = 84, MIDDLE = TOP - 22;
 const PANEL = 640;
 
 // What the browser's own keys and its links are pressed with: Command on a Mac, and Ctrl elsewhere.
@@ -10,7 +10,7 @@ const COMMAND = IS_MAC ? 'Meta MetaLeft 91' : 'Control ControlLeft 17';
 export const command = (...acts) => [`down ${COMMAND}`, ...acts, `up ${COMMAND}`];
 
 export const click = (x, y) => [`move ${x} ${y}`, 'press', 'release'];
-const bar = (x) => click(x, 58);
+const bar = (x) => click(x, MIDDLE);
 export const BACK = bar(25), FORWARD = bar(59), RELOAD = bar(93), ADDRESS = bar(300);
 export const type = (text) => [...text].map((c) => `key ${c} Unidentified 0 ${c}`);
 export const go = (address) => [...ADDRESS, ...type(address), 'key Enter Enter 13'];

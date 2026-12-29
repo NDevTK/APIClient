@@ -7,7 +7,7 @@
 //   node testing/window_omnibox_native.mjs --host <apiclient-host> [--log <file>]
 "use strict";
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,7 +43,7 @@ const ENTER = key('Enter', 'Enter', 13, '\\r'), DOWN = key('ArrowDown', 'ArrowDo
 const ADDRESS = ['wait 600', ...BAR, ...command(letter('a'))];
 const enter = (text) => [...ADDRESS, ...type(text), ENTER];
 /* The rows of what is proposed, and those of the list of the history, which a window of 1200 pixels has. */
-const proposed = (row) => click(300, 103 + 36 * row), listed = (row, x = 320) => click(x, TOP + 181 + 35 * row);
+const proposed = (row) => click(300, 103 + 36 * row), listed = (row, x = 320) => click(x, TOP + 231 + 35 * row);
 const before = control(...shift(key('Tab', 'Tab', 9)));
 const looks = (words) => new RegExp(`google\\.com/search\\?q=${words}"`);
 
@@ -99,8 +99,8 @@ await session(profile, `http://${own}/`, [
   ['a word of a title finds the page', [...ADDRESS, ...type('one words'), DOWN, ENTER], /GET \/first/],
   ['and so does the pointer', [...enter(`${own}/second`), 'wait 500', ...ADDRESS, ...type('one words'), 'wait 200', ...proposed(1)], /GET \/second\nGET \/first/],
   ['Escape gives back what was typed', [...ADDRESS, ...type('one words'), DOWN, ESCAPE, ENTER], looks('one\\+words')],
-  ['a word of the address is chosen by two presses', [...enter(`${own}/first`), 'wait 500', ...ADDRESS, 'wait 600', ...click(700, 58), 'press', 'release', ...type('third'), ENTER], /GET \/first\nGET \/third/],
-  ['and with Shift by a key', [...ADDRESS, ...shift(key('ArrowLeft', 'ArrowLeft', 37)), 'wait 600', ...click(700, 58), ...WORD(...shift(key('ArrowLeft', 'ArrowLeft', 37))), ...type('second'), ENTER], /GET \/second/],
+  ['a word of the address is chosen by two presses', [...enter(`${own}/first`), 'wait 500', ...ADDRESS, 'wait 600', ...click(700, TOP - 22), 'press', 'release', ...type('third'), ENTER], /GET \/first\nGET \/third/],
+  ['and with Shift by a key', [...ADDRESS, ...shift(key('ArrowLeft', 'ArrowLeft', 37)), 'wait 600', ...click(700, TOP - 22), ...WORD(...shift(key('ArrowLeft', 'ArrowLeft', 37))), ...type('second'), ENTER], /GET \/second/],
   ['Ctrl+Z gives back what was there', [...ADDRESS, ...type('x'), ...command(letter('z')), ENTER], /GET \/second/],
   // The page has the key first, and what is typed before it gave that back.
   ['Ctrl+K looks for an address too', [...SEARCH, 'wait 300', ...type('foo.test'), ENTER], looks('foo\\.test')],
@@ -111,7 +111,7 @@ await session(profile, `http://${own}/`, [
   ['a file is no address of this browser and no search', enter('/etc/passwd'), /^$/],
   ['neither is a page of its own', enter('panel.invalid'), /^$/],
   ['Ctrl+K has another engine chosen', [...SEARCH, 'wait 500', ...proposed(2), 'wait 300', ...type('words'), ENTER], /duckduckgo\.com\/\?q=words"/],
-  ['Remove all, asked once more, leaves nothing', [...HISTORY, 'wait 200', 'drawn', 'wait 800', ...click(225, TOP + 99), 'wait 800', ...click(228, TOP + 155), 'wait 500', ...ADDRESS, ...type('one more'), DOWN, ENTER], /duckduckgo\.com\/\?q=one\+more"/],
+  ['Remove all, asked once more, leaves nothing', [...HISTORY, 'wait 200', 'drawn', 'wait 800', ...click(225, TOP + 149), 'wait 800', ...click(228, TOP + 205), 'wait 500', ...ADDRESS, ...type('one more'), DOWN, ENTER], /duckduckgo\.com\/\?q=one\+more"/],
   ['a tab of its own', [...command(letter('t')), ...type(`${own}/second`), ENTER, 'wait 500', ...enter(`${own}/third`)], /GET \/second\nGET \/third/],
 ]);
 await session(profile, `http://${own}/`, [
@@ -120,7 +120,7 @@ await session(profile, `http://${own}/`, [
   ['and the others once they are seen', [...before, 'wait 500', ...before, 'wait 500', ...before], /^(?=[^]*q=one\+more)(?=[^]*q=words)(?=[^]*GET \/first)/],
   ['Back goes to where that tab was', [...before, 'wait 1000', ...BACK], /GET \/first\n.*q=foo\.test"/],
   ['the history is there', [...ADDRESS, ...type('another'), DOWN, ENTER], /GET \/second/],
-  ['and its list leads to a page by the keys', [...HISTORY, 'wait 200', 'drawn', 'wait 800', key('Tab', 'Tab', 9), key('Tab', 'Tab', 9), ENTER], /^GET \/second$/],
+  ['and its list leads to a page by the keys', [...HISTORY, 'wait 200', 'drawn', 'wait 800', ...Array(4).fill(key('Tab', 'Tab', 9)), ENTER], /^GET \/second$/],
   ['a second window', command(letter('n')), /@OPENED/],
   ['with a page of its own', ['window 2', ...enter(`${own}/third`)], /GET \/third/],
 ], true);
@@ -129,10 +129,15 @@ await session(profile, `http://${own}/`, [
   ['Ctrl+Shift+T has both windows, each with one page that loads', command(...shift(letter('t'))), /^(?=[^]*GET \/second)(?=[^]*GET \/third)(?=[^]*window 2] @OPENED)/, /google|GET \/first/],
   ['one of them closes', ['window 2', 'close', 'window 1'], /window 2] @CLOSED/],
 ]);
-const lines = (kind) => readFileSync(join(profile, 'Default', 'History'), 'utf8').split('\n').filter((l) => l.startsWith(kind) && l.includes('/many')).length;
+/* A record of the file is its length in four bytes, sixteen of its own and so many more. */
+const records = () => { const file = readFileSync(join(profile, 'Default', 'History')); let count = 0; for (let at = 0; at < file.length; at += 20 + file.readUInt32LE(at)) count++; return count; };
+const earlier = records();
 await session(profile, `http://${own}/many`, [['a page that has the history keep all that it can', ['drawn'], /GET \/done/]]);
-const kept = { visits: lines('visit'), titles: lines('title') };
-rows.push(['has ten visits kept and ten titles for each', kept.visits > 0 && kept.visits <= 10 && kept.titles > 0 && kept.titles <= 10 * kept.visits, JSON.stringify(kept)]);
+const kept = records();
+rows.push(['has ten visits kept and ten titles for each', kept > 1 && kept <= earlier + 110, `${earlier} records, and ${kept} behind it`]);
+const shown = ['History', 'Session', 'Session.last'].filter((name) => existsSync(join(profile, 'Default', name)));
+const open = shown.filter((name) => /localhost|first/.test(readFileSync(join(profile, 'Default', name), 'latin1')));
+rows.push(['no address can be read in its files', shown.length > 1 && !open.length, `${shown} were read, and ${open.length} have one`]);
 server.close(); server.closeAllConnections();
 if (args.log) writeFileSync(args.log, all);
 rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });

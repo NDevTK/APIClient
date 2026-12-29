@@ -20,11 +20,13 @@ use winit::platform::macos::ActiveEventLoopExtMacOS;
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{CustomCursor, Fullscreen, Window, WindowId};
 
+use crate::files_over::{Does, FilesOver};
 use crate::input_method::{InputMethod, Makes, Said};
 use crate::keys::Keys;
+use crate::pointer_place;
 use crate::{
-    Button, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Number, Part, Rect, Shell,
-    Spec, Told, Wake, Windows, Writes, way_of,
+    Button, Buttons, Cursor, CursorIcon, Display, Frame, Frames, Input, Key, Number, Part, Rect,
+    Shell, Spec, Told, Wake, Windows, Writes, way_of,
 };
 
 fn rect(at: PhysicalPosition<i32>, size: PhysicalSize<u32>, scale: f64) -> Rect {
@@ -45,14 +47,18 @@ fn is_x11(_el: &ActiveEventLoop) -> bool {
     false
 }
 
-/// Who frames the windows of this session.
-fn is_framed() -> bool {
+/// The buttons that the shell has in this session's windows, or none where the system draws their frame.
+fn buttons() -> Option<Buttons> {
     #[cfg(target_os = "linux")]
     {
-        crate::wayland_rim::is_framed()
+        (!crate::wayland_rim::is_framed()).then_some(Buttons::Own)
     }
-    #[cfg(not(target_os = "linux"))]
-    true
+    #[cfg(windows)]
+    {
+        Some(crate::windows_frame::buttons())
+    }
+    #[cfg(target_os = "macos")]
+    None
 }
 
 /// The display `window` is on. Named residual: not covered, the operating system's work area and colour depth,
@@ -80,12 +86,10 @@ fn display_of(window: &Window, monitor: &MonitorHandle) -> Display {
         work_area: monitor,
         scale_factor: scale,
         depth: 24,
-        frame: match is_framed() {
-            true => Frame::System,
-            false => Frame::Shell {
-                is_large: window.is_maximized(),
-            },
-        },
+        frame: buttons().map_or(Frame::System, |buttons| Frame::Shell {
+            is_large: window.is_maximized(),
+            buttons,
+        }),
     }
 }
 
@@ -103,6 +107,7 @@ struct Open<S> {
     /// Where the method was told that the person writes, while it has the window's keys.
     writes: Option<Writes>,
     has_keys: bool,
+    files: FilesOver,
     /// X11 has the window, whose keys are said before a method sees them.
     is_x11: bool,
 }
@@ -126,10 +131,20 @@ impl<S: Shell> Open<S> {
             .expect("the platform reports no monitor to open a window on");
         let attributes = Window::default_attributes()
             .with_title(spec.title)
-            .with_decorations(is_framed());
+            .with_decorations(cfg!(windows) || buttons().is_none());
         // WM_CLASS under X11 and the application id under Wayland, by which testing/ci/package/menu/apiclient.desktop has their name and icon.
         #[cfg(target_os = "linux")]
         let attributes = WindowAttributesExtWayland::with_name(attributes, APP, APP);
+        // The program's own, which host/build.rs puts into it.
+        #[cfg(windows)]
+        let attributes = {
+            use winit::platform::windows::{IconExtWindows, WindowAttributesExtWindows};
+            let icon =
+                |side| winit::window::Icon::from_resource(1, Some(PhysicalSize::new(side, side)));
+            attributes
+                .with_window_icon(icon(16).ok())
+                .with_taskbar_icon(icon(32).ok())
+        };
         let attributes = match spec.at {
             Some((x, y)) => attributes.with_position(LogicalPosition::new(x, y)),
             None => attributes.with_position(monitor.position()),
@@ -139,12 +154,28 @@ impl<S: Shell> Open<S> {
             Some([width, height]) => attributes.with_inner_size(LogicalSize::new(width, height)),
             None => attributes
                 .with_inner_size(monitor.size())
-                .with_maximized(true),
+                .with_maximized(!cfg!(windows)),
         };
+        // It is shown once its frame is the shell's.
+        #[cfg(windows)]
+        let attributes = attributes.with_visible(false);
         let window = Rc::new(
             el.create_window(attributes)
                 .unwrap_or_else(|e| panic!("the platform refused a window: {e}")),
         );
+        #[cfg(windows)]
+        {
+            crate::windows_frame::take(&window);
+            match spec.size {
+                Some([width, height]) => {
+                    let size = LogicalSize::new(width, height);
+                    let size = size.to_physical(window.scale_factor());
+                    crate::windows_frame::fits(&window, [size.width, size.height]);
+                }
+                None => window.set_maximized(true),
+            }
+            window.set_visible(true);
+        }
         let on = window.current_monitor().unwrap_or(monitor);
         shell.opened(display_of(&window, &on));
         let context = softbuffer::Context::new(window.clone())
@@ -164,6 +195,7 @@ impl<S: Shell> Open<S> {
             method: InputMethod::default(),
             writes: None,
             has_keys: false,
+            files: FilesOver::default(),
             is_x11: is_x11(el),
         }
     }
@@ -268,6 +300,11 @@ impl<S: Shell> Open<S> {
             }
             Told::FillsScreen(is_full) => {
                 let full = is_full.then_some(Fullscreen::Borderless(None));
+                // winit takes a window for a small one that something other than its menu had back, and then leaves its style as it is.
+                #[cfg(windows)]
+                if self.window.is_minimized() == Some(false) {
+                    self.window.set_minimized(false);
+                }
                 self.window.set_fullscreen(full);
             }
             Told::Stands(bounds) => {
@@ -280,7 +317,13 @@ impl<S: Shell> Open<S> {
                 let size = LogicalSize::new(bounds.width - across, bounds.height - down);
                 self.window
                     .set_outer_position(LogicalPosition::new(bounds.x, bounds.y));
+                #[cfg(windows)]
+                {
+                    let size = size.to_physical(scale);
+                    crate::windows_frame::fits(&self.window, [size.width, size.height]);
+                }
                 // Where the system takes it at once there is no event for it.
+                #[cfg(not(windows))]
                 if self.window.request_inner_size(size).is_some() {
                     self.is_resized(el);
                 }
@@ -326,7 +369,7 @@ impl<S: Shell> Open<S> {
 
     /// The keys came to the window or left it, by which its shadow is another.
     fn is_other(&self) {
-        if !is_framed() {
+        if buttons().is_some() {
             self.window.request_redraw();
         }
     }
@@ -346,6 +389,9 @@ impl<S: Shell> Open<S> {
             .buffer_mut()
             .unwrap_or_else(|e| panic!("the window's surface lent no buffer: {e}"));
         let has_last = buf.age() == 1;
+        #[cfg(windows)]
+        self.shell
+            .frame_pointed(crate::windows_frame::pointed(&self.window));
         let parts = self.shell.paint(&mut buf, w.get(), h.get(), has_last);
         let damage = |of: &Part| {
             Some(softbuffer::Rect {
@@ -358,6 +404,23 @@ impl<S: Shell> Open<S> {
         let damage: Vec<_> = parts.iter().filter_map(damage).collect();
         buf.present_with_damage(&damage)
             .unwrap_or_else(|e| panic!("the window's buffer was not presented: {e}"));
+        #[cfg(windows)]
+        crate::windows_frame::has(&self.window, self.shell.frame_laid());
+    }
+
+    /// What the person has over the window out of another program goes on.
+    fn carries(&mut self, el: &ActiveEventLoop, now: Instant) {
+        let (window, modifiers) = (&self.window, self.keys.modifiers());
+        let inputs = (self.files).goes_on(now, modifiers, || pointer_place::of(window));
+        if inputs.is_empty() {
+            return;
+        }
+        for input in inputs {
+            if self.shell.input(input) {
+                self.window.request_redraw();
+            }
+        }
+        self.dress(el);
     }
 
     fn hears(&mut self, el: &ActiveEventLoop, event: WindowEvent) {
@@ -461,6 +524,9 @@ impl<S: Shell> Open<S> {
                 self.settles();
                 return;
             }
+            WindowEvent::HoveredFile(path) => return self.files.hears(Does::Comes(vec![path])),
+            WindowEvent::HoveredFileCancelled => return self.files.hears(Does::Leaves),
+            WindowEvent::DroppedFile(_) => return self.files.hears(Does::Falls),
             _ => return,
         };
         if self.shell.input(input) {
@@ -506,6 +572,18 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
                     open.told(el, told);
                 }
             }
+            #[cfg(target_os = "linux")]
+            Wake::Over(said) => {
+                let is_its =
+                    |of: &&mut Open<S>| crate::wayland::surface(&of.window) == Some(said.surface);
+                if let Some(open) = self.windows.values_mut().find(is_its) {
+                    let scale = open.window.scale_factor();
+                    open.files.hears(match said.does {
+                        Does::Moves(x, y) => Does::Moves(x * scale, y * scale),
+                        does => does,
+                    });
+                }
+            }
         }
     }
 
@@ -535,8 +613,11 @@ impl<S: Shell + 'static> ApplicationHandler<Wake<S>> for App<S> {
                 open.keyed(keys);
                 open.settles();
             }
+            open.carries(el, now);
         }
-        let due = self.windows.values().filter_map(|of| of.method.due()).min();
+        let all = self.windows.values();
+        let due = all.flat_map(|of| [of.method.due(), of.files.due()]);
+        let due = due.flatten().min();
         el.set_control_flow(due.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
@@ -554,7 +635,15 @@ pub fn run<S: Shell + Send + 'static>(begin: impl FnOnce(Windows<S>)) {
         .build()
         .unwrap_or_else(|e| panic!("the platform refused the host an event loop: {e}"));
     #[cfg(target_os = "linux")]
-    crate::wayland::follow(el.owned_display_handle());
+    {
+        let proxy = Mutex::new(el.create_proxy());
+        let tells = move |said| {
+            let proxy = proxy.lock().unwrap_or_else(PoisonError::into_inner);
+            // Where the loop is over nobody has files over it.
+            let _ = proxy.send_event(Wake::Over(said));
+        };
+        crate::wayland::follow(el.owned_display_handle(), Box::new(tells));
+    }
     // Not each system's may be asked by two threads at once.
     let proxy: Mutex<EventLoopProxy<Wake<S>>> = Mutex::new(el.create_proxy());
     begin(Windows::new(move |wake| {

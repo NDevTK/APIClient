@@ -597,14 +597,15 @@ fn what_a_caller_gives_leaves_the_address_as_it_is() {
         window.api = { all: (more = {}) => send({ path: 'api/v1/all', method: 'GET', format: 'json', ...more }),
             one: (id, more = {}) => send({ path: `api/v1/one/${id}`, method: 'POST', ...more }) };";
     let all = all_parts(script);
-    let first: Vec<_> = all
+    let mut first: Vec<_> = all
         .iter()
         .take(2)
         .map(|[method, to, _]| (&method[..], &to[..]))
         .collect();
+    first.sort_unstable();
     let expected = [
-        ("POST", "https://a.test/p/api/v1/one/{}"),
         ("GET", "https://a.test/p/api/v1/all"),
+        ("POST", "https://a.test/p/api/v1/one/{}"),
     ];
     assert_eq!(first, expected);
 }
@@ -630,4 +631,55 @@ fn what_stands_beside_all_that_was_given_is_a_field() {
     let script = "window.a = given => fetch('x', { method: 'POST', body: JSON.stringify({ dry: !0, size: 3, ...given }) })";
     let all = all_parts(script);
     assert_eq!(all[0][2], r#"{"dry":true,"size":3}"#);
+}
+
+/// How many turns it took until so many addresses were asked for, by a page of `count` functions of which `of` says the text.
+fn turns_until(count: u32, of: impl Fn(u32) -> String, before: &str, addresses: usize) -> u32 {
+    let functions: Vec<String> = (0..count)
+        .map(|i| format!("const f{i} = {};", of(i)))
+        .collect();
+    let script = format!("{before} {}", functions.join("\n"));
+    let store = renderer_page::asked_store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+    let mut turns = 0;
+    let mut asked = std::collections::BTreeSet::new();
+    while asked.len() < addresses {
+        let waits = explorer.turn(1000);
+        assert!(!matches!(waits, Waits::Nothing), "{} asked", asked.len());
+        turns += 1;
+        asked.extend(explorer.records.drain(..).map(|of| spelled(&of)));
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    turns
+}
+
+const CLIENT: &str = "const client = { get: n => fetch(String.fromCharCode(97 + n % 26) + n) };";
+
+/// Where one led to a request, those that read what it reads are called before the others, though nothing in their text is an address.
+#[test]
+fn who_reads_what_one_reads_that_asked_is_next() {
+    let of = |i: u32| match i % 41 {
+        20 => format!("() => client.get({i})"),
+        _ => format!("a => [a, {i}]"),
+    };
+    let turns = turns_until(1600, of, CLIENT, 39);
+    assert!(turns < 300, "{turns} turns");
+}
+
+/// Of two ways to a server the one whose readers all ask for the same is behind the other once that is known.
+#[test]
+fn who_asks_for_the_same_again_waits() {
+    let of = |i: u32| match i % 40 {
+        20 => format!("() => other.get({i})"),
+        0..20 => "() => client.get(0)".to_owned(),
+        _ => format!("a => [a, {i}]"),
+    };
+    let other = CLIENT.replace("client", "other");
+    let before = format!("{CLIENT} {other} client.get(0);");
+    let turns = turns_until(1600, of, &before, 40);
+    assert!(turns < 300, "{turns} turns");
 }
