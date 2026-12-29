@@ -339,7 +339,7 @@ const lines = steps.flatMap(([name, acts], i) => {
   const own = acts.flatMap((act, i) => act === 'opens' ? ['changed'] : [...i === opener(acts) ? [`look ${x} ${y + TOP} 1 1`] : [], moved(act), 'wait 300']);
   return [...own.filter((act) => x !== undefined || !/^(look|changed)/.test(act)), 'wait 1000', `picture ${file(i)}`];
 });
-writeFileSync(script, ['wait 500', 'key F12 F12 123', 'wait 8000', ...lines, 'key q KeyQ 81 q', 'wait 60000'].join('\n') + '\n');
+writeFileSync(script, ['wait 8500', ...lines, 'key q KeyQ 81 q', 'wait 60000'].join('\n') + '\n');
 last = await hostSession(args, seed, { done: ended, ms: 150000, extra: ['--scripted-window', script, `--window-size=${SIZE[0]},${SIZE[1] + TOP}`] });
 
 // How long the host's took behind the act that opened each.
