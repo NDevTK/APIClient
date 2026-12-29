@@ -1,32 +1,38 @@
 // Every test of the browser's window that this directory has, testing/window_*_native.mjs and window_native.mjs, several at a time, each with a host and a
 // profile of its own. A new one is run from the day that it is there.
 //
-//   node testing/window_tests.mjs --host <apiclient-host> [--chrome <Chrome's binary>] [--at-once <2>] [--only <name,name>]
+//   node testing/window_tests.mjs --host <apiclient-host> [--chrome <Chrome's binary>] [--at-once <2>] [--only <name,name>] [--most <900 seconds>]
 //
-// Three things come of one: it passes, it is red, or it says why it cannot run here (`notRun` of host_session.mjs), which is counted apart. It ends with how
-// many there were of each, for GitHub as an annotation too, which testing/ci/results_site.mjs reads, and is red where one is.
+// Three things come of one: it passes, it is red (host_watch.mjs says where one stood that did not come to its end), or it says why it cannot run here
+// (`notRun` of host_session.mjs), which is counted apart. It ends with how many there were of each, for GitHub as an annotation too, which
+// testing/ci/results_site.mjs reads, and is red where one is.
 "use strict";
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { NOT_RUN, hostArguments } from './host_session.mjs';
 
-const args = hostArguments('window_tests.mjs', ['host'], " [--chrome <Chrome's binary>] [--at-once <2>] [--only <name,name>]");
+const args = hostArguments('window_tests.mjs', ['host'], " [--chrome <Chrome's binary>] [--at-once <2>] [--only <name,name>] [--most <900 seconds>]");
 const directory = dirname(fileURLToPath(import.meta.url)), only = args.only?.split(',');
 const all = readdirSync(directory).map((file) => /^(window(?:_\w+)?)_native\.mjs$/.exec(file)?.[1]).filter((name) => name && (!only || only.includes(name)));
 if (!all.length) { console.log('no test has such a name'); process.exit(2); }
 /* The most that one takes on a machine that has others beside it. */
-const MOST = 15 * 60000;
+const most = Number(args.most ?? 15 * 60);
 const given = ['host', 'chrome'].flatMap((name) => (args[name] ? [`--${name}`, args[name]] : []));
 
 const runs = (name) => new Promise((done) => {
-  const began = Date.now(), test = spawn(process.execPath, [join(directory, `${name}_native.mjs`), ...given], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const began = Date.now(), test = spawn(process.execPath, ['--import', pathToFileURL(join(directory, 'host_watch.mjs')).href, join(directory, `${name}_native.mjs`), ...given], { stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
   let said = '';
   test.stdout.on('data', (of) => { said += of; });
   test.stderr.on('data', (of) => { said += of; });
-  const late = setTimeout(() => { said += `\nit was ended after ${MOST / 60000} minutes`; test.kill('SIGKILL'); }, MOST);
+  // It says where it stands (host_watch.mjs), where it is not so that it hears nothing.
+  const late = setTimeout(() => {
+    said += `\nit was ended after ${most} seconds, and stood here:\n`;
+    test.send('where');
+    setTimeout(() => test.kill('SIGKILL'), 5000);
+  }, most * 1000);
   test.on('close', (code) => {
     clearTimeout(late);
     done({ name, said, came: { 0: 'passed', [NOT_RUN]: 'not run' }[code] ?? 'red', seconds: Math.round((Date.now() - began) / 1000) });
