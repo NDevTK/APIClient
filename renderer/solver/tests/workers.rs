@@ -1,6 +1,7 @@
 //! Workers beside their page, on the visit and on the paths that the solver makes of it.
 
 use renderer_faces::Shared;
+use renderer_solver::record::Run;
 use renderer_solver::service_workers::does::{Registration, Runs, State, Worker};
 use renderer_solver::{
     Act, Answer, Ask, Came, Explorer, Input, Keys, Pointer, Reply, Visit, Waits, Window,
@@ -214,6 +215,7 @@ onmessage = ({ data }) => { if (data.kind === 'sync') fetch('/api/sync', { metho
 onfetch = (e) => {
     const url = new URL(e.request.url);
     if (url.pathname.startsWith('/app/old/')) return e.respondWith(fetch('/api/moved' + url.search));
+    if (url.pathname.startsWith('/app/through/')) return e.respondWith(fetch(e.request));
     if (e.request.mode === 'navigate') return e.respondWith(fetch('/api/shell'));
     if (url.searchParams.get('v') === '2') return e.respondWith(fetch('/api/second'));
 };";
@@ -275,7 +277,19 @@ fn a_service_worker_hears_what_its_listeners_ask_about() {
         if ["sync", "moved", "shell", "second"]
             .iter()
             .all(|it| asked.contains(&format!("/api/{it}")))
+            && asked.iter().any(|to| to.starts_with("/app/through/"))
         {
+            let known = |runs: &Vec<Run>| {
+                let text = runs.iter().map(|run| run.text.as_deref().unwrap_or("?"));
+                text.collect::<String>()
+            };
+            let records = explorer.records.iter().map(|of| known(&of.address));
+            let records = records.collect::<Vec<_>>();
+            // What it only passes on is none.
+            assert!(
+                records.iter().all(|to| !to.contains("/app/")),
+                "{records:?}"
+            );
             return;
         }
     }

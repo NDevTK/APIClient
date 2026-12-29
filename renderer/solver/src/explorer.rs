@@ -503,6 +503,8 @@ pub struct Explorer<'s> {
     pub(crate) has_posted: bool,
     /// Whether a service worker heard something that a path made.
     pub(crate) has_served: bool,
+    /// Its scope, where the page is there for one.
+    pub(crate) scope: Option<String>,
     /// Whether the person clicked.
     pub(crate) has_clicked: bool,
     pub(crate) has_filled: bool,
@@ -675,6 +677,7 @@ impl<'s> Explorer<'s> {
             reads_name: false,
             has_posted: false,
             has_served: false,
+            scope: visit.runs.map(|runs| runs.registration.scope.clone()),
             has_clicked: false,
             has_filled: false,
             unreached: BTreeSet::new(),

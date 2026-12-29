@@ -59,7 +59,8 @@ const PAGES = {
     await shot('quick server', '/race/quick?slow');
     await shot('server says no', '/race/missing?slow');
     await shot('handler passes', '/race/quick?pass');
-    await shot('handler passes, server says no', '/race/missing?pass');
+    /* Chrome asks once more where the handler was over first. */
+    say('handler passes, server says no', await (await fetch('/race/missing?pass')).text());
     await shot('handler never answers', '/race/quick?never');
     await shot('a redirect', '/race/moves?slow');
     /* Where the handler leaves a redirect, and where it is over before what it asked for came, Chrome 159 has no answer at all; WPT has the first. */
@@ -165,6 +166,6 @@ const answers = (name, { url, res, req, text }) => {
 const headers = ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'referer', 'origin', 'accept'];
 /* The server's part of a race is given up where the worker answers at once, and may not have left by then. When a script is asked for again, by itself, is
    for `wire_service_workers_native`. */
-const races = (of) => /race(\/slow)?\?(quick|fails)|referer=\S+\.js/.test(of);
+const races = (of) => /race(\/slow)?\?(quick|fails)|missing\?pass|referer=\S+\.js/.test(of);
 const { rows } = await pagesBeside(args, { name: 'routes', first: 'a', last: ORDER.at(-1), headers, answers, races, solves: false }, 60);
 report(rows);

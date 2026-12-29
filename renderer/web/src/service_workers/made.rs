@@ -97,6 +97,7 @@ pub fn made(s: &mut Step<'_, '_>) -> Next {
     const READ: i32 = 1;
     const IS_READ: i32 = 2;
     const IS_TEXT: i32 = 3;
+    const HAS_ADDRESS: i32 = 4;
     let store = s.interpreter.store;
     let is_message = s.at(A) == Value::int(Made::Message as i32);
     let empty = |text: &str| Value::name(store.name(text).0);
@@ -109,8 +110,11 @@ pub fn made(s: &mut Step<'_, '_>) -> Next {
         }
         (_, true) => message(s, FIRST),
         (IS_READ, false) => return text_in(s, FIRST, IS_TEXT),
-        (_, false) => {
+        (HAS_ADDRESS, false) => {
             let is_navigation = s.at(A) == Value::int(Made::Navigation as i32);
+            request_event(s, s.at(FIRST), is_navigation)
+        }
+        (_, false) => {
             let scope = scope_of(s.interpreter, s.mem);
             let scope = Url::parse(&scope, None).expect("a scope is an address");
             let address = url_record::of_url(s.mem, &scope);
@@ -123,7 +127,8 @@ pub fn made(s: &mut Step<'_, '_>) -> Next {
             url_record::put(s.mem, address, Written::Path, path);
             url_record::put(s.mem, address, Written::Query, s.at(SECOND));
             let address = need!(url_record::href(s, address));
-            request_event(s, address, is_navigation)
+            s.set(FIRST, address);
+            return text_in(s, FIRST, HAS_ADDRESS);
         }
     };
     s.run_last(web(store).service_event, [event])
