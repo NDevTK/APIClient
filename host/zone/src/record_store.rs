@@ -498,7 +498,7 @@ impl RecordStore {
 mod tests {
     use super::*;
     use apiclient_view::attack;
-    use apiclient_view::endpoint::{Operation, RequestKind, template_text};
+    use apiclient_view::endpoint::{Answerer, Operation, Outcome, RequestKind, template_text};
     use apiclient_view::identity::Kind;
     use apiclient_view::surface::{Example, Location, Param, Provenance, UrlAuthority};
     use apiclient_view::unknown::{How, Read, Span, Unknown};
@@ -1210,5 +1210,37 @@ mod tests {
         };
         assert_eq!(rows.len(), 2);
         assert!(rows.contains(&row("o", 2)) && rows.contains(&row("p", 1)));
+    }
+
+    /// An endpoint says of each sender the last that it sent there, whether the record or the request was known first.
+    #[test]
+    fn an_endpoint_says_who_sent_to_it() {
+        let sent = |s: &mut RecordStore, by, at, status| {
+            let x = Exchange {
+                outcome: Outcome::Answered {
+                    status,
+                    by: Answerer::Server,
+                    mime: String::new(),
+                },
+                ..observed::tests::exchange("GET", "https://a.test/of/7?x=1", Destination::None, "")
+            };
+            s.is_sent(&x, by, at);
+        };
+        let mut s = store();
+        sent(&mut s, Sender::Solver, 5, 200);
+        s.api_row(record(A, &["/of/", "{location.id}"]));
+        sent(&mut s, Sender::Page, 6, 201);
+        sent(&mut s, Sender::Solver, 7, 404);
+        s.api_row(record(B, &["/other"]));
+        let says = |s: &RecordStore, template: usize| -> Vec<(Sender, i64)> {
+            let rows = s.feed().rows().filter_map(|row| match row {
+                Row::Group(row) if row.key.template.len() == template => Some(row),
+                _ => None,
+            });
+            let sent = rows.flat_map(|row| row.sent.iter().map(|of| (of.by, of.at)));
+            sent.collect()
+        };
+        assert_eq!(says(&s, 2), [(Sender::Page, 6), (Sender::Solver, 7)]);
+        assert_eq!(says(&s, 1), []);
     }
 }

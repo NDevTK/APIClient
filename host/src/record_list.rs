@@ -1817,6 +1817,7 @@ mod tests {
                 grades: [0; 3],
                 params: vec![],
                 observed,
+                sent: Vec::new(),
                 split: vec![],
             }
         };
