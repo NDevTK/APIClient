@@ -484,7 +484,10 @@ impl Interpreter<'_> {
             return Err(Leave::Call(Machine::PutValue, operands(given)));
         };
         let key = self.key(mem, key);
-        let put = self.put(mem, r, key, value, into);
+        let put = match key {
+            Key::Name(name) => self.put_name(mem, r, name, value),
+            key => self.put(mem, r, key, value, into),
+        };
         self.wrote(mem, put, into, key, value, strict)
     }
 

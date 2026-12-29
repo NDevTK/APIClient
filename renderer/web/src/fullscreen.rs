@@ -1,0 +1,478 @@
+//! The Fullscreen API: §3 API, and of §2 Model what a frame tells of. Who runs the page gives an element the screen, once a person's act has a
+//! script ask for it, and has the page give it back; a page that nobody runs has it at once. Names and texts are as in Chrome 159.
+
+use crate::given::Given;
+use crate::member::{Built, does, thread, web};
+use crate::permissions_policy;
+use crate::tree::is_connected;
+use crate::visit::{Happened, happened};
+use crate::{frames, rendering, tasks, window};
+use csp::permissions::{Feature, To};
+use renderer_dom::node::{self, Node};
+use renderer_dom::raised::{self, flag};
+use renderer_dom::{QName, Space, Tree, shadow};
+use renderer_heap::{Mem, Ref, Value};
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, Next, OWN, Step};
+use renderer_js::object::ObjectValue;
+
+/// The numbers of `Layers::screen_events`: `fullscreenchange` and `fullscreenerror`, each with one more for its name with `webkit`.
+const CHANGED: i32 = 0;
+const FAILED: i32 = 2;
+const KINDS: [&str; 4] = [
+    "fullscreenchange",
+    "webkitfullscreenchange",
+    "fullscreenerror",
+    "webkitfullscreenerror",
+];
+
+/// The cells of a row of `Layers::screen_asks`: what it is, the element or the document, the promise or undefined, and whether it goes by a name
+/// with `webkit`.
+const WHAT: u32 = 0;
+const OF: u32 = 1;
+const PROMISE: u32 = 2;
+const IS_PREFIXED: u32 = 3;
+const CELLS: u32 = 4;
+
+/// What an ask is: for the screen, to give it back, to go back to the element that had it before, which nobody else is asked for, and one for the
+/// screen that no act of a person is behind.
+const ENTERS: i32 = 0;
+const LEAVES: i32 = 1;
+const GOES_BACK: i32 = 2;
+const REFUSED: i32 = 3;
+
+type Row = [Value; CELLS as usize];
+
+const NOT_ACTIVE: &str = "Document not active";
+const NOT_ALLOWED: &str = "Permissions check failed";
+
+pub const DOCUMENT: &[Built] = &[
+    does("fullscreenEnabled", is_enabled),
+    does("webkitFullscreenEnabled", is_enabled),
+    does("fullscreen", has_screen),
+    does("webkitIsFullScreen", has_screen),
+    does("webkitFullscreenElement", element),
+    does("webkitCurrentFullScreenElement", element),
+    does("exitFullscreen", |call| Ok(exits(call, false))),
+    does("webkitExitFullscreen", |call| Ok(exits(call, true))),
+    does("webkitCancelFullScreen", |call| Ok(exits(call, true))),
+];
+
+pub const ELEMENT: &[Built] = &[
+    does("requestFullscreen", |call| Ok(requests(call, false))),
+    does("webkitRequestFullscreen", |call| Ok(requests(call, true))),
+    does("webkitRequestFullScreen", |call| Ok(requests(call, true))),
+];
+
+/// The mixin DocumentOrShadowRoot.
+pub const SCOPE: &[Built] = &[does("fullscreenElement", element)];
+
+fn may(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let feature = Feature::named("fullscreen").expect("Chrome has it");
+    permissions_policy::own(interpreter, mem).allows(feature, To::Own)
+}
+
+fn is_enabled(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let is_there = !frames::is_gone(call.mem, frames::current(call.interpreter, call.mem));
+    let may = is_there && may(call.interpreter, call.mem);
+    Ok(Value::boolean(may))
+}
+
+fn has_screen(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let all = raised::full(call.mem, call.this_node());
+    Ok(Value::boolean(!all.is_empty()))
+}
+
+fn element(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let (mem, this) = (&*call.mem, call.this_node());
+    let found = raised::full(mem, mem.get(this).owner());
+    let found = found
+        .last()
+        .map(|found| shadow::retarget(mem, *found, Some(this)));
+    let found = found.filter(|found| shadow::root_of(mem, *found) == shadow::root_of(mem, this));
+    Ok(found.map_or(Value::NULL, Value::object))
+}
+
+/// The container of the frame that shows a document, where it is in this renderer.
+fn container(mem: &Mem, document: Ref<Node>) -> Option<Ref<Node>> {
+    let window = window::showing(mem, document)?;
+    mem.get(mem.get(window).frame).element.some()
+}
+
+/// §3 "fullscreen element ready check", and what requestFullscreen() asks of the element.
+fn why_not(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<&'static str> {
+    let name = mem.get(r).name();
+    let is_drawing = name.space() == Space::Svg && name.local() == interpreter.store.name("svg");
+    let is_shown = window::showing(mem, mem.get(r).owner()).is_some();
+    Some(if !is_connected(mem, r) {
+        "Element is not connected"
+    } else if name == QName::html(interpreter.store.name("dialog")) {
+        "Dialog elements are invalid"
+    } else if !name.is_html() && !is_drawing {
+        "Element is not an HTML or SVG element"
+    } else if !is_shown {
+        NOT_ACTIVE
+    } else if !may(interpreter, mem) {
+        "Disallowed by permissions policy"
+    } else if raised::has(mem, r, flag::SHOWS) {
+        "The element is already open as a Popover, and therefore cannot be opened via the fullscreen API."
+    } else {
+        return None;
+    })
+}
+
+fn put(mem: &mut Mem, document: Ref<Node>, row: Row) {
+    let asks = std::mem::take(&mut raised::edit_layers(mem, document).screen_asks);
+    let asks = asks.extend(mem, row);
+    raised::edit_layers(mem, document).screen_asks = asks;
+}
+
+fn first(mem: &Mem, document: Ref<Node>) -> Option<Row> {
+    let asks = *raised::layers(mem, document)?.screen_asks;
+    let row = [WHAT, OF, PROMISE, IS_PREFIXED].map(|at| asks.get(mem, at));
+    row[0].map(|_| row.map(|cell| cell.expect("a row is whole")))
+}
+
+fn new_promise(call: &mut Call<'_, '_>, is_prefixed: bool) -> Value {
+    match is_prefixed {
+        true => Value::UNDEFINED,
+        false => call.interpreter.new_promise(call.mem),
+    }
+}
+
+/// §3 requestFullscreen().
+fn requests(call: &mut Call<'_, '_>, is_prefixed: bool) -> Value {
+    let promise = new_promise(call, is_prefixed);
+    let (r, interpreter, mem) = (call.this_node(), &mut *call.interpreter, &mut *call.mem);
+    let document = window::document(interpreter, mem);
+    if let Some(why) = why_not(interpreter, mem, r) {
+        refuses(interpreter, mem, document, (r, promise, is_prefixed), why);
+        return promise;
+    }
+    let is_active = window::is_active(interpreter, mem);
+    let what = if is_active { ENTERS } else { REFUSED };
+    let row = [
+        Value::int(what),
+        node::value(r),
+        promise,
+        Value::boolean(is_prefixed),
+    ];
+    put(mem, document, row);
+    if is_active {
+        window::spends(interpreter, mem);
+        asks(interpreter, mem, true);
+    } else {
+        goes_on(interpreter, mem, Value::HOLE);
+    }
+    promise
+}
+
+fn refuses(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    (r, promise, is_prefixed): (Ref<Node>, Value, bool),
+    why: &str,
+) {
+    let kind = FAILED + i32::from(is_prefixed);
+    notes(interpreter, mem, document, (kind, r));
+    if promise != Value::UNDEFINED {
+        let error = interpreter.type_error(mem, why);
+        interpreter.reject(mem, promise, error);
+    }
+}
+
+/// §3 exitFullscreen().
+fn exits(call: &mut Call<'_, '_>, is_prefixed: bool) -> Value {
+    let promise = new_promise(call, is_prefixed);
+    let (document, interpreter, mem) = (call.this_node(), &mut *call.interpreter, &mut *call.mem);
+    if !raised::full(mem, document).is_empty() {
+        leaves(interpreter, mem, document, promise);
+    } else if !is_prefixed {
+        let why = format!("Failed to execute 'exitFullscreen' on 'Document': {NOT_ACTIVE}");
+        let error = interpreter.type_error(mem, &why);
+        interpreter.reject(mem, promise, error);
+    }
+    promise
+}
+
+/// Who runs the page is asked for the screen, or given it back.
+fn asks(interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_on: bool) {
+    match thread(interpreter).notes {
+        true => happened(interpreter, mem, || Happened::Fills(is_on)),
+        false => goes_on(interpreter, mem, Value::boolean(is_on)),
+    }
+}
+
+/// `answers` comes with this for the document whose realm runs.
+fn goes_on(interpreter: &Interpreter<'_>, mem: &mut Mem, answer: Value) {
+    tasks::queue(
+        interpreter,
+        mem,
+        web(interpreter.store).screen_answers,
+        [answer],
+    );
+}
+
+/// §3 "collect documents to unfullscreen", and whether the last of them is the one around all, whose window is not to have the screen any more.
+fn around(mem: &Mem, document: Ref<Node>) -> (Vec<Ref<Node>>, bool) {
+    let mut all = vec![document];
+    loop {
+        let last = *all.last().expect("the first of them");
+        if raised::full(mem, last).len() != 1 {
+            return (all, false);
+        }
+        let Some(container) = container(mem, last) else {
+            return (all, true);
+        };
+        if raised::has(mem, container, flag::FRAME_FULL) {
+            return (all, false);
+        }
+        all.push(mem.get(container).owner());
+    }
+}
+
+/// §3 "exit fullscreen" of a document that has a fullscreen element, but for what goes with the answer. The realm of the document runs.
+fn leaves(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>, promise: Value) {
+    let (_, is_whole) = around(mem, document);
+    let what = if is_whole { LEAVES } else { GOES_BACK };
+    let is_prefixed = Value::boolean(promise == Value::UNDEFINED);
+    let row = [
+        Value::int(what),
+        node::value(document),
+        promise,
+        is_prefixed,
+    ];
+    put(mem, document, row);
+    match is_whole {
+        true => asks(interpreter, mem, false),
+        false => goes_on(interpreter, mem, Value::HOLE),
+    }
+}
+
+fn notes(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    (kind, r): (i32, Ref<Node>),
+) {
+    raised::notes_screen(mem, document, kind, r);
+    frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
+        rendering::ask(interpreter, mem);
+    });
+}
+
+/// §3 requestFullscreen(), "for each element in fullscreenElements": the element, and the containers around it. `is_own`: it was asked for itself.
+fn enters(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+    (is_own, is_prefixed): (bool, bool),
+) {
+    let outer = |r: &Ref<Node>| container(mem, mem.get(*r).owner());
+    let all: Vec<_> = std::iter::successors(Some(r), outer).collect();
+    for at in all.into_iter().rev() {
+        let document = mem.get(at).owner();
+        let is_asked = is_own && at == r;
+        if raised::full(mem, document).last() != Some(&at) {
+            raised::fills(mem, at, is_prefixed);
+            notes(
+                interpreter,
+                mem,
+                document,
+                (CHANGED + i32::from(is_prefixed), at),
+            );
+        }
+        match is_asked {
+            true if frames::is_container(mem, at) => raised::set(mem, at, flag::FRAME_FULL, true),
+            true => {}
+            false => raised::set(mem, at, flag::AROUND, true),
+        }
+    }
+}
+
+/// The documents below one that have a fullscreen element, each behind the one around it.
+fn below(interpreter: &Interpreter<'_>, mem: &Mem, document: Ref<Node>) -> Vec<Ref<Node>> {
+    let mut found = Vec::new();
+    let mut open = vec![document];
+    while let Some(next) = open.pop() {
+        let frames = frames::below(interpreter, mem, next).into_iter();
+        let realms = frames.filter_map(|frame| frames::realm_here(mem, frame));
+        let inner: Vec<_> = realms
+            .map(|realm| mem.get(window::of_realm(mem, realm)).document)
+            .filter(|of| !raised::full(mem, *of).is_empty())
+            .collect();
+        open.extend(inner.iter().rev());
+        found.extend(inner);
+    }
+    found
+}
+
+/// The first element, or all, of a document give the screen back.
+fn gives(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>, is_whole: bool) {
+    let all = raised::full(mem, document);
+    let Some(last) = all.last().copied() else {
+        return;
+    };
+    let kind = CHANGED + i32::from(raised::has(mem, last, flag::PREFIXED));
+    notes(interpreter, mem, document, (kind, last));
+    let count = if is_whole { all.len() } else { 1 };
+    for r in all.into_iter().rev().take(count) {
+        raised::fills_no_more(mem, r);
+    }
+    let shown = container(mem, document).filter(|_| raised::full(mem, document).is_empty());
+    if let Some(shown) = shown {
+        raised::set(mem, shown, flag::AROUND, false);
+    }
+}
+
+/// §3 "exit fullscreen", steps 9 to 14.
+fn left(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) {
+    let (all, is_whole) = around(mem, document);
+    let inner = below(interpreter, mem, document);
+    for of in all {
+        gives(interpreter, mem, of, is_whole);
+    }
+    for of in inner {
+        gives(interpreter, mem, of, true);
+    }
+}
+
+/// The task that goes on with what waits in the document whose realm runs, as far as nobody else is asked. `A`: true where the screen is given
+/// to it, and false where it is given back or was refused, or the person took it. A hole for neither.
+pub fn answers(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const HIDDEN: i32 = 1;
+    let document = window::document(s.interpreter, s.mem);
+    let answer = s.at(A);
+    let Some(row) = first(s.mem, document) else {
+        // "Fully exit fullscreen": the person's own act, or that of a document around this one.
+        if answer == Value::FALSE {
+            let inner = below(s.interpreter, s.mem, document);
+            for of in [document].into_iter().chain(inner) {
+                gives(s.interpreter, s.mem, of, true);
+            }
+        }
+        return Next::Return(Value::UNDEFINED);
+    };
+    let what = row[WHAT as usize].as_int().expect("what it is");
+    if matches!(what, ENTERS | LEAVES) && answer == Value::HOLE {
+        return Next::Return(Value::UNDEFINED);
+    }
+    let r = node::of_value(row[OF as usize]);
+    let is_prefixed = row[IS_PREFIXED as usize] == Value::TRUE;
+    let mut why = None;
+    match what {
+        REFUSED => why = Some(NOT_ALLOWED),
+        ENTERS if answer == Value::FALSE => why = Some(NOT_ALLOWED),
+        ENTERS => {
+            why = why_not(s.interpreter, s.mem, r);
+            if why.is_none() && s.stage() != HIDDEN {
+                let machine = web(s.interpreter.store).raised.hide_until;
+                let given = [Value::HOLE, Value::int(0), Value::object(document)];
+                return s.run(machine, given, GOT, HIDDEN);
+            }
+        }
+        _ => {}
+    }
+    let asks = std::mem::take(&mut raised::edit_layers(s.mem, document).screen_asks);
+    let asks = asks.without_first(s.mem, CELLS);
+    raised::edit_layers(s.mem, document).screen_asks = asks;
+    if matches!(what, ENTERS | LEAVES) {
+        s.set(A, Value::HOLE);
+    }
+    let promise = row[PROMISE as usize];
+    match (why, what) {
+        (Some(why), _) => {
+            let of = (r, promise, is_prefixed);
+            refuses(s.interpreter, s.mem, document, of, why);
+            // Nobody has the screen that was given for it.
+            if answer == Value::TRUE && what == ENTERS && raised::full(s.mem, document).is_empty() {
+                asks_back(s.interpreter, s.mem);
+            }
+            return s.to(0);
+        }
+        (None, ENTERS) => enters(s.interpreter, s.mem, r, (true, is_prefixed)),
+        (None, _) => left(s.interpreter, s.mem, document),
+    }
+    if promise != Value::UNDEFINED {
+        s.interpreter.fulfil(s.mem, promise, Value::UNDEFINED);
+    }
+    s.to(0)
+}
+
+fn asks_back(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    if container(mem, window::document(interpreter, mem)).is_none() {
+        asks(interpreter, mem, false);
+    }
+}
+
+/// The next event of the document whose realm runs, and what it is fired at: §2 "run the fullscreen steps".
+pub fn next_event(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+) -> Option<(&'static str, Ref<Node>)> {
+    let document = window::document(interpreter, mem);
+    let layers = raised::layers(mem, document)?;
+    if layers.is_screen_left != 0 {
+        raised::edit_layers(mem, document).is_screen_left = 0;
+        let is_there = !raised::full(mem, document).is_empty();
+        match container(mem, document) {
+            // The one that had it before does not have it again.
+            _ if is_there => {
+                let (_, is_whole) = around(mem, document);
+                left(interpreter, mem, document);
+                if is_whole {
+                    asks(interpreter, mem, false);
+                }
+            }
+            Some(shown) => frame_leaves(interpreter, mem, shown),
+            None => asks(interpreter, mem, false),
+        }
+    }
+    let events = std::mem::take(&mut raised::edit_layers(mem, document).screen_events);
+    let kind = events.get(mem, 0).and_then(Value::as_int);
+    let r = events.get(mem, 1).map(node::of_value);
+    let rest = if events.is_empty() {
+        events
+    } else {
+        events.without_first(mem, 2)
+    };
+    raised::edit_layers(mem, document).screen_events = rest;
+    let (kind, r) = kind.zip(r)?;
+    let is_here = is_connected(mem, r) && mem.get(r).owner() == document;
+    Some((KINDS[kind as usize], if is_here { r } else { document }))
+}
+
+/// The document of this container has the screen no more.
+fn frame_leaves(interpreter: &mut Interpreter<'_>, mem: &mut Mem, shown: Ref<Node>) {
+    raised::set(mem, shown, flag::AROUND, false);
+    let document = mem.get(shown).owner();
+    let is_own = raised::has(mem, shown, flag::FRAME_FULL);
+    if is_own || raised::full(mem, document).last() != Some(&shown) {
+        return;
+    }
+    frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
+        leaves(interpreter, mem, document, Value::UNDEFINED);
+    });
+}
+
+/// What another renderer shows in the frame of this window has the screen, or gave it back.
+pub fn frame_fills(interpreter: &mut Interpreter<'_>, mem: &mut Mem, window: u32, is_on: bool) {
+    let all = frames::all(interpreter, mem).into_iter();
+    let mut all = all.filter(|frame| frames::is_alive(mem, *frame));
+    let found = all.find(|frame| mem.get(*frame).number == window);
+    let Some(shown) = found.and_then(|frame| mem.get(frame).element.some()) else {
+        return;
+    };
+    match is_on {
+        true => enters(interpreter, mem, shown, (false, false)),
+        false => frame_leaves(interpreter, mem, shown),
+    }
+}
+
+/// Who runs the page gave the document whose realm runs the screen, or takes it.
+pub fn is_answered(interpreter: &Interpreter<'_>, mem: &mut Mem, is_on: bool) {
+    goes_on(interpreter, mem, Value::boolean(is_on));
+}

@@ -11,7 +11,7 @@ use std::net::{TcpStream, UdpSocket};
 
 use crate::backend;
 
-/// One socket on its way to a peer: the bytes its frame carries for it (empty where the OS moves it beside the
+/// One socket, or one piece of memory (read_only.rs), on its way to a peer: the bytes its frame carries for it (empty where the OS moves it beside the
 /// bytes) and, where it does, the descriptor that goes with the frame.
 pub struct HandOff {
     pub bytes: Vec<u8>,
@@ -21,9 +21,9 @@ pub struct HandOff {
 /// The OS handle of a socket.
 pub type RawSocket = backend::socket::RawSocket;
 
-/// The sockets that arrived beside a channel's bytes and were not yet taken, oldest first.
+/// What arrived beside a channel's bytes and was not yet taken, oldest first.
 #[derive(Default)]
-pub struct Inbox(backend::socket::Inbox);
+pub struct Inbox(pub(crate) backend::socket::Inbox);
 
 impl HandOff {
     /// Prepares the connected `socket` for the process whose pid is `target`; the zone's own handle is closed

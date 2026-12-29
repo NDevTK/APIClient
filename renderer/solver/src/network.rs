@@ -11,6 +11,7 @@
 use crate::breakout::NOTHING;
 use crate::explorer::{Did, Explorer, Here, Item, Waiting};
 use crate::queue::{Rank, To};
+use crate::shared::Shared;
 use crate::stand::{Stand, drifts};
 use crate::step::Step;
 use crate::table::Table;
@@ -238,9 +239,9 @@ pub(crate) struct Requests {
     /// The place among the requests of all paths of each that asked for a style sheet or a script, by its number in the page.
     named: Table<u32>,
     /// Those that asked for something and may have an answer to come, or more of one.
-    open: Vec<Open>,
+    open: Shared<Open>,
     /// The same of what the page asked for before a call that nobody made, while the path is there for what came of that.
-    aside: Vec<Open>,
+    aside: Shared<Open>,
     /// The first of these as the path began: the page's own document, where its text comes in pieces.
     page: Option<Open>,
     /// Those of which it knows that they did not leave.
@@ -590,7 +591,7 @@ impl Explorer<'_> {
                 self.has_asked(here);
             }
             self.asked_new += u64::from(is_new && is_of_a_script(asked.purpose));
-            here.brings |= is_new;
+            self.finds(here, is_new);
         }
         if let Some(entry) = entry {
             if names {
@@ -724,7 +725,8 @@ impl Explorer<'_> {
                 }
                 if leaves(&sent) && !here.is_made_again() {
                     self.assumes(here);
-                    here.brings |= self.record(here, asked, None);
+                    let is_new = self.record(here, asked, None);
+                    self.finds(here, is_new);
                 }
                 Left::To {
                     sent: Box::new(sent),

@@ -12,6 +12,7 @@ use crate::attack::Site;
 use crate::explorer::Item;
 use crate::in_place::Ground;
 use crate::kept::Visitor;
+use crate::purpose::{Form, Purpose, Whose};
 use crate::tally::{Stage, Tally};
 use crate::way::Way;
 use renderer_base::hash::Seeded;
@@ -79,6 +80,21 @@ pub(crate) enum To {
     Reply(Name),
     /// An item of the storage that the visit did not find, by the name of its source.
     Item(Name),
+}
+
+impl To {
+    fn what(&self) -> Purpose {
+        match self {
+            To::Question(..) => Purpose::Asked(Form::Truth, Whose::Visit),
+            To::Message(_) => Purpose::Message,
+            To::Click(..) => Purpose::Click,
+            To::Fill(..) => Purpose::Fill,
+            To::Site(_) => Purpose::Site,
+            To::Call(_) | To::Inside(_) | To::InPlace(..) | To::Again(..) => Purpose::Call,
+            To::Reply(_) => Purpose::Reply,
+            To::Item(_) => Purpose::Item,
+        }
+    }
 }
 
 /// What the place of an item in the order is found by.
@@ -187,8 +203,8 @@ impl Rank {
 struct Lane {
     /// Each by the number that it came with.
     waiting: HashMap<u64, Item, Seeded>,
-    /// Who came to something new in the last turn, by how often the arm had been served then, and by its place in the arm.
-    fresh: BTreeSet<(u32, Place)>,
+    /// Who came to something new in the last turn, by its place in the arm.
+    fresh: BTreeSet<Place>,
     /// Who is in what the page does at an act, by how many turns it had, as the number of its stage, and then by when it began. An act that is
     /// half done brings nothing, so of a stage the first goes on to its end; and each stage has as many turns as another, the first together
     /// with all else that waits here, so that none that takes long waits for ever, and none that never ends holds up the others.
@@ -198,8 +214,8 @@ struct Lane {
     stage: u32,
     /// Who is there for an arm. One of those that had several may have gone by another.
     by_arm: HashMap<Arm, BTreeSet<Place>, Seeded>,
-    /// The arms that somebody is there for, by their turns.
-    arms: BTreeSet<(u32, Arm)>,
+    /// The arms that somebody is there for, those of each kind by how many turns they had.
+    arms: BTreeMap<Purpose, BTreeSet<(u32, Arm)>>,
     /// Who is there for none, by its own turns.
     others: BTreeSet<(u32, Place)>,
     /// The functions that were called and asked for nothing yet, each with the paths that have a call of it: those first that were led to the
@@ -316,15 +332,19 @@ pub(crate) struct Queue {
     pub stage: Option<Stage>,
     count: u64,
     numbers: HashMap<To, Arm, Seeded>,
-    /// How many turns each arm had, by its number.
-    served: Vec<u32>,
+    /// Of each arm, by its number, the kind and how many turns it had.
+    served: Vec<(Purpose, u32)>,
+    /// Where the arm stood of the one that had the last turn.
+    taken: Option<Stage>,
 }
 
-/// Where the next of a lane is found.
-enum Next {
-    Fresh,
-    Arm(Arm),
-    Other,
+/// The next of a lane: how many turns its arm had, of what kind that is, and it.
+#[derive(Clone, Copy)]
+struct Next {
+    had: u32,
+    what: Purpose,
+    arm: Option<Arm>,
+    place: Place,
 }
 
 impl Lane {
@@ -376,7 +396,7 @@ impl Lane {
         self.waiting.remove(&number)
     }
 
-    fn put(&mut self, number: u64, item: Item, served: &[u32]) {
+    fn put(&mut self, number: u64, item: Item, served: &[(Purpose, u32)]) {
         let rank = item.rank();
         let place = match item.is_attack() {
             // The oldest at a place of the page goes on first: once it has run its program there the others need not.
@@ -397,16 +417,16 @@ impl Lane {
             self.waiting.insert(number, item);
             return;
         }
-        let least = rank.arms.iter().map(|arm| served[*arm as usize]).min();
         if rank.brought && !item.is_attack() {
-            self.fresh.insert((least.unwrap_or(rank.turns), place));
+            self.fresh.insert(place);
         }
         for arm in rank.arms.iter() {
             let all = self.by_arm.entry(*arm).or_default();
-            if all.is_empty() {
-                self.arms.insert((served[*arm as usize], *arm));
-            }
+            let is_new = all.is_empty();
             all.insert(place);
+            if is_new {
+                self.comes(*arm, served[*arm as usize]);
+            }
         }
         if rank.arms.is_empty() {
             self.others.insert((rank.turns, place));
@@ -415,7 +435,7 @@ impl Lane {
     }
 
     /// The first of an arm that is still here.
-    fn first(&mut self, arm: Arm, served: u32) -> Option<Place> {
+    fn first(&mut self, arm: Arm, served: (Purpose, u32)) -> Option<Place> {
         let all = self.by_arm.get_mut(&arm)?;
         while let Some(place) = all.first().copied() {
             if self.waiting.contains_key(&place.1) {
@@ -424,60 +444,101 @@ impl Lane {
             all.pop_first();
         }
         self.by_arm.remove(&arm);
-        self.arms.remove(&(served, arm));
+        self.leaves(arm, served);
         None
     }
 
-    /// The next one and the arm that it goes on for.
-    fn take(&mut self) -> Option<(Item, Option<Arm>)> {
+    fn comes(&mut self, arm: Arm, (what, had): (Purpose, u32)) {
+        self.arms.entry(what).or_default().insert((had, arm));
+    }
+
+    fn leaves(&mut self, arm: Arm, (what, had): (Purpose, u32)) -> bool {
+        let Some(all) = self.arms.get_mut(&what) else {
+            return false;
+        };
+        let was = all.remove(&(had, arm));
+        if all.is_empty() {
+            self.arms.remove(&what);
+        }
+        was
+    }
+
+    /// The one whose arm had the fewest turns, and of these one of the kind that brought the most: of its arms or, where a path came to something
+    /// new, of such paths.
+    fn next(&mut self, served: &[(Purpose, u32)], tally: &Tally) -> Option<Next> {
+        while (self.fresh.first()).is_some_and(|place| !self.waiting.contains_key(&place.1)) {
+            self.fresh.pop_first();
+        }
+        while (self.others.first()).is_some_and(|(_, place)| !self.waiting.contains_key(&place.1)) {
+            self.others.pop_first();
+        }
+        let mut all = Vec::new();
+        for what in self.arms.keys().copied().collect::<Vec<_>>() {
+            while let Some((had, arm)) = self.arms.get(&what).and_then(|all| all.first().copied()) {
+                if let Some(place) = self.first(arm, served[arm as usize]) {
+                    let arm = Some(arm);
+                    all.push(Next {
+                        had,
+                        what,
+                        arm,
+                        place,
+                    });
+                    break;
+                }
+            }
+        }
+        let fresh = self.fresh.first();
+        all.extend(fresh.map(|place| Next {
+            had: 0,
+            what: Purpose::Fresh,
+            arm: None,
+            place: *place,
+        }));
+        let other = self.others.first();
+        all.extend(other.map(|(had, place)| Next {
+            had: *had,
+            what: Purpose::None,
+            arm: None,
+            place: *place,
+        }));
+        // Of two of which the same is said, the one that was asked less.
+        let order = |a: &Next, b: &Next| {
+            let [one, other] = [a, b].map(|next| tally.value(Stage::of_arm(next.what, next.had)));
+            let fewer = b.had.cmp(&a.had);
+            fewer
+                .then(one.total_cmp(&other))
+                .then(b.place.cmp(&a.place))
+        };
+        all.into_iter().max_by(order)
+    }
+
+    /// Whether the lane goes on with what the page does at an act, and that one if so.
+    fn take_acting(&mut self) -> Option<Item> {
         let acting: usize = self.acting.values().map(BTreeSet::len).sum();
         let first = (self.waiting.len() > acting).then_some(0);
         let stages = self.acting.keys().copied().chain(first);
         let had = |stage: &u32| (self.stages.get(stage).copied().unwrap_or(0), *stage);
         self.stage = stages.min_by_key(had)?;
         *self.stages.entry(self.stage).or_default() += 1;
-        if let Some(mut all) = self.acting.remove(&self.stage) {
-            let (_, number) = all.pop_first().expect("a stage without one is not here");
-            if !all.is_empty() {
-                self.acting.insert(self.stage, all);
-            }
-            let item = self.waiting.remove(&number);
-            return Some((item.expect("it is still here"), None));
+        let mut all = self.acting.remove(&self.stage)?;
+        let (_, number) = all.pop_first().expect("a stage without one is not here");
+        if !all.is_empty() {
+            self.acting.insert(self.stage, all);
         }
-        while (self.fresh.first()).is_some_and(|(_, place)| !self.waiting.contains_key(&place.1)) {
-            self.fresh.pop_first();
+        let item = self.waiting.remove(&number);
+        Some(item.expect("it is still here"))
+    }
+
+    /// Takes that one, and says which arm it goes on for.
+    fn take(&mut self, next: Next) -> (Item, Option<Arm>) {
+        let item = self.waiting.remove(&next.place.1);
+        let item = item.expect("it is still here");
+        if let Some(arm) = next.arm {
+            self.by_arm.get_mut(&arm).expect("it has one").pop_first();
         }
-        while (self.others.first()).is_some_and(|(_, place)| !self.waiting.contains_key(&place.1)) {
-            self.others.pop_first();
-        }
-        let mut arm = None;
-        while let Some((served, of)) = self.arms.first().copied() {
-            if let Some(place) = self.first(of, served) {
-                arm = Some((served, place, of));
-                break;
-            }
-        }
-        // Whether it brings nothing new, its turns, and its place.
-        let all = [
-            self.fresh
-                .first()
-                .map(|(turns, place)| ((false, *turns, *place), Next::Fresh)),
-            arm.map(|(turns, place, of)| ((turns > 0, turns, place), Next::Arm(of))),
-            self.others
-                .first()
-                .map(|(turns, place)| ((*turns > 0, *turns, *place), Next::Other)),
-        ];
-        let next = all.into_iter().flatten().min_by_key(|(place, _)| *place);
-        let ((_, _, (_, number)), next) = next?;
-        let item = self.waiting.remove(&number).expect("it is still here");
-        let arm = match next {
-            Next::Arm(arm) => {
-                self.by_arm.get_mut(&arm).expect("it has one").pop_first();
-                Some(arm)
-            }
-            Next::Fresh | Next::Other => item.rank().arms.get(item.rank().chosen).copied(),
-        };
-        Some((item, arm))
+        let rank = item.rank();
+        let arm = next.arm.or_else(|| rank.arms.get(rank.chosen).copied());
+        (item, arm)
     }
 }
 
@@ -534,7 +595,7 @@ impl Queue {
     /// The path that has its turn asked for something, for which this call was made.
     pub fn has_asked(&mut self, arm: Arm) {
         if let Some(stage) = self.stage {
-            self.tally.counts_request(stage);
+            self.tally.counts_new(stage);
         }
         self.calls.remove(&arm);
         let mut left = Vec::new();
@@ -579,6 +640,21 @@ impl Queue {
         Turn::Of(item)
     }
 
+    /// That one has its turn, which is counted.
+    fn goes_for(&mut self, next: Next) -> Item {
+        let lane = self.lanes.get_mut(&self.last).expect("it was found");
+        let (mut item, arm) = lane.take(next);
+        let rank = item.rank_mut();
+        rank.turns += 1;
+        self.taken = Some(Stage::of_arm(next.what, next.had));
+        if let Some(arm) = arm {
+            let chosen = rank.arms.iter().position(|of| *of == arm);
+            rank.chosen = chosen.expect("it stood under its arms");
+            self.serve(arm);
+        }
+        item
+    }
+
     /// A path with the call has a turn.
     pub fn counts_turn(&mut self, arm: Arm) {
         let of = self.calls.get_mut(&arm).expect("it asked for nothing yet");
@@ -613,10 +689,16 @@ impl Queue {
     }
 
     pub fn arm(&mut self, to: To) -> Arm {
+        let what = to.what();
+        self.arm_of(to, || what)
+    }
+
+    /// The same of one whose kind is not said by what it is an answer to alone.
+    pub fn arm_of(&mut self, to: To, what: impl FnOnce() -> Purpose) -> Arm {
         let next = self.served.len() as u32;
         let arm = *self.numbers.entry(to).or_insert(next);
         if arm == next {
-            self.served.push(0);
+            self.served.push((what(), 0));
         }
         arm
     }
@@ -649,7 +731,7 @@ impl Queue {
                 }
             };
             of[0] += 1;
-            of[1] += usize::from(self.served[*arm as usize] > 0);
+            of[1] += usize::from(self.served[*arm as usize].1 > 0);
         }
         all
     }
@@ -691,8 +773,15 @@ impl Queue {
         self.owed.push_front(item);
     }
 
-    /// The last turn took so much work, and the page made so many requests in it that no path had made.
-    pub fn charge(&mut self, work: u64, asked: u64) {
+    /// The last turn took so much work, and the page made so many requests in it that no path had made. `has_brought`: these, or code that none had
+    /// run, or a value that the page names.
+    pub fn charge(&mut self, work: u64, asked: u64, has_brought: bool) {
+        if let Some(stage) = self.taken.take() {
+            self.tally.counts_work(stage, work);
+            if has_brought {
+                self.tally.counts_new(stage);
+            }
+        }
         if let Some(stage) = self.stage.take() {
             self.tally.counts_work(stage, work);
         }
@@ -724,28 +813,22 @@ impl Queue {
             _ => {}
         }
         let lane = self.lanes.get_mut(&self.last).expect("it was found");
-        let (mut item, arm) = lane.take().expect("something waits there");
-        let rank = item.rank_mut();
         // What the page does at an act is one turn, however long it is.
-        if rank.goes_on {
-            rank.acted += 1;
+        if let Some(mut item) = lane.take_acting() {
+            item.rank_mut().acted += 1;
             return Some(Turn::Of(item));
         }
-        rank.turns += 1;
-        if let Some(arm) = arm {
-            let chosen = rank.arms.iter().position(|of| *of == arm);
-            rank.chosen = chosen.expect("it stood under its arms");
-            self.serve(arm);
-        }
-        Some(Turn::Of(item))
+        let next = lane.next(&self.served, &self.tally);
+        let next = next.expect("something waits there");
+        Some(Turn::Of(self.goes_for(next)))
     }
 
     fn serve(&mut self, arm: Arm) {
-        let had = &mut self.served[arm as usize];
-        *had += 1;
+        let was = self.served[arm as usize];
+        self.served[arm as usize].1 += 1;
         for lane in self.lanes.values_mut() {
-            if lane.arms.remove(&(*had - 1, arm)) {
-                lane.arms.insert((*had, arm));
+            if lane.leaves(arm, was) {
+                lane.comes(arm, self.served[arm as usize]);
             }
         }
     }

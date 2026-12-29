@@ -75,6 +75,15 @@ record! {
     }
 }
 
+record! {
+    /// Memory that comes beside the message and that nobody can write (apiclient_sandbox::read_only): so many bytes, and what stands for its handle
+    /// where the system moves none beside the bytes.
+    pub struct Shared {
+        pub length: u32,
+        pub handle: Bytes<8>,
+    }
+}
+
 /// The host's number of a font file. To a renderer that is one font alone, taken out of its collection where it is in one. Each names
 /// one that it was given.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

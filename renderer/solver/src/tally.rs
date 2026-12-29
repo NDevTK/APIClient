@@ -1,6 +1,7 @@
 //! What the calls brought that nothing in a page made, by why each was made and how long it went on: docs/scheduler-policy.md. The next turn
 //! goes to the one of which that says the most.
 
+use crate::purpose::Purpose;
 use std::collections::{BTreeSet, HashMap};
 
 /// That of the calls of functions which make one that names an address.
@@ -46,44 +47,81 @@ const WHOLE: u32 = 32;
 /// pages would give up on them behind eight that did not.
 const LIKELY: f64 = 3.0;
 
-/// Where a call stands: why it was made, and how many turns it had.
+/// Where a call or an arm stands: what it is there for, and how many turns it had.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) struct Stage {
-    is_led: bool,
-    kind: u16,
+    kind: Kind,
     of: u8,
 }
 
-/// How many requests came of how much work.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+enum Kind {
+    /// A call that asked for nothing yet, by why it was made. `is_led`: its first path is at its end, and one goes on that was led to another arm.
+    Call {
+        is_led: bool,
+        why: u16,
+    },
+    Arm(Purpose),
+}
+
+/// How often something came of how much work: a request of a call, and of an arm anything new.
 #[derive(Clone, Copy, Default)]
 struct Brought {
-    requests: u32,
+    times: u32,
     work: u64,
 }
 
 impl Brought {
-    const NONE: Brought = Brought {
-        requests: 0,
-        work: 0,
-    };
+    const NONE: Brought = Brought { times: 0, work: 0 };
 }
 
 #[derive(Default)]
-pub(crate) struct Tally(HashMap<(bool, u16), [Brought; STAGES]>);
+pub(crate) struct Tally(HashMap<Kind, [Brought; STAGES]>);
+
+/// The number of the stage of one that had so many turns.
+fn stage(turns: u32) -> u8 {
+    let of = (u32::BITS - turns.leading_zeros()).div_ceil(2) as usize;
+    of.min(STAGES - 1) as u8
+}
 
 impl Stage {
-    /// `is_led`: its first path is at its end, and one goes on that was led to another arm.
-    pub fn of(kind: usize, is_led: bool, turns: u32) -> Stage {
-        let of = match (kind == IN_PLACE || kind >= NAMES) && turns < WHOLE {
+    /// That of a call.
+    pub fn of(why: usize, is_led: bool, turns: u32) -> Stage {
+        let of = match (why == IN_PLACE || why >= NAMES) && turns < WHOLE {
             true => 0,
-            false => (u32::BITS - turns.leading_zeros()).div_ceil(2) as usize,
+            false => stage(turns),
         };
         // Where a question led to the path it says little why the function was called.
-        let kind = if is_led { 0 } else { kind };
-        Stage {
-            kind: u16::try_from(kind).expect("a page has fewer moments"),
-            is_led,
-            of: of.min(STAGES - 1) as u8,
+        let why = if is_led { 0 } else { why };
+        let why = u16::try_from(why).expect("a page has fewer moments");
+        let kind = Kind::Call { is_led, why };
+        Stage { kind, of }
+    }
+
+    pub fn of_arm(what: Purpose, turns: u32) -> Stage {
+        let kind = Kind::Arm(what);
+        let of = stage(turns);
+        Stage { kind, of }
+    }
+}
+
+impl Kind {
+    /// Whether a function names an address and nothing was tried with it: more has to speak against it.
+    fn is_likely(self) -> bool {
+        let Kind::Call { why, .. } = self else {
+            return false;
+        };
+        let why = usize::from(why);
+        why == IN_PLACE || why >= NAMES && (why - NAMES).is_multiple_of(2)
+    }
+
+    /// How many turns the first stage has.
+    fn first(self) -> u32 {
+        match self {
+            Kind::Call { why, .. } if usize::from(why) == IN_PLACE || usize::from(why) >= NAMES => {
+                WHOLE
+            }
+            _ => 1,
         }
     }
 }
@@ -92,10 +130,12 @@ impl Tally {
     /// What is counted for a call of that kind, which is counted for those that are called for themselves too where it is of one that stands
     /// beside another: without such a one there is none beside it.
     fn counts(&mut self, stage: Stage, count: impl Fn(&mut Brought)) {
-        let of = usize::from(stage.of);
-        let is_beside = usize::from(stage.kind) < HOLDS;
-        for kind in BTreeSet::from([if is_beside { 0 } else { stage.kind }, stage.kind]) {
-            count(&mut self.0.entry((stage.is_led, kind)).or_default()[of]);
+        let itself = match stage.kind {
+            Kind::Call { is_led, why } if usize::from(why) < HOLDS => Kind::Call { is_led, why: 0 },
+            kind => kind,
+        };
+        for kind in BTreeSet::from([itself, stage.kind]) {
+            count(&mut self.0.entry(kind).or_default()[usize::from(stage.of)]);
         }
     }
 
@@ -103,32 +143,29 @@ impl Tally {
         self.counts(stage, |of| of.work += work);
     }
 
-    pub fn counts_request(&mut self, stage: Stage) {
-        self.counts(stage, |of| of.requests += 1);
+    pub fn counts_new(&mut self, stage: Stage) {
+        self.counts(stage, |of| of.times += 1);
     }
 
-    /// How many requests came of a unit of work where one of the kind went on from the stage, to the end of that stage or of a later one,
-    /// whichever says the most. One request more than came is taken to come of the turns of a single call, so that what nobody tried yet is
+    /// How often something came of a unit of work where one of the kind went on from the stage, to the end of that stage or of a later one,
+    /// whichever says the most. Once more than it came is taken to come of the turns of a single one, so that what nobody tried yet is
     /// tried, and a longer way later than a shorter one.
     pub fn value(&self, stage: Stage) -> f64 {
-        let kind = usize::from(stage.kind);
-        // Where a function names an address and nothing was tried with it, more has to speak against it.
-        let is_likely = kind == IN_PLACE || kind >= NAMES && (kind - NAMES).is_multiple_of(2);
-        let like = match is_likely {
+        let like = match stage.kind.is_likely() {
             true => LIKELY,
             false => 1.0,
         };
-        let (mut requests, mut work, mut most) = (like, 0.0, 0.0);
-        let all = self.0.get(&(stage.is_led, stage.kind));
+        let (mut times, mut work, mut most) = (like, 0.0, 0.0);
+        let all = self.0.get(&stage.kind);
         let all = all.unwrap_or(&[Brought::NONE; STAGES]).iter();
         for (i, brought) in all.enumerate().skip(usize::from(stage.of)) {
-            requests += f64::from(brought.requests);
+            times += f64::from(brought.times);
             work += brought.work as f64;
             let way = match i {
-                0 if kind == IN_PLACE || kind >= NAMES => WHOLE,
+                0 => stage.kind.first(),
                 _ => 1 << (2 * i),
             };
-            most = f64::max(most, requests / (work + like * TURN * f64::from(way)));
+            most = f64::max(most, times / (work + like * TURN * f64::from(way)));
         }
         most
     }
@@ -154,7 +191,7 @@ mod tests {
         assert_eq!(value(&tally, 1, false, 1), value(&tally, 2, false, 1));
         let before = value(&tally, 0, false, 0);
         for _ in 0..50 {
-            tally.counts_request(Stage::of(1, false, 9));
+            tally.counts_new(Stage::of(1, false, 9));
         }
         assert!(value(&tally, 1, false, 0) > value(&tally, 2, false, 0));
         assert!(value(&tally, 1, false, 9) > value(&tally, 1, false, 1));
@@ -162,5 +199,24 @@ mod tests {
         assert!(value(&tally, 0, false, 0) > before);
         // What the first paths bring says nothing of those that were led elsewhere.
         assert_eq!(value(&tally, 1, true, 9), value(&tally, 2, true, 9));
+    }
+
+    /// Of two arms that had as many turns the one of a kind whose arms brought something then stands before one of a kind whose did not, and one of a
+    /// kind that nobody tried before both.
+    #[test]
+    fn values_of_arms() {
+        let mut tally = Tally::default();
+        let [good, poor] = [Purpose::Click, Purpose::Fill];
+        for turn in 0..100 {
+            for what in [good, poor] {
+                tally.counts_work(Stage::of_arm(what, 0), 1000);
+            }
+            if turn % 5 == 0 {
+                tally.counts_new(Stage::of_arm(good, 0));
+            }
+        }
+        let value = |what| tally.value(Stage::of_arm(what, 0));
+        assert!(value(good) > value(poor));
+        assert!(value(Purpose::Message) > value(good));
     }
 }

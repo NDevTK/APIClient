@@ -1,0 +1,3 @@
+; What the renderer of a page has beyond renderer.sb: it reads its channel with what the zone hands beside a frame, the fonts of the
+; machine as memory that nobody can write (read_only.rs).
+(allow syscall-unix (syscall-number SYS_recvmsg SYS_recvmsg_nocancel))

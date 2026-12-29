@@ -2,7 +2,7 @@
 //! as frames put on the world's stack; and where a result goes that a frame leaves behind.
 
 use crate::assumed::Assumed;
-use crate::builtins::{Call, Home, Role, Run, Stop};
+use crate::builtins::{Call, Home, Native, Role, Run, Stop};
 use crate::codes;
 use crate::convert;
 use crate::interpret::{Interpreter, Leave, Rest};
@@ -147,7 +147,37 @@ pub fn is_constructor(interpreter: &Interpreter<'_>, mem: &Mem, v: Value) -> boo
 
 impl<'s> Interpreter<'s> {
     /// Runs the call as far as a frame of its own on the stack, or to its end if that takes no step.
-    pub fn invoke(&mut self, mem: &mut Mem, stack: &mut Stack, mut call: Invoke) -> Leave {
+    pub fn invoke(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        work: &mut Work,
+        call: Invoke,
+    ) -> Leave {
+        self.with_room(work, |own| own.begin_call(mem, stack, call))
+    }
+
+    /// Does something in one step of what is left, which `spend` takes from.
+    pub fn with_room<R>(&mut self, work: &mut Work, does: impl FnOnce(&mut Self) -> R) -> R {
+        let around = std::mem::replace(&mut self.room, work.left());
+        let done = does(self);
+        work.charge((work.left() - self.room) as u64);
+        self.room = around;
+        done
+    }
+
+    /// Charges what a machine would for what a built-in does in one step, unless the machine would rest before it is through, as one does whose
+    /// turn has no work left: then it has to do it.
+    pub fn spend(&mut self, units: u64) -> bool {
+        let left = self.room.saturating_sub_unsigned(units);
+        let fits = left > 0;
+        if fits {
+            self.room = left;
+        }
+        fits
+    }
+
+    fn begin_call(&mut self, mem: &mut Mem, stack: &mut Stack, mut call: Invoke) -> Leave {
         loop {
             let Some(r) = call.callee.as_object() else {
                 if as_unknown(call.callee).is_some() {
@@ -185,7 +215,16 @@ impl<'s> Interpreter<'s> {
                     self.cross(mem, stack, realm);
                 }
                 Class::Function => return self.invoke_function(mem, stack, r, call),
-                Class::Native => return self.invoke_native(mem, stack, r, &call),
+                Class::Native => {
+                    if let Run::Passes(passes, ..) = self.native_of(mem, r).run
+                        && !(call.constructs() || self.by_machines)
+                        && let Some(passed) = passes(self, mem, &call)
+                    {
+                        call = passed;
+                        continue;
+                    }
+                    return self.invoke_native(mem, stack, r, &call);
+                }
                 Class::Bound => {
                     let target = object.own_cell(0);
                     if !call.constructs() {
@@ -410,10 +449,8 @@ impl<'s> Interpreter<'s> {
         machine: Machine,
         given: &machine::Operands,
     ) {
-        let cells = machine.cells(self.store);
-        stack.push(mem, cells, Value::HOLE, 0, 0, 1);
-        let frame = &mut stack.frame()[1..cells];
-        frame.copy_from_slice(&machine::frame(machine, given)[1..cells]);
+        stack.push(mem, machine.cells(self.store), Value::HOLE, 0, 0, 1);
+        machine::begin_with(stack.frame(), machine, given);
     }
 
     /// Runs a built-in function: to its end, or as a machine with a frame of its own.
@@ -461,37 +498,22 @@ impl<'s> Interpreter<'s> {
                 self.type_error(mem, &format!("{name} is not a constructor")),
             ));
         }
+        let has_unknown =
+            as_unknown(this).is_some() || given.iter().any(|v| as_unknown(*v).is_some());
         // What the path has settled an unknown to be is what the function gets.
         let mut settled = Vec::new();
         let (mut this, mut given) = (this, given);
-        if as_unknown(this).is_some() || given.iter().any(|v| as_unknown(*v).is_some()) {
+        if has_unknown {
             let known = |v: &Value| unknown::known(mem, *v).unwrap_or(*v);
             settled.extend(given.iter().map(known));
             this = unknown::known(mem, this).unwrap_or(this);
             given = &settled;
-        }
-        let is_unknown = |mem: &Mem, v: &Value| unknown::known(mem, *v).is_none();
-        if is_unknown(mem, &this) {
-            let all: Vec<Value> = std::iter::once(this).chain(given.iter().copied()).collect();
-            if let Some(read) = self.read_of_text(mem, callee, &all) {
-                return read.map(Some);
+            if let Some(answer) = self.of_unknowns(mem, native, callee, this, given) {
+                return answer.map(Some);
             }
         }
-        if given.iter().any(|v| is_unknown(mem, v))
-            && let Some(text) = self.text_of_codes(mem, callee, given)
-        {
-            return Ok(Some(text));
-        }
-        // A machine of a text's own runs no code of the page where nothing it is given is an object.
-        let is_plain =
-            |v: &Value| unknown::example(mem, *v).is_some_and(|v| v.as_object().is_none());
-        let follows = native.is_pure()
-            || native.home == Intrinsic::TextPrototype as Home
-                && std::iter::once(&this).chain(given).all(is_plain);
-        if follows && (is_unknown(mem, &this) || given.iter().any(|v| is_unknown(mem, v))) {
-            return self.lift(mem, callee, this, given).map(Some);
-        }
-        let mut converted = Vec::new();
+        let mut near = [Value::UNDEFINED; 8];
+        let mut far = Vec::new();
         if native.is_pure() {
             let original = this;
             let first = |interpreter: &mut Self, mem: &mut Mem, to, v| {
@@ -501,12 +523,20 @@ impl<'s> Interpreter<'s> {
                 })
             };
             this = first(self, mem, native.this, this)?;
-            for i in 0..given.len().max(native.takes.len()) {
+            let count = given.len().max(native.takes.len());
+            let converted = match near.get_mut(..count) {
+                Some(near) => near,
+                None => {
+                    far.resize(count, Value::UNDEFINED);
+                    &mut far[..]
+                }
+            };
+            for (i, into) in converted.iter_mut().enumerate() {
                 let to = native.takes.get(i).copied().unwrap_or(native.rest);
                 let v = given.get(i).copied().unwrap_or(Value::UNDEFINED);
-                converted.push(first(self, mem, to, v)?);
+                *into = first(self, mem, to, v)?;
             }
-            given = &converted;
+            given = converted;
         }
         if native.reads_units && text::in_pieces(self.store, mem, this).is_some() {
             let list = List::default().extend(mem, given.iter().copied());
@@ -548,9 +578,40 @@ impl<'s> Interpreter<'s> {
                 );
                 made.map(Some)
             }
-            Run::Quick(run, ..) => Ok(run(&mut call)),
-            Run::Steps(..) => Ok(None),
+            Run::Quick(run, ..) if !call.interpreter.by_machines => Ok(run(&mut call)),
+            Run::Quick(..) | Run::Steps(..) | Run::Passes(..) => Ok(None),
         }
+    }
+
+    /// What a built-in gives where an unknown is among what it is given, if that is said without running it.
+    fn of_unknowns(
+        &mut self,
+        mem: &mut Mem,
+        native: &Native,
+        callee: Ref<Object>,
+        this: Value,
+        given: &[Value],
+    ) -> Option<Result<Value, Stop>> {
+        let is_unknown = |mem: &Mem, v: &Value| unknown::known(mem, *v).is_none();
+        if is_unknown(mem, &this) {
+            let all: Vec<Value> = std::iter::once(this).chain(given.iter().copied()).collect();
+            if let Some(read) = self.read_of_text(mem, callee, &all) {
+                return Some(read);
+            }
+        }
+        if given.iter().any(|v| is_unknown(mem, v))
+            && let Some(text) = self.text_of_codes(mem, callee, given)
+        {
+            return Some(Ok(text));
+        }
+        // A machine of a text's own runs no code of the page where nothing it is given is an object.
+        let is_plain =
+            |v: &Value| unknown::example(mem, *v).is_some_and(|v| v.as_object().is_none());
+        let follows = native.is_pure()
+            || native.home == Intrinsic::TextPrototype as Home
+                && std::iter::once(&this).chain(given).all(is_plain);
+        (follows && (is_unknown(mem, &this) || given.iter().any(|v| is_unknown(mem, v))))
+            .then(|| self.lift(mem, callee, this, given))
     }
 
     /// What the conversion of an argument came to that gave no value: a throw, or the machine that converts all.
@@ -671,7 +732,11 @@ impl<'s> Interpreter<'s> {
             let lays = machine::frame(Machine::LayFlat, &operands([*this]));
             self.at_once(mem, lays);
         }
-        match self.run_native(mem, callee, *this, Value::UNDEFINED, given) {
+        // The solver's own work, which no path is charged for: what has to spend something runs as a machine.
+        let room = std::mem::replace(&mut self.room, 0);
+        let made = self.run_native(mem, callee, *this, Value::UNDEFINED, given);
+        self.room = room;
+        match made {
             Ok(Some(value)) => Ok(value),
             Ok(None) => {
                 let mut frame = [Value::HOLE; FRAME];
@@ -844,16 +909,10 @@ impl<'s> Interpreter<'s> {
         new_target: Value,
         given: &[Value],
     ) {
-        let mut frame = [Value::HOLE; FRAME];
-        self.begin_native(mem, &mut frame, callee, this, new_target, given);
-        let number = mem
-            .get(callee)
-            .own_cell(function::CODE)
-            .as_int()
-            .expect("its number") as u32;
-        let cells = Machine::native(number).cells(self.store);
-        stack.push(mem, cells, Value::HOLE, 0, 0, 1);
-        stack.frame()[1..cells].copy_from_slice(&frame[1..cells]);
+        let number = mem.get(callee).own_cell(function::CODE).as_int();
+        let machine = Machine::native(number.expect("its number") as u32);
+        stack.push(mem, machine.cells(self.store), Value::HOLE, 0, 0, 1);
+        self.begin_native(mem, stack.frame(), callee, this, new_target, given);
     }
 
     /// The object a base constructor starts with.

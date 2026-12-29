@@ -200,6 +200,9 @@ record! {
         /// 1 while the tab that it is in is behind another, whatever its document is.
         pub is_hidden: u32,
         is_popup: u32,
+        /// See `visit::Window::is_full`.
+        is_full: u32,
+        gap: u32,
         /// `visit::Window::zoom`, and what it was at the last frame.
         zoom: f64,
         framed_zoom: f64,
@@ -1033,6 +1036,7 @@ impl Extent {
             },
             is_hidden: self.is_hidden != 0,
             is_popup: self.is_popup != 0,
+            is_full: self.is_full != 0,
         }
     }
 
@@ -1040,6 +1044,7 @@ impl Extent {
         self.is_hidden = of.is_hidden.into();
         (self.zoom, self.scale) = (of.zoom, of.scale);
         self.is_popup = of.is_popup.into();
+        self.is_full = of.is_full.into();
         (self.view, self.screen) = (of.view, of.screen);
         (self.at, self.outer) = (of.bounds.at, of.bounds.size);
         (self.stood_at, self.stood) = (self.at, self.outer);
@@ -1107,8 +1112,8 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
     let was = s.mem.get(extent).sizes();
     let new = Sizes {
         view: pair(0),
-        zoom: side(13).expect("a number"),
-        scale: side(14).expect("a number"),
+        zoom: side(14).expect("a number"),
+        scale: side(15).expect("a number"),
         bounds: Bounds {
             at: [2, 3].map(|i| number(i) as i32),
             size: pair(4),
@@ -1122,6 +1127,7 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
         },
         is_hidden: side(11) == Some(1.0),
         is_popup: side(12) == Some(1.0),
+        is_full: side(13) == Some(1.0),
     };
     visibility::set(s.interpreter, s.mem, new.is_hidden);
     s.mem.edit(extent).set(new);
@@ -1129,7 +1135,10 @@ pub fn resizes(s: &mut Step<'_, '_>) -> Next {
         let document = document(s.interpreter, s.mem);
         rendering::zoomed(s.interpreter, s.mem, document);
     }
-    let look = |of: &Sizes| (of.view, of.zoom, of.screen, of.prefers_dark, of.owner);
+    let look = |of: &Sizes| {
+        let page = (of.prefers_dark, of.owner, of.is_full);
+        (of.view, of.zoom, of.screen, page)
+    };
     if look(&was) != look(&new) {
         is_resized(s.interpreter, s.mem);
     }
@@ -1159,6 +1168,7 @@ pub fn resize(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Sizes) {
         to.owner.has_bars,
         to.is_hidden,
         to.is_popup,
+        to.is_full,
     ];
     let sizes = [to.bounds.size, to.screen].into_iter().flatten();
     let sides = to.view.into_iter().map(f64::from);

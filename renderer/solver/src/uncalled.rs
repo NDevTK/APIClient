@@ -636,7 +636,7 @@ impl Explorer<'_> {
         }
         // Without that one it would not be there.
         if let Some(stage) = called.by {
-            self.queue.tally.counts_request(stage);
+            self.queue.tally.counts_new(stage);
         }
         self.uncalled.in_place.has_asked(called);
         let to = called.to();
@@ -833,7 +833,7 @@ impl Way {
 
     /// The function of the page that it was given a call of last.
     pub fn called(&self) -> Option<&Rc<Called>> {
-        let acts = self.acts.iter().chain(&self.due).rev();
+        let acts = self.acts.iter().chain(self.due.iter()).rev();
         acts.filter_map(|act| match &act.does {
             Does::Call(called) => Some(called),
             _ => None,

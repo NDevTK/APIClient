@@ -131,6 +131,11 @@ pub fn next(s: &mut Step<'_, '_>, name: &str, message: &str) -> Next {
     next_of(s, context, name, message)
 }
 
+/// The same with the whole of what it says.
+pub fn next_whole(s: &mut Step<'_, '_>, name: &str, message: &str) -> Next {
+    Next::Throw(Value::object(object(s.interpreter, s.mem, name, message)))
+}
+
 /// `next` of a machine that a member has work for it.
 pub fn next_of(s: &mut Step<'_, '_>, context: i32, name: &str, message: &str) -> Next {
     let store = s.interpreter.store;
