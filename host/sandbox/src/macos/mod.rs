@@ -9,6 +9,7 @@ mod pump;
 mod seatbelt;
 mod spawn;
 pub(crate) use crate::unix_local_socket as local_socket;
+pub(crate) use crate::unix_read_only::{ReadOnly, map_read_only};
 pub(crate) use crate::unix_region::{Shared, take as take_region};
 pub(crate) use crate::unix_socket as socket;
 
@@ -63,33 +64,66 @@ pub(crate) fn stream_pair() -> (UnixStream, UnixStream) {
     (a, b)
 }
 
-/// A shared memory object whose name is gone at once, for a region. XNU sets the size of one once (kern/posix_shm.c's pshm_truncate), so
-/// the program that shares it cannot cut it.
-pub(crate) fn nameless_memory(len: usize) -> OwnedFd {
+/// A new shared memory object of this size, and what `also` opens by its name before that is gone.
+fn shared_memory<T>(
+    len: usize,
+    also: impl FnOnce(&std::ffi::CStr) -> std::io::Result<T>,
+) -> std::io::Result<(OwnedFd, T)> {
     let mut nonce = [0; 8];
     platform::fill_random(&mut nonce);
     // PSHMNAMLEN has 31 characters.
     let name = format!("/apiclient.{:016x}", u64::from_le_bytes(nonce));
     let name = std::ffi::CString::new(name).expect("no NUL");
-    let checked = |r: libc::c_int, what: &str| {
-        let error = std::io::Error::last_os_error();
-        assert!(r >= 0, "{what} for a region failed: {error}");
-        r
+    let checked = |r: libc::c_int| match r {
+        0.. => Ok(r),
+        _ => Err(std::io::Error::last_os_error()),
     };
     let how = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL;
     // SAFETY: a NUL-terminated name; the mode is the variadic argument that O_CREAT takes.
-    let fd = checked(
-        unsafe { libc::shm_open(name.as_ptr(), how, 0o600) },
-        "shm_open",
-    );
+    let fd = checked(unsafe { libc::shm_open(name.as_ptr(), how, 0o600) })?;
     // SAFETY: a new descriptor, whose one owner this is. shm_open sets FD_CLOEXEC.
     let object = unsafe { OwnedFd::from_raw_fd(fd) };
-    let size = libc::off_t::try_from(len).expect("a region's size");
-    // SAFETY: the name from above, and integer arguments on a live descriptor.
+    let also = also(&name);
+    // SAFETY: the name from above.
+    checked(unsafe { libc::shm_unlink(name.as_ptr()) })?;
+    let size = libc::off_t::try_from(len).expect("a size in memory");
+    // SAFETY: integer arguments on a live descriptor.
+    checked(unsafe { libc::ftruncate(fd, size) })?;
+    Ok((object, also?))
+}
+
+/// A shared memory object without a name that has these bytes, by a descriptor that was opened for reading alone: XNU maps none of such a one to be
+/// written, and the only other one is closed here.
+pub(crate) fn frozen_memory(bytes: &[u8]) -> std::io::Result<OwnedFd> {
+    let len = bytes.len();
+    let (object, reads) = shared_memory(len, |name| {
+        // SAFETY: a NUL-terminated name.
+        match unsafe { libc::shm_open(name.as_ptr(), libc::O_RDONLY) } {
+            // SAFETY: a new descriptor, whose one owner this is. shm_open sets FD_CLOEXEC.
+            fd @ 0.. => Ok(unsafe { OwnedFd::from_raw_fd(fd) }),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    })?;
+    // SAFETY: a new mapping of the whole object, written and then unmapped.
     unsafe {
-        checked(libc::shm_unlink(name.as_ptr()), "shm_unlink");
-        checked(libc::ftruncate(fd, size), "ftruncate");
+        let write = libc::PROT_READ | libc::PROT_WRITE;
+        let fd = object.as_raw_fd();
+        let start = libc::mmap(std::ptr::null_mut(), len, write, libc::MAP_SHARED, fd, 0);
+        if start == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error());
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), start.cast(), len);
+        let r = libc::munmap(start, len);
+        debug_assert_eq!(r, 0, "a mapping is unmapped as it was made");
     }
+    Ok(reads)
+}
+
+/// A shared memory object whose name is gone at once, for a region. XNU sets the size of one once (kern/posix_shm.c's pshm_truncate), so
+/// the program that shares it cannot cut it.
+pub(crate) fn nameless_memory(len: usize) -> OwnedFd {
+    let made = shared_memory(len, |_| Ok(()));
+    let (object, ()) = made.unwrap_or_else(|e| panic!("no memory for a region: {e}"));
     object
 }
 
