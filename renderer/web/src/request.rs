@@ -6,7 +6,7 @@ use crate::base64;
 use crate::blob;
 use crate::body;
 use crate::caches;
-use crate::caches::does::{Does, Done};
+use crate::caches::does::Done;
 use crate::coming::{self, Coming};
 use crate::event_source;
 use crate::exchange;
@@ -1631,10 +1631,8 @@ pub enum Destination {
     SharedWorker,
     Report,
     ServiceWorker,
-    /// None: what they have is in `Sent::kept`, `Sent::serves` and `Sent::databases`.
-    Kept,
-    Serves,
-    Databases,
+    /// None: what it asks is in `Sent::own`, or `Sent::ahead_of`.
+    Own,
 }
 
 impl Destination {
@@ -1642,6 +1640,16 @@ impl Destination {
     pub fn is_image(self) -> bool {
         matches!(self, Destination::Image | Destination::ImageSet)
     }
+}
+
+/// What the page asks of who runs it and of no server.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Own {
+    /// What it does to its caches.
+    Caches(caches::does::Does),
+    /// The same of its service workers.
+    Workers(service_workers::Does),
+    Databases(indexed_db::does::Does),
 }
 
 /// Who asks, of those that are one document to who sends it: HTML §10.2.4 Processing model, steps "set up a worker environment settings
@@ -1699,11 +1707,7 @@ pub struct Sent {
     pub loads: u32,
     /// Of what the page does with a socket or another request, the number of that by the page's own count, and what it is.
     pub says: Option<(u32, Says)>,
-    /// What the page does to its caches, or to its service workers: no server is asked.
-    pub kept: Option<Does>,
-    pub serves: Option<service_workers::Does>,
-    /// What it asks of the databases of its storage key.
-    pub databases: Option<indexed_db::does::Does>,
+    pub own: Option<Own>,
     /// Of a service worker: the number of the event whose own request this is, sent beside it: Service Workers §3.6.
     pub ahead_of: Option<u32>,
     /// §2.2.5 "referrer", where a script named another than its document.
@@ -1779,9 +1783,7 @@ impl Sent {
             guards: Vec::new(),
             loads: 0,
             says: None,
-            kept: None,
-            serves: None,
-            databases: None,
+            own: None,
             ahead_of: None,
             referrer: None,
             wants: Wants::Pieces,
@@ -1848,9 +1850,10 @@ impl Sent {
             },
             says: Says::of(of.says).map(|says| (mem.get(of.by).id, says)),
             is_prefetch: of.purpose() == Use::Prefetch,
-            kept: caches::of_request(store, mem, r),
-            serves: service_workers::acts::of_request(store, mem, r),
-            databases: keeping::of_request(interpreter, mem, r),
+            own: caches::of_request(store, mem, r)
+                .map(Own::Caches)
+                .or_else(|| service_workers::acts::of_request(store, mem, r).map(Own::Workers))
+                .or_else(|| keeping::of_request(interpreter, mem, r).map(Own::Databases)),
             ahead_of: of.ahead_of(),
             referrer: (of.purpose() == Use::Fetch)
                 .then_some(of.referrer)
@@ -1866,14 +1869,12 @@ impl Sent {
                 _ => Wants::Whole,
             },
             destination: match of.purpose() {
-                Use::Fetch if of.ahead_of().is_some() => Destination::Serves,
+                Use::Fetch if of.ahead_of().is_some() => Destination::Own,
                 Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Prefetch => {
                     Destination::None
                 }
                 Use::Report => Destination::Report,
-                Use::Kept => Destination::Kept,
-                Use::Serves => Destination::Serves,
-                Use::Databases => Destination::Databases,
+                Use::Kept | Use::Serves | Use::Databases => Destination::Own,
                 Use::Socket | Use::Says => Destination::Socket,
                 Use::Events => Destination::Events,
                 Use::Worker => worker::destination(mem, worker::for_whom(mem, r)),
