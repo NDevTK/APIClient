@@ -33,6 +33,7 @@ jobs:
       REF: ${{ inputs.ref || github.sha }}
       APP: ${{ inputs.app }}
       MILLIONS: ${{ inputs.millions || '500' }}
+      RUST_BACKTRACE: 1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,7 +64,7 @@ jobs:
           said="$RUNNER_TEMP/apps/$APP/said.txt"
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
           run --seed 1 --at "40,100,250,$MILLIONS" >> "$RUNNER_TEMP/table" || rc=$?
-          grep -a -h -A3 panicked "$RUNNER_TEMP/apps/$APP"/said*.txt | cut -c1-700 | tail -150 >> "$RUNNER_TEMP/table" || true
+          grep -a -h -A60 panicked "$RUNNER_TEMP/apps/$APP"/said*.txt | cut -c1-700 | grep -v "came Reply" | tail -150 >> "$RUNNER_TEMP/table" || true
           gzip -c "$said" > "$RUNNER_TEMP/said.txt.gz"
           echo '```' >> "$RUNNER_TEMP/table"
           mv "$RUNNER_TEMP/table" "$RUNNER_TEMP/result/apps-$APP.md"
