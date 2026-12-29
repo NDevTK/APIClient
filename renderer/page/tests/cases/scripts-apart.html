@@ -1,0 +1,18 @@
+<!DOCTYPE html><meta charset=utf-8><title>apart</title><script>/*print*/</script><body><script>
+/* Scripts of documents that no window shows, each put into the page's own behind it. One that was prepared there runs nowhere. */
+var ran = [], made = function () { return document.implementation.createHTMLDocument(""); }, puts = function (s) { return "<script" + (s || "") + ">top.ran.push('it')<\/script>"; };
+var parsed = function (text, type) { return new DOMParser().parseFromString(text, type || "text/html"); };
+var tries = function (name, s, does) { ran = []; if (does) does(s); document.body.append(s); print(name, ran.length); };
+tries("parsed", parsed(puts()).querySelector("script"));
+tries("parsed, cloned", parsed(puts()).querySelector("script").cloneNode(true));
+tries("parsed, imported", document.importNode(parsed(puts()).querySelector("script"), true));
+tries("parsed with a type that is none, then given one", parsed(puts(" type=text/x")).querySelector("script"), function (s) { s.type = ""; });
+tries("parsed empty, then written", parsed("<script><\/script>").querySelector("script"), function (s) { s.text = "ran.push('it')"; });
+tries("parsed as XML", parsed("<a xmlns='http://www.w3.org/1999/xhtml'>" + puts() + "</a>", "text/xml").querySelector("script"));
+tries("of innerHTML", (function () { var d = made(); d.body.innerHTML = puts(); return d.querySelector("script"); })());
+var one = function (d) { var s = d.createElement("script"); s.text = "ran.push('it')"; return s; };
+tries("made", one(made()));
+tries("made and stood there", (function () { var d = made(), s = one(d); d.body.append(s); return s; })());
+tries("made and stood there empty", (function () { var d = made(), s = d.createElement("script"); d.body.append(s); return s; })(), function (s) { s.text = "ran.push('it')"; });
+tries("made, in no document", (function () { var d = made(), s = one(d); d.createElement("p").append(s); return s; })());
+</script></body>
