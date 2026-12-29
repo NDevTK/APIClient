@@ -203,6 +203,12 @@ fn left_out(mem: &Mem, frame: &[Value; FRAME], at: (Reg, u8), work: &mut Work) -
     (0..keys.len()).filter_map(|i| keys.get(mem, i)).collect()
 }
 
+/// The realm's record. A call, or the compiler works out where that lies ahead of each stretch of instructions between two calls.
+#[inline(never)]
+fn of_realm(mem: &Mem, realm: Ref<Realm>) -> &Realm {
+    mem.get(realm)
+}
+
 /// The elements of an array that only the code itself has.
 fn elements_of(mem: &Mem, array: Value) -> Cells {
     let r = array.as_object().expect("an array that the code made");
@@ -1443,8 +1449,8 @@ impl<'s> Interpreter<'s> {
                     throw!(self.error(mem, Intrinsic::ReferenceErrorPrototype, &text));
                 }
                 Op::GetGlobal { to, site } | Op::GetGlobalOrUndefined { to, site } => {
-                    let r = mem.get(realm).global;
-                    let lexicals = mem.get(mem.get(realm).lexicals);
+                    let r = of_realm(mem, realm).global;
+                    let lexicals = mem.get(of_realm(mem, realm).lexicals);
                     let slot = (code.first_site + site) as usize;
                     let seen = &self.seen[slot];
                     let name = code.sites[site as usize].name;
@@ -1526,7 +1532,7 @@ impl<'s> Interpreter<'s> {
                     let given = [text, at!(cell::ENVIRONMENT), id, eval];
                     machine!(Machine::EvaluateHere, given);
                 }
-                Op::Global { to } => at!(to) = Value::object(mem.get(realm).global),
+                Op::Global { to } => at!(to) = Value::object(of_realm(mem, realm).global),
                 Op::SetGlobal { value, site } => {
                     let name = code.sites[site as usize].name;
                     done!(self.set_global(mem, name, at!(value), code.strict));
@@ -1808,7 +1814,7 @@ impl<'s> Interpreter<'s> {
                     }
                     let count = literal.names.len();
                     let direct = count.min(28);
-                    let prototype = mem.get(realm).object_prototype;
+                    let prototype = of_realm(mem, realm).object_prototype;
                     let (r, object) =
                         Object::make(mem, Class::Ordinary, shape, prototype, direct.max(1));
                     let values = &frame[from as usize..from as usize + count];
@@ -1862,7 +1868,7 @@ impl<'s> Interpreter<'s> {
                     let keys: Vec<Value> = keys.iter().map(|v| self.key(mem, *v).kept()).collect();
                     let list = List::default().extend(mem, keys);
                     let left_out = Row::value(Row::of(mem, list));
-                    let above = mem.get(realm).object_prototype;
+                    let above = of_realm(mem, realm).object_prototype;
                     let target = Value::object(self.new_object(mem, above));
                     machine!(Machine::CopyProperties, [target, at!(from), left_out]);
                 }
@@ -2154,7 +2160,8 @@ impl<'s> Interpreter<'s> {
                         Got::Absent => None,
                         _ => invoke!(from, count, Value::HOLE, callee),
                     };
-                    let prototype = prototype.unwrap_or_else(|| mem.get(realm).object_prototype);
+                    let prototype =
+                        prototype.unwrap_or_else(|| of_realm(mem, realm).object_prototype);
                     let room = called.this_room.max(2) as usize;
                     let (this, _) =
                         Object::make(mem, Class::Ordinary, self.roots[0], prototype, room);
@@ -2252,7 +2259,7 @@ impl<'s> Interpreter<'s> {
                         let Some(this) = Assumed::This.of(mem, self.path, this) else {
                             rest!(Rest::Gap(Assumed::This.words()));
                         };
-                        let global = mem.get(realm).global;
+                        let global = of_realm(mem, realm).global;
                         let this = self.wrap(mem, this).unwrap_or(global);
                         at!(cell::THIS) = Value::object(this);
                         made!();

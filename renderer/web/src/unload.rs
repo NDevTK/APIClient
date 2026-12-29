@@ -3,7 +3,6 @@
 use crate::event::{self, flag};
 use crate::frames;
 use crate::member::web;
-use crate::reporting;
 use crate::target::{OUTSIDE, OVERRIDES};
 use crate::visibility;
 use crate::visit::{self, Happened};
@@ -133,7 +132,6 @@ pub fn hide(s: &mut Step<'_, '_>) -> Next {
         }
         _ => {
             let Some(realm) = next(s, REST) else {
-                reporting::leaves(s.interpreter, s.mem);
                 ends(s);
                 return Next::Return(Value::UNDEFINED);
             };

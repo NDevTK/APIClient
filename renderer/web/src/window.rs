@@ -19,7 +19,6 @@ use crate::permissions_policy;
 use crate::picker::Picker;
 use crate::platform;
 use crate::rendering;
-use crate::reporting::Reporting;
 use crate::request::Client;
 use crate::root::{self, Root};
 use crate::scheme;
@@ -76,8 +75,6 @@ record! {
         pub left: u32,
         /// Its "policy container", or none before a policy or a response stated something of it.
         pub container: Ref<Container>,
-        /// What it has for its reports, or none before it has any: see `reporting`.
-        pub reporting: Ref<Reporting>,
         /// HTML §7.3.1.1 "session history entries".
         pub past: Ref<Past>,
         /// The body element whose event handlers for the window it has.

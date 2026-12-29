@@ -400,9 +400,6 @@ pub struct Web {
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
-    /// Those of `reporting`.
-    pub tells_reports: Machine,
-    pub delivers: Machine,
     /// Those of `module`, and the native that reports a rejection.
     pub arrived: Machine,
     pub run_module: Machine,
@@ -1205,8 +1202,6 @@ pub fn tables(is_asked: bool) -> Tables {
     let leaves_page = machine(&mut tables, "leaves_page", 3, crate::channel::says);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
-    let tells_reports = machine(&mut tables, "tells_reports", 1, crate::reporting::tells);
-    let delivers = machine(&mut tables, "delivers", 0, crate::reporting::delivers);
     let traverse = machine(&mut tables, "traverse", 0, crate::history::traverse);
     let entered = machine(&mut tables, "entered", 1, crate::history::tells);
     let goes = machine(&mut tables, "goes", 2, crate::navigation::goes);
@@ -1737,8 +1732,6 @@ pub fn tables(is_asked: bool) -> Tables {
         had_ping,
         notify,
         observe,
-        tells_reports,
-        delivers,
         arrived,
         run_module,
         import_map,

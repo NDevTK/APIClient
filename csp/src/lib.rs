@@ -5,7 +5,7 @@ mod framing;
 pub mod permissions;
 pub mod sandbox;
 mod source;
-pub mod structured;
+mod structured;
 
 pub use framing::{Framing, Stated, Violated};
 pub use source::{Algorithm, Keyword, Source};
