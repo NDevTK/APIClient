@@ -6,13 +6,14 @@ use std::collections::{BTreeSet, HashSet};
 
 use apiclient_view::asked::From;
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
-use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
+use apiclient_view::endpoint::{Basis, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
     ApiRow, Attacked, Body, BodyContent, Cookies, Domain, FindingRow, InputClass, LeftRequest,
     Location, Param, Provenance, Reached, RecordClass, Row, UrlAuthority,
 };
 use apiclient_view::unknown::{How, Span, Unknown, spelled};
 
+use crate::field_values::Known;
 use crate::person_send::Adds;
 use crate::plain_words;
 use crate::poc_page::{AttackPage, Look};
@@ -20,7 +21,7 @@ use crate::poc_steps::{self, Actor};
 use crate::question_words;
 use crate::question_words::Check;
 use crate::record_row::{self, counted};
-use crate::request_text::{Input, Mark, Member, RequestText, unnamed_part};
+use crate::request_text::{Input, Mark, Member, RequestText, part_name};
 use crate::row_parts;
 use crate::send_form::LineAct;
 use apiclient_view::attack::{Gesture, Step};
@@ -36,7 +37,59 @@ pub struct DetailLine {
     pub act: Option<Act>,
     /// What else a value has that is a part of a request.
     pub part: Option<Piece>,
+    /// The values that it has in this request and in others.
+    pub choices: Option<Choices>,
 }
+
+/// The values of a field of an endpoint, as a line offers them: docs/spec/tool-output.md, "The values of a field".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choices {
+    /// What is said before them: `FieldValues::how`.
+    pub how: &'static str,
+    pub all: Vec<Choice>,
+    /// How many more there are.
+    pub more: usize,
+    /// What some of them bring along, in words.
+    pub brings: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub text: String,
+    pub known: Known,
+    /// Whether it is the one that the line has.
+    pub is_shown: bool,
+    /// What a click on it does.
+    pub act: Option<Act>,
+}
+
+impl Choices {
+    /// How many a line offers, and of how many it says what they bring along.
+    pub const OFFERED: usize = 24;
+    pub const BROUGHT: usize = 6;
+
+    /// None where there is nothing to choose.
+    pub fn of(all: Vec<Choice>, how: &'static str, brings: Vec<String>) -> Option<Choices> {
+        let is_any = all.iter().any(|of| !of.is_shown);
+        let more = all.len().saturating_sub(Choices::OFFERED);
+        is_any.then(|| Choices {
+            how,
+            all: all.into_iter().take(Choices::OFFERED).collect(),
+            more,
+            brings,
+        })
+    }
+}
+
+/// Where a value stands in a row's request: a part of the address by its name, or a node of the body of the row's request of that number.
+#[derive(Clone, Copy, Debug)]
+pub enum Spot<'a> {
+    Address(&'a str),
+    Node(usize, usize),
+}
+
+/// What is offered in the place of a text that stands there.
+pub type Offers<'a> = &'a dyn Fn(Spot<'_>, &str) -> Option<Choices>;
 
 /// Of a value in a request: how many containers of a body hold it, its kind, and where it comes from.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -66,6 +119,8 @@ pub enum Act {
     Member(usize),
     /// The guess that a part of the endpoint's path, by its place, is a value split into its values, or put together again.
     Split(usize, bool),
+    /// The Send form opened with another value of a field, by the places of both among those of the endpoint.
+    With(usize, usize),
     /// The endpoint shown that likely lists a value of this one, by its place among `Detail::lists`.
     List(usize),
 }
@@ -119,6 +174,7 @@ impl Lines {
             tone: Tone::Plain,
             act: None,
             part: None,
+            choices: None,
         });
     }
 
@@ -172,6 +228,7 @@ impl Lines {
             tone,
             act: act.map(Act::Form),
             part: None,
+            choices: None,
         });
     }
 
@@ -185,6 +242,11 @@ impl Lines {
     ) {
         self.acting(label, value, tone, act);
         self.0.last_mut().expect("the line just pushed").part = Some(of);
+    }
+
+    /// What the line that was just written offers beside its value.
+    pub fn offers(&mut self, of: Option<Choices>) {
+        self.0.last_mut().expect("the line just pushed").choices = of;
     }
 
     /// `label` and `value`, which do `act` when they are clicked.
@@ -312,9 +374,6 @@ fn input_value(l: &mut Lines, i: &Input) {
     for limit in limits(&i.domain) {
         l.field("  must be", &limit);
     }
-    for o in &i.others {
-        l.field("  also sent", o);
-    }
 }
 
 fn toned(mark: Mark) -> Tone {
@@ -325,7 +384,7 @@ fn toned(mark: Mark) -> Tone {
     }
 }
 
-fn member(l: &mut Lines, of: &Member) {
+fn member(l: &mut Lines, of: &Member, (request, offers): (usize, Offers<'_>)) {
     let tone = match of.mark {
         _ if of.is_attackers => Tone::Attacker,
         Some(mark) => toned(mark),
@@ -341,10 +400,17 @@ fn member(l: &mut Lines, of: &Member) {
         (value, ..) => value,
     };
     l.part((&of.name, value), tone, None, part);
+    let at = of.at.filter(|_| of.mark.is_some());
+    l.offers(at.and_then(|at| offers(Spot::Node(request, at), &of.value)));
 }
 
 /// The request, under `title`, as one a person can send, each value marked with how it is known, and what it takes from elsewhere.
-fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) {
+fn request(
+    l: &mut Lines,
+    title: &str,
+    (r, body): (&RequestText, Option<Encoding>),
+    (number, offers): (usize, Offers<'_>),
+) {
     l.heading(title);
     l.toned(&r.method, &r.address, Tone::Plain);
     for (name, value, mark) in &r.headers {
@@ -374,7 +440,7 @@ fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) 
             Some(Encoding::Bytes) | None => "Body, bytes",
         });
         for of in &r.members {
-            member(l, of);
+            member(l, of, (number, offers));
         }
         for line in r.body_lines.iter().filter(|_| r.members.is_empty()) {
             marked(l, line.mark, &line.text);
@@ -384,12 +450,13 @@ fn request(l: &mut Lines, title: &str, r: &RequestText, body: Option<Encoding>) 
         l.heading("Values in the address");
         for (name, value, mark) in &r.address_values {
             l.part((name, value), toned(*mark), None, Piece::default());
+            l.offers(offers(Spot::Address(name), value));
         }
     }
     // A member says where its value comes from, but not what has to be true of it.
     let is_said = |i: &&Input| {
         let is_it = |of: &Member| of.name == i.name && !of.from.is_empty();
-        r.members.iter().any(is_it) && limits(&i.domain).is_empty() && i.others.is_empty()
+        r.members.iter().any(is_it) && limits(&i.domain).is_empty()
     };
     let mut inputs = r.inputs.iter().filter(|i| !is_said(i)).peekable();
     if inputs.peek().is_some() {
@@ -428,45 +495,9 @@ fn answer(l: &mut Lines, o: &Outcome) {
     }
 }
 
-/// The values a request carried before the ones it last did, under the names they stood at.
-fn earlier_values(l: &mut Lines, o: &ObservedRequest) {
-    let params = o.params.iter().map(|p| {
-        let earlier = p.examples.iter().skip(1);
-        let earlier = earlier.map(|e| plain_words::decoded(&e.text));
-        (plain_words::decoded(&p.name), earlier.collect::<Vec<_>>())
-    });
-    let nodes = match o.body.as_ref().map(|b| &b.content) {
-        Some(BodyContent::Composed(c)) => &c.nodes[..],
-        _ => &[],
-    };
-    let leaves = nodes.iter().filter_map(|n| match &n.value {
-        NodeValue::Leaf(leaf) => Some((
-            n.name
-                .as_ref()
-                .map_or("an item", |m| m.text.as_str())
-                .to_owned(),
-            leaf.others.clone(),
-        )),
-        _ => None,
-    });
-    let held: Vec<(String, Vec<String>)> = params
-        .chain(leaves)
-        .filter(|(_, earlier)| !earlier.is_empty())
-        .collect();
-    if held.is_empty() {
-        return;
-    }
-    l.heading("Earlier values");
-    for (name, earlier) in held {
-        for (k, value) in earlier.into_iter().enumerate() {
-            l.field(if k == 0 { &name } else { "" }, &value);
-        }
-    }
-}
-
 /// What the person's page sent to an endpoint: each request that carries other names, as it was last sent, and what
 /// came back for it.
-fn observed(l: &mut Lines, row: &ObservedRow, mut adds: Option<Adds>) {
+fn observed(l: &mut Lines, row: &ObservedRow, mut adds: Option<Adds>, offers: Offers<'_>) {
     for (k, o) in row.requests.iter().enumerate() {
         let title = match (row.requests.len(), k) {
             (1, _) => "Request".to_owned(),
@@ -476,7 +507,7 @@ fn observed(l: &mut Lines, row: &ObservedRow, mut adds: Option<Adds>) {
         let mut text = RequestText::observed(&row.key.method, o);
         text.adds = adds.take();
         needs(l, &text, &[]);
-        request(l, &title, &text, encoding(o.body.as_ref()));
+        request(l, &title, (&text, encoding(o.body.as_ref())), (k, offers));
         if o.beside > 0 {
             let others = counted(o.beside as u64, "other request");
             l.field(
@@ -484,7 +515,6 @@ fn observed(l: &mut Lines, row: &ObservedRow, mut adds: Option<Adds>) {
                 &format!("the page sent it together with {others}; here it is alone"),
             );
         }
-        earlier_values(l, o);
         answer(l, &o.outcome);
         l.heading("Sent by this page");
         l.field("times", &o.exchanges.to_string());
@@ -787,7 +817,7 @@ fn seen(run: &Attacked) -> String {
 }
 
 /// Each source that a value of the request was read from, with the way to it in that.
-fn reads(a: &ApiRow) -> HashSet<(&str, &[String])> {
+pub fn reads(a: &ApiRow) -> HashSet<(&str, &[String])> {
     let address = a.address.iter().chain([&a.method]);
     let spans = address.chain(a.headers.iter().flat_map(|of| &of.value));
     let nodes = match a.body.as_ref().map(|body| &body.content) {
@@ -876,11 +906,16 @@ fn needs(l: &mut Lines, r: &RequestText, params: &[Param]) {
     }
 }
 
-fn api(l: &mut Lines, a: &ApiRow, (opened, adds): (Opened, Option<Adds>)) {
+fn api(l: &mut Lines, a: &ApiRow, (opened, adds): (Opened, Option<Adds>), offers: Offers<'_>) {
     let mut text = RequestText::new(a);
     text.adds = adds;
     needs(l, &text, &a.params);
-    request(l, "Request", &text, encoding(a.body.as_ref()));
+    request(
+        l,
+        "Request",
+        (&text, encoding(a.body.as_ref())),
+        (0, offers),
+    );
     // Where the example body names none there is nothing to say of it.
     if a.operations_by_example && !a.operations.is_empty() {
         l.heading("Operation");
@@ -1043,8 +1078,7 @@ pub fn observed_address(row: &ObservedRow) -> String {
                 match (values.first(), values.len()) {
                     (Some(one), 1) => address.push_str(one),
                     _ => {
-                        let after = name.strip_suffix(" id").unwrap_or(name);
-                        address.push_str(&format!("{before}<{}>{behind}", unnamed_part(after)));
+                        address.push_str(&format!("{before}<{}>{behind}", part_name(name)));
                     }
                 }
             }
@@ -1264,12 +1298,12 @@ pub fn copy(row: &Row, form: CopyForm, adds: Option<Adds>) -> Option<String> {
 
 /// `row`'s detail lines, those of the engine's own record where it is `opened`; a row whose list details it (a gap, a refused
 /// request) has none.
-pub fn lines(row: &Row, opened: Opened, adds: Option<Adds>) -> Vec<DetailLine> {
+pub fn lines(row: &Row, opened: Opened, adds: Option<Adds>, offers: Offers<'_>) -> Vec<DetailLine> {
     let mut l = Lines::default();
     match row {
-        Row::Api(a) => api(&mut l, a, (opened, adds)),
+        Row::Api(a) => api(&mut l, a, (opened, adds), offers),
         Row::Finding(f) => finding(&mut l, f),
-        Row::Observed(o) => observed(&mut l, o, adds),
+        Row::Observed(o) => observed(&mut l, o, adds, offers),
         Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {}
     }
     l.folded(opened.engine_record)
@@ -1326,6 +1360,7 @@ pub fn tests_row() -> ApiRow {
         made_up: vec![],
         uncalled: None,
         is_cut: false,
+        written: Vec::new(),
         strays: 0,
         asked: Default::default(),
         made: None,
@@ -1389,7 +1424,7 @@ mod tests {
             cookies: vec!["session".to_owned(), "xsrf".to_owned()],
         };
         let row = Row::Api(Box::new(a));
-        let lines = lines(&row, Opened::default(), Some(adds.clone()));
+        let lines = lines(&row, Opened::default(), Some(adds.clone()), &|_, _| None);
         assert_eq!(lines[0].label, "What it needs");
         let of = lines[1..].iter().take_while(|line| !line.heading);
         let of: Vec<_> = of.map(|line| (&line.label[..], &line.value[..])).collect();
@@ -1500,7 +1535,7 @@ mod tests {
         });
         a.partition = "https://a.test".to_owned();
         let row = Row::Api(Box::new(a));
-        let lines = lines(&row, Opened::default(), None);
+        let lines = lines(&row, Opened::default(), None, &|_, _| None);
         let said = |label: &str| {
             let mut of = lines
                 .iter()
@@ -1532,7 +1567,7 @@ mod tests {
         let mut a = tests_row();
         let bytes = |a: &ApiRow| -> Vec<(String, String)> {
             let mut l = Lines::default();
-            api(&mut l, a, (Opened::default(), None));
+            api(&mut l, a, (Opened::default(), None), &|_, _| None);
             l.0.iter()
                 .skip_while(|x| !(x.heading && x.label == "Address bytes"))
                 .skip(1)

@@ -4,12 +4,12 @@
 //! A number the store gives out depends on what other worlds stored first. It may therefore decide no order and no
 //! result that a path can see: equality of numbers is equality of contents, and nothing else about a number is asked.
 
-use crate::code::Code;
+use crate::code::{Code, Op};
 use crate::source::{Entry, Plan, Source};
 use crate::tree::Tree;
 use renderer_base::hash::Seeded;
 use renderer_base::{Shelf, Text};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The number of a name: a text, or with the highest bit set a symbol. A key of a property is one or the other.
@@ -476,6 +476,9 @@ struct Indexes {
     first_codes: Vec<u32>,
     codes: u32,
     sites: u32,
+    /// The texts and the numbers that are constants of the codes that were made, a number by its bits.
+    written: HashSet<Name>,
+    numbers: HashSet<u64>,
 }
 
 pub struct Store {
@@ -678,7 +681,31 @@ impl Store {
             .first_site
             .checked_add(count)
             .expect("2^32 property sites");
+        let own = code.constants.iter();
+        let names = own.clone().filter_map(|of| of.as_name().map(Name));
+        indexes.written.extend(names);
+        // A whole number may stand in the instruction.
+        let whole = code.ops.iter().filter_map(|op| match op {
+            Op::Int { value, .. } => Some(f64::from(*value)),
+            _ => None,
+        });
+        let numbers = own.filter_map(|of| of.as_number()).chain(whole);
+        indexes
+            .numbers
+            .extend(numbers.map(|number| number.abs().to_bits()));
         self.codes.put(id, code);
+    }
+
+    /// Whether a function that was called has the text as a constant.
+    pub fn is_written(&self, text: &Text) -> bool {
+        let indexes = self.indexes();
+        let name = indexes.names.get(text);
+        name.is_some_and(|name| indexes.written.contains(name))
+    }
+
+    /// The same of a number or its negation.
+    pub fn is_written_number(&self, number: f64) -> bool {
+        self.indexes().numbers.contains(&number.abs().to_bits())
     }
 
     #[inline]

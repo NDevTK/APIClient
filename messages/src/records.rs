@@ -19,7 +19,6 @@ choice! {
     #[allow(clippy::large_enum_variant)]
     pub enum Long {
         Record { record: Record, } = 1,
-        Sighting { sighting: Sighting, } = 2,
         /// What the page did on the visit, and when, in milliseconds since it began, by its own clock.
         Did { at: u32, did: visit::Did, } = 3,
         Finding { finding: Finding, } = 4,
@@ -144,13 +143,19 @@ record! {
     /// A request that some path made, stated once for all that are the same but for the examples in it.
     pub struct Record {
         pub number: u32,
+        /// The record that this is another example of: the same request where a comparison of the page asked for another text of a source.
+        pub example_of: Option<u32>,
         /// The number of its `Ask`, for one that was asked for.
         pub asked: Option<u32>,
+        /// The page went there, as by a link, and no form of it did.
+        pub is_page: bool,
         pub sources: List<SourceOf, 1024>,
         pub method: Runs,
         pub address: Runs,
         pub headers: List<HeaderOf, 4096>,
         pub body: Option<Content>,
+        /// Those of its texts from no source that the page's code names: each stands as a constant in a function that was called.
+        pub written: List<Text, 4096>,
         /// One for each run without a text.
         pub holes: List<Hole, { LONGEST / 5 }>,
         pub at: Option<CodePlace>,
@@ -170,22 +175,6 @@ record! {
 }
 
 record! {
-    /// A record again, with other texts, one of which a comparison of the page asked for.
-    pub struct Sighting {
-        pub record: u32,
-        pub held: List<Held, 1024>,
-    }
-}
-
-record! {
-    /// Which source of the record, and what it held.
-    pub struct Held {
-        pub source: u32,
-        pub text: Words,
-    }
-}
-
-record! {
     /// What a page read from outside of itself.
     pub struct SourceOf {
         pub name: Text,
@@ -197,6 +186,23 @@ record! {
         pub bound: Bound,
         /// Of a reply, the record of the request that it is to, if that was said.
         pub reply_to: Option<u32>,
+        pub offers: Option<Offers>,
+    }
+}
+
+record! {
+    /// What the control offers a person that they give the source in: the options of a select, or of the `datalist` of a field.
+    pub struct Offers {
+        pub options: List<Offer, 256>,
+        /// Whether they can give it another value too, or there are more.
+        pub is_free: bool,
+    }
+}
+
+record! {
+    pub struct Offer {
+        pub value: Text,
+        pub label: Text,
     }
 }
 
@@ -712,7 +718,6 @@ impl Long {
                 let of = question.of.iter().filter_map(|part| part.text.as_ref());
                 of.chain(question.what.words()).collect()
             }
-            Long::Sighting { sighting } => sighting.held.iter().map(|of| &of.text).collect(),
             _ => Vec::new(),
         }
     }
@@ -802,6 +807,7 @@ mod tests {
         let runs = |runs: Vec<Run>| Runs::new(runs).unwrap();
         let record = Record {
             number: 3,
+            example_of: Some(3),
             asked: Some(9),
             sources: List::new(vec![SourceOf {
                 name: text("reply GET https://a.test/api/me"),
@@ -817,6 +823,14 @@ mod tests {
                 }),
                 bound: Bound::Something,
                 reply_to: Some(1),
+                offers: Some(Offers {
+                    options: List::new(vec![Offer {
+                        value: text("admin"),
+                        label: text("Administrator"),
+                    }])
+                    .unwrap(),
+                    is_free: true,
+                }),
             }])
             .unwrap(),
             method: runs(vec![run(Some("PUT"), Vec::new())]),
@@ -852,6 +866,8 @@ mod tests {
                 ])
                 .unwrap(),
             }),
+            is_page: false,
+            written: List::new(vec![text("PUT")]).unwrap(),
             holes: List::new(vec![Hole {
                 run: 2,
                 kind: Kind::Text,

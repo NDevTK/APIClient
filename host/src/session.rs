@@ -84,6 +84,7 @@ use crate::record_detail::COPY_FORMS;
 use crate::record_list::Copied;
 use crate::screen::{Act, Page, Shown, TabShown};
 use crate::search_engine::SearchEngine;
+use crate::send_form;
 use crate::session_store::{self, SessionStore};
 use crate::site::Site;
 use crate::site_store::{Asks, Kept, SiteStore};
@@ -349,7 +350,7 @@ struct View {
     is_panel_open: bool,
     /// The window has the whole screen, by F11, and shows nothing of the browser's own above the page.
     is_full: bool,
-    /// The person clicked in the page last, and it has the keys.
+    /// The page has the keys, unless something of the browser's own over it has them: the person clicked not in the panel last.
     is_in_page: bool,
     panel_width: PanelWidth,
     /// The sizes of the page's area, of the panel's and of the title's, in the window's pixels.
@@ -491,7 +492,7 @@ impl View {
             history_page: HistoryPage::default(),
             is_panel_open,
             is_full: false,
-            is_in_page: false,
+            is_in_page: true,
             panel_width,
             areas: [[0; 2]; 2],
             display: None,
@@ -3311,8 +3312,7 @@ impl Session {
         // A loop that has ended takes no waker.
         let _ = link.waker.send(self.pump.waker());
         let mut view = View::new(link, confirm, (panel_width, is_panel_open));
-        let tab = &self.tabs[self.tabs.active(id)];
-        (view.is_popup, view.is_in_page) = (is_popup, tab.solved.is_some());
+        view.is_popup = is_popup;
         self.views.insert(id, view);
     }
 
@@ -3379,7 +3379,7 @@ impl Session {
                 self.is_changed(next);
                 self.loads_restored(next);
                 let view = self.views.get_mut(&from).expect("it is there");
-                view.is_in_page = self.tabs[next].solved.is_some();
+                view.is_in_page = true;
                 view.panel.leave_field();
             }
             false => self.view_goes(from),
@@ -3388,7 +3388,7 @@ impl Session {
         self.solving.comes_to_front(self.tabs[tab].window);
         self.is_changed(tab);
         let view = self.views.get_mut(&now).expect("it is there");
-        view.is_in_page = self.tabs[tab].solved.is_some();
+        view.is_in_page = true;
         (view.link.raise)();
     }
 
@@ -3578,7 +3578,7 @@ impl Session {
         let Some(view) = self.views.get_mut(&at).filter(|_| tab != was) else {
             return;
         };
-        view.is_in_page = self.tabs[tab].solved.is_some();
+        view.is_in_page = true;
         view.panel.leave_field();
     }
 
@@ -3920,11 +3920,10 @@ impl Session {
                     );
                 }
             }
-            solving::Said::Composed(number, of) => {
-                eprintln!(
-                    "[host] @COMPOSED {}",
-                    json_object!("url": document.url(), "number": number, "what": format!("{of:?}"))
-                );
+            solving::Said::Composed(number, came) => {
+                for view in self.views.values_mut() {
+                    view.changed |= view.panel.composed(number, &came);
+                }
             }
             solving::Said::Threw(what, on) => eprintln!(
                 "[host] @THREW {}",
@@ -4242,6 +4241,8 @@ impl Session {
             return;
         }
         let solver = self.solver(at);
+        let solved = self.tabs[self.tabs.active(at)].solved;
+        let done = solved.map(|(page, _)| (self.solving.number(page), solver == Solver::Done));
         let view = self.views.get_mut(&at).expect("just seen");
         let tab = self.tabs.active(at);
         let page = self.tabs[tab].history.current_url();
@@ -4250,13 +4251,28 @@ impl Session {
             &mut self.zone,
             &self.speakers,
             page,
-            solver,
+            (solver, done),
         );
         if let Some(copied) = view.panel.take_copied() {
             (view.copied, view.changed) = (Some(copied), true);
         }
         view.changed |= view.news_at().is_some_and(|at| at <= Instant::now());
         view.changed |= view.tells_at.is_some_and(|at| at <= Instant::now());
+        while let Some(asks) = view.panel.take_asks() {
+            view.changed = true;
+            match asks {
+                send_form::Asks::Composes(of, set, renewed) => {
+                    let zone = &mut self.zone;
+                    let cookies = |document: &DocumentRecord| {
+                        let site = Site::of_origin(document.origin());
+                        zone.document_cookies((document, &site))
+                    };
+                    let number = self.solving.composes(&of, &set, &renewed, cookies);
+                    view.panel.composes(number);
+                }
+                send_form::Asks::Stops(of, number) => self.solving.stops_composing(&of, number),
+            }
+        }
         for (n, leaving) in view.panel.take_sends() {
             let fetch = match leaving {
                 Leaving::First(mut request, site) => {
@@ -5092,7 +5108,8 @@ impl Session {
     fn edits_address(&mut self, at: BrowserId) -> &mut Omnibox {
         let view = self.views.get_mut(&at);
         let view = view.expect("the person acts in a window");
-        view.is_in_page = false;
+        // Once the bar has the keys no more, the page has them.
+        view.is_in_page = true;
         view.panel.leave_field();
         let tab = self.tabs.active(at);
         let of = &mut self.tabs[tab];

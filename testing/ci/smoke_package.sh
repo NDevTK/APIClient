@@ -71,6 +71,7 @@ step "the size that a page finds as it loads" node testing/window_size_native.mj
 step "each act of a person in the window" node testing/window_acts_native.mjs --host "$pkg/apiclient-host$exe"
 step "the system's clipboard" ${display[@]+"${display[@]}"} node testing/window_clipboard_native.mjs --host "$pkg/apiclient-host$exe"
 step "a request of the solver panel that a person sends" node testing/window_sends_native.mjs --host "$pkg/apiclient-host$exe"
+step "a signed request that the page makes again for a person" node testing/window_composes_native.mjs --host "$pkg/apiclient-host$exe"
 step "the address bar, the history and the last session" node testing/window_omnibox_native.mjs --host "$pkg/apiclient-host$exe"
 step "several pages in one window" node testing/window_tabs_native.mjs --host "$pkg/apiclient-host$exe"
 step "more pages that are solved than the machine has cores" node testing/window_solvers_native.mjs --host "$pkg/apiclient-host$exe"

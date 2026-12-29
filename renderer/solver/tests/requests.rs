@@ -340,7 +340,9 @@ fn a_socket_of_the_visit_is_every_path_s() {
     let (silent, closed) = (format!("{whole} false"), format!("{whole} true close 3000"));
     assert_eq!(printed, [silent, closed]);
     // Its message is a record, whose body says which units are the source's.
-    let is_send = |record: &&Record| record.method[0].text.as_deref() == Some("SEND");
+    let is_send = |record: &&Record| {
+        record.example_of.is_none() && record.method[0].text.as_deref() == Some("SEND")
+    };
     let sends: Vec<&Record> = explorer.records.iter().filter(is_send).collect();
     let [send] = sends[..] else {
         panic!("{sends:?}");

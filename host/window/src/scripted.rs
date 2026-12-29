@@ -8,7 +8,7 @@
 //!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms, `\r` for the text of Enter and `\s` for a space
 //!   down | up <key> <code> <keyCode> [text]   one half of that; a Shift, Control, Alt or Meta that is down is so for each later act
 //!   composes <text> | writes <text> | composed   an input method has that under way | writes it | leaves what it has as it stands
-//!   look <x> <y> <width> <height>        from now on, state each change of the picture there
+//!   look <x> <y> <width> <height> | changed   from now on, state each change of the picture there | until one came: `@CAME <ms>` from the `look` on
 //!   picture <file>                       the window as it is now, kept as a binary PPM
 //!   clipboard | copied <text>            from now on, the system's in place of its own | another program puts this there
 //!   permits <origin> <name> granted | denied | prompt   what they allow that site from now on, by the permission's name
@@ -33,6 +33,7 @@ enum Act {
     Resize(f64, f64),
     Input(Input),
     Look(Look),
+    Changed,
     Picture(String),
     Clipboard,
     Copied(String),
@@ -41,7 +42,7 @@ enum Act {
     Close,
 }
 
-/// The part of the window whose changes are stated, and the pixels it last had: x, y, width and height.
+/// The part of the window whose changes are stated: x, y, width and height, and the pixels it last had.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Look([usize; 4], Vec<u32>);
 
@@ -158,6 +159,7 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                 }
                 acts.push(Act::Look(Look(at, Vec::new())));
             }
+            ("changed", 1) => acts.push(Act::Changed),
             ("picture", 2) => acts.push(Act::Picture(f[1].to_owned())),
             ("copied", 2) => acts.push(Act::Copied(f[1].to_owned())),
             ("says", 2) => acts.push(Act::Says(f[1].to_owned())),
@@ -219,6 +221,9 @@ struct Open<S> {
     bounds: Rect,
     pixels: Pixels,
     look: Look,
+    /// When the script began to look there, and how long it took from then to the first change.
+    looks: Instant,
+    came: Option<Duration>,
     pointer: Cursor,
 }
 
@@ -295,6 +300,7 @@ impl<S: Shell> Open<S> {
         let count = seen.len();
         *held = seen;
         if changed > 0 {
+            self.came.get_or_insert(self.looks.elapsed());
             self.says(&format!("@CHANGED {changed} of {count}"));
         }
     }
@@ -336,6 +342,8 @@ impl<S: Shell> Screen<S> {
                     bounds,
                     pixels: Pixels::default(),
                     look: Look::default(),
+                    looks: Instant::now(),
+                    came: None,
                     pointer: Cursor::Named(CursorIcon::Default),
                 };
                 if number.0 != 1 {
@@ -400,6 +408,11 @@ impl<S: Shell> Screen<S> {
             Act::Window(_) | Act::Wait(_) | Act::Clipboard | Act::Copied(_) | Act::Says(_) => {
                 unreachable!("they are for no window")
             }
+            Act::Changed => {
+                let came = open.came.expect("it waited for that");
+                open.says(&format!("@CAME {}", came.as_millis()));
+                false
+            }
             Act::Drawn => false,
             Act::Resize(width, height) => {
                 (open.bounds.width, open.bounds.height) = (width, height);
@@ -411,7 +424,7 @@ impl<S: Shell> Screen<S> {
             }
             Act::Input(input) => open.shell.input(input),
             Act::Look(at) => {
-                open.look = at;
+                (open.look, open.looks, open.came) = (at, Instant::now(), None);
                 true
             }
             Act::Picture(file) => {
@@ -438,6 +451,14 @@ impl<S: Shell> Screen<S> {
     fn is_whole(&mut self) -> bool {
         match self.windows.get_mut(&self.front) {
             Some(open) => open.shell.is_whole(),
+            None => self.front <= self.last,
+        }
+    }
+
+    /// Whether what the script looks at has changed since, or the window is gone.
+    fn has_changed(&self) -> bool {
+        match self.windows.get(&self.front) {
+            Some(open) => open.came.is_some(),
             None => self.front <= self.last,
         }
     }
@@ -522,6 +543,7 @@ pub fn run_scripted<S: Shell + Send + 'static>(
         let is_there = match acts.front() {
             Some(Act::Window(number)) => *number <= screen.last,
             Some(Act::Drawn) => screen.is_whole(),
+            Some(Act::Changed) => screen.has_changed(),
             _ => screen.front <= screen.last,
         };
         if until.is_none()

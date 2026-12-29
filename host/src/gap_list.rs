@@ -163,6 +163,7 @@ impl GapList {
                 copies: Vec::new(),
                 lists: Vec::new(),
                 send: None,
+                compose: None,
                 form: false,
                 open: false,
                 said: String::new(),
@@ -193,7 +194,9 @@ impl GapList {
             | PanelIntent::Copy(_)
             | PanelIntent::Open
             | PanelIntent::Send
-            | PanelIntent::Line(_) => {
+            | PanelIntent::Compose
+            | PanelIntent::Line(_)
+            | PanelIntent::Choice(..) => {
                 return Err("a gap's detail offers no such act".to_owned());
             }
             PanelIntent::Sort | PanelIntent::Attacker => {

@@ -490,10 +490,6 @@ fn solves(
                     of.texts.before(long).for_each(&mut say_long);
                 }
                 better.iter().map(records::better).for_each(&mut say_long);
-                for sighting in &of.sightings() {
-                    let long = records::sighting(sighting, &mut of.texts);
-                    of.texts.before(long).for_each(&mut say_long);
-                }
                 for (number, composed) in &of.composed() {
                     let long = records::composed(*number, composed, &mut of.texts);
                     of.texts.before(long).for_each(&mut say_long);

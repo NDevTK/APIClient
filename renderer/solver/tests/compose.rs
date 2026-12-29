@@ -68,9 +68,10 @@ fn whole(record: &Record) -> String {
     out
 }
 
-/// The number of the last record for this path.
+/// The number of the last record for this path that is no other's example.
 fn of(explorer: &Explorer<'_>, path: &str) -> u32 {
-    let mut all = explorer.records.iter().rev();
+    let all = explorer.records.iter().rev();
+    let mut all = all.filter(|of| of.example_of.is_none());
     let found = all.find(|of| said(&of.address).contains(path));
     found.expect(path).number
 }

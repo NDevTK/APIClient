@@ -145,8 +145,9 @@ pub struct Domain {
     pub min_length: Option<u64>,
     pub max_length: Option<u64>,
     pub required: bool,
-    /// A select's options, each its value and its label.
+    /// What its control offers, each a value and its label, and whether a person can give it another too.
     pub options: Vec<(String, String)>,
+    pub is_free: bool,
 }
 
 /// Where in an address a param stands.
@@ -210,6 +211,8 @@ pub struct ApiRow {
     pub uncalled: Option<String>,
     /// The renderer said more of it than is read: the rest is not here.
     pub is_cut: bool,
+    /// Those of its values that no source has a part in and that the page's code names, as a constant. Any other was put together on the path.
+    pub written: Vec<String>,
     /// How many of the texts that its path read were not the visit's, and how many answers the path was told that no text of it has.
     pub strays: u32,
     /// What its path was asked on its way.
