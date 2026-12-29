@@ -4,13 +4,13 @@ use crate::address::{self, Resolved};
 use crate::browser::object;
 use crate::convert::given_back;
 use crate::given::Given;
-use crate::member::{Built, NEW, does, next_type_error, steps};
+use crate::member::{Built, NEW, does, next_type_error, steps, web};
 use crate::platform;
 use encoding::Encoding;
 use renderer_heap::{Cells, List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, regexp};
-use renderer_js::machine::{B, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::property::Key;
@@ -23,7 +23,7 @@ record! {
     /// §1.3 The URL pattern struct: for each part a `Row` of its `CELLS` cells and the names of its groups.
     pub struct Pattern = 184 {
         has_regexp_groups: u16,
-        gap: u32,
+        ignores_case: u32,
         parts: List<Value>,
     }
 }
@@ -80,6 +80,33 @@ fn regexp_of(store: &Store, of: &Component, ignores_case: bool) -> u32 {
 
 /// §1.4 "create a URL pattern" for the constructor.
 fn new(s: &mut Step<'_, '_>) -> Next {
+    let (base, options) = match text::is_text(s.given(1)) {
+        true => (s.given(1), 2),
+        false => (Value::HOLE, 1),
+    };
+    let ignores_case = s.given_field(options, 0) == Value::TRUE;
+    let store = s.interpreter.store;
+    let context = web(store).context_of(store, s.mem, s.object(A));
+    creates(s, (s.given(0), base, ignores_case), context, |s, state| {
+        let object = platform::make(s.interpreter, s.mem, Home::URLPattern, state);
+        platform::made_by(s, object)
+    })
+}
+
+/// The same for a member whose argument is a URLPatternCompatible (§4 "build a URL pattern from a Web IDL value"), which `A` has as it was converted,
+/// but for a URLPattern itself. `B` is the base of a text, and `C` the context of the member. It gives back a `Pattern`.
+pub fn makes(s: &mut Step<'_, '_>) -> Next {
+    let context = s.at(C).as_int().expect("a number");
+    let given = (s.at(A), s.at(B), false);
+    creates(s, given, context, |_, state| Next::Return(state))
+}
+
+fn creates(
+    s: &mut Step<'_, '_>,
+    (given, base, ignores_case): (Value, Value, bool),
+    context: i32,
+    made: fn(&mut Step<'_, '_>, Value) -> Next,
+) -> Next {
     /// Whether the protocol matches a special scheme, once that was asked, and its regular expression.
     const IS_SPECIAL: usize = OWN;
     const ASKED: usize = OWN + 1;
@@ -117,18 +144,13 @@ fn new(s: &mut Step<'_, '_>) -> Next {
     };
     match s.stage() {
         0 => {
-            let (base, options) = match text::is_text(s.given(1)) {
-                true => (s.given(1), 2),
-                false => (Value::HOLE, 1),
-            };
             let base = text::is_text(base).then(|| text::whole(store, s.mem, base).to_string());
-            let ignores_case = s.given_field(options, 0) == Value::TRUE;
-            let given = input(store, s.mem, s.given(0));
+            let given = input(store, s.mem, given);
             let is_special = s.at(IS_SPECIAL);
             let is_special = (is_special != Value::HOLE).then_some(is_special == Value::TRUE);
             let pattern = match pattern::create(&given, base.as_deref(), ignores_case, is_special) {
                 Ok(pattern) => pattern,
-                Err(Stop::Wrong(wrong)) => return next_type_error(s, &wrong.0),
+                Err(Stop::Wrong(wrong)) => return refuses(s, context, &wrong.0),
                 Err(Stop::Asks(of)) => {
                     let id = regexp_of(store, &of, false);
                     s.set(ASKED, Value::int(id as i32));
@@ -148,7 +170,7 @@ fn new(s: &mut Step<'_, '_>) -> Next {
                 s.work.charge(of.regexp.len() as u64);
             }
             let (r, new) = s.mem.make::<Pattern>(0);
-            new.parts = parts;
+            (new.parts, new.ignores_case) = (parts, pattern.ignores_case.into());
             new.has_regexp_groups = pattern.parts.iter().any(|of| !of.own.is_empty()).into();
             s.set(MADE, Value::handle::<{ tag::STATE }, _>(r));
             owns(s, &pattern.parts);
@@ -163,8 +185,7 @@ fn new(s: &mut Step<'_, '_>) -> Next {
                     return s.give(NEXT, Value::int(0), PROTOCOL);
                 }
                 let state = s.at(MADE);
-                let object = platform::make(s.interpreter, s.mem, Home::URLPattern, state);
-                return platform::made_by(s, object);
+                return made(s, state);
             };
             let id = id.as_int().expect("its number") as u32;
             if store.pattern(id).made().is_none() {
@@ -173,7 +194,7 @@ fn new(s: &mut Step<'_, '_>) -> Next {
             if !is_one(s, id) {
                 let why = cells.get(s.mem, at + 1).expect("what is said of it");
                 let why = text::whole(store, s.mem, why).to_string();
-                return next_type_error(s, &why);
+                return refuses(s, context, &why);
             }
             s.give(NEXT, Value::int(at as i32 + 2), CHECKS)
         }
@@ -196,6 +217,46 @@ fn new(s: &mut Step<'_, '_>) -> Next {
             s.give(NEXT, Value::int(at as i32), PROTOCOL)
         }
     }
+}
+
+fn refuses(s: &mut Step<'_, '_>, context: i32, why: &str) -> Next {
+    let why = web(s.interpreter.store).refusal(context, why);
+    s.type_error(&why)
+}
+
+/// The `Pattern` of a URLPattern.
+pub fn state(mem: &Mem, object: Value) -> Value {
+    platform::state(mem, object.as_object().expect("a URLPattern"))
+}
+
+fn pattern_at(state: Value) -> Ref<Pattern> {
+    let r = state.as_handle::<{ tag::STATE }, Pattern>();
+    r.expect("the state of a URLPattern")
+}
+
+/// Which parts of a `Pattern` have a regular expression of its writer's, each with its pattern string, or none.
+pub fn with_groups(store: &Store, mem: &Mem, state: Value) -> Option<String> {
+    let r = pattern_at(state);
+    if mem.get(r).has_regexp_groups == 0 {
+        return None;
+    }
+    let (patterns, _) = stated(store, mem, state);
+    let all = patterns.iter().enumerate();
+    let all = all.filter(|(i, pattern)| pattern::has_groups(*i, pattern));
+    let all = all.map(|(i, pattern)| format!("{} ({pattern})", COMPONENTS[i]));
+    Some(all.collect::<Vec<_>>().join(", "))
+}
+
+/// The pattern strings of a `Pattern`, and whether it ignores the case of letters.
+pub fn stated(store: &Store, mem: &Mem, state: Value) -> ([String; 8], bool) {
+    let r = pattern_at(state);
+    let text = |i| {
+        let text = part(mem, r, i)
+            .get(mem, PATTERN)
+            .expect("each part has one");
+        text::whole(store, mem, text).to_string()
+    };
+    (std::array::from_fn(text), mem.get(r).ignores_case != 0)
 }
 
 /// Whether the regular expression, whose program is made, is one.

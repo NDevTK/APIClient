@@ -621,6 +621,7 @@ impl ServiceWorkers {
             scripts,
             handles: None,
             skips_waiting: false,
+            routes: Default::default(),
             run: Some(super::Run {
                 begins: Some(Instant::now() + super::EVENT),
                 ..Default::default()
