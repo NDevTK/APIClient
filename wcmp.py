@@ -19,7 +19,7 @@ def chain(again,end):
     return out[::-1]
 A,B=chain(False,target),chain(True,replay)
 for n,c in (('A',A),('B',B)): print(n,len(c),'runs from',c[0]['a'] if c else None,[ (r['a'],r['b'],r['rest'],r['q']) for r in c][:4])
-skip=re.compile(r'renderer/js/src/interpret\.rs|renderer/compile|string_domain|renderer/solver')
+skip=re.compile(r'renderer/js/src/interpret\.rs|renderer/compile|regexp/src/(syntax|emit|program|parse)|string_domain|renderer/solver')
 def all_of(c): return [w for r in c for w in r['w'] if not skip.search(w[2]) and w[1]>0]
 a,b=all_of(A),all_of(B)
 lo=max(A[0]['a'],B[0]['a']); a=[w for w in a if w[0]>=lo]; b=[w for w in b if w[0]>=lo]
@@ -31,8 +31,8 @@ while i<len(a) and j<len(b) and n<12:
         if x[0]-y[0]!=d:
             print('shift',d,'->',x[0]-y[0],'at A',x,'B',y,'| before',a[i-3:i]); d=x[0]-y[0]; n+=1
         i+=1;j+=1; continue
-    k=next((k for k in range(1,400) if a[i+k:i+k+4] and [w[1:] for w in a[i+k:i+k+4]]==[w[1:] for w in b[j:j+4]]),None)
-    m=next((k for k in range(1,400) if b[j+k:j+k+4] and [w[1:] for w in b[j+k:j+k+4]]==[w[1:] for w in a[i:i+4]]),None)
+    k=next((k for k in range(1,3000) if a[i+k:i+k+4] and [w[1:] for w in a[i+k:i+k+4]]==[w[1:] for w in b[j:j+4]]),None)
+    m=next((k for k in range(1,3000) if b[j+k:j+k+4] and [w[1:] for w in b[j+k:j+k+4]]==[w[1:] for w in a[i:i+4]]),None)
     n+=1
     if k: print('A has more',k,a[i:i+min(k,4)],'| before',a[i-3:i]); i+=k
     elif m: print('B has more',m,b[j:j+min(m,4)],'| before',b[j-3:j]); j+=m
