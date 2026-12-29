@@ -32,6 +32,8 @@ pub struct Entry {
     pub state: Vec<u8>,
     /// Those of its place and of its document, by which entries that have the same are told from others.
     pub numbers: [u64; 2],
+    /// `Site::key` of each site of `navigation_controller::Entry::way`.
+    pub way: Vec<String>,
     pub frames: Vec<Frame>,
 }
 
@@ -42,6 +44,7 @@ pub struct Frame {
     pub address: String,
     pub state: Vec<u8>,
     pub numbers: [u64; 2],
+    pub way: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -118,14 +121,16 @@ impl Window {
             for entry in &tab.entries {
                 let (address, title) = (plain(&entry.address), plain(&entry.title));
                 let (state, [place, document]) = (hex(&entry.state), entry.numbers);
+                let by = entry.way.join(" ");
                 text.push_str(&format!(
-                    "entry\t{address}\t{title}\t{state}\t{place}\t{document}\n"
+                    "entry\t{address}\t{title}\t{state}\t{place}\t{document}\t{by}\n"
                 ));
                 for of in &entry.frames {
                     let (key, address) = (plain(&of.key), plain(&of.address));
                     let (state, [place, document]) = (hex(&of.state), of.numbers);
+                    let by = of.way.join(" ");
                     text.push_str(&format!(
-                        "frame\t{key}\t{address}\t{state}\t{place}\t{document}\n"
+                        "frame\t{key}\t{address}\t{state}\t{place}\t{document}\t{by}\n"
                     ));
                 }
             }
@@ -150,8 +155,12 @@ fn parts(text: &str) -> Option<Vec<Window>> {
                 current: rest.parse().ok()?,
             }),
             "entry" | "frame" => {
-                let [first, second, state, place, document] =
-                    rest.split('\t').collect::<Vec<_>>().try_into().ok()?;
+                let mut own: Vec<&str> = rest.split('\t').collect();
+                // One of a host that did not write the way has five.
+                let way = (own.len() == 6).then(|| own.pop()).flatten();
+                let way = way.unwrap_or_default().split_ascii_whitespace();
+                let way = way.map(str::to_owned).collect();
+                let [first, second, state, place, document] = own.try_into().ok()?;
                 let bytes = state.as_bytes().chunks(2);
                 let byte = |of: &[u8]| u8::from_str_radix(std::str::from_utf8(of).ok()?, 16).ok();
                 let state = bytes.map(byte).collect::<Option<_>>()?;
@@ -164,6 +173,7 @@ fn parts(text: &str) -> Option<Vec<Window>> {
                         title: second,
                         state,
                         numbers,
+                        way,
                         frames: Vec::new(),
                     });
                 } else {
@@ -172,6 +182,7 @@ fn parts(text: &str) -> Option<Vec<Window>> {
                         address: second,
                         state,
                         numbers,
+                        way,
                     });
                 }
             }
@@ -280,11 +291,16 @@ mod tests {
             title: title.to_owned(),
             state: state.to_vec(),
             numbers: [3, 7],
+            way: title
+                .split_ascii_whitespace()
+                .map(|of| format!("https://{of}"))
+                .collect(),
             frames: vec![Frame {
                 key: "=a/0".to_owned(),
                 address: "https://b.test/".to_owned(),
                 state: vec![1, 2],
                 numbers: [4, u64::MAX],
+                way: vec!["program:".to_owned()],
             }],
         };
         let first = Tab {

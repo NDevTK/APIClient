@@ -12,7 +12,9 @@ use apiclient_net::MAX_URL_CHARS;
 use url::Url;
 
 use crate::fetch::DocumentRecord;
+use crate::isolation::Way;
 use crate::session_store;
+use crate::site::Site;
 use crate::visit::Form;
 
 /// How many entries there are at the most: blink::kMaxSessionHistoryEntries.
@@ -70,6 +72,8 @@ pub struct Place {
     pub address: String,
     pub state: Arc<[u8]>,
     pub by: Option<DocumentRecord>,
+    /// See `Entry::way`.
+    pub way: Way,
     pub form: Option<Arc<Form>>,
     /// The markup of an `about:srcdoc`.
     pub text: Arc<[u8]>,
@@ -77,7 +81,19 @@ pub struct Place {
     pub is_made: bool,
 }
 
+/// The way of what a document asked for, or came again of a way that is kept.
+fn came_by(way: &Way, by: Option<&DocumentRecord>) -> Way {
+    match by {
+        Some(by) if way.is_empty() => [Site::of_origin(by.origin())].into(),
+        _ => way.clone(),
+    }
+}
+
 impl Place {
+    pub fn came_by(&self) -> Way {
+        came_by(&self.way, self.by.as_ref())
+    }
+
     fn size(&self) -> usize {
         let body = self.form.as_ref().and_then(|of| of.body.as_ref());
         let of = self.address.len() + self.state.len() + self.text.len();
@@ -101,6 +117,8 @@ pub struct Entry {
     /// The document that asked for this one, as it was then: its "initiator origin" and "request referrer". None for one that the
     /// person named.
     pub by: Option<DocumentRecord>,
+    /// The way by which it came to this address, where `by` alone does not say that.
+    pub way: Way,
     /// The form whose body the document came of, which a reload sends again.
     pub form: Option<Arc<Form>>,
     pub frames: BTreeMap<Key, Arc<Place>>,
@@ -109,6 +127,10 @@ pub struct Entry {
 }
 
 impl Entry {
+    pub fn came_by(&self) -> Way {
+        came_by(&self.way, self.by.as_ref())
+    }
+
     /// As the next session finds it.
     pub fn as_kept(&self) -> session_store::Entry {
         let frames = self.frames.iter().map(|(key, of)| session_store::Frame {
@@ -116,12 +138,17 @@ impl Entry {
             address: of.address.clone(),
             state: of.state.to_vec(),
             numbers: of.numbers.into(),
+            way: came_by(&of.way, of.by.as_ref())
+                .iter()
+                .map(Site::key)
+                .collect(),
         });
         session_store::Entry {
             address: self.address.clone(),
             title: self.title.clone(),
             state: self.state.to_vec(),
             numbers: self.numbers.into(),
+            way: self.came_by().iter().map(Site::key).collect(),
             frames: frames.collect(),
         }
     }
@@ -133,6 +160,7 @@ impl Entry {
                 is_made: of.address.starts_with("about:"),
                 address: of.address,
                 state: of.state.into(),
+                way: of.way.iter().map(|of| Site::kept(of)).collect(),
                 ..Place::default()
             };
             (Key::from(of.key), Arc::new(place))
@@ -142,6 +170,7 @@ impl Entry {
             address: kept.address,
             title: kept.title,
             state: kept.state.into(),
+            way: kept.way.iter().map(|of| Site::kept(of)).collect(),
             frames: frames.collect(),
             ..Entry::default()
         }
@@ -264,6 +293,17 @@ impl NavigationController {
         let current = self.current?;
         let entry = self.entries[current].clone();
         Some((self.begin(Application::Traverse(current), true), entry))
+    }
+
+    /// That of the entry which a traversal by `delta` leads to, where there is one.
+    pub fn address_at(&self, delta: i32) -> Option<&str> {
+        Some(&self.entries[self.at(delta)?].address)
+    }
+
+    /// Whether the entry that a traversal by `delta` leads to has a document that came by this navigation or behind it.
+    pub fn is_since(&self, delta: i32, of: NavigationId) -> bool {
+        let to = self.at(delta);
+        to.is_some_and(|to| self.entries[to].numbers.document > of.0)
     }
 
     /// The traversal by `delta` entries begins, with the entry it leads to; None where there is no such entry, and for a page while
@@ -499,8 +539,8 @@ impl NavigationController {
         self.prunes(size);
     }
 
-    /// The document of this place of a frame is there again, at an address that is another where its server sent it elsewhere.
-    pub fn frame_is_back(&mut self, key: &Key, was: &Arc<Place>, address: &str) {
+    /// The document of this place of a frame is there again, at an address that is another where its server sent it elsewhere, by this way.
+    pub fn frame_is_back(&mut self, key: &Key, was: &Arc<Place>, (address, way): (&str, Way)) {
         self.arrives(key, false);
         if *address != *was.address {
             let state = Arc::default();
@@ -508,6 +548,7 @@ impl NavigationController {
             let of = Place {
                 address,
                 state,
+                way,
                 ..Place::clone(was)
             };
             self.is_placed(key, was.numbers.place, &Arc::new(of));
