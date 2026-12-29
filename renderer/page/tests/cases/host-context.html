@@ -1,0 +1,20 @@
+<!doctype html>
+<title>:host-context() behind changes of what is around the host</title>
+<style>p { margin: 0 }</style>
+<body><section id=a><p id=p></p><div id=h></div></section><section id=b class=x dir=rtl></section></body>
+<script>/*print*/
+const S = `<style>i { width: 1px; display: block } :host-context([dir=rtl]) i { width: 2px } :host-context(.x) i { height: 3px } :host-context(#q:not(.y)) i { min-width: 4px } :host-context(section > .z) i { left: 5px }</style><i></i>`;
+const open = (e, markup = S) => { const root = e.attachShadow({ mode: "open" }); root.innerHTML = markup; return root.querySelector("i"); };
+const all = [open(h)], deep = open(h.appendChild(document.createElement("div")), "<i></i><div id=in></div>");
+all.push(open(deep.nextSibling));
+const say = (name) => print(name, ...all.map((e) => { const s = getComputedStyle(e); return [s.width, s.height, s.minWidth, s.left].join(); }));
+h.shadowRoot.append(document.createElement("slot"));
+const does = {
+  begins: () => {}, "a child comes": () => a.prepend(document.createElement("p")), dir: () => { a.dir = "rtl"; }, "another child": () => p.append("x"),
+  "a class": () => { document.body.className = "x"; }, "a class goes and dir": () => { document.body.className = "w"; a.dir = "ltr"; }, "an id": () => { a.id = "q"; },
+  "what it may not have": () => { document.querySelector("#q").classList.add("y"); }, "the host's own": () => { h.className = "z x"; },
+  "between two trees": () => { h.firstChild.dir = "rtl"; }, "goes elsewhere": () => b.append(h), "is changed there": () => { b.dir = ""; }, "as it was": () => { b.dir = "rtl"; },
+  "goes back": () => document.querySelector("#q").append(h), "its old place changes": () => { b.dir = ""; }, "comes there again": () => b.append(h), "and it changes back": () => { b.dir = "rtl"; b.className = ""; },
+};
+for (const [name, act] of Object.entries(does)) { act(); say(name); }
+</script>

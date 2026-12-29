@@ -1470,6 +1470,11 @@ fn shadow_trees_and_frames_animate_as_in_chrome() {
 }
 
 #[test]
+fn a_shadow_tree_asks_what_is_around_its_host_as_in_chrome() {
+    check("host-context");
+}
+
+#[test]
 fn a_wheel_scrolls_the_box_that_chrome_does() {
     check("wheels");
     check("wheels-body");
