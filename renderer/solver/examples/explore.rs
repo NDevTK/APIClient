@@ -3,7 +3,7 @@
 //! millions of units, in turns as long as the product's. What the list does not name fails, and what is only a forced path's does not leave.
 //! With a directory, the document's origin serves the files of that to every path, or with `visit` to the visit alone, and refuses whatever else the visit asks for with a 401.
 //! What comes of a request comes behind some work, as in the product, and of two that are asked one after the other the second may come first: in
-//! another order with another seed.
+//! another order with another seed. A turn is longer by as many units as the number of the seed, so that each path stands elsewhere where another goes on.
 //! The memory is in megabytes, and a cookie is as `Set-Cookie` has it. `json` has each record as a line of JSON: the work until it, of each run of its method, address, headers and body what it says
 //! and the sources that it is from, and what may stand in those that say nothing; and what may stand there better, once that is known.
 
@@ -307,7 +307,7 @@ fn main() {
             explorer.limit(1);
             explorer.limit(memory.unwrap_or(usize::MAX));
         }
-        let waits = explorer.turn(QUANTUM);
+        let waits = explorer.turn(QUANTUM + late.seed as u32);
         done += explorer.spent();
         let asks = explorer.asks();
         let mut is_idle = asks.is_empty()
