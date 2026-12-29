@@ -326,6 +326,8 @@ impl Serve<'_> {
                     continue;
                 }
                 Ok(Some(ToProcess::Cancel { id })) => {
+                    // What came before it is done first: a send that has its connection by now is written, as one of Chrome's is.
+                    self.run_connections();
                     // A send with no job was answered before the message came.
                     let job = self.jobs.borrow_mut().remove(&id);
                     if job.is_some_and(|job| !job.end()) {
@@ -362,6 +364,17 @@ impl Serve<'_> {
             let job = UrlLoader::start(&self.pool, id, &send);
             self.jobs.borrow_mut().insert(id, job);
         }
+    }
+
+    /// The pool's connections: what the zone said of them by now, and then what the pool can serve.
+    fn run_connections(&self) {
+        while let Some((job, step)) = self.broker.take() {
+            match step {
+                broker::Step::Resolved => self.pool.on_resolved(job),
+                broker::Step::Connected(socket) => self.pool.on_connected(job, socket),
+            }
+        }
+        while self.pool.run() {}
     }
 
     fn socket_message(&self, id: u64, message: ToSocket) {
@@ -418,14 +431,7 @@ impl Delegate for Serve<'_> {
                 recent_now: std::time::Instant::now(),
             };
         }
-        // The pool's connections: what the zone says of them, then what the pool can serve, then the next Connects.
-        while let Some((job, step)) = self.broker.take() {
-            match step {
-                broker::Step::Resolved => self.pool.on_resolved(job),
-                broker::Step::Connected(socket) => self.pool.on_connected(job, socket),
-            }
-        }
-        while self.pool.run() {}
+        self.run_connections();
         // A send that ends gives its connection back, and a handshake that ends lets the next one to its host begin.
         loop {
             self.run_sockets();

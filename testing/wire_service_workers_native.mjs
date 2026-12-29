@@ -207,5 +207,7 @@ const answers = (name, { url, res, req, text }) => {
   return text('text/html', 'server ' + req.url, { ...kept, 'x-says': '1' });
 };
 const headers = ['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'sec-fetch-user', 'referer', 'origin', 'cookie', 'accept', 'cache-control', 'service-worker', 'service-worker-navigation-preload', 'x-own', 'upgrade-insecure-requests'];
-const { rows } = await pagesBeside(args, { name: 'service-workers', first: 'a', last: ORDER.at(-1), headers, answers }, 60);
+/* A preload is given up as its worker answers by itself: where no connection stood by then it does not leave, in Chrome 159 neither. */
+const races = (of) => of.includes('/f?p=made') && /service-worker-navigation-preload=[^-]/.test(of);
+const { rows } = await pagesBeside(args, { name: 'service-workers', first: 'a', last: ORDER.at(-1), headers, answers, races }, 60);
 report(rows);
