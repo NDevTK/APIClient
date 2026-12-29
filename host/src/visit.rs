@@ -191,6 +191,8 @@ pub struct Document {
     pub policies: Vec<(bool, String)>,
     /// See `permissions`.
     pub permissions: String,
+    /// See `endpoints`.
+    pub endpoints: String,
     pub opener_policy: opener_policy::Policy,
     /// The responses that sent the navigation on.
     pub sent_on: Box<[SentOn]>,
@@ -251,6 +253,11 @@ pub fn reached(headers: &[Header], url: &Url, policy: opener_policy::Policy) -> 
     }
 }
 
+/// Reporting API §3.2 The Reporting-Endpoints HTTP Response Header Field: its values, as one.
+pub fn endpoints(headers: &[Header]) -> String {
+    isomorphic(&get(headers, "Reporting-Endpoints").unwrap_or_default())
+}
+
 /// The document of a visit of `address`, or none where the page stays that is there: HTML §7.4.5
 /// Populating a session history entry makes none of a 204 or a 205. What is a file does not come here (`is_file`).
 ///
@@ -301,6 +308,7 @@ pub fn document(
         status: response.status,
         policies,
         permissions,
+        endpoints: endpoints(&response.headers),
         opener_policy,
         sent_on: response.sent_on,
         is_isolated: embedder_policy::is_isolated(opener_policy, embedder),

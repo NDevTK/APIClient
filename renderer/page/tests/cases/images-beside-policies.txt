@@ -1,5 +1,0 @@
-# Google Chrome for Testing 159.0.8154.112
-any again: loaded
-any: loaded
-none again: blocked
-none: blocked

@@ -8,10 +8,18 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+/** What a check ends with that cannot run here, which `notRun` says why. It is no pass. */
+export const NOT_RUN = 3;
+export function notRun(why) {
+  console.log(`not run, because ${why}`);
+  process.exit(NOT_RUN);
+}
+
 /** The arguments of a check: `{ host }` and what else it was given, or the usage line and exit status 2. */
 export function hostArguments(name, needs, more = '') {
   const args = {};
   for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
+  if (args.host && !args.chrome && needs.includes('chrome')) notRun('it holds Chrome beside the browser, and none was given');
   if (needs.some((n) => !args[n])) {
     const words = needs.map((n) => `--${n} <${n === 'chrome' ? "Chrome's binary" : 'apiclient-host'}>`).join(' ');
     console.log(`usage: node testing/${name} ${words}${more}`);

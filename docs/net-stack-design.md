@@ -8,7 +8,7 @@ How each claim was obtained:
   BoringSSL b780f192ce515ed8ed358f6c0947bd7acce438b9, the `boringssl_revision` in that tag's DEPS. The port
   follows `tools/followed_chromium.json`, and each file's header names its tag.
 - **crate**: read in the .crate source from static.crates.io.
-- **capture**: read in a CI Chrome capture: CfT 155.0.8059.84 under stock policy, from the host-matrix
+- **capture**: read in a CI Chrome capture: CfT 155.0.8059.84 under stock policy, from the measure-chrome
   measure job.
 - **local capture**: read in a capture of CfT 155.0.8059.84 on the development box, whose managed policies
   set nothing HTTP/2 framing reads; the command is stated with the reading.

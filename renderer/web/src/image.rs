@@ -254,13 +254,11 @@ fn note(
     (r, address): (Ref<Request>, Value),
     answer: Value,
 ) {
-    let (all, key, found) = listed(interpreter, mem, address, mem.get(r).how());
-    let is_none = answer == Value::NULL;
-    if is_none && found.is_none_or(|(_, first)| first != r) {
-        // Another's request, or its image, stays.
-        return;
-    }
-    let size = if is_none { Value::HOLE } else { answer };
+    let (all, key, _) = listed(interpreter, mem, address, mem.get(r).how());
+    let size = match answer {
+        Value::NULL => Value::HOLE,
+        answer => answer,
+    };
     match Map::find(interpreter.store, mem, all, key) {
         Some(at) => Map::set(mem, all, at, size, request::value(r)),
         None => {

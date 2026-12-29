@@ -25,6 +25,8 @@ pub mod read_only;
 pub mod region;
 pub mod socket;
 #[cfg(unix)]
+mod unix_console;
+#[cfg(unix)]
 mod unix_local_socket;
 #[cfg(unix)]
 mod unix_read_only;

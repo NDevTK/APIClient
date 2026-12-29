@@ -6,7 +6,7 @@
 "use strict";
 import { hostArguments } from './host_session.mjs';
 import { scripted } from './scripted_windows.mjs';
-import { ADDRESS, BACK, TOP, click, command, type } from './window_places.mjs';
+import { ADDRESS, BACK, TOP, MIDDLE, click, command, type } from './window_places.mjs';
 
 const args = hostArguments('window_address_native.mjs', ['host']);
 const link = (top, does) => `<a href="javascript:${does}" style="position:absolute;left:0;top:${top}px;width:400px;height:100px;background:#f00"></a>`;
@@ -22,14 +22,14 @@ const { origin, step, area, holds, ends } = await scripted(args.host, (pathname,
   const named = `http://localhost%20%20:x@${host}/named`;
   const page = { '/': first, '/named': `<!doctype html><title>x</title><body>${link(0, `location = '${named}'; void 0`)}<script>${says} says('named', document.referrer.split('/').pop())</script>`, '/opens': link(0, "open('/plain', '_blank', 'popup,width=300,height=400'); void 0"), '/plain': `<!doctype html><title>x</title><script>${says} says('plain')</script>` }[pathname];
   res.writeHead(page ? 200 : 204, { 'content-type': 'text/html' }).end(page);
-}, ['--host-resolver-rules', 'MAP * 127.0.0.1']);
+}, ['--host-resolver-rules', 'MAP * 127.0.0.1'], { size: [1000, 800] });
 const slow = origin.replace('127.0.0.1', 'localhost') + '/slow';
 // Without the sign beside it, which says that something loads.
-const BAR = [130, 44, 700, 76], POPUP = [0, 0, 500, 26];
+const BAR = [130, MIDDLE - 14, 700, MIDDLE + 18], POPUP = [0, 0, 500, 26];
 const T = 'key t KeyT 84';
 const enter = [...type(slow), 'key Enter Enter 13 \\r', 'wait 700'];
 
-await step('the page is there', ['resize 1000 800'], ['there']);
+await step('the page is there', [], ['there']);
 const own = await area(['drawn'], BAR);
 await step('it goes to another page', click(200, TOP + 550), ['named ']);
 const named = await area(['drawn'], BAR);
@@ -57,8 +57,8 @@ const [one, other] = [await area([...command('key 1 Digit1 49'), ...goes('127.0.
 const [far, farther] = [await area(goes('shop.test', 'plain'), WORDS), await area(goes('another.name.test', 'plain'), WORDS)];
 holds('a page that came by HTTP is said to be not secure', one === other && far === farther && far !== one);
 // The words are part of the button, which shows what the site may do.
-const under = [120, 80, 500, 300], page = await area(['wait 300'], under);
-holds('and the words show what the site may do', page !== await area([...click(190, 58), 'wait 900', 'drawn'], under));
+const under = [120, TOP, 500, 300], page = await area(['wait 300'], under);
+holds('and the words show what the site may do', page !== await area([...click(190, MIDDLE), 'wait 900', 'drawn'], under));
 holds('until Escape', page === await area(['key Escape Escape 27', 'wait 700', 'drawn'], under));
 const opens = (host) => [...goes(host, 'opens'), ...click(200, TOP + 50)];
 await step('one of a long name opens a popup', opens('a'.repeat(60) + '.test'), ['[window 3] @OPENED 0 0 300 434', 'plain']);

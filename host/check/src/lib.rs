@@ -16,6 +16,21 @@ pub fn route_records(sink: fn(&[u8])) {
     assert!(SINK.set(sink).is_ok(), "a process routes its records once");
 }
 
+/// How a person hears why this process ends, once `route_person` names it.
+static PERSON: OnceLock<fn(&str)> = OnceLock::new();
+
+/// Tells the person by `how` what ends this process, beside its record: one who started it from no console has nothing else of that.
+pub fn route_person(how: fn(&str)) {
+    assert!(PERSON.set(how).is_ok(), "a process tells its person once");
+}
+
+/// Tells the person that this process ends for that.
+pub fn tells_person(why: &str) {
+    if let Some(how) = PERSON.get() {
+        how(why);
+    }
+}
+
 /// RFC 8259 §7 Strings: `"`, `\` and every code point below U+0020 escaped, every other character as is.
 fn json_string(out: &mut String, s: &str) {
     for c in s.chars() {
@@ -72,6 +87,7 @@ fn panic_record(info: &PanicHookInfo<'_>) {
         .location()
         .map_or(("unknown", 0), |l| (l.file(), l.line()));
     emit(&record("@E", "assert", "panic", file, line, &reason));
+    tells_person(&reason);
 }
 
 /// Installs the hook that writes a panic as an `@E` record. Called first thing in every binary of the host.

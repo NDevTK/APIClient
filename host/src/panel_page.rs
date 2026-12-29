@@ -687,6 +687,12 @@ fn empty(panel: &PanelState) -> String {
         return format!("Nothing here holds \"{}\".", panel.filter);
     }
     let said = match (panel.tab, panel.solver) {
+        (Tab::Findings, Solver::None) => {
+            "There is no page in this tab yet. Once one is open, each attack on it that is proven stands here with its steps."
+        }
+        (Tab::Api, Solver::None) => {
+            "There is no page in this tab yet. Once one is open, the requests that its code makes and can make stand here."
+        }
         (_, Solver::None) => "There is no page in this tab yet.",
         (Tab::Findings, Solver::Running) => "Nothing proven yet. The solver is still looking.",
         (Tab::Api, Solver::Running) => "No request found yet. The solver is still looking.",
@@ -887,7 +893,7 @@ mod tests {
         panel.solver = Solver::Done;
         assert!(empty(&panel).contains("does not make the page safe"));
         panel.solver = Solver::None;
-        assert_eq!(empty(&panel), "There is no page in this tab yet.");
+        assert!(empty(&panel).starts_with("There is no page in this tab yet."));
         assert!(!markup(&panel).contains("solver"));
         panel.filter = "a".to_owned();
         assert_eq!(empty(&panel), "Nothing here holds \"a\".");

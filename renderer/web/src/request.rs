@@ -854,7 +854,7 @@ pub fn send(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, is_bl
     let out = (!is_blocked).then(|| joins(interpreter, mem, r)).flatten();
     let is_shared = is_image && !is_blocked;
     let out = out.or_else(|| is_shared.then(|| image::asked_by(interpreter, mem, r))?);
-    if is_shared {
+    if is_image {
         image::begins(interpreter, mem, r, out.is_none());
     }
     let mut is_joined = false;

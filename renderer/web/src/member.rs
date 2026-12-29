@@ -402,6 +402,9 @@ pub struct Web {
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
+    /// Those of `reporting`.
+    pub tells_reports: Machine,
+    pub delivers: Machine,
     /// Those of `module`, and the native that reports a rejection.
     pub arrived: Machine,
     pub run_module: Machine,
@@ -831,7 +834,7 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             continue;
         }
         match convert::now(call.interpreter, call.mem, to, v) {
-            Now::Is(v) => converted.push(v),
+            Now::Is(v) if !convert::is_in_pieces(store, call.mem, to, v) => converted.push(v),
             Now::Wrong(why) => {
                 // Web IDL §3.7.6 Attributes: a text that is no value of an enumeration changes nothing.
                 if bound.side == Side::Set && convert::is_enumeration(to) {
@@ -842,7 +845,7 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             }
             Now::Gap(gap) => return Err(Stop::Gap(gap)),
             // Nothing of the page has run, so the machine begins anew.
-            Now::Runs | Now::Asks(_) => {
+            Now::Is(_) | Now::Runs | Now::Asks(_) => {
                 let given = List::default().extend(call.mem, call.arguments.iter().copied());
                 let given = Row::value(Row::of(call.mem, given));
                 let callee = Value::object(call.callee);
@@ -1205,6 +1208,8 @@ pub fn tables(is_asked: bool) -> Tables {
     let leaves_page = machine(&mut tables, "leaves_page", 3, crate::channel::says);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
+    let tells_reports = machine(&mut tables, "tells_reports", 1, crate::reporting::tells);
+    let delivers = machine(&mut tables, "delivers", 0, crate::reporting::delivers);
     let traverse = machine(&mut tables, "traverse", 0, crate::history::traverse);
     let entered = machine(&mut tables, "entered", 1, crate::history::tells);
     let goes = machine(&mut tables, "goes", 2, crate::navigation::goes);
@@ -1736,6 +1741,8 @@ pub fn tables(is_asked: bool) -> Tables {
         had_ping,
         notify,
         observe,
+        tells_reports,
+        delivers,
         arrived,
         run_module,
         import_map,

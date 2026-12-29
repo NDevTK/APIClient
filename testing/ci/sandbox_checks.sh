@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# What the sandbox of one runner's system refuses, tried by programs that nobody gets: each step's command, exit status and output tail go to
+# the result file $1 (testing/ci/report.sh), and the status is the count of red steps. tests.yml runs it on Linux and Windows behind every test of the
+# workspace.
+set -u
+out="$1"
+cd "$(dirname "$0")/../.." || exit 2
+. "testing/ci/report.sh"
+report_open "$out" "sandbox"
+
+# The probe and its controls, which only the probe feature builds (host/sandbox/Cargo.toml).
+step "clippy (probe)" cargo clippy --locked -p apiclient-sandbox --features probe --all-targets -- -D warnings
+step "sandbox probe" cargo run --locked -p apiclient-sandbox --features probe --example sandbox_probe
+# A program in an engine's place that tries what native code could.
+step "hostile engine" cargo run --locked -p apiclient-sandbox --example hostile_engine
+step "read-only memory" cargo run --locked -p apiclient-sandbox --example read_only_memory
+# Two windows in the system's own loop, on Linux of an X server that has no screen.
+display=(env)
+[ "${RUNNER_OS:-}" = Linux ] && display=(xvfb-run -a -s "-screen 0 1280x800x24")
+step "windows" "${display[@]}" cargo test --locked -p apiclient-window --test system
+# A page and the solver's work on it, each ended while the other goes on, in a window with no screen.
+step "page alone" bash -c 'node tools/host_build.mjs dev && node testing/page_alone_native.mjs --host out/apiclient-host'
+
+report_close

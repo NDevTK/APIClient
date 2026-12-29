@@ -434,7 +434,7 @@ impl Explorer<'_> {
         self.queue.is_of_kind(arm, self.uncalled.kind(why, place));
         self.queue.counts_turn(arm);
         let does = Does::Call(Rc::new(called));
-        stand.way.due = vec![Act { at, does }];
+        stand.way.due = vec![Act { at, does }].into();
         let mut path = Waiting::at(stand);
         path.rank = Rank::of_call(arm);
         self.waits_to_call();

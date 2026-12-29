@@ -10,8 +10,9 @@ import { killsLate, report } from './host_session.mjs';
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Starts the host at `/` of a server that has `answer(pathname, res)` answer all but `/told`, with these further arguments. `name`: that of the server for the
-    page. `isSolved`: with solvers. `isSeeded`: at that address, or else at none. */
-export async function scripted(program, answer, more = [], { isSolved = false, isSeeded = true, name = '127.0.0.1' } = {}) {
+    page. `isSolved`: with solvers. `isSeeded`: at that address, or else at none. `size`: of the first window as it opens, which a page may be loaded in
+    before any act of the script. */
+export async function scripted(program, answer, more = [], { isSolved = false, isSeeded = true, name = '127.0.0.1', size = [1400, 900] } = {}) {
   const told = [], rows = [];
   const server = createServer((req, res) => {
     const { pathname, search } = new URL(req.url, 'http://a.test');
@@ -22,7 +23,7 @@ export async function scripted(program, answer, more = [], { isSolved = false, i
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const origin = `http://${name}:${server.address().port}`, profile = mkdtempSync(join(tmpdir(), 'scripted-windows-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
-  const host = spawn(program, ['--user-data-dir', profile, '--scripted-window', '-', ...(isSolved ? [] : ['--disable-solver']), ...(isSeeded ? ['--seed', `${origin}/`] : []), ...more], { stdio: ['pipe', 'ignore', 'pipe'], env });
+  const host = spawn(program, ['--user-data-dir', profile, '--scripted-window', '-', `--window-size=${size}`, ...(isSolved ? [] : ['--disable-solver']), ...(isSeeded ? ['--seed', `${origin}/`] : []), ...more], { stdio: ['pipe', 'ignore', 'pipe'], env });
   let text = '', code = null, last = '';
   host.stdin.on('error', () => { /* it ended */ });
   host.stderr.on('data', (d) => {
