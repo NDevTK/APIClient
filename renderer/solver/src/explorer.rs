@@ -877,7 +877,9 @@ impl<'s> Explorer<'s> {
             return waits;
         }
         match (self.queue.acts(), self.again.front()) {
-            _ if self.visit.is_some() || !self.composing.is_empty() => Waits::New,
+            _ if self.visit.is_some() || self.kept.waits() || !self.composing.is_empty() => {
+                Waits::New
+            }
             // The first act of a path is as much a part of the page as its scripts are.
             (Some(..2), _) => Waits::New,
             (Some(acts), _) => Waits::Acts(acts - 1),
