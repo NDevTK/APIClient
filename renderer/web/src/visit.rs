@@ -6,6 +6,7 @@ use crate::caches::{self, does::Change};
 use crate::channel;
 use crate::context_menu;
 use crate::cookie;
+use crate::drag;
 use crate::editing::composition::{self, Composes};
 use crate::editing::{clipboard, clipboard_promise, text_finder};
 use crate::file_chooser;
@@ -358,6 +359,10 @@ pub enum Act {
     Wheel([f64; 2], [f64; 2]),
     /// It is there though it did not move: what it comes into or goes out of by that hears of it, and nothing of a move.
     Over,
+    /// A drag goes on over the window, goes out of it, or ends there: see `Changed::Dragged`.
+    Drag,
+    DragLeave,
+    Drop,
 }
 
 /// The keys that change what another one or the pointer does, which are down.
@@ -542,6 +547,20 @@ pub enum Happened {
     Stops,
     /// The wheel was turned by so many pixels over the document, whose container is in another renderer and which has no use for it.
     Turns([f64; 2]),
+    /// The person drags something of the page from here on: each type with its text, what of `data_transfer::effect` the page allows for it, where it
+    /// stands in the window, left, top, width and height, and where the pointer is.
+    Drags {
+        texts: Vec<[String; 2]>,
+        has_files: bool,
+        allowed: u32,
+        area: Option<[f64; 4]>,
+        at: [f64; 2],
+    },
+    /// What a drag does where it is by the act of this number, as one of `data_transfer::effect`.
+    DragIs {
+        act: u32,
+        effect: u32,
+    },
     /// The act of this number is for the document that another renderer has in this window, at this place of the container's content box.
     /// `enters`: it was not over it before. `leaves`: it is over it no more.
     Passes {
@@ -767,6 +786,16 @@ pub enum Changed<'a> {
     /// The person did something with the pointer, or with a key.
     /// In the window of this number, whose container is in another renderer, or in the first document with 0.
     Pointer(u32, Pointer),
+    /// What a drag that comes over this window has, before its first act there: each type with a text, which is empty until it is dropped, and which
+    /// of `data_transfer::effect` its source allows.
+    Dragged {
+        window: u32,
+        texts: &'a [[String; 2]],
+        allowed: u32,
+        has_files: bool,
+    },
+    /// The drag that began in this window is over, with this effect, where the pointer is by now.
+    DragEnds(u32, Pointer, u32),
     Key(Key<'a>),
     /// The person made the browser's window larger or smaller, or its container is of another size, or what is around the page in it.
     Window(u32, Window),
@@ -894,6 +923,19 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
         Changed::Pointer(window, what) => at_root(interpreter, mem, window, |interpreter, mem| {
             pointer::queue(interpreter, mem, &what);
         }),
+        Changed::Dragged {
+            window,
+            texts,
+            allowed,
+            has_files,
+        } => at_root(interpreter, mem, window, |interpreter, mem| {
+            drag::comes(interpreter, mem, texts, (allowed, has_files));
+        }),
+        Changed::DragEnds(window, act, effect) => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                drag::queue_end(interpreter, mem, &act, effect);
+            });
+        }
         Changed::Key(what) => keys::queue(interpreter, mem, &what),
         Changed::Pastes(clip) => clipboard::queue_paste(interpreter, mem, clip),
         Changed::Composes(what) => composition::queue(interpreter, mem, what),
@@ -1006,6 +1048,11 @@ pub fn happened(interpreter: &mut Interpreter<'_>, mem: &Mem, what: impl FnOnce(
         | Happened::Menu(context_menu::Asked { at, .. }) = &mut what
         {
             let zoom = window::sizes(interpreter, mem).zoom;
+            *at = at.map(|side| side * zoom);
+        }
+        if let Happened::Drags { area, at, .. } = &mut what {
+            let zoom = window::sizes(interpreter, mem).zoom;
+            *area = area.map(|area| area.map(|side| side * zoom));
             *at = at.map(|side| side * zoom);
         }
         thread(interpreter).happened.push(Noted { document, what });

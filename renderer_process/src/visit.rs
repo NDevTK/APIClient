@@ -6,9 +6,9 @@ use apiclient_messages::ports::{self, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::timing as told_timing;
 use apiclient_messages::visit::{
-    self as told, Area, Bounds, Choice, Copied, DIALOG, Delta, Dialog, Did, Disposition, Goes,
-    Header, How, Input as Given, Item, Menu, Opens, Owner, PIECE, Place, Rows, Size, Stores,
-    Target, Window as Sizes, Zoom,
+    self as told, Area, Bounds, Choice, Copied, DIALOG, Delta, Dialog, Did, Disposition, DragText,
+    Dragged, Goes, Header, How, Input as Given, Item, Menu, Opens, Owner, PIECE, Place, Rows, Size,
+    Stores, Target, Window as Sizes, Zoom, effect,
 };
 use apiclient_messages::windows::{Change, Entered as Stated, From, Navigable, Post, Posted, To};
 use apiclient_messages::{Bytes, List, Str, custom_data};
@@ -264,6 +264,7 @@ pub fn done(own: u32, input: &Given) -> Input {
             window: own,
             number: *number,
         },
+        Given::DragEnds { pointer, effect } => Input::DragEnds(own, points(pointer), *effect),
         Given::Fills { is_on } => Input::Fills {
             window: own,
             is_on: *is_on,
@@ -554,6 +555,14 @@ pub fn stored(window: u32, stores: Stores) -> Input {
             value: value.map(|value| value.to_string()),
             by: by.to_string(),
         },
+        Stores::Dragged { data } => Input::Dragged {
+            window,
+            texts: (data.texts.iter())
+                .map(|of| [of.kind.to_string(), of.text.to_string()])
+                .collect(),
+            allowed: data.allowed & effect::EVERY,
+            has_files: data.has_files,
+        },
         Stores::Caches { change } => Input::Caches {
             window,
             change: caches::change(&change),
@@ -598,6 +607,9 @@ fn points(of: &told::Pointer) -> Pointer {
             told::Act::Move => Act::Move,
             told::Act::Leave => Act::Leave,
             told::Act::Over => Act::Over,
+            told::Act::Drag => Act::Drag,
+            told::Act::DragLeave => Act::DragLeave,
+            told::Act::Drop => Act::Drop,
             told::Act::Press { button, clicks } => Act::Press(button, clicks),
             told::Act::Release { button, clicks } => Act::Release(button, clicks),
             told::Act::Wheel { by, scrolls } => Act::Wheel(pair(by), pair(scrolls)),
@@ -849,6 +861,37 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::LeavesKey(act) => Did::LeavesKey { act },
         Happened::HadKey(act) => Did::HadKey { act },
         Happened::Fills(is_on) => Did::Fills { is_on },
+        Happened::Drags {
+            texts,
+            has_files,
+            allowed,
+            area,
+            at,
+        } => {
+            let texts = texts.into_iter().filter_map(|[kind, text]| {
+                Some(DragText {
+                    kind: Str::new(kind)?,
+                    text: Str::new(text)?,
+                })
+            });
+            let area = area.map(|[left, top, width, height]| Bounds {
+                left: left.round() as i32,
+                top: top.round() as i32,
+                width: width.round() as u32,
+                height: height.round() as u32,
+            });
+            let corner = area.map_or([0; 2], |area| [area.left, area.top]);
+            Did::Drags {
+                data: Dragged {
+                    texts: List::new(texts.take(64).collect()).expect("so many were taken"),
+                    has_files,
+                    allowed,
+                },
+                area,
+                at: Place(at[0] - f64::from(corner[0]), at[1] - f64::from(corner[1])),
+            }
+        }
+        Happened::DragIs { act, effect } => Did::DragIs { act, effect },
         Happened::HadPing(number) => Did::HadPing { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },
         Happened::Captures(is_held) => Did::Captures { is_held },

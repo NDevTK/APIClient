@@ -11,11 +11,12 @@ use std::time::{Duration, Instant};
 use apiclient_messages::caches::{self, Done};
 use apiclient_messages::cookies::SiteName;
 use apiclient_messages::standing::Connects;
+use apiclient_messages::visit::Place as At;
 use apiclient_messages::visit::{
     Act as OfPointer, Area, Bounds, Brand, Browser, Clip, Copied as Clipped, Dialog, Did,
-    Disposition, Hints, How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu, NavigationType,
-    Opens, Owner, Permission, Permits, Permitted, Picks, Pointer, Policy, Rows, Size, Stores,
-    Target, Window, Within, Zoom,
+    Disposition, Dragged, Hints, How, Input, Key as OfKey, Keys, LONGEST, MARKUP, Menu,
+    NavigationType, Opens, Owner, Permission, Permits, Permitted, Picks, Pointer, Policy, Rows,
+    Size, Stores, Target, Window, Within, Zoom, effect,
 };
 use apiclient_messages::{Bytes, Document, List, On, Request, Str, custom_data};
 use apiclient_net::NetProcess;
@@ -30,7 +31,9 @@ use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{BROWSER, Construct, RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_view::unknown::spelled;
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
-use apiclient_window::{Composes, Display, Key, Modifiers, Rect, Spec, Windows};
+use apiclient_window::{
+    Composes, Cursor, CursorIcon, Display, Key, Modifiers, Rect, Spec, Windows,
+};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
@@ -357,6 +360,8 @@ struct View {
     text_pages: [TextPage; 2],
     history_page: HistoryPage,
     data_page: SiteDataPage,
+    /// Whether it shows something that is dragged.
+    drags: bool,
     is_panel_open: bool,
     /// Whether the window has the whole screen, and shows nothing of the browser's own above the page.
     full: FullScreen,
@@ -507,6 +512,7 @@ impl View {
             text_pages: own_text::ALL.map(TextPage::of),
             history_page: HistoryPage::default(),
             data_page: SiteDataPage::default(),
+            drags: false,
             is_panel_open,
             full: FullScreen::default(),
             is_in_page: true,
@@ -2082,6 +2088,11 @@ impl Session {
             }
             Did::Places { bounds } => return self.places((page, of), &bounds),
             Did::Fills { is_on } => return self.fills((page, of), is_on, &document),
+            Did::Drags { data, area, at } => return self.drags((page, of), data, area, at),
+            Did::DragIs { act, effect } => {
+                self.solving.drag_is((page, of), act, effect);
+                return self.shows_drag();
+            }
             Did::Turns { by } => return self.solving.turns(page, of, by),
             Did::Passes {
                 act,
@@ -2261,6 +2272,8 @@ impl Session {
             | Did::Saves { .. }
             | Did::Places { .. }
             | Did::Fills { .. }
+            | Did::Drags { .. }
+            | Did::DragIs { .. }
             | Did::LeavesKey { .. }
             | Did::HadKey { .. }
             | Did::HadPing { .. }
@@ -2932,6 +2945,54 @@ impl Session {
         let seen = self.tab_of(root).filter(|tab| self.tabs.is_active(*tab));
         if let Some(view) = seen.and_then(|tab| self.view(tab)) {
             (view.link.point)(pointer::Area::Page, cursor);
+        }
+    }
+
+    /// The person drags this out of a document.
+    fn drags(&mut self, of: Root, data: Dragged, area: Option<Bounds>, at: At) {
+        let corner = self.solving.drags(of, data);
+        self.shows_drag();
+        let Some(tab) = self.solving.dragged().map(solving::Drag::tab) else {
+            return;
+        };
+        let picture = area.zip(corner).map(|(area, [left, top])| {
+            let own = Bounds {
+                left: area.left.saturating_add(left as i32),
+                top: area.top.saturating_add(top as i32),
+                ..area
+            };
+            (own, [at.0, at.1])
+        });
+        if let Some(view) = self.tab_of(tab).and_then(|tab| self.view_mut(tab)) {
+            (view.link.drags)(picture);
+            view.drags = picture.is_some();
+        }
+    }
+
+    /// The window shows nothing under the pointer any more once the drag is over.
+    fn drags_none(&mut self) {
+        if self.solving.dragged().is_some() {
+            return;
+        }
+        for view in self.views.values_mut().filter(|view| view.drags) {
+            (view.link.drags)(None);
+            view.drags = false;
+        }
+    }
+
+    /// The pointer says what the drag does where it is.
+    fn shows_drag(&self) {
+        let Some(drag) = self.solving.dragged() else {
+            return;
+        };
+        let cursor = match drag.effect() {
+            effect::COPY => CursorIcon::Copy,
+            effect::LINK => CursorIcon::Alias,
+            effect::MOVE => CursorIcon::Move,
+            _ => CursorIcon::NoDrop,
+        };
+        if let Some(view) = self.tab_of(drag.tab()).and_then(|tab| self.view(tab)) {
+            (view.link.point)(pointer::Area::Page, Cursor::Named(cursor));
         }
     }
 
@@ -4200,6 +4261,8 @@ impl Session {
             self.fold();
             self.take_person();
             self.solving.gives_pointer();
+            let next_drag = self.solving.drag_goes_on();
+            self.drags_none();
             let next_key = self.gives_keys();
             let next_read = self.clipboard_goes_on();
             self.aborts();
@@ -4226,6 +4289,7 @@ impl Session {
                 next_picture,
                 next_send,
                 next_run,
+                next_drag,
                 next_leave,
                 next_kept,
                 next_key,
@@ -4697,6 +4761,12 @@ impl Session {
                 self.is_permitted_anew(&site.expect("a permission of a site"));
             }
             PersonAct::Clipboard(root, contents) => self.has_clipboard(root, Some(contents)),
+            // The drag has the keys, as it has the pointer, and Escape gives it up.
+            PersonAct::Key(key) if self.solving.dragged().is_some() => {
+                if key.pressed && Command::of(&key) == Some(Command::Stop) {
+                    self.solving.drag_ends();
+                }
+            }
             PersonAct::Key(key) => {
                 // No page has a say in what is the browser's own before all, and none keeps the screen from the person.
                 if view.full.page().is_some() && Command::of(&key) == Some(Command::Stop) {

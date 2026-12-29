@@ -1,10 +1,11 @@
 //! What the person does with the pointer, as events of the page: Pointer Events 4 §11.3 "Mouse Event Order" and §4.2 "Pointer Event
 //! types" and §11 "Compatibility Mapping with Mouse Events". The orders are Chrome 159's.
 //!
-//! Residual. Not covered: an image in `cursor`, and a drag of what a page has. The next diff builds: the picture that the window has the pointer
+//! Residual. Not covered: an image in `cursor`. The next diff builds: the picture that the window has the pointer
 //! look like. Absence shows as: a page's own image as the cursor that is an arrow.
 
 use crate::capture;
+use crate::drag;
 use crate::editing::key_bindings;
 use crate::editing::selection_controller::{self, Kind as Goes};
 use crate::event;
@@ -45,7 +46,7 @@ pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, what: &Pointer) {
 }
 
 /// The `Row` that `act` reads, in pixels of the screen, of an act in the pixels of a window with this zoom.
-fn held(mem: &mut Mem, what: &Pointer, zoom: f64) -> Value {
+pub fn held(mem: &mut Mem, what: &Pointer, zoom: f64) -> Value {
     let (act, of) = match what.act {
         Act::Move => (0, [0.0; 2]),
         Act::Leave => (1, [0.0; 2]),
@@ -53,6 +54,9 @@ fn held(mem: &mut Mem, what: &Pointer, zoom: f64) -> Value {
         Act::Release(button, clicks) => (3, [button, clicks].map(f64::from)),
         Act::Wheel(delta, _) => (4, delta.map(|side| side * zoom)),
         Act::Over => (5, [0.0; 2]),
+        Act::Drag => (6, [0.0; 2]),
+        Act::DragLeave => (7, [0.0; 2]),
+        Act::Drop => (8, [0.0; 2]),
     };
     let Keys {
         alt,
@@ -77,18 +81,18 @@ fn held(mem: &mut Mem, what: &Pointer, zoom: f64) -> Value {
 }
 
 /// The frame of this container and its realm, where what it shows is in this renderer.
-fn inside(s: &Step<'_, '_>, r: Option<Ref<Node>>) -> Option<Ref<Realm>> {
+pub fn inside(s: &Step<'_, '_>, r: Option<Ref<Node>>) -> Option<Ref<Realm>> {
     let frame = frames::of_element(s.interpreter, s.mem, r?)?;
     frames::realm_here(s.mem, frame)
 }
 
 /// The window of this container, where another renderer has what it shows.
-fn elsewhere(s: &Step<'_, '_>, r: Option<Ref<Node>>) -> Option<u32> {
+pub fn elsewhere(s: &Step<'_, '_>, r: Option<Ref<Node>>) -> Option<u32> {
     frames::far_at(s.interpreter, s.mem, r?)
 }
 
 /// Where a point of the window is in the document that the container shows.
-fn at_in(s: &mut Step<'_, '_>, container: Ref<Node>, at: [f64; 2]) -> Early<[f64; 2]> {
+pub fn at_in(s: &mut Step<'_, '_>, container: Ref<Node>, at: [f64; 2]) -> Early<[f64; 2]> {
     if let Some(own) = view::in_content(s, container, at)? {
         return Ok(own);
     }
@@ -106,7 +110,7 @@ fn goes_in(s: &mut Step<'_, '_>, realm: Ref<Realm>, act: &Pointer, into: usize, 
 }
 
 /// The act that a task has, in the pixels of the window that runs.
-fn act(s: &Step<'_, '_>) -> Pointer {
+pub fn act(s: &Step<'_, '_>) -> Pointer {
     // In single floats as Chrome 159 has it: a place that was whole in these pixels is so again.
     let part = 1.0 / window::sizes(s.interpreter, s.mem).zoom as f32;
     let own = |pair: [f64; 2]| pair.map(|side| f64::from(side as f32 * part));
@@ -124,6 +128,9 @@ fn act(s: &Step<'_, '_>) -> Pointer {
             2 => Act::Press(of[0], of[1]),
             3 => Act::Release(of[0], of[1]),
             5 => Act::Over,
+            6 => Act::Drag,
+            7 => Act::DragLeave,
+            8 => Act::Drop,
             _ => Act::Wheel(own(pair(1)), own(pair(15))),
         },
         at: own(pair(3)),
@@ -255,26 +262,38 @@ impl Plan<'_> {
             }
             return;
         }
+        for of in ["pointer", "mouse"] {
+            self.goes_of(mem, of, [old, new], gets, is_lost);
+        }
+    }
+
+    /// The same of the events of one of the two.
+    fn goes_of(
+        &mut self,
+        mem: &Mem,
+        of: &str,
+        [old, new]: [Option<Ref<Node>>; 2],
+        gets: Option<Ref<Node>>,
+        is_lost: bool,
+    ) {
         let (left, come) = (
             pointed::around(self.store, mem, old),
             pointed::around(self.store, mem, new),
         );
-        for of in ["pointer", "mouse"] {
-            if let Some(old) = old.filter(|_| !is_lost) {
-                self.has(&format!("{of}out"), old, new);
-            }
-            for r in left.iter().filter(|r| !come.contains(r)) {
-                self.has(&format!("{of}leave"), *r, new);
-            }
-            if let Some(new) = new {
-                self.has(&format!("{of}over"), new, old);
-            }
-            for r in come.iter().rev().filter(|r| !left.contains(r)) {
-                self.has(&format!("{of}enter"), *r, old);
-            }
-            if let Some(r) = gets.filter(|_| of == "pointer") {
-                self.has("gotpointercapture", r, None);
-            }
+        if let Some(old) = old.filter(|_| !is_lost) {
+            self.has(&format!("{of}out"), old, new);
+        }
+        for r in left.iter().filter(|r| !come.contains(r)) {
+            self.has(&format!("{of}leave"), *r, new);
+        }
+        if let Some(new) = new {
+            self.has(&format!("{of}over"), new, old);
+        }
+        for r in come.iter().rev().filter(|r| !left.contains(r)) {
+            self.has(&format!("{of}enter"), *r, old);
+        }
+        if let Some(r) = gets.filter(|_| of == "pointer") {
+            self.has("gotpointercapture", r, None);
         }
     }
 }
@@ -295,7 +314,7 @@ fn was_held(act: &Pointer) -> bool {
     match act.act {
         Act::Press(..) => act.buttons.count_ones() > 1,
         Act::Release(..) => true,
-        Act::Move | Act::Leave | Act::Wheel(..) | Act::Over => act.buttons != 0,
+        _ => act.buttons != 0,
     }
 }
 
@@ -372,9 +391,18 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
     const PRESSES: i32 = 9;
     const DRAGS: i32 = 10;
     const RELEASES: i32 = 11;
+    const BEGUN: i32 = 12;
     let store: &Store = s.interpreter.store;
     let document = window::document(s.interpreter, s.mem);
     let act = act(s);
+    if matches!(act.act, Act::Drag | Act::DragLeave | Act::Drop) {
+        event_timing::acts(s.interpreter, s.mem);
+        return s.run_last(web(store).drag_over, [s.at(A)]);
+    }
+    // What the person did before who runs the page heard that something is dragged.
+    if s.stage() == 0 && drag::is_on(s.interpreter, s.mem) {
+        return Next::Return(Value::UNDEFINED);
+    }
     if s.stage() == 0 && (act.act, act.number) == (Act::Over, 0) {
         pointed::is_looked(s.mem, document);
         // What a script has the pointer sent to hears of that with what the person does next.
@@ -436,7 +464,7 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     capture::passes(s.mem, document, act.buttons != 0)
                 }
                 Act::Release(..) => capture::passes(s.mem, document, true),
-                Act::Leave | Act::Wheel(..) => capture::Passes::default(),
+                _ => capture::Passes::default(),
             };
             let found = match passes.has {
                 Some(has) => Some(has),
@@ -536,14 +564,25 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             if let Some(r) = passes.loses {
                 plan.has("lostpointercapture", r, None);
             }
-            plan.goes(s.mem, [old, found], passes.gets, is_lost);
+            // Behind a drag the mouse alone was on what it began at: see `drag`.
+            let is_out = pointed::of(s.mem, document).is_some_and(|of| of.is_out != 0);
+            if is_out {
+                pointed::edit(s.mem, document).is_out = 0;
+                plan.goes_of(s.mem, "pointer", [None, found], None, false);
+                if old != found {
+                    plan.goes_of(s.mem, "mouse", [old, found], None, is_lost);
+                }
+            } else {
+                plan.goes(s.mem, [old, found], passes.gets, is_lost);
+            }
             if old != found {
                 pointed::set_over(store, s.mem, document, found);
             }
             pointed::set_over_part(s.mem, document, part);
             let is_off = |s: &Step<'_, '_>, r| is_off(States { store, mem: s.mem }, r);
             match (act.act, found) {
-                (Act::Leave | Act::Over, _) | (_, None) => {}
+                (Act::Leave | Act::Over | Act::Drag | Act::DragLeave | Act::Drop, _)
+                | (_, None) => {}
                 (_, Some(r)) if comes => {
                     plan.has("pointermove", r, None);
                     plan.has("mousemove", r, None);
@@ -744,8 +783,19 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             if name == "pointerdown" && is_canceled {
                 pointed::edit(s.mem, document).is_quiet = 1;
             }
-            if name == "mousedown" && !is_canceled {
-                capture::presses(s, document);
+            if name == "mousedown" {
+                let on = s.mem.get(s.row(PLAN)).cells.get(s.mem, done * 3 + 1);
+                match is_canceled {
+                    true => drag::ends(s.interpreter, s.mem),
+                    false => {
+                        capture::presses(s, document);
+                        let on = node::of_value(on.expect("a target"));
+                        drag::presses(s.interpreter, s.mem, on, &act);
+                    }
+                }
+            }
+            if name == "mouseup" {
+                drag::ends(s.interpreter, s.mem);
             }
             if name == "mouseup" && is_canceled {
                 selection_controller::ends(s.interpreter, s.mem);
@@ -792,7 +842,13 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
                     happened(s.interpreter, s.mem, || Happened::LeavesWheel(act.number));
                 }
                 "wheel" if !is_canceled => return s.to(SCROLLS),
-                "mousemove" if !is_canceled && act.buttons & 1 != 0 => return s.to(DRAGS),
+                "mousemove" if !is_canceled && act.buttons & 1 != 0 => {
+                    if let Some([source, of]) = need!(drag::begins(s, &act)) {
+                        let given = [s.at(A), source, of];
+                        return s.run(web(store).drag_starts, given, GOT, BEGUN);
+                    }
+                    return s.to(DRAGS);
+                }
                 "mouseup" if !is_canceled && matches!(act.act, Act::Release(0, _)) => {
                     return s.to(RELEASES);
                 }
@@ -801,6 +857,9 @@ pub fn points(s: &mut Step<'_, '_>) -> Next {
             s.to(TELLS)
         }
         ENTERS => Next::Return(Value::UNDEFINED),
+        // Of a drag the pages hear by other acts.
+        BEGUN if s.at(GOT) == Value::TRUE => Next::Return(Value::UNDEFINED),
+        BEGUN => s.to(DRAGS),
         // §6.6.2 "click focusable": the nearest that takes the focus, or nothing has it from now on.
         TAKES => {
             let states = States { store, mem: s.mem };
@@ -1041,7 +1100,7 @@ pub fn turns(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// Whether the element or something around it listens for the event: Chrome 159 fires one that does not bubble at no other.
-fn hears(s: &mut Step<'_, '_>, r: Ref<Node>, kind: renderer_js::store::Name) -> bool {
+pub fn hears(s: &mut Step<'_, '_>, r: Ref<Node>, kind: renderer_js::store::Name) -> bool {
     let store: &Store = s.interpreter.store;
     let document = window::document(s.interpreter, s.mem);
     let mut all = pointed::around(store, s.mem, Some(r));

@@ -32,6 +32,12 @@ record! {
         /// How many it had without these as it was laid out last, and as it had been before the pointer was looked for under last.
         laid: u32,
         looked: u32,
+        /// 1 while something is dragged from the document, whose pointer is on nothing then though its mouse is where it was.
+        pub is_out: u32,
+        /// 1 behind a `dragenter`, by which the next act of the drag is told by `dragover` alone.
+        pub is_only_over: u32,
+        /// What a drag is over: Blink's `drag_target_`.
+        pub dragged_over: Ref<Node>,
         /// What is under the pointer, or none.
         over: Ref<Node>,
         /// What the button went down on that is down: what is `:active`.
