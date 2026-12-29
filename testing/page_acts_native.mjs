@@ -41,7 +41,7 @@ const to = (x, y) => `move ${x} ${TOP + y}`, seen = (name) => `picture ${join(di
 const script = join(dir, 'script');
 writeFileSync(script, ['wait 3000', to(50, 25), 'wait 700', seen('over'), to(50, 85), 'wait 500', seen('left'), 'press', 'release', 'wait 500',
   to(5, 130), 'press', 'release', 'wait 500', to(200, 75), 'press', 'release', ...['h', 'e', 'y'].map((c) => `key ${c} Key${c.toUpperCase()} ${c.toUpperCase().charCodeAt()} ${c}`),
-  'key Backspace Backspace 8', 'key Enter Enter 13 \\r', 'wait 500', to(50, 200), 'wheel 0 420', 'wait 1000', seen('list'), to(500, 300), 'wheel 0 500', 'wheel 0 450', 'wait 1500',
+  'key Backspace Backspace 8', 'key Enter Enter 13 \\r', 'wait 500', to(50, 200), 'wheel 0 420', 'wait 1000', seen('list'), ...Array(3).fill(['wheel 0 200', 'wait 60']).flat(), 'wait 1000', to(500, 300), 'wheel 0 500', 'wheel 0 450', 'wait 1500',
   seen('scrolled'), to(50, 70), 'wait 200', 'press', 'release', 'wait 2000', 'close', ''].join('\n'));
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^https?_proxy$/i.test(k)));
 const host = spawn(args.host, ['--user-data-dir', join(dir, 'profile'), '--host-resolver-rules', 'MAP * 127.0.0.1', '--scripted-window', script,
@@ -71,7 +71,8 @@ report([
   ['a click ticks a box', has('/ticked?true'), ''],
   ['what is typed stands in the field, and Enter sends the form', has('/sent?q=he'), asked.filter((of) => of.startsWith('/sent')).join(' ')],
   ['the wheel over a list turns that and not the page', has('/scrolled?0,420') && colors.list === '00c8c8', `${asked.filter((of) => of.startsWith('/scrolled')).join(' ')}, ${colors.list}`],
-  ['the page hears how far the wheel took it, and what is fixed stays', has('/scrolled?950,420') && colors.link === 'c800c8' && colors.bar === '0000c8', `${colors.link}, ${colors.bar}`],
+  ['a wheel that is turned on goes on with the list, also at its end', has('/scrolled?0,750') && !asked.some((of) => /scrolled\?(?!0,|950,)\d+,7/.test(of)), asked.filter((of) => of.startsWith('/scrolled')).join(' ')],
+  ['the page hears how far the wheel took it, and what is fixed stays', has('/scrolled?950,750') && colors.link === 'c800c8' && colors.bar === '0000c8', `${colors.link}, ${colors.bar}`],
   ['the pointer looks as the page has it', JSON.stringify(cursors) === JSON.stringify(['text', 'default', 'pointer', 'default']), cursors.join(', ')],
   ['a click on a link goes there', asked.at(-1) === '/next', asked.join(' ')],
 ]);

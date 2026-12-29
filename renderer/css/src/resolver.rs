@@ -158,6 +158,8 @@ pub struct Resolver {
     pub(crate) entries: Derived<Node, Entry>,
     /// The sizes of the containers, as layout found them last.
     pub(crate) sizes: Derived<Node, Size>,
+    /// What the attributes that `:host-context()` asks were of what is around such hosts, as far as that was looked at.
+    pub(crate) facts: Derived<Node, u64>,
     /// The element whose rules are being looked for.
     pub(crate) now: Option<Ref<Node>>,
     /// The last one with a style that has no element around.
@@ -173,6 +175,7 @@ impl Clone for Resolver {
             gather: Gather::default(),
             entries: self.entries.clone(),
             sizes: self.sizes.clone(),
+            facts: self.facts.clone(),
             now: None,
             root: self.root,
             round: self.round.clone(),
@@ -190,6 +193,7 @@ impl Resolver {
             gather: Gather::default(),
             entries: Derived::new(heap),
             sizes: Derived::new(heap),
+            facts: Derived::new(heap),
             now: None,
             root: None,
             round: Round::default(),

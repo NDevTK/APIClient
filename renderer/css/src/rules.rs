@@ -9,7 +9,7 @@ use crate::media::Machine;
 use crate::media::container::Queries;
 use crate::memo::Memo;
 use crate::pseudo::{Element, State};
-use crate::rule_set::{Layers, RuleSet};
+use crate::rule_set::{Context, Layers, RuleSet};
 use crate::selector::{Selectors, Simple, Specificity};
 use crate::selector_parser::lowered;
 use crate::sheet::{RuleKind, Sheet};
@@ -214,7 +214,7 @@ pub struct Rules {
     /// The names of attributes that are asked of what stands around an element.
     asked_around: HashSet<Name, Seeded>,
     pub(crate) asks_host: bool,
-    pub(crate) asks_context: bool,
+    pub(crate) context: Context,
     /// The `@font-face` rules, each by its sheet and its place among those of it.
     pub faces: Vec<(u32, u32)>,
     /// The last `@counter-style` of each name.
@@ -507,7 +507,7 @@ impl Rules {
             all.attributes |= set.attributes;
             all.asked_around.extend(&set.asked_around);
             all.asks_host |= set.asks_host;
-            all.asks_context |= set.asks_context;
+            all.context.add(&set.context);
             all.names_images |= set.names_images;
             all.moves |= set.moves;
             registered.extend(set.registered.iter().cloned());

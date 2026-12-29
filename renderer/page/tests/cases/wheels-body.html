@@ -1,0 +1,8 @@
+<!doctype html>
+<!-- person size 600x500; move 100 100; wheel 0 90; wheel 0 90; wheel 0 -30 -->
+<title>a body that scrolls in a root that cuts off</title>
+<style>html { height: 100%; overflow: hidden } body { margin: 0; height: 100%; overflow-x: hidden } p { margin: 0; height: 1500px }</style>
+<p>
+<script>/*print*/
+addEventListener("wheel", () => setTimeout(() => print(scrollY, document.documentElement.scrollTop, document.body.scrollTop), 100), { passive: true });
+</script>

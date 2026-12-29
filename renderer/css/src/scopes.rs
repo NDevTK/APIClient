@@ -120,7 +120,7 @@ impl Scopes {
     /// The trees whose rules ask of what is around their hosts.
     pub(crate) fn contexts(&self) -> impl Iterator<Item = (Ref<Node>, u16)> + '_ {
         let trees = self.trees.iter().map(|(root, set)| (*root, *set));
-        trees.filter(|(_, set)| self.get(*set).asks_context)
+        trees.filter(|(_, set)| self.get(*set).context.is_asked)
     }
 
     /// Those for the element's own tree: a shadow tree, or that of another document, whose elements a `use` shows: SVG 2 §5.6.
