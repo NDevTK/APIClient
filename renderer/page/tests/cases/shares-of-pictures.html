@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<style>
+  body { margin: 0; font-size: 0; line-height: 0; }
+  .around { position: relative; overflow: hidden; }
+  .grid { display: grid; justify-items: center; }
+  .flex { display: flex; }
+  .inline > * { display: inline-block; }
+  .float > * { float: left; }
+  .away { height: 400px; }
+  .away > * { position: absolute; }
+  .least > * { width: min-content; }
+  .most > * { width: max-content; }
+  .cell { display: table-cell; }
+</style>
+<body>
+<script>/*print*/</script>
+<script>
+  // How wide a box is that goes by what is in it, around a picture whose own width is a share of the box, and what that comes to there.
+  const svg = (attributes) => `<svg ${attributes}><rect width="10" height="10"></rect></svg>`;
+  const pictures = {
+    'an image': '<img src="wide.png">',
+    'a drawing': svg('width="272" height="92"'),
+    'a drawing of a form': svg('viewBox="0 0 200 50"'),
+    'a drawing of a form and a height': svg('viewBox="0 0 200 50" height="40"'),
+    'a drawing of a share': svg('viewBox="0 0 200 50" width="50%"'),
+    'a canvas': '<canvas width="150" height="30"></canvas>',
+  };
+  const styles = [
+    '', 'max-width: 100%', 'max-width: 50%', 'width: auto; max-width: 100%; height: auto', 'max-width: 50%; height: 40px', 'width: 50%', 'width: 100%',
+    'width: 50%; min-width: 20px', 'width: calc(50% + 10px)', 'width: 80px; max-width: 50%', 'min-width: 50%', 'min-width: 100%', 'min-width: 100%; max-width: 100%',
+    'width: stretch', 'width: stretch; height: 30px', 'max-width: stretch', 'min-width: stretch', 'max-width: 100%; padding: 5px', 'max-width: 100%; margin: 0 10%',
+    'max-width: 100%; max-height: 20px', 'width: 50%; aspect-ratio: 3',
+  ];
+  const places = ['grid', 'flex', 'inline', 'float', 'away', 'least', 'most', 'cell'];
+  const size = (r) => { const { width, height } = r.getBoundingClientRect(); return `${+width.toFixed(2)}x${+height.toFixed(2)}`; };
+  onload = () => {
+    for (const [name, picture] of Object.entries(pictures)) {
+      for (const style of styles) {
+        for (const width of [400, 100]) {
+          const all = places.map((place) => {
+            const around = document.createElement('div');
+            around.className = 'around';
+            around.style.width = `${width}px`;
+            around.innerHTML = place === 'cell' ? `<div class="cell">${picture}</div>` : `<div>${picture}</div>`;
+            if (place !== 'cell') around.classList.add(place);
+            const own = around.firstChild.firstChild;
+            own.style.cssText = style;
+            document.body.append(around);
+            const said = `${place} ${size(around.firstChild)} ${size(own)}`;
+            around.remove();
+            return said;
+          });
+          print(`${name}, ${style || 'as it is'}, in ${width}: ${all.join(', ')}`);
+        }
+      }
+    }
+  };
+</script>
+<img src="wide.png">

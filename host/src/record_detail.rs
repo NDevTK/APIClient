@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use apiclient_view::asked::From;
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
-use apiclient_view::endpoint::{Basis, ObservedRow, Outcome, Part};
+use apiclient_view::endpoint::{Answerer, Basis, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
     ApiRow, Attacked, Body, BodyContent, Cookies, Domain, FindingRow, InputClass, LeftRequest,
     Location, Param, Provenance, Reached, RecordClass, Row, UrlAuthority,
@@ -492,17 +492,18 @@ fn encoding(b: Option<&Body>) -> Option<Encoding> {
 fn answer(l: &mut Lines, o: &Outcome) {
     l.heading("What came back");
     match o {
-        Outcome::Answered {
-            status,
-            from_cache,
-            mime,
-        } => {
+        Outcome::Answered { status, by, mime } => {
             l.field("status", &status.to_string());
             if !mime.is_empty() {
                 l.field("type", mime);
             }
-            if *from_cache {
-                l.field("from", "the browser's cache");
+            match by {
+                Answerer::Server => {}
+                Answerer::Cache => l.field("from", "the browser's cache"),
+                Answerer::Worker => l.field(
+                    "from",
+                    "the site's own worker: the request never left this machine",
+                ),
             }
         }
         Outcome::NetworkError(why) => l.field("no answer", why),
@@ -602,11 +603,6 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     l.heading("When the page sends it");
     if a.is_default {
         l.field("", "The page sends this by itself when it is opened");
-    } else if a.is_persons {
-        l.field(
-            "",
-            "The page sends this once the person clicks or types there",
-        );
     }
     l.field("found", plain_words::provenance(a.provenance));
     if a.is_cut {

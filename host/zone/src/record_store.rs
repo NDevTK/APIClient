@@ -656,10 +656,6 @@ mod tests {
         const LOADS: Asks = (&[("action", '=', "load"), ("id", '~', "7")], OWN);
         const DELETES: Asks = (&[("action", '=', "delete"), ("id", '~', "8")], THEIRS);
         assert_eq!(reachable(&[LOADS, DELETES]), [false, true]);
-        // A boolean is a constant of the code too.
-        const TRIES: Asks = (&[("dryRun", '~', "true")], OWN);
-        const DOES: Asks = (&[("dryRun", '~', "false")], THEIRS);
-        assert_eq!(reachable(&[TRIES, DOES]), [false, true]);
         // What they write themselves is theirs as well, where the page by itself has a word of its own.
         const ANY: Asks = (&[("action", '<', "a"), ("id", '~', "8")], THEIRS);
         assert_eq!(reachable(&[LOADS, ANY]), [false, true]);

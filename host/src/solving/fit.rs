@@ -494,7 +494,6 @@ mod tests {
     fn plain() -> Record {
         Record {
             number: 0,
-            alike: 0,
             example_of: None,
             asked: None,
             sources: List::new(vec![]).unwrap(),

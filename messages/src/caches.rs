@@ -124,6 +124,8 @@ choice! {
         /// It is more than the site may keep.
         TooMuch = 3,
         Found { caches: List<Cache, 65536>, } = 4,
+        /// §5.4.5 put(), step "If innerResponse's status is 206", of a reply whose status no page is told.
+        IsPart = 5,
     }
 }
 

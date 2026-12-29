@@ -75,6 +75,8 @@ const ROWS = [
   ['undoing in a field', FIELD, [...click(180, 90), key('x', 'KeyX', 88, 'x'), ...control('z')], /told input[^]*told input/],
   ['a cut and a paste in what is edited', EDITED, [...click(40, 90), ...control('a'), ...control('x'), ...control('v')], /told input[^]*told paste[^]*told input/],
   ['typing in what is edited', EDITED, [...click(40, 90), key('x', 'KeyX', 88, 'x')], /told input/],
+  // The browser has a use for the key where a page has none, which is a box that would have the next one.
+  ['italics by Ctrl+I in what is edited', EDITED.replace('contenteditable', 'contenteditable oninput="tell(event.inputType)"'), [...click(40, 90), ...control('a'), ...control('i'), key('x', 'KeyX', 88, 'x')], /told formatItalic[^]*told insertText/],
   ['a select by the pointer', '<select class="at a" size=1><option>first<option>second</select>', [...click(30, 90), 'wait 300', key('ArrowDown', 'ArrowDown', 40), key('Enter', 'Enter', 13, '\\r')], /told change/],
   ['an answer to a question', '<button class="at a" onclick="tell(\'answer\', confirm(\'?\'))">ask</button>', [...click(30, 90), 'wait 800', key('Enter', 'Enter', 13)], /told answer true/],
   ['full screen', '<button class="at a" onclick="document.documentElement.requestFullscreen()">full</button>', click(30, 90), /told fullscreenchange/],

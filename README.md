@@ -22,7 +22,9 @@ Each page has a tab on top, with its title: **+** or Ctrl+T opens one, its cross
 Ctrl+Tab goes to the next, and you can drag it to another place. A link opens in one behind with Ctrl or the middle button.
 Below stand back, forward, reload or stop, and the address, which you can type in. The label before the address, or Ctrl+Shift+L,
 takes words and a colour of yours for that exact origin, which stand before its address from then on. The button
-at the address isolates a site, with all below its domain: no other site can open it, show it or ask it for anything from then on, and you reach it as ever. The count at the right of the address, or
+at the address, or Ctrl+I, shows what holds for the page's site, to change it there: how its pages come, whether it may see the text that you copied, your
+label, and what it keeps on your disk. It isolates a site too, with all below its domain: no other site can open it, show it or ask it for anything from then
+on, and you reach it as ever. The count at the right of the address, or
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
 Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. You stay signed in to a site
@@ -91,7 +93,7 @@ xattr -dr com.apple.quarantine .
 
 The profile is kept in `~/.local/share/apiclient`, `%LOCALAPPDATA%\APIClient` or `~/Library/Application Support/APIClient`; `APICLIENT_DATA`
 moves it. Behind a proxy that reads TLS, `APICLIENT_CA_BUNDLE` names a PEM file with its CA, which is added as Chrome's enterprise policy
-would. The logins in it (what the sites keep: cookies, local storage, caches), the history, the last tabs and what you set for sites are sealed with a key that your system keeps, so a copied profile does not sign anybody in; on a Linux
+would. The logins in it (what the sites keep: cookies, local storage, caches, service workers), the history, the last tabs and what you set for sites are sealed with a key that your system keeps, so a copied profile does not sign anybody in; on a Linux
 without a keyring that key is a file beside them, which only you can read. The file `REVISION` says what it was built from, and `apiclient-host --sandbox-selftest` whether the sandbox holds here. Each build presents
 itself as Chrome 159 on the system it runs on; on a system with no measured Chrome, such as an Intel Mac or Windows on Arm, it refuses to
 start and says what is missing.

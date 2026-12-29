@@ -47,6 +47,8 @@ pub enum Command {
     Zoom(Zooms),
     /// The marker of the page's origin, to be written: this browser's own.
     Marker,
+    /// What the browser says of the page's site, by Firefox's key for that, since Chrome has none and gives this one to editors, which hear of it first.
+    Site,
     /// The solver panel, which stands where Chrome's developer tools do.
     Panel,
 }
@@ -134,6 +136,7 @@ impl Command {
                 ("h", _) => Command::List(OwnList::History),
                 ("v", _) => Command::Paste,
                 ("f", _) => Command::Find,
+                ("i", _) => Command::Site,
                 ("g", _) => Command::FindNext(true),
                 (_, "F5" | "BrowserRefresh") => Command::ReloadAnew,
                 (_, "Tab" | "PageDown") => Command::Beside(1),
@@ -281,6 +284,7 @@ mod tests {
             ("Ctrl+KeyV", Some(Command::Paste)),
             ("Shift+Insert", Some(Command::Paste)),
             ("Ctrl+KeyF", Some(Command::Find)),
+            ("Ctrl+KeyI", Some(Command::Site)),
             ("Shift+F3", Some(Command::FindNext(false))),
             ("F5", Some(Command::Reload)),
             ("Shift+F5", Some(Command::ReloadAnew)),

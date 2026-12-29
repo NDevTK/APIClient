@@ -6,14 +6,14 @@
 //! `record::words_as`. It rests on two facts. Any bytes are a `T` once `sound` has seen that they end inside their block,
 //! because a `Field` is any bits. And a reference lives as long as a borrow of `Mem`, whose blocks nobody else writes.
 
-use crate::arena::{CONTENT, PLAIN, RECORDS, Units, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
-use crate::packed;
+use crate::arena::{CONTENT, PLAIN, RECORDS, Units, VALUES, WORDS, WRITTEN, ZERO};
+use crate::block;
 use crate::record::{Head, Record, Ref};
 use crate::table::{ENTRIES, Entry, Table, entry, new_block, set_entry};
 use crate::world::Heap;
 use std::any::Any;
-use std::cell::{Cell, OnceCell};
-use std::ptr::{null, without_provenance};
+use std::cell::Cell;
+use std::ptr::null;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -26,21 +26,20 @@ const HANDLES_END: u64 = 1 << 48;
 const WAYS: usize = if cfg!(miri) { 16 } else { 4096 };
 /// The same for what goes over bytes, which has addresses of its own: it reads far more blocks than records lie in.
 const BYTE_WAYS: usize = if cfg!(miri) { 16 } else { 2048 };
-/// Bits of a remembered block's tag below its number: that it may be written, that it is packed, and above those which
+/// Bits of a remembered block's tag below its number: that it may be written, and above that which
 /// run of a world remembered it.
 const RUN_BITS: u32 = 21;
 const MAY_WRITE: u64 = 1;
-const PACKED: u64 = 2;
-const ONE_RUN: u64 = 4;
+const ONE_RUN: u64 = 2;
 /// How many runs the tags tell apart.
 const RUNS: u64 = 1 << (RUN_BITS - ONE_RUN.trailing_zeros());
 
 /// Which one is made next.
 static MEMS: AtomicU64 = AtomicU64::new(1);
 
-/// The run of a world, and of which `Mem`: none of any by itself.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Seen {
+/// A run of a world, and of which `Mem`: none of any by itself. While [`Mem::era`] gives the same one, each handle names the same record.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Era {
     number: u64,
     run: u64,
 }
@@ -70,8 +69,7 @@ fn content(kind: u8) -> u32 {
 /// Blocks a world makes between two traces of its young records, unless most of what it makes lives.
 pub(crate) const YOUNG: usize = 2048;
 
-/// A remembered block and its words. Of a packed one the address is not remembered, only, in its place, how often the
-/// block was read: two words an entry are found by a shift.
+/// A remembered block and its words. Two words an entry are found by a shift.
 #[derive(Clone, Copy)]
 struct Near {
     tag: u64,
@@ -80,20 +78,6 @@ struct Near {
 
 const NONE: Near = Near { tag: 0, at: null() };
 
-/// Copies of packed blocks that a run of the world has.
-const COPIES: usize = if cfg!(miri) { 16 } else { 512 };
-
-/// Reads of a packed block after which it is worth a whole copy.
-const HOT: usize = 8;
-
-/// Whole copies of the packed blocks that this run of the world reads much, so many at most. A copy
-/// is written once a run, before anything refers into it.
-#[derive(Default)]
-struct Copies {
-    blocks: OnceCell<Box<[[AtomicU64; WORDS]]>>,
-    used: Cell<usize>,
-}
-
 pub struct Mem {
     pub(crate) heap: Arc<Heap>,
     pub(crate) units: Units,
@@ -101,13 +85,12 @@ pub struct Mem {
     near: Box<[Cell<Near>; WAYS]>,
     /// Those of `load` and `store`. Where both rows remember a block a write puts the new address into both.
     near_bytes: Box<[Cell<Near>; BYTE_WAYS]>,
-    copies: Copies,
     /// Which of all it is.
     number: u64,
-    /// The run of a world that is on, and the last one of all. A world that comes back has its own again: see [`Seen`].
+    /// The run of a world that is on, and the last one of all. A world that comes back has its own again: see [`Era`].
     this_run: u64,
     runs: u64,
-    /// The least run whose addresses are still those that it remembered.
+    /// The least run that is told apart from every other by its tag.
     since: u64,
     /// `this_run` above `MAY_WRITE`, as far as it has room: the tag of a writable block without its number.
     run: u64,
@@ -121,10 +104,6 @@ pub struct Mem {
     /// The first place handed out since the last trace, and the blocks below it written since.
     pub(crate) young: u64,
     pub(crate) written: Vec<u64>,
-    /// What the next fork packs: blocks from the first of these on, and older ones that were copied or thinned out since
-    /// the last one.
-    pub(crate) unpacked: u64,
-    pub(crate) loose: Vec<u64>,
     /// Blocks begun since the last trace, and how many call for the next.
     pub(crate) fresh: usize,
     pub(crate) room: usize,
@@ -171,7 +150,6 @@ impl Mem {
             table: Table::default(),
             near: Box::new([const { Cell::new(NONE) }; WAYS]),
             near_bytes: Box::new([const { Cell::new(NONE) }; BYTE_WAYS]),
-            copies: Copies::default(),
             number: MEMS.fetch_add(1, Relaxed),
             this_run: 1,
             runs: 1,
@@ -183,8 +161,6 @@ impl Mem {
             leaf: None,
             young: PLACES,
             written: Vec::new(),
-            unpacked: 1,
-            loose: Vec::new(),
             fresh: 0,
             room: YOUNG,
             alive: 0,
@@ -192,15 +168,9 @@ impl Mem {
         }
     }
 
-    /// Forgets every remembered address and every right to write in place: before the table is shared, replaced or swept.
+    /// Forgets every remembered address of the world that is on and every right to write in place: before its table is shared, replaced or
+    /// swept. What is remembered from here on is of a run of its own.
     pub(crate) fn forget(&mut self) {
-        self.copies.used.set(0);
-        self.begin_run();
-        self.since = self.this_run;
-    }
-
-    /// What is remembered from here on is of a run of its own.
-    fn begin_run(&mut self) {
         self.runs += 1;
         if self.runs.is_multiple_of(RUNS) {
             self.near.fill(Cell::new(NONE));
@@ -220,16 +190,23 @@ impl Mem {
         self.leaf = None;
     }
 
-    /// Has the world with this table run, which was `seen` so where it ran here before. Until a trace, a fork or too many copies end that its
-    /// blocks are where they were, since nothing touches those of a world that nobody runs: a world that is on by turns finds them again.
-    pub(crate) fn take_over(&mut self, table: Table, seen: Seen) {
+    /// What a thread may keep by handles stands as long as this is the same, if it read it of records that are never written again. A path
+    /// cannot tell by it: a trace begins a new one, and so may a turn of another world.
+    pub fn era(&self) -> Era {
+        Era {
+            number: self.number,
+            run: self.this_run,
+        }
+    }
+
+    /// Has the world with this table run, which was `seen` so where it ran here before. Its blocks are where they
+    /// were, since nothing touches those of a world that nobody runs: a world that is on by turns finds them again.
+    pub(crate) fn take_over(&mut self, table: Table, seen: Era) {
         self.table = table;
         if seen.number == self.number && seen.run >= self.since {
             self.goes_on(seen.run);
-        } else if self.copies.used.get() > COPIES / 2 {
-            self.forget();
         } else {
-            self.begin_run();
+            self.forget();
         }
     }
 
@@ -250,78 +227,29 @@ impl Mem {
         }
     }
 
-    /// The words from `place` on, for reading until the next `&mut self`: at least one, and for a `RECORD` as many as the
-    /// head there says, or those of the rest of a whole block.
+    /// The words from `place` on, for reading until the next `&mut self`: those of the rest of its block.
     #[inline(always)]
-    fn read<const RECORD: bool, const BYTES: bool>(&self, place: u64) -> *const AtomicU64 {
+    fn read<const BYTES: bool>(&self, place: u64) -> *const AtomicU64 {
         let block = place / PLACES;
         let near = self.row::<BYTES>(block).get();
         if near.tag | MAY_WRITE == self.tag(block) {
-            // SAFETY: a remembered block that is not packed has a word for each of its places.
+            // SAFETY: a remembered block has a word for each of its places.
             unsafe { near.at.add((place % PLACES) as usize) }
         } else {
-            self.read_far::<RECORD, BYTES>(place)
+            self.read_far::<BYTES>(place)
         }
     }
 
     #[inline(never)]
-    fn read_far<const RECORD: bool, const BYTES: bool>(&self, place: u64) -> *const AtomicU64 {
-        let (block, offset) = (place / PLACES, (place % PLACES) as usize);
+    fn read_far<const BYTES: bool>(&self, place: u64) -> *const AtomicU64 {
+        let block = place / PLACES;
         let arena = &self.heap.arena;
-        let unit = self.table.find(arena, block);
-        let near = self.row::<BYTES>(block);
-        let mut now = Near {
+        let words = arena.words(self.table.find(arena, block));
+        self.row::<BYTES>(block).set(Near {
             tag: self.tag(block) & !MAY_WRITE,
-            at: null(),
-        };
-        let words = if arena.class(unit) == WHOLE {
-            arena.words(unit)
-        } else {
-            now.tag |= PACKED;
-            let before = near.get();
-            let reads = if before.tag == now.tag {
-                before.at.addr() + 1
-            } else {
-                1
-            };
-            now.at = without_provenance(reads);
-            let copy = (reads >= HOT).then(|| self.copy(unit)).flatten();
-            let Some(copy) = copy else {
-                near.set(now);
-                let found = packed::at(arena, unit, offset);
-                // A handle that is not this world's may name a place inside a record, where any bits are the head.
-                let needs = match found.first() {
-                    Some(head) if RECORD => Head::of(head.load(Relaxed)).places.max(1),
-                    _ => 1,
-                };
-                return if found.len() < usize::from(needs) {
-                    arena.words(ZERO).as_ptr()
-                } else {
-                    found.as_ptr()
-                };
-            };
-            now.tag &= !PACKED;
-            copy
-        };
-        now.at = words.as_ptr();
-        near.set(now);
-        words[offset..].as_ptr()
-    }
-
-    /// The whole block that the packed `unit` holds, if there is room for one more copy.
-    fn copy(&self, unit: u32) -> Option<&[AtomicU64]> {
-        let Copies { blocks, used } = &self.copies;
-        let blocks = blocks.get_or_init(|| {
-            (0..COPIES)
-                .map(|_| [const { AtomicU64::new(0) }; WORDS])
-                .collect()
+            at: words.as_ptr(),
         });
-        let copy = blocks.get(used.get())?;
-        used.set(used.get() + 1);
-        for (into, word) in copy.iter().zip(packed::unpack(&self.heap.arena, unit)) {
-            into.store(word, Relaxed);
-        }
-        Some(copy)
+        words[(place % PLACES) as usize..].as_ptr()
     }
 
     /// The first word of `block` as this world's alone. An absent block of the run `run` is made, of zeros; any other
@@ -338,7 +266,7 @@ impl Mem {
 
     #[inline(never)]
     fn write_far<const BYTES: bool>(&mut self, block: u64, run: Option<u64>) -> *const AtomicU64 {
-        let (mut unit, copied) = self.table.own(&self.heap.arena, &mut self.units, block);
+        let mut unit = self.table.own(&self.heap.arena, &mut self.units, block);
         if unit == ZERO {
             let Some(run) = run else {
                 return self.heap.arena.words(ZERO).as_ptr();
@@ -354,9 +282,6 @@ impl Mem {
             unit = new_block(arena, &mut self.units, content(kind));
             let at = self.table.entry(arena, &mut self.units, block);
             set_entry(arena, at, unit);
-        }
-        if copied {
-            self.loose.push(block);
         }
         let arena = &self.heap.arena;
         let state = arena.state(unit);
@@ -400,7 +325,7 @@ impl Mem {
     #[inline(always)]
     pub fn get<T: Record + ?Sized>(&self, r: Ref<T>) -> &T {
         let place = r.place();
-        let at = self.read::<true, false>(place);
+        let at = self.read::<false>(place);
         // SAFETY: `read` gives as many words as the first says as a head, or those up to the end of a block, past which
         // `sound` lets no record reach. Any bits are a `T`, and nobody writes the block until a `&mut self`.
         unsafe {
@@ -446,8 +371,8 @@ impl Mem {
         let arena = &self.heap.arena;
         let unit = self.table.find(arena, r.place() / PLACES);
         let offset = (r.place() % PLACES) as usize;
-        let whole = packed::unpack(arena, unit);
-        arena.state(unit) & CONTENT == RECORDS && packed::heads(&whole).any(|head| head.0 == offset)
+        let whole = block::copy(arena, unit);
+        arena.state(unit) & CONTENT == RECORDS && block::heads(&whole).any(|head| head.0 == offset)
     }
 
     /// The kind of the record `r` names, whatever `T` says; 0 for one that was reclaimed.
@@ -498,9 +423,9 @@ impl Mem {
             self.write::<false>(block, None);
             let arena = &self.heap.arena;
             let unit = self.table.find(arena, block);
-            // A packed block kept nothing of the dead records before `next`, which the walk to the next one goes over.
-            let whole = packed::unpack(arena, unit);
-            let end = packed::heads(&whole)
+            // A park kept nothing of the dead records before `next`, which the walk to the next one goes over.
+            let whole = block::copy(arena, unit);
+            let end = block::heads(&whole)
                 .map(|(offset, _, places)| offset + places)
                 .last()
                 .unwrap_or(0);
@@ -619,7 +544,7 @@ impl Mem {
     #[inline(always)]
     pub(crate) fn word(&self, place: u64) -> u64 {
         // SAFETY: `read` gives at least one word, of a block that stays until a `&mut self`.
-        unsafe { (*self.read::<false, false>(place)).load(Relaxed) }
+        unsafe { (*self.read::<false>(place)).load(Relaxed) }
     }
 
     #[inline(always)]
@@ -639,7 +564,7 @@ impl Mem {
     /// The word `index` places behind `first`, as `set_run_word` has it, for who goes over many.
     #[inline(always)]
     pub(crate) fn far_word(&self, first: u64, index: u32) -> u64 {
-        let at = self.read::<false, true>(first + u64::from(index));
+        let at = self.read::<true>(first + u64::from(index));
         // SAFETY: as in `word`.
         unsafe { (*at).load(Relaxed) }
     }
@@ -728,30 +653,14 @@ impl Mem {
         true
     }
 
-    /// Packs what this world made, copied or lost records of since the last fork, for the next one to share.
-    pub(crate) fn pack(&mut self) {
-        let loose = std::mem::take(&mut self.loose);
-        let end = self.next.div_ceil(PLACES);
-        let made = self.table.those_there(&self.heap.arena, self.unpacked, end);
-        for block in loose.into_iter().chain(made) {
-            self.table.pack(&self.heap.arena, &mut self.units, block);
-        }
-        self.unpacked = self.next / PLACES;
-        self.forget();
-    }
-
     /// Bytes of units in use, without the spare ones of this thread.
     pub(crate) fn held(&self) -> usize {
         self.heap.held() - self.units.spare()
     }
 
     /// Lets go of the table, for a root that takes it over until another `take_over`.
-    pub(crate) fn hand_over(&mut self) -> (Table, Seen) {
-        let seen = Seen {
-            number: self.number,
-            run: self.this_run,
-        };
-        (std::mem::take(&mut self.table), seen)
+    pub(crate) fn hand_over(&mut self) -> (Table, Era) {
+        (std::mem::take(&mut self.table), self.era())
     }
 }
 
@@ -791,7 +700,7 @@ mod tests {
     }
 
     /// A handle that is not this world's may name any place, also one whose bits say that a long record begins there. What is
-    /// read of a packed block then ends where the block does.
+    /// read then ends where the block does.
     #[test]
     fn any_place_is_read_as_a_record_inside_its_block() {
         let heap = Heap::new(
@@ -815,19 +724,17 @@ mod tests {
         world.set_anchor(r);
         let end = world.mem.next;
         let _other = world.fork();
-        let (mut packed, mut found, mut sum) = (0, 0, 0u64);
+        let (mut found, mut sum) = (0, 0u64);
         for place in PLACES..end {
-            let unit = world.mem.table.find(&heap.arena, place / PLACES);
-            packed += usize::from(heap.arena.class(unit) < WHOLE);
             let r = Ref::<Wide>::at(place);
             // SAFETY: `read` gives at least one word.
-            let head = Head::of(unsafe { (*world.mem.read::<true, false>(place)).load(Relaxed) });
+            let head = Head::of(unsafe { (*world.mem.read::<false>(place)).load(Relaxed) });
             if sound::<Wide>(head, (place % PLACES) as usize) {
                 found += 1;
                 let cells = &world.mem.get(r).cells;
                 sum = cells.iter().fold(sum, |sum, v| sum.wrapping_add(v.word()));
             }
         }
-        assert!(packed > 0 && found > 0 && sum != 0, "{packed} {found}");
+        assert!(found > 0 && sum != 0, "{found}");
     }
 }

@@ -433,7 +433,6 @@ fn told(of: &solver::Record, asked: Option<Request>, texts: &mut Texts) -> Optio
             })
         }))?,
         body: maybe(of.body.as_ref(), body)?,
-        alike: of.alike,
         is_page: of.is_page,
         written: list(of.written.iter().map(|of| text(of)))?,
         holes: list(of.holes.iter().map(hole))?,

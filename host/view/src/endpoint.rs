@@ -153,13 +153,23 @@ impl RequestKind {
     }
 }
 
+/// Who had the answer to a request.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Answerer {
+    Server,
+    /// The browser's HTTP cache.
+    Cache,
+    /// The service worker of the site, from this machine.
+    Worker,
+}
+
 /// How the zone answered a request of the person's world.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Outcome {
-    /// A response, from the network or the HTTP cache, with the MIME type its bytes compute to, empty for none.
+    /// A response, with the MIME type its bytes compute to, empty for none.
     Answered {
         status: u16,
-        from_cache: bool,
+        by: Answerer,
         mime: String,
     },
     /// Fetch's network error, with why.

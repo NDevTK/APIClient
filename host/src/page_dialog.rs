@@ -9,11 +9,12 @@
 use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
-use apiclient_messages::visit::{Dialog, Permission, Permitted};
+use apiclient_messages::visit::{Dialog, Permission};
 use apiclient_net_stack::base::auth::AuthChallengeInfo;
 use apiclient_zone::request_referrer::url_potentially_trustworthy;
 use fetch_metadata::Origin;
 use raster::path::{Area, Rect};
+use url::Url;
 
 use crate::confirmation::PROTECTION;
 use crate::edit_line::{self, EditLine};
@@ -21,6 +22,7 @@ use crate::fetch::{FetchId, serialized_origin};
 use crate::file_chooser::PAGE;
 use crate::isolation::Stopped;
 use crate::lettering::{self, Sheet, Type, plain};
+use crate::marker::Colour;
 use crate::own_text::{Found, OwnTexts, Writer};
 use crate::page_view::Place;
 use crate::permission_store::PermittedOrigin;
@@ -62,18 +64,28 @@ pub struct Rows {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub name: String,
-    /// It stands at the right end.
-    pub note: String,
+    pub writer: Writer,
+    pub end: End,
     /// What it is one of, before its name.
     pub sign: Option<Sign>,
     /// Whether it is marked, where several may be.
     pub mark: Option<bool>,
 }
 
+/// What stands at the right end of a row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum End {
+    Note(String),
+    /// What a press on the row does.
+    Act(&'static str),
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sign {
     File,
     Dir,
+    /// That of a marker.
+    Colour(Colour),
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -110,7 +122,9 @@ pub enum By {
     Leave,
     /// The zone, whether a form is sent once more: see `sends_again`.
     Resend,
-    /// The person themselves, who look at what they allowed a site: see `of_site`.
+    /// The zone, whether a form goes out in the clear: see `sends_plainly`.
+    Form,
+    /// The person themselves, who look at what holds for a site: see `site_box`.
     Site,
     /// A server or a proxy, for credentials.
     SignIn(SignIn),
@@ -139,6 +153,7 @@ impl By {
             By::Page(asker) => Some(asker),
             By::Leave
             | By::Resend
+            | By::Form
             | By::Site
             | By::SignIn(_)
             | By::Files(_)
@@ -195,76 +210,6 @@ pub fn waits(frame: Option<(&str, &str)>) -> Shown {
     }
 }
 
-/// What the person turns on and off for a site, each by a row of its box.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SiteRow {
-    /// See `isolation`.
-    Isolated,
-}
-
-impl SiteRow {
-    fn name(self, site: &Site) -> String {
-        match self {
-            SiteRow::Isolated => format!("Isolate {site} and all below it"),
-        }
-    }
-
-    /// What it is for the person that it is on, or not.
-    fn says(self, is_on: bool) -> &'static str {
-        match (self, is_on) {
-            (SiteRow::Isolated, true) => {
-                "No other site can open it, show it or ask it for anything. Its open pages begin anew once you close this."
-            }
-            (SiteRow::Isolated, false) => "Other sites can open it and ask it for things as you.",
-        }
-    }
-}
-
-/// What a site may have by the person's word, which they can take back, and its rows, each with whether it is on.
-pub fn of_site(
-    origin: &PermittedOrigin,
-    may_read: Permitted,
-    (site, rows): (&Site, &[(SiteRow, bool)]),
-) -> Shown {
-    let (said, can_ask) = match may_read {
-        Permitted::Allowed => ("It may see the text that you copied.", true),
-        Permitted::Blocked => ("It may not see the text that you copied.", true),
-        Permitted::Asks => (
-            "It has to ask you before it sees the text that you copied.",
-            false,
-        ),
-    };
-    let (ok, cancel) = match can_ask {
-        true => ("Ask again", Some("Close".into())),
-        false => ("Close", None),
-    };
-    let row = |(row, is_on): &(SiteRow, bool)| Row {
-        name: row.name(site),
-        note: String::new(),
-        sign: None,
-        mark: Some(*is_on),
-    };
-    let says = rows.iter().map(|(row, is_on)| row.says(*is_on));
-    let said: Vec<&str> = [said].into_iter().chain(says).collect();
-    Shown {
-        title: "This site".to_owned(),
-        said: format!("{origin}\n{}", said.join("\n")),
-        ok: ok.into(),
-        cancel,
-        is_question: false,
-        on: None,
-        fields: Vec::new(),
-        at: 0,
-        rows: Some(Rows {
-            all: rows.iter().map(row).collect(),
-            at: 0,
-            first: 0,
-            other: None,
-        }),
-        covers: false,
-    }
-}
-
 /// How much of an address is said, in chars, which are ASCII.
 const ADDRESS: usize = 300;
 
@@ -306,6 +251,25 @@ pub fn sends_again() -> Shown {
         ok: "Continue".into(),
         cancel: Some(CANCEL.into()),
         is_question: false,
+        on: None,
+        fields: Vec::new(),
+        at: 0,
+        rows: None,
+        covers: false,
+    }
+}
+
+/// The box before a form of a page that came by `https:` goes to this address by plain HTTP. Chrome 159 says so on a page of its own.
+pub fn sends_plainly(to: &Url) -> Shown {
+    let host = to.host_str().unwrap_or_default();
+    Shown {
+        title: "This form is not secure".to_owned(),
+        said: format!(
+            "The information you're about to submit goes to {host} by a connection that's not secure, so it will be visible to others."
+        ),
+        ok: "Send anyway".into(),
+        cancel: Some("Go back".into()),
+        is_question: true,
         on: None,
         fields: Vec::new(),
         at: 0,
@@ -567,19 +531,26 @@ fn listed(
             Some(Sign::File) => {
                 sheet.frame_round(square(left + 2.0 * by, [12.0, 15.0], 0.0), by, by, MUTED);
             }
+            Some(Sign::Colour(colour)) => {
+                let area = square(left, [14.0; 2], 0.0);
+                sheet.fill_round(area, [3.0 * by; 2], colour.strong());
+            }
             None => {}
         }
         left += if row.sign.is_some() { 26.0 * by } else { 0.0 };
-        let note = small.width(&row.note);
-        let ends = area.right - 10.0 * by - note;
+        let (end, ink) = match &row.end {
+            End::Note(note) => (&note[..], MUTED),
+            End::Act(act) => (*act, BLUE),
+        };
+        let ends = area.right - 10.0 * by - small.width(end);
         let line = own.baseline(area.top, area.bottom);
         let within = Rect {
             left,
             right: (ends - 10.0 * by).max(left),
             ..area
         };
-        texts.says((sheet, own), Writer::Page, within, (&row.name, INK));
-        sheet.text(small, [ends, line], &row.note, MUTED);
+        texts.says((sheet, own), row.writer, within, (&row.name, INK));
+        sheet.text(small, [ends, line], end, ink);
     }
 }
 

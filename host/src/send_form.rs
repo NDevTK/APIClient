@@ -163,8 +163,6 @@ pub struct SendForm {
     pub fields: Vec<Field>,
     /// The objects of the body that have members of which not even the names are known, beside those that are fields.
     more: Vec<String>,
-    /// The fields of a message that are not set in this request, each to be one of `fields` where the endpoint's other requests set it.
-    unset: Vec<Field>,
 }
 
 /// A request a form states, ready to be judged.
@@ -264,7 +262,6 @@ struct Leaves {
     fixed: Vec<String>,
     /// See `SendForm::more`.
     more: Vec<String>,
-    unset: Vec<Field>,
     /// Whether all bytes to send are known once the fields are.
     is_whole: bool,
 }
@@ -303,19 +300,7 @@ fn leaves(body: Option<&Body>, origin: &str, fixed: &str) -> Leaves {
                     all.fixed.push(name);
                     continue;
                 }
-                _ if is_unset(n) => {
-                    all.unset.push(Field {
-                        place: Place::Body(k),
-                        part: "body",
-                        name,
-                        value: Some("null".to_owned()),
-                        from: "not set in this request, and in another".to_owned(),
-                        depth: n.depth.saturating_sub(1),
-                        kind: "not set",
-                        ..Field::default()
-                    });
-                    continue;
-                }
+                _ if is_unset(n) => continue,
                 NodeValue::Leaf(leaf) => leaf,
                 NodeValue::Bytes(spans) if text_of(n, spans).is_some() => {
                     let unknowns = || spans.iter().filter_map(|of| of.unknown.as_ref());
@@ -571,7 +556,6 @@ impl SendForm {
             request: Request::Recorded(Box::new(row.clone())),
             fields,
             more: body.more,
-            unset: body.unset,
         })
     }
 
@@ -598,7 +582,6 @@ impl SendForm {
             },
             fields,
             more: body.more,
-            unset: body.unset,
         })
     }
 
@@ -975,21 +958,6 @@ impl SendView {
 
     /// The form with the values that its endpoint's fields have. `done`: the pages whose solvers have run what they can reach.
     pub fn offers(mut self, all: &[FieldValues], done: &HashSet<u64>) -> SendView {
-        for field in std::mem::take(&mut self.form.unset) {
-            let is_set = |of: &FieldValues| {
-                let has_value = of.values.iter().any(|of| of.text != "null");
-                has_value && (of.way.part, &of.name) == (field.part, &field.name)
-            };
-            if all.iter().any(is_set) {
-                let is_behind = |of: &Field| match (of.place, field.place) {
-                    (Place::Body(of), Place::Body(own)) => of > own,
-                    (of, _) => of == Place::Read,
-                };
-                let fields = &mut self.form.fields;
-                let at = fields.iter().position(is_behind).unwrap_or(fields.len());
-                fields.insert(at, field);
-            }
-        }
         for field in &mut self.form.fields {
             let is_its = |of: &&FieldValues| (of.way.part, &of.name) == (field.part, &field.name);
             let Some(of) = all.iter().find(is_its) else {
@@ -1970,31 +1938,6 @@ mod tests {
         typed(&mut v, at.expect("it is a field"), "bob!");
         let r = v.form.filled().expect("every field holds a value");
         assert_eq!(r.body.as_deref(), Some(&b"\x0a\x04bob!"[..]));
-    }
-
-    /// A field of a message that this request leaves unset is one of the form where another request of the endpoint sets it.
-    #[test]
-    fn a_field_that_is_not_set_here_is_offered() {
-        let form = |text: &str| {
-            let mime = "application/json+protobuf";
-            let mut a = record();
-            a.headers.clear();
-            a.body = Some(apiclient_zone::sent_body::read(Some(mime), text.as_bytes()));
-            a
-        };
-        let [here, there] = [form(r#"[null,null,"x"]"#), form(r#"[null,5,"y"]"#)];
-        let leaves = [&here, &there].map(Leaves::recorded);
-        let values = field_values::joined(&[(0, &leaves[0]), (1, &leaves[1])]);
-        let view = SendView::new(SendForm::new(&here).expect("a form"), vec![]);
-        let mut v = view.offers(&values, &HashSet::new());
-        let own = v.form.fields.iter().filter(|of| of.part == "body");
-        let own: Vec<_> = own.map(|of| (&of.name[..], of.value.as_deref())).collect();
-        assert_eq!(own, [("field 2", Some("null")), ("field 3", Some("x"))]);
-        let at = v.form.fields.iter().position(|of| of.name == "field 2");
-        typed(&mut v, 0, "7");
-        typed(&mut v, at.expect("it is a field"), "6");
-        let r = v.form.filled().expect("every field holds a value");
-        assert_eq!(r.body.as_deref(), Some(&br#"[null,6,"x"]"#[..]));
     }
 
     /// A reply's JSON is laid out with its tokens untouched, and any other text stands as it came.

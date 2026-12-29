@@ -212,6 +212,7 @@ fn reply(address: &str, status: u16, body: Vec<u8>) -> Reply {
         redirected: false,
         filter: Filter::Basic,
         status,
+        served: None,
         status_text: Vec::new(),
         headers: Vec::new(),
         body,
@@ -847,6 +848,7 @@ fn a_visit_finds_what_another_left() {
         popup: None,
         other: None,
         is_of_link: false,
+        is_of_form: false,
     };
     let expected = [
         Did::Cookie {
@@ -1030,6 +1032,7 @@ fn stand_in(mode: &str) -> ! {
         frame(&ToHost::Ask {
             by: None,
             policy: Policy::Unstated,
+            referrer: None,
             document: Document(1),
             client: Client::Itself,
             request: Request(request),

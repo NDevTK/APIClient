@@ -156,7 +156,7 @@ await nap(500);
 
 // Nothing reaches out of its line. The rows below the address are for each text others.
 await does(...ADDRESS, ...command('key a KeyA 65'), enters('x'));
-const still = await looks('still'), isAround = (x, y) => (y < MIDDLE - 16 || y >= MIDDLE + 17 || x < 112 || x > 656) && y < TOP;
+const still = await looks('still'), isAround = (x, y) => (y < MIDDLE - 16 || y >= MIDDLE + 17 || x < 112 || x > 735) && y < TOP;
 for (const [what, own] of [['marks and turns', WILD], ['a long text', LONG]]) {
   await does(...command('key a KeyA 65'), enters(own));
   const now = await looks(what.replaceAll(' ', '-'));

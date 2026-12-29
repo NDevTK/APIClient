@@ -126,7 +126,18 @@ impl Server {
                 None
             }
             Question::Lists { now } => Some(self.lists(seconds(now))),
-            Question::Removes { site, drawn, now } => {
+            Question::Removes {
+                site: Some(site),
+                within: Some(within),
+                drawn,
+                now,
+            } => {
+                self.jar.clears(&site, &partition(&within));
+                Some(self.seals(key(&drawn), seconds(now)))
+            }
+            Question::Removes {
+                site, drawn, now, ..
+            } => {
                 self.jar.removes(site.as_deref());
                 self.locked
                     .retain(|of| site.is_some() && of.site() != site.as_ref());

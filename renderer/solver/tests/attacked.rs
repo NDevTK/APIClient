@@ -185,3 +185,69 @@ fn a_word_that_a_branch_chose_is_told_apart() {
     let theirs = explorer.attacked.iter().map(|run| run.record);
     assert_eq!(of(theirs.collect()), [["delete"]]);
 }
+
+/// The page works in tasks of its own and asks for forty things there, and each address says how many messages its listener had by then: as many
+/// are the steps to it that post one. Another may be posted each time that the page did twice the work.
+fn counts(work: u32, script: &str) {
+    let store = renderer_page::asked_store();
+    let names: Vec<String> = (0..40).map(|n| format!("n{n}")).collect();
+    let own = format!(
+        "const all = {names:?}; let heard = 0, is = false;
+            var works = () => {{ for (let i = 0; i < {work}; i++); }}, asks = n => {{ const of = all[n];
+                fetch('/theirs/' + of + (location.hash === '#' + of ? '/more' : '') + '?heard=' + heard); }};"
+    );
+    let markup = format!("<!doctype html><body><script>{own}{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(VISIT));
+    for _ in 0..2000 {
+        explorer.turn(20_000);
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    assert!(explorer.attacked.len() >= 40);
+    for run in &explorer.attacked {
+        let is_post = |step: &&Step| matches!(step, Step::Post { .. });
+        let posts = run.steps.iter().filter(is_post).count();
+        let is_so = run.sent.address.ends_with(&format!("?heard={posts}"));
+        assert!(is_so, "{run:?}");
+    }
+}
+
+#[test]
+fn a_message_that_waits_is_no_step() {
+    counts(
+        2000,
+        "onmessage = e => { heard++; if (e.data !== 'go' || is) return; is = true;
+            for (let n = 0; n < 40; n++) setTimeout(() => { works(); asks(n); }); };",
+    );
+}
+
+#[test]
+fn a_message_is_no_step_before_a_frame_heard_its_own() {
+    counts(
+        2000,
+        "const frame = document.createElement('iframe');
+            frame.srcdoc = `<script>onmessage = e => { parent.works(); parent.asks(e.data); }<\\/script>`;
+            document.body.append(frame);
+            onmessage = e => { heard++; if (e.data !== 'go' || is) return; is = true;
+                for (let n = 0; n < 40; n++) frame.contentWindow.postMessage(n, '*'); };",
+    );
+}
+
+#[test]
+fn a_message_that_comes_too_late_is_no_step() {
+    counts(
+        4000,
+        "onmessage = e => { heard++; }; for (let n = 0; n < 40; n++) setTimeout(works);
+            setTimeout(() => { onmessage = null; for (let n = 0; n < 40; n++) setTimeout(asks, 0, n); });",
+    );
+}
+
+#[test]
+fn a_message_of_which_nothing_is_read_is_a_step() {
+    counts(
+        2000,
+        "onmessage = () => { heard++; if (is) return; is = true;
+            for (let n = 0; n < 40; n++) setTimeout(() => { works(); asks(n); }); };",
+    );
+}

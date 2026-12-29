@@ -15,6 +15,8 @@ import { TOP, command } from './window_places.mjs';
 const args = hostArguments('window_zoom_native.mjs', ['chrome'], ' [--host <apiclient-host>] [--log <file>]');
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 const SIZE = [800, 520];
+/* How far a tick turns the wheel: three lines on Windows, where nobody set it otherwise. */
+const TICK = process.platform === 'win32' ? 100 : 120;
 
 /* Each step is a click or a turn of the wheel at a place of the window, by a tick, or a key, each with Ctrl or without. */
 const KEYS = { '=': [21, 'Equal', 187], '-': [20, 'Minus', 189], 0: [19, 'Digit0', 48] };
@@ -114,12 +116,12 @@ const ended = new Promise((r) => host.on('close', (code, signal) => r(signal ?? 
 const does = (...lines) => host.stdin.write(`${lines.join('\n')}\n`);
 const found = await goes(({ at, does: how, by, key, ctrl }) => {
   const [, code, number] = KEYS[key] ?? [], held = ctrl || code;
-  const act = code ? [`key ${key} ${code} ${number}`] : how === 'click' ? ['press', 'release'] : [`wheel 0 ${120 * by}`];
+  const act = code ? [`key ${key} ${code} ${number}`] : how === 'click' ? ['press', 'release'] : [`wheel 0 ${TICK * by}`];
   const all = [...act, 'wait 100'];
   // The wheel makes nothing larger on a Mac, by whichever key.
   does(...at ? [`move ${at[0]} ${TOP + at[1]}`, 'wait 100'] : [], ...held ? command(...all) : all);
 });
-host.kill('SIGTERM');
+host.stdin.end();
 const kill = killsLate(host, 20000);
 const code = await ended;
 clearTimeout(kill);

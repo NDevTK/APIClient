@@ -65,6 +65,17 @@ impl Key {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether it is of an address of this origin, in the pages of a top-level site.
+    fn is_of(&self, top_frame_site: &str, origin: &str) -> bool {
+        let (_, sites) = self.0.split_once("_dk_").expect("`new` wrote it");
+        let mut parts = sites.splitn(3, ' ');
+        let (top, url) = (parts.next(), parts.nth(1));
+        let top = top.map(|of| of.strip_prefix("s_").unwrap_or(of));
+        let top = top.map(|of| of.strip_prefix("cn_").unwrap_or(of));
+        let rest = url.and_then(|url| url.strip_prefix(origin));
+        top == Some(top_frame_site) && rest.is_some_and(|rest| rest.starts_with('/'))
+    }
 }
 
 /// A response the cache stores or answers with: its status and the text of that, whether it arrived over HTTP/1.1 or later, its
@@ -474,6 +485,14 @@ impl HttpCache {
     }
 
     /// A send whose reply never arrived (a network error): its key is released and the store is unchanged.
+    /// Clear Site Data §4.2.2 "Clear cache for origin": all goes that the pages of this site have of the origin, both serialized.
+    pub fn clears(&mut self, top_frame_site: &str, origin: &str) {
+        let is_its = |key: &Key| key.is_of(top_frame_site, origin);
+        self.entries.removes(is_its);
+        let written = self.writing.iter().filter(|key| is_its(key));
+        self.doomed.extend(written.cloned());
+    }
+
     pub fn abandon(&mut self, tx: Transaction) {
         if let Some(k) = tx.writes() {
             let held = self.writing.remove(k);

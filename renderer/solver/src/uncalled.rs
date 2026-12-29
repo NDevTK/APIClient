@@ -782,7 +782,7 @@ impl Explorer<'_> {
     /// The path calls it. What the page does with that is of a forced path. Whether it is there: a world that was made again has functions of its
     /// own.
     pub(crate) fn call(&mut self, here: &mut Here, called: &Called) -> bool {
-        let Some(of) = called.closure.found_in(&self.world) else {
+        let Some(of) = self.walks.find(&self.world, &called.closure) else {
             return false;
         };
         here.way.placed = self.world.now();

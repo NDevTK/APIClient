@@ -28,6 +28,7 @@ use crate::way::{Later, Mark, Way};
 use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
 use renderer_js::assumed::words;
+use renderer_js::closures::Walks;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::object::Row;
 use renderer_js::spot::is_of_code;
@@ -54,6 +55,26 @@ pub(crate) struct Waiting {
     pub(crate) others: Trail<(u32, u32)>,
     pub aim: Option<Aim>,
     pub rank: Rank,
+}
+
+/// The turn that a path is in, which goes on in as many calls of [`Explorer::turn`] as it rests in: see [`Work::rested`].
+/// Where it needs something of the machine's, as a font, all others wait with it: the next that asks finds it there, and no path may tell.
+#[derive(Default)]
+struct Begun {
+    /// The path, between two of them.
+    path: Option<Box<Waiting>>,
+    /// What is left of its work, and what it did.
+    left: u32,
+    spent: u64,
+    /// It rested in it.
+    is_on: bool,
+    /// It rests until something is heard: see [`Explorer::hears`].
+    is_outside: bool,
+    /// As [`Here`] has them.
+    brings: bool,
+    ticks: bool,
+    /// Where it was asked something.
+    asked: HashSet<Vec<(u32, u32)>>,
 }
 
 impl Waiting {
@@ -452,6 +473,7 @@ pub struct Explorer<'s> {
     pub(crate) store: &'s Store,
     pub(crate) pages: Pages<'s>,
     pub(crate) world: World,
+    pub(crate) walks: Walks,
     /// The empty world that stands where a path runs while none does.
     empty: Option<Root>,
     pub(crate) heap: Arc<Heap>,
@@ -465,6 +487,10 @@ pub struct Explorer<'s> {
     /// docs/scheduler-policy.md states: a script of it that never ends holds no other path.
     pub(crate) visit: Option<Box<Waiting>>,
     had_visit: bool,
+    begun: Begun,
+    /// Has what is made again wherever it is gone let go before each turn, which no record, no order of paths and no count of work may tell.
+    #[cfg(debug_assertions)]
+    pub forgets: bool,
     /// How many turns in a row it had.
     visits: u32,
     /// How many turns others had since, and how much work the visit had done when it last came to code or to a request that no path had.
@@ -593,9 +619,6 @@ impl<'s> Explorer<'s> {
         markup: Option<&str>,
         visit: &Visit<'_>,
     ) -> Explorer<'s> {
-        if !visit.is_plain {
-            store.asks_constants();
-        }
         let mut pages = Pages::new(store);
         let of = &mut pages.interpreter;
         (of.start, of.seed) = (
@@ -632,6 +655,7 @@ impl<'s> Explorer<'s> {
             store,
             pages,
             world,
+            walks: Walks::default(),
             empty: None,
             heap,
             beside: most / 8 * 3,
@@ -639,6 +663,9 @@ impl<'s> Explorer<'s> {
             first: Some(kept),
             visit: Some(first.into()),
             had_visit: false,
+            begun: Begun::default(),
+            #[cfg(debug_assertions)]
+            forgets: false,
             visits: 0,
             others: 0,
             brought: 0,
@@ -716,7 +743,8 @@ impl<'s> Explorer<'s> {
     pub fn hears(&mut self) -> bool {
         self.heard = self.heard.wrapping_add(1);
         let waiting = std::mem::take(&mut self.outside);
-        let is_heard = self.picture_hears() || !waiting.is_empty();
+        let waits = std::mem::take(&mut self.begun.is_outside);
+        let is_heard = self.picture_hears() || waits || !waiting.is_empty();
         for path in waiting {
             self.queues(path.into());
         }
@@ -776,7 +804,7 @@ impl<'s> Explorer<'s> {
 
     /// What the last turn cost, as units of work: what it did, and what each turn takes beside that.
     pub fn price(&self) -> u64 {
-        self.spent + BESIDE
+        self.spent + if self.begun.path.is_none() { BESIDE } else { 0 }
     }
 
     /// The visit heard this of other renderers, so many milliseconds after the page began: the windows that it reaches, and what they post.
@@ -816,7 +844,68 @@ impl<'s> Explorer<'s> {
             self.spent = 0;
             return Waits::Full;
         }
-        let mut work = Work::new(quantum);
+        if self.begun.is_outside {
+            self.spent = 0;
+            return Waits::Answers;
+        }
+        let next = match self.begun.path.take() {
+            Some(path) => Some(Turn::Of(Item::World(path))),
+            None => {
+                self.begun.left = quantum;
+                self.chooses()
+            }
+        };
+        let mut work = Work::new(self.begun.left);
+        match next {
+            None | Some(Turn::Visitor) => {}
+            Some(Turn::Of(Item::Side(_))) => unreachable!("it was opened"),
+            Some(Turn::Of(Item::World(waiting)))
+                if waiting.stand.way.is_replaced(self.marked)
+                    || self.is_done(waiting.aim.as_ref()) => {}
+            Some(Turn::Of(Item::Seek(seek)))
+                if seek.of.is_replaced(self.marked) || self.is_done(Some(&seek.aim)) => {}
+            Some(Turn::Of(Item::World(waiting))) => self.run(waiting, &mut work),
+            Some(Turn::Of(Item::Seek(seek))) => self.search(seek, &mut work),
+            Some(Turn::Of(Item::Attack(attack))) => self.seek_attack(*attack),
+            Some(Turn::Call) => {
+                if let Some(path) = self.calls_next() {
+                    self.run(path, &mut work);
+                }
+            }
+        }
+        self.spent = work.charged();
+        self.checks_walks();
+        self.listens.extend(self.pages.listens());
+        if self.begun.path.is_some() {
+            return Waits::New;
+        }
+        let spent = std::mem::take(&mut self.begun).spent + self.spent;
+        let asked = std::mem::take(&mut self.asked_new);
+        if !self.had_visit {
+            self.queue.charge(spent + BESIDE, asked);
+        } else if let Some(had) = &mut self.idles {
+            *had += spent + BESIDE;
+        }
+        if let Some(waits) = self.person_waits() {
+            return waits;
+        }
+        match (self.queue.acts(), self.again.front()) {
+            _ if self.visit.is_some() || self.kept.waits() || !self.composing.is_empty() => {
+                Waits::New
+            }
+            // The first act of a path is as much a part of the page as its scripts are.
+            (Some(..2), _) => Waits::New,
+            (Some(acts), _) => Waits::Acts(acts - 1),
+            _ if self.awaits() || !self.outside.is_empty() => {
+                self.goes_on_at().map_or(Waits::Answers, Waits::Time)
+            }
+            (None, Some(seek)) => Waits::Again(seek.aim.led),
+            (None, None) => Waits::Nothing,
+        }
+    }
+
+    /// Who has the next turn.
+    fn chooses(&mut self) -> Option<Turn> {
         let is_due = match self.idles {
             _ if !self.has_stood => self.visits < BEFORE_IT_STANDS,
             // The longer it brought nothing new, by the work that it did until then, the more turns the others have for one of it.
@@ -848,52 +937,10 @@ impl<'s> Explorer<'s> {
             Some(Turn::Visitor) => self.kept.take().map(Item::World).map(Turn::Of),
             next => next,
         };
-        let next = match next {
+        match next {
             Some(Turn::Of(Item::Side(side))) if side.from.is_replaced(self.marked) => None,
             Some(Turn::Of(Item::Side(side))) => self.opens(*side).map(Turn::Of),
             next => next,
-        };
-        match next {
-            None | Some(Turn::Visitor) => {}
-            Some(Turn::Of(Item::Side(_))) => unreachable!("it was opened"),
-            Some(Turn::Of(Item::World(waiting)))
-                if waiting.stand.way.is_replaced(self.marked)
-                    || self.is_done(waiting.aim.as_ref()) => {}
-            Some(Turn::Of(Item::Seek(seek)))
-                if seek.of.is_replaced(self.marked) || self.is_done(Some(&seek.aim)) => {}
-            Some(Turn::Of(Item::World(waiting))) => self.run(waiting, &mut work),
-            Some(Turn::Of(Item::Seek(seek))) => self.search(seek, &mut work),
-            Some(Turn::Of(Item::Attack(attack))) => self.seek_attack(*attack),
-            Some(Turn::Call) => {
-                if let Some(path) = self.calls_next() {
-                    self.run(path, &mut work);
-                }
-            }
-        }
-        self.spent = work.charged();
-        let asked = std::mem::take(&mut self.asked_new);
-        self.checks_walks();
-        if !self.had_visit {
-            self.queue.charge(self.price(), asked);
-        } else if let Some(had) = &mut self.idles {
-            *had += self.spent + BESIDE;
-        }
-        self.listens.extend(self.pages.listens());
-        if let Some(waits) = self.person_waits() {
-            return waits;
-        }
-        match (self.queue.acts(), self.again.front()) {
-            _ if self.visit.is_some() || self.kept.waits() || !self.composing.is_empty() => {
-                Waits::New
-            }
-            // The first act of a path is as much a part of the page as its scripts are.
-            (Some(..2), _) => Waits::New,
-            (Some(acts), _) => Waits::Acts(acts - 1),
-            _ if self.awaits() || !self.outside.is_empty() => {
-                self.goes_on_at().map_or(Waits::Answers, Waits::Time)
-            }
-            (None, Some(seek)) => Waits::Again(seek.aim.led),
-            (None, None) => Waits::Nothing,
         }
     }
 
@@ -1261,7 +1308,11 @@ impl<'s> Explorer<'s> {
                         Next::Lost => true,
                         Next::Nothing => {
                             here.way.stood += 1;
-                            matches!(self.waits(&mut here, time), Then::Rests(..))
+                            // A path with a call ends where that is over, as it does where it goes on by itself.
+                            let has_more = self.is_behind_call(&mut here);
+                            let time = time.filter(|_| has_more.is_none());
+                            has_more == Some(false)
+                                || matches!(self.waits(&mut here, time), Then::Rests(..))
                         }
                     };
                     if is_lost {
@@ -1326,8 +1377,9 @@ impl<'s> Explorer<'s> {
             others,
             aim,
             rank: Rank::default(),
-            brings: false,
-            ticks: false,
+            brings: self.begun.brings,
+            ticks: self.begun.ticks,
+            before: self.begun.spent,
             looked: 0,
         }
     }
@@ -1358,7 +1410,51 @@ impl<'s> Explorer<'s> {
         }
     }
 
-    fn rested(root: Root, here: Here, work: &Work) -> Box<Waiting> {
+    /// Whether the order of the paths says when it has a turn. The person's visit is alone, and what it is asked to do again goes before all.
+    fn is_ranked(&self, here: &Here) -> bool {
+        self.person.is_none() && here.way.composing.of.is_none()
+    }
+
+    /// The turn goes on where the path stands, with what is `left` of it.
+    fn goes_on_in(
+        &mut self,
+        mut here: Here,
+        asked: HashSet<Vec<(u32, u32)>>,
+        (left, is_outside): (u32, bool),
+        work: &Work,
+    ) {
+        here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
+        self.assumes(&mut here);
+        let root = self.leave();
+        self.begun = Begun {
+            left,
+            is_on: true,
+            is_outside,
+            spent: here.before + work.charged(),
+            brings: here.brings,
+            ticks: here.ticks,
+            asked,
+            path: Some(Self::parted(root, here, work)),
+        };
+    }
+
+    /// The turn is over.
+    fn rested(root: Root, mut here: Here, work: &Work) -> Box<Waiting> {
+        let (way, rank) = (&here.way, &mut here.rank);
+        rank.had_turn(here.brings, here.ticks);
+        rank.goes_on = way.acting != Acting::Over;
+        // One that is led to an arm is there for that until it came.
+        if here.aim.is_none() {
+            rank.asked = way.questions();
+        }
+        if let Some(visitor) = &mut rank.visitors {
+            visitor.goes_on(here.before + work.charged() + BESIDE, here.brings);
+        }
+        Self::parted(root, here, work)
+    }
+
+    /// The path as it stands behind this work.
+    fn parted(root: Root, here: Here, work: &Work) -> Box<Waiting> {
         let Here {
             way,
             replay,
@@ -1366,22 +1462,10 @@ impl<'s> Explorer<'s> {
             from,
             others,
             aim,
-            mut rank,
-            brings,
-            ticks,
+            rank,
             ..
         } = here;
-        rank.had_turn(brings, ticks);
-        // What a turn made that charged nothing was derived for it, and it asked for that to go on.
-        rank.goes_on = way.acting != Acting::Over || work.charged() == 0;
-        // One that is led to an arm is there for that until it came.
-        if aim.is_none() {
-            rank.asked = way.questions();
-        }
         let done = work.charged();
-        if let Some(visitor) = &mut rank.visitors {
-            visitor.goes_on(done + BESIDE, brings);
-        }
         let replay = replay.filter(|replay| !replay.is_there(&way));
         let owed = match replay {
             Some(_) => owed + done,
@@ -1435,10 +1519,14 @@ impl<'s> Explorer<'s> {
         } = *waiting;
         let mut here = self.stand(stand, from, others, aim);
         here.rank = rank;
+        let mut asked = std::mem::take(&mut self.begun.asked);
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
+        #[cfg(debug_assertions)]
+        if self.forgets && !self.begun.is_on {
+            self.pages.lets_go(&mut self.world);
+        }
         let mut gap = None;
         let mut counted = 0;
-        let mut asked = HashSet::new();
         // The first turn of a call of a function is as long as any: it is there for what the function asks for.
         let is_call = here.way.called().is_some() && here.way.acts.is_empty();
         let thrown = loop {
@@ -1492,6 +1580,9 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Quantum | Rest::Script(Script::Quantum) => {
+                    if let Some(left) = work.rested().filter(|_| self.is_ranked(&here)) {
+                        return self.goes_on_in(here, asked, (left, false), work);
+                    }
                     if here.way.called().is_none() {
                         // Who is in a function that is not new was in those around it before.
                         let calls = interpret::calls(&self.world.mem, &self.world.stack);
@@ -1504,6 +1595,12 @@ impl<'s> Explorer<'s> {
                     self.assumes(&mut here);
                     let root = self.leave();
                     return self.rest(root, here, work);
+                }
+                Rest::Script(Script::Outside) if self.is_ranked(&here) => {
+                    // It may have come since it saw what it needs.
+                    let is_heard = std::mem::replace(&mut here.way.heard, self.heard) != self.heard;
+                    let left = u32::try_from(work.left()).unwrap_or(0).max(1);
+                    return self.goes_on_in(here, asked, (left, !is_heard), work);
                 }
                 Rest::Script(Script::Outside) => {
                     here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
@@ -2388,6 +2485,8 @@ pub(crate) struct Here {
     pub(crate) brings: bool,
     /// Whether it went on by its own clock in this turn, or had the answer to a request that it had made before.
     ticks: bool,
+    /// The work of its turn before it rested in it.
+    before: u64,
     /// How many tasks have to have begun until it is looked at again whether somebody may do something.
     pub(crate) looked: u32,
 }

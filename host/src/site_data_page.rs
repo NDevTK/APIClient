@@ -1,5 +1,5 @@
-//! What the sites keep in the profile, in a tab: their cookies, their local storage and their caches, one row for each site, with "Remove" for all
-//! three (own_list.rs). It says how all that the profile keeps of the person is kept from who has the files.
+//! What the sites keep in the profile, in a tab: their cookies, their local storage, their caches and their service workers, one row for each site, with
+//! "Remove" for all of that (own_list.rs). It says how all that the profile keeps of the person is kept from who has the files.
 //!
 //! Residual. Not covered: a site that is locked is shown as such, and not unlocked from here. The next diff builds: the password of a locked site.
 //! Absence shows as: a site with the words "locked" of which nothing else is said.
@@ -13,6 +13,7 @@ use url::Url;
 
 use crate::own_list::{Given, MARK, OwnList, Turned, ago};
 use crate::own_page::Plain;
+use crate::removal;
 use crate::site;
 use crate::site_store::Listed;
 
@@ -26,6 +27,24 @@ struct Row {
     bytes: u64,
     /// In seconds since 1970.
     used: u64,
+}
+
+impl Row {
+    /// What there is of it, in words.
+    fn has(&self) -> String {
+        let mut has = Vec::new();
+        if self.is_locked {
+            has.push("locked".to_owned());
+        }
+        if self.cookies > 0 {
+            let more = if self.cookies == 1 { "" } else { "s" };
+            has.push(format!("{} cookie{more}", self.cookies));
+        }
+        if self.bytes > 0 {
+            has.push(format!("{} stored", size(self.bytes)));
+        }
+        has.join(", ")
+    }
 }
 
 /// What the three stores have, by site.
@@ -83,6 +102,13 @@ impl SiteData {
         }
         data
     }
+
+    /// What the site of this host keeps, in words, which are empty for nothing. None where a store could not say.
+    pub fn of_site(&self, host: &str) -> Option<String> {
+        let is_whole = self.how.troubles.is_empty() && !self.how.has_unopened;
+        let row = self.sites.get(host).map(Row::has);
+        row.or(is_whole.then(String::new))
+    }
 }
 
 fn size(bytes: u64) -> String {
@@ -97,10 +123,10 @@ fn size(bytes: u64) -> String {
 fn how(kept: Kept) -> &'static str {
     match kept {
         Kept::By(Keeper::System) if cfg!(target_os = "macos") => {
-            "What sites keep here, their cookies, their local storage and their caches, is sealed with a key that your Keychain keeps for you, and so are the pages that you visited, the tabs of the last session and what you set for sites. A copy of the browser's files signs nobody in. A program that you run can still ask the Keychain for the key, and a script in a site's own page still reads what that site keeps. After each update of this browser macOS asks you once more whether it may have the key, because the download has no signature by which macOS would know it again."
+            "What sites keep here, their cookies, their local storage, their caches and their service workers, is sealed with a key that your Keychain keeps for you, and so are the pages that you visited, the tabs of the last session and what you set for sites. A copy of the browser's files signs nobody in. A program that you run can still ask the Keychain for the key, and a script in a site's own page still reads what that site keeps. After each update of this browser macOS asks you once more whether it may have the key, because the download has no signature by which macOS would know it again."
         }
         Kept::By(Keeper::System) => {
-            "What sites keep here, their cookies, their local storage and their caches, is sealed with a key that your system keeps for you, and so are the pages that you visited, the tabs of the last session and what you set for sites. A copy of the browser's files signs nobody in. A program that you run can still ask your system for the key, and a script in a site's own page still reads what that site keeps."
+            "What sites keep here, their cookies, their local storage, their caches and their service workers, is sealed with a key that your system keeps for you, and so are the pages that you visited, the tabs of the last session and what you set for sites. A copy of the browser's files signs nobody in. A program that you run can still ask your system for the key, and a script in a site's own page still reads what that site keeps."
         }
         Kept::By(Keeper::File) => {
             "What sites keep here is sealed, and so are the pages that you visited, the tabs of the last session and what you set for sites, but this system has no keyring that would keep the key to it, so it is a file beside it. Whoever can read your files, a program that you run as well, can sign in as you."
@@ -111,7 +137,13 @@ fn how(kept: Kept) -> &'static str {
     }
 }
 
-pub fn body(data: &SiteData, Turned { is_asking, .. }: Turned, now: u64) -> Given {
+/// `asks`: whether the row of a site does, as `removal` has it. Beside that one the whole page takes it back.
+pub fn body(
+    data: &SiteData,
+    Turned { is_asking, .. }: Turned,
+    asks: impl Fn(&str) -> bool,
+    now: u64,
+) -> Given {
     let mut all: Vec<_> = data.sites.iter().collect();
     all.sort_by_key(|(_, row)| std::cmp::Reverse(row.used));
     let mut body = OwnList::SiteData.head();
@@ -141,25 +173,21 @@ pub fn body(data: &SiteData, Turned { is_asking, .. }: Turned, now: u64) -> Give
     }
     all.truncate(MOST);
     for (at, (site, row)) in all.iter().enumerate() {
-        let mut has = Vec::new();
-        if row.is_locked {
-            has.push("locked".to_owned());
-        }
-        if row.cookies > 0 {
-            let more = if row.cookies == 1 { "" } else { "s" };
-            has.push(format!("{} cookie{more}", row.cookies));
-        }
-        if row.bytes > 0 {
-            has.push(format!("{} stored", size(row.bytes)));
-        }
         let used = match row.used {
             0 => String::new(),
             used => ago(now.saturating_sub(used)),
         };
+        let (class, says, around) = match asks(site) {
+            true => (
+                "row asked",
+                removal::QUESTION.to_owned(),
+                format!("<a class=beside tabindex=-1 href='#{MARK}-keep'></a>"),
+            ),
+            false => ("row", row.has(), String::new()),
+        };
         body.push_str(&format!(
-            "<div class=row><i>{used}</i><span class=page><b>{}</b><span>{}</span></span><a class=gone href='#{MARK}-no{at}'>Remove</a></div>",
+            "{around}<div class='{class}'><i>{used}</i><span class=page><b>{}</b><span>{says}</span></span><a class=gone href='#{MARK}-no{at}'>Remove</a></div>",
             Plain(site),
-            has.join(", "),
         ));
     }
     if count > MOST {
@@ -188,6 +216,7 @@ mod tests {
                 first: 0,
                 is_asking,
             },
+            |_| false,
             now,
         )
     }

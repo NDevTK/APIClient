@@ -1,9 +1,9 @@
 //! Which forms of an endpoint's request the page asks for by itself, and so which of its records an attacker alone brings about
 //! (docs/spec/tool-output.md). It is judged over the records of one page's origin, whichever of them was stated first.
 //!
-//! Residual: that a number is another than the page's own makes no other form, since a count or a clock gives those too and a record does not say
-//! of one that a branch chose it. The next diff has the solver tell a literal's own value from a computed one. Until then a request that a page
-//! sends with `"role": 1` by itself, and with `2` for an attacker, has no label.
+//! Residual: that a number or a boolean is another than the page's own makes no other form, since a count, a clock or a comparison gives those too
+//! and a record does not say of one that a branch chose it. The next diff has the solver tell a literal's own value from a computed one. Until
+//! then a request that a page sends with `"dryRun": true` by itself, and with `false` for an attacker, has no label.
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -20,8 +20,8 @@ enum Part {
     Has(Way),
     /// An attacker's input decides what stands there.
     Decided(Way),
-    /// This text stands there. Of a request that an attacker brings about it is told only of a boolean and where the page's code has the text as a
-    /// constant: one of its branches chose it, and no clock, chance or address made it.
+    /// This text stands there. Of a request that an attacker brings about it is told only where the page's code has the text as a constant: one of
+    /// its branches chose it, and no clock, chance or address made it.
     Says(Way, String),
 }
 
@@ -96,10 +96,7 @@ impl Parts<'_> {
         mut of: impl Iterator<Item = &'u Unknown>,
     ) {
         let counts = |text: &String| match &self.constants {
-            Some(constants) => {
-                let is_word = constants.contains(&text[..]) && text.parse::<f64>().is_err();
-                is_word || matches!(&text[..], "true" | "false")
-            }
+            Some(constants) => constants.contains(&text[..]) && text.parse::<f64>().is_err(),
             None => true,
         };
         if let Some(text) = text.filter(counts) {
@@ -123,7 +120,7 @@ impl Parts<'_> {
 
     fn leaf(&mut self, way: Way, kind: LeafKind, spans: &[Span]) {
         let unknowns = || spans.iter().filter_map(|of| of.unknown.as_ref());
-        let is_text = !matches!(kind, LeafKind::Null | LeafKind::Number);
+        let is_text = !matches!(kind, LeafKind::Boolean | LeafKind::Null | LeafKind::Number);
         let is_known = is_text && unknowns().next().is_none() || self.constants.is_none();
         let text: Option<String> = spans.iter().map(|of| of.text.as_deref()).collect();
         self.field(way, text.filter(|_| is_known), unknowns());

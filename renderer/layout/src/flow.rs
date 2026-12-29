@@ -1743,6 +1743,10 @@ impl Layouter {
     }
 
     /// css-sizing-3 §5.2: how wide a box is with its margins to one that measures what is in it, or none where that is found first.
+    ///
+    /// Residual. Not covered: a picture whose height is a share of a grid item that is stretched, by which Chrome 159 measures the item again
+    /// once its row is known. The next diff builds: a second measure of an item with the height of its row. Absence shows as: a centred item
+    /// that is wider than the picture in it with `height: 50%`.
     pub(crate) fn contribution(
         &self,
         waits: &mut Vec<Frame>,
@@ -1770,7 +1774,7 @@ impl Layouter {
             (Some(width), _) => [width; 2],
             (None, Content::Replaced(natural, _)) => {
                 let space = Space::open(zero);
-                let [width, _] = replaced_size(style, *natural, space, &edges);
+                let [width, _] = replaced_size(style, *natural, (space, None), &edges);
                 [width; 2]
             }
             _ => {
@@ -1795,7 +1799,7 @@ impl Layouter {
         let is_share = |size: &Size| matches!(size, Size::Of(length) if length.asks());
         let is_share = is_share(&style.size[0]) || is_share(&style.most[0]);
         let own = match is_share && matches!(node.content, Content::Replaced(..)) {
-            true => [zero, own[1]],
+            true => [across, own[1]],
             false => own,
         };
         let ends = [&style.least[0], &style.most[0]].map(fixed);
@@ -1836,11 +1840,13 @@ pub(crate) fn said_height(
     Some(bordered(style, length, edges[TOP] + edges[BOTTOM]))
 }
 
-/// CSS 2 §10.3.2 and §10.6.2, and §10.4 for the least and the greatest: the border box of what shows something of its own.
+/// CSS 2 §10.3.2 and §10.6.2, and §10.4 for the least and the greatest: the border box of what shows something of its own. `width`: what
+/// shares are of, or none for a box around it that goes by what this gives. css-sizing-3 §5.2.1 Intrinsic Contributions of Percentage-Sized
+/// Boxes: they say nothing there.
 pub(crate) fn replaced_size(
     style: &BoxStyle,
     natural: Natural,
-    space: Space,
+    (space, width): (Space, Option<LayoutUnit>),
     edges: &Sides<LayoutUnit>,
 ) -> Point {
     let natural = match style.contained {
@@ -1854,11 +1860,11 @@ pub(crate) fn replaced_size(
     let around = [edges[LEFT] + edges[RIGHT], edges[TOP] + edges[BOTTOM]];
     let inner = |size: LayoutUnit, axis: usize| (size - around[axis]).or_zero();
     let across = |size: &Size| match size {
-        Size::Of(length) => Some(inner(
-            bordered(style, length.get(space.width), around[0]),
-            0,
-        )),
-        Size::Stretch => Some(inner(space.width, 0)),
+        Size::Of(length) => {
+            let of = width.or((!length.asks()).then_some(LayoutUnit::ZERO))?;
+            Some(inner(bordered(style, length.get(of), around[0]), 0))
+        }
+        Size::Stretch => Some(inner(width?, 0)),
         _ => None,
     };
     let down = |size: &Size| said_height(style, size, space, edges).map(|height| inner(height, 1));
@@ -1901,8 +1907,9 @@ pub(crate) fn replaced_size(
             [within(width.unwrap_or(style.unsaid(0)), 0), height]
         }
         [None, None] => {
-            // CSS 2 §10.3.2: one that has a form and no size is as wide as a block would be.
-            let fills = natural.ratio.is_some() && natural.size == [None; 2];
+            // CSS 2 §10.3.2: one that has a form and no size is as wide as a block would be. In Chrome 159 one whose share says nothing is not.
+            let is_auto = !matches!(style.size[0], Size::Of(_));
+            let fills = is_auto && natural.ratio.is_some() && natural.size == [None; 2];
             let margins = margin(style, LEFT, space.width) + margin(style, RIGHT, space.width);
             let width = match fills {
                 true => (space.width - margins - around[0]).or_zero(),
@@ -1932,7 +1939,7 @@ pub(crate) fn replaced_size(
 
 fn replaced(natural: Natural, space: Space, state: &State) -> Fragment {
     let style: &BoxStyle = &state.style;
-    let size = replaced_size(style, natural, space, &state.edges);
+    let size = replaced_size(style, natural, (space, Some(space.width)), &state.edges);
     Fragment {
         size,
         parts: Parts::Blocks(Vec::new()),

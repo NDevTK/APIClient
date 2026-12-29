@@ -149,6 +149,8 @@ pub enum Act {
     EndsLine(Option<u32>),
     /// Acts in the bar that finds words.
     Find(find_bar::Part),
+    /// None: the press is on nothing of the browser's own, over which a dialog stands.
+    Beside,
     /// Answers the dialog over the page, by OK or not.
     Answers(bool),
     /// The person writes into this one of its fields.
@@ -625,9 +627,9 @@ mod tests {
         let [first, second] = [0, 1].map(|at: usize| shown.tabs[at].id);
         let strip = |x: f64| screen.at((x, 20.0));
         assert_eq!(strip(20.0), Some(Act::Tab(first)));
-        assert_eq!(strip(254.0), Some(Act::CloseTab(first)));
+        assert_eq!(strip(228.0), Some(Act::CloseTab(first)));
         assert_eq!(strip(300.0), Some(Act::Tab(second)));
-        assert_eq!(strip(545.0), Some(Act::NewTab));
+        assert_eq!(strip(502.0), Some(Act::NewTab));
         for nothing in [(800.0, 20.0), (40.0, 300.0), (-1.0, 58.0)] {
             assert_eq!(screen.at(nothing), None);
         }

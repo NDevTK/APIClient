@@ -1,26 +1,37 @@
-//! HTML §8.4.1 Opening the input stream, §8.4.2 Closing the input stream and §8.4.3 document.write(), of the page's document. Who runs
-//! the page has its parser, so what these do to that is asked of it by the names of `Machine::Host`.
+//! HTML §8.4.1 Opening the input stream, §8.4.2 Closing the input stream and §8.4.3 document.write(). Who runs the page has the parser of
+//! each document that a window shows, so what these do to that is asked of it by the names of `Machine::Host`. One that no window shows, as one of
+//! DOMImplementation, has the parser that a script makes for it in its own keeping (`writes_apart`): nothing in it runs and nobody hears of its end.
 //!
-//! Residual: a document that is not the page's, as one of DOMImplementation, has no parser to write to. The diff that gives frames
-//! their documents gives a parser to every one; until then a script that writes into such a document ends there.
+//! Residual. Not covered: a document that a window shows, by the members of another window's realm. The next diff builds: the same in the realm of
+//! that window. Absence shows as: `Document.prototype.write.call(frame.contentDocument, text)`, which ends the script.
 
+use crate::event;
 use crate::exception;
 use crate::given::Given;
+use crate::markup;
 use crate::member::{Built, does, steps, web};
+use crate::platform;
+use crate::script;
 use crate::target;
 use crate::tasks::{self, Ready};
 use crate::tree;
 use crate::window;
-use renderer_dom::Tree;
 use renderer_dom::node::{self, Node, flag};
-use renderer_heap::{Mem, Ref, Value};
+use renderer_dom::{Tree, observe};
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_html::{Parser, Rest, Start};
+use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{B, Machine, Next, OWN, Step, operands};
+use renderer_js::machine::{A, B, Machine, Next, OWN, Step, operands};
+use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
 
-const OTHER: &str = "document.write() of a document without a parser";
+const OTHER: &str = "document.write() of a document of another realm's window";
+
+/// Under which a document that no window shows has the parser that waits for what scripts write into it, or behind the end of that its `Ready`.
+const PARSER: &str = "parser";
 
 /// What became of the parser that `document.open()` made, as the page's `Loop` has it. Who runs the page sets the last.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,7 +83,9 @@ fn write(call: &mut Call<'_, '_>, end: &str) -> Result<Value, Stop> {
     if let Some(why) = refused(call.interpreter, call.mem, call.this_node(), "write") {
         return Err(exception::throw(call, "InvalidStateError", &why));
     }
-    if call.this_node() != window::document(call.interpreter, call.mem) {
+    let r = call.this_node();
+    let is_shown = r == window::document(call.interpreter, call.mem);
+    if !is_shown && window::showing(call.mem, r).is_some() {
         return Err(Stop::Gap(OTHER));
     }
     let store: &Store = call.interpreter.store;
@@ -81,6 +94,10 @@ fn write(call: &mut Call<'_, '_>, end: &str) -> Result<Value, Stop> {
         whole = call.join(whole, call.given(i))?;
     }
     let whole = call.join(whole, Value::name(store.name(end).0))?;
+    if !is_shown {
+        let given = operands([Value::object(r), whole]);
+        return Err(Stop::Run(web(store).writes_apart, given));
+    }
     let given = operands([Value::name(Name::WRITE.0), whole]);
     Err(Stop::Run(Machine::Host, given))
 }
@@ -103,7 +120,14 @@ fn refused(
 
 /// `document.open()`: with three arguments it is that of the window.
 fn open(s: &mut Step<'_, '_>) -> Next {
+    let r = s.this_node();
+    let is_shown = r == window::document(s.interpreter, s.mem);
+    let is_apart = !is_shown && window::showing(s.mem, r).is_none();
     if s.given(2) != Value::HOLE {
+        if is_apart {
+            let why = "The document has no window associated.";
+            return exception::next(s, "InvalidAccessError", why);
+        }
         return crate::history::open(s);
     }
     if s.stage() != 0 {
@@ -112,7 +136,11 @@ fn open(s: &mut Step<'_, '_>) -> Next {
     if let Some(why) = refused(s.interpreter, s.mem, s.this_node(), "open") {
         return exception::next(s, "InvalidStateError", &why);
     }
-    if s.this_node() != window::document(s.interpreter, s.mem) {
+    if is_apart {
+        opens_apart(s.interpreter, s.mem, r);
+        return Next::Return(Value::object(r));
+    }
+    if !is_shown {
         return Next::Gap(OTHER);
     }
     let name = Value::name(s.interpreter.store.name(OPENS).0);
@@ -121,26 +149,129 @@ fn open(s: &mut Step<'_, '_>) -> Next {
 
 /// The "document open steps" but for the parser: nothing hears of the document or its window any more, and it is empty.
 pub fn empty(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let window = window::window(interpreter, mem);
-    let document = mem.get(window).document;
+    let document = window::document(interpreter, mem);
+    empties(interpreter, mem, document);
+    let global = interpreter.intrinsic(mem, Intrinsic::Global);
+    target::erase(interpreter, mem, global);
+    let all = tasks::of(interpreter, mem);
+    mem.edit(all).is_opened();
+}
+
+fn empties(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) {
     let mut at = Some(document);
     while let Some(r) = at {
         target::erase(interpreter, mem, r);
         at = node::after(mem, document, r).map(|found| found.0);
     }
-    let global = interpreter.intrinsic(mem, Intrinsic::Global);
-    target::erase(interpreter, mem, global);
     node::children_leave(mem, document);
+    let mut gone: List<Value> = List::default();
     while let Some(first) = mem.get(document).first().some() {
         tree::leaves(interpreter.store, mem, first);
         node::unlink_told(mem, first);
+        gone = gone.push(mem, Value::object(first));
+    }
+    if observe::is_on(mem, document) {
+        let gone = Row::of(mem, gone);
+        observe::tree(mem, document, [Ref::NONE, gone], [Ref::NONE; 2]);
     }
     node::Changes::note(mem, document);
     for quirks in [flag::QUIRKS, flag::LIMITED_QUIRKS] {
         mem.edit(document).set_flag(quirks, false);
     }
-    let all = tasks::of(interpreter, mem);
-    mem.edit(all).is_opened();
+}
+
+/// HTML §3.1.5 "current document readiness" of a document that no window shows, and the parser of one that a script opened and has not closed.
+pub fn apart(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+) -> (Ready, Option<Ref<Parser>>) {
+    let name = platform::own_name(interpreter.store, PARSER);
+    let kept = interpreter.own_name(mem, document, name);
+    let kept = kept.map_or(Value::int(Ready::Complete as i32), |kept| kept.value);
+    match kept.as_handle::<{ tag::STATE }, Parser>() {
+        Some(parser) => (Ready::Loading, Some(parser)),
+        None if kept == Value::int(Ready::Interactive as i32) => (Ready::Interactive, None),
+        None => (Ready::Complete, None),
+    }
+}
+
+/// The "document open steps" of a document that no window shows.
+fn opens_apart(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+) -> Ref<Parser> {
+    empties(interpreter, mem, document);
+    let start = Start {
+        document,
+        scripting: false,
+        keeps_mode: false,
+        shadow_roots: false,
+        is_inert: false,
+    };
+    let parser = Parser::new(mem, start);
+    let name = platform::own_name(interpreter.store, PARSER);
+    let kept = Value::handle::<{ tag::STATE }, _>(parser);
+    platform::keep(interpreter, mem, document, name, kept);
+    parser
+}
+
+/// The document in `A`, which no window shows, reads the text in `B`, or to its end where there is none. What hears of the end does so before
+/// this returns, as in Chrome 159, of which none is a load event.
+pub fn writes_apart(s: &mut Step<'_, '_>) -> Next {
+    const INTERACTIVE: i32 = 2;
+    const LOADED: i32 = 3;
+    const COMPLETE: i32 = 4;
+    let (document, text) = (node::of_value(s.at(A)), s.at(B));
+    let (ready, parser) = apart(s.interpreter, s.mem, document);
+    let fire = |s: &mut Step<'_, '_>, kind, flags, then| {
+        let new = event::create(s.interpreter, s.mem, Home::Event, kind, flags, &[]);
+        let given = [Value::object(new), s.at(A), Value::int(0)];
+        s.run(web(s.interpreter.store).dispatch, given, OWN, then)
+    };
+    let becomes = |s: &mut Step<'_, '_>, ready: Ready, then| {
+        let name = platform::own_name(s.interpreter.store, PARSER);
+        let ready = Value::int(ready as i32);
+        platform::keep(s.interpreter, s.mem, document, name, ready);
+        fire(s, "readystatechange", 0, then)
+    };
+    match s.stage() {
+        0 | 1 => {}
+        // One that heard of the end opened the document once more.
+        _ if ready != Ready::Interactive => return Next::Return(Value::UNDEFINED),
+        INTERACTIVE => return fire(s, "DOMContentLoaded", event::flag::BUBBLES, LOADED),
+        _ => return becomes(s, Ready::Complete, COMPLETE),
+    }
+    if s.stage() == 0 {
+        let parser = match parser {
+            Some(parser) => parser,
+            None if text == Value::HOLE => return Next::Return(Value::UNDEFINED),
+            None => opens_apart(s.interpreter, s.mem, document),
+        };
+        match text {
+            Value::HOLE => Parser::close(s.mem, parser),
+            text => Parser::feed(s.mem, parser, text),
+        }
+        s.enter(1);
+        return Next::More;
+    }
+    let parser = parser.expect("made in the first stage");
+    let store = s.interpreter.store;
+    let rest = markup::html(s.interpreter).parse(store, s.mem, parser, s.work);
+    // Its images are asked for by nobody: the document is not shown.
+    drop(Parser::take_made(s.mem, parser));
+    match rest {
+        Rest::Input => Next::Return(Value::UNDEFINED),
+        Rest::Done => becomes(s, Ready::Interactive, INTERACTIVE),
+        Rest::Script(r) => {
+            script::passes(store, s.mem, r);
+            Parser::script_ran(s.mem, parser);
+            Next::More
+        }
+        Rest::Quantum | Rest::Full => Next::More,
+        Rest::Custom => unreachable!("nothing is defined for its document"),
+    }
 }
 
 /// `document.close()`: the parser that a script made reads to its end, and what the end brings comes before this returns where nothing
@@ -165,7 +296,11 @@ fn close(s: &mut Step<'_, '_>) -> Next {
     }
     match s.stage() {
         0 if s.this_node() != window::document(s.interpreter, s.mem) => {
-            Next::Return(Value::UNDEFINED)
+            let r = s.this_node();
+            if window::showing(s.mem, r).is_some() {
+                return Next::Gap(OTHER);
+            }
+            s.run_last(web(store).writes_apart, [Value::object(r)])
         }
         0 if opened != Opened::Waits as u16 => Next::Return(Value::UNDEFINED),
         0 => {

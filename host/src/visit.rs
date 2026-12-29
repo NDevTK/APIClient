@@ -1,8 +1,9 @@
 //! The person's visit of an address: the request that asks for its document, and what came of it.
 
-use apiclient_messages::Credentials;
+use apiclient_messages::service_workers::Registration;
 use apiclient_messages::timing::Timing;
 use apiclient_messages::visit::NavigationType;
+use apiclient_messages::{Credentials, Redirect};
 use apiclient_net::Header;
 use apiclient_net_stack::json_object;
 use std::sync::Arc;
@@ -22,8 +23,8 @@ use url::Url;
 use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch::{
-    DocumentRecord, FetchRequest, Outcome, Response, UNASKED_REDIRECT, address_of, get,
-    is_attachment, isomorphic, origin_of_url, stated_policy,
+    DocumentRecord, FetchId, FetchRequest, Held, Outcome, Response, UNASKED_REDIRECT, address_of,
+    get, is_attachment, isomorphic, origin_of_url, stated_policy,
 };
 use crate::isolation::{Stopped, Travels, Way};
 use crate::opener_policy::{self, SentOn};
@@ -55,6 +56,8 @@ pub struct Form {
     pub method: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<Vec<u8>>,
+    /// The page says that it is one, and not another request of its own that leaves the page.
+    pub is_one: bool,
 }
 
 /// A navigation: destination `document`, mode `navigate`, credentials `include`. In Chrome 159.0.8154.112 a reload and a traversal
@@ -65,10 +68,12 @@ pub fn request(to: To<'_>) -> FetchRequest {
         method: "GET".to_owned(),
         headers: Vec::new(),
         body: None,
+        is_one: false,
     });
     let headers = form.headers.into_iter();
     FetchRequest {
         is_upgradeable: false,
+        asks_for_form: form.is_one,
         // Blink's DetermineCacheMode validates for a form that posts, which the same Chrome sends as `max-age=0`.
         cache_mode: match form.method.as_str() {
             "POST" => CacheMode::NoCache,
@@ -119,6 +124,17 @@ pub fn request(to: To<'_>) -> FetchRequest {
         around: Arc::new([]),
         is_attack: to.is_attack,
         keepalive: false,
+        by_worker: Some(Redirect::Manual),
+        how: how(to.cache_mode),
+    }
+}
+
+/// How a navigation came to be that has what the caches keep so.
+pub fn how(of: CacheMode) -> NavigationType {
+    match of {
+        CacheMode::NoCache | CacheMode::Reload => NavigationType::Reloads,
+        CacheMode::ForceCache | CacheMode::OnlyIfCached => NavigationType::Traverses,
+        CacheMode::Default | CacheMode::NoStore => NavigationType::Navigates,
     }
 }
 
@@ -161,7 +177,6 @@ pub fn file(address: &str, by: &DocumentRecord, is_own: bool) -> FetchRequest {
         form: None,
     });
     FetchRequest {
-        is_upgradeable: false,
         destination: match is_own {
             true => Destination::None,
             false => request.destination,
@@ -214,6 +229,9 @@ pub struct Document {
     pub began: Instant,
     pub how: NavigationType,
     pub timing: Timing,
+    /// See `Response::served` and `Response::fetch`.
+    pub served: Option<Box<Registration>>,
+    pub fetch: Option<FetchId>,
 }
 
 /// Content Security Policy §2.2.2 "Parse a response's CSPs": the headers that it reads, those that are to be enforced first.
@@ -293,6 +311,7 @@ pub fn document(
     let permissions = permissions(&response.headers);
     let own = address_of(&origin).filter(|_| !sandbox.is_alone());
     let permits = Permissions::new(Inherited::default(), own, &permissions);
+    let is_alone = sandbox.is_alone();
     let origin = match origin {
         origin @ Origin::Tuple { .. } if !sandbox.is_alone() => origin,
         _ => Origin::Opaque(opaque),
@@ -336,20 +355,23 @@ pub fn document(
         computed_type: response.computed_type,
         body: response.body,
         stream: response.stream,
+        served: response.served.filter(|_| !is_alone),
+        fetch: response.fetch,
     })
 }
 
 /// Why a navigation came to no response.
-#[derive(Debug)]
 pub enum Missing {
     Error(String),
     Walled(Box<Stopped>),
+    Form(Box<Held>),
 }
 
 /// The response that a navigation came to, or why there is none.
 pub fn response(address: &str, outcome: Outcome) -> Result<Response, Missing> {
     match outcome {
         Outcome::Walled(of) => Err(Missing::Walled(of)),
+        Outcome::Form(of) => Err(Missing::Form(of)),
         Outcome::Response(response) => Ok(response),
         Outcome::Declined(why) => Err(Missing::Error(format!("the zone refused {address}: {why}"))),
         Outcome::NetworkError { why } | Outcome::Lost { why } => Err(Missing::Error(format!(
@@ -414,6 +436,10 @@ mod tests {
                 came_back: None,
                 is_posted: false,
                 is_for_own_site: false,
+                served: None,
+                fetch: None,
+                is_by_worker: false,
+                is_credentialed: false,
                 timing: crate::fetch_timing::FetchTiming::now(),
                 length: 0,
             };

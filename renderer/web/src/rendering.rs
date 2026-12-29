@@ -107,6 +107,8 @@ record! {
         /// Whether a `style` attribute may name an image, see `shown`, and how many images of styles came.
         pub names: u32,
         pub pictured: u32,
+        /// The images that the document asked for: see `image::listed`.
+        pub images: Ref<Map>,
     }
 }
 

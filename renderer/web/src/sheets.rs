@@ -393,6 +393,9 @@ fn loads(
 
     waits(interpreter, mem, new);
     platform::keep(interpreter, mem, r, key, request::value(new));
+    if mem.get(r).is_a(Kind::Element) {
+        mem.edit(r).set_flag(flag::ASKED_SHEET, true);
+    }
     if !request::at_once(interpreter, mem, new) && !request::is_known(interpreter, mem, new) {
         halts(interpreter, mem, new);
     }
@@ -475,7 +478,8 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, a
                     text = Value::name(Name::EMPTY.0);
                 }
                 let address = body::address(store, mem, reply);
-                let cells = [text, address, Value::int(of.number().into())];
+                let is_far = Value::boolean(body::is_opaque(mem, reply));
+                let cells = [text, address, Value::int(of.number().into()), is_far];
                 let sheet = List::default().extend(mem, cells);
                 Row::value(Row::of(mem, sheet))
             } else {
@@ -513,7 +517,10 @@ fn is_text_css(
     let address = text::whole(store, mem, mem.get(r).address).to_string();
     let origin = text::whole(store, mem, window::origin(interpreter, mem)).to_string();
     let rest = address.strip_prefix(&*origin);
-    mem.get(document).has(flag::QUIRKS) && rest.is_some_and(|rest| rest.starts_with('/'))
+    // A service worker may have answered with one of another.
+    mem.get(document).has(flag::QUIRKS)
+        && !body::is_opaque(mem, reply)
+        && rest.is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Whether its text is a sheet.
@@ -521,15 +528,16 @@ pub fn is_style(mem: &Mem, r: Ref<Node>) -> bool {
     is_owner(mem, r) && !is_link(mem, r)
 }
 
-/// Whether the element may have a sheet.
+/// Whether the element may have a sheet. Of links it is those that asked for one: a page may have hundreds for its scripts.
 pub fn is_owner(mem: &Mem, r: Ref<Node>) -> bool {
     let node = mem.get(r);
-    let names = [
-        QName::html(Name::STYLE),
-        QName::svg(Name::STYLE),
-        QName::html(Name::LINK),
-    ];
-    node.is_a(Kind::Element) && names.contains(&node.name()) || is_instruction(mem, r)
+    if !node.is_a(Kind::Element) {
+        return is_instruction(mem, r);
+    }
+    match node.name() {
+        name if name == QName::html(Name::LINK) => node.has(flag::ASKED_SHEET),
+        name => [QName::html(Name::STYLE), QName::svg(Name::STYLE)].contains(&name),
+    }
 }
 
 /// The elements of a document or a shadow root that have or may have a sheet, in the order of the tree.
@@ -540,14 +548,14 @@ pub fn owners(mem: &Mem, scope: Ref<Node>) -> Vec<Ref<Node>> {
 }
 
 /// The text of the sheet that the element has, what its addresses are relative to and the number of its encoding, both holes for those of
-/// the document. None where it has none, or none yet.
-pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[Value; 3]> {
+/// the document, and whether it is of another origin that lets no script read it. None where it has none, or none yet.
+pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[Value; 4]> {
     let store: &Store = interpreter.store;
     if !is_link(mem, r) {
         let is_one = is_css(word(store, mem, r, "type"));
         let is_one = is_one && node::refused(mem, r, Name::EMPTY).is_none();
         let text = is_one.then(|| script::child_text(store, mem, r).ok());
-        return Some([text.flatten()?, Value::HOLE, Value::HOLE]);
+        return Some([text.flatten()?, Value::HOLE, Value::HOLE, Value::FALSE]);
     }
     let key = thread(interpreter).request;
     let kept = interpreter.own_name(mem, r, key)?;
@@ -560,14 +568,15 @@ pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Op
     if asked.answer == Value::NULL {
         // One that nobody gave, or that a policy blocked, is there for Chrome 159, and is empty.
         let encoding = Value::int(Encoding::UTF_8.number().into());
-        return Some([Value::name(Name::EMPTY.0), asked.address, encoding]);
+        let empty = Value::name(Name::EMPTY.0);
+        return Some([empty, asked.address, encoding, Value::FALSE]);
     }
     let sheet = asked.answer.as_handle::<{ tag::STATE }, Row>()?;
     let cells = *mem.get(sheet).cells;
-    Some([0, 1, 2].map(|i| cells.get(mem, i).expect("what `answered` put there")))
+    Some([0, 1, 2, 3].map(|i| cells.get(mem, i).expect("what `answered` put there")))
 }
 
-/// The encoding of a sheet that came: the last cell of the `Row`.
+/// The encoding of a sheet that came, by its `Row`.
 pub fn encoding(mem: &Mem, sheet: Ref<Row>) -> Encoding {
     let number = mem.get(sheet).cells.get(mem, 2);
     of_number(number.expect("what `answered` put there"))
@@ -681,7 +690,7 @@ fn sheets(
             given.push((*r, own.clone()));
             continue;
         }
-        let Some([text, address, encoding]) =
+        let Some([text, address, encoding, _]) =
             own(interpreter, mem, *r).filter(|_| applies(interpreter, mem, *r))
         else {
             continue;
@@ -1441,9 +1450,15 @@ impl Styled {
         let all = self.owners.iter().copied();
         let mut all: Vec<Ref<Node>> = all.filter(in_document).collect();
         let resolver = held(&self.resolver);
-        let changed = changed.iter().filter(|(_, what)| *what == Change::Tree);
-        for r in changed.map(|(r, _)| *r).filter(in_document) {
-            let mut open = vec![r];
+        for (r, what) in changed.iter().filter(|(r, _)| in_document(r)) {
+            if *what != Change::Tree {
+                // The sheet of a link came.
+                if is_owner(mem, *r) && !all.contains(r) {
+                    all.push(*r);
+                }
+                continue;
+            }
+            let mut open = vec![*r];
             while let Some(at) = open.pop() {
                 if is_owner(mem, at) && !all.contains(&at) {
                     all.push(at);
@@ -1473,7 +1488,7 @@ impl Styled {
         }
         let is_of = |r: Ref<Node>| Some(r) == root || shadow::tree_of(mem, r) == root;
         let changed = changed.iter().filter(|(r, _)| is_of(*r));
-        let changed: HashMap<Ref<Node>, Change> = changed.copied().collect();
+        let changed: HashMap<Ref<Node>, Change, Seeded> = changed.copied().collect();
         let resolver = held(&self.resolver);
         let is_reached = |r: &Ref<Node>| {
             if !mem.stands(*r) {
@@ -1727,6 +1742,11 @@ impl Styled {
     /// Whether a rule is about this pseudo-element of an element that has its style.
     pub fn has_pseudo(&self, element: Ref<Node>, pseudo: Pseudo) -> bool {
         held(&self.resolver).has_pseudo(element, pseudo)
+    }
+
+    /// Whether a rule declares the `content` of this pseudo-element of an element that has its style.
+    pub fn has_content(&self, element: Ref<Node>, pseudo: Pseudo) -> bool {
+        held(&self.resolver).has_content(&self.scopes, element, pseudo)
     }
 
     /// The style of that, whose text is in an element that has the other style.

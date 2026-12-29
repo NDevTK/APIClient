@@ -11,7 +11,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments, hostSession, report } from './host_session.mjs';
-import { TOP, command, go } from './window_places.mjs';
+import { TOP, command, go, tab } from './window_places.mjs';
 
 const args = hostArguments('window_tabs_native.mjs', ['host'], ' [--pictures <dir>] [--log <file>]');
 // Links of 100 pixels each, one below the other, on a page of its own colour, whose title is its name.
@@ -43,7 +43,6 @@ const step = (what, acts, page) => {
 const at = (row) => `move 50 ${TOP + 100 * row + 50}`, click = (button = '') => [`press${button}`, `release${button}`];
 const key = (code, number) => `key ${code.at(-1).toLowerCase()} ${code} ${number}`;
 const control = (...acts) => ['down Control ControlLeft 17', ...acts, 'up Control ControlLeft 17'];
-const tab = (place, tabs) => `move ${8 + (place + 0.4) * Math.min(260, (1400 - 16 - 34) / tabs)} 20`;
 lines.push('wait 500', 'key F12 F12 123', 'wait 2500');
 step('the first page', [], 'a');
 step('a link with Ctrl opens behind it', [at(0), ...command(...click())], 'a');
@@ -54,12 +53,12 @@ step('and to the one behind that', control('key Tab Tab 9'), 'c');
 step('around the end', control('key Tab Tab 9'), 'a');
 step('a click opens one window and no second', [at(3), ...click()], 'e');
 step('Ctrl+W closes it, and who opened it comes back', command(key('KeyW', 87)), 'a');
-step('a click on a tab', [tab(2, 4), ...click()], 'b');
-step('its cross closes it', [`move ${8 + 3 * 260 - 14} 20`, ...click()], 'c');
-step('a tab that is taken to the front', [tab(2, 3), 'press', `move ${8 + 2 * 260 + 100} 20`, `move ${8 + 260 + 100} 20`, `move 100 20`, 'release'], 'c');
+step('a click on a tab', [tab(2, 4).on, ...click()], 'b');
+step('its cross closes it', [tab(2, 4).cross, ...click()], 'c');
+step('a tab that is taken to the front', [tab(2, 3).on, 'press', tab(1, 3).on, tab(0, 3).on, 'release'], 'c');
 step('the first by Ctrl+1', command(key('Digit2', 50), key('Digit1', 49)), 'c');
 step('the last by Ctrl+9', command(key('Digit9', 57)), 'd');
-step('the middle button closes one behind the person', [tab(0, 3), ...click(' auxiliary')], 'd');
+step('the middle button closes one behind the person', [tab(0, 3).on, ...click(' auxiliary')], 'd');
 step('a new one, and an address in it', [...command(key('KeyT', 84)), 'wait 300', ...go(`127.0.0.1:${port}/b`).slice(3)], 'b');
 step('closed, the person is where they were', command(key('KeyW', 87)), 'd');
 step('a title that the toolbar has no letters of', [...command(key('Digit1', 49)), 'wait 500', at(4), ...click()], '\u{4e2d}');
