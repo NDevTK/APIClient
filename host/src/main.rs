@@ -91,9 +91,11 @@ use apiclient_window::Behind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use apiclient_cookies::{CookieStore, cookie_process};
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::Refused;
+use apiclient_sandbox::os_crypt::{self, Keys, NoKey};
 use apiclient_sandbox::pump::Pump;
 use apiclient_zone::record_store::RecordStore;
 
@@ -150,6 +152,9 @@ fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
     if std::env::args().nth(1).as_deref() == Some(font_process::SWITCH) {
         font_process::main(&std::env::args().collect::<Vec<_>>());
+    }
+    if std::env::args().nth(1).as_deref() == Some(cookie_process::SWITCH) {
+        cookie_process::main(&std::env::args().collect::<Vec<_>>());
     }
     apiclient_check::install();
     if has("--sandbox-selftest") {
@@ -385,6 +390,34 @@ const USAGE: &str = "usage: apiclient-host --user-data-dir <dir> [--seed <url>] 
 /// What opens another window, and when the zone's thread rests.
 type Windowed = (apiclient_window::Windows<ui::Ui>, Arc<quit_watch::Rests>);
 
+/// The keys of the profile's stores, for which the system is asked once. `says` gives the window words to stand in place of a page.
+fn profile_keys(profile: &profile::Profile, says: Option<&ui::Says>) -> Result<Keys, NoKey> {
+    // The system asks nobody for a key where nobody sits before a window.
+    let asks = says.is_some() && !has(SCRIPT);
+    let keys = || os_crypt::keys(&profile.key(), asks);
+    let Some(says) = says else {
+        return keys();
+    };
+    let (ends, ended) = std::sync::mpsc::channel();
+    std::thread::scope(|threads| {
+        threads.spawn(move || {
+            // Longer than a system needs that asks nobody.
+            let waited = ended.recv_timeout(std::time::Duration::from_millis(500));
+            if waited == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                says(if cfg!(target_os = "macos") {
+                    "macOS asks you whether this browser may have the key of what it saved. It asks again after each update, because the download has no signature."
+                } else {
+                    "Waiting for your system to give the key of what this browser saved..."
+                });
+            }
+        });
+        let keys = keys();
+        // It ends the wait, where that is not over yet.
+        let _ = ends.send(());
+        keys
+    })
+}
+
 /// `link`: the zone's end of the host's window; None headless. `held`: this process's hold on the profile, where it has it
 /// already.
 fn host_main(
@@ -424,7 +457,12 @@ fn host_main(
     };
     let net = net.unwrap_or_else(|r| refused(&r));
     // The person's egress grants, which the zone states before any request is judged.
-    let mut zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
+    let grants = grant_store::GrantStore::open(&profile.egress_grants());
+    let says = link.as_ref().map(|((link, _), _)| &link.say);
+    let keys = profile_keys(&profile, says);
+    let key = keys.map(|keys| keys.of(cookie_process::STORE));
+    let cookies = CookieStore::start(profile.cookies(), key, has("--restore-last-session"));
+    let mut zone = fetch::ZoneFetch::new(grants, cookies);
     zone.isolation = isolation::Isolation::at(&profile.isolated_sites());
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
     // `--download-dir`, a test switch, names where files go in place of the person's own directory for them.

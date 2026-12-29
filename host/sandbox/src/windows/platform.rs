@@ -198,3 +198,17 @@ pub(crate) fn raise_close_request() {
     .join()
     .expect("the console handler's thread ended");
 }
+
+/// Whether these pages are left out of what Windows Error Reporting has of this process as it crashes.
+pub(crate) fn leaves_out(pages: *mut core::ffi::c_void, length: usize, is_out: bool) {
+    use windows_sys::Win32::System::ErrorReporting::{
+        WerRegisterExcludedMemoryBlock, WerUnregisterExcludedMemoryBlock,
+    };
+    // SAFETY: neither call reads or writes there. Where the block cannot be registered it is in the report.
+    unsafe {
+        match is_out {
+            true => WerRegisterExcludedMemoryBlock(pages, length as u32),
+            false => WerUnregisterExcludedMemoryBlock(pages),
+        };
+    }
+}

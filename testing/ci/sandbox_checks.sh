@@ -24,6 +24,8 @@ step "page alone" bash -c 'node tools/host_build.mjs dev && node testing/page_al
 if [ "${RUNNER_OS:-}" = macOS ]; then
   # The processes that read a stranger's bytes, and the cryptography by the instructions of this processor.
   step "font process" cargo test --locked -p apiclient-fonts --no-fail-fast
+  # And the one that has the cookies, with the key that the Keychain keeps.
+  step "cookie process" bash -c 'cargo test --locked -p apiclient-cookies --no-fail-fast && cargo test --locked -p apiclient-sandbox --lib'
   step "crypto" cargo test --locked -p crypto --no-fail-fast
   step "renderer process" bash -c 'cargo build --locked -p apiclient-host -p apiclient-net-process \
     && cargo test --locked -p apiclient-renderer-process'

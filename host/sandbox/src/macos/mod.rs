@@ -4,6 +4,7 @@
 //! other standard descriptors, and nothing else.
 
 mod lockdown;
+pub(crate) mod os_crypt;
 pub(crate) mod platform;
 mod pump;
 mod seatbelt;
@@ -132,7 +133,7 @@ pub(crate) fn nameless_memory(len: usize) -> OwnedFd {
 fn kept(role: Role) -> &'static [RawFd] {
     match role {
         Role::Network => &[STDERR_FD, CHANNEL_FD],
-        Role::Renderer | Role::Fonts => &[CHANNEL_FD],
+        Role::Renderer | Role::Fonts | Role::Cookies => &[CHANNEL_FD],
     }
 }
 
