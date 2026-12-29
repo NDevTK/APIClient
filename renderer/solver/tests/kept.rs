@@ -260,3 +260,15 @@ fn who_is_refused_first_is_let_in_beside() {
     }
     assert!(work < 3 * page / 2, "{work} units for a page of {page}");
 }
+
+/// A visit that never ends what it does, or that waits for its clock for ever, keeps nobody waiting who has something in the storage.
+#[test]
+fn a_page_that_never_rests_has_its_visitor() {
+    let ticks = "setInterval(() => { window.n = (window.n || 0) + 1; }, 10);";
+    let turns = "const turn = () => Promise.resolve().then(turn); turn();";
+    for goes_on in [ticks, turns] {
+        let script = format!("if (localStorage.getItem('token')) fetch('mine'); {goes_on}");
+        let work = work_until(&script, "mine");
+        assert!(work < 1_000_000, "{work} units: {goes_on}");
+    }
+}

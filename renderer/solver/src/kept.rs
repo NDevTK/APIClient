@@ -129,6 +129,10 @@ impl Kept {
         self.parted.insert((place, member, answer))
     }
 
+    pub fn was_let_in(&self) -> bool {
+        self.was_let_in
+    }
+
     pub fn waits(&self) -> bool {
         self.leader.is_some() || !self.others.is_empty()
     }

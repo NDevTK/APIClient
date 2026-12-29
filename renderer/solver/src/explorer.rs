@@ -804,6 +804,14 @@ impl<'s> Explorer<'s> {
                 || renderer_heap::taken().saturating_sub(self.heap.taken()) > self.beside)
     }
 
+    /// Whether the visit's page has still something to do before it waits, and comes to something new by it. What a visitor who was here before
+    /// does meanwhile is the same over again, and whether the server refuses the visit something is not known yet. A page that did as much for
+    /// nothing as it had done until then may go on for ever.
+    fn is_drawing(&self) -> bool {
+        let done = self.visit.as_ref().map(|of| of.stand.way.work);
+        self.idles.is_none() && done.is_some_and(|done| done < 2 * self.brought)
+    }
+
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
         if self.is_full() {
@@ -822,7 +830,8 @@ impl<'s> Explorer<'s> {
             Some(had) => had <= self.queue.now(),
         };
         let composing = self.next_composing();
-        self.queue.has_visitor(self.kept.waits());
+        let may_go = self.kept.was_let_in() || !self.is_drawing();
+        self.queue.has_visitor(self.kept.waits() && may_go);
         self.had_visit =
             composing.is_none() && self.visit.is_some() && (is_due || self.queue.is_empty());
         (self.visits, self.others) = match self.had_visit {
