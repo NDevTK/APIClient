@@ -11,6 +11,7 @@ use crate::memo::Own;
 use crate::motion;
 use crate::pseudo::State;
 use crate::resolver::{Entry, Made, Maker, Resolver, Subject, may_ask, split};
+use crate::rule_set::Context;
 use crate::rules::{Around, Difference, Filter, Found, Key, Rules};
 use crate::scopes::{self, Scopes, Sets};
 use crate::selector::Simple;
@@ -22,8 +23,10 @@ use renderer_base::hash::Seeded;
 use renderer_content::store::{Name, Store};
 use renderer_dom::{Attributes, Kind, Node, QName, Tree, node, shadow};
 use renderer_heap::{Derived, Heap, Mem, Ref};
+use renderer_js::object::Class;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::BuildHasher;
 use std::sync::Arc;
 use std::task::Poll;
 
@@ -104,6 +107,9 @@ pub(crate) struct Round {
     come: HashSet<Ref<Node>, Seeded>,
     /// Those whose children were all asked what they are by a change beside them.
     beside: HashSet<Ref<Node>, Seeded>,
+    /// Found as the first change is looked at, and which of its trees will be walked.
+    hosts: Option<Arc<Hosts>>,
+    hosted: HashSet<Ref<Node>, Seeded>,
     /// See `Resolver::take_told`: none where the boxes of all may be others.
     told: Told,
     is_all_told: bool,
@@ -128,6 +134,51 @@ impl Told {
     pub fn all(mut self) -> Vec<Ref<Node>> {
         self.changed.append(&mut self.restyled);
         self.changed
+    }
+}
+
+/// The shadow trees whose rules ask of what is around their hosts.
+struct Hosts {
+    /// Each with the number of its rules.
+    trees: Vec<(Ref<Node>, u16)>,
+    /// Of each host and each that is around one, the places of the trees among these.
+    around: HashMap<Ref<Node>, Vec<u32>, Seeded>,
+    asks: Context,
+}
+
+impl Hosts {
+    fn of(rules: &Scopes, mem: &Mem) -> Hosts {
+        let is_shadow = |(root, _): &(Ref<Node>, u16)| mem.get(*root).is_a(Kind::Fragment);
+        let trees: Vec<_> = rules.contexts().filter(is_shadow).collect();
+        let mut around: HashMap<Ref<Node>, Vec<u32>, Seeded> = HashMap::default();
+        let mut asks = Context::default();
+        for (at, (root, set)) in trees.iter().enumerate() {
+            let above = |r: &Ref<Node>| match mem.get(*r).parent().some() {
+                None if mem.get(*r).is(Class::ShadowRoot) => Some(mem.get(*r).host()),
+                parent => parent,
+            };
+            for r in std::iter::successors(Some(mem.get(*root).host()), above) {
+                around.entry(r).or_default().push(at as u32);
+            }
+            asks.add(&rules.get(*set).context);
+        }
+        Hosts {
+            trees,
+            around,
+            asks,
+        }
+    }
+
+    /// A number for what is asked of the element.
+    fn facts(&self, of: Matching<'_>, r: Ref<Node>) -> u64 {
+        let all = Attributes::all(of.mem, node::attributes(of.mem, r));
+        let all = all.map(|(name, value)| (lowered(of.store, name.local_name(of.store)), value));
+        let all = all.filter(|(name, _)| self.asks.names.contains(name));
+        let one = |(name, value)| {
+            let text = renderer_js::text::whole(of.store, of.mem, value).to_string();
+            Seeded::default().hash_one((name, text))
+        };
+        all.map(one).fold(0, u64::wrapping_add)
     }
 }
 
@@ -312,6 +363,8 @@ impl Resolver {
         round.walks.iter_mut().for_each(|walk| walk.at = None);
         round.climbed.clear();
         round.beside.clear();
+        round.hosts = None;
+        round.hosted.clear();
         let mut seen: HashSet<Ref<Node>, Seeded> = round.nodes.iter().copied().collect();
         let new = nodes.into_iter().filter(|r| seen.insert(*r));
         round.nodes.extend(new);
@@ -571,6 +624,8 @@ impl Resolver {
         self.round.anew = false;
         self.round.climbed.clear();
         self.round.beside.clear();
+        self.round.hosts = None;
+        self.round.hosted.clear();
         self.round.changed = Asks::default();
         self.round.come.clear();
         Poll::Ready(())
@@ -599,6 +654,7 @@ impl Resolver {
                 .extend(within.iter().flat_map(|all| all.iter()));
             self.entries.remove(r);
             self.sizes.remove(r);
+            self.facts.remove(r);
         }
     }
 
@@ -929,9 +985,26 @@ impl Resolver {
         let own = node::shadow(of.mem, r).some();
         let own = own.and_then(|root| Some((root, rules.of_tree(root)?)));
         let own = own.filter(|(_, set)| rules.get(*set).asks_host);
-        let contexts = rules.contexts();
-        let contexts = contexts.filter(|(root, _)| of.mem.get(*root).is_a(Kind::Fragment));
-        for (root, set) in own.into_iter().chain(contexts) {
+        let hosts = self.round.hosts.clone();
+        let hosts = hosts.unwrap_or_else(|| Arc::new(Hosts::of(rules, of.mem)));
+        self.round.hosts = Some(hosts.clone());
+        let below = hosts.around.get(&r);
+        let (was, now) = (
+            self.facts.get(r).copied(),
+            below.map(|_| hosts.facts(of, r)),
+        );
+        match now {
+            Some(now) if was != Some(now) => *self.facts.entry(r, || now) = now,
+            None if was.is_some() => self.facts.remove(r),
+            _ => {}
+        }
+        let below = below.filter(|_| hosts.asks.is_open || was != now);
+        let below = below.into_iter().flatten();
+        let below = below.map(|at| hosts.trees[*at as usize]);
+        for (root, set) in own.into_iter().chain(below) {
+            if !self.round.hosted.insert(root) {
+                continue;
+            }
             let sets = children(of.mem, root);
             let Some(first) = sets.first() else {
                 continue;
