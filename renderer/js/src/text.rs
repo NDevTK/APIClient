@@ -601,6 +601,16 @@ fn own_units(store: &Store, mem: &Mem, piece: Piece, into: &mut [u16]) {
         Form::Leaf(r) => {
             let leaf = mem.get(r);
             assert!(from.end <= leaf.len as usize, "a unit past a text's end");
+            if leaf.wide == 0 && start.is_multiple_of(8) {
+                for (into, word) in into.chunks_mut(8).zip(&leaf.words[start / 8..]) {
+                    let bytes = word.to_le_bytes().map(u16::from);
+                    match <&mut [u16; 8]>::try_from(&mut *into) {
+                        Ok(into) => *into = bytes,
+                        Err(_) => into.copy_from_slice(&bytes[..into.len()]),
+                    }
+                }
+                return;
+            }
             let (bits, each) = if leaf.wide != 0 { (16, 4) } else { (8, 8) };
             for (into, i) in into.iter_mut().zip(from) {
                 *into =
