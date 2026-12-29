@@ -782,19 +782,21 @@ impl<'s> Explorer<'s> {
         self.is_short = !self.heap.has_room() && !self.make_room();
     }
 
-    /// Whether the paths that wait take all that they may beside their worlds. The worlds go where memory is short, and are made again; but
-    /// what makes them again stays, and there is more of it with each path. A program that counts what it takes, as [`Counting`] does,
-    /// comes to its end here and not where the system refuses it the next byte.
+    /// Whether the paths that wait take all that they may beside their worlds, though none has more left than what makes it again. A program that
+    /// counts what it takes, as [`Counting`] does, comes to its end here and not where the system refuses it the next byte.
     ///
-    /// Residual: the answers and texts of a path have no place but memory. The diff that gives the zone's store those of the paths that
-    /// stand last has the page go on; until then it ends with `Waits::Full` while paths wait.
+    /// Residual: what makes a path again, the answers and the replies that it had, has no place but memory. The diff that gives the zone's store
+    /// those of the paths that stand last has the page go on; until then it ends with `Waits::Full` while paths wait.
     ///
     /// [`Counting`]: renderer_heap::Counting
-    fn is_full(&self) -> bool {
+    fn is_full(&mut self) -> bool {
         // The person's visit is one path, which nobody ends.
-        self.person.is_none()
-            && (self.is_short
-                || renderer_heap::taken().saturating_sub(self.heap.taken()) > self.beside)
+        if self.person.is_some() {
+            return false;
+        }
+        let (heap, most) = (self.heap.clone(), self.beside);
+        let has_room = || renderer_heap::taken().saturating_sub(heap.taken()) <= most;
+        self.is_short || !has_room() && !self.queue.let_go(has_room)
     }
 
     /// Takes the next in turn on by as much work. What still waits.

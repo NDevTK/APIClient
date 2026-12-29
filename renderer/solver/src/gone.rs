@@ -11,6 +11,8 @@ use std::rc::Rc;
 pub(crate) struct Gone {
     pub start: Start,
     replay: Replay,
+    /// It is the other side of the next question of that path, with this answer.
+    parts: Option<bool>,
     from: u32,
     others: Trail<(u32, u32)>,
     pub aim: Option<Box<Aim>>,
@@ -57,6 +59,7 @@ impl Gone {
         Gone {
             start,
             replay,
+            parts: None,
             from,
             others,
             aim: aim.map(|mut aim| {
@@ -73,7 +76,8 @@ impl Gone {
         let of = &side.from;
         Gone {
             start: Start::of(of, of.all_texts()),
-            replay: Replay::of(of).parts(side.answer, side.rank.clone()),
+            replay: Replay::of(of),
+            parts: Some(side.answer),
             from: of.questions() + 1,
             others: Trail::default(),
             aim: None,
@@ -84,8 +88,12 @@ impl Gone {
 
     /// The path that comes to where this one was.
     pub fn stands(self) -> Waiting {
+        let replay = match self.parts {
+            Some(answer) => self.replay.parts(answer, self.rank.clone()),
+            None => self.replay,
+        };
         let stand = Stand {
-            replay: Some(Rc::new(self.replay)),
+            replay: Some(Rc::new(replay)),
             ..Stand::start(self.start.way())
         };
         Waiting {
@@ -99,8 +107,8 @@ impl Gone {
 }
 
 impl Item {
-    /// Lets the world go that it has, and what the driver knows of its path. Whether it had any.
-    pub fn let_go(&mut self) -> bool {
+    /// Lets the world go that it has, and what the driver knows of its path.
+    pub fn let_go(&mut self) {
         match std::mem::replace(self, Item::None) {
             Item::World(path) => *self = Item::Gone(Gone::of_path(*path).into()),
             Item::Side(side) => *self = Item::Gone(Gone::of_side(&side).into()),
@@ -112,12 +120,8 @@ impl Item {
                 attack.let_go();
                 *self = Item::Attack(attack);
             }
-            Item::Gone(gone) => {
-                *self = Item::Gone(gone);
-                return false;
-            }
+            Item::Gone(gone) => *self = Item::Gone(gone),
             Item::None => unreachable!("it is there but while it goes"),
         }
-        true
     }
 }
