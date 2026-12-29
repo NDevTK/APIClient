@@ -137,15 +137,23 @@ fn handle<T: ?Sized>(r: Ref<T>) -> Value {
     Value::handle::<{ tag::TEXT }, T>(r)
 }
 
+/// The record of a text that is no name, and its kind.
+#[inline(always)]
+#[track_caller]
+fn record(mem: &Mem, v: Value) -> (u8, Ref<Leaf>) {
+    let Some(r) = v.as_handle::<{ tag::TEXT }, Leaf>() else {
+        panic!("a text is wanted, and no unknown and nothing that is still to be converted");
+    };
+    (mem.kind_of(r), r)
+}
+
 #[track_caller]
 fn form(mem: &Mem, v: Value) -> Form {
     if let Some(name) = v.as_name() {
         return Form::Name(Name(name));
     }
-    let Some(r) = v.as_handle::<{ tag::TEXT }, Leaf>() else {
-        panic!("a text is wanted, and no unknown and nothing that is still to be converted");
-    };
-    match mem.kind_of(r) {
+    let (kind, r) = record(mem, v);
+    match kind {
         8 => Form::Leaf(r),
         9 => Form::Flat(r.cast()),
         10 => {
@@ -173,23 +181,29 @@ fn form(mem: &Mem, v: Value) -> Form {
 #[track_caller]
 fn head(store: &Store, mem: &Mem, v: Value) -> (u32, u16) {
     let wide = |wide| if wide { WIDE } else { 0 };
-    match form(mem, v) {
-        Form::Name(name) => {
-            let text = store.text(name);
-            (text.len() as u32, wide(matches!(text, Text::Units(_))))
+    if let Some(name) = v.as_name() {
+        let text = store.text(Name(name));
+        return (text.len() as u32, wide(matches!(text, Text::Units(_))));
+    }
+    let (kind, r) = record(mem, v);
+    match kind {
+        8 => (mem.get(r).len, wide(mem.get(r).wide != 0)),
+        9 => {
+            let flat = mem.get::<Flat>(r.cast());
+            (flat.len, wide(flat.wide != 0))
         }
-        Form::Leaf(r) => (mem.get(r).len, wide(mem.get(r).wide != 0)),
-        Form::Flat(r) => (mem.get(r).len, wide(mem.get(r).wide != 0)),
-        Form::Join(..) | Form::Laid(..) | Form::Cut { .. } => {
-            let r: Ref<Join> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
-            match mem.kind_of(r) {
-                10 => (mem.get(r).len, mem.get(r).marks),
-                _ => (mem.get::<Cut>(r.cast()).len, mem.get::<Cut>(r.cast()).marks),
-            }
+        10 => {
+            let join = mem.get::<Join>(r.cast());
+            (join.len, join.marks)
+        }
+        11 => {
+            let cut = mem.get::<Cut>(r.cast());
+            (cut.len, cut.marks)
         }
         // What a part's units are is asked where they are read.
-        Form::Part(r) => (mem.get(r).len, PARTS | WIDE),
-        Form::Decoded(r) => (mem.get(r).len, PARTS | WIDE),
+        12 => (mem.get::<Part>(r.cast()).len, PARTS | WIDE),
+        43 => (mem.get::<Decoded>(r.cast()).len, PARTS | WIDE),
+        kind => panic!("a text's handle names a record of kind {kind}"),
     }
 }
 
