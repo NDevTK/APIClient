@@ -1083,6 +1083,14 @@ impl Explorer<'_> {
         }
     }
 
+    /// Whether the answer that the path had last is to a request that it had made before, as a page does that renews its session.
+    pub(crate) fn had_the_same(&self, way: &Way) -> bool {
+        let given = &way.requests.given;
+        let last = given.len().checked_sub(1).and_then(|last| given.get(last));
+        let last = last.expect("an answer was given to it");
+        self.network.entries[last.open.entry as usize].before > 0
+    }
+
     /// Whether the request at this place did not leave: a path that rests for it does so for good.
     pub(crate) fn is_unsent(&self, entry: u32) -> bool {
         matches!(
