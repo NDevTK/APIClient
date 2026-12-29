@@ -61,6 +61,36 @@ macro_rules! symbols {
     (@known) => { SymbolSort::Known };
     (@own) => { SymbolSort::Private(None) };
 }
+/// The names of the texts of one unit that fits a byte: known ones, or those that stand behind the known ones.
+const OF_UNITS: [Name; 256] = {
+    let mut names = [Name(0); 256];
+    let (mut unit, mut next) = (0, KNOWN.len());
+    while unit < names.len() {
+        let mut at = 0;
+        while at < KNOWN.len() {
+            let text = KNOWN[at].as_bytes();
+            if text.len() == 1 && text[0] as usize == unit {
+                break;
+            }
+            at += 1;
+        }
+        if at == KNOWN.len() {
+            (at, next) = (next, next + 1);
+        }
+        names[unit] = Name(at as u32);
+        unit += 1;
+    }
+    names
+};
+
+impl Name {
+    /// The name of the text of this unit.
+    #[inline]
+    pub fn of_unit(unit: u8) -> Name {
+        OF_UNITS[unit as usize]
+    }
+}
+
 symbols! {
     known ASYNC_ITERATOR = "Symbol.asyncIterator",
     known HAS_INSTANCE = "Symbol.hasInstance",
@@ -641,6 +671,10 @@ impl Store {
                 Name(i as u32),
                 "two known names have one text"
             );
+        }
+        for (unit, name) in OF_UNITS.iter().enumerate() {
+            let is = store.name_of(&[unit as u16]);
+            assert_eq!(is, *name, "the name of a text of one unit");
         }
         for (i, (text, sort)) in SYMBOLS.iter().enumerate() {
             let symbol = store.symbol_of(Symbol {

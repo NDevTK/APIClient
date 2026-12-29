@@ -2,6 +2,7 @@
 //! literals and classes. Each gives a value, or says why the instruction leaves the loop.
 
 use crate::assumed::Assumed;
+use crate::builtins::typed_array;
 use crate::call::{Args, Invoke};
 use crate::codes;
 use crate::convert::{self, Unary};
@@ -312,6 +313,14 @@ impl Interpreter<'_> {
             Put::Done => Ok(()),
             Put::Refused(why) if strict => Err(Leave::Throw(self.refused(mem, why, key, into))),
             Put::Refused(_) => Ok(()),
+            // A number is converted to itself, unless a BigInt is asked for.
+            Put::Element(r, key)
+                if value.as_number().is_some()
+                    && typed_array::conversion(mem, r) == Unary::Number =>
+            {
+                typed_array::set_element(self.store, mem, r, key, value);
+                Ok(())
+            }
             Put::Setter(setter) => Err(call(setter, into, Args::of_slice(mem, &[value]))),
             Put::Proxy(_) | Put::Length | Put::Element(..) | Put::Ask(_) => {
                 Err(self.write_by_machine(into, key, value, strict))
@@ -330,6 +339,18 @@ impl Interpreter<'_> {
             || from == Value::NULL
         {
             return Err(Leave::Call(Machine::GetValue, operands([from, key])));
+        }
+        if let (Some(r), Some(at @ 0..)) = (from.as_object(), key.as_int())
+            && mem.get(r).is(Class::TypedArray)
+        {
+            let element = typed_array::element(self.store, mem, r, f64::from(at));
+            return Ok(element.unwrap_or(Value::UNDEFINED));
+        }
+        if text::is_text(from)
+            && let Some(at @ 0..) = key.as_int()
+            && let Some(unit) = text::unit(self.store, mem, from, at as u32)
+        {
+            return Ok(text::short(mem, &[unit]));
         }
         let key = self.key(mem, key);
         if let (Key::Index(index), true) = (key, text::is_text(from))
@@ -1048,6 +1069,14 @@ pub fn decide(
     path: Ref<unknown::Path>,
     question: &Question,
 ) -> Decided {
+    let at_hand = match *question {
+        Question::Compare(compare, a, b) => operate::at_hand(store, mem, compare, a, b),
+        Question::Truth(v) if as_unknown(v).is_none() => operate::truthy(store, mem, v),
+        _ => None,
+    };
+    if let Some(yes) = at_hand {
+        return if yes { Decided::Yes } else { Decided::No };
+    }
     let answer = match question.known(mem) {
         Some(Question::Compare(compare, a, b)) if by_machine(store, mem, compare, a, b) => None,
         // A comparison that throws is the machine's to throw.
@@ -1082,6 +1111,9 @@ pub fn compared(
     a: Value,
     b: Value,
 ) -> Option<Value> {
+    if let Some(yes) = operate::at_hand(store, mem, compare, a, b) {
+        return Some(Value::boolean(yes));
+    }
     match Question::Compare(compare, a, b).known(mem) {
         Some(Question::Compare(compare, a, b)) if by_machine(store, mem, compare, a, b) => None,
         None if wants_primitive(mem, Question::Compare(compare, a, b)) => None,

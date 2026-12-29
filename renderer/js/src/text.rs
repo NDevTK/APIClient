@@ -217,6 +217,11 @@ pub fn short(mem: &mut Mem, units: &[u16]) -> Value {
     if units.is_empty() {
         return Value::name(Name::EMPTY.0);
     }
+    if let [unit] = units
+        && let Ok(unit) = u8::try_from(*unit)
+    {
+        return Value::name(Name::of_unit(unit).0);
+    }
     debug_assert!(units.len() <= PIECE, "a long text is a flat one");
     let wide = units.iter().any(|u| *u > 0xFF);
     let (bits, each) = if wide { (16, 4) } else { (8, 8) };
@@ -235,6 +240,9 @@ pub fn short(mem: &mut Mem, units: &[u16]) -> Value {
 pub fn row(mem: &mut Mem, bytes: &[u8]) -> Value {
     if bytes.is_empty() {
         return Value::name(Name::EMPTY.0);
+    }
+    if let [unit] = bytes {
+        return Value::name(Name::of_unit(*unit).0);
     }
     debug_assert!(bytes.len() <= PIECE, "a long text is a flat one");
     let (r, leaf) = mem.make::<Leaf>(bytes.len().div_ceil(8));
@@ -459,6 +467,12 @@ pub fn cut(store: &Store, mem: &mut Mem, v: Value, start: u32, len: u32) -> Valu
     if len == 0 && marks & PARTS == 0 {
         return Value::name(Name::EMPTY.0);
     }
+    if len == 1
+        && marks & PARTS == 0
+        && let Some(unit) = unit(store, mem, v, start)
+    {
+        return short(mem, &[unit]);
+    }
     if len <= SHORT && marks & PARTS == 0 {
         let mut units = [0; SHORT as usize];
         read(store, mem, v, start, &mut units[..len as usize]);
@@ -660,7 +674,10 @@ pub fn same_rows(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<bool> {
         }
         (Some(a), None) => (a, b.as_name()?),
         (None, Some(b)) => (b, a.as_name()?),
-        (None, None) => return None,
+        (None, None) => {
+            let names = a.as_name().is_some() && b.as_name().is_some();
+            return names.then_some(a == b);
+        }
     };
     let text = store.text(Name(name));
     let Text::Latin1(bytes) = text else {
@@ -697,6 +714,49 @@ pub fn read(store: &Store, mem: &Mem, v: Value, start: u32, into: &mut [u16]) {
         whole = one;
     }
     own_units(store, mem, whole, into);
+}
+
+/// The unit at `at`, where the text has one there and is of one row, as nearly every one is whose units a page counts through.
+#[inline]
+pub fn unit(store: &Store, mem: &Mem, v: Value, at: u32) -> Option<u16> {
+    let (mut v, mut at) = (v, at as usize);
+    loop {
+        if let Some(name) = v.as_name() {
+            return store.text(Name(name)).unit(at);
+        }
+        let (kind, r) = record(mem, v);
+        match kind {
+            8 => {
+                let leaf = mem.get(r);
+                return (at < leaf.len as usize).then(|| match leaf.wide {
+                    0 => (leaf.words[at / 8] >> (at % 8 * 8)) as u8 as u16,
+                    _ => (leaf.words[at / 4] >> (at % 4 * 16)) as u16,
+                });
+            }
+            9 => {
+                let flat = mem.get::<Flat>(r.cast());
+                return match flat.wide {
+                    0 => flat.latin1.get(mem, at as u32).map(u16::from),
+                    _ => flat.units.get(mem, at as u32),
+                };
+            }
+            10 => {
+                let join = mem.get::<Join>(r.cast());
+                if join.right != Value::HOLE || at >= join.len as usize {
+                    return None;
+                }
+                v = join.left;
+            }
+            11 => {
+                let cut = mem.get::<Cut>(r.cast());
+                if at >= cut.len as usize {
+                    return None;
+                }
+                (v, at) = (cut.of, at + cut.start as usize);
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// The units of a short text or of one that was laid flat, for a step that reads them here and there.

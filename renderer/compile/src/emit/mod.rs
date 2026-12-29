@@ -2250,10 +2250,7 @@ impl Emitter<'_> {
     fn effect(&mut self, at: At) {
         match self.enter_node(at) {
             Node::Assign { target, value } => self.assign(target, value, None),
-            Node::Update { target, by, .. } if self.plain_cell(target).is_some() => {
-                let a = self.plain_cell(target).expect("just asked");
-                self.emit(Op::Increase { to: a, a, by });
-            }
+            Node::Update { target, by, prefix } => self.update(target, (by, prefix), None),
             Node::Compound {
                 math,
                 target,
@@ -2374,6 +2371,55 @@ impl Emitter<'_> {
             });
             tasks.extend(to.map(|to| Task::Emit(Op::Move { to, from: a })));
         }
+        tasks.push(Task::Free(free));
+        self.plan(&tasks);
+    }
+
+    /// ECMAScript §13.4 Update Expressions, whose result goes to `to` if it is asked for.
+    fn update(&mut self, target: At, (by, prefix): (i8, bool), to: Option<Reg>) {
+        if let Some(a) = self.plain_cell(target).filter(|a| to != Some(*a)) {
+            match to.filter(|_| !prefix) {
+                Some(to) => {
+                    self.emit(Op::ToNumeric { to, a });
+                    self.emit(Op::Increase { to: a, a: to, by });
+                }
+                None => {
+                    self.emit(Op::Increase { to: a, a, by });
+                    if let Some(to) = to {
+                        self.emit(Op::Move { to, from: a });
+                    }
+                }
+            }
+            return;
+        }
+        let what = match prefix {
+            true => "Invalid left-hand side expression in prefix operation",
+            false => "Invalid left-hand side expression in postfix operation",
+        };
+        let free = self.free;
+        let mut tasks = Vec::new();
+        self.refuse_call(target, what, &mut tasks);
+        let (object, key) = self.place(target, &[], &mut tasks);
+        let (old, new) = (self.take(), self.take());
+        let load = self.load(target, object, key, old);
+        tasks.push(load);
+        let was = to.filter(|_| !prefix);
+        tasks.extend(was.map(|_| Task::Emit(Op::ToNumeric { to: old, a: old })));
+        tasks.extend([
+            Task::Emit(Op::Increase {
+                to: new,
+                a: old,
+                by,
+            }),
+            Task::Store {
+                target,
+                object,
+                key,
+                value: new,
+            },
+        ]);
+        let from = if prefix { new } else { old };
+        tasks.extend(to.map(|to| Task::Emit(Op::Move { to, from })));
         tasks.push(Task::Free(free));
         self.plan(&tasks);
     }
@@ -2594,44 +2640,8 @@ impl Emitter<'_> {
                 target,
                 value,
             } => return self.compound(math, target, value, Some(to)),
-            Node::Update { target, by, prefix }
-                if let Some(a) = self.plain_cell(target).filter(|a| *a != to) =>
-            {
-                if prefix {
-                    self.emit(Op::Increase { to: a, a, by });
-                    return self.emit(Op::Move { to, from: a });
-                }
-                self.emit(Op::ToNumeric { to, a });
-                return self.emit(Op::Increase { to: a, a: to, by });
-            }
             Node::Update { target, by, prefix } => {
-                let what = match prefix {
-                    true => "Invalid left-hand side expression in prefix operation",
-                    false => "Invalid left-hand side expression in postfix operation",
-                };
-                self.refuse_call(target, what, &mut tasks);
-                let (object, key) = self.place(target, &[], &mut tasks);
-                let (old, new) = (self.take(), self.take());
-                let load = self.load(target, object, key, old);
-                tasks.extend([
-                    load,
-                    Task::Emit(Op::ToNumeric { to: old, a: old }),
-                    Task::Emit(Op::Increase {
-                        to: new,
-                        a: old,
-                        by,
-                    }),
-                    Task::Store {
-                        target,
-                        object,
-                        key,
-                        value: new,
-                    },
-                    Task::Emit(Op::Move {
-                        to,
-                        from: if prefix { new } else { old },
-                    }),
-                ]);
+                return self.update(target, (by, prefix), Some(to));
             }
             Node::Call { callee, arguments } => {
                 let from = self.take();
@@ -2837,6 +2847,15 @@ impl Emitter<'_> {
                 when: !when,
                 to,
             }),
+            Node::Comma(list) => {
+                let (last, before) = self.items(list).split_last().expect("two or more");
+                tasks.extend(before.iter().map(|a| Task::Effect(*a)));
+                tasks.push(Task::Test {
+                    at: *last,
+                    when,
+                    to,
+                });
+            }
             Node::Logical { logical, a, b } if logical != Logical::Nullish => {
                 // `a && b` is false as soon as `a` is, and `a || b` true as soon as `a` is.
                 let settles = logical == Logical::Or;
