@@ -250,14 +250,8 @@ impl Item {
     pub fn lane(&self) -> Laned {
         match self {
             Item::World(path) => Laned::of(&path.stand.way),
-            Item::Side(side) => Laned {
-                is_visits_with_acts: false,
-                ..Laned::of(&side.from)
-            },
-            Item::Seek(seek) => Laned {
-                is_visits_with_acts: false,
-                ..Laned::of(&seek.of)
-            },
+            Item::Side(side) => Laned::beside(&side.from),
+            Item::Seek(seek) => Laned::beside(&seek.of),
             Item::Attack(attack) => Laned {
                 steps: attack.count_acts(),
                 repeats: 0,
@@ -828,7 +822,7 @@ impl<'s> Explorer<'s> {
     /// [`Counting`]: renderer_heap::Counting
     fn is_full(&mut self) -> bool {
         // The person's visit is one path, which nobody ends.
-        let is_over = |of: &Self| renderer_heap::taken() > of.most;
+        let is_over = |of: &Self| renderer_heap::taken().saturating_sub(of.heap.spare()) > of.most;
         if self.person.is_some() || !self.is_short && !is_over(self) {
             return false;
         }
@@ -1380,7 +1374,7 @@ impl<'s> Explorer<'s> {
         let (root, way) = match stand.root {
             Some(root) => (root, stand.way),
             None => {
-                (self.from_station(&stand.way)).unwrap_or_else(|| (self.first_world(), stand.way))
+                (self.last_station(&stand.way)).unwrap_or_else(|| (self.first_world(), stand.way))
             }
         };
         self.enter(root);

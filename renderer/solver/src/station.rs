@@ -107,7 +107,7 @@ impl Explorer<'_> {
 
     /// The path as it stood at the last station on its way that stands, with what it is to find and what is to be done to it from there, and that
     /// world. `way`: the path at its start, as [`Way::start`] gives it.
-    pub(crate) fn from_station(&mut self, way: &Way) -> Option<(Root, Way)> {
+    pub(crate) fn last_station(&mut self, way: &Way) -> Option<(Root, Way)> {
         let mut at = way.station.as_ref();
         while let Some(station) = at {
             let Some(kept) = station.root.borrow_mut().take() else {

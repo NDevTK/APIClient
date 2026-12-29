@@ -43,6 +43,14 @@ impl Laned {
             has_items: way.has_items(),
         }
     }
+
+    /// Of what parted from the path.
+    pub fn beside(way: &Way) -> Laned {
+        Laned {
+            is_visits_with_acts: false,
+            ..Laned::of(way)
+        }
+    }
 }
 
 impl Gone {
@@ -84,7 +92,7 @@ impl Gone {
             others: Trail::default(),
             aim: None,
             rank: side.rank.clone(),
-            lane: Laned::of(of),
+            lane: Laned::beside(of),
         }
     }
 

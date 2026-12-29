@@ -64,7 +64,7 @@ jobs:
           }
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
           said="$RUNNER_TEMP/apps/$APP/said.txt"
-          for w in ${MEMORIES:-10000 1000 700}; do
+          for w in ${MEMORIES:-1000 700 500}; do
             if [ $w = 700 ]; then export WEIGH=1; else unset WEIGH; fi
             echo "MEMORY $w MB" >> "$RUNNER_TEMP/table"
             node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory $w --seed 0 --at "40,$MILLIONS" "$APP" > "$RUNNER_TEMP/out" 2>&1 || rc=$?
