@@ -460,8 +460,8 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                 return Next::More;
             }
             let seen: Vec<Ref<Node>> = (0..count).map(|at| Of::read(s.mem, fresh, at).r).collect();
+            // How many were looked at goes by what this thread remembers, so it is no work of the path.
             before.takes((store, s.mem), now, &seen);
-            s.work.charge(count as u64);
             s.mem.edit(r).scrolled = scrolled;
             s.to(ENDS)
         }
