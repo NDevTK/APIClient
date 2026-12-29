@@ -129,7 +129,7 @@ In Chrome's window they press and type as a person's hand does, by `testing/x11_
 `wire_locks_native` compares which page, worker or frame of a site has a lock, and which waits for one.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
 workers that several documents have together, with a solver beside them that asks the server nothing. `wire_service_workers_native` compares what a page hears of
-its service workers, what these answer, post and ask for, `wire_workers_kept_native` what the profile has of them once the browser was killed or closed in
+its service workers, what these answer, post and ask for, `wire_routes_native` what their static routes have answered by whom, `wire_workers_kept_native` what the profile has of them once the browser was killed or closed in
 the middle of their work, and `wire_worker_policies_native` what each kind of worker may ask for by its own embedder policy.
 `testing/ci/wire_beside_chrome.sh` runs all of these but those of the window, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.

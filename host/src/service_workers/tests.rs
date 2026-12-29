@@ -3,6 +3,7 @@ use crate::document_place::DocumentPlace;
 use crate::fetch::origin_of_url;
 use crate::solving::PageId;
 use apiclient_messages::caches::{Head, Header, Kind};
+use apiclient_messages::routes::{Condition, Is, Pattern};
 use apiclient_messages::visit::NavigationType;
 use apiclient_messages::{Cache, Credentials, Document, Mode, Policy, Redirect};
 use url::Url;
@@ -200,6 +201,8 @@ fn told(acts: &[Act]) -> Vec<String> {
             };
             Some(format!("{} {what}", at.worker))
         }
+        Act::Routes(_, source) => Some(format!("route {source:?}")),
+        Act::Looks(_, _, name) => Some(format!("looks {name:?}")),
         Act::GoesOn(_) => Some("goes on".to_owned()),
         Act::Fails(_) => Some("fails".to_owned()),
         Act::Again(_) => Some("again".to_owned()),
@@ -233,7 +236,142 @@ fn fetch(number: u64) -> Fetch {
         asked: asked("https://a.test/x"),
         client: String::new(),
         resulting: String::new(),
+        is_raced: false,
     }
+}
+
+/// The route of this path, or of each request where that is empty, for a worker that runs, or does not.
+fn route(path: &str, runs: Option<bool>, source: Source) -> Route {
+    let any = || Str::cut("*");
+    let pattern = (!path.is_empty()).then(|| Pattern {
+        protocol: any(),
+        username: any(),
+        password: any(),
+        hostname: any(),
+        port: any(),
+        pathname: Str::cut(path),
+        search: any(),
+        hash: any(),
+        ignores_case: false,
+    });
+    let is = Is {
+        pattern,
+        method: None,
+        mode: None,
+        destination: None,
+        runs,
+    };
+    let is = Condition::Is { is: Box::new(is) };
+    Route {
+        condition: List::new(vec![is]).unwrap(),
+        source,
+    }
+}
+
+fn from(kind: timing::Source) -> Source {
+    Source::Is { kind }
+}
+
+/// Of the routes of a worker the first that a request is for says who answers it, before the worker is asked, and the next session has them too. They are
+/// stated while it is installed, and by itself alone.
+#[test]
+fn a_request_goes_by_the_first_route_that_it_is_for() {
+    use timing::Source as Kind;
+    let mut case = Case::new();
+    case.registers("https://a.test/");
+    let at = begun(&case.gives(&[(SW, "1")]));
+    case.runs(&at, ALL);
+    case.acts();
+    let named = Source::Cache {
+        name: Str::cut("b"),
+    };
+    let both = [Condition::Or { count: 2 }, Condition::Not];
+    let mut other = route("/net/*", None, from(Kind::Cache));
+    let parts = [route("/a/*", None, from(Kind::Cache)), other.clone()];
+    let parts = parts.iter().flat_map(|of| of.condition.to_vec());
+    other.condition = List::new(parts.chain(both).collect()).unwrap();
+    let all = vec![
+        route("/net/*", None, from(Kind::Network)),
+        route("/a/*", Some(false), from(Kind::Network)),
+        route("/a/b", None, named),
+        route("/a/*", None, from(Kind::FetchEvent)),
+        other,
+    ];
+    let routes = |all: Vec<Route>| Does::Routes {
+        routes: List::new(all).unwrap(),
+    };
+    let number = case.asks(routes(all), Some(&at));
+    assert_eq!(answer(&case.acts(), number), Some(Done::Did { is: true }));
+    let more = |count| vec![route("", None, from(Kind::Race)); count];
+    let number = case.asks(routes(more(251)), Some(&at));
+    let too_many = (Error::Type, "Too many router rules.");
+    let (error, said) = why(&case.acts(), number);
+    assert_eq!((error, said.ends_with(too_many.1)), (too_many.0, true));
+    case.is_over(&at, true);
+    case.is_over(&at, true);
+    case.acts();
+    let number = case.asks(routes(more(1)), Some(&at));
+    assert_eq!(why(&case.acts(), number).0, Error::InvalidState);
+    let went = |all: &mut ServiceWorkers, path: &str| {
+        let id = FetchId::for_test(1);
+        let address = format!("https://a.test{path}");
+        assert!(all.reserves((KEY, &address), (id, false)));
+        let fetch = Fetch {
+            asked: asked(&address),
+            ..fetch(1)
+        };
+        all.fetches(Client::Comes(id), fetch);
+        let acts: Vec<Act> = std::iter::from_fn(|| all.next_act()).collect();
+        told(&acts).join(", ")
+    };
+    let expected = |a: &'static str| {
+        [
+            ("/net/x", "route Some(Network), goes on"),
+            ("/a/b", a),
+            ("/b", "route Some(Cache), looks None"),
+        ]
+    };
+    for (path, went_to) in expected("route Some(Cache), looks Some(\"b\")") {
+        assert_eq!(went(&mut case.all, path), went_to, "{path}");
+    }
+    let of = went(&mut case.all, "/a/c");
+    assert_eq!(of, format!("route Some(FetchEvent), {} fetches", at.worker));
+    let kept = case.all.kept(KEY).expect("one is active");
+    let mut next = ServiceWorkers::default();
+    next.is_known(KEY, Some(&kept));
+    // Its worker does not run yet.
+    for (path, went_to) in expected("route Some(Network), goes on") {
+        assert_eq!(went(&mut next, path), went_to, "{path}");
+    }
+}
+
+/// A route that needs a listener is none of a worker without one, and a condition that no renderer of ours says is refused.
+#[test]
+fn a_route_that_cannot_be_is_refused() {
+    use timing::Source as Kind;
+    let mut routes = Routes::default();
+    for kind in [Kind::FetchEvent, Kind::Race] {
+        assert!(
+            routes
+                .adds(vec![route("", None, from(kind))], false)
+                .is_err()
+        );
+    }
+    for parts in [
+        vec![],
+        vec![Condition::Not],
+        vec![Condition::Or { count: 1 }],
+        vec![Condition::Or { count: 0 }, Condition::Or { count: 0 }],
+    ] {
+        let of = Route {
+            condition: List::new(parts).unwrap(),
+            source: from(Kind::Network),
+        };
+        assert!(routes.adds(vec![of], true).is_err());
+    }
+    assert!(routes.is_empty());
+    let of = route("/(a)", None, from(Kind::Network));
+    assert!(routes.adds(vec![of], true).is_err());
 }
 
 /// The order is that of Chrome 159: `updatefound` behind the promise, and the state behind the registration.
@@ -710,12 +848,12 @@ fn a_navigation_has_the_script_asked_for_again() {
             false => case.all.retains(|_| false),
         }
         // What it asks for yet is waited for.
-        for is_asking in [true, false] {
-            case.all.are_quiet(Instant::now(), |_| is_asking);
+        for asks in [FEW + 1, FEW] {
+            case.all.are_quiet(Instant::now(), |_| asks);
         }
         case.all.sweeps(Instant::now());
         assert!(!case.acts().iter().any(|act| matches!(act, Act::Asks(_))));
-        case.all.are_quiet(Instant::now() + QUIET, |_| false);
+        case.all.are_quiet(Instant::now() + QUIET, |_| 0);
         case.all.sweeps(Instant::now() + UPDATE);
         assert!(case.acts().iter().any(|act| matches!(act, Act::Asks(_))));
     }

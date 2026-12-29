@@ -144,9 +144,20 @@ pub struct Timing {
     pub delivery: &'static str,
     /// When a service worker was asked for it.
     pub worker: f64,
+    pub routed: Routed,
     /// The headers `Content-Encoding` and `Server-Timing`.
     pub encoding: String,
     pub server: String,
+}
+
+/// What the static routes of a service worker came to for a request.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Routed {
+    pub evaluated: f64,
+    pub looked: f64,
+    /// Words of RouterSourceEnum: the source that a route names, and the one that had the answer.
+    pub matched: &'static str,
+    pub by: &'static str,
 }
 
 /// What the page may know of how the answer to a request of its came.
@@ -154,8 +165,9 @@ pub struct Timing {
 pub struct Load {
     /// None of one that its server does not allow it to.
     pub timing: Option<Timing>,
-    /// `Timing::worker` where that is none.
+    /// `Timing::worker` and `Timing::routed` where that is none.
     pub worker: f64,
+    pub routed: Routed,
     /// The essence of its type and its status, or nothing.
     pub kind: String,
     pub status: u32,
