@@ -1,6 +1,6 @@
 // The host's window with a page and the solver panel, for scripts that find what is in the panel by its colours: a button that is meant first is
 // blue, and a field that can be written in has a ground of its own (host/src/panel_page/panel.html).
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,7 +28,8 @@ export function panelWindow(program, address, more = [], kept = null) {
     const file = join(profile, `${++taken}.ppm`);
     put(`picture ${file}`);
     const read = () => { try { const of = readFileSync(file); return of.length === 1400 * 900 * 3 + 16 ? of.subarray(16) : null; } catch { return null; } };
-    const found = await until(read);
+    const late = setTimeout(() => { const r = spawnSync('C:/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe', ['-p', String(host.pid), '-c', '~*k 40;qd'], { encoding: 'utf8', timeout: 60000 }); notes('STACKS ' + (r.error ?? '')); log.push(...(r.stdout ?? '').split('\n').slice(-400)); }, 8000);
+    const found = await until(read); clearTimeout(late);
     rmSync(file, { force: true });
     notes(found ? 'picture there' : 'NO PICTURE');
     return found;

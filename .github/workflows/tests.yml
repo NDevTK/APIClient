@@ -55,5 +55,7 @@ jobs:
           powershell -Command "Expand-Archive a.zip ." ; ls; powershell -Command "Expand-Archive apiclient-windows-x64.zip ."; ls -R | head -20
           host="$(find "$PWD" -name apiclient-host.exe | head -1)"; host="$(cygpath -w "$host")"
           cd "$GITHUB_WORKSPACE"; red=0
-          many() { for n in $(seq 30); do node testing/window_sign_in_native.mjs --host "$host" > "$RUNNER_TEMP/$1.$n.txt" 2>&1 || { echo "RED $1 $n"; cat "$RUNNER_TEMP/$1.$n.txt"; }; done; }
-          many a & many b & wait; echo ALL
+          others() { while [ ! -f "$RUNNER_TEMP/over" ]; do for o in silent solvers sends size popups omnibox permission; do [ -f "$RUNNER_TEMP/over" ] || node testing/window_${o}_native.mjs --host "$host" > "$RUNNER_TEMP/o.txt" 2>&1 || { echo "OTHER RED $o"; grep FAIL "$RUNNER_TEMP/o.txt"; }; done; done; }
+          many() { for n in $(seq 60); do node testing/window_sign_in_native.mjs --host "$host" > "$RUNNER_TEMP/$1.$n.txt" 2>&1 || { echo "RED $1 $n"; cat "$RUNNER_TEMP/$1.$n.txt"; }; done; touch "$RUNNER_TEMP/over"; }
+          ls "/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe" || true
+          many a & others & wait; echo ALL
