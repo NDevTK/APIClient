@@ -963,10 +963,7 @@ impl<'s> Interpreter<'s> {
                     return Some(Leave::Rest(Rest::Full));
                 }
                 let machine = stack.frame()[machine::cell::MACHINE as usize].as_int();
-                leave = match machine {
-                    Some(machine) => self.drive(mem, stack, work, Machine::of(machine)),
-                    None => return None,
-                };
+                leave = self.drive(mem, stack, work, Machine::of(machine?));
             }
         }
     }
