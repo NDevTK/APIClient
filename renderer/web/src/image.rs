@@ -643,6 +643,21 @@ pub fn is_missing(store: &Store, mem: &Mem, r: Ref<Node>, key: Name, has_text: b
     of.waits != Value::TRUE && of.content.some().is_none_or(is_none)
 }
 
+/// What an `<input type=image>` without an image has in its place, by why it has none. None while one is on its way.
+pub fn why_none(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<&'static str> {
+    let kept = property::kept(store, mem, r, key);
+    let kept: Option<Ref<Loader>> = kept.and_then(|kept| kept.as_handle::<{ tag::STATE }, _>());
+    let of = kept.map(|kept| mem.get(kept));
+    if of.is_some_and(|of| of.waits == Value::TRUE) {
+        return None;
+    }
+    match of.and_then(|of| of.content.some()) {
+        None => Some("the text of an `<input type=image>` that names no image"),
+        Some(asked) => (mem.get(asked).answer != Value::HOLE)
+            .then_some("the text of an `<input type=image>` whose image was refused or is broken"),
+    }
+}
+
 /// The image that an element shows, and its density. `key`: `Thread::image`.
 pub fn shown(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<(ImageFile, f64)> {
     let kept = property::kept(store, mem, r, key)?;
