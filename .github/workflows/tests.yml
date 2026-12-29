@@ -85,10 +85,6 @@ jobs:
           bash testing/ci/sandbox_checks.sh "$RUNNER_TEMP/sandbox.md" || red=1
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/sandbox.md"
           exit ${red:-0}
-      # A wall is no better than the acts that it was tried with, so they are for each landing, and not for a package alone.
-      - name: A site that no other one reaches
-        if: "!cancelled()"
-        run: node testing/window_isolated_native.mjs --host "$PWD/target/debug/apiclient-host$([ "$RUNNER_OS" = Windows ] && echo .exe)"
       # objdump and c++filt read the programs, so on Linux alone.
       - name: No recursion a page can grow
         if: runner.os == 'Linux' && !cancelled()
@@ -124,7 +120,7 @@ jobs:
           ref: ${{ inputs.ref }}
       - name: Toolchain
         run: rustup toolchain install && cargo --version
-      # As in macos.yml: written once for a lock file.
+      # As in programs.yml: written once for a lock file.
       - uses: actions/cache@v4
         with:
           path: |

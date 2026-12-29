@@ -204,6 +204,12 @@ jobs:
           path: ${{ runner.temp }}/packages/apiclient-macos-arm64.tar.gz
           compression-level: 0
           retention-days: 5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screen-macos-arm64
+          path: ${{ runner.temp }}/result/screen.png
+          retention-days: 14
       - name: What the sandbox refuses
         if: "!cancelled()"
         run: bash testing/ci/sandbox_checks.sh "$RUNNER_TEMP/result/sandbox.md"
