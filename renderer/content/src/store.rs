@@ -9,7 +9,9 @@ use crate::source::{Entry, Plan, Source};
 use crate::tree::Tree;
 use renderer_base::hash::Seeded;
 use renderer_base::{Shelf, Text};
+use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The number of a name: a text, or with the highest bit set a symbol. A key of a property is one or the other.
@@ -465,10 +467,74 @@ fn index_of(text: &Text) -> Option<u32> {
     u32::try_from(value).ok().filter(|index| *index != NO_INDEX)
 }
 
+/// A text of the shelf, which is found by its units whoever has them: see `Sought`.
+#[derive(PartialEq, Eq)]
+struct Held(Arc<Text>);
+
+/// The units of a text that is looked up, as bytes where each fits one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Units<'a> {
+    Bytes(&'a [u8]),
+    Wide(&'a [u16]),
+}
+
+trait Sought {
+    fn units(&self) -> Units<'_>;
+}
+
+impl Sought for Units<'_> {
+    fn units(&self) -> Units<'_> {
+        *self
+    }
+}
+
+impl Sought for Held {
+    fn units(&self) -> Units<'_> {
+        Units::of(&self.0)
+    }
+}
+
+impl Units<'_> {
+    fn of(text: &Text) -> Units<'_> {
+        match text {
+            Text::Latin1(bytes) => Units::Bytes(bytes),
+            Text::Units(units) => Units::Wide(units),
+        }
+    }
+}
+
+impl Hash for dyn Sought + '_ {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self.units() {
+            Units::Bytes(bytes) => state.write(bytes),
+            Units::Wide(units) => units.iter().for_each(|unit| state.write_u16(*unit)),
+        }
+    }
+}
+
+impl PartialEq for dyn Sought + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.units() == other.units()
+    }
+}
+
+impl Eq for dyn Sought + '_ {}
+
+impl Hash for Held {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (self as &dyn Sought).hash(state);
+    }
+}
+
+impl<'a> Borrow<dyn Sought + 'a> for Held {
+    fn borrow(&self) -> &(dyn Sought + 'a) {
+        self
+    }
+}
+
 #[derive(Default)]
 struct Indexes {
-    /// Each text is the shelf's own.
-    names: HashMap<Arc<Text>, Name, Seeded>,
+    names: HashMap<Held, Name, Seeded>,
     symbols: HashMap<Symbol, Name>,
     /// The sources of each digest.
     digests: HashMap<u64, Vec<u32>>,
@@ -527,23 +593,42 @@ impl Store {
 
     /// The name of a text the engine itself writes.
     pub fn name(&self, text: &str) -> Name {
-        self.intern(Text::from(text))
+        match text.is_ascii() {
+            true => self.called(Units::Bytes(text.as_bytes()), || Arc::new(Text::from(text))),
+            false => self.intern(Text::from(text)),
+        }
     }
 
     pub fn intern(&self, text: Text) -> Name {
-        let mut indexes = self.indexes();
-        match indexes.names.get(&text) {
-            Some(&name) => name,
-            None => self.named(&mut indexes, Arc::new(text)),
-        }
+        self.called(Units::of(&text), || Arc::new(text.clone()))
     }
 
     /// The same, of a text that somebody else holds too, and which is not copied.
     pub fn intern_shared(&self, text: &Arc<Text>) -> Name {
+        self.called(Units::of(text), || text.clone())
+    }
+
+    /// The name of these units.
+    pub fn name_of(&self, units: &[u16]) -> Name {
+        const SHORT: usize = 64;
+        let mut bytes = [0; SHORT];
+        let is_wide = |unit: &u16| *unit > 0xFF;
+        if units.len() > SHORT || units.iter().any(is_wide) {
+            return self.intern(Text::from_units(units));
+        }
+        for (into, unit) in bytes.iter_mut().zip(units) {
+            *into = *unit as u8;
+        }
+        let bytes = &bytes[..units.len()];
+        self.called(Units::Bytes(bytes), || Arc::new(Text::Latin1(bytes.into())))
+    }
+
+    /// The name of the units, which are held by this text where nobody named them yet.
+    fn called(&self, units: Units<'_>, text: impl FnOnce() -> Arc<Text>) -> Name {
         let mut indexes = self.indexes();
-        match indexes.names.get(text) {
+        match indexes.names.get(&units as &dyn Sought) {
             Some(&name) => name,
-            None => self.named(&mut indexes, text.clone()),
+            None => self.named(&mut indexes, text()),
         }
     }
 
@@ -551,7 +636,7 @@ impl Store {
         let name = Name(u32::try_from(indexes.names.len()).expect("2^32 names"));
         assert!(name.0 < NAMES_END, "2^29 names");
         self.names.put(name.0, Named::new(text.clone()));
-        indexes.names.insert(text, name);
+        indexes.names.insert(Held(text), name);
         name
     }
 
@@ -699,7 +784,7 @@ impl Store {
     /// Whether a function that was called has the text as a constant.
     pub fn is_written(&self, text: &Text) -> bool {
         let indexes = self.indexes();
-        let name = indexes.names.get(text);
+        let name = indexes.names.get(&Units::of(text) as &dyn Sought);
         name.is_some_and(|name| indexes.written.contains(name))
     }
 

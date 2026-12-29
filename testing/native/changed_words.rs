@@ -756,7 +756,7 @@ fn said(word: &str) -> Option<String> {
 
 fn main() {
     if is_renderer() {
-        apiclient_renderer_process::run(say);
+        apiclient_renderer_process::run(say, None);
     }
     let programs = Programs::new(env!("CARGO_BIN_EXE_apiclient-renderer-process"));
     let number = |word| said(word).map(|of| of.parse::<u64>().expect("a number stands behind it"));

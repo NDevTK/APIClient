@@ -10,8 +10,6 @@ use std::collections::BTreeMap;
 
 /// The type of what `report-uri` sends: Content Security Policy Level 3 §5.5.
 const REPORT: &[u8] = b"application/csp-report";
-/// The type of what an endpoint is sent: Reporting API §3.5.2, whose request asks an endpoint of another origin first.
-const REPORTS: &[u8] = b"application/reports+json";
 
 /// What of a request no page can say, if anything. A socket and an event stream have rules of their own: `is_handshake`, `opens_events`.
 /// `sandbox`: what one forbids the document that asks, by the zone's record.
@@ -59,13 +57,11 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
         Destination::Kept => asked.kept.is_some(),
         Destination::Report => {
             let is_its = |(name, value): &(String, Vec<u8>)| {
-                let kind = match asked.mode {
-                    Mode::Cors => REPORTS,
-                    _ => REPORT,
-                };
-                name.eq_ignore_ascii_case("content-type") && value == kind
+                name.eq_ignore_ascii_case("content-type") && value == REPORT
             };
-            method == "POST" && matches!(&asked.headers[..], [of] if is_its(of))
+            method == "POST"
+                && matches!(&asked.headers[..], [of] if is_its(of))
+                && asked.mode == Mode::NoCors
         }
         Destination::Json | Destination::Text | Destination::Worker | Destination::SharedWorker => {
             has_none && asked.mode != Mode::NoCors

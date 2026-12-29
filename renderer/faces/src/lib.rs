@@ -21,7 +21,7 @@ use renderer_layout::lines::{Drawn, Faces, Metrics, Others, There, Units, is_not
 use renderer_layout::style::{Family, Float, Font as Asked, PageFace, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use runs::Sort;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use unicode::character::Script;
@@ -121,8 +121,82 @@ enum File {
     Here(Arc<[u8]>),
 }
 
+/// What a text's style chooses among what is there, which the next text mostly asks for again.
+struct Chosen {
+    font: Asked,
+    fonts: Arc<[Source]>,
+    /// §5.2 "first available font".
+    first: Option<Arc<Face>>,
+    /// That is the face of the first of the fonts.
+    leads: bool,
+    /// Its number in the cache of shapes.
+    number: u32,
+}
+
+/// How many styles are remembered with what they choose: those of a page's lines go by turns.
+const CHOSEN: usize = 16;
+
+/// Which text a shape is of, by the number of its font: what a style says of faces, their size, axes and features.
+#[derive(PartialEq, Eq, Hash)]
+struct Cut {
+    font: u32,
+    text: Vec<u16>,
+    range: Range<usize>,
+    is_rtl: bool,
+}
+
+/// The shapes of the texts that were asked for lately: a line is measured once and drawn in each picture of its page. Those alone of which
+/// every face was there, so nothing that comes later makes another of them. The first that came goes first.
+#[derive(Default)]
+struct ShapeCache {
+    fonts: HashMap<Asked, u32, Seeded>,
+    all: HashMap<Arc<Cut>, Arc<Shaped>, Seeded>,
+    order: VecDeque<Arc<Cut>>,
+    held: usize,
+}
+
+/// How many bytes of shapes are kept.
+const SHAPES: usize = 8 << 20;
+
+impl ShapeCache {
+    fn font(&mut self, font: &Asked) -> u32 {
+        let next = self.fonts.len() as u32;
+        match self.fonts.get(font) {
+            Some(number) => *number,
+            None => *self.fonts.entry(font.clone()).or_insert(next),
+        }
+    }
+
+    fn weight(of: &Cut, shaped: &Shaped) -> usize {
+        let glyphs: usize = shaped.0.iter().map(|(_, glyphs)| glyphs.len()).sum();
+        let own = size_of::<Cut>() + size_of::<Shaped>() + shaped.0.len() * size_of::<Part>();
+        own + of.text.len() * 2 + glyphs * size_of::<Placed>()
+    }
+
+    fn put(&mut self, of: Cut, shaped: &Arc<Shaped>) {
+        self.held += ShapeCache::weight(&of, shaped);
+        let of = Arc::new(of);
+        let was = self.all.insert(of.clone(), shaped.clone());
+        debug_assert!(was.is_none(), "a text is shaped where it is not known");
+        self.order.push_back(of);
+        while self.held > SHAPES
+            && let Some(first) = self.order.pop_front()
+        {
+            let gone = self.all.remove(&first).expect("each is there once");
+            self.held -= ShapeCache::weight(&first, &gone);
+        }
+    }
+}
+
+/// The parts of a range of a text, each with its glyphs from the left on.
+#[derive(Default)]
+struct Shaped(Vec<(Part, Vec<Placed>)>);
+
 #[derive(Default)]
 pub struct FaceTable {
+    /// The one asked for last is the first. None of them outlives something new that is there.
+    chosen: Vec<Chosen>,
+    shapes: ShapeCache,
     questions: Vec<Question>,
     /// None while the answer is out.
     answers: HashMap<Question, Option<Option<Font>>, Seeded>,
@@ -229,6 +303,7 @@ impl FaceTable {
         let answer = self.answers.get_mut(question).expect("it was asked");
         assert!(answer.is_none(), "question {number} was answered twice");
         *answer = Some(font);
+        self.chosen.clear();
     }
 
     /// The next bytes of a file. One that ends without any is there no more.
@@ -240,6 +315,7 @@ impl FaceTable {
         if last {
             let all = std::mem::take(all);
             self.files.insert(file, File::Here(all.into()));
+            self.chosen.clear();
         }
     }
 
@@ -323,6 +399,28 @@ impl FaceTable {
             }
         }
         if waits { Err(Waits) } else { Ok(fonts) }
+    }
+
+    /// The fonts of a style, and the first available of them.
+    fn chosen(&mut self, font: &Asked) -> Result<&Chosen, Waits> {
+        match self.chosen.iter().position(|of| of.font == *font) {
+            Some(at) => self.chosen[..=at].rotate_right(1),
+            None => {
+                let fonts = self.fonts(font)?;
+                let own = fonts.first().map(|font| self.face_of(font, ' '));
+                let number = self.shapes.font(font);
+                let new = Chosen {
+                    number,
+                    leads: own.transpose()?.flatten().is_some(),
+                    first: self.first_of(&fonts)?,
+                    font: font.clone(),
+                    fonts: fonts.into(),
+                };
+                self.chosen.truncate(CHOSEN - 1);
+                self.chosen.insert(0, new);
+            }
+        }
+        Ok(&self.chosen[0])
     }
 
     /// The face of a font, for the character if it is for only some. None where the font is no font, or is not there yet.
@@ -419,29 +517,45 @@ impl FaceTable {
         units: &[u16],
         range: Range<usize>,
     ) -> Result<(Vec<Part>, bool), Waits> {
-        let fonts = self.fonts(font)?;
-        let first = self.first_of(&fonts)?;
+        let chosen = self.chosen(font)?;
+        let (fonts, first) = (chosen.fonts.clone(), chosen.first.clone());
+        let leader = first.as_ref().filter(|_| chosen.leads);
         let wish = Wish::of(font, None);
         let mut parts: Vec<Part> = Vec::new();
         let mut known: HashMap<(Vec<char>, Sort), Option<Arc<Face>>, Seeded> = HashMap::default();
         let mut waits = false;
         let mut beside: Vec<Arc<Face>> = Vec::new();
         let mut run = None;
+        // What `matching` finds first for a character, where that is the first available font.
+        let lead = |c: char| {
+            let is_its = match fonts.first()? {
+                Source::Machine(..) => true,
+                Source::Page(face, ..) => face.is_for(c),
+            };
+            leader.filter(|face| is_its && face.glyph(c).is_some())
+        };
         for cluster in runs::clusters(units, range) {
             let of = (cluster.script, cluster.sort);
             if run.replace(of) != Some(of) && !beside.is_empty() {
                 beside.clear();
                 known.clear();
             }
-            let drawn: Vec<char> = cluster
-                .text
-                .iter()
-                .copied()
-                .filter(|c| runs::is_drawn(*c))
-                .collect();
-            let key = (drawn, cluster.sort);
-            let face = match known.get(&key) {
-                Some(face) => face.clone(),
+            // One letter that the first face of all has is nearly every cluster, and needs no look further.
+            let leads = match cluster.text[..] {
+                [c] if cluster.sort == Sort::Text && runs::is_drawn(c) => lead(c),
+                _ => None,
+            };
+            let mut key = (Vec::new(), cluster.sort);
+            if leads.is_none() {
+                key.0
+                    .extend(cluster.text.iter().filter(|c| runs::is_drawn(**c)));
+            }
+            let same = match leads {
+                Some(face) => Some(Some(face.clone())),
+                None => known.get(&key).cloned(),
+            };
+            let face = match same {
+                Some(face) => face,
                 None => {
                     let found = match key.0.is_empty() {
                         false => self.matching((&fonts, wish), &key.0, cluster.sort, &mut beside),
@@ -488,55 +602,35 @@ impl FaceTable {
             && (self.answers.values().any(Option::is_none) || self.files.values().any(is_open))
     }
 
-    /// Each glyph of units of a text from the left on, with how far the next one is from it. The parts that they are of come in the order of
-    /// the text.
+    /// Each glyph of units of a text from the left on, with how far the next one is from it. What comes back has the parts that they are of,
+    /// in the order of the text, whose places are from the unit on that is beside it.
     fn shape(
         &mut self,
         style: &TextStyle,
         text: &[u16],
         units: Units,
         mut each: impl FnMut(&Arc<Face>, Placed, f32),
-    ) -> Vec<Part> {
+    ) -> (Arc<Shaped>, usize) {
         let Units { range, is_rtl } = units;
         // What is further away says nothing about them.
         let from = range.start.saturating_sub(runs::NEAR);
         let text = &text[from..text.len().min(range.end + runs::NEAR)];
         let range = range.start - from..range.end - from;
-        let parts = self.parts(&style.font, text, range);
-        let (mut parts, is_whole) = parts.unwrap_or_default();
-        if !is_whole {
-            self.lacks();
-        }
-        let features = style.font.features.iter().map(|(tag, value)| Feature {
-            tag: *tag,
-            value: *value,
-            range: 0..usize::MAX,
-        });
-        let features: Vec<Feature> = features.collect();
-        let shown = runs::shown(text);
-        let count = parts.len();
+        let shaped = self.shaped(&style.font, text, range, is_rtl);
+        let count = shaped.0.len();
         for at in 0..count {
-            let part = &parts[if is_rtl { count - 1 - at } else { at }];
+            let (part, glyphs) = &shaped.0[if is_rtl { count - 1 - at } else { at }];
             let Some(face) = &part.face else {
                 continue;
             };
-            let shaped = face.shape(&Run {
-                text: &shown,
-                range: part.start..part.end,
-                size: style.font.size.get(),
-                rounds: false,
-                script: part.script,
-                is_rtl,
-                features: &features,
-            });
-            for (i, glyph) in shaped.glyphs.iter().enumerate() {
+            for (i, glyph) in glyphs.iter().enumerate() {
                 // Letters are spaced behind each cluster, in the direction of the text.
                 let space = match text[glyph.cluster as usize] {
                     0x20 => style.letter_spacing.get() + style.word_spacing.get(),
                     unit if is_nothing(unit) => 0.0,
                     _ => style.letter_spacing.get(),
                 };
-                let next = shaped.glyphs.get(i + 1).map(|next| next.cluster);
+                let next = glyphs.get(i + 1).map(|next| next.cluster);
                 let mut glyph = *glyph;
                 if is_rtl {
                     glyph.offset[0] += space;
@@ -547,10 +641,63 @@ impl FaceTable {
                 each(face, glyph, advance);
             }
         }
-        for part in &mut parts {
-            (part.start, part.end) = (part.start + from, part.end + from);
+        (shaped, from)
+    }
+
+    /// What `shape` has without the spaces that the style puts between letters.
+    fn shaped(
+        &mut self,
+        font: &Asked,
+        text: &[u16],
+        range: Range<usize>,
+        is_rtl: bool,
+    ) -> Arc<Shaped> {
+        let number = self.chosen(font).map(|chosen| chosen.number).ok();
+        let of = number.map(|font| Cut {
+            font,
+            text: text.to_vec(),
+            range: range.clone(),
+            is_rtl,
+        });
+        if let Some(known) = of.as_ref().and_then(|of| self.shapes.all.get(of)) {
+            return known.clone();
         }
-        parts
+        let parts = self.parts(font, text, range);
+        let (parts, is_whole) = parts.unwrap_or_default();
+        if !is_whole {
+            self.lacks();
+        }
+        let features = font.features.iter().map(|(tag, value)| Feature {
+            tag: *tag,
+            value: *value,
+            range: 0..usize::MAX,
+        });
+        let features: Vec<Feature> = features.collect();
+        let shown = runs::shown(text);
+        let glyphs = |part: &Part| match &part.face {
+            None => Vec::new(),
+            Some(face) => {
+                let run = Run {
+                    text: &shown,
+                    range: part.start..part.end,
+                    size: font.size.get(),
+                    rounds: false,
+                    script: part.script,
+                    is_rtl,
+                    features: &features,
+                };
+                face.shape(&run).glyphs
+            }
+        };
+        let with_glyphs = |part: Part| {
+            let glyphs = glyphs(&part);
+            (part, glyphs)
+        };
+        let shaped = Arc::new(Shaped(parts.into_iter().map(with_glyphs).collect()));
+        if let Some(of) = of.filter(|_| is_whole) {
+            self.shapes.put(of, &shaped);
+        }
+        shaped
     }
 }
 
@@ -595,9 +742,8 @@ impl Faces for FaceTable {
     }
 
     fn first(&mut self, style: &TextStyle) -> Option<Arc<Face>> {
-        let first = self
-            .fonts(&style.font)
-            .and_then(|fonts| self.first_of(&fonts));
+        let chosen = self.chosen(&style.font);
+        let first = chosen.map(|chosen| chosen.first.clone());
         first.unwrap_or_else(|Waits| {
             self.lacks();
             None
@@ -630,33 +776,32 @@ impl Faces for FaceTable {
         let (start, own) = (to.len(), units.range.clone());
         to.resize(start + own.len(), 0.0);
         let mut is_first = vec![false; own.len()];
-        let parts = self.shape(style, text, units, |_, glyph, advance| {
+        let (shaped, from) = self.shape(style, text, units, |_, glyph, advance| {
             let at = glyph.cluster as usize - own.start;
             to[start + at] += advance;
             is_first[at] = true;
         });
         runs::share(&text[own], &is_first, &mut to[start..]);
         let first = Faces::first(self, style);
-        let others = parts.into_iter().filter_map(|part| {
-            let face = part.face?;
-            let is_first = first
-                .as_ref()
-                .is_some_and(|first| Arc::ptr_eq(first, &face));
-            (!is_first).then(|| (part.start..part.end, metrics(&face, style)))
+        let others = shaped.0.iter().filter_map(|(part, _)| {
+            let face = part.face.as_ref()?;
+            let is_first = first.as_ref().is_some_and(|first| Arc::ptr_eq(first, face));
+            (!is_first).then(|| (part.start + from..part.end + from, metrics(face, style)))
         });
         others.collect()
     }
 
     fn own(&mut self, number: u64, bytes: &mut dyn FnMut() -> Vec<u8>) -> bool {
-        let read = || Face::read(bytes().into(), 0).map(Arc::new);
+        let read = || {
+            self.chosen.clear();
+            Face::read(bytes().into(), 0).map(Arc::new)
+        };
         self.own.entry(number).or_insert_with(read).is_some()
     }
 
     fn wants(&mut self, style: &TextStyle, c: char) -> Option<Option<u32>> {
-        let Ok(fonts) = self.fonts(&style.font) else {
-            return None;
-        };
-        for font in &fonts {
+        let fonts = self.chosen(&style.font).ok()?.fonts.clone();
+        for font in fonts.iter() {
             if let Source::Page(face, ..) = font
                 && face.file.is_none()
             {
