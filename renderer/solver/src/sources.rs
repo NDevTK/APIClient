@@ -87,6 +87,11 @@ impl Sources {
         all.map(|of| &**of.expect("they stand without gaps"))
     }
 
+    pub fn last_first(&self) -> impl Iterator<Item = &Source> {
+        let all = (0..self.all.len()).rev().map(|at| self.all.get(at));
+        all.map(|of| &**of.expect("they stand without gaps"))
+    }
+
     /// What each holds that the page reads, by its name.
     pub fn texts(&self) -> &Table<Text> {
         &self.texts

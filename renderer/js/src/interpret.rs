@@ -24,12 +24,13 @@ use crate::store::{ACCESSOR, CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, St
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
 use crate::ways::{Named, Ways};
+use renderer_base::hash::Numbered;
 use renderer_base::{Text, Work};
 use renderer_content::code::{Code, Compare, Math, Op, Reg, SPREADS, cell};
 use renderer_content::source::Entry;
 use renderer_heap::{Cells, FRAME, List, Mem, Ref, Stack, Value};
 use std::any::Any;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 /// Why the interpreter came back.
@@ -163,6 +164,9 @@ pub struct Interpreter<'s> {
     pub wants_place: Cell<Ref<Row>>,
     /// What `print` was given.
     pub printed: Vec<String>,
+    /// The codes of the functions that a run made since somebody took these, but for those that are known.
+    pub made: RefCell<Vec<u32>>,
+    pub known: Numbered<u32, ()>,
     /// What the tables' `thread` made.
     pub thread: Box<dyn Any + Send>,
     /// Whether a run rests at each read of a source.
@@ -246,6 +250,8 @@ impl<'s> Interpreter<'s> {
             caller: Ref::NONE,
             wants_place: Cell::new(Ref::NONE),
             printed: Vec::new(),
+            made: RefCell::default(),
+            known: Numbered::default(),
             thread: (store.tables.thread)(store),
             asks_sources: false,
             person: Person::default(),
@@ -446,6 +452,11 @@ impl<'s> Interpreter<'s> {
         object.set_own_cell(function::ENVIRONMENT, environment(outer));
         if self.is_inner {
             object.raise(flag::INNER);
+        } else if !self.known.contains_key(&code) {
+            let mut made = self.made.borrow_mut();
+            if made.last() != Some(&code) {
+                made.push(code);
+            }
         }
         r
     }
