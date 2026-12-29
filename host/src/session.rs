@@ -6104,7 +6104,19 @@ impl Session {
         let is_pressed = matches!(pointer.act, OfPointer::Press { .. });
         let is_button = is_pressed || matches!(pointer.act, OfPointer::Release { .. });
         let is_released = matches!(pointer.act, OfPointer::Release { button: 0, .. });
+        // On Windows a window that has no button held any more is told once more where the pointer is, behind ReleaseCapture, and Chrome 159's pages
+        // hear of that as of a move.
+        let is_told_again =
+            cfg!(windows) && is_button && pointer.buttons == 0 && self.solving.dragged().is_none();
+        let again = is_told_again.then(|| Pointer {
+            act: OfPointer::Move,
+            moved: At(0.0, 0.0),
+            ..pointer.clone()
+        });
         self.solving.person(root, Input::Pointer { pointer });
+        if let Some(pointer) = again {
+            self.solving.person(root, Input::Pointer { pointer });
+        }
         let view = self
             .views
             .get_mut(&at)
