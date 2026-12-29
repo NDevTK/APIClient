@@ -560,6 +560,9 @@ pub fn run_scripted<S: Shell + Send + 'static>(
     let mut until: Option<Instant> = None;
     let mut closes: Option<Instant> = None;
     loop {
+        if until.is_some_and(|t| Instant::now() >= t) {
+            until = None;
+        }
         if acts.is_empty() && until.is_none() {
             closes = closes.map(|_| Instant::now());
         }
@@ -569,9 +572,6 @@ pub fn run_scripted<S: Shell + Send + 'static>(
             closes = Some(Instant::now() + AGAIN);
             // What that led to is heard first.
             until = closes;
-        }
-        if until.is_some_and(|t| Instant::now() >= t) {
-            until = None;
         }
         let is_there = match acts.front() {
             Some(Act::Window(number)) => *number <= screen.last,
@@ -716,8 +716,8 @@ mod tests {
     /// One whose writer is gone ends all the same, be it that an act waits for a window which nobody opens.
     #[test]
     fn a_script_without_a_writer_closes_its_windows() {
-        for script in ["move 7 0\n", ""] {
-            let (to, said) = channel();
+        for script in ["move 7 0\n", "", "wait 100\n"] {
+            let ((to, said), begun) = (channel(), Instant::now());
             run_scripted((script.as_bytes(), Behind::Close), |windows| {
                 let all = windows.clone();
                 windows.open(spec(None, None), |own| Says {
@@ -728,6 +728,7 @@ mod tests {
                 });
             });
             assert!(said.iter().count() > 0);
+            assert!(begun.elapsed() < LEFT, "nothing is left to wait for");
         }
     }
 

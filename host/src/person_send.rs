@@ -123,6 +123,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
     }
     Ok(FetchRequest {
         is_upgradeable: false,
+        asks_for_form: false,
         method: f.method.clone(),
         url: f.address.clone(),
         destination: Destination::None,

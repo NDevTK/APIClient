@@ -319,7 +319,8 @@ impl ZoneFetch {
             (f.asks_worker, f.is_led_by_worker) = (false, false);
             let preflight = f.behind_worker.take();
             let address = f.url_list.last().expect("a URL list is never empty");
-            if self.strict.secures(address, history_store::now()).is_some() {
+            let is_strict = self.strict.secures(address, history_store::now()).is_some();
+            if is_strict || f.asks_for_form() {
                 return self.hop(net, id);
             }
             match preflight {

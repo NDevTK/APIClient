@@ -65,6 +65,7 @@ impl TabIcon {
 pub fn request(address: &str, document: &DocumentRecord) -> FetchRequest {
     FetchRequest {
         is_upgradeable: false,
+        asks_for_form: false,
         method: "GET".to_owned(),
         url: address.to_owned(),
         destination: Destination::Image,

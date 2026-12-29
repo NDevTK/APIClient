@@ -945,6 +945,8 @@ record! {
         pub other: Option<Navigable>,
         /// The person followed a link to it, whose address another than the page's author may have written.
         pub is_of_link: bool,
+        /// HTML §4.10.22.3 Form submission algorithm: a form is sent by it.
+        pub is_of_form: bool,
     }
 }
 

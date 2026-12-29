@@ -205,6 +205,8 @@ pub struct FetchRequest {
     pub keepalive: bool,
     /// Mixed Content §4.1: a picture, a sound or a video, but one of a source set.
     pub is_upgradeable: bool,
+    /// It sends a form, and the person is asked before that goes out in the clear from a page that came by `https:`.
+    pub asks_for_form: bool,
     /// Fetch §2.2.5's "service-workers mode" is "all": one may answer it, which hears this redirect mode.
     pub by_worker: Option<Redirect>,
     /// Of a navigation, how it came to be.
@@ -265,6 +267,8 @@ pub enum Outcome {
         why: String,
     },
     /// A navigation that another site begins, to one that the person isolated: nothing was sent there.
+    /// Of a tab.
+    Form(Box<Held>),
     Walled(Box<Stopped>),
     /// The document of a frame that `mixed_content` blocks: Chrome 159 leaves the one there that was, as if there were no navigation.
     Mixed,
@@ -288,6 +292,16 @@ pub struct Paused {
     pub resumable: bool,
     /// The redirect's own response, whose body is not kept.
     pub response: Response,
+}
+
+/// A form that waits for the person's word: see `FetchRequest::asks_for_form`.
+pub struct Held(Fetch);
+
+impl Held {
+    /// Where it would go.
+    pub fn address(&self) -> &Url {
+        self.0.url_list.last().expect("a URL list is never empty")
+    }
 }
 
 /// How a hop ends its fetch before a response: the zone's refusal, or Fetch's network error with whether the
@@ -940,6 +954,25 @@ impl Fetch {
                 || has_unsafe_request_header(&pairs.collect::<Vec<_>>()))
     }
 
+    /// Whether the person is to be asked before the next hop: security_interstitials::InsecureFormNavigationThrottle of Chrome 159. Behind a redirect
+    /// that is where what was written into the form goes along, in the body or in the query.
+    fn asks_for_form(&self) -> bool {
+        let is_secure = self.r.client.as_ref();
+        let is_secure = is_secure.is_some_and(
+            |of| matches!(of.origin(), Origin::Tuple { scheme, .. } if scheme == "https"),
+        );
+        let current = self.url_list.last().expect("a URL list is never empty");
+        let first = &self.url_list[0];
+        let has_query = |url: &Url| url.query().is_some_and(|of| !of.is_empty());
+        let is_told = self.url_list.len() == 1
+            || self.method == "POST"
+            || self.r.method == "GET" && has_query(first) && has_query(current);
+        self.r.asks_for_form
+            && is_secure
+            && is_told
+            && !potentially_trustworthy(&origin_of_url(current))
+    }
+
     /// The addresses that somebody led to, each in the place of the one that `strict` has it go to.
     fn led(&self) -> Vec<Url> {
         let all = self.url_list.iter().enumerate();
@@ -1432,6 +1465,13 @@ impl ZoneFetch {
     pub fn resume(&mut self, net: &mut NetProcess, p: Paused) -> FetchId {
         assert!(p.resumable, "a redirect to {} was resumed", p.target);
         self.begins(net, p.f)
+    }
+
+    /// The person has a form go where they were asked about. It is a fetch of its own, as a redirect's target is.
+    pub fn sends(&mut self, net: &mut NetProcess, held: Held) -> FetchId {
+        let Held(mut f) = held;
+        f.r.asks_for_form = false;
+        self.begins(net, f)
     }
 
     /// A fetch that ended, with its outcome, in the order they ended: one, as what comes of it may have others given up.
@@ -2534,6 +2574,11 @@ impl ZoneFetch {
             && let Some(outcome) = self.secures(&mut f)
         {
             self.finished.push_back((id, outcome));
+            return;
+        }
+        if !f.may_have_worker() && f.asks_for_form() {
+            let held = Outcome::Form(Box::new(Held(f)));
+            self.finished.push_back((id, held));
             return;
         }
         match self.hop_facts(&mut f) {

@@ -58,8 +58,8 @@ use crate::download_name::{self, Asked};
 use crate::downloads::{self, Downloads, From};
 use crate::edit_line::Field;
 use crate::fetch::{
-    DocumentRecord, FetchId, Outcome, Response, SentBy, ZoneFetch, address_of, computed_type, get,
-    origin_of_url, serialized_origin, type_is_inside,
+    DocumentRecord, FetchId, Held, Outcome, Response, SentBy, ZoneFetch, address_of, computed_type,
+    get, origin_of_url, serialized_origin, type_is_inside,
 };
 use crate::file_chooser::{self, Accept, FileChooser, For, Giving};
 use crate::find_bar::{self, Find, ToNext};
@@ -198,6 +198,8 @@ struct Tab {
     leaving: Option<PageLeave>,
     /// What waits for whether a form is sent once more.
     resends: Option<Load>,
+    /// The form of which the box asks whether it goes out in the clear, with the entry that it brings and its navigation.
+    held: Option<(Box<Held>, Entry, NavigationId)>,
     /// The site of the page that gave its window a name and has no other hold on it, until a document stands there.
     named_by: Option<Site>,
     /// When the person was last told of what `isolation` stopped here, until they go elsewhere.
@@ -289,6 +291,7 @@ impl Tab {
             chooser: None,
             leaving: None,
             resends: None,
+            held: None,
             named_by: None,
             told_at_wall: None,
             travels: None,
@@ -1419,7 +1422,29 @@ impl Session {
             Ok(response) => self.loaded(tab, entry, navigation, Ok(response)),
             Err(Missing::Error(why)) => self.loaded(tab, entry, navigation, Err(why)),
             Err(Missing::Walled(of)) => self.is_stopped(tab, navigation, *of),
+            Err(Missing::Form(held)) => self.asks_for_form(tab, entry, navigation, held),
         }
+    }
+
+    /// The person is asked whether a form goes out in the clear. With no window there is nobody to say so.
+    fn asks_for_form(
+        &mut self,
+        tab: TabId,
+        entry: Entry,
+        navigation: NavigationId,
+        held: Box<Held>,
+    ) {
+        let own = self.tabs.get_mut(tab);
+        let Some(own) = own.filter(|own| own.history.is_ongoing(navigation)) else {
+            return;
+        };
+        if self.views.is_empty() || own.dialog.is_some() || own.leaving.is_some() {
+            own.history.stop();
+            return self.is_changed(tab);
+        }
+        let shown = page_dialog::sends_plainly(held.address());
+        own.held = Some((held, entry, navigation));
+        self.shows_dialog(tab, PageDialog::of(shown, By::Form));
     }
 
     /// `isolation` stopped a navigation of the tab, whose page stays where it is. A box of the browser's own says so in place of it: where the person
@@ -1927,6 +1952,7 @@ impl Session {
                 format!("the server answered with the status {}", response.status)
             }
             Err(Missing::Error(why)) => why,
+            Err(Missing::Form(_)) => unreachable!("a link sends no form"),
             Err(Missing::Walled(_)) => {
                 "another site asked for it, and you isolated this one".to_owned()
             }
@@ -2852,6 +2878,12 @@ impl Session {
                 own.history.stop();
             }
         }
+        if dialog.by == By::Form {
+            let (_, _, navigation) = own.held.take().expect("the box asks for it");
+            if own.history.is_ongoing(navigation) {
+                own.history.stop();
+            }
+        }
         if let By::Files(of) = dialog.by {
             own.chooser = None;
             self.solving.chosen(of.root, of.number, true);
@@ -2923,6 +2955,20 @@ impl Session {
                     false => self.tabs[tab].history.stop(),
                 }
             }
+            By::Form => {
+                let held = self.tabs[tab].held.take();
+                let (held, entry, navigation) = held.expect("the box asks for it");
+                if !is_ok {
+                    return self.tabs[tab].history.stop();
+                }
+                let fetch = self.zone.sends(&mut self.net, *held);
+                let then = Then::Seed {
+                    tab,
+                    entry,
+                    navigation,
+                };
+                self.waiting.insert(fetch, then);
+            }
             By::Leave if is_ok => {
                 let of = self.tabs[tab].leaving.take();
                 self.may_go(tab, of.expect("the box asks for it").why);
@@ -2936,6 +2982,10 @@ impl Session {
     /// The person answers neither yes nor no to the question before them.
     fn dismisses(&mut self, tab: TabId) {
         let own = &mut self.tabs[tab].dialog;
+        if own.as_ref().is_some_and(|of| of.by == By::Form) {
+            self.is_changed(tab);
+            return self.closes_dialog(tab);
+        }
         let dialog = own.take_if(|of| matches!(of.by, By::Permission(..) | By::Stopped));
         let Some(dialog) = dialog else {
             return;
@@ -3525,6 +3575,7 @@ impl Session {
                     download: None,
                     other: None,
                     is_of_link: false,
+                    is_of_form: false,
                 };
                 self.leaves((page, of), to, document.clone(), true);
             }
@@ -4016,6 +4067,7 @@ impl Session {
                 .map(|of| (of.name.to_string(), of.value.to_string()))
                 .collect(),
             body: to.body.as_ref().map(|body| body.to_vec()),
+            is_one: to.is_of_form,
         };
         let entry = Entry {
             address,
@@ -4405,6 +4457,7 @@ impl Session {
             match of.by {
                 By::Leave
                 | By::Resend
+                | By::Form
                 | By::SignIn(_)
                 | By::Files(_)
                 | By::Silent(_)
@@ -6169,9 +6222,9 @@ impl Session {
             Act::Stop => {
                 let is_open = std::mem::take(&mut of.is_open);
                 of.history.stop();
-                (of.leaving, of.resends) = (None, None);
+                (of.leaving, of.resends, of.held) = (None, None, None);
                 of.dialog
-                    .take_if(|of| matches!(of.by, By::Leave | By::Resend));
+                    .take_if(|of| matches!(of.by, By::Leave | By::Resend | By::Form));
                 let window = of.window;
                 if is_open {
                     self.solving.stops(window);

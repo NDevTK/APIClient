@@ -830,6 +830,7 @@ fn a_visit_finds_what_another_left() {
         popup: None,
         other: None,
         is_of_link: false,
+        is_of_form: false,
     };
     let expected = [
         Did::Cookie {

@@ -241,6 +241,7 @@ pub fn request(
         keepalive: asked.keepalive
             && is_visits
             && asked.body.as_ref().is_none_or(|of| of.len() <= KEPT),
+        asks_for_form: false,
         is_upgradeable: matches!(
             asked.destination,
             Destination::Image | Destination::Audio | Destination::Video
@@ -402,6 +403,7 @@ pub fn answer(asked: &Asked, outcome: Outcome) -> Answer {
         Outcome::NetworkError { .. }
         | Outcome::Lost { .. }
         | Outcome::Walled(_)
+        | Outcome::Form(_)
         | Outcome::Mixed => Answer::Failed,
         Outcome::Forbidden(violates) => Answer::Forbidden(violates),
         Outcome::Redirect(paused) => {
@@ -448,7 +450,7 @@ fn ends_at(asked: &Asked, response: &Response) -> (Comes, Option<u64>, Vec<u8>) 
 pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
     let (first, stream, body) = match outcome {
         Outcome::Declined(_) => return None,
-        Outcome::NetworkError { .. } | Outcome::Walled(_) | Outcome::Mixed => {
+        Outcome::NetworkError { .. } | Outcome::Walled(_) | Outcome::Form(_) | Outcome::Mixed => {
             (Comes::Ends(Ends::Refused, 0), None, Vec::new())
         }
         Outcome::Lost { .. } => (Comes::Ends(Ends::Failed, 0), None, Vec::new()),

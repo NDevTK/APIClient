@@ -245,6 +245,7 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         guards: Arc::new([]),
         keepalive: false,
         is_upgradeable: false,
+        asks_for_form: false,
         by_worker: None,
         how: NavigationType::Navigates,
     }

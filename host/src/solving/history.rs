@@ -65,6 +65,8 @@ impl Coming {
                 .map(|(name, value)| (name.clone(), latin1(value)))
                 .collect(),
             body: asked.body.clone(),
+            // Mixed content is what keeps one of a frame from going out in the clear.
+            is_one: false,
         };
         let text = asked.body.clone().filter(|_| is_local);
         Coming {
@@ -179,6 +181,7 @@ fn back(number: u32, place: &Arc<Place>, own: &DocumentRecord) -> Option<Going> 
         download: None,
         other: None,
         is_of_link: false,
+        is_of_form: false,
     };
     Some(Going {
         number,

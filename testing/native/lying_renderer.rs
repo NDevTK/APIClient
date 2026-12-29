@@ -384,6 +384,7 @@ fn to(address: &str) -> Target {
         popup: None,
         other: None,
         is_of_link: false,
+        is_of_form: false,
     }
 }
 

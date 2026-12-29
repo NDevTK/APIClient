@@ -23,8 +23,8 @@ use url::Url;
 use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch::{
-    DocumentRecord, FetchId, FetchRequest, Outcome, Response, UNASKED_REDIRECT, address_of, get,
-    is_attachment, isomorphic, origin_of_url, stated_policy,
+    DocumentRecord, FetchId, FetchRequest, Held, Outcome, Response, UNASKED_REDIRECT, address_of,
+    get, is_attachment, isomorphic, origin_of_url, stated_policy,
 };
 use crate::isolation::{Stopped, Travels, Way};
 use crate::opener_policy::{self, SentOn};
@@ -56,6 +56,8 @@ pub struct Form {
     pub method: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<Vec<u8>>,
+    /// The page says that it is one, and not another request of its own that leaves the page.
+    pub is_one: bool,
 }
 
 /// A navigation: destination `document`, mode `navigate`, credentials `include`. In Chrome 159.0.8154.112 a reload and a traversal
@@ -66,10 +68,12 @@ pub fn request(to: To<'_>) -> FetchRequest {
         method: "GET".to_owned(),
         headers: Vec::new(),
         body: None,
+        is_one: false,
     });
     let headers = form.headers.into_iter();
     FetchRequest {
         is_upgradeable: false,
+        asks_for_form: form.is_one,
         // Blink's DetermineCacheMode validates for a form that posts, which the same Chrome sends as `max-age=0`.
         cache_mode: match form.method.as_str() {
             "POST" => CacheMode::NoCache,
@@ -173,7 +177,6 @@ pub fn file(address: &str, by: &DocumentRecord, is_own: bool) -> FetchRequest {
         form: None,
     });
     FetchRequest {
-        is_upgradeable: false,
         destination: match is_own {
             true => Destination::None,
             false => request.destination,
@@ -358,16 +361,17 @@ pub fn document(
 }
 
 /// Why a navigation came to no response.
-#[derive(Debug)]
 pub enum Missing {
     Error(String),
     Walled(Box<Stopped>),
+    Form(Box<Held>),
 }
 
 /// The response that a navigation came to, or why there is none.
 pub fn response(address: &str, outcome: Outcome) -> Result<Response, Missing> {
     match outcome {
         Outcome::Walled(of) => Err(Missing::Walled(of)),
+        Outcome::Form(of) => Err(Missing::Form(of)),
         Outcome::Response(response) => Ok(response),
         Outcome::Declined(why) => Err(Missing::Error(format!("the zone refused {address}: {why}"))),
         Outcome::NetworkError { why } | Outcome::Lost { why } => Err(Missing::Error(format!(

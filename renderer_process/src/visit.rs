@@ -1088,6 +1088,7 @@ fn target(sent: Sent, aim: Aim) -> Option<Target> {
         },
         other: (aim.other != 0).then_some(Navigable(aim.other)),
         is_of_link: aim.is_of_link,
+        is_of_form: aim.is_of_form,
     })
 }
 

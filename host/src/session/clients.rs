@@ -110,6 +110,7 @@ impl Session {
                 policy: Str::new("")?,
                 download: None,
                 is_of_link: false,
+                is_of_form: false,
                 other: Some(self.solving.window_at(root)?),
             })
         });
