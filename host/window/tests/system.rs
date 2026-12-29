@@ -1,6 +1,10 @@
 //! Two windows in the system's own loop, as a person has them: each gets the keys as it comes to the front, one closes and the other goes on, and
 //! it stands where it is told to. On Linux it runs where there is an X server (`xvfb-run`), and says so where there is none.
 
+#[cfg(windows)]
+#[path = "system/windows_frame.rs"]
+mod windows_frame;
+
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -16,6 +20,8 @@ enum Said {
     Resized(char, Display),
     Painted(char),
     Hears(char, Input),
+    #[cfg(windows)]
+    Closes(char),
 }
 
 struct Says {
@@ -62,7 +68,15 @@ impl Shell for Says {
         true
     }
 
-    fn closed(&mut self) {}
+    fn closed(&mut self) {
+        #[cfg(windows)]
+        self.says(Said::Closes(self.name));
+    }
+
+    #[cfg(windows)]
+    fn frame_laid(&self) -> apiclient_window::FrameLaid {
+        windows_frame::laid()
+    }
 }
 
 /// How long each thing may take that the system does.
@@ -236,6 +250,8 @@ fn drives(windows: &Windows<Says>) {
         }
         _ => None,
     });
+    #[cfg(windows)]
+    windows_frame::holds(&titled('B'), &b, &mut heard);
     b.close();
 }
 

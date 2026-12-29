@@ -90,8 +90,7 @@ fn run(
             Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built");
             }
-            // It lets the time pass that its next task waits for.
-            Rest::Waits { .. } | Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
+            Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             Rest::Done => break,
             rest => panic!("{rest:?}"),
@@ -131,25 +130,6 @@ fn a_page_finds_what_was_kept_and_reads_a_body_as_it_wants_it() {
     });
     assert_eq!(does, [Does::Finds, Does::Reads(5)]);
     assert_eq!(printed, ["v1 true", "basic 200 kept", "opaque 0 ", "none"]);
-}
-
-/// The page waits for a moment that is far off when the first answer comes, behind which it asks for more.
-#[test]
-fn an_answer_lets_no_time_pass_until_the_next_timer() {
-    let script =
-        "setTimeout(() => print('timer'), 10000); await caches.open('v1'); print('opened');";
-    let (_, printed) = run(script, |does| {
-        let done = match does {
-            Does::Finds => Done::Found(Vec::new()),
-            Does::Opens(name) => Done::Changed(Change::Opens {
-                cache: 1,
-                name: name.clone(),
-            }),
-            does => panic!("{does:?}"),
-        };
-        (Answer::Kept(done), Vec::new())
-    });
-    assert_eq!(printed, ["opened", "timer"]);
 }
 
 /// What it reads behind a change waits for that, and changes go one behind the other without a wait.

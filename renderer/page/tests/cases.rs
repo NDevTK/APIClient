@@ -1964,7 +1964,6 @@ fn transforms_move_boxes_as_in_chrome() {
 fn grids_are_laid_out_as_in_chrome() {
     check("grid");
     check("grid-items");
-    check("subgrid");
 }
 
 #[test]

@@ -605,6 +605,11 @@ impl Store {
         indexes.digests.get(&digest).cloned().unwrap_or_default()
     }
 
+    /// The source of this number, if so many were put here.
+    pub fn find_source(&self, source: u32) -> Option<&Source> {
+        self.sources.find(source)
+    }
+
     pub fn source(&self, source: u32) -> &Source {
         self.sources.get(source)
     }

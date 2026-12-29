@@ -1292,7 +1292,7 @@ const ALONE: [&str; 7] = [
     "backdrop-filter",
 ];
 
-pub(crate) fn has(style: &Style, name: &str, among: &[&str]) -> bool {
+fn has(style: &Style, name: &str, among: &[&str]) -> bool {
     let own = words(style.named(name));
     own.iter().any(|word| among.contains(word))
 }
@@ -1307,7 +1307,7 @@ fn skips(style: &Style) -> bool {
 }
 
 /// css-contain-2 §3.3 Layout Containment, with the values that bring it along.
-pub(crate) fn is_alone(style: &Style) -> bool {
+fn is_alone(style: &Style) -> bool {
     has(style, "contain", &["layout", "strict", "content"])
         || has(style, "content-visibility", &["auto", "hidden"])
 }

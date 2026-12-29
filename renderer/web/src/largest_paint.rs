@@ -31,7 +31,6 @@ use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_layout::fragment::Point;
-use renderer_layout::fresh::Sees;
 use renderer_layout::pictures;
 use renderer_layout::place::Advances;
 use renderer_layout::style::word;
@@ -160,7 +159,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
         let name = s.mem.get(r).names[0];
         let mut before = thread(s.interpreter).looks.take(name);
         let found = need!(view::asked(s, document, |view| {
-            before.fresh(view.laid(), Sees::Painted).0
+            before.fresh(view.laid(), true).0
         }));
         let looks = &mut thread(s.interpreter).looks;
         let found = found.unwrap_or_default();

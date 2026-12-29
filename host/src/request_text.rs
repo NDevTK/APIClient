@@ -119,9 +119,6 @@ fn mark_of(of: &Stands) -> Mark {
     }
 }
 
-/// The text that a path makes for one that nothing is asked of. Shown to a person it would read as a value.
-pub const MADE_TEXT: &str = "text";
-
 /// Whether nobody has the text: it has the look of what is to stand there.
 pub fn is_made(of: &Stands) -> bool {
     matches!(of.why, Why::Made | Why::Server(_))

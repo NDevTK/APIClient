@@ -418,7 +418,7 @@ choice! {
         Elsewhere { said: Text, } = 1,
         /// The page compares the value with it, or takes it for one.
         Asked = 2,
-        /// The page's code has it there by default: the function whose parameter that is.
+        /// The page's code has it there by default, or in an object that has all members of this one: where.
         Page { said: Text, } = 3,
         /// Nobody's: a filler, by what the page does with the value, or by its key.
         Made = 4,

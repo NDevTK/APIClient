@@ -48,7 +48,7 @@ use apiclient_messages::visit::{
     Act as OfPointer, Bounds, Choice, Clip, Content, Did, Input, Key as OfKey, LONGEST, Opens,
     Owner, Permits, Permitted, Place, Saved, Size, Stores, Target, Window, Zoom,
 };
-use apiclient_messages::windows::{Change, Name, Navigable, Post};
+use apiclient_messages::windows::{Change, Name, Navigable, Post, To as PostTo};
 use apiclient_messages::{
     Bytes, Cache, Destination, Document, Field, List, On, Paths, Request, Str, ToHost, ToRenderer,
     Waits,
@@ -77,6 +77,7 @@ use crate::fetch::{
 use crate::file_chooser;
 use crate::find_bar::ToNext;
 use crate::font_service;
+use crate::isolation::{self, Wall};
 use crate::page_leave;
 use crate::page_view::{self, Picture, Sees};
 use crate::site::Site;
@@ -1151,6 +1152,58 @@ impl Solving {
     /// The next document of the tab is to be in no group with others: see `Windows::parts`.
     pub fn parts(&mut self, tab: WindowId) -> WindowId {
         self.windows.parts(tab)
+    }
+
+    /// Whether the two tabs are in one group, where their documents may reach each other.
+    pub fn is_beside(&self, one: WindowId, other: WindowId) -> bool {
+        self.windows.is_beside(one, other)
+    }
+
+    /// The sites of the documents that a tab has, those in frames among them.
+    pub fn sites_in(&self, tab: WindowId) -> Vec<Site> {
+        let pages = self.windows.pages_in(tab).into_iter();
+        pages.filter_map(|page| self.own_site(page)).collect()
+    }
+
+    /// The site of the document whose script opened the window of the tab, where it has a hold on that still.
+    pub fn opener_site(&self, tab: WindowId) -> Option<Site> {
+        self.own_site(self.windows.opener(tab)?)
+    }
+
+    /// The site of the page's documents, whatever is around them.
+    pub fn own_site(&self, page: PageId) -> Option<Site> {
+        let page = self.pages.get(&page)?;
+        Some(Site::of_origin(page.document.origin()))
+    }
+
+    /// Whether `wall` keeps a document of the page in the window `own` from this one of another tab. Within one tab it is the embedder's choice whom it
+    /// has beside it. A popup that came from the isolated site is that one's to lead, and the page there may send it messages, nothing else.
+    ///
+    /// Residual. Not covered: that a frame in the page of such a popup sees that a window of the isolated site is there, and how many frames that
+    /// has. The next diff builds: `Windows::next_change` leaves out what the reader's site has no hold on. Absence shows as: `length` of such a window
+    /// that changes there.
+    fn is_walled(
+        &self,
+        (page, own): (PageId, Navigable),
+        (to, is_message): (Navigable, bool),
+        wall: &Wall<'_>,
+    ) -> bool {
+        let across = self.windows.across(page, (own, to));
+        let Some(site) = self.own_site(page).filter(|_| !across.is_empty()) else {
+            return false;
+        };
+        let came_from = |window| {
+            let tab = self.windows.tab_of(page, window)?;
+            let mut popups = wall.popups.iter();
+            popups.find(|(of, _)| *of == tab).map(|(_, site)| site)
+        };
+        if came_from(to) == Some(&site) {
+            return false;
+        }
+        let is_top = self.windows.at(page, own) == self.windows.tab_of(page, own);
+        let sent_by = came_from(own).filter(|_| is_message && is_top);
+        let mut across = across.into_iter().filter_map(|page| self.own_site(page));
+        across.any(|other| sent_by != Some(&other) && !wall.isolation.holds(&site, &other))
     }
 
     /// The name that the window of the tab has for its next document: see `Windows::name`.
@@ -2462,8 +2515,8 @@ impl Solving {
     }
 
     /// The tab that the document closes by its window, if it may: HTML §7.2.2.1 `close()`.
-    pub fn closes_tab(&self, by: Root, window: Navigable) -> Option<WindowId> {
-        match self.may_lead(by, (window, false))? {
+    pub fn closes_tab(&self, by: Root, window: Navigable, wall: &Wall<'_>) -> Option<WindowId> {
+        match self.may_lead(by, (window, false), wall)? {
             windows::Leads::Tab(tab) => Some(tab),
             windows::Leads::Frame(..) => None,
         }
@@ -2766,7 +2819,12 @@ impl Solving {
     }
 
     /// It posts a message to a window of another renderer.
-    pub fn posts(&mut self, page: PageId, post: Post) {
+    pub fn posts(&mut self, page: PageId, post: Post, wall: &Wall<'_>) {
+        if let PostTo::Window { from, to, .. } = &post.to
+            && self.is_walled((page, *from), (*to, true), wall)
+        {
+            return self.windows.refuses(page, &post);
+        }
         let is_acted = self.pages.get(&page).is_some_and(|of| of.pressed.is_some());
         self.windows.posts(page, post, is_acted);
     }
@@ -2787,9 +2845,13 @@ impl Solving {
         &self,
         (page, of): Root,
         (window, is_tops): (Navigable, bool),
+        wall: &Wall<'_>,
     ) -> Option<windows::Leads> {
         let own = self.shown_with(page, of).map(|of| of.window);
         let own = own.unwrap_or(Navigable::OWN);
+        if self.is_walled((page, own), (window, false), wall) {
+            return None;
+        }
         let pressed = self.pages.get(&page).and_then(|page| page.pressed);
         let aim = windows::By {
             sandbox: self.flags((page, of))?,
@@ -2800,12 +2862,14 @@ impl Solving {
         self.windows.leads((page, own), window, &aim)
     }
 
-    /// A document of this page goes somewhere, or has another window go there. What is left to be done for that.
+    /// A document of this page goes somewhere, or has another window go there. What is left to be done for that. An address that `wall` keeps it from is
+    /// no fragment of what stands there, but a navigation, which ends at the wall.
     pub fn leads(
         &mut self,
         page: PageId,
         (of, to, by): (Document, Target, &DocumentRecord),
         is_reload: bool,
+        wall: &Wall<'_>,
     ) -> Leads {
         let own = self.shown_with(page, of).map(|of| of.window);
         let own = own.unwrap_or(Navigable::OWN);
@@ -2817,8 +2881,11 @@ impl Solving {
         let url = Url::parse(&to.address, None);
         let url = url.filter(|url| matches!(url.scheme(), "http" | "https"));
         let site = self.site((page, of));
-        let is_tops = url.is_some_and(|url| Some(Site::of_url(&url)) == site);
-        let Some(leads) = self.may_lead((page, of), (window, is_tops)) else {
+        let to_site = url.map(|url| Site::of_url(&url));
+        let is_tops = to_site.is_some() && to_site == site;
+        let by_site = Site::of_origin(by.origin());
+        let reaches = to_site.is_none_or(|to| wall.isolation.reaches(&by_site, &to));
+        let Some(leads) = self.may_lead((page, of), (window, is_tops), wall) else {
             return Leads::Nowhere;
         };
         // §7.4.2.2, step 14: a fragment of the document that is there is no navigation to another.
@@ -2832,7 +2899,7 @@ impl Solving {
             let address = self.address(*far);
             address.is_some_and(|address| is_fragment(address, &to.address))
         };
-        if let Some(far) = far.filter(is_here) {
+        if let Some(far) = far.filter(|_| reaches).filter(is_here) {
             self.goes_to_fragment(far, &to.address, to.replaces);
             return Leads::Done;
         }
@@ -2961,8 +3028,21 @@ impl Solving {
 
     /// A document has this window have the focus. The tab that comes to the front by that: another than its own, which it may have so where its page
     /// opened that or where the person just did something in it (dom_window.cc of Chrome 159, `DOMWindow::focus`).
-    pub fn focuses(&mut self, root: Root, window: Navigable, is_left: bool) -> Option<WindowId> {
+    pub fn focuses(
+        &mut self,
+        root: Root,
+        (window, is_left): (Navigable, bool),
+        wall: &Wall<'_>,
+    ) -> Option<WindowId> {
         let (own, to) = (self.tab_of(root), self.windows.tab_of(root.0, window));
+        let from = self.shown_with(root.0, root.1).map(|of| of.window);
+        if self.is_walled(
+            (root.0, from.unwrap_or(Navigable::OWN)),
+            (window, false),
+            wall,
+        ) {
+            return None;
+        }
         if own != to {
             let pressed = self.pages.get(&root.0).and_then(|page| page.pressed);
             let is_active = pressed.is_some_and(|pressed| pressed.elapsed() < ACTIVE);
@@ -3211,6 +3291,11 @@ impl Solving {
             let among = page.among.remove(&owed.asked.request);
             let container = page.container(owed.who, &owed.asked, among.as_ref());
             let address = history::address(&owed.asked, &outcome);
+            let way = page.coming.get(&owed.asked.request).map(|of| &of.way[..]);
+            let way = match &outcome {
+                Outcome::Response(of) => way.map(|way| isolation::way(way, &of.sent_on)),
+                _ => None,
+            };
             // A renderer that asked by a number has no address to take the fragment from.
             if let Outcome::Response(response) = &mut outcome
                 && owed.asked.frame.as_ref().is_some_and(|of| of.goes != 0)
@@ -3219,6 +3304,9 @@ impl Solving {
                 last.clone_from(&address);
             }
             let came = container.map(|of| of.answered(&owed.asked, outcome, opaque));
+            if let (Some(way), Some(coming)) = (way, page.coming.get_mut(&owed.asked.request)) {
+                coming.way = way;
+            }
             match came.unwrap_or(frames::Came::Nothing) {
                 frames::Came::Near(near) => {
                     page.has_come(owed.asked.request, address);
@@ -4202,9 +4290,6 @@ impl Visited {
             if !shapes::is_form(&to.method, &headers, to.body.is_some()) {
                 return Err(format!("a navigation by {:?} with {headers:?}", to.method));
             }
-            if shapes::posts_in_sandbox(&to.method, record.sandbox) {
-                return Err("a form that the sandbox forbids".to_owned());
-            }
         }
         let record = record.clone();
         if let Did::Cursor { name } = &did
@@ -4386,6 +4471,12 @@ impl Visited {
             request.cache_mode = CacheMode::Reload;
         }
         request.is_behind = who.is_visits && !self.acts.is_empty();
+        if let Some(among) = among {
+            request.around = among.origins.clone();
+        }
+        if let Some(coming) = self.coming.get(&asked.request).filter(|_| who.is_visits) {
+            request.way = coming.way.clone();
+        }
         if let (Destination::Socket, Some(place)) = (&asked.destination, place) {
             let Some(delay) = self.sockets.delay(since, random()) else {
                 // Chrome's ERR_INSUFFICIENT_RESOURCES.
