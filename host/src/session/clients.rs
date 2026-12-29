@@ -95,7 +95,7 @@ impl Session {
             return self.solving.workers_did(owed, &fails(why));
         }
         let worker = self.serving.all.told(&at);
-        let record = worker.and_then(|worker| record_of(&at.key, &worker.address));
+        let record = worker.and_then(|worker| record_of(&self.zone, &at.key, &worker.address));
         let url = Url::parse(address, None).filter(|of| matches!(of.scheme(), "http" | "https"));
         let to = url.and_then(|url| {
             Some(Target {
