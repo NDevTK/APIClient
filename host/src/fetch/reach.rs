@@ -157,3 +157,72 @@ impl ZoneFetch {
         self.answered(net, out.fetch, out.leg, Err(why));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{client_at, forced_at, zone_fetch};
+    use super::*;
+
+    #[test]
+    fn a_page_of_the_web_asks_before_it_reaches_the_machine() {
+        let web = Spaces::from(Space::Public);
+        let of = |asker, space, to: &str| {
+            let mut f = forced_at(to);
+            f.r.destination = Destination::None;
+            f.r.asker = asker;
+            let client = client_at("https://a.test/");
+            f.r.client = Some(DocumentRecord { space, ..client });
+            f.request_origin = Origin::Opaque(1);
+            f
+        };
+        let to = "http://b.test/";
+        let spaces = |asker, space| of(asker, space, to).spaces();
+        assert_eq!(spaces(Asker::Person, Space::Public), web);
+        assert_eq!(spaces(Asker::Person, Space::Local), Spaces::ALL);
+        assert_eq!(spaces(Asker::Person, Space::Loopback), Spaces::ALL);
+        assert_eq!(spaces(Asker::Solver, Space::Public), web);
+        let local = Spaces::from(Space::Local);
+        assert_eq!(spaces(Asker::Solver, Space::Local), local);
+        assert_eq!(spaces(Asker::Solver, Space::Loopback), Spaces::ALL);
+        assert_eq!(spaces(Asker::Send, Space::Public), Spaces::ALL);
+        let mut f = of(Asker::Person, Space::Public, to);
+        f.r.target = Some(Space::Local);
+        assert!(!Space::ALL.iter().any(|space| f.spaces().has(*space)));
+        assert!(stops(&f, Space::Loopback).is_some());
+        assert_eq!(stops(&f, Space::Local), None);
+        f.r.target = None;
+        f.r.destination = Destination::Document;
+        assert_eq!(f.spaces(), Spaces::ALL);
+        // Its own origin, where that is one to trust.
+        for (address, is_free) in [("https://b.test/", true), (to, false)] {
+            let mut f = of(Asker::Person, Space::Public, address);
+            f.request_origin = origin_of_url(f.url_list.last().expect("it has one"));
+            assert_eq!(f.spaces() == Spaces::ALL, is_free, "{address}");
+        }
+        let mut f = of(Asker::Person, Space::Public, to);
+        assert_eq!(stops(&f, Space::Loopback), None);
+        f.r.client.as_mut().expect("it has one").is_secure = false;
+        assert!(stops(&f, Space::Loopback).is_some());
+    }
+
+    #[test]
+    fn an_origin_is_as_public_as_it_ever_was() {
+        let mut z = zone_fetch();
+        let of = |address: &str| origin_of_url(&Url::parse(address, None).expect("an address"));
+        let name = of("https://a.test/");
+        for (address, space) in [
+            ("http://127.0.0.1:81/", Space::Loopback),
+            ("http://[::1]/", Space::Loopback),
+            ("http://a.localhost/", Space::Loopback),
+            ("http://192.168.0.1/", Space::Local),
+            ("https://a.test/", Space::Public),
+        ] {
+            assert_eq!(z.space_of(&of(address)), space, "{address}");
+        }
+        z.reaches(&name, Space::Loopback);
+        assert_eq!(z.space_of(&name), Space::Loopback);
+        z.reaches(&name, Space::Public);
+        z.reaches(&name, Space::Loopback);
+        assert_eq!(z.space_of(&name), Space::Public);
+    }
+}

@@ -187,11 +187,10 @@ impl UrlRequestHttpJob {
         pool: &Rc<Pool>,
         id: u64,
         partition: &str,
-        info: HttpRequestInfo,
+        (info, connected): (HttpRequestInfo, Option<ConnectedCallback>),
         priority: RequestPriority,
         supports_spdy: bool,
         proxy_chain: ProxyChain,
-        connected: Option<ConnectedCallback>,
     ) -> UrlRequestHttpJob {
         let scheme = info.url.scheme();
         assert!(

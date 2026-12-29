@@ -773,8 +773,9 @@ impl Fetch {
         (serialized_origin(&origin), self.r.last_event_id.is_some())
     }
 
-    /// Whether its server is asked for it. Of what the solver finds that is what has a safe method (RFC 9110 §9.2.1), and any other is a record, which
-    /// the person can send. That is a convention between sites and browsers and holds nothing off: a site whose GET does something does it.
+    /// Whether its server is asked for it. Of what the solver finds that is what has a safe method (RFC 9110 §9.2.1), and any other waits for the
+    /// person's Send: most of what a path fills with made-up values would teach nothing but the server's refusal, and some would leave something there. That
+    /// is a choice, which this function alone has, and no protection: a server may do anything at a GET.
     ///
     /// Residual. Not covered: the document of a frame, a window or a navigation of a path that is none of the visit's, and its WebSocket. The next
     /// diff builds: such a document as part of that path. Absence shows as: a frame that only such a path makes, with nothing in it.
@@ -3251,7 +3252,7 @@ pub(crate) mod tests {
         assert!(z.preview_next(&p).is_err());
     }
 
-    fn client_at(address: &str) -> DocumentRecord {
+    pub(super) fn client_at(address: &str) -> DocumentRecord {
         let origin = origin_of_url(&Url::parse(address, None).expect("a URL"));
         DocumentRecord {
             name: "d1".to_owned(),
@@ -3421,9 +3422,7 @@ pub(crate) mod tests {
         assert_eq!(sent.outcome, answered());
         assert_eq!(unsent.url, sent.url);
         assert!(unsent.cookies.is_empty());
-        assert!(
-            matches!(&unsent.outcome, ObservedOutcome::NetworkError(w) if w.contains("preflight"))
-        );
+        assert!(matches!(&unsent.outcome, ObservedOutcome::Unsent(w) if w.contains("preflight")));
         assert!(z.take_passive().is_empty());
     }
 
@@ -3579,7 +3578,7 @@ pub(crate) mod tests {
     }
 
     /// The tool's fetch of a forced path, stopped at a redirect.
-    fn forced_at(target: &str) -> Fetch {
+    pub(super) fn forced_at(target: &str) -> Fetch {
         let mut f = paused_at(target).f;
         f.r.asker = Asker::Solver;
         f

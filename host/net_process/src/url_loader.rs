@@ -83,11 +83,13 @@ impl UrlLoader {
             pool,
             id,
             &send.partition,
-            request_info(&send.request, send.privacy_mode),
+            (
+                request_info(&send.request, send.privacy_mode),
+                Some(reach.callback()),
+            ),
             send.request.priority,
             send.supports_spdy,
             apiclient_net::proxy::proxy_chain(send.proxy.as_deref()),
-            Some(reach.callback()),
         );
         if send.streams {
             job.limit_room(CAPACITY);

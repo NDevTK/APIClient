@@ -109,7 +109,7 @@ record! {
 }
 
 choice! {
-    /// What a site asks the person for: Permissions §4.2 "powerful feature".
+    /// What a site asks the person for: Permissions §3.3 "powerful feature".
     #[derive(Copy, PartialOrd, Ord)]
     pub enum Permission {
         ClipboardRead = 1,

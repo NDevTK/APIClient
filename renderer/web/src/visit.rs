@@ -308,7 +308,7 @@ pub struct Permits {
 }
 
 impl Permits {
-    /// By the names of Permissions §4.2.
+    /// By its name: Permissions §3.3 "powerful feature".
     pub fn named(&self, name: &str) -> Option<Permitted> {
         match name {
             "clipboard-read" => Some(self.clipboard_read),

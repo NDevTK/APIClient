@@ -8,9 +8,8 @@
 //! marked. A CONNECT a proxy answers 407 states its challenge (ProxyAuthChallenge), its connection kept, and the zone answers once:
 //! RestartWithAuth, CancelAuth or ProxyAuthFailed (docs/net-stack-design.md §3, HTTP authentication). A send the zone gives up (Cancel)
 //! is answered too, by an Error the zone drops. Where a Send says that its body `streams`, its Reply is the head alone, and the body
-//! follows in the pieces of `FromStream`, for as many bytes as the zone has room (Taken); one that is given up behind its head says no
-//! more. A WebSocket has its own messages (Socket). One of either whose connection reaches a space that it was not let go to waits before a byte of
-//! it goes over that (Reaches), and the zone has it go on (GoesOn) or gives it up.
+//! follows in the pieces of `FromStream`, for as many bytes as the zone has room (Taken). A WebSocket has its own messages (Socket).
+//! One whose connection reaches a space it was not let go to waits before it sends (Reaches) until the zone has it go on (GoesOn).
 //!
 //! Each side refuses a message that does not decode to exactly one well-formed one. The process asserts on the zone's frames, which this
 //! codebase computed; the zone refuses the process's as input, since the process parses every server's bytes.

@@ -1,5 +1,5 @@
 //! When a request of the solver goes to its server: behind those of the visit, a few at a time to each origin, not while that asks for rest, and
-//! only while the budget of its page lasts. What it learns is worth no harm to a site that a person browses.
+//! only while the budget of its page lasts. A site that blocks this browser teaches nothing, to the solver or to the person.
 //!
 //! None of the numbers was measured on a real site: each is a placeholder.
 

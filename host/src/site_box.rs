@@ -198,8 +198,10 @@ mod tests {
             let rows = shown("https://a.test", may, keeps)
                 .rows
                 .expect("it has some");
-            assert_eq!((rows.at, rows.all.len()), (1, 5));
-            [0, 4].map(|at| match rows.all[at].end {
+            // The two of the network stand there once something is said of them.
+            let last = if may == Permitted::Asks { 4 } else { 6 };
+            assert_eq!((rows.at, rows.all.len()), (1, last + 1));
+            [0, last].map(|at| match rows.all[at].end {
                 End::Act(act) => act,
                 End::Note(_) => panic!("none of these"),
             })

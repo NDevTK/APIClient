@@ -13,9 +13,9 @@ own copy of the page that can be paused and resumed. One run gives two views:
 
 ![The window: the sign-in page of a Directus without an account on the left, and on the right the requests of its code that have to do with "auth", with their fields](docs/screenshots/solver-panel-surface.png)
 
-It fetches what the page's code would fetch, also behind checks that your visit does not pass, as you and with your cookies: slowly, and only
-with methods that are meant to change nothing (GET). A site whose GET does something does it then. What would change something, such as a POST, is
-listed with its fields and sent by you alone. `SECURITY.md` has the full model.
+It fetches what the page's code would fetch, also behind checks that your visit does not pass, as you and with your cookies: GET requests, slowly,
+up to a limit for each page. A site that does something at a GET does it then. A POST and its like are listed with their fields, for you to send.
+`SECURITY.md` has the full model.
 
 ## The window
 

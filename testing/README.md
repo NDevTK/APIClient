@@ -76,6 +76,8 @@ has a window manager beside one on an X server of its own, for the shadow, the e
 another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before
 that in each of these ways, and closes the window over it. `testing/window_permission_native.mjs` answers the question whether a site may read the
 clipboard in each way that there is, starts the browser again, and takes the answer back by the button at the address.
+`testing/window_network_native.mjs` has a page of the web, which comes by way of a proxy, ask a server of this machine for something, answers that
+question, and looks at when the server hears of it.
 
 `testing/window_downloads_native.mjs` follows links to files, of a server, of `data:` and of `blob:`, and compares what is in the directory for
 downloads, and the names of it, with what Chrome 159 has there.
@@ -98,8 +100,8 @@ goes on.
 built, and whether its renderer lived. `testing/orb_native.mjs` has a script, an image and a style sheet each load files of another
 origin, of many types and contents, and compares which of them load with Chrome. `testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity`
 and compares each answer with Chrome's. `testing/style_requests_native.mjs` compares what a page's style sheets have it ask for, the
-sheets that they import, faces and images, with what Chrome does. `testing/solving_sends_native.mjs` compares what a server is asked with what the page does
-on a visit, `testing/frame_solver_native.mjs` has a frame of another site solved under its own origin, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
+sheets that they import, faces and images, with what Chrome does. `testing/solving_sends_native.mjs` looks at what a server is asked beside
+what the page does on a visit, and at what comes of the answers, `testing/frame_solver_native.mjs` has a frame of another site solved under its own origin, and `testing/navigation_native.mjs` the headers of each navigation, a page's own and the person's, with those that
 Chrome sent for the same acts, and what a page finds of the cookies, the storage and the history state that another left.
 
 These read what a server is asked by a session without a window, each run as

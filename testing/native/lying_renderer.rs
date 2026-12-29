@@ -27,8 +27,8 @@ use apiclient_messages::visit::{
 };
 use apiclient_messages::windows::{Change, Navigable, Post, To};
 use apiclient_messages::{
-    Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode, Paths, Policy,
-    Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
+    AddressSpace, Bytes, Cache, Client, Credentials, Destination, Document, FrameOf, List, Mode,
+    Paths, Policy, Reader, Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
 use apiclient_sandbox::{Channel, Role, lockdown};
@@ -455,6 +455,7 @@ fn crosses(own: &str, headers: &[(&str, &str)], says: impl FnOnce(&mut Shape<'_>
         cache,
         destination,
         is_prefetch,
+        target,
         headers: count,
         ..
     } = &mut message
@@ -469,6 +470,7 @@ fn crosses(own: &str, headers: &[(&str, &str)], says: impl FnOnce(&mut Shape<'_>
         cache,
         destination,
         is_prefetch,
+        target,
     });
     let headers = headers.iter().map(|(name, value)| {
         asks(ToHost::AskHeader {
@@ -567,6 +569,7 @@ struct Shape<'a> {
     cache: &'a mut Cache,
     destination: &'a mut Destination,
     is_prefetch: &'a mut bool,
+    target: &'a mut Option<AddressSpace>,
 }
 
 /// With so many guards, of which it says these.
@@ -933,6 +936,11 @@ fn lies(own: &str) -> Vec<Lie> {
                 post(of);
                 *of.is_prefetch = true;
             }),
+        ),
+        (
+            "says the address space of a picture",
+            false,
+            crosses(&own(""), &[], |of| *of.target = Some(AddressSpace::Local)),
         ),
         (
             "leaves for elsewhere by a method that no form has",
