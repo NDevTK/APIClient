@@ -100,12 +100,13 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 ## A site behind the person's password
 
 - What it keeps is sealed twice: by the system's key as all is, and by one that the password alone makes (`host/seal`, `Lock`; `host/cookies/src/sealed.rs`). The
-  password's key is scrypt's (RFC 7914, N = 2^18, r = 8, p = 1, in 256 MB; what it cost stands beside its check value, so that a later version may raise it) in a
+  password's key is scrypt's (RFC 7914, N = 2^18, r = 8, p = 1, in 256 MB, about half a second for each try: 0.46 to 0.5 s on GitHub's Windows machine and 0.63 to 0.66 s on its Linux one; what it cost stands beside its check value, so that a later version may raise it) in a
   process of its own, which answers with one key for each store of the one site that was asked for (`host/cookies/src/password.rs`). A wrong password takes
   the time of a right one and says no more than that it is wrong; no count of tries locks the person out.
 - Until the person opened it no request goes there, whoever begins it (`ZoneFetch::hop_facts`). It is isolated too. The box that asks for the password
   comes only as the person goes there, and stands over the edge of the toolbar, where no page draws.
-- It is open until its last tab closes, the person locks it or the browser ends. Its workers do not hold it open. Then its
+- It is open until its last tab closes, the person locks it, their screen locks, the machine goes to sleep (these two on Windows alone yet) or the
+  browser ends. Its workers do not hold it open. Then its
   renderers, solvers and workers end, and the zone lets go of their records, the replies, the storage, what servers were given as a name and a password,
   the downloads that are over and each connection that rests, with all TLS sessions (`host/src/session/locking.rs`). A download that still comes goes on,
   and what came is the person's file. For what its pages sent as they went (`sendBeacon`, `keepalive`) the site waits up to 30 seconds with that where its

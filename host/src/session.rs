@@ -5089,13 +5089,16 @@ impl Session {
             self.room = None;
             return;
         }
+        (self.solving).end_full(shown, room.saturating_sub(RESERVE));
+        (self.solving).give_back(shown, room.saturating_sub(RESERVE));
         while self.solving.has_slot() {
-            let next = self.solving.ready(Instant::now());
+            let next = (self.solving).ready(Instant::now(), shown, room.saturating_sub(RESERVE));
             let Some((page, _)) = next.min_by_key(|(page, had)| (Some(*page) != shown, *had))
             else {
                 return;
             };
-            self.solving.solve(page, room.saturating_sub(RESERVE));
+            self.solving
+                .solve(page, shown, room.saturating_sub(RESERVE));
         }
     }
 
@@ -5417,7 +5420,10 @@ impl Session {
             Some(solving::Standing::Works) => Solver::Running,
             Some(solving::Standing::Gone) => Solver::Stopped,
             Some(solving::Standing::Paused) => Solver::Paused,
-            Some(solving::Standing::Full) => Solver::Full,
+            // The one before the person goes on with what it has.
+            Some(solving::Standing::Stands) if at == self.tabs.front() => Solver::Running,
+            Some(solving::Standing::Stands) => Solver::Stands,
+            Some(solving::Standing::Full(memory)) => Solver::Full(memory),
         }
     }
 
@@ -5698,6 +5704,7 @@ impl Session {
                 }
             }
             PersonAct::Closes => self.window_closes(at),
+            PersonAct::Away => self.locks_all(),
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
             PersonAct::Follows(asked) => view.full.follows(asked),

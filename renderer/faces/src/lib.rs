@@ -21,7 +21,7 @@ use renderer_layout::lines::{Drawn, Faces, Metrics, Others, There, Units, is_not
 use renderer_layout::style::{Family, Float, Font as Asked, PageFace, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use runs::Sort;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use unicode::character::Script;
@@ -122,7 +122,7 @@ enum File {
 
 /// What a text's style chooses among what is there, which the next text mostly asks for again.
 struct Chosen {
-    font: Asked,
+    font: Arc<Asked>,
     fonts: Arc<[Source]>,
     /// §5.2 "first available font".
     first: Option<Arc<Face>>,
@@ -148,7 +148,7 @@ struct Cut {
 /// every face was there, so nothing that comes later makes another of them. The first that came goes first.
 #[derive(Default)]
 struct ShapeCache {
-    fonts: HashMap<Asked, u32, Seeded>,
+    fonts: HashMap<Arc<Asked>, u32, Seeded>,
     all: HashMap<Arc<Cut>, Arc<Shaped>, Seeded>,
     order: VecDeque<Arc<Cut>>,
     held: usize,
@@ -158,7 +158,7 @@ struct ShapeCache {
 const SHAPES: usize = 8 << 20;
 
 impl ShapeCache {
-    fn font(&mut self, font: &Asked) -> u32 {
+    fn font(&mut self, font: &Arc<Asked>) -> u32 {
         let next = self.fonts.len() as u32;
         match self.fonts.get(font) {
             Some(number) => *number,
@@ -196,6 +196,8 @@ pub struct FaceTable {
     /// The one asked for last is the first. None of them outlives something new that is there.
     chosen: Vec<Chosen>,
     shapes: ShapeCache,
+    /// The characters that a face which is there has, by the number of their font in the cache of shapes.
+    has: HashSet<(u32, char), Seeded>,
     questions: Vec<Question>,
     /// None while the answer is out.
     answers: HashMap<Question, Option<Option<Font>>, Seeded>,
@@ -254,8 +256,8 @@ impl Faces for Shared {
         self.table().own(number, bytes)
     }
 
-    fn wants(&mut self, style: &TextStyle, c: char) -> Option<Option<u32>> {
-        self.table().wants(style, c)
+    fn wants(&mut self, style: &TextStyle, all: &BTreeSet<char>, to: &mut Vec<u32>) -> bool {
+        self.table().wants(style, all, to)
     }
 }
 
@@ -397,7 +399,7 @@ impl FaceTable {
     }
 
     /// The fonts of a style, and the first available of them.
-    fn chosen(&mut self, font: &Asked) -> Result<&Chosen, Waits> {
+    fn chosen(&mut self, font: &Arc<Asked>) -> Result<&Chosen, Waits> {
         match self.chosen.iter().position(|of| of.font == *font) {
             Some(at) => self.chosen[..=at].rotate_right(1),
             None => {
@@ -440,6 +442,36 @@ impl FaceTable {
                 }))
             }
         }
+    }
+
+    /// The face of the page's own, by its number there, that a character waits for: none where one that is there has it.
+    /// `number`: that of the font in the cache of shapes.
+    fn waits_for(
+        &mut self,
+        (number, fonts): (u32, &[Source]),
+        c: char,
+    ) -> Result<Option<u32>, Waits> {
+        if self.has.contains(&(number, c)) {
+            return Ok(None);
+        }
+        for font in fonts {
+            if let Source::Page(face, ..) = font
+                && face.file.is_none()
+            {
+                if face.is_for(c) {
+                    return Ok(Some(face.number));
+                }
+                continue;
+            }
+            if self
+                .face_of(font, c)?
+                .is_some_and(|face| face.glyph(c).is_some())
+            {
+                self.has.insert((number, c));
+                return Ok(None);
+            }
+        }
+        Ok(None)
     }
 
     /// §5.2 "first available font": the first face there is of the families that is for a space.
@@ -508,7 +540,7 @@ impl FaceTable {
     /// nowhere stands in the first face, whose box it shows, and so does one whose face is not there.
     fn parts(
         &mut self,
-        font: &Asked,
+        font: &Arc<Asked>,
         units: &[u16],
         range: Range<usize>,
     ) -> Result<(Vec<Part>, bool), Waits> {
@@ -642,7 +674,7 @@ impl FaceTable {
     /// What `shape` has without the spaces that the style puts between letters.
     fn shaped(
         &mut self,
-        font: &Asked,
+        font: &Arc<Asked>,
         text: &[u16],
         range: Range<usize>,
         is_rtl: bool,
@@ -794,23 +826,19 @@ impl Faces for FaceTable {
         self.own.entry(number).or_insert_with(read).is_some()
     }
 
-    fn wants(&mut self, style: &TextStyle, c: char) -> Option<Option<u32>> {
-        let fonts = self.chosen(&style.font).ok()?.fonts.clone();
-        for font in fonts.iter() {
-            if let Source::Page(face, ..) = font
-                && face.file.is_none()
-            {
-                if face.is_for(c) {
-                    return Some(Some(face.number));
-                }
-                continue;
-            }
-            match self.face_of(font, c) {
-                Err(Waits) => return None,
-                Ok(Some(face)) if face.glyph(c).is_some() => return Some(None),
+    fn wants(&mut self, style: &TextStyle, all: &BTreeSet<char>, to: &mut Vec<u32>) -> bool {
+        let Ok(chosen) = self.chosen(&style.font) else {
+            return false;
+        };
+        let (number, fonts) = (chosen.number, chosen.fonts.clone());
+        let mut is_known = true;
+        for c in all {
+            match self.waits_for((number, &fonts), *c) {
+                Err(Waits) => is_known = false,
+                Ok(Some(face)) if !to.contains(&face) => to.push(face),
                 Ok(_) => {}
             }
         }
-        Some(None)
+        is_known
     }
 }

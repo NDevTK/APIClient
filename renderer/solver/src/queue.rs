@@ -98,6 +98,8 @@ pub(crate) struct Rank {
     pub brought: bool,
     /// In how many turns in a row it went on by its own clock, or by one more answer to the same request, and came to nothing new.
     pub ticks: u32,
+    /// It asked for a script that no path had asked for, and has not come to rest behind that.
+    pub loads: bool,
     /// The arm of the call on its path that nothing in the page made.
     pub call: Option<Arm>,
     /// How many questions its path was asked.
@@ -109,7 +111,7 @@ pub(crate) struct Rank {
     pub turns: u32,
     /// When it was put here first.
     came: Option<u64>,
-    /// It is in what the page does at an act of others: when that began, and how many turns it had.
+    /// It is in what the page does at an act of others, or in what loads a new script: when that began, and how many turns it had.
     pub goes_on: bool,
     began: Option<u64>,
     acted: u32,
@@ -150,6 +152,17 @@ impl Rank {
             call: self.call,
             ..Rank::of([arm].into(), way)
         }
+    }
+
+    /// The same of an arm that leaves a loop at this round of so many that the path went on for, behind so many questions: the first, the second, the
+    /// fourth and so on stand as if they were the first ones, and each other behind as many as it did rounds. What a page does behind few rounds and
+    /// behind many is told by these, and one behind each has the page go round as often as all before it together.
+    pub fn leaves_loop(mut self, round: u32, began: u32) -> Rank {
+        match round.is_power_of_two() {
+            true => (self.led, self.asked) = (self.led + round.ilog2(), began),
+            false => self.led += round,
+        }
+        self
     }
 
     /// The same before its first turn.
@@ -320,8 +333,12 @@ pub(crate) struct Queue {
     /// The calls that asked for nothing yet, by their arms: why each was made, as `uncalled::For::kind` says it, and how many turns its paths
     /// had.
     calls: HashMap<Arm, (usize, u32), Seeded>,
+    /// The further kinds that each of them is one of.
+    kinds: HashMap<Arm, Rc<[usize]>, Seeded>,
     /// Of the call that had the last turn: where it stood.
     pub stage: Option<Stage>,
+    /// The same of its further kinds.
+    beside: Vec<Stage>,
     count: u64,
     numbers: HashMap<To, Arm, Seeded>,
     /// How many turns each arm had, by its number.
@@ -561,12 +578,34 @@ impl Queue {
         self.calls.contains_key(&arm)
     }
 
-    /// The path that has its turn asked for something, for which this call was made.
-    pub fn has_asked(&mut self, arm: Arm) {
-        if let Some(stage) = self.stage {
+    /// The call has its first turn, and is one of these kinds too.
+    pub fn is_also(&mut self, arm: Arm, kinds: Rc<[usize]>) {
+        self.kinds.insert(arm, kinds);
+        self.stands_beside(arm, 0);
+    }
+
+    /// Where the call stands that has its turn, by its further kinds. A path that was led to another arm says little of the function.
+    fn stands_beside(&mut self, arm: Arm, turns: u32) {
+        let of = self
+            .kinds
+            .get(&arm)
+            .filter(|_| !self.stage.is_some_and(Stage::is_led));
+        let of = of.into_iter().flat_map(|of| of.iter());
+        let of = of.map(|kind| Stage::of(*kind, false, turns));
+        self.beside = of
+            .filter(|of| self.stage.is_none_or(|own| own.kind() != of.kind()))
+            .collect();
+    }
+
+    /// The path that has its turn asked for something, for which this call was made. `is_new`: no path had asked for that.
+    pub fn has_asked(&mut self, arm: Arm, is_new: bool) {
+        // Many functions may ask for the same, and the next of them brings it once more.
+        let all = self.stage.into_iter().chain(self.beside.iter().copied());
+        for stage in all.filter(|_| is_new) {
             self.tally.counts_request(stage);
         }
         self.calls.remove(&arm);
+        self.kinds.remove(&arm);
         let mut left = Vec::new();
         for lane in self.lanes.values_mut() {
             left.extend(std::iter::from_fn(|| lane.take_call(arm)));
@@ -605,6 +644,7 @@ impl Queue {
         let item = lane.take_call(arm);
         let mut item = item.expect("the function has a place among the others");
         item.rank_mut().turns += 1;
+        self.stands_beside(arm, self.calls[&arm].1);
         self.counts_turn(arm);
         Turn::Of(item)
     }
@@ -725,9 +765,13 @@ impl Queue {
     }
 
     /// The last turn took so much work, and the page made so many requests in it that no path had made.
-    pub fn charge(&mut self, work: u64, asked: u64) {
-        if let Some(stage) = self.stage.take() {
+    ///
+    /// Gives the kinds of the call that had it.
+    pub fn charge(&mut self, work: u64, asked: u64) -> Vec<usize> {
+        let mut kinds = Vec::new();
+        for stage in self.stage.take().into_iter().chain(self.beside.drain(..)) {
             self.tally.counts_work(stage, work);
+            kinds.push(stage.kind());
         }
         self.brings.counts(asked, work);
         let lane = self.lanes.entry(self.last).or_default();
@@ -738,6 +782,7 @@ impl Queue {
             _ => lane.brings.share(self.brings),
         };
         lane.had += (work * 4 / share) << Self::halves(self.last);
+        kinds
     }
 
     /// The next one. Its turn is counted.

@@ -37,4 +37,5 @@ stays in transform:translateX(5px) 0.00195 r [5 0 100 400 > 5 50 100 400] | -
 moves position:fixed 0.00195 r [0 0 100 400 > 0 50 100 400] | -
 moves with its own position:fixed 0.00234 r [0 0 100 400 > 0 50 100 400] | -
 stays in position:fixed 0.00195 r [0 0 100 400 > 0 50 100 400] | -
+out of one that is clear by now - | - | - | -
 a text in a scroller - | -

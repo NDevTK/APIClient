@@ -273,11 +273,15 @@ pub fn locks(what: Locks, site: &str, (count, has_password): (usize, bool), why:
             "{count} page{more} of it in your history will be forgotten, and none is kept from now on."
         ),
     };
+    let away = match cfg!(windows) {
+        true => ", when your screen locks and when the machine goes to sleep",
+        false => "",
+    };
     let (title, said, ok) = match what {
         Locks::Protects => (
             format!("Put {site} behind a password?"),
             format!(
-                "What {site} keeps here, your sign-in there too, is sealed with your password. Nobody opens it here without that, and no other site can open it, show it or ask it for anything. It locks when its last tab closes.\n{history}\nA forgotten password cannot be had back. What the site keeps can then only be removed.{}",
+                "What {site} keeps here, your sign-in there too, is sealed with your password. Nobody opens it here without that, and no other site can open it, show it or ask it for anything. It locks when its last tab closes{away}. That you have a password for {site} can still be seen on this computer.\n{history}\nA forgotten password cannot be had back. What the site keeps can then only be removed.{}",
                 match has_password {
                     true => "\nWrite the password that you have for your other sites.",
                     false => "",
@@ -297,7 +301,9 @@ pub fn locks(what: Locks, site: &str, (count, has_password): (usize, bool), why:
         ),
         Locks::Now => (
             format!("Lock {site} now?"),
-            format!("{count} tab{more} of it will close."),
+            format!(
+                "{count} tab{more} of it will ask for the password again. What you wrote there and did not send is lost."
+            ),
             "Lock",
         ),
     };

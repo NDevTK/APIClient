@@ -71,6 +71,15 @@ impl<T: Eq + Hash> Ones<T> {
         self.0.insert(new.clone(), ());
         One(new)
     }
+
+    /// The same value where it was put first.
+    pub fn share(&mut self, new: Arc<T>) -> Arc<T> {
+        if let Some((old, ())) = self.0.get_key_value(&new) {
+            return old.clone();
+        }
+        self.0.insert(new.clone(), ());
+        new
+    }
 }
 
 /// The number of a box in its `Contents`.

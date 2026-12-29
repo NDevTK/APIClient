@@ -32,7 +32,7 @@ use renderer_css::media::Media;
 use renderer_css::motion;
 use renderer_css::numeric::Unit;
 use renderer_css::pseudo::Element as Pseudo;
-use renderer_css::recalc::{Moved, Past};
+use renderer_css::recalc::{Moved, Past, Told};
 use renderer_css::resolver::{Maker, Resolver, Said};
 use renderer_css::rules::{InLayer, Rules, Used};
 use renderer_css::scheme::Schemes;
@@ -894,13 +894,17 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         .as_ref()
         .filter(|old| old.sizes == sizes && !old.boxes.took_examples());
     let told = sound.map(|old| Changes::told(mem, document, old.seen));
-    // Those of which nothing but their own style changed, apart.
-    let (mut changed, mut restyled) = (None, Vec::new());
-    if let Some(told) = told {
-        let is_own = |(_, what): &Changed| *what == Change::Style;
-        let (own, others): (Vec<_>, Vec<_>) = told.into_iter().partition(is_own);
-        restyled = own.into_iter().map(|(r, _)| r).collect();
-        changed = Some(others);
+    let mut changed = told.is_some().then(Vec::new);
+    // Apart those of which no more is another than their own style.
+    let (mut restyled, mut animated, mut pointed) = (Vec::new(), Vec::new(), Vec::new());
+    for (r, what) in told.into_iter().flatten() {
+        let others = changed.get_or_insert_default();
+        match what {
+            Change::Style => restyled.push(r),
+            Change::Animated => animated.push(r),
+            Change::Pointed => pointed.push(r),
+            _ => others.push((r, what)),
+        }
     }
     let tree = Changes::of_tree(mem, document);
     // The other trees may be gone, and have others in their places.
@@ -1038,7 +1042,8 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
                 changed.extend(restyled.drain(..).map(|r| (r, Change::Style)));
             }
             resolver.changed(changed.into_iter().map(|(r, _)| r));
-            resolver.restyled(restyled);
+            resolver.restyled(restyled.into_iter().chain(animated));
+            resolver.pointed((interpreter.store, mem), &scopes, document, pointed);
             if let Some(by) = &by {
                 resolver.exchange(mem, &scopes, document, by);
             }
@@ -1080,6 +1085,26 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     all.push((document, Of::Now(new.clone())));
     mem.keep_derived(Arc::new(All(all)));
     new
+}
+
+/// The same as `styled`, which this is, for who makes the style of an element that had none or takes what a change moved. Worlds share the styles from a
+/// fork on, and what is made and taken there says which animations begin, so one that is not alone with them goes on with its own: else that
+/// went by what other paths did before.
+pub fn alone(interpreter: &mut Interpreter<'_>, mem: &mut Mem, styled: Arc<Styled>) -> Arc<Styled> {
+    let mut all = taken(mem);
+    let at = all
+        .iter()
+        .position(|(of, _)| *of == styled.document)
+        .expect("the world has these styles");
+    all.swap_remove(at);
+    // This one and no other.
+    let own = match Arc::strong_count(&styled) {
+        1 => styled,
+        _ => Arc::new(styled.apart(&mut thread(interpreter).sheets.layouts)),
+    };
+    all.push((own.document, Of::Now(own.clone())));
+    mem.keep_derived(Arc::new(All(all)));
+    own
 }
 
 /// The window of a document that nobody sees: CreateStagingDocumentForMarkupSanitization, which tells markup nothing of the real one.
@@ -1387,6 +1412,38 @@ fn set(
 }
 
 impl Styled {
+    fn apart(&self, layouts: &mut Option<Arc<Mutex<Layouts>>>) -> Styled {
+        Styled {
+            document: self.document,
+            is_staged: self.is_staged,
+            seen: self.seen,
+            rules: self.rules.clone(),
+            scopes: self.scopes.clone(),
+            trees: self.trees.clone(),
+            maker: self.maker.clone(),
+            resolver: Mutex::new(held(&self.resolver).clone()),
+            boxes: Making::new(layouts, Some(&self.boxes)),
+            base: self.base.clone(),
+            is_quirky: self.is_quirky,
+            schemes: self.schemes,
+            sizes: self.sizes,
+            owners: self.owners.clone(),
+            given: self.given.clone(),
+            faces: self.faces.clone(),
+            fonts: self.fonts.clone(),
+            adopted: self.adopted.clone(),
+            tree: self.tree,
+            ids: Mutex::new(held(&self.ids).of(self.document)),
+            canvases: self.canvases.clone(),
+            arrows: Mutex::new(held(&self.arrows).clone()),
+        }
+    }
+
+    /// Whether the element has a style, be it one that a change reaches.
+    pub fn has_style(&self, element: Ref<Node>) -> bool {
+        held(&self.resolver).has(element)
+    }
+
     /// A font was measured that it asked for, by which the document has other styles.
     pub fn is_old(&self) -> bool {
         self.fonts.is_old()
@@ -1540,7 +1597,7 @@ impl Styled {
     }
 
     /// `Resolver::take_told`, once all changes are followed up.
-    pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Vec<Ref<Node>>>> {
+    pub fn told(&self, answers: &Answers<'_>, work: &mut Work) -> Poll<Option<Told>> {
         let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
         let of = self.matching(answers);
         let step = resolver.follow(&mut maker, &self.scopes, of, work);

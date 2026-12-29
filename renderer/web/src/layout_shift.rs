@@ -2,8 +2,9 @@
 //!
 //! Residual. Not covered: what an animation moves by another property than `transform`, which counts at the next change of the page; the
 //! shadow of a box, for which the box is taken; one whose lines go down, where the way that lines go is not across;
-//! and what a box, or the page for the person, scrolled itself to keep its place. The next diffs build: the places with what is painted around
-//! a box, from `renderer-paint`. Absence shows as: a card with a shadow that counts as less than in Chrome.
+//! what a box, or the page for the person, scrolled itself to keep its place; and a node that was taken out and put in again within one frame,
+//! which Chrome has as a new one. The next diffs build: the places with what is painted around a box, from `renderer-paint`, and a mark of
+//! what came in. Absence shows as: a card with a shadow that counts as less than in Chrome, and a list put in another order that counts.
 
 use crate::boxes::View;
 use crate::geometry;
@@ -16,6 +17,7 @@ use crate::timeline;
 use crate::view;
 use crate::vitals::{self, Kind, OWN};
 use crate::window;
+use renderer_base::dfail;
 use renderer_base::hash::Seeded;
 use renderer_css::style::Style;
 use renderer_css::transform::Flat;
@@ -31,6 +33,7 @@ use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::store::Store;
+use renderer_layout::fragment::Parts;
 use renderer_layout::fresh::{self, Carrier, Carries, Fresh, Sees};
 use renderer_layout::place::{Advances, Own};
 use renderer_layout::style::{Position, word};
@@ -79,6 +82,8 @@ struct Looked {
     own: Option<Place>,
     texts: Vec<(Ref<Node>, Option<Place>)>,
     placed: Vec<Ref<Node>>,
+    /// It is wholly transparent, so it stands nowhere, nor does what is in it.
+    is_gone: bool,
 }
 
 /// What a frame finds of an element: see `Fresh`.
@@ -90,10 +95,11 @@ struct Of {
     /// None for one that is in no box that sticks.
     at: Option<[f64; 2]>,
     is_fixed: bool,
+    is_alike: bool,
 }
 
 impl Of {
-    const CELLS: usize = 6;
+    const CELLS: usize = 7;
 
     fn write(of: &Fresh) -> [Value; Self::CELLS] {
         let at = of.at.map(|side| match of.sticks {
@@ -107,6 +113,7 @@ impl Of {
             at[0],
             at[1],
             Value::boolean(of.is_fixed),
+            Value::boolean(of.is_alike),
         ]
     }
 
@@ -120,6 +127,7 @@ impl Of {
             carrier: noded(cell(2)),
             at: at[0].zip(at[1]).map(|(across, down)| [across, down]),
             is_fixed: cell(5) == Value::TRUE,
+            is_alike: cell(6) == Value::TRUE,
         }
     }
 }
@@ -185,8 +193,10 @@ impl Carriers {
         let mut all: Vec<_> = own.into_iter().map(|own| (own, true)).collect();
         let mut next = carrier;
         while let Some(of) = next {
-            let of = self.get(store, mem, of);
-            let of = of.expect("what carries a box is seen before it");
+            let Some(of) = self.get(store, mem, of) else {
+                dfail!("what carries a box is seen before it");
+                break;
+            };
             all.push((of, false));
             next = of.around;
         }
@@ -256,6 +266,17 @@ fn is_decorated(style: &Style) -> bool {
         || ["background-image", "box-shadow"].map(|name| word(style, name)) != ["none"; 2]
         || sides.into_iter().any(has_line)
         || outlined(style) > 0.0
+}
+
+/// Whether nobody who asks where a box and its texts are seen can tell the one style from the other, by which it is laid out the same.
+fn is_seen_as(one: &Style, other: &Style) -> bool {
+    let facts = |of: &Style| {
+        let is_visible = word(of, "visibility") == "visible";
+        (is_visible, is_clear(of), is_decorated(of), outlined(of))
+    };
+    // What maps a box elsewhere is in no layout.
+    let maps = ["transform", "translate", "rotate", "scale"];
+    facts(one) == facts(other) && maps.iter().all(|name| one.named(name) == other.named(name))
 }
 
 /// How far its outline goes around it.
@@ -351,7 +372,7 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
             let name = s.mem.get(r).names[1];
             let mut before = thread(s.interpreter).looks.take(name);
             let found = need!(view::asked(s, document, |view| {
-                before.fresh(view.laid(), Sees::Places)
+                before.fresh(view.laid(), Sees::Places(is_seen_as))
             }));
             let looks = &mut thread(s.interpreter).looks;
             let (found, carriers) = found.unwrap_or_default();
@@ -429,6 +450,10 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                     });
                     let (moved, is_other) = compared(store, s.mem, &known, (node, new));
                     cost += u64::from(is_other);
+                    debug_assert!(
+                        !(is_other && of.is_alike),
+                        "`Known::stands_as` lacks something that says where a box and its texts stand"
+                    );
                     let (moved, by) = moved?;
                     let place = place.expect("it moved");
                     // What is painted with the box around it and moved as that did is in its area.
@@ -451,7 +476,16 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
                 for of in own.map_or([Value::HOLE; 2], |by| by.map(Value::number)) {
                     Row::push(s.mem, row, of);
                 }
-                let left = leaves(store, s.mem, (known.places, of.r), &looked.placed);
+                let key = Value::object(of.r);
+                let left = match looked.is_gone {
+                    true if Map::find(store, s.mem, known.places, key).is_none() => Vec::new(),
+                    true => vec![key],
+                    false => leaves(store, s.mem, (known.places, of.r), &looked.placed),
+                };
+                debug_assert!(
+                    left.is_empty() || !of.is_alike,
+                    "what has its place in a box is another, and `Known::stands_as` does not say so"
+                );
                 let row = s.row(LEFT);
                 for of in left {
                     cost += 1;
@@ -524,15 +558,16 @@ pub fn looks(s: &mut Step<'_, '_>) -> Next {
 fn looked(store: &Store, view: &View<'_>, advances: Advances<'_>, of: &Of) -> Looked {
     let (mem, r) = (view.mem(), of.r);
     let boxes = view.laid().boxes;
-    let is_there = |r: &Ref<Node>| !mem.get(*r).is_a(Node_::Element) || !is_clear(&view.style(*r));
-    let placed: Vec<Ref<Node>> = boxes.placed(r).filter(is_there).collect();
+    let placed: Vec<Ref<Node>> = boxes.placed(r).collect();
     let texts = placed.iter().copied();
     let texts = texts.filter(|r| mem.get(*r).is_a(Node_::Text));
-    let Some(own) = view.own(r) else {
+    let is_gone = is_clear(&view.style(r));
+    let Some(own) = view.own(r).filter(|_| !is_gone) else {
         return Looked {
             own: None,
             texts: texts.map(|text| (text, None)).collect(),
             placed,
+            is_gone,
         };
     };
     let style = view.style(r);
@@ -543,13 +578,13 @@ fn looked(store: &Store, view: &View<'_>, advances: Advances<'_>, of: &Of) -> Lo
         .map_or([0.0; 2], |at| [rest[0] - at[0], rest[1] - at[1]]);
     let is_stuck = own.style.position == Position::Sticky;
     // A place by the corner that the line begins at.
-    let place = |node, joins, first: [f64; 4], area: Sides| {
+    let place = |node, (joins, is_rtl), first: [f64; 4], area: Sides| {
         // What is in one that sticks is from its corner.
         let stuck = match is_stuck && node != r {
             true => [rest[0], rest[1]],
             false => stuck,
         };
-        let at = match word(&style, "direction") == "rtl" && node == r {
+        let at = match is_rtl {
             true => [first[0] + first[2], first[1]],
             false => [first[0], first[1]],
         };
@@ -560,12 +595,20 @@ fn looked(store: &Store, view: &View<'_>, advances: Advances<'_>, of: &Of) -> Lo
             area: [0, 1, 2, 3].map(|side| area[side] - at[side % 2]),
         }
     };
+    let is_rtl = |style: &Style| word(style, "direction") == "rtl";
     let is_apart = own.style.position != Position::Static || fresh::is_apart(&style);
     let is_mere = !own.fragment.is_replaced && !shadow::flat_children(store, mem, r).any(|_| true);
     let is_seen = word(&style, "visibility") == "visible" && view.is_shown(r);
     let counts = is_seen && !is_stuck && !(is_mere && !is_decorated(&style));
     let resting = view.resting();
+    let out = outlined(&style) * view.zoom();
+    let own_area = whole(view, (r, &own), rest, out);
+    // Chrome 159 looks at a text alone that stands in lines of a box which it looks at too, and not at one in an anonymous box.
+    let has_lines = counts && matches!(own.fragment.parts, Parts::Lines(_));
     let texts = texts.map(|text| {
+        if !has_lines {
+            return (text, None);
+        }
         // Those of an inline box go by its style.
         let mut around = view.around(text).take_while(|of| *of != r);
         let is_seen = |of: Ref<Node>| word(&view.style(of), "visibility") == "visible";
@@ -575,15 +618,20 @@ fn looked(store: &Store, view: &View<'_>, advances: Advances<'_>, of: &Of) -> Lo
         }
         let all = resting.text_rects(text, [0, u32::MAX], Default::default(), advances);
         let first = all.first().copied();
-        let area = sides(crate::boxes::around(&all));
-        (text, first.map(|first| place(text, true, first, area)))
+        // It goes for as much as its lines have from the one side of its box to the other.
+        let [_, top, _, bottom] = sides(crate::boxes::around(&all));
+        let area = [own_area[0], top, own_area[2], bottom];
+        let says = (true, is_rtl(&view.style(above)));
+        (text, first.map(|first| place(text, says, first, area)))
     });
     let texts = texts.collect();
-    let own = counts.then(|| {
-        let out = outlined(&style) * view.zoom();
-        place(r, !is_apart, rest, whole(view, (r, &own), rest, out))
-    });
-    Looked { own, texts, placed }
+    let own = counts.then(|| place(r, (!is_apart, is_rtl(&style)), rest, own_area));
+    Looked {
+        own,
+        texts,
+        placed,
+        is_gone,
+    }
 }
 
 fn is_clear(style: &Style) -> bool {
@@ -845,13 +893,14 @@ fn leaves(
         .collect()
 }
 
-/// Those of these nodes, and of what had its place in them, that have no box now.
+/// Those of these nodes, and of what had its place in them, that have no box now or are in one that is clear, in which a frame looks at nothing.
 fn gone(store: &Store, view: &View<'_>, places: Ref<Map>, left: Vec<Value>) -> Vec<Ref<Node>> {
     let (mem, mut open, mut all) = (view.mem(), left, Vec::new());
     while let Some(key) = open.pop() {
         let r = node::of_value(key);
-        let is_element = mem.get(r).is_a(Node_::Element);
-        if view.is_shown(r) && !(is_element && is_clear(&view.style(r))) {
+        let own = mem.get(r).is_a(Node_::Element).then_some(r);
+        let mut around = own.into_iter().chain(view.around(r));
+        if view.is_shown(r) && !around.any(|of| is_clear(&view.style(of))) {
             continue;
         }
         let entry = Map::get(store, mem, places, key);
