@@ -11,6 +11,7 @@ use crate::exception;
 use crate::frames;
 use crate::given::Given;
 use crate::indexed_db;
+use crate::locks;
 use crate::member::{Built, NEW, does, steps, web};
 use crate::module;
 use crate::platform;
@@ -518,6 +519,7 @@ pub fn is_left(interpreter: &mut Interpreter<'_>, mem: &mut Mem, realm: Ref<Real
         service_workers::is_left(interpreter, mem, realm);
         broadcast::is_left(interpreter, mem, realm);
         indexed_db::open::is_left(interpreter, mem, realm);
+        locks::is_left(interpreter, mem, realm);
         for r in all(interpreter, mem) {
             let of = mem.get(r);
             let is_over = match of.shared.some() {
