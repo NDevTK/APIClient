@@ -224,6 +224,10 @@ pub fn request(
         asks_redirects: asked.redirect != Redirect::Follow,
         is_prefetch: asked.is_prefetch,
         guards,
+        way: Default::default(),
+        travels: None,
+        around: Arc::new([]),
+        is_attack: false,
         keepalive: asked.keepalive
             && is_visits
             && asked.body.as_ref().is_none_or(|of| of.len() <= KEPT),
@@ -365,7 +369,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
 pub fn answer(asked: &Asked, outcome: Outcome) -> Answer {
     match outcome {
         Outcome::Declined(_) => Answer::Unsent,
-        Outcome::NetworkError { .. } | Outcome::Lost { .. } => Answer::Failed,
+        Outcome::NetworkError { .. } | Outcome::Lost { .. } | Outcome::Walled(_) => Answer::Failed,
         Outcome::Forbidden(violates) => Answer::Forbidden(violates),
         Outcome::Redirect(paused) => {
             redirected(asked, &paused.response).map_or(Answer::Failed, Answer::Reply)
@@ -408,7 +412,9 @@ fn ends_at(asked: &Asked, response: &Response) -> (Comes, Option<u64>, Vec<u8>) 
 pub fn begins(asked: &Asked, outcome: Outcome) -> Option<Begun> {
     let (first, stream, body) = match outcome {
         Outcome::Declined(_) => return None,
-        Outcome::NetworkError { .. } => (Comes::Ends(Ends::Refused, 0), None, Vec::new()),
+        Outcome::NetworkError { .. } | Outcome::Walled(_) => {
+            (Comes::Ends(Ends::Refused, 0), None, Vec::new())
+        }
         Outcome::Lost { .. } => (Comes::Ends(Ends::Failed, 0), None, Vec::new()),
         Outcome::Forbidden(violates) => (Comes::Forbidden(violates), None, Vec::new()),
         Outcome::Redirect(paused) => ends_at(asked, &paused.response),
@@ -694,6 +700,7 @@ pub mod tests {
             referrer: None,
             violates: Box::default(),
             sent_on: Box::default(),
+            came_back: None,
             is_posted: false,
             is_for_own_site: false,
             timing: crate::fetch_timing::FetchTiming::now(),

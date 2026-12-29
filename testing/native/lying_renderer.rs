@@ -281,6 +281,7 @@ fn to(address: &str) -> Target {
         stands: Disposition::Front,
         popup: None,
         other: None,
+        is_of_link: false,
     }
 }
 
@@ -869,6 +870,9 @@ fn renderer() -> ! {
     if let Some(own) = address.strip_suffix("/left") {
         speaks_as_a_left_one(&mut channel, reader, own);
     }
+    if let Some(own) = address.strip_suffix("/stranger") {
+        asks_for_another(&mut channel, reader, own);
+    }
     if let Some(own) = address.strip_suffix("/hears") {
         hears_large(&mut channel, reader, own);
     }
@@ -1284,6 +1288,32 @@ fn shows_at(channel: &mut Channel, reader: &mut Reader<ToRenderer>, number: u32,
     channel.write_all(&frame(&sized)).expect("the zone hears");
 }
 
+/// It asks for something of another site in each way that a renderer has, a navigation with either word on whether the person followed a link, and
+/// then for its own.
+fn asks_for_another(channel: &mut Channel, mut reader: Reader<ToRenderer>, own: &str) -> ! {
+    let far = format!("{}/behind", own.replace("localhost", "far.test"));
+    let mut said = vec![
+        ask(1, &far),
+        for_script(ask(2, &far)),
+        hosts::enters(PAGE, Navigable(1)),
+        for_frame(ask(3, &far)),
+        did_of(posts_to(Navigable::OTHERS, 1)),
+    ];
+    for is_of_link in [true, false] {
+        let to = Target {
+            is_of_link,
+            ..to(&far)
+        };
+        said.push(did_of(Did::Leaves { to }));
+    }
+    said.push(ask(4, &format!("{own}/after")));
+    let said: Vec<u8> = said.iter().flat_map(frame).collect();
+    channel.write_all(&said).expect("the zone hears");
+    loop {
+        next(channel, &mut reader, |_| false);
+    }
+}
+
 /// How many frames post a message as long as one may be to the page around them.
 const LARGE: u32 = 20;
 
@@ -1419,6 +1449,34 @@ fn a_receiver_has_what_others_say(programs: &Programs) -> Result<(), String> {
     found
         .then_some(())
         .ok_or_else(|| host.states("it is gone, or lacks some".to_owned()))
+}
+
+/// Nothing of a site that the person isolated is asked for by a renderer of another one, whatever that says. Without the isolation it is.
+fn nobody_reaches_an_isolated_site(programs: &Programs, is_isolated: bool) -> Result<(), String> {
+    let name = format!("isolated-{is_isolated}");
+    if is_isolated {
+        let profile = programs.profile(&name).join("Default");
+        std::fs::create_dir_all(&profile).expect("a profile of its own");
+        let text = "apiclient-isolated-sites/1\nhttp://far.test\n";
+        std::fs::write(profile.join("Isolated Sites"), text).expect("it is our own");
+    }
+    let mut host = Host::start(
+        programs,
+        &name,
+        Arc::new(answer),
+        "/stranger",
+        Has::default(),
+    );
+    let rest = Duration::from_secs(60);
+    let found = match is_isolated {
+        true => waits_for(&mut host, "/after", rest)?,
+        false => waits_for(&mut host, "/behind", rest)?,
+    };
+    let is_reached = waits_for(&mut host, "/behind", Duration::from_millis(500))?;
+    host.stop()?;
+    (found && is_reached != is_isolated)
+        .then_some(())
+        .ok_or_else(|| host.states(format!("the site is reached: {is_reached}")))
 }
 
 /// The zone keeps so much of what one renderer posts for others and no more.
@@ -2413,6 +2471,10 @@ fn main() {
     failed.extend(all(3, &pictures, |(place, (what, goes_on))| {
         let result = a_picture_ends_no_window(&programs, *place, *goes_on);
         result.map_err(|why| format!("a picture with {what}: {why}"))
+    }));
+    failed.extend(all(2, &[true, false], |is_isolated| {
+        let result = nobody_reaches_an_isolated_site(&programs, *is_isolated);
+        result.map_err(|why| format!("a site that is isolated ({is_isolated}): {why}"))
     }));
     if let Err(why) = a_receiver_has_what_others_say(&programs) {
         failed.push(format!("a page that {LARGE} frames post 16 MB to: {why}"));

@@ -29,7 +29,7 @@ export async function scripted(program, answer, more = [], { isSolved = false, i
     text += d;
     const lines = (last + d).split('\n');
     last = lines.pop();
-    for (const line of lines) if (/^\[window( \d+)?\] @(OPENED|STANDS|CLOSED|RAISED|FRAMES)/.test(line)) told.push(line);
+    for (const line of lines) if (/^\[window( \d+)?\] @(OPENED|STANDS|CLOSED|RAISED|FRAMES|SAYS)/.test(line)) told.push(line);
   });
   const ended = new Promise((r) => host.on('close', (c, sig) => { code = sig ?? String(c); r(); }));
   /** The window as it is after these acts. */

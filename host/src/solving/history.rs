@@ -16,7 +16,9 @@ use super::frames::Going;
 use super::windows::Steps;
 use super::{ACTIVE, DOCUMENT, PageId, Root, Solving, Visited, WindowId};
 use crate::fetch::{DocumentRecord, Outcome};
+use crate::isolation::Way;
 use crate::navigation_controller::{Key, Move, Place, Traversal, Within, is_in};
+use crate::site::Site;
 use crate::visit::Form;
 
 /// A frame of a tab has another document.
@@ -29,8 +31,12 @@ pub struct Went {
 pub enum Shows {
     /// One at an entry of its own, or in place of the one that was.
     New { place: Place, replaces: bool },
-    /// That of an entry that it was led back to, which came from this address.
-    Back { place: Arc<Place>, address: String },
+    /// That of an entry that it was led back to, which came from this address by this way.
+    Back {
+        place: Arc<Place>,
+        address: String,
+        way: Way,
+    },
 }
 
 /// What is to come of a request for the document of a frame.
@@ -40,6 +46,8 @@ pub struct Coming {
     /// That which it was led back to.
     pub back: Option<Arc<Place>>,
     by: DocumentRecord,
+    /// See `Place::way`.
+    pub way: Way,
     form: Option<Arc<Form>>,
     text: Arc<[u8]>,
 }
@@ -62,6 +70,10 @@ impl Coming {
         Coming {
             window: frame.window,
             replaces: how.0,
+            way: match &how.1 {
+                Some(place) => place.came_by(),
+                None => [Site::of_origin(by.origin())].into(),
+            },
             back: how.1,
             by,
             form: (!is_plain && !is_local).then(|| Arc::new(form)),
@@ -89,11 +101,16 @@ impl Visited {
             return;
         };
         let to = match of.back {
-            Some(place) => Shows::Back { place, address },
+            Some(place) => Shows::Back {
+                place,
+                address,
+                way: of.way,
+            },
             None => Shows::New {
                 place: Place {
                     address,
                     by: Some(of.by),
+                    way: of.way,
                     form: of.form,
                     text: of.text,
                     ..Place::default()
@@ -161,6 +178,7 @@ fn back(number: u32, place: &Arc<Place>, own: &DocumentRecord) -> Option<Going> 
         policy: Str::new("")?,
         download: None,
         other: None,
+        is_of_link: false,
     };
     Some(Going {
         number,
@@ -327,6 +345,7 @@ impl Solving {
                 let to = Shows::Back {
                     place: place.clone(),
                     address: place.address.clone(),
+                    way: place.way.clone(),
                 };
                 of.went.push((window, to));
             }
