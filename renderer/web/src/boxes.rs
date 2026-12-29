@@ -670,13 +670,10 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     if !styled.boxes.is_done() && fonts::follow(s.interpreter, s.mem, styled.rules()) {
         styled = sheets::styled(s.interpreter, s.mem);
     }
-    let count = Changes::count(s.mem, document);
-    let changes = u64::from(count.wrapping_sub(node::laid(s.mem, document)));
-    if changes != 0 {
-        node::set_laid(s.mem, document, count);
+    if let Some(changes) = Changes::come(s.mem, document, true) {
         pointed::is_laid(s.mem, document);
         s.work
-            .charge(changes * CHANGE + nodes(s.mem, document) * NODE);
+            .charge(u64::from(changes) * CHANGE + nodes(s.mem, document) * NODE);
     }
     if styled.boxes.took_examples() {
         sheets::forget(s.mem);
