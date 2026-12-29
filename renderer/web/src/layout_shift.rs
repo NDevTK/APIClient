@@ -325,6 +325,7 @@ fn union(all: &[Sides]) -> f64 {
 
 /// The machine of a frame that compares each place with that of the frame before, of the elements that the frame changed.
 pub fn looks(s: &mut Step<'_, '_>) -> Next {
+    let _zs = renderer_base::zz::scope(5);
     /// Those elements, each an `Of` behind the one around it, and how many had their turn.
     const FRESH: usize = CELL;
     const AT: usize = CELL + 1;

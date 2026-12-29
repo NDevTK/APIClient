@@ -7,10 +7,11 @@ use crate::boxes::{self, Rect, View, client_size};
 use crate::given::Given;
 use crate::member::{Built, NEW, does, thread, web};
 use crate::rendering;
+use crate::watched::{self, Watched};
 use crate::{event, geometry, platform};
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, Tree};
-use renderer_heap::{Cells, List, Mem, Ref, Value};
+use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
@@ -20,9 +21,10 @@ use renderer_js::realm::Intrinsic;
 use renderer_js::{need, text};
 use renderer_layout::unit::LayoutUnit;
 
-/// The cells of an observer's `Row`: its callback, and a `Row` of its observations.
+/// The cells of an observer's `Row`: its callback, and its observations, which are `Watched`, and its number: see `watched::number`.
 const CALLBACK: u32 = 0;
 const TARGETS: u32 = 1;
+const NUMBER: u32 = 2;
 
 /// Those of an observation's: the element, which of `BOXES`, the size that was told last, and whether it is among the active ones.
 const TARGET: u32 = 0;
@@ -47,70 +49,62 @@ fn row<const N: usize>(mem: &mut Mem, cells: [Value; N]) -> Value {
     Row::value(Row::of(mem, cells))
 }
 
-fn all(mem: &Mem, list: Cells<Value>) -> Vec<Value> {
-    (0..list.len()).filter_map(|i| list.get(mem, i)).collect()
-}
-
 /// The observations of an observer.
-fn targets(mem: &Mem, observer: Value) -> Vec<Value> {
+fn targets(mem: &Mem, observer: Value) -> Watched {
     let state = platform::state(mem, observer.as_object().expect("an observer"));
-    all(mem, *mem.get(Row::at(cell(mem, state, TARGETS))).cells)
+    Watched::at(cell(mem, state, TARGETS))
 }
 
-/// Gives an observer these observations. One without any is watched for no longer.
-fn watch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, observer: Value, all_of: &[Value]) {
-    let state = platform::state(mem, observer.as_object().expect("an observer"));
-    let targets = List::default().extend(mem, all_of.iter().copied());
-    let kept = Row::at(cell(mem, state, TARGETS));
-    mem.edit(kept).cells = targets;
+/// Notes that the observations of an observer are others. One without any is watched for no longer.
+fn watch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, observer: Value) {
     thread(interpreter).sized.clear();
-    let r = rendering::of(interpreter, mem);
-    let mut observers = all(mem, *mem.get(r).sizes);
-    match observers.iter().position(|of| *of == observer) {
-        None if !all_of.is_empty() => observers.push(observer),
-        Some(at) if all_of.is_empty() => drop(observers.remove(at)),
-        _ => return,
-    }
-    let observers = List::default().extend(mem, observers);
-    mem.edit(r).sizes = observers;
-}
-
-fn unobserve(call: &mut Call<'_, '_>) -> Vec<Value> {
-    let (this, target) = (call.this, call.given(0));
-    let mut left = targets(call.mem, this);
-    left.retain(|of| cell(call.mem, *of, TARGET) != target);
-    left
+    let (r, targets) = (rendering::of(interpreter, mem), targets(mem, observer));
+    let watches = !targets.is_empty(mem);
+    let state = platform::state(mem, observer.as_object().expect("an observer"));
+    let number = cell(mem, state, NUMBER);
+    let all_of = watched::note(mem, mem.get(r).sizes, (observer, number), watches);
+    mem.edit(r).sizes = all_of;
 }
 
 pub const OBSERVER: &[Built] = &[
     does(NEW, |call| {
-        let none = row(call.mem, []);
-        let callback = call.given(0);
-        let state = row(call.mem, [callback, none]);
+        let (callback, none) = (call.given(0), Watched::new(call.mem).value());
+        let number = watched::number(call.interpreter, call.mem);
+        let state = row(call.mem, [callback, none, number]);
         let r = platform::make(call.interpreter, call.mem, Home::ResizeObserver, state);
         platform::made(call, r)
     }),
     does("observe", observe),
     does("unobserve", |call| {
-        let left = unobserve(call);
-        watch(call.interpreter, call.mem, call.this, &left);
+        let (observer, target) = (call.this, call.given(0));
+        if targets(call.mem, observer).remove(call.mem, target) {
+            watch(call.interpreter, call.mem, observer);
+        }
         Ok(Value::UNDEFINED)
     }),
     does("disconnect", |call| {
-        watch(call.interpreter, call.mem, call.this, &[]);
+        targets(call.mem, call.this).clear(call.mem);
+        watch(call.interpreter, call.mem, call.this);
         Ok(Value::UNDEFINED)
     }),
 ];
 
+/// §2.1 observe(). In Chrome 159 one that is observed by the same box stays as it is, and is not told of again.
 fn observe(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let mut targets = unobserve(call);
     let name = text::whole(call.interpreter.store, call.mem, call.given_field(1, 0)).to_string();
     let of = BOXES.iter().position(|of| *of == name);
     let of = Value::int(of.expect("a value of the enumeration") as i32);
+    let (target, targets) = (call.given(0), targets(call.mem, call.this));
+    if let Some(held) = targets.get(call.mem, target) {
+        if cell(call.mem, held, BOX) == of {
+            return Ok(Value::UNDEFINED);
+        }
+        targets.remove(call.mem, target);
+    }
     let never = Value::int(-1);
-    let new = [call.given(0), of, never, never, Value::FALSE];
-    targets.push(row(call.mem, new));
-    watch(call.interpreter, call.mem, call.this, &targets);
+    let new = row(call.mem, [target, of, never, never, Value::FALSE]);
+    targets.add(call.mem, target, new);
+    watch(call.interpreter, call.mem, call.this);
     rendering::ask(call.interpreter, call.mem);
     Ok(Value::UNDEFINED)
 }
@@ -179,10 +173,12 @@ pub fn resized(s: &mut Step<'_, '_>) -> Next {
             if of.has_person && of.sized.iter().any(|known| known.ptr_eq(&this)) {
                 return Next::Return(Value::UNDEFINED);
             }
-            let observers = all(s.mem, *s.mem.get(rendering::of(s.interpreter, s.mem)).sizes);
+            let all_of = s.mem.get(rendering::of(s.interpreter, s.mem)).sizes;
+            let observers = watched::observers(s.mem, all_of);
+            let (zc, mut zn) = (renderer_base::zz::cpu(), 0);
             let observations: Vec<Value> = observers
                 .iter()
-                .flat_map(|of| targets(s.mem, *of))
+                .flat_map(|of| targets(s.mem, *of).all(s.mem))
                 .collect();
             let now: Vec<Sizes> = boxes::view(s.interpreter, s.mem, &styled, |view| {
                 let size = |of: &Value| {
@@ -204,8 +200,15 @@ pub fn resized(s: &mut Step<'_, '_>) -> Next {
                 if is_active {
                     shallowest = shallowest.min(depth);
                 }
+                zn += 1;
                 set(s.mem, of, IS_ACTIVE, Value::boolean(is_active));
             }
+            renderer_base::zz::say(&format!(
+                "Q at {:.0} ms {:.2} observations {}",
+                renderer_base::zz::now(),
+                renderer_base::zz::cpu() - zc,
+                zn
+            ));
             if shallowest == u32::MAX {
                 return match is_skipped {
                     true => undelivered(s),
@@ -231,8 +234,7 @@ pub fn resized(s: &mut Step<'_, '_>) -> Next {
                 return s.to(GATHERS);
             };
             let is_active = |of: &Value| cell(s.mem, *of, IS_ACTIVE) == Value::TRUE;
-            let active: Vec<Value> = targets(s.mem, observer)
-                .into_iter()
+            let active: Vec<Value> = { targets(s.mem, observer).all(s.mem).into_iter() }
                 .filter(is_active)
                 .collect();
             if active.is_empty() {

@@ -2,25 +2,22 @@
 //! cannot say what they were at the last style change event. So a park has beside it which elements have another style by now, with
 //! what it was, and which had none: docs/renderer-design.md §13 "Animations". Like the park it is of one session.
 
-use crate::block::{Block, Declaration, Of};
 use crate::cascade::{Origin, is_logical};
 use crate::containers::Size;
-use crate::keywords::kw;
 use crate::matching::Matching;
 use crate::properties::LONGHANDS;
 use crate::recalc::{Past, children};
 use crate::resolver::{How, Maker, Resolver, Subject};
 use crate::scopes::Scopes;
-use crate::style::{Computed, Style};
-use crate::value::Item;
+use crate::style::Style;
 use crate::value_text;
-use crate::variables::Variables;
+use crate::variables::{Own, Variables};
 use renderer_base::{Text, Work};
-use renderer_content::store::{Name, Store};
+use renderer_content::store::Store;
 use renderer_dom::{Node, node, shadow};
 use renderer_heap::{Mem, Ref};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// How the style of an element stands to that of the last style change event, where it is not the same one.
@@ -41,8 +38,9 @@ pub enum Stand {
 pub struct Before {
     /// The declarations of longhands.
     text: Text,
-    /// The custom properties, those without a value with none. An open block may be in one, so they are no text together.
-    customs: Vec<(Name, Option<Computed>)>,
+    /// The custom properties as they stand in the style, whatever is registered by now, those that are inherited and those that are not:
+    /// see `Style::alone`.
+    customs: [Own; 2],
 }
 
 /// Those of the elements of a document, each before what is in it.
@@ -60,13 +58,11 @@ impl Stands {
     pub fn bytes(&self) -> usize {
         let text = |(_, stand): &(Ref<Node>, Stand)| match stand {
             Stand::Was(before) | Stand::Behind(before) => {
-                let customs = before
-                    .customs
-                    .iter()
-                    .filter_map(|(_, value)| value.as_ref());
-                let customs = customs.flat_map(|value| &value.values().texts);
-                let texts: usize = customs.map(Text::len).sum();
-                before.text.len() + texts + size_of_val(&before.customs[..])
+                let customs = before.customs.iter().flatten();
+                let customs: usize = customs
+                    .map(|(_, value)| 16 + value.as_ref().map_or(0, |value| value.len()))
+                    .sum();
+                before.text.len() + customs
             }
             _ => 0,
         };
@@ -77,25 +73,23 @@ impl Stands {
 }
 
 /// The custom properties that the two have others of, and what the first has.
-fn customs(maker: &Maker, before: &Style, now: &Style) -> Vec<(Name, Option<Computed>)> {
-    let mut names: HashSet<Name> = HashSet::new();
-    for [own, other] in [
-        [&before.variables, &now.variables],
-        [&before.alone, &now.alone],
-    ] {
-        if !Variables::are_same(own, other) {
-            names.extend(own.names().into_iter().chain(other.names()));
+fn customs(before: &Style, now: &Style) -> [Own; 2] {
+    [
+        (&before.variables, &now.variables),
+        (&before.alone, &now.alone),
+    ]
+    .map(|(own, other)| {
+        if Variables::are_same(own, other) {
+            return Own::default();
         }
-    }
-    let all = names.into_iter().filter_map(|name| {
-        let [own, other] = [before, now].map(|of| maker.styles.value(of, Of::Custom(name)));
-        (own != other).then_some((name, own))
-    });
-    all.collect()
+        let names = own.names().into_iter().chain(other.names());
+        let names = names.filter(|name| own.get(*name) != other.get(*name));
+        names.map(|name| (name, own.get(name).cloned())).collect()
+    })
 }
 
 /// What of `before` differs from `now`, to be put over all others.
-fn differs(maker: &Maker, store: &Store, before: &Style, now: &Style) -> Before {
+fn differs(store: &Store, before: &Style, now: &Style) -> Before {
     let mut text = String::new();
     for (at, longhand) in LONGHANDS.iter().enumerate() {
         let at = at as u16;
@@ -111,13 +105,13 @@ fn differs(maker: &Maker, store: &Store, before: &Style, now: &Style) -> Before 
     }
     Before {
         text: Text::from(text.as_str()),
-        customs: customs(maker, before, now),
+        customs: customs(before, now),
     }
 }
 
-fn is_like(maker: &Maker, store: &Store, one: &Style, other: &Style) -> bool {
+fn is_like(store: &Store, one: &Style, other: &Style) -> bool {
     let all = (0..LONGHANDS.len() as u16).filter(|at| !is_logical(*at));
-    let is_like = customs(maker, one, other).is_empty();
+    let is_like = customs(one, other).iter().all(Own::is_empty);
     is_like
         && all.into_iter().all(|at| {
             let texts = [one, other].map(|of| {
@@ -151,7 +145,7 @@ impl Resolver {
         before: &Before,
     ) -> Option<Arc<Style>> {
         let entry = self.entries.get(element)?;
-        if before.text.is_empty() && before.customs.is_empty() {
+        if before.text.is_empty() && before.customs.iter().all(Own::is_empty) {
             return Some(entry.plain.clone());
         }
         let around = shadow::around(of.store, of.mem, element);
@@ -174,20 +168,17 @@ impl Resolver {
             containers: &|| self.sizes(of, element, false),
         };
         let block = maker.over_all(of.store, &before.text);
-        let mut block = Block::clone(&block);
-        for (name, value) in &before.customs {
-            let items = match value {
-                Some(value) => block.values.copy(value.values(), value.items()),
-                None => vec![Item::Keyword(kw::INITIAL)],
-            };
-            block.declarations.push(Declaration {
-                of: Of::Custom(*name),
-                value: block.values.put(&items),
-                important: true,
-            });
-        }
-        let over = [(Arc::new(block), Origin::Transition)];
-        Some(maker.made_over(&subject, &over, How::Past).0)
+        let made = maker
+            .made_over(&subject, &[(block, Origin::Transition)], How::Past)
+            .0;
+        let [own, alone] = before.customs.clone();
+        let variables = Variables::with(&made.variables, own);
+        let alone = Variables::with(&made.alone, alone);
+        Some(Arc::new(Style {
+            variables,
+            alone,
+            ..Style::clone(&made)
+        }))
     }
 
     /// What a park has beside it of the styles in this node. It is asked of a copy, which it follows the changes up in.
@@ -228,10 +219,10 @@ impl Resolver {
                 Some(Some(was)) => {
                     self.whole_style(maker, rules, of, r);
                     let now = &self.entries.get(r).expect("it was made").plain;
-                    let before = differs(maker, of.store, &was, now);
+                    let before = differs(of.store, &was, now);
                     debug_assert!(
                         self.with(maker, rules, of, r, &before)
-                            .is_some_and(|with| is_like(maker, of.store, &with, &was)),
+                            .is_some_and(|with| is_like(of.store, &with, &was)),
                         "a style is what its declarations make: {before:?}"
                     );
                     match there.get(r) {

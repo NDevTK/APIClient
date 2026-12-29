@@ -22,6 +22,7 @@ use crate::shown;
 use crate::smil;
 use crate::tasks::{self, FRAME};
 use crate::visibility;
+use crate::watched;
 use crate::window;
 use renderer_dom::focus as kept;
 use renderer_dom::fragment;
@@ -70,8 +71,10 @@ record! {
         scrolls: List<Value>,
         /// What a press scrolled that is over, which the next frame tells of the end.
         rested: Ref<Node>,
-        pub sizes: List<Value>,
-        pub crossings: List<Value>,
+        pub sizes: Ref<Map>,
+        pub crossings: Ref<Map>,
+        /// How many observers of both kinds were made.
+        pub observers: f64,
         /// When it comes, and the ones before it.
         pub pace: Ref<Pace>,
         /// The events of animations that the next frame tells of, each a row of `animation::tell`, and the animations whose finish
@@ -177,8 +180,8 @@ pub fn wake(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     if of.is_framed != 0 && mem.get(of.pace).from <= next {
         return;
     }
-    let is_watched = !of.sizes.is_empty()
-        || !of.crossings.is_empty()
+    let is_watched = watched::has_any(mem, of.sizes)
+        || watched::has_any(mem, of.crossings)
         || !of.lazy.is_empty()
         || frames::has_far(interpreter, mem);
     let is_open = !waits(interpreter, mem);
@@ -239,7 +242,8 @@ pub fn moves(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     animation::begins(interpreter, mem);
     animation::tick(interpreter, mem);
     let of = mem.get(r);
-    let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty() || !of.lazy.is_empty();
+    let is_observed = watched::has_any(mem, of.sizes) || watched::has_any(mem, of.crossings);
+    let is_watched = is_observed || !of.lazy.is_empty();
     let count = Changes::count(mem, document);
     if is_seen && !is_watched && of.seen != count {
         mem.edit(r).seen = count;
@@ -350,6 +354,7 @@ fn resize(s: &mut Step<'_, '_>, target: Ref<Object>, got: usize, then: i32) -> N
 
 /// The task of a frame.
 pub fn frame(s: &mut Step<'_, '_>) -> Next {
+    let _zs = renderer_base::zz::scope(10);
     /// The scrolls that the frame tells of, and how many had their turn.
     const SCROLLS: usize = OWN;
     const DONE: usize = OWN + 1;
@@ -382,6 +387,20 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const LOOKED: i32 = 24;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
+    {
+        use renderer_base::zz;
+        let c = zz::cpu();
+        // Which stage ran since the last look, and what it was looked at with.
+        let last = zz::take(41);
+        let was = zz::take(40);
+        if s.stage() == 0 {
+            zz::say(&format!("W at {:.0} cpu {c:.2}", zz::now()));
+        } else {
+            zz::add(42 + was as usize, c - last);
+        }
+        zz::add(41, c);
+        zz::add(40, f64::from(s.stage()));
+    }
     match s.stage() {
         // "Flush autofocus candidates".
         0 => {
@@ -577,7 +596,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             }
             s.to(SIZES)
         }
-        SIZES => match s.mem.get(all).sizes.is_empty() {
+        SIZES => match !watched::has_any(s.mem, s.mem.get(all).sizes) {
             true => s.to(FOCUSES),
             false => s.run(web(s.interpreter.store).resized, [], GOT, FOCUSES),
         },
@@ -604,7 +623,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             }
             // The frame shows it so, whether anything in it asked for that.
             pointed::is_laid(s.mem, document);
-            match s.mem.get(all).crossings.is_empty() {
+            match !watched::has_any(s.mem, s.mem.get(all).crossings) {
                 true => s.to(COMES_NEAR),
                 false => s.run(web(s.interpreter.store).crossed, [], GOT, COMES_NEAR),
             }
@@ -633,6 +652,24 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let done = s.number(DONE) as u32;
             let Some(now) = nth(s, done) else {
                 pace::ends(s.interpreter, s.mem);
+                {
+                    use renderer_base::zz;
+                    zz::totals();
+                    zz::take(40);
+                    zz::take(41);
+                    let t: Vec<String> = (42..70)
+                        .map(|at| (at - 42, zz::take(at)))
+                        .filter(|(_, ms)| *ms > 0.05)
+                        .map(|(at, ms)| format!("{at}:{ms:.1}"))
+                        .collect();
+                    let changes = Changes::count(s.mem, window::document(s.interpreter, s.mem));
+                    zz::say(&format!(
+                        "V at {:.0} cpu {:.2} changes {changes} parts {}",
+                        zz::now(),
+                        zz::cpu(),
+                        t.join(" ")
+                    ));
+                }
                 return Next::Return(Value::UNDEFINED);
             };
             s.set_number(DONE, f64::from(done + 1));
