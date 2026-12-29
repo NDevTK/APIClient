@@ -614,6 +614,24 @@ fn a_method_that_nobody_gave_is_not_known() {
         "fetches: GET behind",
         "fetches: POST two/{}",
         "fetches: {} two/{}",
+/// An object that nobody gave has a text of its own where it is made one, and its JSON is not known, be it that nothing was asked of its members.
+#[test]
+fn an_object_that_nobody_gave_is_not_known_as_a_text() {
+    let script = "const is = v => Object.prototype.toString.call(v) === '[object Object]';
+        const text = v => encodeURIComponent(is(v) ? JSON.stringify(v) : v);
+        window.api = {
+            task: id => fetch('task/' + encodeURIComponent(id.toString())),
+            user: user => user && fetch('users?user=' + text(user) + '&of=' + text({ a: 1 }) + '&no=' + text({})),
+            all: ids => fetch('all/' + ids.join()),
+        };";
+    let all = [
+        "all: GET all/{}",
+        "task: GET task/{}",
+        "user: GET users?user={}&of=%7B%22a%22%3A1%7D&no=%7B%7D",
+    ];
+    assert_eq!(records(script), all);
+}
+
         "opens: PUT one/{}",
         "opens: {} one/{}",
     ];
