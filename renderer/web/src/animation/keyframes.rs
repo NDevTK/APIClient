@@ -8,7 +8,7 @@ use renderer_css::easing::Curve;
 use renderer_css::effects::{Composite, Layer};
 use renderer_css::keyframes::Frame;
 use renderer_css::motion;
-use renderer_css::properties::{LONGHANDS, Property};
+use renderer_css::properties::Property;
 use renderer_heap::{Era, Mem, Value};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
@@ -250,30 +250,12 @@ pub(super) fn texts(store: &Store, mem: &Mem, of: Value, names: &[&str]) -> Vec<
 
 /// The names of what an effect has values for, each longhand of its own.
 pub(super) fn names(store: &Store, mem: &Mem, of: Value) -> Vec<String> {
-    let (mut names, pairs) = (Vec::new(), logical(Flow::default()));
-    for keyframe in items(mem, cell(mem, of, effect::KEYFRAMES)) {
-        for value in items(mem, item(mem, keyframe, frame::VALUES)).chunks(EACH) {
-            let name = word(store, mem, value[1]);
-            let own = match Property::of(&name) {
-                Some(property) => {
-                    let physical = |at: u16| {
-                        let pair = pairs.iter().find(|(own, _)| *own == at);
-                        pair.map_or(at, |pair| pair.1)
-                    };
-                    let longhands = property.longhands().into_iter().map(physical);
-                    let names = longhands.map(|at| LONGHANDS[usize::from(at)].name.to_owned());
-                    names.collect()
-                }
-                None => vec![name],
-            };
-            names.extend(
-                own.into_iter()
-                    .filter(|name| !names.contains(name))
-                    .collect::<Vec<_>>(),
-            );
-        }
-    }
-    names
+    let points = points(store, mem, of);
+    let name = |(of, _): &(Of, Points)| match of {
+        Of::Property(property) => property.name().to_owned(),
+        Of::Custom(name) => store.text(*name).to_string(),
+    };
+    points.iter().map(name).collect()
 }
 
 /// "Interval endpoints" and the "transformed distance" between them. Where no keyframe stands at an end it is that of the value beneath.

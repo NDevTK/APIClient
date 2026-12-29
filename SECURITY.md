@@ -93,6 +93,19 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - The one way through is that a window keeps the isolated site which led it away, until it is back or the person goes elsewhere. A renderer has one word in
   that, whether the person followed a link: of its own site's documents, so one that lies opens the way to its own site alone.
 
+## A site behind the person's password
+
+- What it keeps is sealed twice: by the system's key as all is, and by one that the password alone makes (`host/seal`, `Lock`; `host/cookies/src/sealed.rs`). The
+  password's key is scrypt's (RFC 7914, N = 2^17, r = 8, p = 1, in 128 MB; what it cost stands beside its check value, so that a later version may raise it) in a
+  process of its own, which answers with one key for each store of the one site that was asked for (`host/cookies/src/password.rs`). A wrong password takes
+  the time of a right one and says no more than that it is wrong; no count of tries locks the person out.
+- Until the person opened it no request goes there, whoever begins it (`ZoneFetch::hop_facts`). It is isolated too. The box that asks for the password
+  comes only as the person goes there, and stands over the edge of the toolbar, where no page draws.
+- It is open until its last tab closes, the person locks it or the browser ends. Then its renderers and solvers end, and the zone lets go of their records, the
+  replies, the storage and each connection that rests, with all TLS sessions (`host/src/session/locking.rs`). The history and the last session
+  never have a page of it, but for the address of its first page where a tab stood on one.
+- It does not stand against a program that reads this browser's memory while the site is open, nor against one that the person writes the password into.
+
 ## Verdicts
 
 - Only firing proves a PoC, and the PoC is derived from the run (the real sink parse context, byte provenance

@@ -3,9 +3,14 @@
 //! What a transaction asks for is done by tasks, one for each request, in which its event is fired too: between the operation and the
 //! event nothing could tell them apart. What a transaction changed it notes (`operations`), and takes back where it is aborted.
 //!
-//! Residual. Not covered: a visit finds no database and what it wrote reaches nobody. The next diff builds: the messages by which the
-//! zone keeps them, as `Stored` does for localStorage. Absence shows as: a page that wrote on one visit begins anew on the next.
+//! Who runs the page keeps the databases of a visit, and has the pages that have one open take turns with it: see `does` and `keeping`. A path that is forced,
+//! and one of a document that keeps nothing, has them in its own world alone.
+//!
+//! Residual. Not covered: a database is in the heap whole while a page has it open. The next diff builds: its records asked for in pieces as an operation
+//! comes to them. Absence shows as: a page whose database is larger than the memory that its renderer may have ends as it opens it.
 
+pub mod does;
+pub mod keeping;
 pub mod key;
 pub mod members;
 pub mod open;
@@ -16,13 +21,14 @@ pub mod transaction;
 use crate::event::{self, flag as event_flag};
 use crate::given::Given;
 use crate::member::web;
-use crate::{exception, platform, root, target, window};
+use crate::{exception, platform, root, target, tasks, window};
 use records::Records;
 use renderer_heap::{Cells, List, Mem, Record, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{Next, Step};
+use renderer_js::machine::{Machine, Next, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
+use renderer_js::realm::Realm;
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -30,7 +36,8 @@ record! {
     /// The databases of the document's storage key.
     pub struct Factory = 111 {
         gap: u16,
-        gap2: u32,
+        /// The number that a transaction was given last.
+        last: u32,
         databases: List<Value>,
         /// The transactions that were made since the microtasks ran last.
         fresh: List<Value>,
@@ -41,7 +48,8 @@ record! {
     /// §2.1 Database. One of version 0 does not exist: its name is kept for the requests that wait.
     pub struct Database = 112 {
         gap: u16,
-        gap2: u32,
+        /// A `keeping::Known`.
+        known: u32,
         name: Value,
         version: u64,
         /// The version that the last upgrade left it with, which databases() tells of.
@@ -54,6 +62,14 @@ record! {
         live: List<Value>,
         /// "Upgrade transaction".
         upgrade: Ref<Transaction>,
+        /// The number that who runs the page gave the turn of the first request, or 0 while that has none.
+        turn: u32,
+        /// 1 once no other page has a connection open, for a request that waits for that.
+        is_alone: u32,
+        /// The number that a store or an index was given last.
+        last: u32,
+        /// 1 while who runs the page was asked for a turn, which the first request then has.
+        is_asked: u32,
     }
 }
 
@@ -62,7 +78,8 @@ record! {
     pub struct ObjectStore = 113 {
         /// Bits of `flag`.
         flags: u16,
-        gap: u32,
+        /// No other store or index of the database ever had it.
+        number: u32,
         name: Value,
         /// Null, a text, or a `Row` of texts.
         path: Value,
@@ -81,7 +98,7 @@ record! {
     /// §2.6 Index.
     pub struct Index = 114 {
         flags: u16,
-        gap: u32,
+        number: u32,
         name: Value,
         path: Value,
         records: Ref<Records>,
@@ -112,6 +129,8 @@ record! {
         version: u64,
         /// The names of its stores since it was closed, or a hole.
         names: Value,
+        /// Of its object, in which each task about it runs.
+        realm: Ref<Realm>,
     }
 }
 
@@ -143,6 +162,10 @@ record! {
         is_started: u32,
         /// 1 while the task that sees to its next request waits.
         is_queued: u32,
+        /// By which who runs the page knows it.
+        number: u32,
+        /// A `transaction::Lock`.
+        lock: u32,
         gap: u32,
     }
 }
@@ -203,9 +226,10 @@ record! {
         error: Value,
         /// A `Row` of what the operation is given.
         given: Value,
-        /// Of an open request, how far `open` is with it.
+        /// Of an open request, how far `open` is with it, and the realm of its object.
         phase: u32,
         gap: u32,
+        realm: Ref<Realm>,
     }
 }
 
@@ -360,6 +384,33 @@ pub fn names_of_indexes(store: &Store, mem: &mut Mem, of: Ref<ObjectStore>) -> V
     let names = mem.get(of).indexes.iter(mem).filter(|_| !is_gone).map(name);
     let names = names.collect();
     sorted(store, mem, names)
+}
+
+/// Has the machine run on the record as a task of this realm, which may not be the one that runs.
+fn queue_in(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    realm: Ref<Realm>,
+    machine: Machine,
+    of: Value,
+) {
+    if realm == interpreter.realm {
+        tasks::queue(interpreter, mem, machine, [of]);
+    } else {
+        tasks::later(interpreter, mem, realm, (machine, of), 0.0);
+    }
+}
+
+/// The realm of a transaction.
+fn realm_of(mem: &Mem, r: Ref<Transaction>) -> Ref<Realm> {
+    mem.get(mem.get(r).connection).realm
+}
+
+/// The number of a new store or index.
+fn numbered(mem: &mut Mem, of: Ref<Database>) -> u32 {
+    let of = mem.edit(of);
+    of.last += 1;
+    of.last
 }
 
 /// The factory of the window, which `indexedDB` makes.

@@ -14,7 +14,7 @@ use url::Url;
 use crate::fetch::DocumentRecord;
 use crate::isolation::Way;
 use crate::session_store;
-use crate::site::Site;
+use crate::site::{self, Site};
 use crate::visit::Form;
 
 /// How many entries there are at the most: blink::kMaxSessionHistoryEntries.
@@ -129,6 +129,19 @@ pub struct Entry {
 impl Entry {
     pub fn came_by(&self) -> Way {
         came_by(&self.way, self.by.as_ref())
+    }
+
+    /// Without what a page or a frame of the site of this host was: its own address becomes that of the first page.
+    pub fn without_site(&self, host: &str) -> Entry {
+        let mut own = self.clone();
+        own.frames.retain(|_, of| !site::is_at(&of.address, host));
+        if let Some(url) =
+            Url::parse(&own.address, None).filter(|_| site::is_at(&own.address, host))
+        {
+            own.address = format!("{}/", url.origin());
+            (own.title, own.state, own.form) = Default::default();
+        }
+        own
     }
 
     /// As the next session finds it.
@@ -783,6 +796,13 @@ impl NavigationController {
     pub fn is_titled(&mut self, title: &str) {
         if let Some(current) = self.current {
             title.clone_into(&mut self.entries[current].title);
+        }
+    }
+
+    /// See `Entry::without_site`.
+    pub fn forgets(&mut self, host: &str) {
+        for entry in &mut self.entries {
+            *entry = entry.without_site(host);
         }
     }
 

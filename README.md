@@ -24,7 +24,8 @@ Below stand back, forward, reload or stop, and the address, which you can type i
 takes words and a colour of yours for that exact origin, which stand before its address from then on. The button
 at the address, or Ctrl+I, shows what holds for the page's site, to change it there: how its pages come, whether it may see the text that you copied, your
 label, and what it keeps on your disk. It isolates a site too, with all below its domain: no other site can open it, show it or ask it for anything from then
-on, and you reach it as ever. The count at the right of the address, or
+on, and you reach it as ever. There you put one behind a password of yours too, which seals what it keeps here, asks for it before the site opens, and locks it
+with its last tab. The count at the right of the address, or
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
 Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. You stay signed in to a site
@@ -34,8 +35,8 @@ WebP, AVIF, JPEG XL, BMP, ICO and SVG, the first picture of an animation alone.
 | Tab | What it lists |
 |---|---|
 | Findings | Attacks the solver ran in this browser and saw work. An empty list never means that a page is safe. |
-| API | The requests of the page's code, grouped by endpoint, with those it has not sent on this visit, and the pages it leads to. One that the page does not send by itself and that an attacker's link or message has it send is marked "Attacker reachable", with what does it, and stands first: that is information, and no finding. **Attacker’s only** leaves those. |
-| Not sent | The requests that were worked out and not sent, by origin and reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
+| API | The requests of the page's code, a line for each endpoint with the number of its forms, with those it has not sent on this visit, and the pages it leads to. One that the page does not send by itself and that an attacker's link or message has it send is marked "Attacker reachable", with what does it, and stands first: that is information, and no finding. **Attacker’s only** leaves those. |
+| Not sent | The requests that were worked out and not sent, a line for each endpoint, those first that the page has not asked for by itself. A line opens to the reasons; **Allow…** permits more at that origin, after a confirmation the host draws itself. |
 | Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |
 
 A record opens to its details: what the request needs, such as a key, cookies or its origin, each field with a value to use and

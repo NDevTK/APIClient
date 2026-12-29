@@ -45,6 +45,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{self, Does, Of};
+use apiclient_messages::databases;
 use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
@@ -619,6 +620,11 @@ impl Owed {
     }
 }
 
+/// Whether what a request asks for is the session's, and no server hears of it.
+fn is_own(asked: &Asked) -> bool {
+    asked.kept.is_some() || asked.serves.is_some() || asked.databases.is_some()
+}
+
 /// What a document asks that no server is asked for.
 pub struct Keeps {
     pub owed: Owed,
@@ -633,6 +639,8 @@ pub enum Asks {
     Caches(Result<Does, caches::Done>),
     /// The same of its service workers: `Solving::workers_did`.
     Workers(service_workers::Does),
+    /// The same of its databases: `Solving::databases_did`.
+    Databases(databases::Does),
     /// A service worker asks for a script of its own at this address: `Solving::answered`, or `imports` first.
     Script(String),
 }
@@ -2529,7 +2537,8 @@ impl Solving {
         let is_done = solver.is_some_and(Worker::is_done);
         let done = solver.map(|solver| solver.done);
         heard.done = done.filter(|_| is_done && !page.is_told);
-        page.is_told = is_done;
+        let is_ended = solver.is_none_or(|solver| solver.state == State::Ends);
+        page.is_told = is_done || is_ended && page.is_told;
         page.lets_go(zone);
         let is_over = page.visit.as_ref().is_none_or(|of| of.state == State::Ends);
         let is_gone = page.visit.is_none() && page.solver.is_none();
@@ -2884,6 +2893,26 @@ impl Solving {
             }
             self.does(page, |renderer, at| renderer.stores(document, at, &stores));
         }
+    }
+
+    /// The page hears of this about what the storage key has, by the key that `of` gives a document and the site of its tab.
+    pub fn tells_page(
+        &mut self,
+        page: PageId,
+        stores: Stores,
+        mut is_its: impl FnMut(&DocumentRecord, &Site) -> bool,
+    ) {
+        let Some(of) = self.pages.get(&page) else {
+            return;
+        };
+        let Some(visit) = of.visit.as_ref() else {
+            return;
+        };
+        let mut roots = of.roots.iter();
+        let root = roots
+            .find(|(document, shown)| is_its(visit.record(**document, &of.document), &shown.site));
+        let to = root.map(|(document, _)| ((page, *document), stores));
+        self.tells_stores(to.into_iter().collect());
     }
 
     /// A document of this page, or the person where there is none, did this to what a storage key has, by the key that `of` gives a document and the site of its tab.
@@ -3330,10 +3359,12 @@ impl Solving {
                     page.keeps.push_front(owed);
                     break;
                 }
-                let what = match (does, &owed.asked.serves) {
-                    (Some(does), _) => Asks::Caches(page.with_heads(does)),
-                    (None, Some(does)) => Asks::Workers(does.clone()),
-                    (None, None) => Asks::Script(owed.asked.address.clone()),
+                let asked = &owed.asked;
+                let what = match (does, &asked.serves, &asked.databases) {
+                    (Some(does), _, _) => Asks::Caches(page.with_heads(does)),
+                    (None, Some(does), _) => Asks::Workers(does.clone()),
+                    (None, None, Some(does)) => Asks::Databases(does.clone()),
+                    (None, None, None) => Asks::Script(asked.address.clone()),
                 };
                 let worker = match owed.who.is_visits {
                     true => page.visit.as_ref(),
@@ -3355,21 +3386,36 @@ impl Solving {
         all
     }
 
-    /// This came of what a document did to its caches.
-    pub fn caches_did(&mut self, owed: Owed, kept: Kept) {
+    /// This came of what a document did to its databases.
+    pub fn databases_did(&mut self, owed: Owed, done: &databases::Done) {
+        let answer = Answer::of_kept(done.bytes());
+        self.keeps_did(owed, answer);
+    }
+
+    fn keeps_did(&mut self, owed: Owed, answer: Answer) {
         let Some(page) = self.pages.get_mut(&owed.who.page) else {
             return;
-        };
-        let answer = match kept {
-            Kept::Done(done) => Answer::of_kept(done.bytes()),
-            Kept::Body(Some(body)) => Answer::of_kept(body),
-            Kept::Body(None) => Answer::Failed,
         };
         let took = took(owed.since);
         if let Some(place) = owed.place {
             page.replay.answered(place, answer.clone(), took, None);
         }
         page.answers(owed.who.is_visits, &owed.asked, answer, took);
+    }
+
+    /// Whether the person is still on the page, and its renderer goes on.
+    pub fn is_visited(&self, page: PageId) -> bool {
+        self.pages.get(&page).is_some_and(|of| of.visit.is_some())
+    }
+
+    /// This came of what a document did to its caches.
+    pub fn caches_did(&mut self, owed: Owed, kept: Kept) {
+        let answer = match kept {
+            Kept::Done(done) => Answer::of_kept(done.bytes()),
+            Kept::Body(Some(body)) => Answer::of_kept(body),
+            Kept::Body(None) => Answer::Failed,
+        };
+        self.keeps_did(owed, answer);
     }
 
     /// The fetch for a request ended.
@@ -3619,6 +3665,8 @@ impl Solving {
                 false => Standing::Works,
             },
             _ if page.is_some_and(|page| page.is_full) => Standing::Full,
+            // It was ended once it had nothing left.
+            _ if page.is_some_and(|page| page.is_told) => Standing::Done,
             _ => Standing::Gone,
         }
     }
@@ -3628,6 +3676,20 @@ impl Solving {
         let page = self.pages.get(&id);
         let visit = page.and_then(|page| page.visit.as_ref());
         visit.is_some_and(|visit| visit.state != State::Ends)
+    }
+
+    /// Whether a visit goes on that is a page of the site of this host, or is in one.
+    pub fn visits_site(&self, host: &str) -> bool {
+        let mut pages = self.pages.values();
+        pages.any(|page| page.is_heard() && page.is_at(host))
+    }
+
+    /// Ends each renderer of those pages. What the zone has of a page goes with the last of them.
+    pub fn ends_site(&mut self, host: &str) {
+        for page in self.pages.values_mut().filter(|page| page.is_at(host)) {
+            page.visit.iter_mut().for_each(Worker::end);
+            page.solver.iter_mut().for_each(Worker::stop);
+        }
     }
 
     /// Ends the solvers that have nothing left, but for that of the page that is shown, which the person may yet ask for more. Of the pages that
@@ -3740,6 +3802,14 @@ fn is_heard_of_hidden(event: &Event) -> bool {
 }
 
 impl Visited {
+    /// Whether it is of the site of this host, or in a page of that.
+    fn is_at(&self, host: &str) -> bool {
+        let own = Site::of_origin(self.document.origin());
+        let shown = self.roots.values().map(|of| &of.site);
+        let mut all = shown.chain([&own, &self.top_level_site]);
+        all.any(|site| site.host() == Some(host))
+    }
+
     /// Whether its visit goes on.
     fn is_heard(&self) -> bool {
         let visit = self.visit.as_ref();
@@ -4514,7 +4584,7 @@ impl Visited {
             self.workers.waits.push(replay::summed(&asked));
             return Ok(None);
         }
-        if asked.kept.is_some() || asked.serves.is_some() {
+        if is_own(&asked) {
             // Of what it would put there no more is needed than what tells it from another: a solver keeps nothing.
             self.replay.asks(Box::new(replay::summed(&asked)));
             return Ok(None);
@@ -4562,7 +4632,7 @@ impl Visited {
             Destination::Script => asked.mode == Mode::NoCors,
             _ => false,
         };
-        if asked.kept.is_some() || asked.serves.is_some() || self.is_service && is_script {
+        if is_own(&asked) || self.is_service && is_script {
             self.keeps.push_back(Owed {
                 who,
                 asked,

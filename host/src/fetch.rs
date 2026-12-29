@@ -59,6 +59,7 @@ use crate::grant_store::GrantStore;
 use crate::history_store;
 use crate::isolation::{Isolation, Stopped, Travels, Way};
 use crate::opener_policy::{self, SentOn};
+use crate::protected_sites::ProtectedSites;
 use crate::site::{self, Site};
 use apiclient_cookies::{Carried, CookieStore};
 use apiclient_messages::cookies::{Partition, Place, Sent, Source};
@@ -742,14 +743,13 @@ pub struct PassiveSend {
     pub sender: Option<SentBy>,
 }
 
-/// A request solving worlds asked that the egress decision refused, recorded and not sent, once per identity:
-/// its act (the zone's one request identity, by which an identical observed act's record answers a forced
-/// world's request) and the refusing signal value. A repeat adds a sighting, and a witness only where it was
-/// judged on a signal vector, leg or hop no earlier sighting was. The decision reads only the URL's origin and
-/// host, which the act fixes, and the vector, so the witnesses are bounded by the registry's value spaces and
-/// never grow with repeats.
+/// The requests of solving worlds to one address, by one method, that one signal value had the egress decision refuse: recorded and not sent. What
+/// their queries and bodies have the solver's records say (`Record`), so one more adds a sighting, and a witness only where it was judged on a
+/// signal vector, leg or hop no earlier sighting was. The decision reads only the URL's origin and host, which the address fixes, and the
+/// vector, so the witnesses are bounded by the registry's value spaces and never grow with repeats.
 pub struct RefusedRequest {
     pub method: String,
+    /// The first of them, whole.
     pub url: String,
     /// The URL's origin in the URL serializer's ASCII form (an IDN as punycode).
     pub origin: String,
@@ -1204,6 +1204,7 @@ pub struct ZoneFetch {
     pub isolation: Isolation,
     /// The hosts that are asked by `https:` alone.
     pub strict: StrictTransport,
+    pub protected: ProtectedSites,
     cache: HttpCache,
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
@@ -1213,11 +1214,10 @@ pub struct ZoneFetch {
     pub record: AnswerRecord,
     /// Every exchange of the observed world, answered or not, in the order it ended.
     passive: Vec<PassiveSend>,
-    /// Every request solving worlds asked that the egress decision refused, one per identity, in the order each
-    /// was first refused.
+    /// The requests solving worlds asked that the egress decision refused, in the order each was first refused.
     refused: Vec<RefusedRequest>,
-    /// Each refused act's requests in `refused`, one per refusing signal value.
-    refused_at: HashMap<Act, Vec<usize>>,
+    /// Those of each method and address in `refused`, one per refusing signal value.
+    refused_at: HashMap<(String, String), Vec<usize>>,
     /// Each refused request by the revision of its last change, and the last revision.
     refused_order: BTreeMap<u64, usize>,
     refused_revision: u64,
@@ -1265,6 +1265,7 @@ impl ZoneFetch {
             cookies,
             isolation: Isolation::none(),
             strict: StrictTransport::none(),
+            protected: ProtectedSites::none(),
             opaque: 0,
             cache: HttpCache::new(platform::machine_memory()),
             preflights: PreflightCache::new(),
@@ -1686,6 +1687,29 @@ impl ZoneFetch {
         &self.refused[usize::try_from(seq).expect("a refusal's number indexes the zone's list")]
     }
 
+    /// Nothing stays here of what the site of this host was asked and answered, by its own pages or by others.
+    ///
+    /// Residual. Not covered: a request of another site's page that was refused, whose words name an address of this one. The next diff builds: rows
+    /// that lie by whose page asked. Absence shows as: an address of a locked site in the list of what the solver did not send.
+    pub fn forgets_site(&mut self, host: &str) {
+        let is_at = |address: &str| site::is_at(address, host);
+        self.cache.forgets(is_at);
+        self.record.forgets(|act| is_at(&act.request.url));
+        self.preflights = PreflightCache::new();
+        let is_its = |(_, of): &(usize, &RefusedRequest)| is_at(&of.url);
+        let its: BTreeSet<usize> = { self.refused.iter().enumerate() }
+            .filter(is_its)
+            .map(|(at, _)| at)
+            .collect();
+        self.refused_at.retain(|(_, address), _| !is_at(address));
+        self.refused_order.retain(|_, at| !its.contains(at));
+        for at in its {
+            let of = &mut self.refused[at];
+            of.url = format!("{}/", of.origin);
+            of.witnesses.clear();
+        }
+    }
+
     /// The refused requests changed after `revision`, oldest change first, each by the zone's order of its first
     /// refusal; `refused_revision` is the revision they bring a reader to.
     pub fn refused_since(&self, revision: u64) -> impl Iterator<Item = (u64, &RefusedRequest)> {
@@ -1722,20 +1746,29 @@ impl ZoneFetch {
             facts: refusal.facts,
             vector: refusal.vector,
         };
-        self.file_refusal(&x.act, refusal.signal, refusal.value, witness);
+        // A preflight that is not sent keeps its request from being sent, which is what the page wanted.
+        let method = f.method.clone();
+        self.file_refusal(
+            (method, &x.act.request.url),
+            (refusal.signal, refusal.value),
+            witness,
+        );
     }
 
-    /// A sighting of `act` refused by `signal`=`value`, judged as `w` states, filed under its identity.
+    /// A request of this method to this address, refused by a signal's value and judged as `w` states, is seen once more: filed with those to its
+    /// address.
     fn file_refusal(
         &mut self,
-        act: &Act,
-        signal: &'static str,
-        value: &'static str,
+        (method, url): (String, &str),
+        (signal, value): (&'static str, &'static str),
         w: RefusalWitness,
     ) {
         self.refused_revision += 1;
         let revision = self.refused_revision;
-        let known = self.refused_at.get(act).and_then(|ids| {
+        let address = url.split(['?', '#']).next();
+        let address = address.expect("a first part").to_owned();
+        let at = (method, address);
+        let known = self.refused_at.get(&at).and_then(|ids| {
             ids.iter()
                 .copied()
                 .find(|&i| self.refused[i].signal == signal && self.refused[i].value == value)
@@ -1754,12 +1787,12 @@ impl ZoneFetch {
             }
             None => {
                 let i = self.refused.len();
-                let origin = Url::parse(&act.request.url, None)
-                    .expect("the egress decision parsed the URL it refused");
+                let origin =
+                    Url::parse(url, None).expect("the egress decision parsed the URL it refused");
                 let origin = origin_serialization(&origin);
                 self.refused.push(RefusedRequest {
-                    method: act.request.method.clone(),
-                    url: act.request.url.clone(),
+                    method: at.0.clone(),
+                    url: url.to_owned(),
                     origin,
                     signal,
                     value,
@@ -1767,7 +1800,7 @@ impl ZoneFetch {
                     witnesses: vec![w],
                     changed: revision,
                 });
-                self.refused_at.entry(act.clone()).or_default().push(i);
+                self.refused_at.entry(at).or_default().push(i);
                 i
             }
         };
@@ -2059,15 +2092,11 @@ impl ZoneFetch {
         (1 << 32) + self.opaque
     }
 
-    /// Whether a request of this fetch is on its way.
-    pub fn is_out(&self, id: FetchId) -> bool {
-        self.sends.values().any(|of| of.fetch == id)
-    }
-
-    /// Whether a request of this fetch is on its way that the network process has not written to its connection yet.
-    pub fn is_unwritten(&self, net: &NetProcess, id: FetchId) -> bool {
+    /// Whether this fetch goes on and has a request to send that the network process has not written to its connection yet, wherever it waits.
+    /// `is_written`: `NetProcess::written`.
+    pub fn is_unwritten(&self, is_written: impl Fn(u64) -> bool, id: FetchId) -> bool {
         let mut sends = self.sends.iter().filter(|(_, of)| of.fetch == id);
-        sends.any(|(&send, _)| !net.written(send))
+        self.fetches.contains_key(&id) && sends.all(|(&send, _)| !is_written(send))
     }
 
     /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them. The others stay
@@ -2764,6 +2793,23 @@ impl ZoneFetch {
                 Destination::Document => Stop::Walled(Box::new(of)),
                 _ => Stop::NetworkError {
                     why: "another site asks, and the person isolated this one".to_owned(),
+                },
+            });
+        }
+        if site::host(&current).is_some_and(|host| self.protected.is_locked(host)) {
+            eprintln!(
+                "[host] @LOCKED {}",
+                json_object!("for": f.r.destination.name())
+            );
+            return Err(match f.r.destination {
+                Destination::Document => Stop::Walled(Box::new(Stopped {
+                    by: Site::NOBODY,
+                    to: current,
+                    is_locked: true,
+                })),
+                _ => Stop::NetworkError {
+                    why: "the site is behind the person's password, and nobody opened it"
+                        .to_owned(),
                 },
             });
         }
@@ -4047,6 +4093,58 @@ pub(crate) mod tests {
         assert!(!z.identical_ahead(&other));
     }
 
+    /// What a page asked for as it went is given up once it was written: until then it is on its way, at whatever place it waits.
+    #[test]
+    fn a_fetch_is_unwritten_wherever_it_waits() {
+        let mut z = zone_fetch();
+        let at = Url::parse("https://a.test/", None).expect("a URL");
+        let fetch = || {
+            Fetch::new(
+                typed("https://a.test/"),
+                Some(site("https://a.test")),
+                at.clone(),
+            )
+        };
+        let parked = |id| Parked {
+            fetch: FetchId(id),
+            leg: Leg::Actual,
+            x: exchange(Answerer::Person),
+        };
+        let out = |id| Out {
+            fetch: FetchId(id),
+            leg: Leg::Actual,
+            x: exchange(Answerer::Person),
+            cached: None,
+        };
+        let key = Key::new(
+            "https://a.test",
+            "https://a.test",
+            false,
+            false,
+            "https://a.test/",
+        );
+        let outcome = || Outcome::NetworkError { why: String::new() };
+        // Each field that has a fetch in it: whoever adds one says here which answer it has.
+        #[rustfmt::skip]
+        let ZoneFetch {
+            fetches, at_workers, early, by_key, behind_send, sends, finished, challenges,
+            policy: _, opaque: _, grants: _, cookies: _, isolation: _, strict: _, protected: _, cache: _, preflights: _, cleared: _, record: _, passive: _,
+            refused: _, refused_at: _, refused_order: _, refused_revision: _, next: _, worker_streams: _, worker_news: _, writing: _,
+            early_next: _, leaves: _, handshakes: _, sockets: _, server_auth: _, asks_person: _, challenged: _,
+        } = &mut z;
+        fetches.extend((1..=7).map(|id| (FetchId(id), fetch())));
+        // The first is with its worker.
+        at_workers.push(FetchId(2));
+        early.insert((Instant::now(), 0), parked(3));
+        by_key.insert(key, vec![parked(4)]);
+        behind_send.push(parked(5));
+        sends.extend([(60, out(6)), (70, out(7))]);
+        finished.push_back((FetchId(8), outcome()));
+        challenges.insert(FetchId(9), (fetch(), outcome()));
+        let unwritten = (1..=9).filter(|id| z.is_unwritten(|send| send == 70, FetchId(*id)));
+        assert_eq!(unwritten.collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+    }
+
     /// A refused request is kept once per act and refusing value: a repeat is a sighting, a new judgement a
     /// witness, and only the changed request is handed to a reader of the revision before it.
     #[test]
@@ -4064,22 +4162,27 @@ pub(crate) mod tests {
             ("provenance", "forced")
         );
         assert_ne!(forced.vector, in_forced_doc.vector);
+        fn at(act: &Act) -> (String, &str) {
+            (act.request.method.clone(), &act.request.url)
+        }
         for n in 0..1000 {
-            z.file_refusal(&act, forced.signal, forced.value, witness_of(&forced, n));
+            z.file_refusal(
+                at(&act),
+                (forced.signal, forced.value),
+                witness_of(&forced, n),
+            );
         }
         let seen = z.refused_revision();
         z.file_refusal(
-            &act,
-            in_forced_doc.signal,
-            in_forced_doc.value,
+            at(&act),
+            (in_forced_doc.signal, in_forced_doc.value),
             witness_of(&in_forced_doc, 1000),
         );
         let mut other = act.clone();
         other.request.url.push('y');
         z.file_refusal(
-            &other,
-            forced.signal,
-            forced.value,
+            at(&other),
+            (forced.signal, forced.value),
             witness_of(&forced, 1001),
         );
         let all: Vec<(u64, u64, usize)> = z

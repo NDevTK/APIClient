@@ -3,6 +3,7 @@
 //! Residual. Not covered: `if()` and functions that a page defines, which make a value invalid. The next diff builds them on the pieces
 //! here. Absence shows as: a declaration with one of them has no effect.
 
+use crate::containers;
 use crate::keywords::Keyword;
 use crate::parser::{Span, Text as Read};
 use crate::registered::Syntax;
@@ -22,6 +23,8 @@ pub struct Variables {
     around: Option<Arc<Variables>>,
     own: Own,
     depth: u32,
+    /// The text of one of them, or of one that an own one stands before, may have a unit that is relative to a container.
+    pub(crate) may_ask: bool,
 }
 
 /// Custom properties with their values.
@@ -50,6 +53,8 @@ impl Variables {
         {
             return around.clone();
         }
+        let mut texts = own.values().flatten();
+        let may_ask = around.may_ask || texts.any(|text| containers::names_unit(text));
         let (mut own, mut around) = (own, around.clone());
         // All but the outermost row are copied, which has most of them on most pages.
         while around.depth + 1 >= DEEPEST || around.own.len() < own.len() {
@@ -63,6 +68,7 @@ impl Variables {
                         around: None,
                         own,
                         depth: 0,
+                        may_ask,
                     });
                 }
             }
@@ -71,6 +77,7 @@ impl Variables {
             depth: around.depth + 1,
             around: Some(around),
             own,
+            may_ask,
         })
     }
 
