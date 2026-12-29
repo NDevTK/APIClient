@@ -590,6 +590,7 @@ fn asking(
             From::Itself => Client::Itself,
             From::Blob => Client::Blob,
             From::Data => Client::Data,
+            From::Frame => Client::Frame,
         },
         request,
         way: Way {
