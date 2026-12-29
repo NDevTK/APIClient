@@ -443,7 +443,8 @@ impl Explorer<'_> {
             return;
         }
         let is_wanted = |code: u32| self.is_unknown(code);
-        let (found, looked) = closures(&self.world, from, is_wanted);
+        let before = here.way.before.clone();
+        let (found, looked) = closures(&self.world, from, before.borrow().as_ref(), is_wanted);
         // As much work of others lies between two walks as twice what this one was. What one of a call made it paid for itself.
         match from {
             0 => self.walks_at = self.worked + 2 * looked as u64 / LOOKS,
@@ -839,9 +840,11 @@ impl Explorer<'_> {
     /// The path calls it. What the page does with that is of a forced path. Whether it is there: a world that was made again has functions of its
     /// own.
     pub(crate) fn call(&mut self, here: &mut Here, called: &Called) -> bool {
+        let before = self.world.fork();
         let Some(of) = self.walks.find(&self.world, &called.closure) else {
             return false;
         };
+        here.way.before = Rc::new(Some(before).into());
         here.way.placed = self.world.now();
         here.way.makes = Makes::default();
         let inside = called.inside.as_ref().map(|of| of.0);

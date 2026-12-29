@@ -4,7 +4,7 @@
 mod ahem;
 
 use renderer_solver::record::{Record, Run, Runs};
-use renderer_solver::{Answer, Came, Explorer, Visit, Waits};
+use renderer_solver::{Answer, Came, Explorer, Reply, Visit, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -183,6 +183,50 @@ fn one_that_asks_leads_to_those_beside_it() {
     }
     let called = explorer.called.len();
     assert!(called < 1500, "{called} of 4,030 functions were called");
+}
+
+/// The turn in which each address is asked for that has `/far`, where a call loads this module and nothing else is answered.
+fn asked_behind(markup: &str, far: &str) -> Vec<(u32, String)> {
+    let store = renderer_page::asked_store();
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    let mut all = Vec::new();
+    for turn in 0..4000 {
+        explorer.turn(1000);
+        for ask in explorer.asks() {
+            let url = ask.sent.address.clone();
+            let reply = || Reply {
+                status: 200,
+                body: far.into(),
+                url: url.clone(),
+                headers: vec![("content-type".to_owned(), "text/javascript".to_owned())],
+                ..Reply::default()
+            };
+            let came = match url.ends_with("/far.js") {
+                true => Came::Answer {
+                    answer: Answer::Reply(reply()),
+                    took: 1.0,
+                },
+                false => Came::Unsent,
+            };
+            explorer.came(ask.number, came);
+            if url.contains("/far") {
+                all.push((turn, url));
+            }
+        }
+    }
+    all
+}
+
+/// A function that a call loads stands in the page's table of modules, which is older than the call, and is called as one of the page's own is.
+#[test]
+fn what_a_call_loads_is_called() {
+    let markup = "<!doctype html><script>const load = async () => { return await import('/far.js'); }; const other = id => fetch('near/' + id);</script>";
+    // It has more than one turn, and each begins with the world forked.
+    let far = "let n; for (n = 0; n < 30000; n++); const send = id => fetch('/far/' + id); export { send };";
+    let all = asked_behind(markup, far);
+    let has_called = all.iter().any(|(_, url)| url.contains("/far/"));
+    assert!(has_called, "{all:?}");
 }
 
 /// A text that is tried for an arm which has none may lead a call to wait for what the page asked before it, of which no answer came yet.

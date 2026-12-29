@@ -342,17 +342,33 @@ impl World {
 
     /// Shows every record of the type `T` that the world can reach, in the order in which they were made. How many it reached of any type.
     pub fn each<T: Record + ?Sized>(&self, show: &mut dyn FnMut(Ref<T>, &T)) -> usize {
-        self.each_since(0, show)
+        each(
+            &self.mem,
+            &self.stack,
+            &self.roots(Vec::new()),
+            0,
+            None,
+            show,
+        )
     }
 
-    /// The same of those made since the world gave this for [`World::now`], as far as something says so that this world alone has: what a world
-    /// wrote before it was forked again into a record that is older than that is not looked at.
+    /// The same of those made since the world gave this for [`World::now`], where `before` is what was forked from it then. Without that what the
+    /// world wrote before it was forked again into a record that is older is not looked at.
     pub fn each_since<T: Record + ?Sized>(
         &self,
         from: u64,
+        before: Option<&Root>,
         show: &mut dyn FnMut(Ref<T>, &T),
     ) -> usize {
-        each(&self.mem, &self.stack, &self.roots(Vec::new()), from, show)
+        let before = before.map(|before| &before.records);
+        each(
+            &self.mem,
+            &self.stack,
+            &self.roots(Vec::new()),
+            from,
+            before,
+            show,
+        )
     }
 
     /// Whether such a record of the type `T` was made since then, alive or not: what is cheap to ask before `each_since`. And how many blocks were

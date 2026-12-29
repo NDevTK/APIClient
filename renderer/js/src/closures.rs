@@ -8,7 +8,7 @@ use crate::store::{DICTIONARY, Name, Store};
 use renderer_base::hash::Numbered;
 use renderer_content::code::{self, Op};
 use renderer_content::tree::FunctionKind;
-use renderer_heap::{Mem, Ref, Stack, Value, World};
+use renderer_heap::{Mem, Ref, Root, Stack, Value, World};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -72,7 +72,7 @@ impl Walks {
             self.0.swap(0, at);
             return Some(found);
         }
-        let (all, _) = closures(world, 0, |_| true);
+        let (all, _) = closures(world, 0, None, |_| true);
         let all = all.into_iter().map(|found| (found.code, found));
         self.0.push_front(all.collect());
         self.0.truncate(WALKS);
@@ -81,10 +81,11 @@ impl Walks {
 }
 
 /// The first function of each code that is wanted, in the order in which they were made, and how many records were looked at. `from`: of those
-/// made since the world gave this for `World::now`, or 0.
+/// made since the world gave this for `World::now`, or 0. `before`: what was forked from it then, as `World::each_since` has it.
 pub fn closures(
     world: &World,
     from: u64,
+    before: Option<&Root>,
     is_wanted: impl Fn(u32) -> bool,
 ) -> (Vec<Closure>, usize) {
     let (mut all, mut met) = (Vec::new(), HashSet::new());
@@ -102,7 +103,7 @@ pub fn closures(
         }
     }
     let mut places: Numbered<Value, usize> = Numbered::default();
-    let mut looked = world.each_since::<Object>(from, &mut |r, object| {
+    let mut looked = world.each_since::<Object>(from, before, &mut |r, object| {
         // Residual. Not covered: the functions of a frame and of a worker. The next diff builds: a call in the realm and on the stack of the
         // agent whose function it is. Absence shows as: a worker's script of which nothing is called that it does not call itself.
         if !object.is(Class::Function) || object.has(flag::INNER) {
@@ -125,7 +126,7 @@ pub fn closures(
     let mem = &world.mem;
     // The first object under each other.
     let mut heirs: Numbered<u64, Ref<Object>> = Numbered::default();
-    looked += world.each_since::<Object>(from, &mut |r, object| {
+    looked += world.each_since::<Object>(from, before, &mut |r, object| {
         if let Some(above) = object.prototype.some() {
             heirs.entry(above.number()).or_insert(r);
         }
