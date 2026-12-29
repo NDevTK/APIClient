@@ -7,5 +7,5 @@ fn main() {
         println!("apiclient-renderer-process {revision}");
         return;
     }
-    apiclient_renderer_process::run(apiclient_renderer_process::says, None)
+    apiclient_renderer_process::run(apiclient_renderer_process::says)
 }

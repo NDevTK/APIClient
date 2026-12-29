@@ -112,13 +112,9 @@ pub fn encoded_in(store: &Store, mem: &mut Mem, v: Value, encoding: Encoding) ->
 }
 
 pub fn bytes(store: &Store, mem: &Mem, body: Value) -> Vec<u8> {
-    match text::whole(store, mem, body) {
-        Text::Latin1(bytes) => bytes.to_vec(),
-        Text::Units(units) => {
-            let byte = |unit: &u16| u8::try_from(*unit).expect("a unit of a body is a byte");
-            units.iter().map(byte).collect()
-        }
-    }
+    let units = text::whole(store, mem, body);
+    let byte = |unit| u8::try_from(unit).expect("a unit of a body is a byte");
+    units.units().map(byte).collect()
 }
 
 /// "UTF-8 decode" of a body.

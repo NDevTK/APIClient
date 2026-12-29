@@ -4,7 +4,7 @@
 use crate::arena::Arena;
 use crate::collect::{collect, each};
 use crate::list::{Plain, Row};
-use crate::mem::{Mem, PLACES, RUN_PLAIN, Seen, Shared, YOUNG};
+use crate::mem::{Mem, PLACES, RUN_PLAIN, Shared, YOUNG};
 use crate::park;
 use crate::record::{Kind, Record, Ref};
 use crate::stack::{Stack, Stood};
@@ -140,12 +140,6 @@ struct Turn {
     aside: Vec<(u64, u64)>,
 }
 
-/// The same of one that ran, with what is remembered of its blocks.
-struct Ran {
-    turn: Turn,
-    seen: Seen,
-}
-
 impl Turn {
     /// That of a world that did nothing since a fork at the place `next`.
     fn none(next: u64, stood: Stood) -> Turn {
@@ -167,7 +161,7 @@ struct Rest {
     parted: Option<Arc<Parted>>,
     kept: u32,
     whole: u32,
-    turn: Option<Box<Ran>>,
+    turn: Option<Box<Turn>>,
 }
 
 /// A world nobody runs.
@@ -459,10 +453,9 @@ impl World {
             loose: std::mem::take(&mut self.mem.loose),
             aside: std::mem::take(&mut self.stack.aside),
         };
-        let (records, seen) = self.mem.hand_over();
         let was = Root {
             heap: self.mem.heap.clone(),
-            records,
+            records: self.mem.hand_over(),
             stack: std::mem::take(&mut self.stack.table),
             derived: self.mem.derived.take(),
             rest: Rest {
@@ -472,17 +465,16 @@ impl World {
                 parted: self.parted.take(),
                 kept: self.kept,
                 whole: self.whole,
-                turn: (turn != Turn::none(self.mem.next, stood))
-                    .then(|| Box::new(Ran { turn, seen })),
+                turn: (turn != Turn::none(self.mem.next, stood)).then(|| Box::new(turn)),
             },
         };
+        self.mem.table = std::mem::take(&mut root.records);
         self.stack.table = std::mem::take(&mut root.stack);
         self.mem.derived = root.derived.take();
         let rest = std::mem::take(&mut root.rest);
-        let none = || (Turn::none(rest.next, rest.stood), Seen::default());
-        let ran = rest.turn.map(|ran| (ran.turn, ran.seen));
-        let (turn, seen) = ran.unwrap_or_else(none);
-        self.mem.take_over(std::mem::take(&mut root.records), seen);
+        let turn = rest
+            .turn
+            .map_or_else(|| Turn::none(rest.next, rest.stood), |turn| *turn);
         self.mem.next = rest.next;
         self.mem.young = turn.young;
         self.mem.fresh = turn.fresh;

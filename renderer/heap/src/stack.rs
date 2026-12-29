@@ -318,17 +318,8 @@ impl Stack {
         self.base = 0;
         self.top = (top - base) as usize;
         self.clean = 0;
-        let arena = &mem.heap.arena;
-        let (mut depth, mut rest) = (base, &mut self.cells[..self.top]);
-        while !rest.is_empty() {
-            let from = (depth % PLACES) as usize;
-            let count = rest.len().min(PLACES as usize - from);
-            let unit = self.table.find(arena, depth / PLACES);
-            let (cells, behind) = rest.split_at_mut(count);
-            for (at, cell) in (from..).zip(cells) {
-                *cell = Value::of(packed::word(arena, unit, at));
-            }
-            (depth, rest) = (depth + count as u64, behind);
+        for i in 0..self.top {
+            self.cells[i] = self.saved(mem, base + i as u64);
         }
     }
 

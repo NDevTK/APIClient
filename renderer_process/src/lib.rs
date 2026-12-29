@@ -5,7 +5,6 @@ mod caches;
 mod document;
 mod faces;
 mod hands;
-mod heard;
 mod images;
 mod layers;
 mod raster;
@@ -24,8 +23,6 @@ use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
 use hands::Hands;
-use heard::Ears;
-pub use heard::Keeps;
 use images::Files;
 use raster::Told as Draws;
 use renderer_faces::Shared;
@@ -35,7 +32,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::num::NonZero;
 use std::process::exit;
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use visit::Told;
 
@@ -66,7 +63,6 @@ pub fn says(message: &ToHost, mut zone: &Channel) -> std::io::Result<()> {
 
 /// Sends a message. Where that fails the zone has closed the channel, and this process ends as where it reads that.
 fn say(message: &ToHost) {
-    heard::says(message);
     let (channel, says) = CHANNEL.get().expect("it is set before anything runs");
     let _says = SAYS.lock().unwrap_or_else(PoisonError::into_inner);
     if says(message, channel).is_err() {
@@ -187,7 +183,7 @@ fn go_on(documents: &mut HashMap<Number, Document<'_>>, running: &mut VecDeque<N
 
 /// Runs the documents within `most` bytes of memory.
 fn solves(
-    ears: &mut Ears,
+    from: &Receiver<Hears>,
     draw: Option<&Sender<Draws>>,
     (files, faces): (&Arc<Files>, &Shared),
     most: u64,
@@ -201,8 +197,11 @@ fn solves(
     let mut requests = Requests::new(files.clone());
     loop {
         let is_painted = documents.values().any(Document::is_painted);
-        let done = documents.values().map(|of| of.done).sum();
-        let next = ears.next(running.is_empty() && !is_painted, done);
+        let next = if running.is_empty() && !is_painted {
+            Some(from.recv().expect("the listener ends the process"))
+        } else {
+            from.try_recv().ok()
+        };
         let next = match next {
             Some(Hears::Zone(message)) => Some(message),
             Some(Hears::Looks(document, is_on)) => {
@@ -469,8 +468,7 @@ fn solves(
                 };
                 let of = documents.get_mut(&document).expect("it was committed");
                 let quantum = if of.is_visits() { VISITS } else { QUANTUM };
-                let time = ears.time(of.time(), done);
-                let waits = of.turn((quantum, time), &mut |said| say(&said.of(document)));
+                let waits = of.turn(quantum, &mut |said| say(&said.of(document)));
                 asks_drawn(&requests, document, of, draw);
                 // Each request behind what the page did before it: a cookie that it set, or an address that it took.
                 let asks = of.asks();
@@ -544,20 +542,8 @@ fn solves(
     }
 }
 
-/// Runs what a visit heard once more, in this process and with none around it, to its end.
-pub fn runs_again(heard: &[u8], says: Says) -> ! {
-    let (own, _other) = apiclient_sandbox::channel();
-    assert!(CHANNEL.set((own, says)).is_ok(), "it is set once");
-    let (tell, drawn) = channel();
-    std::thread::spawn(move || drawn.iter().for_each(drop::<Draws>));
-    let faces = Shared::default();
-    let files = Arc::new(Files::new(true, faces.clone()));
-    let mut ears = Ears::Again(heard::Again::new(heard));
-    solves(&mut ears, Some(&tell), (&files, &faces), u64::MAX)
-}
-
-/// Seals this process, and runs what the zone sends it from then on. `keeps`: takes what the documents' thread hears of it.
-pub fn run(says: Says, keeps: Option<Keeps>) -> ! {
+/// Seals this process, and runs what the zone sends it from then on.
+pub fn run(says: Says) -> ! {
     let mut locked = lockdown(Role::Renderer, &[]);
     assert!(
         CHANNEL.set((locked.channel(), says)).is_ok(),
@@ -610,6 +596,5 @@ pub fn run(says: Says, keeps: Option<Keeps>) -> ! {
     }
     let most = locked.memory();
     locked.seal();
-    let mut ears = Ears::now(from, keeps);
-    solves(&mut ears, draw.as_ref(), (&files, &faces), most)
+    solves(&from, draw.as_ref(), (&files, &faces), most)
 }

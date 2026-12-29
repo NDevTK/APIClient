@@ -70,8 +70,8 @@ struct Known {
     from: u32,
     chains: Vec<Chain>,
     numbers: HashMap<Link, ChainId, Seeded>,
-    /// Class lists by the text of the attribute, as the store names it.
-    lists: HashMap<Name, Arc<[Name]>, Seeded>,
+    /// Class lists by the text of the attribute.
+    lists: HashMap<Text, Arc<[Name]>, Seeded>,
 }
 
 impl Known {
@@ -95,8 +95,8 @@ impl Known {
             .find_map(|layer| layer.numbers.get(link).copied())
     }
 
-    fn list(&self, text: Name) -> Option<&Arc<[Name]>> {
-        self.layers().find_map(|layer| layer.lists.get(&text))
+    fn list(&self, text: &Text) -> Option<&Arc<[Name]>> {
+        self.layers().find_map(|layer| layer.lists.get(text))
     }
 
     /// The same in one layer, with no rules found for any.
@@ -113,7 +113,7 @@ impl Known {
                 .extend(numbers.map(|(link, number)| (link.clone(), *number)));
             let lists = layer.lists.iter();
             all.lists
-                .extend(lists.map(|(text, list)| (*text, list.clone())));
+                .extend(lists.map(|(text, list)| (text.clone(), list.clone())));
         }
         all
     }
@@ -311,7 +311,7 @@ impl Memo {
                 open = true;
             }
             if name == self.id && text::len(of.store, of.mem, value) > 0 {
-                id = Some(of.name_in(value));
+                id = Some(of.name(&text::units(of.store, of.mem, value)));
             } else if name == QName::plain(Name::CLASS) {
                 classes = Some(self.words(of, value));
             }
@@ -412,11 +412,11 @@ impl Memo {
 
     /// The class list of the attribute's value.
     fn words(&mut self, of: Matching<'_>, v: Value) -> Arc<[Name]> {
-        let text = text::name(of.store, of.mem, v);
-        if let Some(list) = self.known.list(text) {
+        let units = text::units(of.store, of.mem, v);
+        let text = Text::from_units(&units);
+        if let Some(list) = self.known.list(&text) {
             return list.clone();
         }
-        let units: Vec<u16> = of.store.text(text).units().collect();
         let words = units
             .split(|unit| is_space(*unit))
             .filter(|word| !word.is_empty());

@@ -63,8 +63,8 @@ fn paced(of: &Pace) -> f64 {
     }
 }
 
-/// The beat of the first frame that is no sooner than a time of the page, unless one that is no later is to come.
-fn beat_for(interpreter: &Interpreter<'_>, mem: &Mem, time: f64) -> Option<f64> {
+/// Has the first frame come that is no sooner than a time of the page.
+pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
     let now = tasks::now(interpreter, mem);
     let last = mem.get(of(interpreter, mem));
     // Who fills a page of the browser's own waits for its picture, and fills it once in each: that frame waits for no beat.
@@ -73,21 +73,11 @@ fn beat_for(interpreter: &Interpreter<'_>, mem: &Mem, time: f64) -> Option<f64> 
         true => now.max(time) + FRAME * 0.01,
         false => beat(now).max((time / FRAME - 0.01).ceil() * FRAME),
     };
-    let has_one = is_framed(interpreter, mem) && last.from <= from;
-    (!has_one).then_some(from)
-}
-
-/// Whether a frame is to come that is no later than one which is asked for now.
-pub fn has_next(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    beat_for(interpreter, mem, 0.0).is_none()
-}
-
-/// Has the first frame come that is no sooner than a time of the page.
-pub fn ask_at(interpreter: &Interpreter<'_>, mem: &mut Mem, time: f64) {
-    if let Some(from) = beat_for(interpreter, mem, time) {
-        let due = from.max(paced(mem.get(of(interpreter, mem))));
-        comes_at(interpreter, mem, from, due);
+    if is_framed(interpreter, mem) && last.from <= from {
+        return;
     }
+    let due = from.max(paced(last));
+    comes_at(interpreter, mem, from, due);
 }
 
 /// Has the task of the next frame wait until then, in place of the one that waits.

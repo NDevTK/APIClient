@@ -49,23 +49,6 @@ fn error_before(byte: u8) -> Gives {
     Gives::Bad([byte, 0, 0], u8::from(byte.is_ascii()))
 }
 
-/// Puts the units of a text there. Nearly all of what comes is ASCII, each byte of which is a unit.
-fn spell(text: &str, to: &mut Vec<u16>) {
-    to.reserve(text.len());
-    let mut rest = text;
-    while !rest.is_empty() {
-        let (pieces, _) = rest.as_bytes().as_chunks::<16>();
-        let ascii = 16 * pieces.iter().take_while(|piece| piece.is_ascii()).count();
-        let (plain, more) = rest.split_at(ascii);
-        to.extend(plain.bytes().map(u16::from));
-        // A character that lies over the end of the piece goes with it.
-        let end = more.ceil_char_boundary(16);
-        let (mixed, more) = more.split_at(end);
-        to.extend(mixed.encode_utf16());
-        rest = more;
-    }
-}
-
 impl Decoder {
     pub fn new(of: Encoding) -> Decoder {
         Decoder {
@@ -162,14 +145,14 @@ impl Decoder {
         loop {
             let error = match std::str::from_utf8(rest) {
                 Ok(text) => {
-                    spell(text, to);
+                    to.extend(text.encode_utf16());
                     return is_whole;
                 }
                 Err(error) => error,
             };
             let (good, left) = rest.split_at(error.valid_up_to());
             let good = std::str::from_utf8(good).expect("it is valid up to there");
-            spell(good, to);
+            to.extend(good.encode_utf16());
             match error.error_len() {
                 None if !last => {
                     self.kept[..left.len()].copy_from_slice(left);
