@@ -2,8 +2,8 @@
 //! for a list box (ListBoxSelectType), with TypeAhead for the letters that look for an option.
 //!
 //! Residual. Not covered: the option that the keys are at without selecting it (`:-internal-multi-select-focus`); a list box that goes to the
-//! option which the page or a script selects; and one that scrolls on while the pointer is held beyond its edge. The next diffs build: that
-//! mark of an option, the task of `comes_in_view` from the parser and the setters, and the scroll by the clock of the frames. Absence shows
+//! option which the page has selected as it is parsed; and one that scrolls on while the pointer is held beyond its edge. The next diffs build: that
+//! mark of an option, the task of `comes_in_view` from the parser, and the scroll by the clock of the frames. Absence shows
 //! as: a list box that begins at its first row whatever is selected.
 
 use crate::control::{self, hold};
@@ -615,6 +615,35 @@ impl Typed {
 }
 
 /// ListBoxSelectType::ScrollToOption: a task of its own has the end of what an act on a list box went over be seen there.
+/// ListBoxSelectType::DidSelectOption: something else than an act of the person on the list box has selected this option of it. The keys go on from
+/// there, and it comes into view. `is_alone`: none beside it is selected.
+pub fn is_chosen(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    option: Ref<Node>,
+    is_alone: bool,
+) {
+    let store = interpreter.store;
+    let states = States { store, mem };
+    let select = states.select_of(option);
+    let Some(select) = select.filter(|select| !states.is_menu(*select)) else {
+        return;
+    };
+    let is_alone = is_alone || !states.has(select, "multiple");
+    let options = states.options(select);
+    let now = states.selected(select, &options);
+    let mut kept = Kept::of(interpreter, mem, select);
+    if is_alone || kept.anchor.is_none() {
+        (kept.anchor, kept.before) = (Some(option), now);
+    }
+    if is_alone || kept.end.is_none() {
+        kept.end = Some(option);
+    }
+    kept.keep(interpreter, mem, select);
+    let machine = web(store).choice_shows;
+    tasks::queue(interpreter, mem, machine, [Value::object(select)]);
+}
+
 fn comes_in_view(s: &mut Step<'_, '_>, select: Ref<Node>) {
     let machine = web(s.interpreter.store).choice_shows;
     tasks::queue(s.interpreter, s.mem, machine, [Value::object(select)]);
