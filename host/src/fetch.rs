@@ -2059,10 +2059,11 @@ impl ZoneFetch {
         (1 << 32) + self.opaque
     }
 
-    /// Whether this fetch goes on and has a request to send that the network process has not written to its connection yet.
-    pub fn is_unwritten(&self, net: &NetProcess, id: FetchId) -> bool {
+    /// Whether this fetch goes on and has a request to send that the network process has not written to its connection yet, wherever it waits.
+    /// `is_written`: `NetProcess::written`.
+    pub fn is_unwritten(&self, is_written: impl Fn(u64) -> bool, id: FetchId) -> bool {
         let mut sends = self.sends.iter().filter(|(_, of)| of.fetch == id);
-        self.fetches.contains_key(&id) && sends.all(|(&send, _)| !net.written(send))
+        self.fetches.contains_key(&id) && sends.all(|(&send, _)| !is_written(send))
     }
 
     /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them. The others stay
@@ -4040,6 +4041,58 @@ pub(crate) mod tests {
         let mut other = exchange(Answerer::Tool);
         other.act.credentialed = false;
         assert!(!z.identical_ahead(&other));
+    }
+
+    /// What a page asked for as it went is given up once it was written: until then it is on its way, at whatever place it waits.
+    #[test]
+    fn a_fetch_is_unwritten_wherever_it_waits() {
+        let mut z = zone_fetch();
+        let at = Url::parse("https://a.test/", None).expect("a URL");
+        let fetch = || {
+            Fetch::new(
+                typed("https://a.test/"),
+                Some(site("https://a.test")),
+                at.clone(),
+            )
+        };
+        let parked = |id| Parked {
+            fetch: FetchId(id),
+            leg: Leg::Actual,
+            x: exchange(Answerer::Person),
+        };
+        let out = |id| Out {
+            fetch: FetchId(id),
+            leg: Leg::Actual,
+            x: exchange(Answerer::Person),
+            cached: None,
+        };
+        let key = Key::new(
+            "https://a.test",
+            "https://a.test",
+            false,
+            false,
+            "https://a.test/",
+        );
+        let outcome = || Outcome::NetworkError { why: String::new() };
+        // Each field that has a fetch in it: whoever adds one says here which answer it has.
+        #[rustfmt::skip]
+        let ZoneFetch {
+            fetches, at_workers, early, by_key, behind_send, sends, finished, challenges,
+            policy: _, opaque: _, grants: _, cookies: _, isolation: _, strict: _, cache: _, preflights: _, cleared: _, record: _, passive: _,
+            refused: _, refused_at: _, refused_order: _, refused_revision: _, next: _, worker_streams: _, worker_news: _, writing: _,
+            early_next: _, leaves: _, handshakes: _, sockets: _, server_auth: _, asks_person: _, challenged: _,
+        } = &mut z;
+        fetches.extend((1..=7).map(|id| (FetchId(id), fetch())));
+        // The first is with its worker.
+        at_workers.push(FetchId(2));
+        early.insert((Instant::now(), 0), parked(3));
+        by_key.insert(key, vec![parked(4)]);
+        behind_send.push(parked(5));
+        sends.extend([(60, out(6)), (70, out(7))]);
+        finished.push_back((FetchId(8), outcome()));
+        challenges.insert(FetchId(9), (fetch(), outcome()));
+        let unwritten = (1..=9).filter(|id| z.is_unwritten(|send| send == 70, FetchId(*id)));
+        assert_eq!(unwritten.collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
     }
 
     /// A refused request is kept once per act and refusing value: a repeat is a sighting, a new judgement a

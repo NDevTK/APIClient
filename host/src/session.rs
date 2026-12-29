@@ -2094,7 +2094,7 @@ impl Session {
         let mut orphans = std::mem::take(&mut self.orphans);
         orphans.retain(|fetch, _| self.waiting.contains_key(fetch));
         for (fetch, until) in orphans {
-            if until > now && self.zone.is_unwritten(&self.net, fetch) {
+            if until > now && self.zone.is_unwritten(|send| self.net.written(send), fetch) {
                 self.orphans.insert(fetch, until);
             } else {
                 self.gives_up(fetch);
