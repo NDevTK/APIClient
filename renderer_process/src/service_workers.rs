@@ -2,12 +2,14 @@
 
 use crate::caches::head;
 use crate::requests::{bytes, units};
+use apiclient_messages::routes;
 use apiclient_messages::service_workers as zone;
+use apiclient_messages::timing;
 use apiclient_messages::visit::NavigationType;
-use apiclient_messages::{Bytes, Cache, Credentials, Mode, Policy, Redirect, Request, Str};
+use apiclient_messages::{Bytes, Cache, Credentials, List, Mode, Policy, Redirect, Request, Str};
 use renderer_solver::service_workers::does::{
-    AHEAD, Asked, Change, Client, Does, Done, Error, Event, Handles, How, Of, Registration, Runs,
-    Says, State, Worker,
+    AHEAD, Asked, Beside, Change, Client, Condition, Does, Done, Error, Event, Handles, How, Of,
+    Registration, Route, Runs, Says, Source, State, Worker,
 };
 
 /// By the place of each in `VIA_CACHE`.
@@ -63,10 +65,77 @@ pub fn does(of: &Does) -> Option<zone::Does> {
             client: Str::new(&client[..])?,
             address: Str::new(&address[..])?,
         },
+        Does::Routes(all) => {
+            let all: Option<Vec<routes::Route>> = all.iter().map(route).collect();
+            zone::Does::Routes {
+                routes: List::new(all?)?,
+            }
+        }
         Does::Matches(kind, is_of_all) => zone::Does::Matches {
             kind: kind.map(|kind| KINDS[usize::from(kind)]),
             is_of_all: *is_of_all,
         },
+    })
+}
+
+fn route(of: &Route) -> Option<routes::Route> {
+    let part = |of: &Condition| {
+        Some(match of {
+            Condition::Or(count) => routes::Condition::Or { count: *count },
+            Condition::Not => routes::Condition::Not,
+            Condition::Is(of) => {
+                let pattern = match &of.pattern {
+                    None => None,
+                    Some((parts, ignores_case)) => {
+                        let part = |i: usize| Str::new(&parts[i][..]);
+                        Some(routes::Pattern {
+                            protocol: part(0)?,
+                            username: part(1)?,
+                            password: part(2)?,
+                            hostname: part(3)?,
+                            port: part(4)?,
+                            pathname: part(5)?,
+                            search: part(6)?,
+                            hash: part(7)?,
+                            ignores_case: *ignores_case,
+                        })
+                    }
+                };
+                let mode = of.mode.as_ref().map(|mode| match &mode[..] {
+                    "navigate" => Mode::Navigate,
+                    "same-origin" => Mode::SameOrigin,
+                    "no-cors" => Mode::NoCors,
+                    _ => Mode::Cors,
+                });
+                let is = routes::Is {
+                    pattern,
+                    // One that is longer is none that a request has.
+                    method: of.method.as_ref().map(|of| Str::cut(of)),
+                    mode,
+                    destination: of.destination.as_ref().map(|of| Str::cut(of)),
+                    runs: of.runs,
+                };
+                routes::Condition::Is { is: Box::new(is) }
+            }
+        })
+    };
+    let parts: Option<Vec<routes::Condition>> = of.condition.iter().map(part).collect();
+    let source = match &of.source {
+        Source::Cache(name) => routes::Source::Cache {
+            name: Str::new(&name[..])?,
+        },
+        Source::Is(word) => routes::Source::Is {
+            kind: match &word[..] {
+                "cache" => timing::Source::Cache,
+                "fetch-event" => timing::Source::FetchEvent,
+                "network" => timing::Source::Network,
+                _ => timing::Source::Race,
+            },
+        },
+    };
+    Some(routes::Route {
+        condition: List::new(parts?)?,
+        source,
     })
 }
 
@@ -235,9 +304,12 @@ pub fn event(of: zone::Event) -> Event {
             asked: of,
             client,
             resulting,
-            is_ahead,
+            beside,
         } => Event::Fetches {
-            is_ahead,
+            beside: beside.map(|of| match of {
+                zone::Beside::Preload => Beside::Preload,
+                zone::Beside::Race => Beside::Race,
+            }),
             number,
             asked: Box::new(asked(*of)),
             client: client.to_string(),
