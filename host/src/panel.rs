@@ -13,7 +13,7 @@ use crate::confirmation::{Answer, Ask, Confirmation};
 use crate::fetch::pace::Fetched;
 use crate::fetch::{FetchRequest, Outcome, Paused, Preview, Response, ZoneFetch, isomorphic};
 use crate::gap_list::GapList;
-use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
+use crate::panel_state::{Count, PanelIntent, PanelState, RowRef, Section, Solver, Switch, Tab};
 use crate::person_send::Speaker;
 use crate::record_list::{Copied, RecordList};
 use crate::send_form::{Asks, Reply, Sent};
@@ -102,6 +102,8 @@ pub struct PanelView {
     sent: u64,
     /// The redirect the form's send stopped at, which the person can follow.
     stopped: Option<Box<Paused>>,
+    /// What they did with the solver, for the session to do.
+    switched: Option<Switch>,
     /// What of a record the person had put on the clipboard last, for the window's own surface to say.
     noted: Option<Copied>,
 }
@@ -153,6 +155,7 @@ impl PanelView {
             sends: Vec::new(),
             sent: 0,
             stopped: None,
+            switched: None,
             noted: None,
         }
     }
@@ -261,6 +264,10 @@ impl PanelView {
     /// What the Send form asks of the page's solver.
     pub fn take_asks(&mut self) -> Option<Asks> {
         self.api.take_asks()
+    }
+
+    pub fn take_switched(&mut self) -> Option<Switch> {
+        self.switched.take()
     }
 
     /// The solver makes the form's request under this number, or there is none to do it.
@@ -532,6 +539,10 @@ impl PanelView {
             PanelIntent::Tab(t) => {
                 self.leave_field();
                 self.tab = t;
+                Ok(())
+            }
+            PanelIntent::Switch(what) => {
+                self.switched = Some(what);
                 Ok(())
             }
             PanelIntent::Filter | PanelIntent::FilterClear if seen.detail.is_some() => {

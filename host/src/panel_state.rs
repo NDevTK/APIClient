@@ -218,12 +218,25 @@ pub enum Solver {
     Stands,
     /// The solver had more to run than there is memory for, as it had so many bytes.
     Full(u64),
+    /// The person has it off, everywhere or for the site of the page (solver_switch.rs).
+    Off,
+    OffHere,
+    /// It is on again, and the page was opened, or its solver ended, while it was off.
+    Unsolved,
 }
 
 impl Solver {
+    /// Whether nobody solves the page, by the person's choice.
+    pub fn is_off(self) -> bool {
+        matches!(self, Solver::Off | Solver::OffHere | Solver::Unsolved)
+    }
+
     /// Whether it ended before it had run what it could reach.
     pub fn is_early(self) -> bool {
-        !matches!(self, Solver::None | Solver::Running | Solver::Done)
+        matches!(
+            self,
+            Solver::Stopped | Solver::Paused | Solver::Stands | Solver::Full(_)
+        )
     }
 }
 
@@ -262,6 +275,17 @@ impl PanelState {
     }
 }
 
+/// What the person does with the solver by the head of the panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// Turns it on or off everywhere.
+    Everywhere(bool),
+    /// Turns it on for the site of the page before them.
+    Here,
+    /// Loads that page again.
+    Reload,
+}
+
 /// What a part of the panel asks of the zone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelIntent {
@@ -277,6 +301,7 @@ pub enum PanelIntent {
     Row(usize),
     /// Back from a detail to the list.
     List,
+    Switch(Switch),
     /// The person's page navigated to the address that proves the shown finding, as if they had typed it.
     Open,
     /// The shown record's request put on the clipboard.

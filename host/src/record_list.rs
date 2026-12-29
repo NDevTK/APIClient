@@ -1140,9 +1140,12 @@ impl RecordList {
                     }
                 }
             }
-            PanelIntent::Tab(_) | PanelIntent::Filter | PanelIntent::FilterClear => {
+            PanelIntent::Tab(_)
+            | PanelIntent::Filter
+            | PanelIntent::FilterClear
+            | PanelIntent::Switch(_) => {
                 unreachable!(
-                    "the panel's tabs and its filter are the session's PanelView's to answer"
+                    "the panel's tabs, its switch and its filter are the session's PanelView's to answer"
                 )
             }
         }
