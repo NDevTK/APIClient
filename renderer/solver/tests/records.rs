@@ -481,3 +481,46 @@ fn where_the_page_goes_is_told_from_what_it_asks_for() {
         );
     }
 }
+
+/// Each script asks twice through `go`. What it puts together on the path tells no two requests apart, and a constant of its code does.
+#[test]
+fn a_time_makes_no_other_request() {
+    let is_one = [
+        "go(n => fetch('gen?t=' + (Date.now() + n)))",
+        "go(n => fetch('gen?action=load&r=' + Math.random().toString(36) + n))",
+        "go(n => fetch('gen?' + new URLSearchParams({ at: new Date(1e12 + n).toISOString(), action: 'load' })))",
+        "go(n => fetch('gen', { method: 'POST', body: JSON.stringify({ action: 'load', id: btoa('x' + n), seq: n }) }))",
+        "go(n => fetch('gen', { method: 'POST', body: JSON.stringify({ all: Array(n + 1).fill({ at: n }) }) }))",
+        "go(n => fetch('gen', { method: 'POST', headers: { 'x-trace': 'id-' + n }, body: new URLSearchParams({ v: JSON.stringify({ at: 't' + n }) }) }))",
+    ];
+    let are_two = [
+        "go(n => fetch('gen?action=' + ['load', 'delete'][n] + '&t=' + Date.now()))",
+        "go(n => fetch(['gen?action=load&t=', 'gen?action=delete&t='][n] + Date.now()))",
+        "go(n => fetch('gen?dryRun=' + (n > 0)))",
+        "go(n => fetch('gen?' + 'ab'[n] + '=' + Date.now()))",
+        "go(n => fetch('gen', { method: 'POST', body: JSON.stringify({ v: JSON.stringify({ do: ['load', 'delete'][n] }) }) }))",
+        "go(n => fetch('gen', { method: 'POST', body: JSON.stringify({ query: 'query A' + n }) }))",
+        "const d = document.createElement('div'); d.innerHTML = '<a data-do=x1></a><a data-do=x2></a>'; go(n => fetch('gen?do=' + d.children[n].dataset.do))",
+    ];
+    let ask = |script: &str| {
+        let script = format!("const go = ask => {{ ask(0); ask(1) }}; {script}");
+        records(&script, "").0.len()
+    };
+    for (scripts, count) in [(&is_one[..], 1), (&are_two[..], 2)] {
+        for script in scripts {
+            assert_eq!(ask(script), count, "{script}");
+        }
+    }
+}
+
+#[test]
+fn a_request_is_one_whichever_message_it_is_for() {
+    let script =
+        "let n = 0; onmessage = e => { if (e.data.id) fetch('users/' + e.data.id + '?t=' + n++) }";
+    let (records, _) = records(script, "");
+    let has_id = |of: &&Said| of.address.iter().any(|run| !run.from.is_empty());
+    let mut alike: Vec<u64> = records.iter().filter(has_id).map(|of| of.alike).collect();
+    alike.sort_unstable();
+    alike.dedup();
+    assert_eq!(alike.len(), 1, "{records:?}");
+}

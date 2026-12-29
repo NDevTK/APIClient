@@ -593,6 +593,9 @@ impl<'s> Explorer<'s> {
         markup: Option<&str>,
         visit: &Visit<'_>,
     ) -> Explorer<'s> {
+        if !visit.is_plain {
+            store.asks_constants();
+        }
         let mut pages = Pages::new(store);
         let of = &mut pages.interpreter;
         (of.start, of.seed) = (
