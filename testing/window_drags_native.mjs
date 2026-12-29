@@ -69,12 +69,14 @@ const CASES = {
   files_leave: [TAKES, ['CARRIES one.txt', [40, 40], [210, 40], 'CARRIES']],
   gives_up: [TAKES, [[40, 40], 'DOWN', [50, 45], [210, 50], [220, 50], 'ESCAPE', 'UP', [230, 60]]],
 };
-/* What the host alone says by one step or by all, where Chrome has not the like. */
+/* What the host alone says by one step or by all, where Chrome has not the like. On Windows a drag that stands still is told again soon, and falls with no button
+ * down. */
+const IS_WINDOWS = process.platform === 'win32';
 const ALONE = {
   gives_up: ['"ESCAPE"', 'page drag a, page dragleave b, page dragend a 220,50 0 uninitialized|none||||  false, page pointerover b, page mouseout a, page mouseover b, page pointermove b, page mousemove b'],
-  files_across: [null, 'page dragenter a, page dragover a, page dragleave a, frame dragenter HTML, frame dragover HTML, frame drop HTML 35,120 1 all|copy|Files|file text/plain one.txt|one.txt text/plain 6|  true'],
+  files_across: [null, 'page dragenter a, page dragover a, page dragleave a, frame dragenter HTML, frame dragover HTML, frame drop HTML 35,120 ' + (IS_WINDOWS ? 0 : 1) + ' all|copy|Files|file text/plain one.txt|one.txt text/plain 6|  true'],
   files_nobody: [null, 'page dragenter a, page dragover a, page dragleave a'],
-  files_leave: [null, 'page dragenter a, page dragover a, page dragenter b, page dragleave a, page dragleave b'],
+  files_leave: [null, `page dragenter a, page dragover a, page dragenter b, page dragleave a, ${IS_WINDOWS ? 'page dragover b, ' : ''}page dragleave b`],
 };
 const names = Object.keys(CASES).filter((name) => !args.only || args.only.split(',').includes(name));
 
@@ -180,13 +182,14 @@ async function hosts() {
  * page again behind a drag is of its window's clock too, so what comes of that is told of the host alone, in `gives_up`. A move behind a press comes of no
  * hand: Windows says where the pointer is as another window of the browser's comes or goes, as that with the address of a link does. */
 const compared = (steps) => {
-  const kept = [];
+  const last = new Map();
   let is_over = false;
   return steps.map(([step, lines]) => {
     const own = [];
     for (const line of lines) {
-      const again = /^\w+ drag(over)? /.test(line) && kept.slice(-2).includes(line);
-      if (!again) kept.push(line);
+      // The last of its kind that this document said.
+      const kind = /^\w+ drag(over)? /.exec(line)?.[0], again = kind && last.get(kind) === line;
+      if (kind) last.set(kind, line);
       is_over ||= / dragend /.test(line);
       if (step === '"DOWN"' && / (pointer|mouse)move /.test(line)) continue;
       if (!again && !(is_over && / (pointer|mouse)(over|out|move) /.test(line))) own.push(line);
@@ -206,8 +209,10 @@ const rows = [];
 for (const name of names) {
   if (name in ALONE) {
     const [at, wanted] = ALONE[name];
+    const first = found[name].findIndex(([step]) => !at || step === at), before = found[name].slice(0, first).flatMap(([, all]) => all);
     const lines = found[name].filter(([step]) => !at || step === at).flatMap(([, all]) => all).filter((line) => at || / (drag\w*|drop) /.test(line));
-    const repeats = (line, i) => /^\w+ drag(over)? /.test(line) && lines.slice(0, i).some((of) => of.split(' ').slice(0, 3).join() === line.split(' ').slice(0, 3).join());
+    const short = (line) => line.split(' ').slice(0, 3).join();
+    const repeats = (line, i) => /^\w+ dragover /.test(line) && [...before, ...lines.slice(0, i)].some((of) => short(of) === short(line)) || /^\w+ drag /.test(line) && lines.slice(0, i).some((of) => short(of) === short(line));
     const got = lines.filter((line, i) => !repeats(line, i)).map((line) => (/dragend|drop/.test(line) ? line : line.split(' ').slice(0, 3).join(' '))).join(', ');
     rows.push([name, got.endsWith(wanted), got.endsWith(wanted) ? got : `${wanted} is wanted; host ${got}`]);
     continue;

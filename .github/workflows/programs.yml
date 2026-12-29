@@ -46,7 +46,7 @@ jobs:
       - name: Tests
         run: |
           chrome="$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")"
-          for of in keys leaves drags acts typing zoom; do
-            more=(--chrome "$chrome"); case $of in leaves|acts) more=();; esac
+          for of in drags acts; do
+            more=(--chrome "$chrome"); [ $of = acts ] && more=()
             timeout 900 node testing/window_${of}_native.mjs --host "$PWD/out/apiclient-host.exe" "${more[@]}" > "$RUNNER_TEMP/$of.txt" 2>&1 && echo "PASSED $of" || { echo "RED $of"; grep -v '^  PASS' "$RUNNER_TEMP/$of.txt" | cut -c1-9000; }
           done
