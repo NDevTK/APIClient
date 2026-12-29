@@ -15,6 +15,7 @@ use crate::platform;
 use crate::referrer;
 use crate::request::{self, CACHES, CREDENTIALS, How, MODES, REDIRECTS, Request, Use};
 use crate::security_policy;
+use crate::service_workers::fetch_event;
 use crate::streams::body as stream;
 use crate::window;
 use csp::mixed_content::Mixed;
@@ -406,6 +407,9 @@ pub const WINDOW: &[Built] = &[steps("fetch", 1, |s| {
     };
     if let Some(reason) = abort::reason_of(s.mem, s.mem.get(r).signal) {
         return Next::Throw(reason);
+    }
+    if (fields.iter(s.mem)).all(|v| v == Value::HOLE) {
+        fetch_event::asks_for(s.interpreter, s.mem, r, given[0]);
     }
     let promise = s.interpreter.new_promise(s.mem);
     s.mem.edit(r).promise = promise;

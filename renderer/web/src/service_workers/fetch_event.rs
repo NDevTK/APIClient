@@ -2,7 +2,7 @@
 //! its body behind that as it comes, no further ahead of who takes it than `AHEAD`. Which response is none for the request is Chrome's, with its words
 //! (fetch_respond_with_observer.cc, 159.0.8154.112).
 
-use super::does::{AHEAD, Event, Of, Says};
+use super::does::{AHEAD, Beside, Event, Of, Says};
 use super::scope::{self, Extended, Service, extended, flag, says};
 use crate::body::{self, Response, Whose};
 use crate::caches::of_response;
@@ -38,7 +38,7 @@ pub fn comes(
         asked,
         client,
         resulting,
-        is_ahead,
+        beside,
     } = of
     else {
         unreachable!("who calls looked");
@@ -71,7 +71,7 @@ pub fn comes(
     let object = platform::make(interpreter, mem, Home::Request, request::value(r));
     let handled = interpreter.new_promise(mem);
     let preload = interpreter.new_promise(mem);
-    if *is_ahead {
+    if *beside == Some(Beside::Preload) {
         // Who runs the page sends that of the event: nothing here but its number is of use for that.
         let how = How {
             redirect: How::MANUAL,
@@ -98,6 +98,9 @@ pub fn comes(
     let extended = scope::extends(mem, event, home, *number);
     let of = mem.edit(extended);
     (of.request, of.handled) = (r, handled);
+    if *beside == Some(Beside::Race) {
+        of.flags |= flag::RACES;
+    }
     (event, extended)
 }
 
@@ -123,6 +126,29 @@ pub const FETCH: &[Built] = &[steps("respondWith", 0, |s| {
     scope::upon(s, promise, web(s.interpreter.store).service_answers, r);
     Next::Return(Value::UNDEFINED)
 })];
+
+/// The worker asks for `r`, made of this object and of nothing beside it: where that is the request of an event which is sent beside that, its reply is the
+/// one to this, once.
+pub fn asks_for(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, given: Value) {
+    let Some(service) = scope::here(interpreter, mem) else {
+        return;
+    };
+    let given = given.as_object().map(|of| platform::state(mem, of));
+    let is_it = |event: &Ref<Extended>| {
+        let of = mem.get(*event);
+        of.flags & flag::RACES != 0 && Some(request::value(of.request)) == given
+    };
+    let event = {
+        let mut all = mem.get(service).events.iter(mem).map(scope::extended_at);
+        all.find(is_it)
+    };
+    if let Some(event) = event {
+        let of = mem.edit(event);
+        of.flags &= !flag::RACES;
+        let number = of.number;
+        mem.edit(r).set_ahead_of(number);
+    }
+}
 
 /// No listener answers it.
 pub fn passes(
