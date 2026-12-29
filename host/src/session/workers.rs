@@ -154,7 +154,7 @@ pub(super) fn record_of(key: &str, address: &str) -> Option<(DocumentRecord, Sit
     let url = Url::parse(address, None)?;
     let origin = origin_of_url(&url);
     let site = match key.split_once('^') {
-        Some((_, site)) => Site::of_key(site),
+        Some((_, site)) => Site::kept(site),
         None => Site::of_origin(&origin),
     };
     let record = DocumentRecord {
@@ -228,6 +228,10 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
             is_worker: client.is_worker || !is_itself,
             ..client
         }),
+        way: Default::default(),
+        travels: None,
+        around: Arc::new([]),
+        is_attack: false,
         user_activation: false,
         asker: Role::Person.into(),
         asks_redirects: is_itself,
@@ -287,10 +291,12 @@ fn response(of: &Script) -> Response {
         list.insert(0, of.address.clone());
     }
     Response {
+        sent_on: Box::default(),
+        came_back: None,
         status: u16::try_from(of.head.status).unwrap_or(200),
         status_text: of.head.status_text.to_vec(),
         headers: of.head.headers.iter().map(header).collect(),
-        url_list: list,
+        url_list: list.into(),
         body: of.body.clone(),
         stream: None,
         tainting: match of.head.kind {
@@ -771,7 +777,7 @@ impl Session {
         self.solving.begins_service(&self.pump, at, of, opens)
     }
 
-    fn loses(&mut self, at: &At) {
+    pub(super) fn loses(&mut self, at: &At) {
         self.solving.ends_service(at);
         self.serving.all.gone(at);
         self.drops_answers(at);

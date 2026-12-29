@@ -215,7 +215,7 @@ impl crate::interpret::Interpreter<'_> {
     pub fn name_of(&self, mem: &renderer_heap::Mem, v: Value) -> Name {
         match v.as_name() {
             Some(name) => Name(name),
-            None => self.store.intern(text::whole(self.store, mem, v)),
+            None => text::name(self.store, mem, v),
         }
     }
 }

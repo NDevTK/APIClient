@@ -303,9 +303,14 @@ impl Solving {
 
     /// Those whose renderer ended by itself.
     pub fn lost_services(&self) -> Vec<At> {
+        self.services_of(|page| !self.is_live(page))
+    }
+
+    /// Those that run in such a page.
+    pub fn services_of(&self, is_such: impl Fn(PageId) -> bool) -> Vec<At> {
         let all = self.services.0.iter();
-        let lost = all.filter(|(_, page)| !self.is_live(**page));
-        lost.map(|(at, _)| at.clone()).collect()
+        let such = all.filter(|(_, page)| is_such(**page));
+        such.map(|(at, _)| at.clone()).collect()
     }
 
     /// The documents of all visits that a worker may serve, and the other workers that the zone has a record of.

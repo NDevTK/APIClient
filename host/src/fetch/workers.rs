@@ -118,6 +118,8 @@ impl Fetch {
             ..self.clone()
         };
         (f.r.by_worker, f.r.asks_redirects) = (None, true);
+        // The tab goes nowhere by it.
+        f.r.travels = None;
         f
     }
 
@@ -428,7 +430,7 @@ impl ZoneFetch {
         let length = answer.body.len() as u64;
         match self.judged(f, h, answer, length, true) {
             Outcome::Response(response) => Outcome::Response(Response {
-                url_list: list,
+                url_list: list.into(),
                 stream: reply.stream,
                 is_by_worker: true,
                 ..response

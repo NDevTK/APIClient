@@ -7,7 +7,7 @@
 //!
 //!   cargo test --workspace --test changed_words -- [--seed <number>] [--seconds <number>] [--changes <changes>]
 //!
-//! With `--changes` what the server and the test see of the one run is shown.
+//! A page with no change comes first, and has to come to the end of its script. With `--changes` what the server and the test see of the one run is shown.
 
 // The others that use it need more of it.
 #[allow(dead_code)]
@@ -26,12 +26,14 @@ use apiclient_messages::visit::{
 };
 use apiclient_messages::windows::{self, Navigable, Post, To};
 use apiclient_messages::{
-    Bytes, Credentials, Document, Field, List, Piece, Request, Str, ToHost, Waits, frame,
+    Bytes, Credentials, Document, Field, List, On, Piece, Request, Str, ToHost, Waits, frame,
 };
 use apiclient_net_stack::websockets::websocket_basic_handshake_stream::compute_sec_websocket_accept;
 use apiclient_sandbox::Channel;
 use hosts::{Asked, Chance, Has, Host, Programs, Seen, Sends, Server, all, is_renderer};
+use std::collections::BTreeMap;
 use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -142,6 +144,11 @@ struct Mouth {
     held: Vec<(Option<usize>, ToHost)>,
     /// The last request.
     last: u32,
+    /// The document whose script ran.
+    ran: Option<Document>,
+    /// Places that were changed since, to be said where no longer message is under way.
+    places: Vec<String>,
+    is_under_way: bool,
 }
 
 static MOUTH: Mutex<Mouth> = Mutex::new(Mouth {
@@ -149,7 +156,37 @@ static MOUTH: Mutex<Mouth> = Mutex::new(Mouth {
     count: 0,
     held: Vec::new(),
     last: 0,
+    ran: None,
+    places: Vec::new(),
+    is_under_way: false,
 });
+
+/// What the page's script alone asks for.
+const OF_SCRIPT: &str = "/moves";
+
+/// The word before the place of a change that was made after the page's script ran, as something that is not built. The host says each once.
+const CHANGED: &str = "changed: ";
+
+/// Which of the zone's places hears this message, by its kind and that of what it has in it.
+fn place(message: &ToHost) -> String {
+    let kind = |of: String| {
+        let end = of.find(|c: char| !c.is_alphanumeric());
+        of[..end.unwrap_or(of.len())].to_owned()
+    };
+    let of = kind(format!("{message:?}"));
+    let long = match message {
+        ToHost::Part { bytes, .. } => Piece::whole::<Long>(bytes).ok(),
+        _ => None,
+    };
+    match (message, long) {
+        (_, Some(Long::Did { did, .. })) => format!("{of} {}", kind(format!("{did:?}"))),
+        (_, Some(long)) => format!("{of} {}", kind(format!("{long:?}"))),
+        (ToHost::Ask { destination, .. }, _) => {
+            format!("{of} {}", kind(format!("{destination:?}")))
+        }
+        _ => of,
+    }
+}
 
 /// A number near to this one, or far off.
 fn other(number: u32, how: u64) -> u32 {
@@ -428,6 +465,7 @@ fn did(chance: &mut Chance) -> Did {
                 other: chance
                     .one(&[None, Some(0), Some(1), Some(1 << 31), Some((1 << 31) + 1)])
                     .map(Navigable),
+                is_of_link: chance.below(2) == 0,
             },
         },
     }
@@ -617,10 +655,16 @@ impl Mouth {
     /// What is said in place of this message.
     fn says(&mut self, message: &ToHost) -> Vec<ToHost> {
         if let ToHost::Ask {
-            request, address, ..
+            document,
+            request,
+            address,
+            ..
         } = message
         {
             self.last = request.0;
+            if address.ends_with(OF_SCRIPT) {
+                self.ran = Some(*document);
+            }
             let written = address.split_once("/changes/");
             if let (None, Some((_, written))) = (&self.changes, written) {
                 self.changes = Some(Changes::read(written));
@@ -637,6 +681,9 @@ impl Mouth {
             .collect();
         self.count += 1;
         let mut says = vec![message.clone()];
+        if self.ran.is_some() && !its.is_empty() {
+            self.places.push(place(message));
+        }
         for (_, change, how) in its {
             match change {
                 Drops => says.clear(),
@@ -662,6 +709,19 @@ impl Mouth {
                 None => self.held.push((None, of)),
             }
         }
+        let is_more = matches!(
+            message,
+            ToHost::AskGuard { .. } | ToHost::AskHeader { .. } | ToHost::AskBytes { .. }
+        );
+        if let (Some(document), false) = (self.ran, is_more || self.is_under_way) {
+            let gap = |of: String| ToHost::Gap {
+                document,
+                what: Str::cut(&format!("{CHANGED}{of}")),
+                on: On::Visit,
+            };
+            says.splice(0..0, self.places.drain(..).map(gap));
+        }
+        self.is_under_way = matches!(message, ToHost::Part { last: false, .. });
         says
     }
 }
@@ -674,15 +734,21 @@ fn say(message: &ToHost, mut zone: &Channel) -> std::io::Result<()> {
     zone.write_all(&bytes)
 }
 
-const PAGE: &str = r#"<!doctype html><title>a</title>
+/// A page has its parts, in one of two orders, behind the style sheet that says the changes, which is the first thing it asks for. Its script waits for
+/// each style sheet and script before it: for all of the parts behind them, and for that one alone before them.
+const HEAD: &str = r#"<!doctype html><title>a</title>
 <link rel=stylesheet href="/changes/CHANGES">
-<link rel=stylesheet href="/style.css"><link rel=icon href="/icon">
+"#;
+
+const PARTS: &str = r#"<link rel=stylesheet href="/style.css"><link rel=icon href="/icon">
 <style>@font-face { font-family: a; src: url(/font) } p { font-family: a, serif }</style>
 <p>text<img src="/image"><img src="http://far.test:PORT/image">
 <iframe src="/frame"></iframe><iframe src="http://far.test:PORT/frame"></iframe><iframe srcdoc="<script src=/script.js></script>"></iframe>
 <iframe sandbox="allow-scripts" srcdoc="<script src=/script.js></script><iframe src=/frame></iframe>"></iframe><iframe src="data:text/html,<p>a"></iframe>
 <script src="/script.js"></script><script type=module src="/module.js"></script><audio src="/audio"></audio>
-<script>
+"#;
+
+const SCRIPT: &str = r#"<script>
 document.cookie = "a=b"; localStorage.a = "b"; sessionStorage.a = "b"; history.pushState(1, "", "/?pushed");
 const all = [], url = (path, far) => (far ? "http://far.test:PORT" : "") + path;
 const does = (name, of) => all.push(of().catch(() => {}));
@@ -733,8 +799,9 @@ fn server(changes: &str, asked: &Asked) -> Sends {
         closes: false,
     }
     };
-    let page = |next: &str| {
-        let page = PAGE.replace("PORT", port).replace("CHANGES", changes);
+    let page = |parts: [&str; 2], next: &str| {
+        let page = [HEAD, "<body>", parts[0], parts[1]].concat();
+        let page = page.replace("PORT", port).replace("CHANGES", changes);
         of("Content-Type: text/html\r\n", &page.replace("NEXT", next))
     };
     let is_plain = |kind: &str, body: &str| of(&format!("Content-Type: {kind}\r\n"), body);
@@ -742,8 +809,10 @@ fn server(changes: &str, asked: &Asked) -> Sends {
         return of("", "");
     }
     match &asked.path[..] {
-        "/" => page(r#"fetch("/over")"#),
-        "/leaves" => page(r#"location.href = "/""#),
+        "/" => page([PARTS, SCRIPT], r#"fetch("/over")"#),
+        "/leaves" => page([PARTS, SCRIPT], r#"location.href = "/""#),
+        "/early" => page([SCRIPT, PARTS], r#"fetch("/over")"#),
+        "/leaves/early" => page([SCRIPT, PARTS], r#"location.href = "/early""#),
         "/script.js" => is_plain("text/javascript", "self.ran = true;"),
         "/module.js" => is_plain("text/javascript", r#"import "/dependency.js"; import("/dependency.js?later");"#),
         "/dependency.js" | "/dependency.js?later" => is_plain("text/javascript", "export default 1;"),
@@ -787,14 +856,36 @@ fn server(changes: &str, asked: &Asked) -> Sends {
     }
 }
 
-/// Runs a host at a page of these changes, of which the seed says the kind. Why it ended, where it is not well.
-fn run(programs: &Programs, name: &str, changes: &Changes, seed: u64) -> Result<(), String> {
+/// How far a page came.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Came {
+    /// No script of its own ran.
+    Nowhere,
+    ToItsScript,
+    ToItsEnd,
+}
+
+/// The place that a line of the host names as changed.
+fn changed(line: &str) -> Option<&str> {
+    let (_, of) = line.split_once("@GAP ")?.1.split_once(CHANGED)?;
+    of.split('"').next()
+}
+
+/// Runs a host at a page of these changes, of which the seed says the kind. Why the host ended, where it is not well.
+fn run(
+    programs: &Programs,
+    name: &str,
+    changes: &Changes,
+    seed: u64,
+    places: &Mutex<BTreeMap<String, usize>>,
+) -> Result<Came, String> {
     let written = changes.written();
     let answers: Server = Arc::new(move |asked: &Asked| server(&written, asked));
-    let path = if seed.is_multiple_of(7) {
-        "/leaves"
-    } else {
-        "/"
+    let path = match (seed.is_multiple_of(7), seed / 2 % 2 == 0) {
+        (false, true) => "/",
+        (true, true) => "/leaves",
+        (false, false) => "/early",
+        (true, false) => "/leaves/early",
     };
     let has = Has {
         solver: !seed.is_multiple_of(3),
@@ -804,6 +895,7 @@ fn run(programs: &Programs, name: &str, changes: &Changes, seed: u64) -> Result<
     };
     let mut host = Host::start(programs, name, answers, path, has);
     let is_shown = said("--changes").is_some();
+    let mut came = Came::Nowhere;
     let began = Instant::now();
     loop {
         let next = host.next(REST).filter(|_| began.elapsed() < MOST);
@@ -811,9 +903,19 @@ fn run(programs: &Programs, name: &str, changes: &Changes, seed: u64) -> Result<
             println!("{seen:?}");
         }
         match next {
-            Some(Seen::Ended(status)) => return host.is_well(status),
-            Some(Seen::Asked(path)) if path == "/over" => return host.stop(),
-            None => return host.stop(),
+            Some(Seen::Ended(status)) => return host.is_well(status).map(|()| came),
+            Some(Seen::Asked(path)) if path == "/over" => {
+                return host.stop().map(|()| Came::ToItsEnd);
+            }
+            None => return host.stop().map(|()| came),
+            // No markup names this address.
+            Some(Seen::Asked(path)) if path == OF_SCRIPT => came = Came::ToItsScript,
+            Some(Seen::Said(line)) => {
+                if let Some(place) = changed(&line) {
+                    let mut places = places.lock().expect("nothing fails while it is counted");
+                    *places.entry(place.to_owned()).or_default() += 1;
+                }
+            }
             Some(_) => {}
         }
     }
@@ -826,8 +928,16 @@ fn fewest(programs: &Programs, mut changes: Changes, seed: u64, mut why: String)
         let mut less = changes.clone();
         less.0.remove(at);
         // What comes from the server comes at another moment each time.
-        let again = (0..4)
-            .find_map(|time| run(programs, &format!("{seed}-{at}-{time}"), &less, seed).err());
+        let again = (0..4).find_map(|time| {
+            run(
+                programs,
+                &format!("{seed}-{at}-{time}"),
+                &less,
+                seed,
+                &Mutex::default(),
+            )
+            .err()
+        });
         match again {
             Some(still) => (changes, why) = (less, still),
             None => at += 1,
@@ -859,20 +969,48 @@ fn main() {
         Some(seconds) => began.elapsed() >= seconds,
         None => next >= from + RUNS || given.is_some() && next > from,
     };
+    // A host over renderers that all end at once is as well as any. A slow machine may leave a page no time, once.
+    let none = Changes(Vec::new());
+    let comes = |seed: u64| {
+        let once = |time| {
+            let name = format!("none-{seed}-{time}");
+            run(&programs, &name, &none, seed, &Mutex::default()) == Ok(Came::ToItsEnd)
+        };
+        (0..5).any(once)
+    };
+    assert!(
+        comes(1) && comes(2),
+        "no renderer that says what it means came to the end of one of the two pages, so little would be tested"
+    );
+    let places = Mutex::default();
+    let (scripts, ends) = (AtomicUsize::new(0), AtomicUsize::new(0));
     while !is_over(next) {
         let seeds: Vec<u64> = (next..next + if given.is_some() { 1 } else { 20 }).collect();
         next += seeds.len() as u64;
         failed.extend(all(3, &seeds, |seed| {
             let changes = given.clone().unwrap_or_else(|| Changes::of(*seed));
-            let result = run(&programs, &seed.to_string(), &changes, *seed);
-            result.map_err(|why| fewest(&programs, changes, *seed, why))
+            let result = run(&programs, &seed.to_string(), &changes, *seed, &places);
+            let came = result.map_err(|why| fewest(&programs, changes, *seed, why))?;
+            scripts.fetch_add(usize::from(came != Came::Nowhere), Ordering::Relaxed);
+            ends.fetch_add(usize::from(came == Came::ToItsEnd), Ordering::Relaxed);
+            Ok(())
         }));
     }
     failed.iter().for_each(|why| println!("FAIL {why}"));
     println!(
-        "{} runs from the seed {from} on, {} failed",
+        "{} runs from the seed {from} on, {} failed, and the script of {} pages ran, of {} to its end",
         next - from,
-        failed.len()
+        failed.len(),
+        scripts.into_inner(),
+        ends.into_inner()
+    );
+    let places = places
+        .into_inner()
+        .expect("nothing failed while it was counted");
+    println!(
+        "{} messages of {} kinds were changed after a script ran: {places:?}",
+        places.values().sum::<usize>(),
+        places.len()
     );
     drop(programs);
     assert!(

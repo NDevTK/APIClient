@@ -30,11 +30,13 @@ mod field_values;
 mod file_chooser;
 mod find_bar;
 mod font_service;
+mod full_screen;
 mod gap_list;
 mod grant_store;
 mod history_page;
 mod history_store;
 mod hover;
+mod isolation;
 mod lettering;
 mod marker;
 mod navigation_controller;
@@ -423,7 +425,8 @@ fn host_main(
     };
     let net = net.unwrap_or_else(|r| refused(&r));
     // The person's egress grants, which the zone states before any request is judged.
-    let zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
+    let mut zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
+    zone.isolation = isolation::Isolation::at(&profile.isolated_sites());
     let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
     // `--download-dir`, a test switch, names where files go in place of the person's own directory for them.
     let downloads = option("--download-dir").map(PathBuf::from);

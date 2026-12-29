@@ -134,6 +134,15 @@ pub enum Input {
         window: u32,
         number: u32,
     },
+    /// See `Changed::Fills`, and the one behind it.
+    Fills {
+        window: u32,
+        is_on: bool,
+    },
+    FrameFills {
+        window: u32,
+        is_on: bool,
+    },
     /// See `Changed::Menu`.
     Menu(Choice),
     /// See `Changed::Chosen`.
@@ -303,6 +312,14 @@ impl Input {
             Input::Pings { window, number } => Changed::Pings {
                 window: *window,
                 number: *number,
+            },
+            Input::Fills { window, is_on } => Changed::Fills {
+                window: *window,
+                is_on: *is_on,
+            },
+            Input::FrameFills { window, is_on } => Changed::FrameFills {
+                window: *window,
+                is_on: *is_on,
             },
             Input::Menu(choice) => Changed::Menu(*choice),
             Input::PickerRefused(number) => Changed::PickerRefused(*number),

@@ -404,6 +404,8 @@ pub struct Web {
     pub slides: Machine,
     pub types: Machine,
     pub hears_key: Machine,
+    /// `fullscreen::answers`.
+    pub screen_answers: Machine,
     /// `keys::had_ping`.
     pub had_ping: Machine,
     /// `observer::notify` and `timeline::notify`.
@@ -1175,6 +1177,7 @@ pub fn tables(is_asked: bool) -> Tables {
     let slides = machine(&mut tables, "slides", 0, crate::scroll_bar::slides);
     let types = machine(&mut tables, "types", 1, crate::keys::types);
     let hears_key = machine(&mut tables, "hears_key", 2, crate::keys::hears_key);
+    let screen_answers = machine(&mut tables, "screen_answers", 1, crate::fullscreen::answers);
     let had_ping = machine(&mut tables, "had_ping", 1, crate::keys::had_ping);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
@@ -1755,6 +1758,7 @@ pub fn tables(is_asked: bool) -> Tables {
         slides,
         types,
         hears_key,
+        screen_answers,
         had_ping,
         notify,
         observe,

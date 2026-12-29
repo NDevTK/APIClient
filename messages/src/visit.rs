@@ -227,6 +227,8 @@ record! {
         pub is_hidden: bool,
         /// HTML §7.2.2.5 "Script access to browser interface elements": it is a popup, which has none of the bars.
         pub is_popup: bool,
+        /// mediaqueries-5 §5.7 "display-mode": the browser's window has the whole screen.
+        pub is_full: bool,
     }
 }
 
@@ -343,6 +345,7 @@ impl Window {
         owner: Owner::NONE,
         is_hidden: false,
         is_popup: false,
+        is_full: false,
     };
 }
 
@@ -451,6 +454,10 @@ choice! {
         Connects { port: Port, } = 55,
         /// The worker did not run to which the document connects by this port, or its script threw.
         ConnectFails { port: Port, thrown: Option<Thrown>, } = 56,
+        /// The document has the screen for which `Did::Fills` asked, or has it no more: it did not get it, or gave it back, or the person took it.
+        Fills { is_on: bool, } = 57,
+        /// The same of what another renderer shows in this window, whose container then has it in the document around, or no more.
+        FrameFills { window: Navigable, is_on: bool, } = 58,
     }
 }
 
@@ -612,7 +619,7 @@ choice! {
         /// The service worker of this renderer says this.
         Service { says: service_workers::Says, } = 58,
         /// The dedicated worker that has this document ended.
-        WorkerEnds = 59,
+        WorkerEnds = 60,
         /// To an `Input::Finds`, and then to each `Input::FindsNext`: how many places there are, and at which the person is, from 1 on, or 0.
         Found { number: u32, count: u32, active: u32, } = 46,
         /// A script moves or resizes the window that its page is in, which it may where that is a popup.
@@ -645,6 +652,8 @@ choice! {
         Stops = 43,
         /// A frame shows an `about:` document that the renderer made without asking for it. `text`: the markup of an `about:srcdoc`.
         FrameStands { window: Navigable, address: Text, text: Bytes<LONGEST>, replaces: bool, } = 55,
+        /// Fullscreen §3: an element of the document asks for the whole screen, or the document gives it back. `Input::Fills` is the answer.
+        Fills { is_on: bool, } = 59,
     }
 }
 
@@ -882,6 +891,8 @@ record! {
         pub download: Option<Str<{ NAME }>>,
         /// The window that gets the document, where that is not the page's own and its container is in another renderer.
         pub other: Option<Navigable>,
+        /// The person followed a link to it, whose address another than the page's author may have written.
+        pub is_of_link: bool,
     }
 }
 

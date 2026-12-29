@@ -33,6 +33,7 @@ names=(
   wire_timing
   wire_websocket
   wire_worker_policies
+  wire_workers_kept
 )
 for name in "${names[@]}"; do
   said="$(timeout 600 node "testing/${name}_native.mjs" --chrome "$chrome" --host "$host" 2>&1)" && { echo "PASS $name"; continue; }

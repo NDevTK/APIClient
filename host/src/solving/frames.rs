@@ -305,13 +305,15 @@ impl Container<'_> {
             status_text: b"OK".to_vec(),
             computed_type: computed_type(&headers, &body),
             headers,
-            url_list: vec![asked.address.clone()],
+            url_list: [asked.address.clone()].into(),
             body,
             stream: None,
             tainting: "basic",
             referrer: request_referrer(by.url(), policy, &asked.address)
                 .filter(|_| !matches!(by.origin(), Origin::Opaque(_))),
             violates: Box::default(),
+            sent_on: Box::default(),
+            came_back: None,
             is_posted: false,
             is_for_own_site: false,
             timing: crate::fetch_timing::FetchTiming::now(),
@@ -410,6 +412,7 @@ impl Container<'_> {
             policies,
             permissions,
             opener_policy,
+            sent_on: Box::default(),
             // None in another renderer is, without a word of the page's for it.
             is_isolated: false,
             record: DocumentRecord {

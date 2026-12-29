@@ -15,7 +15,7 @@
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, web};
 use crate::tree::is_connected;
-use crate::{exception, imports, platform, sheets, window};
+use crate::{css, exception, imports, platform, sheets, window};
 use renderer_base::Text;
 use renderer_css::block::Block;
 use renderer_css::rule_text::{self, Written};
@@ -1495,14 +1495,20 @@ pub struct Adopted {
     array: Option<Ref<Object>>,
     elements: Vec<Value>,
     pub sheets: Vec<Ref<Object>>,
+    /// The properties that a script registered: see `css::registered`.
+    pub registered: Vec<Value>,
 }
 
 impl Adopted {
     pub fn of(store: &Store, mem: &Mem, scope: Ref<Node>) -> Adopted {
+        let registered = css::registered(store, mem, scope);
         let key = platform::own_name(store, "adoptedStyleSheets");
         let array = property::kept(store, mem, scope, key).and_then(Value::as_object);
         let Some(array) = array else {
-            return Adopted::default();
+            return Adopted {
+                registered,
+                ..Adopted::default()
+            };
         };
         let elements: Vec<Value> = elements(mem, array).collect();
         // What is no sheet made by a script is left out.
@@ -1514,6 +1520,7 @@ impl Adopted {
             array: Some(array),
             sheets: sheets.filter(is_one).collect(),
             elements,
+            registered,
         }
     }
 

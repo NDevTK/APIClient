@@ -432,6 +432,7 @@ fn go(s: &mut Step<'_, '_>, this: Ref<Node>, event: Ref<Object>) -> Next {
         aim.download.get_or_insert_default();
     }
     let is_persons = event::flags(s.mem, event) & event::flag::TRUSTED != 0;
+    aim.is_of_link = is_persons;
     history::follow(s, to, aim, (Value::object(this), is_persons))
 }
 
@@ -474,6 +475,7 @@ pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
         download: get(r, "download"),
         other: 0,
         is_of_form: false,
+        is_of_link: false,
         sandbox: None,
     }
 }

@@ -529,6 +529,8 @@ pub struct Aim {
     pub other: u32,
     /// HTML §4.10.22.3 Form submission algorithm: a form is submitted by it.
     pub is_of_form: bool,
+    /// The person followed a link by it.
+    pub is_of_link: bool,
     /// What the container that sent its frame there forbade the document then, where one did.
     pub sandbox: Option<Flags>,
 }
@@ -545,6 +547,7 @@ impl Aim {
             Value::number(self.other.into()),
             Value::int(self.stands as i32),
             Value::boolean(self.is_of_form),
+            Value::boolean(self.is_of_link),
             self.sandbox
                 .map_or(Value::NULL, |of| Value::number(u32::from(of).into())),
         ];
@@ -576,18 +579,19 @@ impl Aim {
                 1 => Disposition::Behind,
                 _ => Disposition::Window,
             },
-            popup: cells.get(mem, 9).map(|_| {
+            popup: cells.get(mem, 10).map(|_| {
                 let side = |i| at(i).as_number().expect("a side of a window");
                 Bounds {
-                    at: [9, 10].map(|i| side(i) as i32),
-                    size: [11, 12].map(|i| side(i) as u32),
+                    at: [10, 11].map(|i| side(i) as i32),
+                    size: [12, 13].map(|i| side(i) as u32),
                 }
             }),
             policy: text(at(3)),
             download: Some(at(4)).filter(|v| *v != Value::NULL).map(text),
             other: at(5).as_number().expect("the number of a window") as u32,
             is_of_form: at(7) == Value::TRUE,
-            sandbox: at(8).as_number().map(|of| Flags::held(of as u32)),
+            is_of_link: at(8) == Value::TRUE,
+            sandbox: at(9).as_number().map(|of| Flags::held(of as u32)),
         };
         referrer::of_aim(mem, r, aim)
     }

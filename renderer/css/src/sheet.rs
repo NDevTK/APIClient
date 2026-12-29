@@ -5,7 +5,6 @@
 //! fonts' descriptors with the fonts. Absence shows as: a `@font-face` without a `src` is kept.
 
 use crate::block::{Declaration, Of, ValueReader};
-use crate::compute::{Context, Environment};
 use crate::counter_style::CounterStyle;
 use crate::keywords;
 use crate::media::Media;
@@ -287,26 +286,34 @@ fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
                 "false" => false,
                 _ => return None,
             };
-            let mut initial = descriptor("initial-value");
-            if !syntax.is_any() {
-                let environment = Environment::default();
-                let context = Context::outside(&environment);
-                let said = initial?;
-                if !syntax.is_independent(store, &said) {
-                    return None;
-                }
-                initial = Some(syntax.computed(store, &context, &said)?);
-            }
-            Some(Registered {
-                name: *name,
-                syntax,
-                inherits,
-                initial: initial.map(Arc::new),
-            })
+            let initial = descriptor("initial-value");
+            Registered::new(store, (*name, syntax, inherits), initial).ok()
         };
         if let Some(read) = read() {
             registered.push(read);
             *says = Some(registered.len() as u32 - 1);
+        }
+    }
+}
+
+impl Sheet {
+    /// One that registers a property and says nothing else, as a script does.
+    pub fn of_property(of: Registered) -> Sheet {
+        let rule = Rule {
+            kind: RuleKind::Property(of.name, Some(0)),
+            around: u32::MAX,
+            behind: 1,
+            declarations: 0..0,
+            descriptors: 0..0,
+            important: false,
+            place: 0..0,
+            block: 0..0,
+            is_closed: true,
+        };
+        Sheet {
+            rules: vec![rule],
+            registered: vec![of],
+            ..Sheet::default()
         }
     }
 }

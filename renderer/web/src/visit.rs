@@ -10,6 +10,7 @@ use crate::editing::composition::{self, Composes};
 use crate::editing::{clipboard, clipboard_promise, text_finder};
 use crate::file_chooser;
 use crate::frames::{self, Frame};
+use crate::fullscreen;
 use crate::history::{self, Steps};
 use crate::kept;
 use crate::keys;
@@ -259,6 +260,8 @@ pub struct Window {
     pub is_hidden: bool,
     /// HTML §7.2.2.5 "Script access to browser interface elements": it has no bars.
     pub is_popup: bool,
+    /// mediaqueries-5 §5.7 "display-mode": it has the whole screen, by the page or by the person.
+    pub is_full: bool,
 }
 
 /// What the person said when a site asked them for something.
@@ -332,6 +335,7 @@ impl Default for Window {
             owner: Framing::NONE,
             is_hidden: false,
             is_popup: false,
+            is_full: false,
         }
     }
 }
@@ -538,6 +542,8 @@ pub enum Happened {
     HadKey(u32),
     /// The page came to the `Changed::Pings` of this number.
     HadPing(u32),
+    /// An element of the document asks for the screen behind an act of the person, or the document gives it back. `Changed::Fills` is the answer.
+    Fills(bool),
     /// No listener held back this turn of the wheel, by its `Pointer::number`, which came with Ctrl: nothing in the page goes by it.
     LeavesWheel(u32),
     /// The document of a frame has all that the pointer does until its last button is up, or no more than what is over it.
@@ -680,6 +686,16 @@ pub enum Changed<'a> {
     Pings {
         window: u32,
         number: u32,
+    },
+    /// The document in this window has the screen that `Happened::Fills` asked for, or has it no more, or did not get it.
+    Fills {
+        window: u32,
+        is_on: bool,
+    },
+    /// The same of what another renderer shows in this window, whose container is here.
+    FrameFills {
+        window: u32,
+        is_on: bool,
     },
     /// They chose this in the menu that `Happened::Menu` had last.
     Menu(context_menu::Choice),
@@ -944,6 +960,14 @@ pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<
                 let given = [Value::number(number.into())];
                 tasks::queue_of_person(interpreter, mem, web(interpreter.store).had_ping, given);
             })
+        }
+        Changed::Fills { window, is_on } => {
+            at_root(interpreter, mem, window, |interpreter, mem| {
+                fullscreen::is_answered(interpreter, mem, is_on);
+            })
+        }
+        Changed::FrameFills { window, is_on } => {
+            fullscreen::frame_fills(interpreter, mem, window, is_on);
         }
         Changed::Menu(choice) => context_menu::queue(interpreter, mem, choice),
         Changed::Window(window, sizes) => at_root(interpreter, mem, window, |interpreter, mem| {

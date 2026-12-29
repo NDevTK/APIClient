@@ -24,15 +24,46 @@ pub struct Stands {
     pub is_initial: bool,
 }
 
+/// A response of a navigation that sent it on, in their order: its own origin, and the policy that it stated.
+#[derive(Clone, Debug)]
+pub struct SentOn {
+    pub origin: Origin,
+    pub policy: Policy,
+}
+
 /// §7.3.1.7 "The rules for choosing a navigable": whether a document of this origin in the page opens windows as if by `noopener`, by which none of
 /// what it opens is among the windows that reach the page.
 pub fn opens_alone(page: &Stands, origin: &Origin) -> bool {
     page.policy == Policy::SameOrigin && page.origin != *origin
 }
 
-/// §7.1.3.2 "check if COOP values require a browsing context group switch": whether a tab that goes from one document to another leaves the tabs
-/// that it was opened from or that it opened.
-pub fn parts(from: &Stands, (to, origin): (Policy, &Origin)) -> bool {
+/// §7.1.3.2 "enforce a response's opener policy", for each response on the way and for that of the document: whether a tab that goes from one
+/// document to another leaves the tabs that it was opened from or that it opened. `is_walled`: `isolation` keeps the new one from what stood there, or
+/// from what stands in one of these.
+pub fn parts(
+    from: &Stands,
+    way: &[SentOn],
+    (to, origin): (Policy, &Origin),
+    is_walled: bool,
+) -> bool {
+    if is_walled {
+        return true;
+    }
+    let way = way.iter().map(|of| (of.policy, &of.origin));
+    let mut from = from.clone();
+    way.chain([(to, origin)]).any(|(policy, origin)| {
+        let is_initial = from.is_initial;
+        let next = Stands {
+            policy,
+            origin: origin.clone(),
+            is_initial,
+        };
+        switches(&std::mem::replace(&mut from, next), (policy, origin))
+    })
+}
+
+/// §7.1.3.2 "check if COOP values require a browsing context group switch".
+fn switches(from: &Stands, (to, origin): (Policy, &Origin)) -> bool {
     use Policy::{NoopenerAllowPopups, SameOriginAllowPopups, UnsafeNone};
     let from_pops_up = matches!(from.policy, SameOriginAllowPopups | NoopenerAllowPopups);
     if from.is_initial && to == NoopenerAllowPopups {
@@ -48,10 +79,6 @@ pub fn parts(from: &Stands, (to, origin): (Policy, &Origin)) -> bool {
 /// The policy of a document of this response and origin: §7.1.3.1 "obtain an opener policy". Nobody who has none has a hold on the window of one
 /// with another than the first: no message is posted to it, and its window has no name, whatever one it was opened with (asked of Chrome 159, with
 /// each of the values, as a header that only reports, with a parameter and twice).
-///
-/// Residual. Not covered: the policy of a redirect on the way, which parts the two as well. The next diff builds: the headers of each
-/// response of a navigation in its outcome. Absence shows as: a finding by a message or a window's name on a page that is reached through
-/// such a redirect, and that does nothing in Chrome.
 pub fn stated(headers: &[Header], origin: &Origin) -> Policy {
     let policy = get(headers, "Cross-Origin-Opener-Policy").unwrap_or_default();
     // RFC 9651 §3.3 Items: a token, which may have parameters behind it.
@@ -86,7 +113,7 @@ mod tests {
                 origin: origin("a.test"),
                 is_initial,
             };
-            parts(&from, (to, &origin(host)))
+            parts(&from, &[], (to, &origin(host)), false)
         };
         for is_initial in [true, false] {
             assert!(!goes(is_initial, UnsafeNone, UnsafeNone, "b.test"));
@@ -109,6 +136,32 @@ mod tests {
             );
             assert_eq!(is_alone, is_initial);
         }
+    }
+
+    #[test]
+    fn a_redirect_on_the_way_parts_them_too() {
+        use Policy::{SameOrigin, UnsafeNone};
+        let origin = Origin::Tuple {
+            scheme: "https".to_owned(),
+            host: "a.test".to_owned(),
+            port: None,
+        };
+        let goes = |policy, by: Policy, to| {
+            let from = Stands {
+                policy,
+                origin: origin.clone(),
+                is_initial: true,
+            };
+            let way = SentOn {
+                origin: origin.clone(),
+                policy: by,
+            };
+            parts(&from, &[way], (to, &origin), false)
+        };
+        assert!(!goes(UnsafeNone, UnsafeNone, UnsafeNone));
+        assert!(goes(UnsafeNone, SameOrigin, UnsafeNone));
+        assert!(goes(SameOrigin, UnsafeNone, SameOrigin));
+        assert!(!goes(SameOrigin, SameOrigin, SameOrigin));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 use apiclient_messages::windows::{From, Navigable, Post, To};
 
 use super::Session;
+use crate::isolation::Wall;
 use crate::service_workers::{At, Client};
 use crate::solving::{PageId, Root};
 
@@ -12,7 +13,13 @@ impl Session {
     /// A page posts a message.
     pub(super) fn posts(&mut self, page: PageId, post: Post) {
         match &post.to {
-            To::Window { .. } | To::Port { .. } => self.solving.posts(page, post),
+            To::Window { .. } | To::Port { .. } => {
+                let wall = Wall {
+                    popups: self.popups(),
+                    isolation: &self.zone.isolation,
+                };
+                self.solving.posts(page, post, &wall);
+            }
             To::Worker { from, worker } => {
                 let to = self.worker_hears((page, *from), *worker);
                 self.solving

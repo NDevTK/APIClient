@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- person move 5 5;
+  down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a;
+  down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a;
+  down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a; down a; up a -->
+<style>
+body { margin: 8px; font: 10px/1 Ahem }
+#one { width: 100px; height: 50px; padding: 3px; margin: 4px; border: 2px solid red; transform: translate(5px); max-width: 90px; min-height: 40px; background: green }
+</style>
+<div id="one">one<span id="in">in</span></div>
+<div id="host"></div>
+<dialog id="dialog">dialog</dialog>
+<div id="popover" popover>popover</div>
+<iframe id="near" srcdoc="<p id=p>near"></iframe>
+<iframe id="allowed" allow="fullscreen" srcdoc="<p id=p>allowed"></iframe>
+<iframe id="denied" allow="fullscreen 'none'" srcdoc="<p id=p>denied"></iframe>
+<iframe id="blank"></iframe>
+<svg id="svg"><g id="g"></g></svg>
+<math id="math"><mi id="mi">x</mi></math>
+<img id="img"><video id="video"></video>
+<script>/*print*/
+const shadow = host.attachShadow({ mode: "open" }); shadow.innerHTML = "<p id=deep>deep";
+const frames_ = [near, allowed, denied, blank];
+const name = node => !node ? String(node) : node.nodeType === 9 ? "document" + (node === document ? "" : " of " + node.defaultView?.frameElement?.id) : node.id || node.localName;
+const at = () => [name(document.fullscreenElement), document.fullscreen, document.webkitIsFullScreen, name(document.webkitFullscreenElement), name(document.webkitCurrentFullScreenElement), "shadow", name(shadow.fullscreenElement),
+  "matches", [...document.querySelectorAll(":fullscreen")].map(name), [...document.querySelectorAll(":-webkit-full-screen")].map(name)].join(" ");
+const around = () => print("  around", [...document.querySelectorAll(":-webkit-full-screen-ancestor")].map(name).join());
+const hears = target => { for (const kind of ["fullscreenchange", "fullscreenerror", "webkitfullscreenchange", "webkitfullscreenerror"]) {
+  target.addEventListener(kind, event => print("  ", event.type, name(event.target), name(event.currentTarget), event.bubbles, event.cancelable, event.composed, event.constructor.name, event.eventPhase, at()), true); } };
+hears(document);
+addEventListener("load", () => frames_.forEach(frame => hears(frame.contentDocument)));
+document.onfullscreenchange = event => print("   onfullscreenchange");
+one.onfullscreenchange = event => print("   one's onfullscreenchange");
+document.onwebkitfullscreenchange = event => print("   onwebkitfullscreenchange");
+const told = (what, promise) => { print(what, String(promise)); promise?.then(value => print("  done", what, value, at()), error => print("  failed", what, error.name, error.message)); };
+const goes = (element, how = "requestFullscreen", ...given) => { try { told(`${name(element)}.${how}`, element[how](...given)); } catch (error) { print("threw", how, error.name, error.message); } };
+const leaves = (of = document, how = "exitFullscreen") => { try { told(`${name(of)}.${how}`, of[how]()); } catch (error) { print("threw", how, error.name, error.message); } };
+const style = (element, pseudo) => { const of = getComputedStyle(element, pseudo); return ["position", "inset", "margin", "boxSizing", "minWidth", "maxWidth", "minHeight", "maxHeight", "padding", "border", "transform", "objectFit", "background", "overflow", "display"].map(of_ => of[of_]).join("; "); };
+const active = () => print("  active", navigator.userActivation.isActive);
+const steps = [
+  () => { print("enabled", document.fullscreenEnabled, document.webkitFullscreenEnabled, frames_.map(of => of.contentDocument.fullscreenEnabled).join()); goes(document.createElement("p")); goes(dialog); goes(g); goes(mi); goes(one, "requestFullscreen", { navigationUI: "x" }); },
+  () => { goes(one); active(); setTimeout(() => goes(one), 300); },
+  () => { print("in one", at()); print(style(one)); around(); print(style(one, "::backdrop")); print(style(document.documentElement)); goes(one); },
+  () => { goes(document.querySelector("#in")); },
+  () => { print("in in", at()); around(); print(style(document.querySelector("#in"))); leaves(); },
+  () => { print("back in one", at()); leaves(); },
+  () => { print("out", at()); leaves(); print(style(one)); },
+  () => { goes(one, "webkitRequestFullscreen"); },
+  () => { print("in one", at()); leaves(document, "webkitExitFullscreen"); },
+  () => { goes(one, "webkitRequestFullScreen", 1); },
+  () => { leaves(document, "webkitCancelFullScreen"); },
+  () => { popover.showPopover(); goes(popover); popover.hidePopover(); },
+  () => { goes(shadow.querySelector("p")); },
+  () => { print("in deep", at()); around(); one.showPopover?.call(popover); print("popover over it"); popover.hidePopover(); try { dialog.showModal(); print("modal", at()); } catch (error) { print(error.name); } dialog.close(); leaves(); },
+  () => { const frame = near.contentDocument; goes(frame.querySelector("p")); },
+  () => { print("near", at(), name(near.contentDocument.fullscreenElement)); around(); print(style(near)); leaves(near.contentDocument); },
+  () => { print("out", at()); goes(allowed); },
+  () => { goes(allowed.contentDocument.querySelector("p")); },
+  () => { print("both", at(), name(allowed.contentDocument.fullscreenElement)); leaves(allowed.contentDocument); },
+  () => { print("frame alone", at(), name(allowed.contentDocument.fullscreenElement)); leaves(); },
+  () => { goes(denied.contentDocument.querySelector("p")); },
+  () => { goes(document.documentElement); },
+  () => { print("root", at()); print(style(document.documentElement)); print(style(document.documentElement, "::backdrop")); one.remove(); goes(document.body); },
+  () => { print("body", at()); print(style(document.body)); document.documentElement.append(document.body); print("moved", at()); },
+  () => { print("then", at()); document.fullscreenElement ? leaves() : print("none"); },
+  () => { goes(svg); },
+  () => { print("svg", at()); print(style(svg)); svg.remove(); print("gone", at()); },
+  () => { print("then", at()); goes(img); },
+  () => { print(style(img)); leaves(); },
+  () => { print(video.webkitSupportsFullscreen, video.webkitDisplayingFullscreen, typeof video.webkitEnterFullscreen, typeof video.webkitExitFullscreen, typeof video.webkitEnterFullScreen); goes(video); },
+  () => { print(style(video), video.webkitDisplayingFullscreen); leaves(); },
+  () => { goes(near); near.remove(); },
+];
+let step = 0;
+addEventListener("keydown", event => { print("step", step); steps[step++]?.(); });
+</script>

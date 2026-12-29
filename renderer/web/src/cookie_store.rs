@@ -247,7 +247,7 @@ fn reads(s: &mut Step<'_, '_>, is_one: bool) -> Next {
     let mut all = cookie::listed(store, s.interpreter, s.mem, whole);
     if name != Value::HOLE {
         let name = trimmed(s, name);
-        let name = store.intern(text::whole(store, s.mem, name));
+        let name = text::name(store, s.mem, name);
         all.retain(|row| row.name == Value::name(name.0));
     }
     if is_one {

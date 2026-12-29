@@ -307,6 +307,28 @@ impl Windows {
         id.map(|id| self.outermost(id))
     }
 
+    /// Whether two tabs are in one group.
+    pub fn is_beside(&self, one: Id, other: Id) -> bool {
+        one != other && self.all[&one].group == self.all[&other].group
+    }
+
+    /// The pages whose documents this window shows and those around it, where it is in another tab than the one that the page speaks from.
+    pub fn across(&self, page: PageId, (from, to): (Navigable, Navigable)) -> Vec<PageId> {
+        let own = self.at(page, from);
+        let own = own.filter(|id| self.all[id].shown == Some(page));
+        let own = own.map(|id| self.outermost(id));
+        let to = self.at(page, to);
+        let to = to.filter(|id| Some(self.outermost(*id)) != own);
+        let way = to.into_iter().flat_map(|id| self.way(id));
+        way.filter_map(|id| self.all[&id].shown).collect()
+    }
+
+    /// The pages that have a document in this tab.
+    pub fn pages_in(&self, tab: Id) -> BTreeSet<PageId> {
+        let all = self.below(tab).into_iter();
+        all.filter_map(|id| self.all[&id].shown).collect()
+    }
+
     /// Whether the window is not closed.
     pub fn is_there(&self, id: Id) -> bool {
         self.all.contains_key(&id)
@@ -752,6 +774,12 @@ impl Windows {
     pub fn is_opened_by(&self, tab: Id, page: PageId) -> bool {
         let opener = self.all.get(&tab).and_then(|of| of.opener);
         opener.is_some_and(|opener| self.all[&opener].shown == Some(page))
+    }
+
+    /// The page that has the document which opened the window of this tab, where that is not to forget it.
+    pub fn opener(&self, tab: Id) -> Option<PageId> {
+        let opener = self.all.get(&tab)?.opener?;
+        self.all.get(&opener)?.shown
     }
 
     /// Whether a page opened the window of this tab, and it was not told to forget that.

@@ -109,6 +109,7 @@ impl Session {
                 popup: None,
                 policy: Str::new("")?,
                 download: None,
+                is_of_link: false,
                 other: Some(self.solving.window_at(root)?),
             })
         });

@@ -1,0 +1,196 @@
+# Google Chrome for Testing 159.0.8154.112
+step 0
+enabled true true true,true,false,true
+p.requestFullscreen [object Promise]
+dialog.requestFullscreen [object Promise]
+g.requestFullscreen [object Promise]
+mi.requestFullscreen [object Promise]
+one.requestFullscreen [object Promise]
+  failed p.requestFullscreen TypeError Element is not connected
+  failed dialog.requestFullscreen TypeError Dialog elements are invalid
+  failed g.requestFullscreen TypeError Element is not an HTML or SVG element
+  failed mi.requestFullscreen TypeError Element is not an HTML or SVG element
+  failed one.requestFullscreen TypeError Failed to execute 'requestFullscreen' on 'Element': Failed to read the 'navigationUI' property from 'FullscreenOptions': The provided value 'x' is not a valid enum value of type FullscreenNavigationUI.
+   fullscreenerror document document true false true Event 2 null false false null null shadow null matches  
+   fullscreenerror dialog document true false true Event 1 null false false null null shadow null matches  
+   fullscreenerror g document true false true Event 1 null false false null null shadow null matches  
+   fullscreenerror mi document true false true Event 1 null false false null null shadow null matches  
+step 1
+one.requestFullscreen [object Promise]
+  active false
+  done one.requestFullscreen undefined one true true one one shadow null matches one one
+   fullscreenchange one document true false true Event 1 one true true one one shadow null matches one one
+   one's onfullscreenchange
+   onfullscreenchange
+one.requestFullscreen [object Promise]
+  failed one.requestFullscreen TypeError Permissions check failed
+   fullscreenerror one document true false true Event 1 one true true one one shadow null matches one one
+step 2
+in one one true true one one shadow null matches one one
+fixed; 0px; 0px; border-box; 0px; none; 0px; none; 3px; 2px solid rgb(255, 0, 0); none; contain; rgb(0, 128, 0) none repeat scroll 0% 0% / auto padding-box border-box; visible; block
+  around html,body
+fixed; 0px; 0px; content-box; 0px; none; 0px; none; 0px; 0px none rgb(0, 0, 0); none; fill; rgb(0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box; visible; block
+static; auto; 0px; content-box; 0px; none; 0px; none; 0px; 0px none rgb(0, 0, 0); none; fill; rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box; hidden; block
+one.requestFullscreen [object Promise]
+  done one.requestFullscreen undefined one true true one one shadow null matches one one
+step 3
+in.requestFullscreen [object Promise]
+  done in.requestFullscreen undefined in true true in in shadow null matches one,in one,in
+   fullscreenchange in document true false true Event 1 in true true in in shadow null matches one,in one,in
+   one's onfullscreenchange
+   onfullscreenchange
+step 4
+in in in true true in in shadow null matches one,in one,in
+  around html,body,one
+fixed; 0px; 0px; border-box; 0px; none; 0px; none; 0px; 0px none rgb(0, 0, 0); none; contain; rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box; visible; block
+document.exitFullscreen [object Promise]
+  done document.exitFullscreen undefined one true true one one shadow null matches one one
+   fullscreenchange in document true false true Event 1 one true true one one shadow null matches one one
+   one's onfullscreenchange
+   onfullscreenchange
+step 5
+back in one one true true one one shadow null matches one one
+document.exitFullscreen [object Promise]
+  done document.exitFullscreen undefined null false false null null shadow null matches  
+   fullscreenchange one document true false true Event 1 null false false null null shadow null matches  
+   one's onfullscreenchange
+   onfullscreenchange
+step 6
+out null false false null null shadow null matches  
+document.exitFullscreen [object Promise]
+static; auto; 4px; content-box; 0px; 90px; 40px; none; 3px; 2px solid rgb(255, 0, 0); matrix(1, 0, 0, 1, 5, 0); fill; rgb(0, 128, 0) none repeat scroll 0% 0% / auto padding-box border-box; visible; block
+  failed document.exitFullscreen TypeError Failed to execute 'exitFullscreen' on 'Document': Document not active
+step 7
+one.webkitRequestFullscreen undefined
+   webkitfullscreenchange one document true false true Event 1 one true true one one shadow null matches one one
+   onwebkitfullscreenchange
+step 8
+in one one true true one one shadow null matches one one
+document.webkitExitFullscreen undefined
+   webkitfullscreenchange one document true false true Event 1 null false false null null shadow null matches  
+   onwebkitfullscreenchange
+step 9
+threw webkitRequestFullScreen TypeError Failed to execute 'webkitRequestFullScreen' on 'Element': The provided value is not of type 'FullscreenOptions'.
+step 10
+document.webkitCancelFullScreen undefined
+step 11
+popover.requestFullscreen [object Promise]
+  failed popover.requestFullscreen TypeError The element is already open as a Popover, and therefore cannot be opened via the fullscreen API.
+   fullscreenerror popover document true false true Event 1 null false false null null shadow null matches  
+step 12
+deep.requestFullscreen [object Promise]
+  done deep.requestFullscreen undefined host true true host host shadow deep matches  
+   fullscreenchange host document true false true Event 1 host true true host host shadow deep matches  
+   onfullscreenchange
+step 13
+in deep host true true host host shadow deep matches  
+  around html,body,host
+popover over it
+modal host true true host host shadow deep matches  
+document.exitFullscreen [object Promise]
+  done document.exitFullscreen undefined null false false null null shadow null matches  
+   fullscreenchange host document true false true Event 1 null false false null null shadow null matches  
+   onfullscreenchange
+step 14
+p.requestFullscreen [object Promise]
+  done p.requestFullscreen undefined near true true near near shadow null matches near near
+   fullscreenchange near document true false true Event 1 near true true near near shadow null matches near near
+   onfullscreenchange
+   fullscreenchange p document of near true false true Event 1 near true true near near shadow null matches near near
+step 15
+near near true true near near shadow null matches near near p
+  around html,body,near
+fixed; 0px; 0px; border-box; 0px; none; 0px; none; 0px; 0px none rgb(0, 0, 0); none; contain; rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box; clip; block
+document of near.exitFullscreen [object Promise]
+  done document of near.exitFullscreen undefined null false false null null shadow null matches  
+   fullscreenchange near document true false true Event 1 null false false null null shadow null matches  
+   onfullscreenchange
+   fullscreenchange p document of near true false true Event 1 null false false null null shadow null matches  
+step 16
+out null false false null null shadow null matches  
+allowed.requestFullscreen [object Promise]
+  done allowed.requestFullscreen undefined allowed true true allowed allowed shadow null matches allowed allowed
+   fullscreenchange allowed document true false true Event 1 allowed true true allowed allowed shadow null matches allowed allowed
+   onfullscreenchange
+step 17
+p.requestFullscreen [object Promise]
+  done p.requestFullscreen undefined allowed true true allowed allowed shadow null matches allowed allowed
+   fullscreenchange p document of allowed true false true Event 1 allowed true true allowed allowed shadow null matches allowed allowed
+step 18
+both allowed true true allowed allowed shadow null matches allowed allowed p
+document of allowed.exitFullscreen [object Promise]
+  done document of allowed.exitFullscreen undefined allowed true true allowed allowed shadow null matches allowed allowed
+   fullscreenchange p document of allowed true false true Event 1 allowed true true allowed allowed shadow null matches allowed allowed
+step 19
+frame alone allowed true true allowed allowed shadow null matches allowed allowed null
+document.exitFullscreen [object Promise]
+  done document.exitFullscreen undefined null false false null null shadow null matches  
+   fullscreenchange allowed document true false true Event 1 null false false null null shadow null matches  
+   onfullscreenchange
+step 20
+p.requestFullscreen [object Promise]
+  failed p.requestFullscreen TypeError Disallowed by permissions policy
+   fullscreenerror p document of denied true false true Event 1 null false false null null shadow null matches  
+step 21
+html.requestFullscreen [object Promise]
+  done html.requestFullscreen undefined html true true html html shadow null matches html html
+   fullscreenchange html document true false true Event 1 html true true html html shadow null matches html html
+   onfullscreenchange
+step 22
+root html true true html html shadow null matches html html
+static; auto; 0px; content-box; 0px; none; 0px; none; 0px; 0px none rgb(0, 0, 0); none; fill; rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box; visible; block
+absolute; auto; 0px; content-box; 0px; none; 0px; none; 0px; 0px none rgb(0, 0, 0); none; fill; rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box; visible; block
+body.requestFullscreen [object Promise]
+  done body.requestFullscreen undefined body true true body body shadow null matches html,body html,body
+   fullscreenchange body document true false true Event 1 body true true body body shadow null matches html,body html,body
+   onfullscreenchange
+step 23
+body body true true body body shadow null matches html,body html,body
+fixed; 0px; 0px; border-box; 0px; none; 0px; none; 0px; 0px none rgb(0, 0, 0); none; contain; rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box; visible; block
+moved html true true html html shadow null matches html html
+   fullscreenchange body document true false true Event 1 null false false null null shadow null matches  
+   onfullscreenchange
+   fullscreenchange html document true false true Event 1 null false false null null shadow null matches  
+   onfullscreenchange
+step 24
+then null false false null null shadow null matches  
+none
+step 25
+svg.requestFullscreen [object Promise]
+  done svg.requestFullscreen undefined svg true true svg svg shadow null matches svg svg
+   fullscreenchange svg document true false true Event 1 svg true true svg svg shadow null matches svg svg
+   onfullscreenchange
+step 26
+svg svg true true svg svg shadow null matches svg svg
+fixed; 0px; 0px; border-box; 0px; none; 0px; none; 0px; 0px none rgb(0, 0, 0); none; contain; rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box; hidden; block
+gone null false false null null shadow null matches  
+   fullscreenchange document document true false true Event 2 null false false null null shadow null matches  
+   onfullscreenchange
+step 27
+then null false false null null shadow null matches  
+img.requestFullscreen [object Promise]
+  done img.requestFullscreen undefined img true true img img shadow null matches img img
+   fullscreenchange img document true false true Event 1 img true true img img shadow null matches img img
+   onfullscreenchange
+step 28
+fixed; 0px; 0px; border-box; 0px; none; 0px; none; 0px; 0px none rgb(0, 0, 0); none; contain; rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box; clip; block
+document.exitFullscreen [object Promise]
+  done document.exitFullscreen undefined null false false null null shadow null matches  
+   fullscreenchange img document true false true Event 1 null false false null null shadow null matches  
+   onfullscreenchange
+step 29
+undefined undefined undefined undefined undefined
+video.requestFullscreen [object Promise]
+  done video.requestFullscreen undefined video true true video video shadow null matches video video
+   fullscreenchange video document true false true Event 1 video true true video video shadow null matches video video
+   onfullscreenchange
+step 30
+fixed; 0px; 0px; border-box; 0px; none; 0px; none; 0px; 0px none rgb(0, 0, 0); none; contain; rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box; clip; block undefined
+document.exitFullscreen [object Promise]
+  done document.exitFullscreen undefined null false false null null shadow null matches  
+   fullscreenchange video document true false true Event 1 null false false null null shadow null matches  
+   onfullscreenchange
+step 31
+near.requestFullscreen [object Promise]
+  failed near.requestFullscreen TypeError Element is not connected
+   fullscreenerror document document true false true Event 2 null false false null null shadow null matches  

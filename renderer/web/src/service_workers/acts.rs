@@ -151,9 +151,8 @@ fn begins(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Container>, r
             let all = all.into_iter().map(|of| object_of(interpreter, mem, of));
             let all = Vec::from_iter(all);
             let all = List::default().extend(mem, all);
-            let array = interpreter.array(mem, all);
-            interpreter.restrict(mem, array.as_object().expect("just made"), true);
-            array
+            // Chrome 159 freezes none.
+            interpreter.array(mem, all)
         }
         _ if mem.get(r).known == Known::Apart as u16 => {
             return came(interpreter, mem, row, &Done::Apart);

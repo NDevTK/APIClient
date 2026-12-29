@@ -103,20 +103,16 @@ pub fn tree_of(mem: &Mem, r: Ref<Node>) -> Option<Ref<Node>> {
     mem.get(root).is(Class::ShadowRoot).then_some(root)
 }
 
+/// The nearest "shadow-including ancestor".
+pub fn above(mem: &Mem, r: Ref<Node>) -> Option<Ref<Node>> {
+    let of = mem.get(r);
+    let host = || of.is(Class::ShadowRoot).then(|| of.host());
+    of.parent().some().or_else(host)
+}
+
 /// Whether a node is a "shadow-including inclusive ancestor" of another.
 pub fn includes(mem: &Mem, ancestor: Ref<Node>, r: Ref<Node>) -> bool {
-    let mut at = r;
-    loop {
-        if at == ancestor {
-            return true;
-        }
-        let of = mem.get(at);
-        at = match of.parent().some() {
-            Some(parent) => parent,
-            None if of.is(Class::ShadowRoot) => of.host(),
-            None => return false,
-        };
-    }
+    std::iter::successors(Some(r), |r| above(mem, *r)).any(|r| r == ancestor)
 }
 
 /// DOM §4.8 "retarget" a node against another, or against an object that is no node.
@@ -150,7 +146,7 @@ fn named(store: &Store, mem: &Mem, r: Ref<Node>, attribute: Name) -> Name {
 fn name_of(store: &Store, mem: &Mem, value: Value) -> Name {
     match value.as_name() {
         Some(name) => Name(name),
-        None => store.intern(text::whole(store, mem, value)),
+        None => text::name(store, mem, value),
     }
 }
 

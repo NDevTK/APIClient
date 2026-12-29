@@ -2,7 +2,7 @@
 //! origin, which the host takes from its own record of the document.
 
 use crate::field::choice;
-use crate::fonts::{File, Font, Question};
+use crate::fonts::{File, Font, Question, Shared as SharedFont};
 use crate::picture::{Frame, Wanted};
 use crate::requests::{
     Cache, Client, Credentials, Destination, End, Filter, FrameOf, Mode, Policy, Redirect, Request,
@@ -111,11 +111,10 @@ choice! {
             ask: u32,
             font: Option<Font>,
         } = 9,
-        /// The next bytes of a font file that was asked for, and whether they are its last. One that is there no more has none.
+        /// The bytes of a font file that was asked for, which come beside this. One that is there no more has none.
         FontBytes {
             file: File,
-            bytes: Bytes<{ ToRenderer::BODY }>,
-            last: bool,
+            bytes: Option<SharedFont>,
         } = 10,
         /// The window shows this frame, and this part of the page is to be drawn from now on. Where that is nothing, it shows none of the frames so
         /// far any more.
