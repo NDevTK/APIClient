@@ -765,6 +765,14 @@ impl Maker {
         }
     }
 
+    /// The declarations of the element's attribute `style`.
+    pub(crate) fn own_block(&mut self, subject: &Subject<'_>) -> Option<Arc<Block>> {
+        let Subject { of, element, .. } = *subject;
+        let own = style_of(of.store, of.mem, element)?;
+        let own = of.elements.exact_style(element).unwrap_or(own);
+        Some(self.block(of.store, own, of.quirks))
+    }
+
     /// The same with some declarations over all others.
     pub(crate) fn made_over(
         &mut self,
@@ -785,9 +793,7 @@ impl Maker {
         let hints = hints(store, mem, element);
         let hints =
             (!hints.is_empty()).then(|| self.block(store, Text::from(hints.as_str()), false));
-        let own = style_of(store, mem, element)
-            .map(|text| of.elements.exact_style(element).unwrap_or(text));
-        let own = own.map(|text| self.block(store, text, of.quirks));
+        let own = self.own_block(subject);
         let is_svg = |r: Ref<Node>| mem.get(r).name().space() == Space::Svg;
         let parent = mem.get(element).parent().some();
         let parent = parent.filter(|r| mem.get(*r).is_a(Kind::Element));
@@ -925,7 +931,7 @@ fn held(rules: &Scopes, found: &[Found]) -> Vec<Arc<RuleSet>> {
     all
 }
 
-fn declared<'a>(rules: &'a Scopes, found: &[Found]) -> Vec<Declared<'a>> {
+pub(crate) fn declared<'a>(rules: &'a Scopes, found: &[Found]) -> Vec<Declared<'a>> {
     let one = |found: &Found| {
         let rules = rules.get(found.set);
         let at = rules.get(found.rule).expect("it was found");

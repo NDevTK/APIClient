@@ -10,7 +10,8 @@ use renderer_content::store::{Name, Store};
 use renderer_content::tree::{
     At, Eval, FunctionKind, List, Logical, Node, Regexp, ScopeKind, Unary,
 };
-use renderer_regexp::{Compiler, Reason, Step as RegexpStep};
+use renderer_regexp::{Checker, Reason};
+use std::task::Poll;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Infix {
@@ -145,6 +146,11 @@ impl<U: Unit> Parser<U> {
                 self.advance()
             }
             Token::Mark(t) if t == mark("(") => self.open_paren(at, at, no_in, false, true),
+            _ if let Some(node) = self.literal() => {
+                self.push(node, at);
+                self.goals.push(Goal::Tail { no_in });
+                self.advance()
+            }
             _ => {
                 let above = 0;
                 self.plan(&[
@@ -402,8 +408,12 @@ impl<U: Unit> Parser<U> {
                 return self.advance();
             }
             _ => {
-                let calls = true;
-                self.plan(&[Goal::LeftHandSide { calls }, Goal::PostfixUpdate]);
+                let (calls, chain) = (true, false);
+                self.plan(&[
+                    Goal::Primary,
+                    Goal::Postfix { calls, chain },
+                    Goal::PostfixUpdate,
+                ]);
                 return Ok(());
             }
         };
@@ -536,12 +546,26 @@ impl<U: Unit> Parser<U> {
         })
     }
 
+    /// The Literal that the token is.
+    fn literal(&self) -> Option<Node> {
+        Some(match self.lexer.token {
+            Token::Number(value) => Node::Number(value),
+            Token::BigInt(digits) => Node::BigInt(digits),
+            Token::Text(text) => Node::Text(text),
+            Token::Word(Name::NULL) if !self.lexer.escaped => Node::Null,
+            Token::Word(Name::TRUE) if !self.lexer.escaped => Node::Boolean(true),
+            Token::Word(Name::FALSE) if !self.lexer.escaped => Node::Boolean(false),
+            _ => return None,
+        })
+    }
+
     pub(super) fn primary(&mut self, store: &Store) -> Step {
         let at = self.at();
+        if let Some(node) = self.literal() {
+            self.push(node, at);
+            return self.advance();
+        }
         match self.lexer.token {
-            Token::Number(value) => self.push(Node::Number(value), at),
-            Token::BigInt(digits) => self.push(Node::BigInt(digits), at),
-            Token::Text(text) => self.push(Node::Text(text), at),
             Token::Template { cooked, raw, last } => {
                 let (start, tagged) = (self.start(), false);
                 return self.piece(start, tagged, cooked, raw, last);
@@ -577,9 +601,6 @@ impl<U: Unit> Parser<U> {
 
     fn primary_word(&mut self, store: &Store, name: Name, at: u32) -> Step {
         match name {
-            Name::NULL => self.push(Node::Null, at),
-            Name::TRUE => self.push(Node::Boolean(true), at),
-            Name::FALSE => self.push(Node::Boolean(false), at),
             Name::THIS_WORD => {
                 let node = self.own(Name::THIS, at);
                 self.done.push(node);
@@ -623,8 +644,12 @@ impl<U: Unit> Parser<U> {
             self.goals.push(Goal::AfterNewDot { at });
             return self.advance();
         }
-        let calls = false;
-        self.plan(&[Goal::LeftHandSide { calls }, Goal::NewArguments { at }]);
+        let (calls, chain) = (false, false);
+        self.plan(&[
+            Goal::Primary,
+            Goal::Postfix { calls, chain },
+            Goal::NewArguments { at },
+        ]);
         Ok(())
     }
 
@@ -1115,29 +1140,25 @@ impl<U: Unit> Parser<U> {
         let Token::Regexp { pattern, flags } = self.lexer.token else {
             unreachable!("the lexer reads a regular expression where it was told to");
         };
-        let compiler = Compiler::new(store.text(pattern).clone(), store.text(flags).clone());
-        self.regexp = Some((pattern, flags, self.at(), compiler));
+        let checker = Checker::new(store.text(pattern).clone(), store.text(flags).clone());
+        self.regexp = Some((pattern, flags, self.at(), checker));
         self.goals.push(Goal::RegexpCheck);
         self.advance()
     }
 
-    /// ECMAScript §13.2.7.1 Static Semantics: Early Errors: the pattern and the flags are checked by compiling them.
+    /// ECMAScript §13.2.7.1 Static Semantics: Early Errors: the pattern and the flags are read.
     pub(super) fn regexp_check(&mut self, store: &Store, work: &mut Work) -> Step {
-        let (pattern, flags, at, compiler) = self.regexp.as_mut().expect("a literal is checked");
+        let (pattern, flags, at, checker) = self.regexp.as_mut().expect("a literal is checked");
         let (pattern, flags, at) = (*pattern, *flags, *at);
-        match compiler.step(work) {
-            RegexpStep::More => self.goals.push(Goal::RegexpCheck),
-            RegexpStep::Done(program) => {
+        match checker.step(work) {
+            Poll::Pending => self.goals.push(Goal::RegexpCheck),
+            Poll::Ready(Ok(())) => {
                 self.regexp = None;
                 let number = super::number(self.tree.regexps.len());
-                self.tree.regexps.push(Regexp {
-                    pattern,
-                    flags,
-                    program,
-                });
+                self.tree.regexps.push(Regexp { pattern, flags });
                 self.push(Node::Regexp(number), at);
             }
-            RegexpStep::Wrong(error) => {
+            Poll::Ready(Err(error)) => {
                 if error.reason == Reason::Flags {
                     return Self::error_at(at, "Invalid regular expression flags");
                 }
