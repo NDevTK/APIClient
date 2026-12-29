@@ -23,7 +23,7 @@ use crate::spot;
 use crate::store::{ACCESSOR, CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
-use crate::ways::Ways;
+use crate::ways::{Named, Ways};
 use renderer_base::{Text, Work};
 use renderer_content::code::{Code, Compare, Math, Op, Reg, SPREADS, cell};
 use renderer_content::source::Entry;
@@ -148,6 +148,7 @@ pub struct Interpreter<'s> {
     pub store: &'s Store,
     seen: Vec<Seen>,
     pub ways: Ways,
+    pub(crate) named: Named,
     /// The shapes that new objects begin with: an object without keys, a function that constructs, an array, the
     /// `prototype` of a function, a method, a class, the result of an iterator, and a built-in.
     pub roots: [ShapeId; 8],
@@ -259,6 +260,7 @@ impl<'s> Interpreter<'s> {
             room: 0,
             by_machines: false,
             ways: Ways::new(),
+            named: Named::new(),
         }
     }
 
@@ -671,7 +673,7 @@ impl<'s> Interpreter<'s> {
             return Key::Name(self.store.name(&crate::number::text(v)));
         }
         if text::is_text(v) {
-            return Key::of(self.store, text::name(self.store, mem, v));
+            return Key::of(self.store, self.named.of(self.store, mem, v));
         }
         Key::Name(match operate::kind(v) {
             Kind::Undefined => Name::UNDEFINED,
