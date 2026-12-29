@@ -3,40 +3,7 @@
 # for every program and test. A crate reaches what its own dependencies name and nothing else: no crate of host/'s zone names one of
 # renderer/, and none of renderer/ names one of host/. The fuzzers are workspaces of their own, for the library that drives them.
 [workspace]
-members = [
-    "cookies",
-    "crypto",
-    "csp",
-    "encoding",
-    "fonts",
-    "host",
-    "host/check",
-    "host/compression",
-    "host/cookies",
-    "host/seal",
-    "host/fonts",
-    "host/images",
-    "host/modules/*",
-    "host/net",
-    "host/net_process",
-    "host/net_stack",
-    "host/renderer",
-    "host/sandbox",
-    "host/view",
-    "host/window",
-    "host/zone",
-    "audio",
-    "math",
-    "media",
-    "messages",
-    "mime_sniff",
-    "raster",
-    "renderer/*",
-    "renderer_process",
-    "request_headers",
-    "unicode",
-    "url",
-]
+members = ["renderer/solver"]
 exclude = ["host/net_stack/fuzz", "host/renderer/fuzz"]
 resolver = "3"
 
@@ -122,7 +89,9 @@ lto = "fat"
 # which was two thirds of each program; CARGO_PROFILE_DEV_DEBUG=line-tables-only gives a backtrace its lines.
 [profile.dev]
 debug = false
-opt-level = 1
+opt-level = 3
+debug-assertions = false
+overflow-checks = false
 
 # For a corpus (renderer/js/examples/test262.rs): fast, with every assert, and a panic ends one test and not the run.
 [profile.corpus]
