@@ -69,20 +69,23 @@ const CASES = {
   files_leave: [TAKES, ['CARRIES one.txt', [40, 40], [210, 40], 'CARRIES']],
   gives_up: [TAKES, [[40, 40], 'DOWN', [50, 45], [210, 50], [220, 50], 'ESCAPE', 'UP', [230, 60]]],
 };
-/* What the host alone says by one step or by all, where Chrome has not the like. */
+/* What the host alone says by one step or by all, where Chrome has not the like. On Windows a drag that stands still is told again soon, and falls with no button
+ * down. */
+const IS_WINDOWS = process.platform === 'win32';
 const ALONE = {
   gives_up: ['"ESCAPE"', 'page drag a, page dragleave b, page dragend a 220,50 0 uninitialized|none||||  false, page pointerover b, page mouseout a, page mouseover b, page pointermove b, page mousemove b'],
-  files_across: [null, 'page dragenter a, page dragover a, page dragleave a, frame dragenter HTML, frame dragover HTML, frame drop HTML 35,120 1 all|copy|Files|file text/plain one.txt|one.txt text/plain 6|  true'],
+  files_across: [null, 'page dragenter a, page dragover a, page dragleave a, frame dragenter HTML, frame dragover HTML, frame drop HTML 35,120 ' + (IS_WINDOWS ? 0 : 1) + ' all|copy|Files|file text/plain one.txt|one.txt text/plain 6|  true'],
   files_nobody: [null, 'page dragenter a, page dragover a, page dragleave a'],
-  files_leave: [null, 'page dragenter a, page dragover a, page dragenter b, page dragleave a, page dragleave b'],
+  files_leave: [null, `page dragenter a, page dragover a, page dragenter b, page dragleave a, ${IS_WINDOWS ? 'page dragover b, ' : ''}page dragleave b`],
 };
 const names = Object.keys(CASES).filter((name) => !args.only || args.only.split(',').includes(name));
 
 /** What the documents of a browser said by each step of each case. `does(step)` does one of the person's and `opens(address)` shows the page. */
 async function drives({ opens, does, names }) {
-  let said = [];
+  /* Each line with the time that the page has of it, and the step in which it came. */
+  let said = [], at = 0;
   const server = createServer((req, res) => {
-    if (req.url === '/said') { let body = ''; req.on('data', (d) => { body += d; }).on('end', () => { said.push(...JSON.parse(body)); res.end(); }); return; }
+    if (req.url === '/said') { let body = ''; req.on('data', (d) => { body += d; }).on('end', () => { said.push(...JSON.parse(body).map((of) => [...of, at])); res.end(); }); return; }
     if (req.url === '/i.svg') { res.writeHead(200, { 'content-type': 'image/svg+xml' }).end('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><rect width="60" height="40"/></svg>'); return; }
     res.writeHead(200, { 'content-type': 'text/html' }).end(req.url.split('?')[0] === '/f' ? FRAME : `${PAGE}<script>addEventListener("load", () => { try { for (const of of [self, frames[0]]) of.postMessage(${JSON.stringify(CASES[req.url.slice(1)]?.[0] ?? '')}, "*"); } catch (e) { says(e.message); } });</script>`);
   });
@@ -94,15 +97,23 @@ async function drives({ opens, does, names }) {
     await does([650, 20]);
     await nap(300);
     all[name] = [];
+    said = [];
+    const began = [];
     for (const step of CASES[name][1]) {
-      said = [];
+      const count = said.length;
+      at = began.push([step, Date.now()]) - 1;
       await does(step);
       await nap(250);
       // What comes of files is said late where the machine has much to do.
-      for (const end = Date.now() + 5000; step === 'FALLS' && Date.now() < end && !said.some(([, line]) => / (drop|dragleave) /.test(line));) await nap(100);
+      for (const end = Date.now() + 5000; step === 'FALLS' && Date.now() < end && !said.slice(count).some(([, line]) => / (drop|dragleave) /.test(line));) await nap(100);
+    }
+    // On Windows Chrome is in the system's loop for a drag, and hands on what the page said of its beginning with the next way of the pointer: what was said long
+    // before the step in which it came is of the one before that.
+    for (const [i, [step]] of began.entries()) {
+      const its = said.filter(([time, , came]) => i === (came && time < began[came][1] - 100 ? came - 1 : came));
       // Each document in the order of its own: two of them say things in one part of a millisecond.
       const own = (line) => (line.startsWith('page') ? 0 : 1);
-      const lines = said.toSorted((a, b) => own(a[1]) - own(b[1]) || a[0] - b[0]).map(([, line]) => line.replace(/a\.test:\d+/, 'a.test'));
+      const lines = its.toSorted((a, b) => own(a[1]) - own(b[1]) || a[0] - b[0]).map(([, line]) => line.replace(/a\.test:\d+/, 'a.test'));
       all[name].push([JSON.stringify(step), lines]);
     }
   }
@@ -168,16 +179,19 @@ async function hosts() {
 }
 
 /* A drag that stands still is told again and again, how often is of the clock: of what repeats the first is left. When Chrome has the pointer be on the
- * page again behind a drag is of its window's clock too, so what comes of that is told of the host alone, in `gives_up`. */
+ * page again behind a drag is of its window's clock too, so what comes of that is told of the host alone, in `gives_up`. A move behind a press comes of no
+ * hand: Windows says where the pointer is as another window of the browser's comes or goes, as that with the address of a link does. */
 const compared = (steps) => {
-  const kept = [];
+  const last = new Map();
   let is_over = false;
   return steps.map(([step, lines]) => {
     const own = [];
     for (const line of lines) {
-      const again = /^\w+ drag(over)? /.test(line) && kept.slice(-2).includes(line);
-      if (!again) kept.push(line);
+      // The last of its kind that this document said.
+      const kind = /^\w+ drag(over)? /.exec(line)?.[0], again = kind && last.get(kind) === line;
+      if (kind) last.set(kind, line);
       is_over ||= / dragend /.test(line);
+      if (step === '"DOWN"' && / (pointer|mouse)move /.test(line)) continue;
       if (!again && !(is_over && / (pointer|mouse)(over|out|move) /.test(line))) own.push(line);
     }
     return [step, own];
@@ -195,8 +209,10 @@ const rows = [];
 for (const name of names) {
   if (name in ALONE) {
     const [at, wanted] = ALONE[name];
+    const first = found[name].findIndex(([step]) => !at || step === at), before = found[name].slice(0, first).flatMap(([, all]) => all);
     const lines = found[name].filter(([step]) => !at || step === at).flatMap(([, all]) => all).filter((line) => at || / (drag\w*|drop) /.test(line));
-    const repeats = (line, i) => /^\w+ drag(over)? /.test(line) && lines.slice(0, i).some((of) => of.split(' ').slice(0, 3).join() === line.split(' ').slice(0, 3).join());
+    const short = (line) => line.split(' ').slice(0, 3).join();
+    const repeats = (line, i) => /^\w+ dragover /.test(line) && [...before, ...lines.slice(0, i)].some((of) => short(of) === short(line)) || /^\w+ drag /.test(line) && lines.slice(0, i).some((of) => short(of) === short(line));
     const got = lines.filter((line, i) => !repeats(line, i)).map((line) => (/dragend|drop/.test(line) ? line : line.split(' ').slice(0, 3).join(' '))).join(', ');
     rows.push([name, got.endsWith(wanted), got.endsWith(wanted) ? got : `${wanted} is wanted; host ${got}`]);
     continue;
