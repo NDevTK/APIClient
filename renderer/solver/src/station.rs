@@ -89,7 +89,6 @@ impl Explorer<'_> {
     /// The path that is about to go on leaves its world behind, where the last one is far enough back.
     pub(crate) fn leaves_station(&mut self, here: &mut Here) {
         // A person's visit is not made again, and neither is a path that makes a request again. One on its way back has not come to its own yet.
-        if std::env::var_os("NOSTATION").is_some() { return; }
         if self.person.is_some() || here.is_made_again() || here.way.composing.of.is_some() {
             return;
         }

@@ -62,10 +62,10 @@ jobs:
           }
           said="$RUNNER_TEMP/apps/$APP/said.txt"
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          for w in "100000 -" "300 y" "300 n" "150 y" "150 n"; do set -- $w; export WORLDS=$1; [ "$2" = n ] && export NOSTATION=1 || unset NOSTATION
-            echo "WORLDS $1 MB, stations $2" >> "$RUNNER_TEMP/table"
-            run --seed 0 --at "40,$MILLIONS" | grep "M:\|ended" | cut -c1-210 >> "$RUNNER_TEMP/table" || rc=$?
-            grep -a "panicked\|to come back" -A1 "$said" | tail -4 | cut -c1-300 >> "$RUNNER_TEMP/table" || true
+          for w in 10000 1000 500 250; do
+            echo "MEMORY $w MB" >> "$RUNNER_TEMP/table"
+            node testing/apps.mjs --explore target/corpus/examples/explore --dir "$RUNNER_TEMP/apps" --memory $w --seed 0 --at "40,$MILLIONS" "$APP" 2>&1 | grep "M:\|ended\|units" | cut -c1-210 >> "$RUNNER_TEMP/table" || rc=$?
+            grep -a "panicked\|to come back\|^MEMORY" -A1 "$said" | tail -6 | cut -c1-300 >> "$RUNNER_TEMP/table" || true
           done
           gzip -c "$said" > "$RUNNER_TEMP/said.txt.gz"
           echo '```' >> "$RUNNER_TEMP/table"

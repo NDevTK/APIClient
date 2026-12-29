@@ -294,7 +294,6 @@ fn main() {
     if let Some(memory) = memory {
         explorer.limit(memory);
     }
-    if let Ok(most) = std::env::var("WORLDS") { explorer.limit_worlds(most.parse::<usize>().unwrap() << 20); }
     let (mut came, mut gaps) = (BTreeMap::new(), BTreeMap::new());
     let mut asked = BTreeSet::new();
     let (mut ended, mut thrown) = (0, 0);
@@ -419,5 +418,7 @@ fn main() {
     println!("it ended as {end}");
     let again = explorer.counts.again;
     println!("{again} units of work to come back to worlds that had gone");
+    let hwm = std::fs::read_to_string("/proc/self/status").unwrap(); let hwm = hwm.lines().find(|l| l.starts_with("VmHWM")).unwrap().to_owned();
+    println!("MEMORY {} MB counted at the end, {} of the heap, {hwm}; {}", renderer_heap::taken() >> 20, explorer.heap_taken() >> 20, explorer.says_queue());
     println!("{count} records, {done} work");
 }
