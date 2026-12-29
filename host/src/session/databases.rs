@@ -106,13 +106,13 @@ impl Session {
         }
     }
 
-    /// Those that waited for a page that the person left go on.
+    /// Those that waited for a page that the person left, or whose renderer is gone, go on.
     pub(super) fn databases_leave(&mut self) {
         for key in self.databases.keys().cloned().collect::<Vec<_>>() {
             let pages = self.databases[&key].pages();
             let gone = pages
                 .into_iter()
-                .filter(|page| !self.solving.is_visited(*page));
+                .filter(|page| !self.solving.is_live(*page));
             for page in Vec::from_iter(gone) {
                 if let Some(all) = self.databases.get_mut(&key) {
                     let acts = all.leaves(page);

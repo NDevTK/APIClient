@@ -3402,11 +3402,6 @@ impl Solving {
         page.answers(owed.who.is_visits, &owed.asked, answer, took);
     }
 
-    /// Whether the person is still on the page, and its renderer goes on.
-    pub fn is_visited(&self, page: PageId) -> bool {
-        self.pages.get(&page).is_some_and(|of| of.visit.is_some())
-    }
-
     /// This came of what a document did to its caches.
     pub fn caches_did(&mut self, owed: Owed, kept: Kept) {
         let answer = match kept {
