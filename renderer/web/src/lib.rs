@@ -257,6 +257,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<root::Partition>(),
     Kind::of::<picker::Picker>(),
     Kind::of::<picker::Dates>(),
+    Kind::of::<picker::Slides>(),
     Kind::of::<picker::Colours>(),
     Kind::of::<picker::Suggested>(),
     Kind::of::<picker::Choices>(),

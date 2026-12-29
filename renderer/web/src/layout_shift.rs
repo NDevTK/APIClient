@@ -2,8 +2,9 @@
 //!
 //! Residual. Not covered: what an animation moves by another property than `transform`, which counts at the next change of the page; the
 //! shadow of a box, for which the box is taken; one whose lines go down, where the way that lines go is not across;
-//! and what a box, or the page for the person, scrolled itself to keep its place. The next diffs build: the places with what is painted around
-//! a box, from `renderer-paint`. Absence shows as: a card with a shadow that counts as less than in Chrome.
+//! what a box, or the page for the person, scrolled itself to keep its place; and a node that was taken out and put in again within one frame,
+//! which Chrome has as a new one. The next diffs build: the places with what is painted around a box, from `renderer-paint`, and a mark of
+//! what came in. Absence shows as: a card with a shadow that counts as less than in Chrome, and a list put in another order that counts.
 
 use crate::boxes::View;
 use crate::geometry;
@@ -185,8 +186,10 @@ impl Carriers {
         let mut all: Vec<_> = own.into_iter().map(|own| (own, true)).collect();
         let mut next = carrier;
         while let Some(of) = next {
-            let of = self.get(store, mem, of);
-            let of = of.expect("what carries a box is seen before it");
+            let Some(of) = self.get(store, mem, of) else {
+                debug_assert!(false, "what carries a box is seen before it");
+                break;
+            };
             all.push((of, false));
             next = of.around;
         }
@@ -839,13 +842,14 @@ fn leaves(
         .collect()
 }
 
-/// Those of these nodes, and of what had its place in them, that have no box now.
+/// Those of these nodes, and of what had its place in them, that have no box now or are in one that is clear, in which a frame looks at nothing.
 fn gone(store: &Store, view: &View<'_>, places: Ref<Map>, left: Vec<Value>) -> Vec<Ref<Node>> {
     let (mem, mut open, mut all) = (view.mem(), left, Vec::new());
     while let Some(key) = open.pop() {
         let r = node::of_value(key);
-        let is_element = mem.get(r).is_a(Node_::Element);
-        if view.is_shown(r) && !(is_element && is_clear(&view.style(r))) {
+        let own = mem.get(r).is_a(Node_::Element).then_some(r);
+        let mut around = own.into_iter().chain(view.around(r));
+        if view.is_shown(r) && !around.any(|of| is_clear(&view.style(of))) {
             continue;
         }
         let entry = Map::get(store, mem, places, key);

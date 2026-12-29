@@ -19,7 +19,7 @@ use renderer_dom::Node;
 use renderer_heap::Ref;
 use renderer_layout::fields::{Drawn, Look};
 use renderer_layout::fragment::{Fragment, Point};
-use renderer_layout::order::{Began, Found, Lines, Span, Spans, Unit};
+use renderer_layout::order::{Began, Found, Lines, Space, Span, Spans, Unit};
 use renderer_layout::place::{Area, Laid};
 use renderer_layout::store::BoxId;
 use renderer_layout::tree::ShownId;
@@ -53,8 +53,9 @@ pub(crate) struct Key {
     by: By,
     /// Which of the transform, the clip and the group that it is in are none.
     is_none: [bool; 3],
-    /// Some group around it is drawn as one picture, and hears what the part has: see `Made::has`.
-    is_drawn: bool,
+    /// Some group around it is drawn as one picture, and hears what the part has: see `Made::has`. Whether the place of the part is that of the group, by
+    /// which one item in it may be all that the group has.
+    drawn: Option<bool>,
 }
 
 /// A box by its fragment, by which the number of its content is one of the same store.
@@ -112,6 +113,18 @@ enum By {
     },
 }
 
+impl By {
+    fn name(&self) -> &'static str {
+        match self {
+            By::Block { .. } => "a box",
+            By::Text { .. } => "lines",
+            By::Drawing { .. } => "a drawing",
+            By::Span { .. } => "a span",
+            By::Context { .. } => "a context",
+        }
+    }
+}
+
 /// Is the same as another where it is the very same span.
 struct ThisSpan(Rc<Span>);
 
@@ -146,7 +159,7 @@ impl Key {
         Key {
             by,
             is_none,
-            is_drawn: false,
+            drawn: None,
         }
     }
 
@@ -306,6 +319,21 @@ struct Made {
     has: Has,
     has_text: bool,
     gaps: Vec<&'static str>,
+}
+
+impl Made {
+    /// Which of it is the same, for who finds that not all is.
+    fn is_same(&self, other: &Made) -> [bool; 7] {
+        [
+            self.runs == other.runs,
+            self.transforms == other.transforms,
+            self.clips == other.clips,
+            self.groups == other.groups,
+            self.has == other.has,
+            self.has_text == other.has_text,
+            self.gaps == other.gaps,
+        ]
+    }
 }
 
 /// The node of the place.
@@ -529,8 +557,10 @@ impl Drawing {
         key: Key,
         began: Option<Began>,
     ) -> Option<u32> {
-        let is_drawn = self.drawn(place.0.group).is_some();
-        let key = Key { is_drawn, ..key };
+        let group = self.drawn(place.0.group);
+        let own = Space { group, ..place.0 };
+        let drawn = group.map(|at| self.held[at as usize].place == (own, place.1));
+        let key = Key { drawn, ..key };
         // The pieces of a text say one by one how far a filter around them reaches, and so do blocks.
         if matches!(
             key.by,
@@ -591,6 +621,13 @@ impl Drawing {
     pub(crate) fn is_in_contexts(&self) -> bool {
         let mut all = self.recordings.iter().flatten();
         all.all(|own| own.began.is_some())
+    }
+
+    /// Whether what is painted is compared with a part that has all of it, which nothing is left out of for being far from the window.
+    pub(crate) fn is_known_whole(&self) -> bool {
+        let known = self.recordings.iter().flatten();
+        let mut known = known.filter_map(|own| own.expected.as_ref());
+        known.any(|kept| kept.beside.window.is_none())
     }
 
     /// It goes by something that no part says.
@@ -697,12 +734,15 @@ impl Drawing {
         if let Some(was) = &expected {
             debug_assert!(
                 made.is_some() && was.beside == beside,
-                "it goes by the same as before: {is_whole}, {:?}",
+                "it goes by the same as before: {}, {is_whole}, {:?}",
+                key.by.name(),
                 was.beside.is_same(&beside)
             );
             debug_assert!(
                 made.as_ref() == Some(&was.made),
-                "a kept part differs from one painted now: `Key` or `Beside` lacks something that it is painted from"
+                "a kept part differs from one painted now: `Key` or `Beside` lacks something that it is painted from: {}, {:?}",
+                key.by.name(),
+                made.as_ref().map(|made| made.is_same(&was.made))
             );
         }
         let outer = self.recordings.iter().rev().flatten().next();

@@ -19,7 +19,6 @@ use crate::svg_load;
 use crate::tree::{self, Mode, PIECE};
 use crate::window;
 use crate::xml_markup;
-use renderer_base::Work;
 use renderer_content::store::Name;
 use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
@@ -154,18 +153,20 @@ pub fn tell_host(
 
 /// HTML §13.4 Parsing HTML fragments: the fragment that the text in `C` makes in the context `A`, whose nodes have the document
 /// of the node in `B`. `D` is which of `Gives` asks, and `E` is true where templates in the text may be shadow roots. The
-/// host sees the parser before it reads. For what a person pastes `D` is null: nobody is told, and nothing in it runs (`Start::is_inert`).
+/// host sees the parser before it reads. For what a person pastes `D` is null: nobody is told, and nothing in it runs (`Start::is_inert`). For what
+/// the browser writes into a document of its own `D` is undefined: nobody is told either, and it has no scripts.
 pub fn parse(s: &mut Step<'_, '_>) -> Next {
     const PARSER: usize = OWN;
     let store: &Store = s.interpreter.store;
-    let is_inert = s.at(D) == Value::NULL;
+    let (is_inert, is_own) = (s.at(D) == Value::NULL, s.at(D) == Value::UNDEFINED);
     if s.stage() == 0 {
         let (context, document) = (s.object(A), s.mem.get(s.object(B)).owner());
         let start = Start {
             document,
             // The standard asks the context's document; of a template Chrome 159 asks that of its contents, where no script runs.
             scripting: is_inert
-                || document == window::document(s.interpreter, s.mem)
+                || !is_own
+                    && document == window::document(s.interpreter, s.mem)
                     && node::runs_scripts(s.mem, document),
             keeps_mode: true,
             shadow_roots: s.at(E) == Value::TRUE,
@@ -173,7 +174,7 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         };
         let parser = html(s.interpreter).fragment(store, s.mem, context, start);
         s.set(PARSER, Value::handle::<{ tag::STATE }, _>(parser));
-        if is_inert {
+        if is_inert || is_own {
             return s.to(1);
         }
         let (by, text) = (Gives::of(s.at(D)), s.at(C));
@@ -206,37 +207,6 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         Rest::Input => unreachable!("the input is closed"),
         Rest::Custom => unreachable!("the elements of a fragment are upgraded"),
     }
-}
-
-/// The same of what the browser itself writes into an element of its own document: a short text without scripts, which nobody else is told of.
-pub fn of_browser(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    context: Ref<Node>,
-    text: &str,
-) -> Ref<Node> {
-    let store = interpreter.store;
-    let start = Start {
-        document: mem.get(context).owner(),
-        scripting: false,
-        keeps_mode: true,
-        shadow_roots: false,
-        is_inert: false,
-    };
-    let parser = html(interpreter).fragment(store, mem, context, start);
-    let text = text::of_str(mem, text);
-    Parser::feed(mem, parser, text);
-    Parser::close(mem, parser);
-    let work = &mut Work::new(u32::MAX);
-    let rest = html(interpreter).parse(store, mem, parser, work);
-    debug_assert!(
-        matches!(rest, Rest::Done),
-        "the text is short and has no script"
-    );
-    for new in Parser::take_made(mem, parser) {
-        element::made(interpreter, mem, new);
-    }
-    Parser::root(mem, parser)
 }
 
 /// HTML §8.5.1 The DOMParser interface.
