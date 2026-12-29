@@ -1,0 +1,26 @@
+<!doctype html>
+<title>animations of many elements in several trees</title>
+<style>div { transition: 9s linear; opacity: 1 } .on { opacity: .5 } @keyframes k { to { left: 9px } }</style>
+<body>
+<script>/*print*/
+const S = `<style>div { transition: 9s linear; opacity: 1 } .on { opacity: .5 }</style>`, all = [];
+const add = (to, id) => { const e = document.createElement("div"); e.id = id; to.append(e); all.push(e); return e; };
+for (let i = 0; i < 12; i++) {
+  const host = add(document.body, "l" + i), root = host.attachShadow({ mode: "open" });
+  root.innerHTML = S;
+  add(root, "s" + i); add(host, "c" + i);
+}
+document.body.offsetWidth;
+const turned = all.map((e, i) => [i * 23 % all.length, e]).sort((a, b) => a[0] - b[0]).map((of) => of[1]);
+for (const e of turned) { e.classList.add("on"); getComputedStyle(e).opacity; }
+const of = (tree) => tree.getAnimations().map((a) => a.effect.target.id).join(" ");
+print("the document", of(document));
+print("a shadow tree", of(all[4].getRootNode()), "|", all[4].getAnimations().length);
+print("with those in it", all[3].getAnimations({ subtree: true }).map((a) => a.effect.target.id).join(" "));
+for (let i = 0; i < all.length; i += 5) all[i].remove();
+print("without some", of(document));
+for (let i = 0; i < all.length; i += 5) { document.body.prepend(all[i]); all[i].style.animation = "k 9s"; }
+print("with animations", document.getAnimations().map((a) => a.effect.target.id + (a.animationName ?? "")).join(" "));
+const frames = [document.body.firstChild, document.body, all[3].shadowRoot, document.body.lastChild].map((to, i) => { const f = document.createElement("iframe"); f.name = "f" + i; to.append(f); return f; });
+print("frames", length, [0, 1, 2, 3].map((i) => frames.findIndex((f) => f.contentWindow === window[i])).join(), typeof window.f2, frames[2].contentWindow.parent === window);
+</script>
