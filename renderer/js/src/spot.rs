@@ -438,10 +438,19 @@ pub fn source(store: &Store, mem: &Mem, v: Value) -> Option<String> {
     source.map(|name| store.text(name).to_string())
 }
 
-/// Whether the value stands in the scopes around a function that nobody made: that may be a function too, while what stands in any other JSON
-/// text is none.
-pub fn is_of_scope(store: &Store, mem: &Mem, v: Value) -> bool {
-    source(store, mem, v).is_some_and(|name| name.starts_with(SCOPE))
+/// Whether the value stands in what the page's own code gives a function that nobody called, or in the scopes around one that nobody made: that may
+/// be a function too, while what stands in any other JSON text is none.
+pub fn may_be_function(store: &Store, mem: &Mem, v: Value) -> bool {
+    source(store, mem, v).is_some_and(|name| is_of_code(&name))
+}
+
+/// Whether the value is what an argument of a function that nothing in the page called has under the name `fetch`. Who calls such a function gives it
+/// the browser's `fetch`, or one that ends there: SvelteKit's `load({ fetch })` has it so, as on crates.io, and the
+/// clients of openapi-fetch and Apollo take it as an option of this name.
+pub fn is_given_fetch(store: &Store, mem: &Mem, v: Value) -> bool {
+    let name = of(mem, v).map(|at| Key::from_kept(mem.get(at).key));
+    let fetch = Key::Name(store.name("fetch"));
+    name == Some(fetch) && source(store, mem, v).is_some_and(|name| is_of_code(&name))
 }
 
 /// Asks what a value in a JSON text is until the path knows its sort: first that of the text at hand, then each that nothing has left out.

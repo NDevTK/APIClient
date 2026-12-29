@@ -1,6 +1,6 @@
 //! What is said of the requests that the paths of a page make: `record.rs`'s facts, taken from a path at the moment it asks.
 
-use crate::alike::Alike;
+use crate::alike::{Alike, folded};
 use crate::explorer::{Explorer, Here};
 use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
@@ -142,7 +142,28 @@ fn plain(runs: &Runs) -> String {
         (Some(text), true) => text.clone(),
         _ => "{}".to_owned(),
     };
-    runs.iter().map(of).collect()
+    folded(runs).into_iter().map(of).collect()
+}
+
+/// Whether the path of the address has nothing where a value goes: a part that is empty between two others, one that a text has for no value or for
+/// an object, or the page's own template with its braces.
+///
+/// Such a request comes of a path where the value is missing, beside that where it is there. It says no endpoint: on crates.io a third of what was said
+/// of its clients had one of these, as `/api/v1/crates//%7Bversion%7D/dependencies`.
+fn lacks_value(address: &str) -> bool {
+    let path = address.split(['?', '#']).next().unwrap_or_default();
+    let path = path.split_once("://").map_or(path, |(_, rest)| rest);
+    let mut parts = path.split('/').skip(1).peekable();
+    while let Some(part) = parts.next() {
+        let is_missing =
+            |of: &str| matches!(of, "undefined" | "null" | "NaN" | "[object%20Object]");
+        let is_template = part.starts_with("%7B") && part.ends_with("%7D");
+        let is_between = part.is_empty() && parts.peek().is_some();
+        if is_between || is_template || part.split(',').any(is_missing) {
+            return true;
+        }
+    }
+    false
 }
 
 /// The members that say which operation of its server a request is for, as host/view/src/endpoint.rs has them.
@@ -741,9 +762,9 @@ fn what_of_value(what: &Asks) -> What {
 }
 
 /// What the path knows of a run without a text.
-fn knows(named: &Named<'_>, run: &Run) -> Knows {
+fn knows(named: &Named<'_>, values: &stands::Values<'_>, run: &Run) -> Knows {
     let mut of = match named.holes.get(&run.from) {
-        Some(name) => stands::knows(named.way, *name),
+        Some(name) => stands::knows(named.way, values, *name),
         None => Knows::default(),
     };
     let [place] = &run.from[..] else {
@@ -787,6 +808,10 @@ impl Explorer<'_> {
         let way = &way;
         let told = self.told(way, parts, &made);
         if (self.scope.as_ref()).is_some_and(|scope| told.passes_on(scope)) {
+            return false;
+        }
+        let is_forced = way.called().is_some() || Marks::of(way).forced;
+        if is_forced && lacks_value(&plain(&told.address)) {
             return false;
         }
         let found = told.found();
@@ -1032,7 +1057,8 @@ impl Explorer<'_> {
             .written_values(is_written, |pair| store.is_written_pair(pair))
             .into_iter()
             .collect();
-        let knows = |run: &Run| knows(&named, run);
+        let values = stands::values_of(way);
+        let knows = |run: &Run| knows(&named, &values, run);
         let better = (self.examples).says(&mut record, knows, learns);
         self.better.extend(better);
         record
@@ -1041,7 +1067,28 @@ impl Explorer<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::members;
+    use super::{lacks_value, members};
+
+    #[test]
+    fn an_address_without_its_values_is_told_apart() {
+        let all = [
+            "/a/{}",
+            "https://a.test/",
+            "https://a.test/a/",
+            "/a?b=//c",
+            "/a/{},{}",
+            "/nullable",
+        ];
+        assert!(all.iter().all(|address| !lacks_value(address)));
+        let none = [
+            "https://a.test/a//b",
+            "/a/undefined",
+            "/a/{},null",
+            "/a/%7Bid%7D/b",
+            "/[object%20Object]?a=1",
+        ];
+        assert!(none.iter().all(|address| lacks_value(address)));
+    }
 
     #[test]
     fn the_members_of_json_are_found() {
