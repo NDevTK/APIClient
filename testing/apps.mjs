@@ -442,9 +442,12 @@ for (const name of names) {
     }
     const work = lines.map((line) => /^\d+ records, (\d+) work$/.exec(line)).find((of) => of)?.[1];
     const why = lines.map((line) => /^it ended as (.+)$/.exec(line)?.[1]).find((of) => of);
-    const end = work ? `${Math.floor(work / 1e6)}M units${why ? `, where ${why}` : ''}` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
+    const took = lines.map((line) => /^(\d+ MB) of memory at most$/.exec(line)?.[1]).find((of) => of);
+    const end = work ? `${Math.floor(work / 1e6)}M units${took ? `, ${took} at most` : ''}${why ? `, where ${why}` : ''}` : `ended early: ${run.signal ?? `exit ${run.status}`}`;
     console.log(`${name}: ${endpoints.length} endpoints stated, ${spelled.size} in scripts, ${end}${isDefault ? ', its files for the visit alone' : ''}, in ${said}, by ${program}`);
     if (!work && !isRead) process.exitCode = 1;
+    const panics = lines.findIndex((line) => line.includes(' panicked at '));
+    if (panics !== -1) console.log(lines.slice(panics, panics + 3).map((line) => `  ${line}`).join('\n'));
     const functions = lines.filter((line) => line.startsWith('{"came":')).map((line) => JSON.parse(line));
     const came = new Map(functions.map((of) => [of.came, of.functions]));
     const fetched = scripts.filter(({ file }) => came.has(file)).map(({ text }) => text);
