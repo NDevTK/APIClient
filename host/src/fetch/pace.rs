@@ -30,7 +30,8 @@ const APART: Duration = Duration::from_millis(100);
 /// others come back.
 const AT_FIRST: u32 = 110;
 const SLOWLY: Duration = Duration::from_millis(500);
-/// How long one waits at most for answers to the visit, which may ask for one that never comes.
+/// How long one waits at most for the visit, which may ask the same once it has its answers and did its work: what it asks for goes whatever the solver
+/// has, so the server would hear it twice.
 const BEHIND: Duration = Duration::from_secs(2);
 /// How long an origin rests behind a 429 that says no time.
 const REST: Duration = Duration::from_secs(60);
@@ -46,7 +47,9 @@ pub struct Budget {
     requests: AtomicU32,
     bytes: AtomicU64,
     is_spent: AtomicBool,
+    /// Whether the person has the page before them, as the turns of work have it, and whether its visit works.
     is_shown: AtomicBool,
+    is_visit_busy: AtomicBool,
 }
 
 /// How far a budget went, for the person.
@@ -59,9 +62,9 @@ pub struct Fetched {
 }
 
 impl Budget {
-    /// Whether the person has the page before them, as the turns of work have it.
-    pub fn is_shown(&self, is_shown: bool) {
+    pub fn stands(&self, is_shown: bool, is_visit_busy: bool) {
         self.is_shown.store(is_shown, Relaxed);
+        self.is_visit_busy.store(is_visit_busy, Relaxed);
     }
 
     /// Whether one more request may go out.
@@ -222,7 +225,9 @@ impl ZoneFetch {
         }
         let mut sent = self.sends.values().map(|of| &of.x);
         let is_visits = |of: &Exchange| of.asker == Asker::Person && of.partition == x.partition;
-        if now < since + BEHIND && sent.any(is_visits) {
+        let is_busy = |of: &Arc<Budget>| of.is_visit_busy.load(Relaxed);
+        let is_busy = x.budget.as_ref().is_some_and(is_busy);
+        if now < since + BEHIND && (is_busy || sent.any(is_visits)) {
             return Turn::At(since + BEHIND);
         }
         Turn::Now
@@ -353,8 +358,12 @@ mod tests {
         line.waits
             .extend([of(1, None), of(2, Some(budget.clone()))]);
         assert_eq!(line.next(), Some(0));
-        budget.is_shown(true);
+        budget.stands(true, false);
         assert_eq!(line.next(), Some(1));
+        let (z, x) = (zone_fetch(), &line.waits[1].1.x);
+        assert_eq!(z.turn(x, now, now), Turn::Now);
+        budget.stands(true, true);
+        assert_eq!(z.turn(x, now, now), Turn::At(now + BEHIND));
     }
 
     #[test]

@@ -54,7 +54,7 @@ async function heard(run) {
 
 const dir = mkdtempSync(join(tmpdir(), 'leaves-')), script = join(dir, 'script');
 writeFileSync(script, ['wait 6000', 'close', 'wait 20000'].join('\n') + '\n');
-const [ours, last] = await heard((address) => hostSession(args, address, { solves: true, done: () => false, ms: 60000, extra: ['--scripted-window', script] }));
+const [ours, last] = await heard((address) => hostSession(args, address, { done: () => false, ms: 60000, extra: ['--scripted-window', script] }));
 const seen = [];
 const compare = (who, all, wanted) => {
   seen.push([`${who}: what the pages sent as they were left`, [...all].sort().join() === [...wanted].sort().join(), all.join(', ')]);
