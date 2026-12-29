@@ -796,12 +796,10 @@ impl SpdyStreamDelegate for SpdyHttpStream {
 }
 
 impl Drop for SpdyHttpStream {
+    /// One that nobody took, as the browser ends with a body that is being drained, still has its stream's delegate be nobody.
     fn drop(&mut self) {
-        if !std::thread::panicking() {
-            debug_assert!(
-                self.destroyed.get(),
-                "a stream is destroyed by its owner before it is dropped"
-            );
+        if !std::thread::panicking() && !self.destroyed.get() {
+            self.destroy();
         }
     }
 }
