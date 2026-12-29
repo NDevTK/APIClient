@@ -1,14 +1,13 @@
 //! The sites that the person put behind their password. What such a one keeps (cookies, storage, caches) is sealed by a key that the password alone
 //! makes, beside the system's seal, and nothing goes there or to its server until the person opened it in the browser's own box. It is open until its
-//! last tab closes, the person locks it or the browser ends. There is one password, and each site and store has a key of its own of it
+//! last tab closes, the person locks it or leaves the machine, or the browser ends. There is one password, and each site and store has a key of its own of it
 //! (`apiclient_cookies::password`): what opens one site opens no other.
 //!
 //! This file has the names, what the password is known by, and how dear a guess is. A wrong password costs the same time as the right one and says
 //! nothing else, and no count of tries keeps the person out.
 //!
-//! Residual. Not covered: the machine that sleeps or whose screen is locked, and another program of the person's that reads this one's memory while a site
-//! is open. The next diff builds: both as reasons to lock, on Windows first, and there a key that the system gives to this program alone. Absence shows
-//! as: a site that is open still when the person comes back to the machine.
+//! Residual. Not covered: another program of the person's that reads this one's memory while a site is open. The next diff builds: a key that Windows
+//! gives to this program alone, and memory that no other reads. Absence shows as: the cookies of an open site in a dump of the browser's memory.
 //!
 //! Residual. Not covered: another password in the place of the one that is there. The next diff builds: a box that asks for both and wraps the keys of
 //! all stores anew. Absence shows as: a person who takes each site out of the password's reach to have another one.

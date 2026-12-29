@@ -25,7 +25,7 @@ const TELLS = 'const tells = (what) => fetch("/told?" + encodeURIComponent(what)
 /* Another site draws all that it can, and asks the locked one for what it can. */
 const PAGES = {
   '/account': `<title>account 4711</title><body><script>${TELLS} (async () => {
-    localStorage.left ??= "secret-1"; fetch("/balance"); const workers = navigator.serviceWorker, had = await workers.getRegistration();
+    localStorage.left ??= "secret-1"; fetch("/balance"); new SharedWorker("/shared", { extendedLifetime: true }); const workers = navigator.serviceWorker, had = await workers.getRegistration();
     if (!had) await workers.register("/worker"); const { active } = await workers.ready; active.postMessage("stays");
     tells(["bank", localStorage.left, document.cookie, await (await caches.match("/kept")).text(), had ? "had" : "new"].join(" ")); })()</script>`,
   '/other': `<title>other</title><body style="margin:0;background:#ff0000"><script>${TELLS}
@@ -35,15 +35,18 @@ const PAGES = {
     document.write('<a href="' + bank + '" style="position:absolute;left:600px;top:0;width:200px;height:200px"></a>');
     onkeydown = (e) => does[e.key]?.();</script>`,
 };
-/* Its worker has something to do for as long as its server likes. */
+/* Its workers have something to do for as long as its server likes. */
 const WORKER = 'oninstall = (e) => e.waitUntil(caches.open("c").then((c) => c.put("/kept", new Response("secret-3")))); onmessage = (e) => e.waitUntil(fetch("/never"));';
 const server = createServer((req, res) => {
-  const { pathname, search } = new URL(req.url, 'http://a.test');
+  const { pathname: path, search } = new URL(req.url, 'http://a.test');
+  // A tab that was locked goes to the first page of the site: where the person was in it is not kept.
+  const pathname = path === '/' && req.headers.host.startsWith('bank.localhost') ? '/account' : path;
   if (pathname === '/told') { told.push(decodeURIComponent(search.slice(1))); return res.writeHead(204).end(); }
-  if (req.headers.host.startsWith('bank.localhost') && !['/favicon.ico', '/worker'].includes(pathname)) asked.push(`${pathname} ${req.headers.cookie ?? ''}`);
+  if (req.headers.host.startsWith('bank.localhost') && !['/favicon.ico', '/worker', '/shared'].includes(pathname)) asked.push(`${pathname} ${req.headers.cookie ?? ''}`);
   if (pathname === '/never') return undefined;
   if (pathname === '/leads') return res.writeHead(302, { location: at('bank', '/account') }).end();
-  if (pathname === '/worker') return res.writeHead(200, { 'content-type': 'text/javascript' }).end(WORKER);
+  const code = { '/worker': WORKER, '/shared': 'fetch("/never");' }[pathname];
+  if (code) return res.writeHead(200, { 'content-type': 'text/javascript' }).end(code);
   const set = pathname === '/account' && !req.headers.cookie ? { 'set-cookie': 'kept=secret-2; Max-Age=9999' } : {};
   return res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store', ...set }).end(`<!doctype html>${PAGES[pathname] ?? ''}`);
 });
@@ -141,7 +144,7 @@ holds('and nothing is sent there', '', asked.join('; '));
 first.acts(command('key 1 Digit1 49'), STANDS, command('key w KeyW 87'));
 holds('it locks as its last tab closes', true, await first.says('@LOCKS'));
 for (const end = Date.now() + 10000; before.some(isAlive) && Date.now() < end;) await nap(100);
-holds('its service worker has a process, and has something to do yet', true, renderers(first.text(), 'bank', '/worker').length > 0);
+for (const [what, path] of [['service worker', '/worker'], ['shared worker', '/shared']]) holds(`its ${what} has a process, and has something to do yet`, true, renderers(first.text(), 'bank', path).some(isAlive));
 holds('and the processes of its pages are gone', 'some, and 0 now', `${before.length ? 'some' : 'none'}, and ${before.filter(isAlive).length} now`);
 
 holds("then the system's key opens nothing of what it kept", NONE, kept(read()));
@@ -177,6 +180,19 @@ await nap(1500);
 holds('asks for nothing', '', asked.join('; '));
 first.acts(type('open'), ENTER);
 holds('the right one opens it', ALL, await comes(told, ALL));
+
+/* The person leaves the machine: the tab stays, and asks for the password. */
+await nap(1000);
+told.length = asked.length = 0;
+const lost = renderers(first.text(), 'bank');
+first.acts('away');
+holds('it locks as the person leaves the machine', true, await first.says('@LOCKED', 2));
+for (const end = Date.now() + 10000; lost.some(isAlive) && Date.now() < end;) await nap(100);
+holds('with the processes of its pages', 0, lost.filter(isAlive).length);
+await nap(1200);
+holds('and asks for nothing', '', asked.join('; '));
+first.acts(type('open'), ENTER);
+holds('its tab opens by the password', ALL, await comes(told, ALL));
 
 /* The browser is killed while it is open. */
 await nap(1500);

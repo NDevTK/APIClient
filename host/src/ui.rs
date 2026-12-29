@@ -43,6 +43,8 @@ pub enum PersonAct {
     Comes,
     /// They ask to close it.
     Closes,
+    /// They leave the machine: see `Input::Away`.
+    Away,
     /// An act on a part of the toolbar, by the pointer.
     On(Act),
     /// What the pointer does in a line that the person writes in.
@@ -525,6 +527,10 @@ impl Ui {
             self.act(PersonAct::Comes);
             return false;
         }
+        if input == Input::Away {
+            self.act(PersonAct::Away);
+            return false;
+        }
         if let Input::Files(files) = input {
             self.closes_menu(None);
             self.leaves_picker();
@@ -925,7 +931,7 @@ impl Ui {
         let mut hand = std::mem::take(&mut self.picker_hand);
         let area = |_| is_over.then_some(Area::Picker);
         let acts = match *input {
-            Input::Key(_) | Input::Came | Input::Files(_) | Input::Falls => None,
+            Input::Key(_) | Input::Came | Input::Files(_) | Input::Falls | Input::Away => None,
             Input::Left => {
                 self.leaves_picker();
                 self.page_has_pointer();
