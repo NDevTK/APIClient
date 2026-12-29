@@ -58,7 +58,7 @@ struct Page {
 }
 
 /// The first block of a page is so far behind that.
-const HEAD: usize = size_of::<Page>().next_multiple_of(ALIGN);
+const HEAD: usize = size_of::<Page>().next_multiple_of(LINE);
 /// How many places there are for it, and how far they are apart, a line of the processor's caches. Were it at the same place in all pages, few
 /// of them would be in a cache at once.
 const PLACES: usize = 32;
@@ -70,6 +70,8 @@ struct Own {
     first: [Cell<*mut Page>; SIZES],
     /// Which nobody else knows: see `Block`.
     code: usize,
+    /// The bytes that it took and did not give back, of the system too: less than none where it had them of others.
+    taken: Cell<isize>,
     /// The blocks that other threads gave back.
     mail: AtomicPtr<Block>,
 }
@@ -114,10 +116,15 @@ static REGIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize:
 /// Whether a block for this is of a page, and which size it has there.
 #[inline(always)]
 pub fn size_of_block(layout: Layout) -> Option<usize> {
-    if layout.size() > MOST - ZONE || layout.align() > ALIGN {
+    if layout.size() > MOST - ZONE || layout.align() > LINE {
         return None;
     }
-    let last = (layout.size() + ZONE).max(1) - 1;
+    debug_assert!(layout.size() > 0, "nobody asks for nothing");
+    let mut last = layout.size() + ZONE - 1;
+    if layout.align() > ALIGN {
+        // Those of more than 512 bytes begin at a multiple of `LINE`.
+        last = last.max(512);
+    }
     Some(if last < 512 {
         last / 16
     } else {
@@ -135,28 +142,46 @@ const fn bytes(of: usize) -> usize {
     }
 }
 
+/// The bytes that this thread took and did not give back.
+pub fn taken() -> usize {
+    let own = OWN.get();
+    // SAFETY: what a thread has is never let go.
+    let taken = if own.is_null() {
+        0
+    } else {
+        unsafe { (*own).taken.get() }
+    };
+    taken.max(0) as usize
+}
+
+/// This thread took so many more bytes, of the system.
+pub fn counts(bytes: isize) {
+    if let Some(own) = own() {
+        // SAFETY: as above.
+        let taken = unsafe { &(*own).taken };
+        taken.set(taken.get() + bytes);
+    }
+}
+
 /// A block of this size for so many bytes, or null where the system has no more memory.
 #[inline(always)]
 pub fn take(of: usize, length: usize) -> *mut u8 {
     let own = OWN.get();
-    let mut block = null_mut();
-    if !own.is_null() {
-        // SAFETY: what a thread has is never let go, and its pages are its own. A page that is listed stands.
-        unsafe {
-            let page = (*own).first[of].get();
-            if !page.is_null() {
-                block = Page::pops(page, own);
-            }
+    if own.is_null() {
+        return take_slowly(of, length);
+    }
+    // SAFETY: what a thread has is never let go, and its pages are its own. A page that is listed stands.
+    let block = unsafe {
+        let page = (*own).first[of].get();
+        if page.is_null() {
+            return take_slowly(of, length);
         }
+        Page::pops(page, own, length)
+    };
+    match block.is_null() {
+        true => take_slowly(of, length),
+        false => block.cast(),
     }
-    if block.is_null() {
-        block = take_slowly(of);
-    }
-    if IS_CHECKED && !block.is_null() {
-        // SAFETY: it was just taken.
-        unsafe { Page::begins(block.cast(), length) };
-    }
-    block.cast()
 }
 
 /// Gives a block back that `take` gave.
@@ -175,10 +200,11 @@ pub unsafe fn give(at: *mut u8, of: usize, length: usize) {
     // page's, or goes to its owner.
     unsafe {
         let owner = (*page).owner;
-        match owner == own {
-            true => Page::pushes(page, at.cast(), own),
-            false => mails(owner, at.cast()),
+        if owner != own {
+            return mails(owner, at.cast(), length);
         }
+        (*own).taken.set((*own).taken.get() - length as isize);
+        Page::pushes(page, at.cast(), own);
     }
 }
 
@@ -188,6 +214,7 @@ pub unsafe fn give(at: *mut u8, of: usize, length: usize) {
 /// As for `give`, but for the end.
 #[inline(always)]
 pub unsafe fn resize(at: *mut u8, of: usize, [from, to]: [usize; 2]) {
+    counts(to as isize - from as isize);
     if IS_CHECKED {
         // SAFETY: as promised.
         unsafe {
@@ -232,7 +259,7 @@ fn head_of(begins: usize) -> usize {
 
 #[cold]
 #[inline(never)]
-fn take_slowly(of: usize) -> *mut Block {
+fn take_slowly(of: usize, length: usize) -> *mut u8 {
     let Some(own) = own() else {
         return null_mut();
     };
@@ -246,9 +273,9 @@ fn take_slowly(of: usize) -> *mut Block {
                 }
                 continue;
             }
-            let block = Page::pops(page, own);
+            let block = Page::pops(page, own, length);
             if !block.is_null() {
-                return block;
+                return block.cast();
             }
             if !Page::carves(page, own) {
                 Page::unlists(page, own);
@@ -268,6 +295,7 @@ fn own() -> Option<*const Own> {
         let new = Own {
             first: [const { Cell::new(null_mut()) }; SIZES],
             code: RandomState::new().build_hasher().finish() as usize,
+            taken: Cell::new(0),
             mail: AtomicPtr::new(null_mut()),
         };
         // SAFETY: the memory is for it, and nobody else has it.
@@ -278,9 +306,10 @@ fn own() -> Option<*const Own> {
 }
 
 /// # Safety
-/// The block is of a page of this owner, and nobody uses it.
+/// The block is of a page of this owner, had so many bytes, and nobody uses it.
 #[cold]
-unsafe fn mails(owner: *const Own, block: *mut Block) {
+unsafe fn mails(owner: *const Own, block: *mut Block, length: usize) {
+    counts(-(length as isize));
     // SAFETY: what a thread has is never let go, and all may write to its mail.
     let (mail, code) = unsafe { (&(*owner).mail, (*owner).code) };
     let mut first = mail.load(Ordering::Relaxed);
@@ -548,9 +577,9 @@ impl Page {
         }
     }
 
-    /// A free block, or null.
+    /// A free block, for so many bytes, or null.
     #[inline(always)]
-    unsafe fn pops(page: *mut Page, own: *const Own) -> *mut Block {
+    unsafe fn pops(page: *mut Page, own: *const Own, length: usize) -> *mut Block {
         // SAFETY: as promised. A free block has the next in its first word.
         unsafe {
             let block = (*page).free.get();
@@ -570,7 +599,9 @@ impl Page {
                     "a free block is in no use"
                 );
                 Page::notes(page, block);
+                Page::begins(block.cast(), length);
             }
+            (*own).taken.set((*own).taken.get() + length as isize);
             block
         }
     }
@@ -677,11 +708,29 @@ mod tests {
     use crate::Counting;
     use std::sync::MutexGuard;
 
-    /// The tests are one after the other, since some count the regions: this many are there, of threads that ended.
-    fn alone() -> (MutexGuard<'static, ()>, usize) {
+    /// The tests are one after the other, since some count the regions.
+    struct Alone(#[expect(dead_code, reason = "it is held")] MutexGuard<'static, ()>);
+
+    /// With how many regions there are, of threads that ended with blocks.
+    fn alone() -> (Alone, usize) {
         static ONE: Mutex<()> = Mutex::new(());
         let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-        (one, regions())
+        (Alone(one), regions())
+    }
+
+    /// The thread of a test ends, and nothing of it stays unless a block does.
+    impl Drop for Alone {
+        fn drop(&mut self) {
+            rests();
+            let own = OWN.get();
+            // SAFETY: with no page it is nobody's owner.
+            unsafe {
+                if !own.is_null() && (*own).first.iter().all(|first| first.get().is_null()) {
+                    OWN.set(ptr::null());
+                    System.dealloc(own.cast_mut().cast(), Layout::new::<Own>());
+                }
+            }
+        }
     }
 
     fn regions() -> usize {
@@ -737,6 +786,7 @@ mod tests {
 
     #[test]
     fn each_size_has_the_least_block_that_holds_it() {
+        let _alone = alone();
         for size in 1..=MOST - ZONE {
             let of = size_of_block(layout(size)).expect("it is of a page");
             assert!(bytes(of) >= size + ZONE && bytes(of).is_multiple_of(ALIGN));
@@ -744,8 +794,18 @@ mod tests {
         }
         assert_eq!(size_of_block(layout(MOST - ZONE)), Some(SIZES - 1));
         assert_eq!(size_of_block(layout(MOST - ZONE + 1)), None);
-        let wide = Layout::from_size_align(64, 32).expect("a layout");
-        assert_eq!(size_of_block(wide), None);
+        let of = |size, align| Layout::from_size_align(size, align).expect("a layout");
+        assert_eq!(size_of_block(of(64, 128)), None);
+        for size in [64, 4096] {
+            let at: Vec<*mut u8> = (0..40)
+                // SAFETY: it has a size.
+                .map(|_| unsafe { Counting.alloc(of(size, LINE)) })
+                .collect();
+            assert!(at.iter().all(|at| at.addr().is_multiple_of(LINE)));
+            // SAFETY: each was given with this layout.
+            at.iter()
+                .for_each(|at| unsafe { Counting.dealloc(*at, of(size, LINE)) });
+        }
     }
 
     #[test]
