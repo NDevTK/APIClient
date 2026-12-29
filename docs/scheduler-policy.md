@@ -69,6 +69,19 @@ Which function is next, and how long one goes on that asked for nothing yet, is 
 6. A page has few ways to a server, and who asks holds one (`readers.rs`). So each thing that a function reads by a name of a scope around it, or that it is a member of, is a kind too, of which every call of a reader is one, for whatever reason it is called; once one that led to a request read it, those that read it and wait are called for that, the thing first that brought most by point 5, and behind it those in which another function reads it. Nothing says beforehand which of them is the way: a helper that five hundred read, of whom forty were called for nothing, is behind it by its own count. Of the functions that nobody had called, and the endpoints that their scripts spell (testing/apps.mjs, 2026-12-29): on Directus 134 of 23,159 read the one that holds 72 of 89, on NocoDB 310 of 11,995 all 272, on Airflow 200 of 10,347 141 of 144, on crates.io 47 of 1,330 6 of 22; Open WebUI calls the global `fetch` and has none, nor was one found on bsky.app, whose client is the `this` of a class.
 7. A request that was asked for before is none that a call brought, by whatever kind: many functions may ask for the same.
 
+What point 6, the order of point 1 and the loops below brought (`testing/apps.mjs`, builds with asserts, 100M units, the mean of three runs whose replies take other times, 2026-12-29): endpoints that the scripts spell and are named, how many are usable, and fields with a value that the page names, of all fields. The first column has none of them, the second the loops alone, the third all.
+
+| | none | loops | all |
+|---|---|---|---|
+| Open WebUI | 417, 157, 119 of 513 | 418, 158, 116 of 521 | 419, 164, 134 of 549 |
+| NocoDB | 267, 25, 15 of 27 | 268, 26, 15 of 26 | 270, 26, 15 of 26 |
+| Airflow | 144, 42, 4 of 681 | 144, 42, 3 of 677 | 144, 42, 2 of 677 |
+| Directus | 31, 14, 38 of 55 | 35, 16, 48 of 68 | 42, 19, 77 of 105 |
+| MLflow | 64, 44, 57 of 217 | 63, 47, 49 of 215 | 67, 48, 54 of 243 |
+| TensorBoard | 3, 3, none | 3, 4, none | 3, 3, none |
+
+Of the questions about a parameter of the page's address the other arm ran for about as many with each of the three. Single runs lie up to 10 endpoints of Directus and 6 of its usable ones apart.
+
 **One that asked for nothing is called on other grounds.** (`renderer/solver/src/in_place.rs`.) No name of a framework is known here; what is looked at is what the visit did.
 
 - *Another moment of the page.* What a function needs may be there only later, or no more. The moments are those where functions were found on paths of the page's own, and the visit as it stood last.
