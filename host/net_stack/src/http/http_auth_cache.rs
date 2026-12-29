@@ -394,6 +394,14 @@ impl HttpAuthCache {
         true
     }
 
+    /// Drops the entries of which this is true: of their server, and of the site that they were given in.
+    pub fn removes(&mut self, is_its: impl Fn(&SchemeHostPort, Option<&str>) -> bool) {
+        self.entries.retain(|(key, _)| {
+            let site = key.network_anonymization_key.top_frame_site();
+            !is_its(&key.scheme_host_port, site)
+        });
+    }
+
     /// UpdateStaleChallenge: the realm's entry takes the stale nonce's fresh challenge; false with no entry.
     pub fn update_stale_challenge(
         &mut self,

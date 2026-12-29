@@ -19,6 +19,7 @@ use apiclient_messages::cookies::{
 use apiclient_sandbox::os_crypt::{Keeper, NoKey, StoreKey};
 use apiclient_sandbox::platform::fill_random;
 use apiclient_sandbox::pump::{Next, Peer, PeerEvent, Pump};
+use apiclient_sandbox::secret::Secret;
 use apiclient_sandbox::{
     END_GRACE, Priority, Role, Sandboxed, Spec, channel, ended_record, process_record,
 };
@@ -110,7 +111,7 @@ pub struct CookieStore {
     session: u64,
     /// Whether the person has the last session again.
     restores: bool,
-    /// What a new process begins with.
+    /// What a new process begins with. Of a site that is open it has the block by its key.
     sealed: Option<Vec<u8>>,
     /// The key of that, which each process is given.
     key: StoreKey,
@@ -123,6 +124,10 @@ pub struct CookieStore {
     /// was asked.
     unsealed: Vec<Question>,
     has: usize,
+    /// The sites that are behind the person's password and open, by the key of that, which a new process is told first, and whether the one that runs
+    /// was.
+    open: BTreeMap<String, Secret>,
+    has_keys: bool,
     /// How often a process ended by what each site set, and by what the pages of each asked, whosesoever cookies they asked for.
     ends: BTreeMap<String, u32>,
     asked: BTreeMap<String, u32>,
@@ -154,6 +159,16 @@ fn is_clean(bytes: &[u8]) -> bool {
     !bytes.iter().any(|of| of.is_ascii_control() && *of != b'\t')
 }
 
+fn opens(site: &str, key: &Secret) -> Question {
+    let by = std::array::from_fn(|at| u32::from_le_bytes(key.as_chunks().0[at]));
+    Question::Opens {
+        site: SiteName::new(site).expect("no site is behind a password that has no name"),
+        by,
+        drawn: drawn(),
+        now: now(),
+    }
+}
+
 /// The site that a process is not asked for again where it ends of its cookies.
 fn site(place: &Place) -> String {
     let own = public_suffix::registrable_domain(&place.host).filter(|_| !place.is_address);
@@ -183,7 +198,10 @@ fn is_answer(question: &Question, answer: &Answer) -> bool {
         (Question::Views { .. }, Answer::Viewed { all }) => all.iter().all(|of| is_clean(of)),
         (Question::Lists { .. }, Answer::Listed { .. })
         | (Question::Seals { .. }, Answer::Sealed { .. })
-        | (Question::Removes { .. }, Answer::Sealed { bytes: Some(_) }) => true,
+        | (Question::Opens { .. }, Answer::Opened { .. })
+        | (Question::Removes { .. } | Question::Closes { .. }, Answer::Sealed { bytes: Some(_) }) => {
+            true
+        }
         _ => false,
     }
 }
@@ -203,6 +221,8 @@ impl CookieStore {
             writes_at: None,
             unsealed: Vec::new(),
             has: 0,
+            open: BTreeMap::new(),
+            has_keys: false,
             ends: BTreeMap::new(),
             asked: BTreeMap::new(),
             begins_ended: 0,
@@ -436,6 +456,7 @@ impl CookieStore {
     /// A process runs and was told all that was set. What it breaks over is left out, and the site counted that set it.
     fn stands(&mut self) -> Result<(), String> {
         self.runs()?;
+        self.has_keys_told()?;
         while let Some(set) = self.unsealed.get(self.has) {
             let (set, place) = (set.clone(), set_at(set).clone());
             self.has += 1;
@@ -454,8 +475,65 @@ impl CookieStore {
                     self.counts(&site, &why);
                 }
                 self.runs()?;
+                self.has_keys_told()?;
             }
         }
+        Ok(())
+    }
+
+    /// The process has the keys of the sites that are open.
+    fn has_keys_told(&mut self) -> Result<(), String> {
+        if std::mem::replace(&mut self.has_keys, true) {
+            return Ok(());
+        }
+        let all: Vec<Question> = { self.open.iter() }
+            .map(|(site, key)| opens(site, key))
+            .collect();
+        for question in all {
+            match self.asks_once(&question) {
+                Ok(Some(Answer::Opened { is_open: true })) => {}
+                Ok(_) => return Err("it has not the cookies of a site that is open".to_owned()),
+                Err(why) => return Err(self.ended(&why).0),
+            }
+        }
+        Ok(())
+    }
+
+    /// The site is behind the person's password, and open by this key until `closes`: whether that is the key of what the file has of it.
+    pub fn opens(&mut self, site: &str, key: Secret) -> Result<bool, String> {
+        let answer = self.asks(&opens(site, &key), None)?;
+        let is_open = matches!(answer, Some(Answer::Opened { is_open: true }));
+        if is_open {
+            self.open.insert(site.to_owned(), key);
+            self.set += 1;
+            // What the file had of it in the clear until now is behind the key.
+            self.seals();
+            self.writes();
+        }
+        Ok(is_open)
+    }
+
+    /// It is open no more, or behind no password any more where that is said. The file says so before this is over. Where the process does not answer
+    /// the file has it behind the password as before: a site that was to be free is open yet, and none stays so that was to close.
+    pub fn closes(&mut self, site: &str, is_free: bool) -> Result<(), String> {
+        let Some(name) = SiteName::new(site).filter(|_| self.open.contains_key(site)) else {
+            return Ok(());
+        };
+        let question = Question::Closes {
+            site: name,
+            is_free,
+            drawn: drawn(),
+            now: now(),
+        };
+        let answer = self.asks(&question, None);
+        if !is_free || answer.is_ok() {
+            self.open.remove(site);
+        }
+        self.set += 1;
+        let answer = answer.inspect_err(|why| self.says(why.clone()))?;
+        self.is_sealed(answer);
+        self.writes();
+        self.is_through();
         Ok(())
     }
 
@@ -516,6 +594,7 @@ impl CookieStore {
             unreachable!("the server here ends with this process");
         };
         let process = running.take().expect("it was asked");
+        self.has_keys = false;
         let pids = process.peer.pids();
         let has_begun = process.has_begun;
         let exit = process.peer.end_and_reap(BROKEN_GRACE);
@@ -785,6 +864,7 @@ impl CookieStore {
 
     /// The process ends with its channel.
     fn stops(&mut self) {
+        self.has_keys = false;
         if let Side::Process { running, .. } = &mut self.side
             && let Some(process) = running.take()
         {

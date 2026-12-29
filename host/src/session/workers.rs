@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::fetch::Asker;
 use apiclient_messages::caches::{self, Head, Kind};
 use apiclient_messages::service_workers::{
     AHEAD, Beside, Change, Does, Done, Event, Of, Registration, Says,
@@ -16,9 +17,6 @@ use apiclient_messages::{Bytes, Credentials, List, Request, Str};
 use apiclient_net::Header;
 use apiclient_net::stream::FromStream;
 use apiclient_zone::chrome_request::CacheMode;
-use apiclient_zone::egress_policy::{
-    Actor, Body, Bytes as Holds, DocRecord, Driven, Pinned, Reach, Role,
-};
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, potentially_trustworthy};
 use url::Url;
@@ -162,6 +160,14 @@ impl Serving {
         self.all.clears_keys(is_its);
     }
 
+    /// The site of these storage keys locks, or was just opened: what is known of their workers is what the profile says when it is asked next. What
+    /// it was asked before comes to nothing.
+    pub fn forgets(&mut self, is_its: impl Fn(&str) -> bool) {
+        let unread = self.unread.keys().filter(|key| is_its(key));
+        self.gone.extend(unread.cloned());
+        self.all.forgets_keys(is_its);
+    }
+
     pub(super) fn id_of(&mut self, client: Client) -> String {
         let id = self.ids.entry(client).or_insert_with(|| {
             let [a, b] = [solving::random(), solving::random()];
@@ -195,11 +201,6 @@ pub(super) fn record_of(key: &str, address: &str) -> Option<(DocumentRecord, Sit
         name: "p1".to_owned(),
         place: DocumentPlace::new(address.to_owned(), origin),
         referrer_policy: Default::default(),
-        record: DocRecord {
-            reach: Reach::Observed,
-            driven: false,
-            pinned: false,
-        },
         is_worker: false,
         is_cross_site: key.contains('^'),
         is_without_same_site: false,
@@ -243,13 +244,7 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         Wants::Module => (Destination::ServiceWorker, Mode::Cors, Credentials::Omit),
     };
     let is_itself = matches!(asks.wants, Wants::Itself { .. });
-    let name = is_itself.then(|| {
-        (
-            b"Service-Worker".to_vec(),
-            b"script".to_vec(),
-            Holds::Concrete,
-        )
-    });
+    let name = is_itself.then(|| (b"Service-Worker".to_vec(), b"script".to_vec()));
     FetchRequest {
         method: "GET".to_owned(),
         url: asks.address.clone(),
@@ -260,12 +255,6 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         referrer_policy: client.referrer_policy,
         page_headers: name.into_iter().collect(),
         body: None,
-        body_class: Body::None,
-        provenance: Reach::Derived,
-        pinned: Pinned::Unpinned,
-        driven: Driven::Undriven,
-        address: Holds::Concrete,
-        actor: Actor::Page,
         use_cors_preflight: false,
         integrity: String::new(),
         cache_mode: match asks.is_fresh {
@@ -284,8 +273,9 @@ fn request(asks: &Asks, client: DocumentRecord) -> FetchRequest {
         travels: None,
         around: Arc::new([]),
         is_attack: false,
+        budget: None,
         user_activation: false,
-        asker: Role::Person.into(),
+        asker: Asker::Person,
         asks_redirects: is_itself,
         is_prefetch: false,
         guards: Arc::new([]),
@@ -952,9 +942,13 @@ impl Session {
                 ..Opens::at(document.url())?
             })
         };
-        let opens = opens().filter(|_| platform::commit_room() > RESERVE);
+        let room = platform::commit_room();
+        let opens = opens().filter(|_| room > RESERVE);
         let of = (document, site);
-        self.solving.begins_service(&self.pump, at, of, opens)
+        let script = self.serving.all.digest(at);
+        let room = room.saturating_sub(RESERVE);
+        self.solving
+            .begins_service(&self.pump, (at, script), of, opens, room)
     }
 
     pub(super) fn loses(&mut self, at: &At) {

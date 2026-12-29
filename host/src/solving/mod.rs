@@ -83,6 +83,7 @@ use url::Url;
 use crate::accelerators::Command;
 use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
+use crate::fetch::pace::{Budget, Fetched};
 use crate::fetch::{
     Brought, DocumentRecord, FetchId, Navigation, Outcome, Response, ZoneFetch, address_of,
     origin_of_url, serialized_origin, stated_policy,
@@ -460,6 +461,8 @@ struct Again {
 /// A page, from its visit's beginning until nothing of it runs: HTML §8.1.2 "agent clusters" has the documents of one origin in a tab in one,
 /// whose first is the one that it began with.
 struct Visited {
+    /// What its solver may have fetched, and what it had.
+    budget: Arc<Budget>,
     /// What it was asked for by, and what came.
     address: String,
     body: Vec<u8>,
@@ -1676,6 +1679,7 @@ impl Solving {
         };
         let from = page.from.and_then(|from| self.pages.get(&from));
         let new = Visited {
+            budget: Arc::default(),
             address: page.document.url().to_owned(),
             body: page.body,
             length: page.length,
@@ -2483,8 +2487,8 @@ impl Solving {
         let page = self.pages.get_mut(&who.page).expect("a page that is open");
         let worker = page.worker(who.is_visits);
         let worker = worker.as_mut().expect("a renderer that did not end");
-        // What a visit says that the person has left did not come to be.
-        let is_left = who.is_visits && worker.state == State::Ends;
+        // What a visit says that the person has left did not come to be, nor does what a renderer says behind that for which it is ended.
+        let is_left = worker.state == State::Ends;
         let is_hidden = who.is_visits && page.hides.is_some();
         let mut events = events.into_iter();
         while let Some(mut event) = events.next() {
@@ -2554,7 +2558,8 @@ impl Solving {
         let is_done = solver.is_some_and(Worker::is_done);
         let done = solver.map(|solver| solver.done);
         heard.done = done.filter(|_| is_done && !page.is_told);
-        page.is_told = is_done;
+        let is_ended = solver.is_none_or(|solver| solver.state == State::Ends);
+        page.is_told = is_done || is_ended && page.is_told;
         page.lets_go(zone);
         let is_over = page.visit.as_ref().is_none_or(|of| of.state == State::Ends);
         let is_gone = page.visit.is_none() && page.solver.is_none();
@@ -3700,6 +3705,12 @@ impl Solving {
         pages.filter_map(|(id, page)| Some((*id, page.solver.as_ref()?)))
     }
 
+    /// What was fetched for the paths of a page that the visit does not take.
+    pub fn fetched(&self, id: PageId) -> Fetched {
+        let page = self.pages.get(&self.solves(id));
+        page.map_or(Fetched::default(), |page| page.budget.fetched())
+    }
+
     pub fn standing(&self, id: PageId) -> Standing {
         let id = self.solves(id);
         let page = self.pages.get(&id);
@@ -3710,6 +3721,8 @@ impl Solving {
                 false => Standing::Works,
             },
             _ if page.is_some_and(|page| page.is_full) => Standing::Full,
+            // It was ended once it had nothing left.
+            _ if page.is_some_and(|page| page.is_told) => Standing::Done,
             _ => Standing::Gone,
         }
     }
@@ -3719,6 +3732,21 @@ impl Solving {
         let page = self.pages.get(&id);
         let visit = page.and_then(|page| page.visit.as_ref());
         visit.is_some_and(|visit| visit.state != State::Ends)
+    }
+
+    /// Whether a visit goes on that is a page of the site of this host, or is in one. A shared worker or a service worker is no page: the person sees
+    /// none of it, and it may go on for long.
+    pub fn visits_site(&self, host: &str) -> bool {
+        let mut pages = self.pages.iter();
+        pages.any(|(id, page)| page.is_heard() && page.is_at(host) && !self.is_workers(*id))
+    }
+
+    /// Ends each renderer of those pages. What the zone has of a page goes with the last of them.
+    pub fn ends_site(&mut self, host: &str) {
+        for page in self.pages.values_mut().filter(|page| page.is_at(host)) {
+            page.visit.iter_mut().for_each(Worker::end);
+            page.solver.iter_mut().for_each(Worker::stop);
+        }
     }
 
     /// Ends the solvers that have nothing left, but for that of the page that is shown, which the person may yet ask for more. Of the pages that
@@ -3831,6 +3859,14 @@ fn is_heard_of_hidden(event: &Event) -> bool {
 }
 
 impl Visited {
+    /// Whether it is of the site of this host, or in a page of that.
+    fn is_at(&self, host: &str) -> bool {
+        let own = Site::of_origin(self.document.origin());
+        let shown = self.roots.values().map(|of| &of.site);
+        let mut all = shown.chain([&own, &self.top_level_site]);
+        all.any(|site| site.host() == Some(host))
+    }
+
     /// Whether its visit goes on.
     fn is_heard(&self) -> bool {
         let visit = self.visit.as_ref();
@@ -4731,7 +4767,7 @@ impl Visited {
         }
         let told = self.events.values().flat_map(|told| &told.headers);
         for (name, value) in told {
-            let is_it = |(own, of, _): &(Vec<u8>, Vec<u8>, _)| {
+            let is_it = |(own, of): &(Vec<u8>, Vec<u8>)| {
                 own.eq_ignore_ascii_case(name.as_bytes()) && of == value
             };
             request.page_headers.retain(|of| !is_it(of));
@@ -4755,6 +4791,7 @@ impl Visited {
             request.cache_mode = CacheMode::Reload;
         }
         request.is_behind = who.is_visits && !self.acts.is_empty();
+        request.budget = (!who.is_visits).then(|| self.budget.clone());
         if let Some(among) = among {
             request.around = among.origins.clone();
         }

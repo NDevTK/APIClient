@@ -91,7 +91,6 @@ pub fn marked(mark: &Mark) -> String {
         Mark::Sent(answers) => format!("sent, {}", answers.join(", ")),
         Mark::Unsent => "not sent yet".to_owned(),
         Mark::Checked => "behind a check".to_owned(),
-        Mark::Held => "held back".to_owned(),
     }
 }
 
@@ -147,20 +146,15 @@ fn page_sent(sent: &[&ObservedRow]) -> (Vec<String>, Mark) {
     }
     // What came back, each kind once.
     let answer = |r: &ObservedRequest| match &r.outcome {
-        Outcome::Answered { status, .. } => Some(status.to_string()),
-        Outcome::NetworkError(_) => Some("not answered".to_owned()),
-        Outcome::Declined(_) => None,
+        Outcome::Answered { status, .. } => status.to_string(),
+        Outcome::NetworkError(_) => "not answered".to_owned(),
     };
     let requests = || sent.iter().flat_map(|o| &o.requests);
-    let answers = requests().filter_map(answer).collect::<BTreeSet<String>>();
+    let answers = requests().map(answer).collect::<BTreeSet<String>>();
     if requests().any(|r| !r.cookies.is_empty()) {
         said.push(COOKIES.to_owned());
     }
-    let mark = match answers.is_empty() {
-        true => Mark::Held,
-        false => Mark::Sent(answers.into_iter().collect()),
-    };
-    (said, mark)
+    (said, Mark::Sent(answers.into_iter().collect()))
 }
 
 /// The values of each field of an endpoint's requests.

@@ -5,7 +5,7 @@
 
 use url::Url;
 
-use crate::egress_url::EgressUrl;
+use crate::origin::origin_serialization;
 
 /// Referrer Policy §3 Referrer Policies; the empty string is the policy container's, substituted before §8.3, and its default is
 /// the "default referrer policy".
@@ -79,11 +79,8 @@ fn strip_for_referrer(href: &str, origin_only: bool) -> Option<String> {
 }
 
 fn origin_of(href: &str) -> String {
-    EgressUrl::read(href)
-        .unwrap_or_else(|e| {
-            panic!("a referrer computation was handed something that is not a URL ({e})")
-        })
-        .origin
+    let of = Url::parse(href, None);
+    origin_serialization(&of.expect("a referrer computation is handed a URL"))
 }
 
 /// Whether a serialized host is 127.d.d.d, the IPv4 loopback block, as dotted decimal.
@@ -103,16 +100,14 @@ pub fn url_potentially_trustworthy(url: &str) -> bool {
     if url == "about:blank" || url == "about:srcdoc" || url.starts_with("data:") {
         return true;
     }
-    let u = EgressUrl::read(url).unwrap_or_else(|e| {
-        panic!("a trustworthiness question was asked of something that is not a URL ({e})")
-    });
-    if u.origin == "null" {
+    let u = Url::parse(url, None).expect("a trustworthiness question is asked of a URL");
+    if origin_serialization(&u) == "null" {
         return false;
     }
     if url.starts_with("https:") || url.starts_with("wss:") || url.starts_with("file:") {
         return true;
     }
-    let h = u.hostname.as_str();
+    let h = u.host_str().unwrap_or_default();
     loopback_v4(h)
         || h == "[::1]"
         || h == "localhost"

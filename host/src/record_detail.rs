@@ -507,7 +507,6 @@ fn answer(l: &mut Lines, o: &Outcome) {
             }
         }
         Outcome::NetworkError(why) => l.field("no answer", why),
-        Outcome::Declined(why) => l.field("not sent", why),
     }
 }
 
@@ -1046,7 +1045,7 @@ pub fn title(row: &Row) -> String {
         }
         Row::Finding(f) => finding_title(f),
         Row::Observed(o) => format!("{} {}", o.key.method, observed_address(o)),
-        Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {
+        Row::Gap(_) | Row::Group(_) => {
             unreachable!("a row with no detail was titled")
         }
     }
@@ -1299,15 +1298,14 @@ pub fn copy(row: &Row, form: CopyForm, adds: Option<Adds>) -> Option<String> {
     }
 }
 
-/// `row`'s detail lines, those of the engine's own record where it is `opened`; a row whose list details it (a gap, a refused
-/// request) has none.
+/// `row`'s detail lines, those of the engine's own record where it is `opened`; a row whose list details it (a gap) has none.
 pub fn lines(row: &Row, opened: Opened, adds: Option<Adds>, offers: Offers<'_>) -> Vec<DetailLine> {
     let mut l = Lines::default();
     match row {
         Row::Api(a) => api(&mut l, a, (opened, adds), offers),
         Row::Finding(f) => finding(&mut l, f),
         Row::Observed(o) => observed(&mut l, o, adds, offers),
-        Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {}
+        Row::Gap(_) | Row::Group(_) => {}
     }
     l.folded(opened.engine_record)
 }

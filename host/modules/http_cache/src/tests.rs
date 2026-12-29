@@ -353,3 +353,21 @@ fn the_pages_own_validators() {
     );
     assert_eq!(first_value(&r.headers, "x-n"), Some(b"2".to_vec()));
 }
+
+#[test]
+fn what_a_site_had_is_forgotten() {
+    let key = |top, frame, url| Key::new(top, frame, frame != top, top != frame, url);
+    let all = [
+        key("https://a.test", "https://a.test", "https://cdn.test/x y"),
+        key("https://b.test", "https://a.test", "https://cdn.test/x"),
+        key("https://b.test", "https://b.test", "https://a.test/x"),
+        key(
+            "https://b.test",
+            "https://b.test",
+            "https://cdn.test/a.test",
+        ),
+    ];
+    let is_its = |of: &str| of.strip_prefix("https://a.test").is_some();
+    let its = all.iter().map(|key| key.parts().into_iter().any(is_its));
+    assert_eq!(its.collect::<Vec<_>>(), [true, true, true, false]);
+}

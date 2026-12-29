@@ -193,9 +193,6 @@ pub fn serve(server: Server) -> (u16, Sender<Seen>, Receiver<Seen>) {
 pub struct Has {
     /// Each page has a solver beside its visit.
     pub solver: bool,
-    /// The person widened the server's origins to all that can be asked of them, so that forced requests leave too. A socket has no
-    /// origin that can be.
-    pub grants: bool,
     /// It has a window without a screen, whose person moves over it and clicks.
     pub window: bool,
     /// The same, whose person does what the test says: `Host::person`.
@@ -205,36 +202,6 @@ pub struct Has {
 /// What they do (host/window/src/scripted.rs): in the page, on the rows of the panel beside it, and on what those open.
 const PERSON: &str = "resize 1200 800\nwait 300\nmove 200 300\npress\nrelease\nwheel 0 200\nmove 1000 200\npress\nrelease\nwait 200
 wheel 0 300\npress\nrelease\nmove 1000 400\nwait 100\npress\nrelease\nkey Tab Tab 9\nkey Enter Enter 13 \\r\n";
-
-/// All that a grant can name (host/zone/src/egress_policy.rs).
-const SIGNALS: [(&str, &str); 13] = [
-    ("role", "person solving person-send"),
-    ("destination", "program subresource value"),
-    ("actor", "page tool drive"),
-    ("provenance", "observed derived forced"),
-    ("doc-reach", "observed derived forced"),
-    ("cookies", "yes no"),
-    ("header-authority", "none unknown"),
-    ("witness", "pinned unpinned"),
-    ("bytes", "concrete example"),
-    ("url-authority", "present unknown"),
-    ("lineage", "unknown"),
-    ("reaches", "attacker-site another-party"),
-    ("method", "GET HEAD POST PUT PATCH DELETE OPTIONS other"),
-];
-
-/// Writes a profile's table of them (host/src/grant_store.rs) for these origins.
-fn grant(profile: &Path, origins: [String; 2]) {
-    let mut table = "apiclient-egress-grants/1\n".to_owned();
-    for origin in &origins {
-        for (signal, values) in SIGNALS {
-            table.push_str(&format!("{origin}\t{signal}\t{values}\n"));
-        }
-    }
-    let profile = profile.join("Default");
-    std::fs::create_dir_all(&profile).expect("a profile of its own");
-    std::fs::write(profile.join("Egress Grants"), table).expect("it is our own");
-}
 
 pub struct Host {
     child: Child,
@@ -254,10 +221,6 @@ impl Host {
         let directory = &programs.0;
         let program = format!("apiclient-host{}", std::env::consts::EXE_SUFFIX);
         let profile = programs.profile(name);
-        if has.grants {
-            let origins = ["localhost", "far.test"].map(|host| format!("http://{host}:{port}"));
-            grant(&profile, origins);
-        }
         let mut command = Command::new(directory.join(program));
         command
             .arg("--user-data-dir")

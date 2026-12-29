@@ -9,7 +9,6 @@ use apiclient_messages::{Bytes, Cache, List, Mode, Policy, Redirect, Str};
 use apiclient_net::{Header, NetProcess};
 use apiclient_view::endpoint::{Answerer as By, Outcome as ObservedOutcome};
 use apiclient_zone::chrome_request::CacheMode;
-use apiclient_zone::egress_policy::Bytes as Holds;
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use fetch_metadata::{Destination, Origin};
 use std::time::Instant;
@@ -153,9 +152,9 @@ impl ZoneFetch {
         let h = f.hop();
         let x = Exchange {
             act: f.act(),
-            asks_credentials: f.hop().asks_credentials,
-            answerer: h.answerer,
-            refusal: None,
+            asker: f.r.asker,
+            to: f.to(),
+            budget: None,
             key: None,
             partition: h.partition.clone(),
             hop: h.index,
@@ -225,7 +224,7 @@ impl ZoneFetch {
         ];
         let own = |name: &[u8]| {
             let mut own = f.page.iter();
-            own.any(|(of, _, _)| of.eq_ignore_ascii_case(name))
+            own.any(|(of, _)| of.eq_ignore_ascii_case(name))
         };
         let mut headers = Vec::new();
         for of in f.actual_fields(None, &[]) {
@@ -300,7 +299,7 @@ impl ZoneFetch {
         f.r.streams = false;
         if let Some(value) = value {
             let name = b"Service-Worker-Navigation-Preload".to_vec();
-            f.page.push((name, value, Holds::Concrete));
+            f.page.push((name, value));
         }
         Some(self.begins(net, f))
     }
@@ -356,7 +355,7 @@ impl ZoneFetch {
         let headers = self.for_worker(id)?.headers;
         let its = headers.iter().map(|of| (of.name.as_bytes(), &of.value));
         let its = its.filter(|(name, _)| !BROWSERS.iter().any(|of| of.as_bytes() == *name));
-        let its = its.map(|(name, value)| (name.to_vec(), value.to_vec(), Holds::Concrete));
+        let its = its.map(|(name, value)| (name.to_vec(), value.to_vec()));
         let mut f = f.again();
         (f.navigation, f.page) = (false, its.collect());
         (f.r.destination, f.r.user_activation) = (Destination::None, false);

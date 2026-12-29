@@ -18,6 +18,7 @@ mod fields;
 mod freshness;
 mod store;
 
+pub use date::http_date;
 pub use fields::Field;
 pub use freshness::{Lifetimes, Validation, current_age, lifetimes, requires_validation};
 
@@ -66,15 +67,19 @@ impl Key {
         &self.0
     }
 
+    /// The sites that it is of: that of the page, that of the frame, and the address of the response.
+    fn parts(&self) -> [&str; 3] {
+        let of = self.0.strip_prefix("1/0/_dk_").expect("each begins so");
+        let of = of.strip_prefix("s_").unwrap_or(of);
+        let mut parts = of.strip_prefix("cn_").unwrap_or(of).splitn(3, ' ');
+        std::array::from_fn(|_| parts.next().expect("it has three"))
+    }
+
     /// Whether it is of an address of this origin, in the pages of a top-level site.
     fn is_of(&self, top_frame_site: &str, origin: &str) -> bool {
-        let (_, sites) = self.0.split_once("_dk_").expect("`new` wrote it");
-        let mut parts = sites.splitn(3, ' ');
-        let (top, url) = (parts.next(), parts.nth(1));
-        let top = top.map(|of| of.strip_prefix("s_").unwrap_or(of));
-        let top = top.map(|of| of.strip_prefix("cn_").unwrap_or(of));
-        let rest = url.and_then(|url| url.strip_prefix(origin));
-        top == Some(top_frame_site) && rest.is_some_and(|rest| rest.starts_with('/'))
+        let [top, _, url] = self.parts();
+        let rest = url.strip_prefix(origin);
+        top == top_frame_site && rest.is_some_and(|rest| rest.starts_with('/'))
     }
 }
 
@@ -323,6 +328,19 @@ impl HttpCache {
         }
     }
 
+    /// Nothing is kept of a page, a frame or an address of which this is true, and nothing of what is on its way to one.
+    pub fn forgets(&mut self, is_its: impl Fn(&str) -> bool) {
+        let is_its = |key: &Key| key.parts().into_iter().any(&is_its);
+        self.entries.removes(is_its);
+        let written: Vec<Key> = self
+            .writing
+            .iter()
+            .filter(|key| is_its(key))
+            .cloned()
+            .collect();
+        self.doomed.extend(written);
+    }
+
     /// The plan for one hop: `method`, and `request` the hop's fields as composed (Chromium's extra headers, the
     /// page's own among them), at `now`. `key` is None for a request whose partition is null, which passes
     /// through. A plan that writes holds its key until the transaction is completed or abandoned.
@@ -484,7 +502,6 @@ impl HttpCache {
         })
     }
 
-    /// A send whose reply never arrived (a network error): its key is released and the store is unchanged.
     /// Clear Site Data §4.2.2 "Clear cache for origin": all goes that the pages of this site have of the origin, both serialized.
     pub fn clears(&mut self, top_frame_site: &str, origin: &str) {
         let is_its = |key: &Key| key.is_of(top_frame_site, origin);
@@ -493,6 +510,7 @@ impl HttpCache {
         self.doomed.extend(written.cloned());
     }
 
+    /// A send whose reply never arrived (a network error): its key is released and the store is unchanged.
     pub fn abandon(&mut self, tx: Transaction) {
         if let Some(k) = tx.writes() {
             let held = self.writing.remove(k);

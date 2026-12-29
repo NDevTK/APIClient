@@ -195,11 +195,6 @@ fn parted(l: &mut Lines, of: &Level) {
 }
 
 impl RecordList {
-    /// What the list says of an endpoint, whether or not the filter passes it.
-    pub fn endpoint(&self, key: &GroupKey) -> Option<&Record> {
-        self.records.get(&RowKey::Group(key.clone()))
-    }
-
     pub fn new(tab: Tab) -> RecordList {
         debug_assert!(
             matches!(tab, Tab::Findings | Tab::Api),
@@ -732,7 +727,6 @@ impl RecordList {
             lines,
             lists,
             gone: row.is_none(),
-            grant: None,
             send,
             form: self.form.is_some(),
             copies: row
@@ -1127,9 +1121,6 @@ impl RecordList {
                     _ => return Err(format!("the line in slot {k} does nothing")),
                 }
             }
-            PanelIntent::Grant => {
-                return Err("a record's detail offers no grant".to_owned());
-            }
             PanelIntent::Row(k) => {
                 let v = seen
                     .rows
@@ -1143,7 +1134,7 @@ impl RecordList {
                         }
                     }
                     RowRef::Row(key) => self.select(key)?,
-                    RowRef::Refused(_) | RowRef::Gap(_) => {
+                    RowRef::Gap(_) => {
                         return Err(format!("slot {k} showed another list's row"));
                     }
                 }
@@ -1927,11 +1918,7 @@ mod tests {
         };
         all.into_iter().for_each(|a| feed.upsert(Row::Api(a)));
         feed.upsert(Row::Group(Box::new(group)));
-        let Row::Observed(mut held) = sent(RequestKind::Call, "held") else {
-            unreachable!()
-        };
-        held.requests[0].outcome = Outcome::Declined("policy".to_owned());
-        feed.upsert(Row::Observed(held));
+        feed.upsert(sent(RequestKind::Call, "held"));
         l.fold(&feed);
         let shown = view(&l, &feed);
         assert_eq!(
@@ -1944,7 +1931,6 @@ mod tests {
             ]
         );
         assert!(shown.rows[2].sub.ends_with("3 forms"));
-        assert!(shown.rows[1].mark == Some(Mark::Held) && shown.rows[2].mark != Some(Mark::Held));
     }
 
     /// The page's own site's requests stand first and each other site's under a heading of its own, by the registrable

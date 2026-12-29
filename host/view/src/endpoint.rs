@@ -174,8 +174,6 @@ pub enum Outcome {
     },
     /// Fetch's network error, with why.
     NetworkError(String),
-    /// The egress decision's refusal token.
-    Declined(String),
 }
 
 /// The requests of one endpoint that carry the same query, header and body names, by the last one the page sent. A
@@ -204,7 +202,7 @@ pub struct ObservedRequest {
     pub outcome: Outcome,
 }
 
-/// What the person's page sent to one endpoint (Passive discovery), as the zone's egress recorded it: shown beside the
+/// What the person's page sent to one endpoint (Passive discovery), as the zone recorded it: shown beside the
 /// solver's records and never merged into them.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ObservedRow {
