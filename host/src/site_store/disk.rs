@@ -1,6 +1,6 @@
 //! The files of a site store, sealed (host/seal). `Sites` has a `Shelf` for each storage key, by the store's own key. The directory of its number has
 //! `Caches`, a log of what became of the caches, the body of each entry in a file named by the number of that, and `Workers`, the registrations of
-//! service workers as they are, all by the key that the shelf has.
+//! service workers as they are, and what `databases` has of its databases, all by the key that the shelf has.
 //! No name is of a site's own making. What a crash left half written is gone at the next start: the end of a log, and files that no shelf names.
 
 use std::collections::{BTreeMap, HashSet};
@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::caches::{Cache, Change, Does, Done, Entry, Head, Kind, New, Of};
+use apiclient_messages::databases;
 use apiclient_messages::sealed::{Entry as Lock, OPEN, Shelf, Shelves};
 use apiclient_messages::{Bytes, Field, List, Piece, Str};
 use apiclient_net_stack::json_object;
@@ -16,7 +17,9 @@ use apiclient_sandbox::os_crypt::StoreKey;
 use apiclient_sandbox::platform::{self, replaces};
 use apiclient_seal::{Place, Records, SiteKey, by_either, opened, puts, text_of, value_of, whole};
 
+use super::databases::{self as site_databases, Databases, Files};
 use super::{Asks, Kept, Listed};
+use crate::databases::Came;
 use crate::solving::random;
 
 const SITES: &str = "Sites";
@@ -24,7 +27,7 @@ const CACHES: &str = "Caches";
 const WORKERS: &str = "Workers";
 /// More than `Sites`, and more than a log or a body has: what is longer is none of ours, and is not read.
 const MOST_SITES: usize = 256 << 20;
-const MOST: usize = 1 << 30;
+pub const MOST: usize = 1 << 30;
 
 /// `kPaddingRange` of Chromium's padding_key.cc: how much more a reply may seem to take of which the site is not to know the size.
 const PADDING: u64 = 14431 * 1024;
@@ -53,6 +56,7 @@ struct Site {
     caches: Option<Caches>,
     /// How many of the bytes the registrations take, once that is read.
     workers: u64,
+    databases: Databases,
 }
 
 #[derive(Default)]
@@ -97,7 +101,7 @@ fn now() -> u64 {
 }
 
 /// Says that a file could not be read or written.
-fn says(what: &str, why: &std::io::Error) {
+pub fn says(what: &str, why: &std::io::Error) {
     eprintln!(
         "[host] @SITESTORAGE {}",
         json_object!("what": what, "why": why.to_string())
@@ -263,8 +267,9 @@ impl Disk {
             let caches = site.reads_log(&dir);
             let workers = std::fs::metadata(dir.join(WORKERS));
             site.workers = workers.map_or(0, |of| of.len());
-            (site.used, site.bytes) = (now(), caches.bytes() + site.workers);
+            site.databases = Databases::read(&site.files(&dir));
             site.caches = Some(caches);
+            (site.used, site.bytes) = (now(), site.weighs());
             self.is_behind = true;
         }
         Some((dir, site))
@@ -322,6 +327,7 @@ impl Disk {
             key: Some(own),
             caches: Some(Caches::default()),
             workers: 0,
+            databases: Databases::default(),
         };
         std::fs::create_dir_all(self.dir.join(number.to_string()))?;
         self.sites.insert(key.to_owned(), site);
@@ -375,9 +381,75 @@ impl Disk {
                 site.workers = 0;
             }
         }
-        site.bytes = site.caches().bytes() + site.workers;
+        site.bytes = site.weighs();
         self.is_behind = true;
         Ok(())
+    }
+
+    /// The names and the versions of the databases of a key.
+    pub fn lists_databases(&mut self, key: &str) -> Vec<databases::Listed> {
+        let known = self.known(key);
+        known.map_or(Vec::new(), |(_, site)| site.databases.lists())
+    }
+
+    /// What a database of a key has, or none where nothing would be kept of what a page does to it.
+    pub fn finds_database(
+        &mut self,
+        key: &str,
+        name: &databases::Units,
+    ) -> Option<databases::Commit> {
+        if self.known(key).is_none() {
+            let may_keep = self.key.is_some() && !self.sites.contains_key(key);
+            return may_keep.then(site_databases::nothing);
+        }
+        let (dir, site) = self.known(key).expect("just seen");
+        let mut all = std::mem::take(&mut site.databases);
+        let found = all.found(&site.files(&dir), name);
+        site.databases = all;
+        site.bytes = site.weighs();
+        found.unwrap_or_else(|why| {
+            says("a database", &why);
+            None
+        })
+    }
+
+    pub fn keeps_database(
+        &mut self,
+        key: &str,
+        name: &databases::Units,
+        commit: &databases::Commit,
+    ) -> Came {
+        let kept = self.writes_database(key, name, commit);
+        kept.unwrap_or_else(|why| {
+            says("a database", &why);
+            Came::Apart
+        })
+    }
+
+    fn writes_database(
+        &mut self,
+        key: &str,
+        name: &databases::Units,
+        commit: &databases::Commit,
+    ) -> std::io::Result<Came> {
+        if self.known(key).is_none() && !self.adds(key)? {
+            return Ok(Came::Apart);
+        }
+        let (more, is_deleted) = (site_databases::weighs(commit), commit.version == 0);
+        // What it takes away is still there beside it.
+        if !is_deleted && !self.has_room(key, more)? {
+            return Ok(Came::TooMuch);
+        }
+        let (dir, site) = self.known(key).expect("it is there now");
+        if !is_deleted && site.databases.is_full(name, more) {
+            return Ok(Came::TooMuch);
+        }
+        let mut all = std::mem::take(&mut site.databases);
+        let kept = all.keeps(&site.files(&dir), name, commit);
+        site.databases = all;
+        site.bytes = site.weighs();
+        self.is_behind = true;
+        kept.map(|()| Came::IsKept)
     }
 
     fn changes(&mut self, key: &str, does: Does) -> std::io::Result<Done> {
@@ -457,7 +529,7 @@ impl Disk {
         log.write_all(&record)?;
         site.caches().place = place;
         let gone = site.caches().takes(&change, &sizes);
-        site.bytes = site.caches().bytes() + site.workers;
+        site.bytes = site.weighs();
         for number in gone {
             let _ = std::fs::remove_file(dir.join(number.to_string()));
         }
@@ -504,11 +576,25 @@ fn site(of: &Shelf) -> Option<(String, Site)> {
         key,
         caches: None,
         workers: 0,
+        databases: Databases::default(),
     };
     Some((of.entry.site.as_ref()?.to_string(), site))
 }
 
 impl Site {
+    /// How many bytes it is taken to keep.
+    fn weighs(&mut self) -> u64 {
+        self.caches().bytes() + self.workers + self.databases.bytes()
+    }
+
+    fn files<'a>(&'a self, dir: &'a Path) -> Files<'a> {
+        Files {
+            dir,
+            key: self.key(),
+            number: self.number,
+        }
+    }
+
     fn caches(&mut self) -> &mut Caches {
         self.caches.as_mut().expect("`known` read it")
     }
@@ -847,6 +933,136 @@ mod tests {
             Kept::Body(body) => body,
             Kept::Done(done) => panic!("{done:?}"),
         }
+    }
+
+    /// A commit that puts this under a key of one byte into the store 1, which is new where it has a head.
+    fn commit(version: u64, is_new: bool, key: u8, value: &[u8]) -> databases::Commit {
+        let name = Bytes::new(&b"s"[..]).unwrap();
+        let head = databases::Head {
+            name,
+            path: databases::Path::None,
+            counts: false,
+            indexes: List::new(Vec::new()).unwrap(),
+        };
+        let entry = databases::Entry {
+            key: Bytes::new(vec![key]).unwrap(),
+            beside: List::new(Vec::new()).unwrap(),
+            value: Bytes::new(value).unwrap(),
+        };
+        let store = databases::Store {
+            number: 1,
+            head: is_new.then_some(head),
+            next: 0,
+            is_cleared: false,
+            gone: List::new(Vec::new()).unwrap(),
+            entries: List::new(vec![entry]).unwrap(),
+        };
+        databases::Commit {
+            version,
+            last: 1,
+            gone: List::new(Vec::new()).unwrap(),
+            stores: List::new(vec![store]).unwrap(),
+        }
+    }
+
+    /// The version of a database and what it has, by the keys of its one store.
+    fn kept(disk: &mut Disk, key: &str, name: &databases::Units) -> (u64, Vec<(u8, Vec<u8>)>) {
+        let found = disk.finds_database(key, name).expect("it keeps something");
+        let entries = found.stores.iter().flat_map(|of| of.entries.iter());
+        let all = entries.map(|of| (of.key[0], of.value.to_vec())).collect();
+        (found.version, all)
+    }
+
+    #[test]
+    fn a_database_is_there_for_the_next_session_up_to_its_last_whole_commit() {
+        let dir = Dir::new("databases");
+        let (a, b) = (
+            Bytes::new(&b"a"[..]).unwrap(),
+            Bytes::new(&b"b"[..]).unwrap(),
+        );
+        let mut disk = dir.disk();
+        assert_eq!(kept(&mut disk, KEY, &a), (0, Vec::new()));
+        for (name, of) in [
+            (&a, commit(1, true, 1, b"one")),
+            (&a, commit(1, false, 2, b"two")),
+            (&a, commit(3, false, 1, b"three")),
+            (&b, commit(1, true, 1, b"other")),
+        ] {
+            assert_eq!(disk.keeps_database(KEY, name, &of), Came::IsKept);
+        }
+        let of_a = (3, vec![(1, b"three".to_vec()), (2, b"two".to_vec())]);
+        assert_eq!(kept(&mut disk, KEY, &a), of_a);
+        // Nor has another site anything of it.
+        assert_eq!(kept(&mut disk, "https://b.test", &a), (0, Vec::new()));
+        disk.settles();
+        let log = dir.0.join("1").join("D1");
+        let whole = std::fs::read(&log).unwrap();
+        let mut disk = dir.disk();
+        assert_eq!(kept(&mut disk, KEY, &a), of_a);
+        assert_eq!(
+            disk.keeps_database(KEY, &a, &commit(3, false, 3, b"half")),
+            Came::IsKept
+        );
+        let longer = std::fs::read(&log).unwrap();
+        std::fs::write(&log, &longer[..longer.len() - 1]).unwrap();
+        disk.settles();
+        let mut disk = dir.disk();
+        assert_eq!(kept(&mut disk, KEY, &a), of_a);
+        assert_eq!(std::fs::read(&log).unwrap(), whole);
+        let gone = databases::Commit {
+            version: 0,
+            last: 0,
+            gone: List::new(Vec::new()).unwrap(),
+            stores: List::new(Vec::new()).unwrap(),
+        };
+        assert_eq!(disk.keeps_database(KEY, &a, &gone), Came::IsKept);
+        assert!(!log.exists());
+        let names = |disk: &mut Disk| -> Vec<_> {
+            let all = disk.lists_databases(KEY);
+            all.into_iter().map(|of| (of.name, of.version)).collect()
+        };
+        assert_eq!(names(&mut disk), [(b.clone(), 1)]);
+        disk.settles();
+        assert_eq!(names(&mut dir.disk()), [(b, 1)]);
+    }
+
+    /// The bytes are those of the files, whatever the page says of them, and count for the key that the zone has of its document.
+    #[test]
+    fn what_a_database_keeps_counts_for_its_site() {
+        let dir = Dir::new("databases-room");
+        let name = Bytes::new(&b"a"[..]).unwrap();
+        // A site may have 60 of 100 MB.
+        let mut disk = Disk::with(dir.0.clone(), Some(key(2)), |_| Ok((100 << 20, 90 << 20)));
+        let large = vec![7; 20 << 20];
+        for (at, came) in [Came::IsKept, Came::IsKept, Came::TooMuch]
+            .into_iter()
+            .enumerate()
+        {
+            let of = commit(1, at == 0, at as u8, &large);
+            assert_eq!(disk.keeps_database(KEY, &name, &of), came);
+        }
+        let of = commit(1, true, 1, b"small");
+        assert_eq!(
+            disk.keeps_database("https://b.test", &name, &of),
+            Came::IsKept
+        );
+    }
+
+    #[test]
+    fn a_record_that_is_written_again_and_again_has_the_room_of_a_few() {
+        let dir = Dir::new("databases-again");
+        let name = Bytes::new(&b"a"[..]).unwrap();
+        let mut disk = dir.disk();
+        for at in 0..40 {
+            let of = commit(1, at == 0, 1, &[at; 100 << 10]);
+            assert_eq!(disk.keeps_database(KEY, &name, &of), Came::IsKept);
+        }
+        let log = dir.0.join("1").join("D1").metadata().unwrap().len();
+        assert!(log < 12 * (100 << 10), "{log}");
+        assert_eq!(
+            kept(&mut disk, KEY, &name),
+            (1, vec![(1, vec![39; 100 << 10])])
+        );
     }
 
     #[test]
