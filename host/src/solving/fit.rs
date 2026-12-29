@@ -468,6 +468,7 @@ mod tests {
                     }),
                     bound: Bound::Something,
                     reply_to: of.is().then_some(9),
+                    offers: None,
                 }),
                 method: self.runs(),
                 address: self.runs(),
@@ -493,12 +494,15 @@ mod tests {
     fn plain() -> Record {
         Record {
             number: 0,
+            example_of: None,
             asked: None,
             sources: List::new(vec![]).unwrap(),
             method: List::new(vec![own("POST")]).unwrap(),
             address: List::new(vec![own("https://a.test/")]).unwrap(),
             headers: List::new(vec![]).unwrap(),
             body: None,
+            is_page: false,
+            written: List::new(vec![]).unwrap(),
             holes: List::new(vec![]).unwrap(),
             at: None,
             needs: None,
@@ -596,6 +600,7 @@ mod tests {
                 texts: None,
                 bound: Bound::Nothing,
                 reply_to: None,
+                offers: None,
             }])
             .unwrap(),
             address: List::new(

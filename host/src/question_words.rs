@@ -98,7 +98,8 @@ fn answered(what: &What, yes: bool) -> String {
     }
 }
 
-fn said(of: &Question, origin: &str) -> String {
+/// A question with its answer.
+pub fn said(of: &Question, origin: &str) -> String {
     let mut said = format!(
         "{} {}",
         read_from(&of.of, origin),

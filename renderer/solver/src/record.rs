@@ -2,7 +2,10 @@
 //! or whose it is: who reads a record finds that from what it states.
 
 use renderer_base::{Text, json};
+use renderer_page::Offers;
 use renderer_page::source::Class;
+use std::collections::BTreeSet;
+use url::form;
 
 /// Where some units of a text come from: a stretch of what a source held.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -50,6 +53,8 @@ pub struct Source {
     pub bound: Bound,
     /// Of a reply, the record of the request that it is to, if that was said.
     pub reply_to: Option<u32>,
+    /// Of what a person gives a control, what that offers.
+    pub offers: Option<Offers>,
 }
 
 /// What the path was asked of a source.
@@ -307,13 +312,20 @@ pub enum At {
 pub struct Record {
     /// Its number in the document.
     pub number: u32,
+    /// The record that this is another example of: the same request where a comparison of the page asked for another text of a source.
+    pub example_of: Option<u32>,
     /// The request that was asked for, where the solver asked for one.
     pub asked: Option<u32>,
+    /// The page went there, as by a link, and no form of it did.
+    pub is_page: bool,
     pub sources: Vec<Source>,
     pub method: Runs,
     pub address: Runs,
     pub headers: Vec<(String, Runs)>,
     pub body: Option<Body>,
+    /// Those of its texts from no source that the page's code names: each stands as a constant in a function that was called. What is put together
+    /// on the path, as a time or a signature, is none.
+    pub written: Vec<String>,
     /// One for each run without a text.
     pub holes: Vec<Hole>,
     pub at: Option<CodePlace>,
@@ -333,15 +345,23 @@ pub struct Record {
     pub uncalled: Option<String>,
 }
 
-/// The same record with other texts, one of which a comparison of the page asked for.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Sighting {
-    pub record: u32,
-    /// Which source of the record, and what it held.
-    pub held: Vec<(u32, Text)>,
-}
-
 impl Record {
+    /// The values in it that no source has a part in, those of its query as they are read there.
+    pub(crate) fn own_values(&self) -> BTreeSet<String> {
+        let own = |run: &Run| run.text.clone().filter(|_| run.from.is_empty());
+        let query = self.address.iter().filter_map(own).flat_map(|text| {
+            // A part without a `?` may stand in the query all the same: its pieces are texts of the page's too.
+            let text = text.rsplit('?').next().unwrap_or_default().to_owned();
+            let text = text.split('#').next().unwrap_or_default().to_owned();
+            form::parsed(&text)
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>()
+        });
+        let skipped = self.method.len() + self.address.len();
+        let others = self.each().skip(skipped).filter_map(|(run, _)| own(run));
+        query.chain(others).collect()
+    }
+
     /// Its runs by their numbers: the method's, the address's, those of the headers, and of the body, a name's before its value's and that before
     /// a file's name.
     pub fn runs(&self) -> Vec<&Run> {

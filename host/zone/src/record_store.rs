@@ -381,6 +381,7 @@ mod tests {
             made_up: vec![],
             uncalled: None,
             is_cut: false,
+            written: Vec::new(),
             strays: 0,
             asked: Default::default(),
             made: None,

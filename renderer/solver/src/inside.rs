@@ -29,6 +29,8 @@ pub(crate) struct Inside {
     asked: Rc<Asked>,
     /// Those that sent what they were given and named nothing of it, by their scripts and codes, and the number of a world that has each.
     open: BTreeMap<(u32, u32), (usize, Closure)>,
+    /// The function whose call made each record that has a body, by the record's number.
+    made: HashMap<u32, (u32, u32)>,
     /// Those that are to be called, each in the world of the one that it calls, and all that ever were.
     wants: VecDeque<(Place, usize, Closure)>,
     had: HashSet<u32>,
@@ -50,6 +52,18 @@ fn sends_whole(of: &Record) -> bool {
 }
 
 impl Explorer<'_> {
+    /// Of a record with a body that a call of ours made: how many functions of the scripts that ran call the one that was called, and the
+    /// member that it is, as `client.save`, for who looks into the others.
+    pub fn callers_of(&self, record: u32) -> Option<(usize, Option<String>)> {
+        let inside = &self.uncalled.inside;
+        let (script, code) = *inside.made.get(&record)?;
+        let member = inside.callers.member(script, code).map(|member| {
+            let of = member.of.map(|of| format!("{}.", self.store.text(of)));
+            format!("{}{}", of.unwrap_or_default(), self.store.text(member.name))
+        });
+        Some((inside.callers.of(script, code).len(), member))
+    }
+
     /// These functions stand in the world of this number: who calls others in their scripts is known from now on.
     pub(crate) fn reads_callers(&mut self, found: &[Closure], base: usize) {
         let mut is_new = false;
@@ -91,6 +105,9 @@ impl Explorer<'_> {
         let (source, _) = self.store.source_of(code);
         let script = source.first_code;
         let inside = &mut self.uncalled.inside;
+        if of.body.is_some() {
+            inside.made.insert(of.number, (script, code));
+        }
         if called.inside.is_none()
             && let Some(member) = inside.callers.member(script, code)
         {
