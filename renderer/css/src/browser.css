@@ -38,6 +38,15 @@ dialog {
 dialog:modal {
   position: fixed; overflow: auto; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em);
 }
+/* Fullscreen §5.2 User-agent level style sheet defaults, with what Chrome 159 has beside it. */
+*|*:not(:root):fullscreen {
+  position: fixed !important; inset: 0 !important; margin: 0 !important; box-sizing: border-box !important;
+  min-width: 0 !important; max-width: none !important; min-height: 0 !important; max-height: none !important;
+  width: 100% !important; height: 100% !important; transform: none !important; object-fit: contain; overlay: auto !important;
+}
+iframe:fullscreen { border: none !important; padding: 0 !important; }
+*|*:not(:root):fullscreen::backdrop { position: fixed; inset: 0; background: black; }
+:root:-webkit-full-screen-ancestor { overflow: hidden !important; }
 :-internal-dialog-in-top-layer, :-internal-popover-in-top-layer { overlay: auto !important; }
 :-internal-dialog-in-top-layer::backdrop, :-internal-popover-in-top-layer::backdrop { position: fixed; inset: 0; }
 ::backdrop { display: block; }

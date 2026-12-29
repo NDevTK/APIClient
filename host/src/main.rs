@@ -30,6 +30,7 @@ mod field_values;
 mod file_chooser;
 mod find_bar;
 mod font_service;
+mod full_screen;
 mod gap_list;
 mod grant_store;
 mod history_page;

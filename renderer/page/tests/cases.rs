@@ -432,7 +432,7 @@ fn held(of: Copied) -> Clip {
     }
 }
 
-/// Does what who runs the page does for it: shows the last picker that it asked for, has the clipboard have what it copies, and keeps in `asked` the
+/// Does what who runs the page does for it: shows the last picker that it asked for, has the clipboard have what it copies, gives it the screen, and keeps in `asked` the
 /// number under which it asks for files. A read of the clipboard is answered by what the person `allows`. Whether there was one, or a picker.
 fn serves(
     pages: &mut Pages<'_>,
@@ -442,12 +442,14 @@ fn serves(
 ) -> bool {
     let mut last = None;
     let mut read = None;
+    let mut fills = Vec::new();
     for noted in pages.happened(world) {
         match noted.what {
             Happened::Picks { number, size, .. } => last = Some((number, size)),
             Happened::Copies(clip) => *clipboard = held(clip),
             Happened::Chooses { number, .. } => *asked = number,
             Happened::ReadsClipboard(number) => read = Some(number),
+            Happened::Fills(is_on) => fills.push(is_on),
             _ => {}
         }
     }
@@ -460,8 +462,15 @@ fn serves(
         };
         pages.changed(world, &answer);
     }
+    for is_on in &fills {
+        let answer = Changed::Fills {
+            window: 0,
+            is_on: *is_on,
+        };
+        pages.changed(world, &answer);
+    }
     let Some((number, size)) = last else {
-        return read.is_some();
+        return read.is_some() || !fills.is_empty();
     };
     let shown = Changed::Picker {
         number,
@@ -1965,6 +1974,12 @@ fn grids_are_laid_out_as_in_chrome() {
     check("grid");
     check("grid-items");
     check("subgrid");
+}
+
+/// Fullscreen §3 API, with the act of a person that it needs, and what styles, frames and shadow trees have of it.
+#[test]
+fn an_element_has_the_screen_as_in_chrome() {
+    check("full-screen");
 }
 
 /// CSS Properties and Values API 1 §4.1 The registerProperty() Function, what it refuses, and what its values are and become.

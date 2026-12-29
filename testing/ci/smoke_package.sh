@@ -87,6 +87,7 @@ step "what two tabs of a site keep" node testing/window_caches_native.mjs --host
 step "a page that does not answer the person" node testing/window_silent_native.mjs --host "$pkg/apiclient-host$exe"
 step "whose page it is that the address bar says" node testing/window_address_native.mjs --host "$pkg/apiclient-host$exe"
 step "a window for each popup of a page" node testing/window_popups_native.mjs --host "$pkg/apiclient-host$exe"
+step "an element that has the whole screen" node testing/window_full_screen_native.mjs --host "$pkg/apiclient-host$exe"
 step "a window that the system draws no frame for" node testing/window_frame_native.mjs --host "$pkg/apiclient-host$exe"
 step "the marker that a person gives an origin" node testing/window_marker_native.mjs --host "$pkg/apiclient-host$exe"
 step "the windows that a person opens" node testing/window_browsers_native.mjs --host "$pkg/apiclient-host$exe"

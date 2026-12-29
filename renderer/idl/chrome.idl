@@ -94,6 +94,10 @@ partial interface Element {
   attribute EventHandler onbeforecopy;
   attribute EventHandler onbeforecut;
   attribute EventHandler onbeforepaste;
+  undefined webkitRequestFullscreen(optional FullscreenOptions options = {});
+  undefined webkitRequestFullScreen(optional FullscreenOptions options = {});
+  attribute EventHandler onwebkitfullscreenchange;
+  attribute EventHandler onwebkitfullscreenerror;
 };
 
 partial interface Document {
@@ -103,6 +107,14 @@ partial interface Document {
   readonly attribute boolean webkitHidden;
   readonly attribute DOMString webkitVisibilityState;
   Range? caretRangeFromPoint(optional long x = 0, optional long y = 0);
+  readonly attribute boolean webkitIsFullScreen;
+  readonly attribute boolean webkitFullscreenEnabled;
+  readonly attribute Element? webkitFullscreenElement;
+  readonly attribute Element? webkitCurrentFullScreenElement;
+  undefined webkitExitFullscreen();
+  undefined webkitCancelFullScreen();
+  attribute EventHandler onwebkitfullscreenchange;
+  attribute EventHandler onwebkitfullscreenerror;
   [CEReactions] boolean execCommand(DOMString commandId, optional boolean showUI = false, optional (TrustedHTML or DOMString) value = "");
 };
 
