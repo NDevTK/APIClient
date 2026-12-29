@@ -261,7 +261,7 @@ pub fn stopped(of: &Stopped) -> Shown {
     Shown {
         title: "This page was not opened".to_owned(),
         said: format!(
-            "{by} wanted to open\n{cut}\n\nYou isolated {to}, so that no other site can open it or ask it for anything. You can go to its first page instead."
+            "{by} wanted to open\n{cut}\n\nYou isolated {to}, so that no other site can open it or ask it for anything. Nothing was sent there. You can go to its first page instead."
         ),
         ok: format!("Go to {}", of.first_page()).into(),
         cancel: None,

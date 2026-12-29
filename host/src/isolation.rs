@@ -74,6 +74,10 @@ impl Stopped {
 pub struct Travels {
     pub tab: TabId,
     /// The page that stands in the tab began it, so it may lead back.
+    ///
+    /// Residual. Not covered: that this is whoever the person came to by a link at the site that the isolated one led to, as one that signs in has to
+    /// another such. The next diff builds: the end of the way back at such a link, once real sign-ins show that none needs it. Absence shows as: a
+    /// return into the site that was begun by a third one, to which the person followed a link.
     pub is_its: bool,
     /// That of the document whose script opened the window, which has it as its opener still.
     pub opener: Option<Site>,
