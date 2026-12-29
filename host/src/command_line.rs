@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-pub const USAGE: &str = "usage: apiclient-host [<address>] [--user-data-dir <dir>] [--window-size=<width>,<height>] [--restore-last-session] [--download-dir <dir>] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--enable-logging] [--seed <url> [--window] | --scripted-window <script | -> [--seed <url>]] | --sandbox-selftest | --version";
+pub const USAGE: &str = "usage: apiclient-host [<address>] [--user-data-dir <dir>] [--window-size=<width>,<height>] [--restore-last-session] [--download-dir <dir>] [--net-process <program>] [--additional-trust-anchors <pem>] [--host-resolver-rules <rules>] [--disable-solver] [--disable-popup-blocking] [--enable-logging] [--seed <url> [--window] | --scripted-window <script | -> [--seed <url>]] | --sandbox-selftest | --version\nThe address is one of the web: a file is not opened yet.";
 
 /// The switches that take the argument behind them.
 const VALUED: [&str; 7] = [
