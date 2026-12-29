@@ -16,8 +16,10 @@ mod vectors;
 mod visit;
 
 use ::raster::spare as raster_memory;
+use apiclient_messages::fonts::{File, Shared as SharedFont};
 use apiclient_messages::visit::Input as Given;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
+use apiclient_sandbox::socket::Inbox;
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
 use hands::Hands;
@@ -27,7 +29,7 @@ use renderer_faces::Shared;
 use renderer_solver::{Answer, Came, Counting};
 use requests::{Asks, News, Requests};
 use std::collections::{HashMap, VecDeque};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::num::NonZero;
 use std::process::exit;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -79,17 +81,21 @@ fn crashed(panic: &std::panic::PanicHookInfo<'_>) {
 /// What the documents' thread hears.
 enum Hears {
     Zone(ToRenderer),
+    /// The bytes of a font of the machine's, or none of one that is there no more.
+    Font(File, Option<&'static [u8]>),
     /// The window takes another picture of the document, or no more until it is told that it does.
     Looks(Number, bool),
 }
 
 fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
     let (channel, _) = CHANNEL.get().expect("it is set before anything runs");
-    let mut channel: &Channel = channel;
+    let mut inbox = Inbox::default();
     let mut reader = Reader::default();
     let mut bytes = vec![0; 64 * 1024];
     loop {
-        let count = channel.read(&mut bytes).expect("the channel is read");
+        let count = channel
+            .read_receiving(&mut bytes, &mut inbox)
+            .expect("the channel is read");
         if count == 0 {
             exit(0);
         }
@@ -103,6 +109,10 @@ fn listen(to: &Sender<Hears>, draw: Option<&Sender<Draws>>) {
                 } => {
                     let draw = draw.expect("the zone is shown what it gave memory for");
                     draw.send(Draws::Shown(document, frame, wants)).is_ok()
+                }
+                ToRenderer::FontBytes { file, bytes } => {
+                    let map = |of: SharedFont| inbox.take_memory(&of.handle, of.length as usize);
+                    to.send(Hears::Font(file, bytes.map(map))).is_ok()
                 }
                 message => to.send(Hears::Zone(message)).is_ok(),
             };
@@ -161,6 +171,16 @@ fn asks_drawn(
     }
 }
 
+/// A font came, for which any of the documents may have waited.
+fn go_on(documents: &mut HashMap<Number, Document<'_>>, running: &mut VecDeque<Number>) {
+    for (document, of) in documents {
+        if of.goes_on() {
+            running.push_back(*document);
+        }
+        say_moves(*document, of);
+    }
+}
+
 /// Runs the documents within `most` bytes of memory.
 fn solves(
     from: &Receiver<Hears>,
@@ -192,6 +212,11 @@ fn solves(
                     running.push_back(page);
                 }
                 say_moves(page, of);
+                continue;
+            }
+            Some(Hears::Font(file, bytes)) => {
+                faces.table().came(file.0, bytes.map(Into::into));
+                go_on(&mut documents, &mut running);
                 continue;
             }
             None => None,
@@ -407,12 +432,7 @@ fn solves(
             }
             Some(message) => {
                 let Some(message) = faces::hear(&mut faces.table(), message) else {
-                    for (document, of) in &mut documents {
-                        if of.goes_on() {
-                            running.push_back(*document);
-                        }
-                        say_moves(*document, of);
-                    }
+                    go_on(&mut documents, &mut running);
                     continue;
                 };
                 if let Some((document, number, news)) = requests.hear(message, &say) {
