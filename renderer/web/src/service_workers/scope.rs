@@ -38,10 +38,13 @@ record! {
         /// 1 once its script ran.
         ran: u16,
         /// Its number, and that of its registration.
-        number: u32,
+        pub number: u32,
         pub registration: u32,
         /// 1 where the script ended by an exception.
         threw: u32,
+        /// §2.1 "window interaction allowed", for one act: a click on a notification gave it.
+        interacts: u32,
+        gap: u32,
         /// What it is told before that.
         held: List<Value>,
         /// The `Extended` of the events that did not end.
@@ -260,6 +263,19 @@ pub fn extended(mem: &Mem, event: Ref<Object>) -> Option<Ref<Extended>> {
 pub fn event_of(mem: &Mem, service: Ref<Service>, number: u32) -> Option<Ref<Extended>> {
     let mut all = mem.get(service).events.iter(mem).map(extended_at);
     all.find(|r| mem.get(*r).number == number)
+}
+
+/// The worker may open a window, or give one the focus.
+pub fn is_clicked(mem: &mut Mem, service: Ref<Service>) {
+    mem.edit(service).interacts = 1;
+}
+
+/// Whether it may, which this act of it takes.
+pub fn interacts(interpreter: &Interpreter<'_>, mem: &mut Mem) -> bool {
+    here(interpreter, mem).is_some_and(|service| {
+        let of = mem.edit(service);
+        std::mem::take(&mut of.interacts) != 0
+    })
 }
 
 /// The script of the worker whose realm runs was run: what it hears from now on. `worker::runs` calls it as the script ends.
