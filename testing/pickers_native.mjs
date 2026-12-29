@@ -2,10 +2,10 @@
 // one in a frame of b.test. The pointer opens them, goes over them, chooses in them, leaves them and presses beside them, and keys do, and
 // the pixels of the screen behind each act are compared with those of Chrome's window with its list over it, and the events that each document
 // heard. No list here reaches beyond the window, where Chrome's may go and the host's does not. `--pictures <dir>` keeps the two pictures of
-// each step that differs, as PPM files. The suggestions of a `datalist` are a window of Chrome's own, with looks of its own: of these the events
+// each step that differs, as PPM files. A `wait` lets the page's own timers come. The suggestions of a `datalist` are a window of Chrome's own, with looks of its own: of these the events
 // are compared alone, and Chrome gets the keys from the X server, since those of the DevTools protocol pass by that window.
 //
-//   node testing/pickers_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>] [--of page|dates|colours|suggestions]
+//   node testing/pickers_native.mjs --chrome <binary> --host <apiclient-host> [--pictures <dir>] [--of page|dates|colours|changes|suggestions]
 "use strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -15,7 +15,7 @@ import { chromeWindow } from './chrome_window.mjs';
 import { hostArguments, hostSession, report } from './host_session.mjs';
 import { TOP } from './window_places.mjs';
 
-const args = hostArguments('pickers_native.mjs', ['chrome', 'host'], ' [--pictures <dir>] [--of page|dates|colours|suggestions]');
+const args = hostArguments('pickers_native.mjs', ['chrome', 'host'], ' [--pictures <dir>] [--of page|dates|colours|changes|suggestions]');
 const rows = [];
 const SIZE = [800, 620];
 const KEYS = { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Enter: 13, Escape: 27, Tab: 9, End: 35, Space: 32, F4: 115, t: 84, 1: 49, 3: 51, a: 65, b: 66, Backspace: 8, PageDown: 34, PageUp: 33 };
@@ -56,6 +56,16 @@ const PAGES = {
 <input id=a list=l style="left:40px;top:40px"><input id=b list=l value=b style="left:260px;top:40px;width:80px;font:20px serif"><input id=c type=number list=n style="left:380px;top:40px"><input id=e type=email multiple list=m style="left:40px;top:440px"><input id=f list=l readonly style="left:300px;top:440px">
 <datalist id=l><option value=Apple><option value=Banana label="A yellow one"><option value=apricot>stone fruit<option disabled value=Avocado><option value="Black currant"><option value=Cherry label=Cherry><option value=><option value=Blueberry></datalist>
 <datalist id=n><option value=1><option value=10 label=ten><option value=25><option value=100></datalist><datalist id=m><option value="a@b.example"><option value="c@d.example"></datalist>`,
+  // What scripts do to an open list, with a font of the page's: each does it a while behind the press that opens it, so that a step has the list as it was before.
+  changes: `<!doctype html><title>changes</title><style>@font-face { font-family: own; src: url(/font) } body { margin: 0; font: 16px Arial; background: #eef } select, input { position: absolute }</style><body>${NOTES}
+<select id=a style="left:40px;top:40px;width:200px"><option>one<option selected>two<option>three</select><select id=b style="left:300px;top:40px;width:200px"><option>one<option>two<option>three</select>
+<select id=c style="left:40px;top:300px;font-family:own;width:240px"><option>in a font<option>of the page</select><select id=d style="left:540px;top:40px"></select><input id=e list=l style="left:400px;top:300px"><datalist id=l></datalist>
+<script>d.innerHTML = Array.from({ length: 40 }, (_, i) => "<option>number " + i).join("");
+const later = (of, does) => of.addEventListener("pointerdown", () => setTimeout(does, 4500), { once: true });
+later(a, () => { a.options[2].text = "three, and more"; a.options[2].style.color = "red"; a.add(new Option("four")); a.add(new Option("five")); });
+later(b, () => { b.options[0].remove(); b.style.backgroundColor = "#fed"; });
+later(d, () => { d.options[30].text = "another"; d.value = "number 3"; });
+setTimeout(() => { l.innerHTML = "<option>first<option>second"; }, 500);</script>`,
   inner: `<!doctype html><body style="margin:0;background:#fed">${NOTES}<select id=g style="left:20px;top:20px;position:absolute"><option>in a frame<option>over what is around it<option>and more</select>`,
 };
 /* What the person does before each picture. `opens`: until the picker is there, however long that takes. */
@@ -143,6 +153,20 @@ const SUITES = { page: [
   ['a swatch', ['move 160 52', 'press', 'release', 'opens', 'move 198 104', 'press', 'release']],
   ['a dark one', ['move 360 52', 'press', 'release', 'opens']],
   ['a last press', ['move 200 500', 'press', 'release']],
+], changes: [
+  ['before any', []],
+  ['a list in a font of the page', ['move 60 310', 'press', 'release', 'opens']],
+  ['a field whose list has its options late', ['key Escape', 'move 450 310']],
+  ['a list', ['move 60 50', 'press', 'release', 'opens', 'move 80 95']],
+  ['with more options', ['wait 4000']],
+  ['one of those', ['move 80 170', 'press', 'release']],
+  ['another', ['move 320 50', 'press', 'release', 'opens']],
+  ['the third by keys', ['key ArrowDown', 'key ArrowDown']],
+  ['without the first', ['wait 4000']],
+  ['what is chosen then', ['key ArrowUp', 'key Enter']],
+  ['a long one', ['move 560 50', 'press', 'release', 'opens', 'key End']],
+  ['one of it changes', ['wait 4000']],
+  ['left', ['key Escape']],
 ], suggestions: [
   ['suggestions', []],
   ['a field', ['move 100 50', 'press', 'release']],
@@ -169,6 +193,7 @@ const server = createServer((req, res) => {
   req.on('data', (of) => body.push(of)).on('end', () => {
     const name = req.url.slice(1) || 'page';
     if (name === 'said') { const [who, what] = JSON.parse(Buffer.concat(body)); said.set(who, what); return res.end(); }
+    if (name === 'font') { res.writeHead(200, { 'content-type': 'font/ttf' }); return res.end(readFileSync(new URL('../host/src/lettering/dejavu_sans_mono.ttf', import.meta.url))); }
     if (!(name in PAGES)) { res.writeHead(404); return res.end(); }
     res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'no-store' });
     return res.end(PAGES[name].replaceAll('PORT', port));
@@ -224,6 +249,7 @@ for (const [name, acts] of steps) {
     if (kind === 'press' || kind === 'release') await pointer.button(1, kind === 'press');
     if (kind === 'wheel') { const of = Number(b) < 0 ? 4 : 5; await pointer.button(of, true); await pointer.button(of, false); }
     if (kind === 'key') await key(a);
+    if (kind === 'wait') await nap(Number(a));
     await nap(300);
   }
   await nap(700);
