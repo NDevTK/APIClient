@@ -918,13 +918,21 @@ impl Session {
     /// Absence shows as: a first page that is laid out twice on X11, first for another size.
     pub fn starts(&mut self, address: Option<String>) {
         let tab = self.tabs.active(self.tabs.front());
-        match address {
-            None => self.names_address(tab),
-            Some(address) if self.views.is_empty() => {
-                self.goes_to(tab, &address, Named::Program);
+        let why = match address.as_deref().map(omnibox::classify) {
+            None => return self.names_address(tab),
+            Some(Typed::Navigate(url)) if self.views.is_empty() => {
+                return self.goes_to(tab, url.as_str(), Named::Program);
             }
-            Some(address) => self.first = Some(address),
-        }
+            Some(Typed::Navigate(url)) => {
+                self.first = Some(url.to_string());
+                return;
+            }
+            Some(Typed::Search(words)) => format!("{words} is no address"),
+            Some(Typed::Refused(why)) => why,
+        };
+        assert!(!self.views.is_empty(), "nothing is to be opened: {why}");
+        self.tabs[tab].refused = Some(why);
+        self.is_changed(tab);
     }
 
     /// The window begins with the tabs of the last one, beside the first page: Chromium's `--restore-last-session`.
