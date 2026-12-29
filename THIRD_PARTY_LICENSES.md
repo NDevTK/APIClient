@@ -75,7 +75,7 @@ material copied from or derived from the documents below.
 
 ### WHATWG
 
-15 living standards, each under this notice:
+16 living standards, each under this notice:
 
 > Copyright © WHATWG (Apple, Google, Mozilla, Microsoft). This work is licensed under a Creative Commons Attribution 4.0 International License. To the extent portions of it are incorporated into source code, such portions in the source code are licensed under the BSD 3-Clause License instead.
 
@@ -92,6 +92,7 @@ The license is at <https://creativecommons.org/licenses/by/4.0/>.
 - MIME Sniffing Standard, <https://mimesniff.spec.whatwg.org/> (fetched 2026-09-06)
 - Storage Standard, <https://storage.spec.whatwg.org/> (fetched 2026-12-29)
 - Streams Standard, <https://streams.spec.whatwg.org/> (fetched 2026-09-03)
+- URL Pattern Standard, <https://urlpattern.spec.whatwg.org/> (fetched 2026-12-29)
 - URL Standard, <https://url.spec.whatwg.org/> (fetched 2026-09-03)
 - Web IDL Standard, <https://webidl.spec.whatwg.org/> (fetched 2026-09-03)
 - WebSockets Standard, <https://websockets.spec.whatwg.org/> (fetched 2026-11-11)
