@@ -34,8 +34,10 @@ const starts = (of, at, inputs) => {
   console.log(`[ghtest] started ${of}: ${JSON.stringify(inputs)}`);
 };
 git("fetch", "-q", "origin", "main");
-/* One such run for each revision of main. A cancelled one is one that no Mac took. */
-if (kind === "--tests" && ok("merge-base", "--is-ancestor", sha, "origin/main") && !runs("macos", '.conclusion!="cancelled"').length) starts("macos", "main", { ref: sha });
+/* A revision has one try for a Mac, whatever came of it: one that no Mac took was not run there, and the next revision has its own. */
+const hadMac = () => runs("macos", "true").length > 0;
+if (kind === "--tests" && ok("merge-base", "--is-ancestor", sha, "origin/main") && !hadMac()) starts("macos", "main", { ref: sha });
+if (workflow === "macos" && hadMac()) { console.log(`[ghtest] ${sha.slice(0, 9)} had its try for a Mac`); process.exit(0); }
 const same = runs(workflow, '.status!="completed"').find((title) => kind !== "--chrome" || title.endsWith(" beside Chrome"));
 if (same) { console.log(`[ghtest] at work already: ${same}`); process.exit(0); }
 
