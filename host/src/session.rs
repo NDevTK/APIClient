@@ -459,8 +459,6 @@ pub struct Session {
     menus: u32,
     local: StorageAreas,
     waiting: BTreeMap<FetchId, Then>,
-    /// Of these, what documents asked for that are over, each given up once its request is written: see `gives_up_written`.
-    orphans: BTreeSet<FetchId>,
     /// The navigations that wait for the first bytes of a body, by its send.
     heads: BTreeMap<u64, Head>,
     /// The documents that a record was seen in, which the person's send may speak as.
@@ -847,7 +845,6 @@ impl Session {
             searches: 0,
             local: StorageAreas::default(),
             waiting: BTreeMap::new(),
-            orphans: BTreeSet::new(),
             heads: BTreeMap::new(),
             speakers: Vec::new(),
             refused_seen: 0,
@@ -1899,7 +1896,7 @@ impl Session {
     }
 
     /// HTML §7.5.11 Aborting a document load, which the end of a page's documents comes to: what is on its way has nobody who waits for it.
-    /// `may_leave`: what it asked for as it went still does, as Chrome 159 mostly has sent it by then, and is given up behind that.
+    /// `may_leave`: what it asked for as it went still does, as Chrome 159 mostly has sent it by then.
     fn gives_up_of(&mut self, page: solving::PageId, may_leave: bool) {
         let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page) && !owed.is_keepalive());
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
@@ -1912,23 +1909,8 @@ impl Session {
         fetches.retain(
             |fetch| matches!(&self.waiting[fetch], Then::Solving(owed) if !owed.is_socket()),
         );
-        match may_leave {
-            true => self.orphans.extend(fetches),
-            false => fetches.into_iter().for_each(|fetch| self.gives_up(fetch)),
-        }
-    }
-
-    /// Gives up what a document asked for that is over, but for what the network process has not written yet, which wakes the pump as it is.
-    fn gives_up_written(&mut self) {
-        let mut orphans = std::mem::take(&mut self.orphans);
-        orphans.retain(|fetch| self.waiting.contains_key(fetch));
-        for fetch in orphans {
-            match self.zone.is_unwritten(&self.net, fetch) {
-                true => {
-                    self.orphans.insert(fetch);
-                }
-                false => self.gives_up(fetch),
-            }
+        for fetch in fetches {
+            self.gives_up(fetch);
         }
     }
 
@@ -4399,7 +4381,6 @@ impl Session {
             for page in self.solving.ends_hidden(Instant::now()) {
                 self.gives_up_of(page, true);
             }
-            self.gives_up_written();
             let next_worker = self.solving.sweeps_workers(Instant::now());
             self.begins_next();
             self.solving.run_visits(Instant::now());
