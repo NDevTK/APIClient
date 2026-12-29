@@ -1529,7 +1529,8 @@ impl<'s> Explorer<'s> {
         }
         let (way, rank) = (&here.way, &mut here.rank);
         rank.had_turn(here.brings, here.ticks);
-        rank.goes_on = way.acting != Acting::Over;
+        // Half a script brings nothing, as half an act does.
+        rank.goes_on = way.acting != Acting::Over || rank.loads;
         // One that is led to an arm is there for that until it came.
         if here.aim.is_none() {
             rank.asked = way.questions();
@@ -1669,6 +1670,7 @@ impl<'s> Explorer<'s> {
             here.way.work += work.charged() - counted;
             counted = work.charged();
             here.way.acting = here.way.acting.behind(&rest);
+            here.rank.loads &= !matches!(rest, Rest::Waits { requests: 0, .. } | Rest::Done);
             if is_visit && here.brings {
                 self.brought = here.way.work;
                 self.idles = None;
