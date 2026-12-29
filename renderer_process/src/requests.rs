@@ -628,6 +628,7 @@ fn asking(
             For::None => Destination::None,
             For::Script => Destination::Script,
             For::Image | For::Drawing => Destination::Image,
+            For::ImageSet => Destination::ImageSet,
             For::Style => Destination::Style,
             For::Json => Destination::Json,
             For::Text => Destination::Text,
