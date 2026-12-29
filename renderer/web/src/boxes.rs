@@ -423,6 +423,20 @@ impl Making {
         let stage = held(&self.stage);
         matches!(&*stage, Some(Stage::Done(..) | Stage::Nothing))
     }
+
+    /// Whether what is left to do may give an element that is shown the first style that it has.
+    fn makes_styles(&self) -> bool {
+        match &*held(&self.stage) {
+            None | Some(Stage::Begins | Stage::Boxes(..)) => true,
+            Some(Stage::Done(..) | Stage::Nothing) => false,
+            Some(
+                Stage::Faces(_, boxes, _)
+                | Stage::Lines(_, boxes)
+                | Stage::Sized(boxes, _)
+                | Stage::Fits(_, boxes, _),
+            ) => boxes.has_containers(),
+        }
+    }
 }
 
 /// What boxes are made of: the document's styles, and the sizes of what came for its elements.
@@ -664,6 +678,18 @@ fn nodes(mem: &Mem, document: Ref<Node>) -> u64 {
     count
 }
 
+/// The styles that the boxes are made by, which a path has for itself where that makes styles: see `sheets::alone`.
+pub fn of_path(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    styled: Arc<Styled>,
+) -> Arc<Styled> {
+    match styled.boxes.makes_styles() {
+        true => sheets::alone(interpreter, mem, styled),
+        false => styled,
+    }
+}
+
 fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
     let mut styled = sheets::styled(s.interpreter, s.mem);
@@ -689,6 +715,7 @@ fn made_ready(s: &mut Step<'_, '_>, until: Until) -> Result<Arc<Styled>, Next> {
     if styled.boxes.is_done() {
         return Ok(styled);
     }
+    styled = of_path(s.interpreter, s.mem, styled);
     match go_on(s.interpreter, s.mem, &styled, until, &mut Work::new(PIECE)) {
         Err(question) => {
             sheets::forget(s.mem);
@@ -803,6 +830,7 @@ pub fn used(
         return None;
     }
     let styled = css::settled_for(interpreter, mem, r);
+    let styled = of_path(interpreter, mem, styled);
     if !whole(interpreter, mem, &styled) {
         return None;
     }

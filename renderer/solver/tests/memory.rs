@@ -277,3 +277,89 @@ fn what_the_visit_says_is_work_of_those_that_parted_from_it() {
     let expected = ["a", "b", "c", "c d"];
     assert!(expected.iter().all(|of| ends.contains(*of)), "{ends:?}");
 }
+
+/// What a change moves begins to move on each path that asks, though one that asked before shares the styles.
+#[test]
+fn a_transition_begins_on_each_of_the_paths() {
+    let store = renderer_page::asked_store();
+    let markup = "<style>#d { opacity: 0; transition: opacity 1s } #d.on { opacity: 1 }</style><div id=d></div><script>
+        const seen = () => Number(getComputedStyle(d).opacity);
+        seen();
+        d.className = 'on';
+        new DOMMatrix('translate(1px)');
+        if (unknown('h', '') === 'a') print('a', seen() < 1); else print('b', seen() < 1);</script>";
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&[]));
+    while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {}
+    let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
+    let ends: std::collections::BTreeSet<_> = ends.collect();
+    assert_eq!(ends.into_iter().collect::<Vec<_>>(), ["a true", "b true"]);
+}
+
+/// What the paths of a page printed and asked for, and how much of it was done again: with `is_short`, no world is left at each fourth turn, and more turns go by between two such the longer it takes.
+fn comes_to(markup: &str, is_short: bool) -> (Vec<String>, u64) {
+    let store = renderer_page::asked_store();
+    let visit = Visit::of(&[("location.href", "https://a.test/")]);
+    let mut explorer = Explorer::new(&store, markup, &visit);
+    let mut turns = 0;
+    loop {
+        turns += 1;
+        if is_short && turns % 4 == 0 && turns % (1 + turns / 16) == 0 {
+            explorer.limit(1);
+            explorer.limit(1 << 33);
+        }
+        let waits = explorer.turn(1000);
+        let asks = explorer.asks();
+        if asks.is_empty() && matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+            break;
+        }
+        for ask in asks {
+            explorer.came(ask.number, Came::Unsent);
+        }
+        assert!(turns < 50_000, "it ends");
+    }
+    let records = explorer.records.iter().map(|of| {
+        let texts = of.address.iter().map(|run| run.text.clone());
+        texts.map(Option::unwrap_or_default).collect::<String>()
+    });
+    let ends = explorer.ended.iter().map(|end| end.printed.join(" "));
+    let mut all: Vec<String> = records.chain(ends).collect();
+    all.sort();
+    all.dedup();
+    (all, explorer.counts.again)
+}
+
+/// Functions that are there once something was clicked are called behind that click, though the world where they were found went meanwhile.
+#[test]
+fn what_a_click_brings_is_called_behind_the_click() {
+    let make = |i| {
+        format!(
+            "window.f{i} = () => {{ let n; for (n = 0; n < 9000; n++); fetch('/{i}?' + is); }};"
+        )
+    };
+    let made: String = (0..8).map(make).collect();
+    let markup = format!(
+        "<button>Go</button><script>let is = 'off'; onclick = () => {{ is = 'on'; window.held = new Uint8Array(2.4e7).fill(1); {made} }};</script>"
+    );
+    let [(free, _), (short, again)] = [false, true].map(|is_short| comes_to(&markup, is_short));
+    assert!(again > 0);
+    let has = |i| free.contains(&format!("https://a.test/{i}?on"));
+    assert!((0..8).all(has), "{free:?}");
+    assert_eq!(short, free);
+}
+
+/// What somebody does to a page behind the work of a worker they do behind that work again.
+#[test]
+fn an_act_behind_a_worker_comes_behind_it_again() {
+    let worker = "onmessage = () => { let n; for (n = 0; n < 200; n++); };";
+    let markup = format!(
+        "<button>Go</button><script>new Worker('data:text/javascript,' + encodeURIComponent(`{worker}`)).postMessage(1);
+            onclick = () => {{ if (unknown('h', '') === 'a') print('a'); else print('b'); }};</script>"
+    );
+    let [(free, _), (short, again)] = [false, true].map(|is_short| comes_to(&markup, is_short));
+    assert!(again > 0);
+    assert!(
+        ["a", "b"].iter().all(|of| free.contains(&(*of).to_owned())),
+        "{free:?}"
+    );
+    assert_eq!(short, free);
+}

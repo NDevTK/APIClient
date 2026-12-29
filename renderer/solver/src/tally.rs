@@ -145,17 +145,20 @@ impl Tally {
     /// What is taken to come of one thing that functions read is what came of a call for any: of the first few nothing is known, and once many brought
     /// nothing the next is no more than they are.
     pub fn value(&self, stage: Stage) -> f64 {
+        let of = stage.kind().checked_sub(READS_OF);
+        let like = of.map(|of| self.comes_of(Stage::of(READS + of % 2, false, 0), None) * TURN);
+        self.comes_of(stage, like)
+    }
+
+    /// `like`: what is taken to come of one that nothing is known of, where that is not what comes of any call.
+    fn comes_of(&self, stage: Stage, like: Option<f64>) -> f64 {
         let kind = stage.kind();
         // Where a function names an address and nothing was tried with it, more has to speak against it.
         let names = NAMES..READS_OF;
         let is_likely =
             kind == IN_PLACE || names.contains(&kind) && (kind - NAMES).is_multiple_of(2);
         let calls = if is_likely { LIKELY } else { 1.0 };
-        let like = match kind.checked_sub(READS_OF) {
-            Some(of) => self.value(Stage::of(READS + of % 2, false, 0)) * TURN,
-            None => calls,
-        };
-        let (mut requests, mut work, mut most) = (like, 0.0, 0.0);
+        let (mut requests, mut work, mut most) = (like.unwrap_or(calls), 0.0, 0.0);
         let all = self.0.get(&(stage.is_led, stage.kind));
         let all = all.unwrap_or(&[Brought::NONE; STAGES]).iter();
         for (i, brought) in all.enumerate().skip(usize::from(stage.of)) {

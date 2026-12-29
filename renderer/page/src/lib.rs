@@ -108,7 +108,8 @@ record! {
         title: Value,
         /// The address of the icon that it was told, or a hole.
         icon: Value,
-        /// How many tasks and scripts of the parser began.
+        /// How many tasks and scripts of the parser began, and in workers how many began, ended or stood still: the page is asked for its next task
+        /// between any two of these.
         begun: u64,
                         titled_at: u32,
         /// 1 where another document is about to take its place: see `Pages::hides`.
@@ -741,7 +742,7 @@ impl<'s> Pages<'s> {
         })
     }
 
-    /// How many tasks and scripts of the parser began, all documents together.
+    /// How many tasks and scripts of the parser began, all documents together, and how often one of a worker began or came to a stop.
     pub fn begun(&self, world: &World) -> u32 {
         world.mem.get(world.anchor::<Page>()).begun as u32
     }

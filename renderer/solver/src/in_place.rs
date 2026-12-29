@@ -442,7 +442,9 @@ impl Explorer<'_> {
         self.queue.is_also(arm, also);
         self.queue.counts_turn(arm);
         let does = Does::Call(Rc::new(called));
-        stand.way.due = vec![Act { at, does }].into();
+        // One whose world went has all that was done to it before this still ahead.
+        debug_assert!(stand.root.is_none() || stand.way.due.is_empty());
+        stand.way.due.push(Act { at, does });
         let mut path = Waiting::at(stand);
         path.rank = Rank::of_call(arm);
         self.waits_to_call();

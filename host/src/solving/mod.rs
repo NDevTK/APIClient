@@ -2557,8 +2557,8 @@ impl Solving {
         let page = self.pages.get_mut(&who.page).expect("a page that is open");
         let worker = page.worker(who.is_visits);
         let worker = worker.as_mut().expect("a renderer that did not end");
-        // What a visit says that the person has left did not come to be.
-        let is_left = who.is_visits && worker.state == State::Ends;
+        // What a visit says that the person has left did not come to be, nor does what a renderer says behind that for which it is ended.
+        let is_left = worker.state == State::Ends;
         let is_hidden = who.is_visits && page.hides.is_some();
         let mut events = events.into_iter();
         while let Some(mut event) = events.next() {
@@ -3767,8 +3767,13 @@ impl Solving {
         })
     }
 
-    /// How many bytes the solver of the page may take, which goes on.
+    /// How many bytes the solver of the page may take, which did not end.
     fn part_of(&self, page: PageId, shown: Option<PageId>, room: u64) -> u64 {
+        let own = self.pages[&page].solver.as_ref();
+        debug_assert!(
+            own.is_some_and(|of| of.state != State::Ends),
+            "it is one of those that share"
+        );
         let (live, all) = self.all(room);
         let has_shown = shown.and_then(|page| self.pages.get(&page)?.solver.as_ref());
         let has_shown = has_shown.is_some_and(|of| of.state != State::Ends);
@@ -3794,10 +3799,11 @@ impl Solving {
     /// or an answer: the one in view would make its paths again beside them. It is no slice of work, and needs no processor for long.
     pub fn give_back(&mut self, shown: Option<PageId>, room: u64) {
         let has_too_much = |(id, page): (&PageId, &Visited)| {
-            let solver = page.solver.as_ref().filter(|_| Some(*id) != shown)?;
-            let rests = matches!(solver.state, State::Rests(_));
-            let part = self.part_of(*id, shown, room);
-            (rests && solver.room.is_too_much(solver.holds, part)).then_some((*id, part))
+            let rests = |of: &&Worker| matches!(of.state, State::Rests(_));
+            let solver = page.solver.as_ref().filter(rests)?;
+            let part = (Some(*id) != shown).then(|| self.part_of(*id, shown, room))?;
+            let is_too_much = solver.room.is_too_much(solver.holds, part);
+            is_too_much.then_some((*id, part))
         };
         let all: Vec<_> = self.pages.iter().filter_map(has_too_much).collect();
         for (id, part) in all {

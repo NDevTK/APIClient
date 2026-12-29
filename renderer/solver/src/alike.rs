@@ -265,8 +265,15 @@ impl<'s> Alike<'s> {
             Unit::Own(c) => *c == '?',
             Unit::From(at) => self.from[*at].1,
         };
-        let path = units.iter().position(ends).map_or(units.len(), |at| at + 1);
-        let (path, query) = units.split_at(path);
+        // What the page puts with `&` behind an address that it was given is of the query which that has.
+        let from = |unit: &Unit| matches!(unit, Unit::From(_));
+        let given = units.iter().position(from).unwrap_or(units.len());
+        let joined = units[given..].iter().position(|unit| is_own(unit, '&'));
+        let (path, query) = match (units.iter().position(ends), joined) {
+            (Some(at), _) => units.split_at(at + 1),
+            (None, Some(at)) => (&units[..given + at], &units[given + at + 1..]),
+            (None, None) => (&units[..], &[][..]),
+        };
         let end = query.iter().position(|unit| is_own(unit, '#'));
         let (query, fragment) = query.split_at(end.unwrap_or(query.len()));
         self.marked(within(0, "path"), path, By::Units);
