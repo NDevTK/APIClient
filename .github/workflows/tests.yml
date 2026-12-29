@@ -65,8 +65,8 @@ jobs:
         run: |
           node tools/host_build.mjs dev
           chrome="$(testing/ci/chrome_for_testing.sh "$RUNNER_TEMP/cft")"
-          for n in $(seq 14); do
+          for n in $(seq 5); do
             echo "== $n"
-            node testing/window_tests.mjs --host "$PWD/out/apiclient-host.exe" --chrome "$chrome" --only window_acts,window_address,window_browsers,window_caches,window_clipboard,window_composes || red=1
+            node testing/window_tests.mjs --host "$PWD/out/apiclient-host.exe" --chrome "$chrome" || red=1
           done
           exit ${red:-0}
