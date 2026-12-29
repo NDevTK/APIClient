@@ -4,23 +4,24 @@
 //! of them; until then a search through a million units takes one step.
 
 use crate::builtins::symbol::this_primitive;
-use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, intl, now, steps};
+use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, intl, now, passing, quick, steps};
 use crate::call::{Args, Invoke};
 use crate::convert::{To, Unary};
+use crate::interpret::Interpreter;
 use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{Early, Next, Step, flatten};
 use crate::need;
 use crate::number;
 use crate::object::{Class, ObjectValue};
 use crate::operate::{self, Fault};
-use crate::property::Key;
+use crate::property::{Got, Key};
 use crate::realm::Intrinsic::{
     Global, TextConstructor as OF, TextIterate, TextIteratorPrototype, TextPrototype as PROTOTYPE,
 };
 use crate::spot::Sort;
 use crate::store::{HIDDEN, Name, Store};
 use crate::text;
-use crate::unknown;
+use crate::unknown::{self, as_unknown};
 use renderer_heap::{Mem, Value};
 use unicode::normal::{Form, normalized};
 use unicode::texts::{Beside, FINAL_SIGMA, SIGMA, beside, lowercase, uppercase};
@@ -44,7 +45,19 @@ const fn counted(name: &'static str, length: u8, takes: &'static [To], run: supe
 }
 
 pub const NATIVES: &[Native] = &[
-    steps(Global, "String", 1, 2, construct).constructor(OF, PROTOTYPE),
+    quick(
+        Global,
+        "String",
+        1,
+        |call| match call.arguments.first() {
+            _ if call.constructs() || !call.interpreter.spend(0) => None,
+            None => Some(Value::name(Name::EMPTY.0)),
+            Some(v) => call.convert(Unary::Text, *v),
+        },
+        2,
+        construct,
+    )
+    .constructor(OF, PROTOTYPE),
     // §22.1.2.1 String.fromCharCode ( ...codeUnits ).
     now(OF, "fromCharCode", 1, |call| {
         let unit = |v: &Value| operate::int32(v.as_number().expect("converted")) as u16;
@@ -117,8 +130,24 @@ pub const NATIVES: &[Native] = &[
     .takes(THIS_TEXT, &[])
     .rest(To::Text)
     .gives(Sort::Text),
-    steps(PROTOTYPE, "endsWith", 1, 1, |s| search(s, "endsWith")).gives(Sort::Boolean),
-    steps(PROTOTYPE, "includes", 1, 1, |s| search(s, "includes")).gives(Sort::Boolean),
+    quick(
+        PROTOTYPE,
+        "endsWith",
+        1,
+        |call| search_quickly(call, Where::End),
+        1,
+        |s| search(s, Where::End),
+    )
+    .gives(Sort::Boolean),
+    quick(
+        PROTOTYPE,
+        "includes",
+        1,
+        |call| search_quickly(call, Where::Anywhere),
+        1,
+        |s| search(s, Where::Anywhere),
+    )
+    .gives(Sort::Boolean),
     counted("indexOf", 1, &[To::Text, To::Integer], |call| {
         let what = call.units(call.argument(0));
         let from = call.number(1).clamp(0.0, call.length()) as u32;
@@ -150,9 +179,14 @@ pub const NATIVES: &[Native] = &[
         }
         Err(in_language(call, "intl compare"))
     }),
-    steps(PROTOTYPE, "match", 1, 2, |s| {
-        by_symbol(s, Name::MATCH, "match")
-    }),
+    passing(
+        PROTOTYPE,
+        "match",
+        1,
+        |interpreter, mem, of| passes(interpreter, mem, of, (Name::MATCH, 1)),
+        2,
+        |s| by_symbol(s, Name::MATCH, "match"),
+    ),
     steps(PROTOTYPE, "matchAll", 1, 2, |s| {
         by_symbol(s, Name::MATCH_ALL, "matchAll")
     }),
@@ -197,11 +231,24 @@ pub const NATIVES: &[Native] = &[
         }
         repeated(call, call.this, count as u32)
     }),
-    steps(PROTOTYPE, "replace", 2, 4, |s| replace(s, false)).gives(Sort::Text),
+    passing(
+        PROTOTYPE,
+        "replace",
+        2,
+        |interpreter, mem, of| passes(interpreter, mem, of, (Name::REPLACE, 2)),
+        4,
+        |s| replace(s, false),
+    )
+    .gives(Sort::Text),
     steps(PROTOTYPE, "replaceAll", 2, 4, |s| replace(s, true)).gives(Sort::Text),
-    steps(PROTOTYPE, "search", 1, 2, |s| {
-        by_symbol(s, Name::SEARCH_SYMBOL, "search")
-    })
+    passing(
+        PROTOTYPE,
+        "search",
+        1,
+        |interpreter, mem, of| passes(interpreter, mem, of, (Name::SEARCH_SYMBOL, 1)),
+        2,
+        |s| by_symbol(s, Name::SEARCH_SYMBOL, "search"),
+    )
     .gives(Sort::Number),
     textual("slice", 2, &[To::Integer, To::MaybeInteger], |call| {
         let length = call.length();
@@ -216,8 +263,23 @@ pub const NATIVES: &[Native] = &[
         let to = call.argument(1).as_number().map_or(length, relative);
         Ok(call.cut(from, to.max(from)))
     }),
-    steps(PROTOTYPE, "split", 2, 2, split),
-    steps(PROTOTYPE, "startsWith", 1, 1, |s| search(s, "startsWith")).gives(Sort::Boolean),
+    passing(
+        PROTOTYPE,
+        "split",
+        2,
+        |interpreter, mem, of| passes(interpreter, mem, of, (Name::SPLIT, 2)),
+        2,
+        split,
+    ),
+    quick(
+        PROTOTYPE,
+        "startsWith",
+        1,
+        |call| search_quickly(call, Where::Start),
+        1,
+        |s| search(s, Where::Start),
+    )
+    .gives(Sort::Boolean),
     // §B.2.2.1 String.prototype.substr ( start, length ).
     textual("substr", 2, &[To::Integer, To::MaybeInteger], |call| {
         let (length, from) = (call.length(), call.number(0));
@@ -482,7 +544,8 @@ fn raw(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §22.1.3.7 String.prototype.endsWith ( searchString [ , endPosition ] ), §22.1.3.8 includes and §22.1.3.24 startsWith.
-fn search(s: &mut Step<'_, '_>, name: &'static str) -> Next {
+fn search(s: &mut Step<'_, '_>, at: Where) -> Next {
+    let name = at.name();
     match s.stage() {
         0 => {
             if s.at(THIS) == Value::UNDEFINED || s.at(THIS) == Value::NULL {
@@ -517,30 +580,69 @@ fn search(s: &mut Step<'_, '_>, name: &'static str) -> Next {
             flatten(s, THIS).unwrap_or(Next::More)
         }
         _ => {
-            let (store, this) = (s.interpreter.store, s.at(THIS));
-            let what = text::units(store, s.mem, s.at(A));
-            let (length, count) = (text::len(store, s.mem, this), what.len() as u32);
-            let at = s.at(B).as_number();
-            let at = at.map(|v| v.clamp(0.0, f64::from(length)) as u32);
-            let from = match name {
-                "endsWith" => at.unwrap_or(length).checked_sub(count),
-                _ => Some(at.unwrap_or(0)),
-            };
-            let Some(from) = from.filter(|from| count <= length - from) else {
-                return s.return_boolean(false);
-            };
-            if name == "includes" {
-                let found = find_in(store, s.mem, this, &what, from);
-                let end = found.unwrap_or(length);
-                s.work.charge(1 + u64::from((end - from) / 16));
-                return s.return_boolean(found.is_some());
-            }
-            let mut units = vec![0; what.len()];
-            text::read(store, s.mem, this, from, &mut units);
-            s.work.charge(1 + u64::from(count / 16));
-            s.return_boolean(units == what)
+            let given = [THIS, A, B].map(|cell| s.at(cell));
+            let (found, cost) = found_at(s.interpreter.store, s.mem, at, given);
+            s.work.charge(cost);
+            s.return_boolean(found)
         }
     }
+}
+
+/// Where a text is sought in another: §22.1.3.24 startsWith, §22.1.3.7 endsWith and §22.1.3.8 includes.
+#[derive(Clone, Copy, PartialEq)]
+enum Where {
+    Start,
+    End,
+    Anywhere,
+}
+
+impl Where {
+    fn name(self) -> &'static str {
+        match self {
+            Where::Start => "startsWith",
+            Where::End => "endsWith",
+            Where::Anywhere => "includes",
+        }
+    }
+}
+
+/// Whether the text `what` is there in `this`, which is in one piece, from an integer or undefined on, and what the look costs.
+fn found_at(store: &Store, mem: &Mem, at: Where, [this, what, from]: [Value; 3]) -> (bool, u64) {
+    let what = text::units(store, mem, what);
+    let (length, count) = (text::len(store, mem, this), what.len() as u32);
+    let from = from.as_number();
+    let from = from.map(|v| v.clamp(0.0, f64::from(length)) as u32);
+    let from = match at {
+        Where::End => from.unwrap_or(length).checked_sub(count),
+        _ => Some(from.unwrap_or(0)),
+    };
+    let Some(from) = from.filter(|from| count <= length - from) else {
+        return (false, 0);
+    };
+    if at == Where::Anywhere {
+        let found = find_in(store, mem, this, &what, from);
+        let end = found.unwrap_or(length);
+        return (found.is_some(), 1 + u64::from((end - from) / 16));
+    }
+    let mut units = vec![0; what.len()];
+    text::read(store, mem, this, from, &mut units);
+    (units == what, 1 + u64::from(count / 16))
+}
+
+fn search_quickly(call: &mut Call<'_, '_>, at: Where) -> Option<Value> {
+    let (store, this, what) = (call.interpreter.store, call.this, call.argument(0));
+    let is_text = text::is_text(this) && text::is_text(what);
+    if !is_text || text::in_pieces(store, call.mem, this).is_some() {
+        return None;
+    }
+    let from = match call.argument(1) {
+        Value::UNDEFINED => Value::UNDEFINED,
+        from => from.as_int().map(Value::int)?,
+    };
+    let (found, cost) = found_at(store, call.mem, at, [this, what, from]);
+    call.interpreter
+        .spend(cost)
+        .then_some(Value::boolean(found))
 }
 
 /// §22.2.7.2 IsRegExp ( argument ) of the first argument, an object whose %Symbol.match% is in the cell.
@@ -615,6 +717,35 @@ fn by_symbol(s: &mut Step<'_, '_>, symbol: Name, name: &'static str) -> Next {
             super::tail(method, s.at(OWN), given)
         }
     }
+}
+
+/// What a method calls whose first argument, an object, has the method of a symbol: that, with the text and the argument behind it if it takes so
+/// many.
+fn passes(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    of: &Invoke,
+    (symbol, count): (Name, usize),
+) -> Option<Invoke> {
+    let mut buffer = Vec::new();
+    let given = of.arguments.slice(mem, &mut buffer);
+    let what = given.first()?.as_object()?;
+    let more = given.get(1).copied().unwrap_or(Value::UNDEFINED);
+    let is_nothing = [Value::UNDEFINED, Value::NULL].contains(&of.this);
+    if is_nothing || [of.this, more].iter().any(|v| as_unknown(*v).is_some()) {
+        return None;
+    }
+    let Got::Value(method) = interpreter.get(mem, what, Key::Name(symbol)) else {
+        return None;
+    };
+    let given = [of.this, more];
+    let is_it = operate::is_callable(mem, method) && interpreter.spend(0);
+    is_it.then(|| Invoke {
+        callee: method,
+        this: Value::object(what),
+        new_target: Value::UNDEFINED,
+        arguments: Args::of_slice(mem, &given[..count]),
+    })
 }
 
 /// §22.1.3.23 String.prototype.split ( separator, limit ).

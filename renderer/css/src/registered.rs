@@ -8,7 +8,8 @@ use crate::keywords;
 use crate::parser::Text as Read;
 use crate::reader::{Reader, Reading};
 use crate::style::Computed;
-use crate::token::{Kind, Source};
+use crate::supports;
+use crate::token::{Kind, Source, Token};
 use crate::tokenizer::Tokens;
 use crate::unit::Unit;
 use crate::value::{Item, Values};
@@ -81,6 +82,82 @@ pub struct Registered {
     pub syntax: Syntax,
     pub inherits: bool,
     pub initial: Option<Arc<Text>>,
+}
+
+/// Why nothing is registered.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refused {
+    /// The syntax is another than `*`, and there is no initial value.
+    NoInitial,
+    /// The initial value is not of the syntax.
+    Other,
+    /// It goes by what is around an element.
+    Dependent,
+}
+
+impl Registered {
+    /// §2.1 and §3.3 The initial-value descriptor: what an initial value has to be.
+    pub fn new(
+        store: &Store,
+        (name, syntax, inherits): (Name, Syntax, bool),
+        initial: Option<Text>,
+    ) -> Result<Registered, Refused> {
+        let mut initial = initial;
+        if !syntax.is_any() {
+            let said = initial.ok_or(Refused::NoInitial)?;
+            let environment = Environment::default();
+            let context = Context::outside(&environment);
+            let computed = syntax.computed(store, &context, &said);
+            let computed = computed.ok_or(Refused::Other)?;
+            if !syntax.is_independent(store, &said) {
+                return Err(Refused::Dependent);
+            }
+            initial = Some(computed);
+        }
+        Ok(Registered {
+            name,
+            syntax,
+            inherits,
+            initial: initial.map(Arc::new),
+        })
+    }
+
+    /// The same of a script's initial value, which is one of a custom property to begin with: §4.1 The registerProperty() Function.
+    pub fn by_script(
+        store: &Store,
+        (name, syntax, inherits): (Name, Syntax, bool),
+        initial: Option<Text>,
+    ) -> Result<Registered, Refused> {
+        if let Some(value) = &initial {
+            let own: Vec<u16> = store.text(name).units().collect();
+            let units: Vec<u16> = value.units().collect();
+            let mut tokens = Tokens::default();
+            let read = tokens.step(&units[..], &mut Work::new(u32::MAX));
+            assert!(read, "a text of 2^32 units");
+            let text = Read {
+                source: Source { units: &units[..] },
+                tokens: &tokens.list,
+            };
+            let span = text.trimmed(0..text.end());
+            let all = &text.tokens[span.start as usize..span.end as usize];
+            let word = |of: &Token| String::from_utf16_lossy(&text.source.name(*of));
+            let is_wide =
+                |of: &Token| of.kind == Kind::Ident && keywords::wide(&word(of)).is_some();
+            if !supports::declaration(store, &own, text, 0..text.end())
+                || matches!(all, [one] if is_wide(one))
+            {
+                return Err(Refused::Other);
+            }
+            let asks = |of: &Token| {
+                let is_one = |name: &&str| word(of).eq_ignore_ascii_case(name);
+                of.kind == Kind::Function && ["var", "env", "attr"].iter().any(is_one)
+            };
+            if syntax.is_any() && all.iter().any(asks) {
+                return Err(Refused::Dependent);
+            }
+        }
+        Registered::new(store, (name, syntax, inherits), initial)
+    }
 }
 
 impl Syntax {

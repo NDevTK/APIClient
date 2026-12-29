@@ -1,5 +1,5 @@
 //! What lies over a document: CSS Positioned Layout 4 §3 Top Layer, HTML §4.11.4 The dialog element and §6.12 The popover attribute, and who
-//! hears of a close request, §6.10.2 Close watcher infrastructure. Here is what is kept of them; `renderer_web` has the algorithms.
+//! hears of a close request, §6.10.2 Close watcher infrastructure, and Fullscreen §2 Model. Here is what is kept of them; `renderer_web` has the algorithms.
 
 use crate::node::{self, Changes, Node, Tree};
 use crate::shadow;
@@ -29,6 +29,13 @@ record! {
         pub allowed: u32,
         /// "Next user interaction allows a new group" is false.
         pub is_spent: u32,
+        /// Fullscreen §2 "list of pending fullscreen events": by turns a number of `renderer_web::fullscreen` and an element.
+        pub screen_events: List<Value>,
+        /// What waits for the answer whether an element has the screen, or for it to be given back: rows of the same.
+        pub screen_asks: List<Value>,
+        /// An element that had the screen left the document, which is still to give it back.
+        pub is_screen_left: u32,
+        gap: u32,
     }
 }
 
@@ -79,6 +86,13 @@ pub mod flag {
     pub const HINT: u16 = 16;
     /// "Enable close watcher for request close".
     pub const FORCED: u16 = 32;
+    /// Fullscreen §2 "fullscreen flag" and "iframe fullscreen flag", which one that was asked for itself has, and not for what it shows.
+    pub const FULL: u16 = 64;
+    pub const FRAME_FULL: u16 = 128;
+    /// It was asked for by a name of `webkit`, which the events of it have too.
+    pub const PREFIXED: u16 = 256;
+    /// Something that this frame shows has the screen.
+    pub const AROUND: u16 = 512;
 }
 
 /// The places in `Raised::watchers`, `Raised::toggles` and `Layers::pressed`.
@@ -141,8 +155,13 @@ pub fn top(mem: &Mem, document: Ref<Node>) -> Vec<Ref<Node>> {
     nodes(mem, layers(mem, document).map(|of| *of.all))
 }
 
+/// Whether its box lies over the others. As in Chrome 159 that of the root element stays what all others are in, though it has the screen.
 pub fn is_on_top(mem: &Mem, r: Ref<Node>) -> bool {
-    let all = layers(mem, mem.get(r).owner()).map(|of| *of.all);
+    let document = mem.get(r).owner();
+    if mem.get(r).parent() == document {
+        return false;
+    }
+    let all = layers(mem, document).map(|of| *of.all);
     all.is_some_and(|all| all.iter(mem).any(|of| of == node::value(r)))
 }
 
@@ -158,6 +177,52 @@ pub fn add(mem: &mut Mem, r: Ref<Node>) {
     let all = std::mem::take(&mut edit_layers(mem, document).all).push(mem, node::value(r));
     edit_layers(mem, document).all = all;
     Changes::note(mem, r);
+}
+
+/// The elements of a document with the "fullscreen flag" in its top layer, the lowest first. The last is its "fullscreen element".
+pub fn full(mem: &Mem, document: Ref<Node>) -> Vec<Ref<Node>> {
+    let mut all = top(mem, document);
+    all.retain(|r| has(mem, *r, flag::FULL));
+    all
+}
+
+/// Fullscreen §2 "fullscreen an element", but for the popovers that it hides before.
+pub fn fills(mem: &mut Mem, r: Ref<Node>, is_prefixed: bool) {
+    let was = full(mem, mem.get(r).owner()).last().copied();
+    add(mem, r);
+    set(mem, r, flag::FULL, true);
+    set(mem, r, flag::PREFIXED, is_prefixed);
+    for r in was.into_iter().chain([r]) {
+        around_is_other(mem, r);
+    }
+}
+
+/// "Unfullscreen an element".
+pub fn fills_no_more(mem: &mut Mem, r: Ref<Node>) {
+    around_is_other(mem, r);
+    for flag in [flag::FULL, flag::FRAME_FULL, flag::AROUND] {
+        set(mem, r, flag, false);
+    }
+    remove(mem, r);
+    if let Some(now) = full(mem, mem.get(r).owner()).last() {
+        around_is_other(mem, *now);
+    }
+}
+
+/// What the elements around the fullscreen element are is another: `:-webkit-full-screen-ancestor`.
+fn around_is_other(mem: &mut Mem, r: Ref<Node>) {
+    let mut around = shadow::above(mem, r);
+    while let Some(r) = around {
+        Changes::note(mem, r);
+        around = shadow::above(mem, r);
+    }
+}
+
+/// "Append" to the "list of pending fullscreen events".
+pub fn notes_screen(mem: &mut Mem, document: Ref<Node>, kind: i32, r: Ref<Node>) {
+    let events = std::mem::take(&mut edit_layers(mem, document).screen_events);
+    let events = events.extend(mem, [Value::int(kind), node::value(r)]);
+    edit_layers(mem, document).screen_events = events;
 }
 
 /// "Remove an element from the top layer immediately".
@@ -265,6 +330,16 @@ pub fn leaves(mem: &mut Mem, root: Ref<Node>) {
     let mut gone = top(mem, document);
     gone.extend(dialogs(mem, document));
     gone.retain(|r| shadow::includes(mem, root, *r));
+    // Fullscreen §3 "removing steps": the event is one of the document, which gives the screen back with its next frame.
+    let screens: Vec<_> = { gone.iter().copied() }
+        .filter(|r| has(mem, *r, flag::FULL))
+        .collect();
+    for r in screens {
+        let kind = i32::from(has(mem, r, flag::PREFIXED));
+        fills_no_more(mem, r);
+        notes_screen(mem, document, kind, r);
+        edit_layers(mem, document).is_screen_left = 1;
+    }
     for r in gone {
         if has(mem, r, flag::SHOWS) {
             for over in above(mem, document, r) {

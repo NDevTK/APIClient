@@ -218,7 +218,7 @@ fn next_sink(
         Takes::Attribute(at) => {
             let name = |v: Value| match v.as_name() {
                 Some(name) => Name(name),
-                None => store.intern(text::whole(store, s.mem, v)),
+                None => text::name(store, s.mem, v),
             };
             let is_html = s.mem.get(this).name().is_html()
                 && node::is_html_document(s.mem, s.mem.get(this).owner());

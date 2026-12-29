@@ -1,6 +1,6 @@
 //! Reading a value: a machine that goes through the steps of a definition (`grammar.rs`) over the value's tokens. Where a step
 //! does not fit, it goes back to the last place that had another way on. Its frames are never changed once made, so going back
-//! only shortens rows.
+//! only shortens rows. A text that needs many such detours has its places remembered instead: see `Tried`.
 //!
 //! What it met is a log. Once the value fits whole, the log is made into the value's items: what `&&` and `||` found is put in
 //! the definition's order, and repetitions that say nothing are left out.
@@ -17,7 +17,9 @@ use crate::value::{Item, Values};
 use crate::value_text::behind;
 use crate::{color, easing};
 use renderer_base::Work;
+use renderer_base::hash::Seeded;
 use renderer_content::store::Store;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::task::Poll;
 
@@ -33,7 +35,7 @@ pub struct Reading<'a> {
 }
 
 /// Where a machine is.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct Place {
     step: u32,
     at: u32,
@@ -41,7 +43,7 @@ struct Place {
     frame: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Frame {
     /// A definition, which goes back there.
     Called(u32),
@@ -91,6 +93,15 @@ pub struct Found {
     pub layers: u32,
 }
 
+/// The places from which nothing fitted. How a machine came to one says nothing about what is behind it, so no way through one is tried twice:
+/// a list of `n` items whose parts stand in any order has 2^n ways and more to be read.
+#[derive(Debug, Default)]
+struct Tried {
+    places: HashSet<Place, Seeded>,
+    /// The number of each frame since, so that equal ones around equal ones are one.
+    frames: HashMap<(Frame, u32), u32, Seeded>,
+}
+
 /// A value being read: a plain value.
 #[derive(Debug)]
 pub struct Reader {
@@ -98,6 +109,9 @@ pub struct Reader {
     place: Place,
     frames: Vec<(Frame, u32)>,
     others: Vec<Other>,
+    /// Those that were taken, and what they came to once they are more than a text has that is read without a detour.
+    detours: u32,
+    tried: Option<Tried>,
     log: Vec<Event>,
     /// The calculation that is being read.
     calculation: Option<Calculation>,
@@ -127,6 +141,8 @@ impl Reader {
             span,
             frames: Vec::new(),
             others: Vec::new(),
+            detours: 0,
+            tried: None,
             log: Vec::new(),
             calculation: None,
             calculations: Vec::new(),
@@ -153,12 +169,9 @@ impl Reader {
                         break;
                     }
                     Went::Back => {
-                        let Some(other) = self.others.pop() else {
+                        if !self.goes_back() {
                             return Poll::Ready(None);
-                        };
-                        self.place = other.place;
-                        self.frames.truncate(other.frames as usize);
-                        self.log.truncate(other.log as usize);
+                        }
                     }
                 }
             }
@@ -174,9 +187,39 @@ impl Reader {
         Poll::Ready(Some(std::mem::take(&mut making.found)))
     }
 
+    /// Takes the last other way that was left, if there is one that nobody took yet.
+    fn goes_back(&mut self) -> bool {
+        // Most texts need fewer, and are read sooner without a note of each.
+        const FREE: u32 = 64;
+        while let Some(other) = self.others.pop() {
+            self.detours += 1;
+            if self.tried.is_none() && self.detours > FREE {
+                self.tried = Some(Tried::default());
+            }
+            if let Some(tried) = &mut self.tried {
+                if !tried.places.insert(other.place) {
+                    continue;
+                }
+            } else {
+                self.frames.truncate(other.frames as usize);
+            }
+            self.place = other.place;
+            self.log.truncate(other.log as usize);
+            return true;
+        }
+        false
+    }
+
     fn push(&mut self, frame: Frame) {
-        self.frames.push((frame, self.place.frame));
-        self.place.frame = self.frames.len() as u32;
+        let (frame, new) = ((frame, self.place.frame), self.frames.len() as u32 + 1);
+        let number = match &mut self.tried {
+            Some(tried) => *tried.frames.entry(frame).or_insert(new),
+            None => new,
+        };
+        if number == new {
+            self.frames.push(frame);
+        }
+        self.place.frame = number;
     }
 
     /// The innermost frame, and the one around it.

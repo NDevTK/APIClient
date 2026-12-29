@@ -1,0 +1,38 @@
+# Google Chrome for Testing 159.0.8154.112
+-- first
+sizes a,b,c
+other sizes b
+-- by the same box
+-- by the same box as it is by default
+-- by another box
+sizes a
+-- others are the order
+sizes b,c,a
+other sizes b
+-- one less
+sizes c,a
+other sizes b
+-- none and one again
+sizes c
+other sizes b
+-- seen first
+seen a,b,c true,true,true
+beside b
+-- seen again
+-- seen anew
+seen a true
+-- hidden
+seen b,c,a false,false,false
+beside b
+-- left out before it is told
+waits 3
+beside b
+-- none
+beside b
+-- one of them again
+seen b true
+beside b
+-- many
+300
+-- half of them
+450

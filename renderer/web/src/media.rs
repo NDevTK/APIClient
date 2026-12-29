@@ -27,9 +27,11 @@ pub fn machine(window: Window) -> Machine {
         screen: window.screen.map(f64::from),
         scale: window.zoom,
         color: 8.0,
-        words: match window.prefers_dark {
-            true => vec![("prefers-color-scheme", "dark")],
-            false => Vec::new(),
+        words: {
+            let dark = window.prefers_dark;
+            let dark = dark.then_some(("prefers-color-scheme", "dark"));
+            let full = window.is_full.then_some(("display-mode", "fullscreen"));
+            dark.into_iter().chain(full).collect()
         },
     }
 }

@@ -31,15 +31,18 @@ const NETWORK: &str = include_str!("profiles/network.sb");
 
 const RENDERER: &str = include_str!("profiles/renderer.sb");
 
-/// `role`'s profile. The renderer's adds denials to common.sb and no allowance. The network role adds reads of the files its spawner names, and holds none of the network
-/// allowances of Chromium's network.sb: the zone resolves and connects every socket it speaks over and hands it in
-/// (socket.rs), so it makes no socket, connect, bind or name lookup of its own, and XNU checks a TCP socket's
-/// sends and receives against no Seatbelt operation once it is connected (the probe's row "network role sealed: a
-/// handed socket sends and receives").
+const PAGE: &str = include_str!("profiles/page.sb");
+
+/// `role`'s profile. That of a renderer and of the font process adds denials to common.sb, and a page's renderer may read what the zone hands
+/// it. The network role adds reads of the files its spawner names, and holds none of the network allowances of Chromium's network.sb: the zone
+/// resolves and connects every socket it speaks over and hands it in (socket.rs), so it makes no socket, connect, bind or name lookup of its own,
+/// and XNU checks a TCP socket's sends and receives against no Seatbelt operation once it is connected (the probe's row "network role sealed:
+/// a handed socket sends and receives").
 fn profile(role: Role) -> String {
     match role {
         Role::Network => [COMMON, NETWORK].concat(),
-        Role::Renderer | Role::Fonts => [COMMON, RENDERER].concat(),
+        Role::Renderer => [COMMON, RENDERER, PAGE].concat(),
+        Role::Fonts => [COMMON, RENDERER].concat(),
     }
 }
 
