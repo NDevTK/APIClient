@@ -250,14 +250,8 @@ impl Item {
     pub fn lane(&self) -> Laned {
         match self {
             Item::World(path) => Laned::of(&path.stand.way),
-            Item::Side(side) => Laned {
-                is_visits_with_acts: false,
-                ..Laned::of(&side.from)
-            },
-            Item::Seek(seek) => Laned {
-                is_visits_with_acts: false,
-                ..Laned::of(&seek.of)
-            },
+            Item::Side(side) => Laned::beside(&side.from),
+            Item::Seek(seek) => Laned::beside(&seek.of),
             Item::Attack(attack) => Laned {
                 steps: attack.count_acts(),
                 repeats: 0,
