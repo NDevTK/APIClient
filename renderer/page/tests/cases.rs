@@ -2171,6 +2171,7 @@ fn a_transform_changes_how_far_there_is_to_scroll() {
 #[test]
 fn observers_see_boxes_as_in_chrome() {
     check("observers");
+    check("observed-again");
 }
 
 #[test]
