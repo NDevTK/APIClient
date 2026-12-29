@@ -1021,7 +1021,7 @@ impl Worker {
                 self.renderer.say(&ToRenderer::Face { ask, font });
             }
             font_service::Answer::Bytes(file, bytes) => {
-                self.renderer.font(file, &bytes.unwrap_or_default());
+                self.renderer.font(file, bytes);
             }
         }
         self.goes_on();

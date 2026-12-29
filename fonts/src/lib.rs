@@ -19,9 +19,10 @@ mod variations;
 
 use drawing::Drawings;
 pub use drawing::{Drawing, Piece};
-use std::sync::Arc;
 pub use strikes::Picture;
 use table::{Bytes, Tables};
+
+pub use table::Data;
 
 /// One font of a file.
 #[derive(Clone, Debug)]
@@ -85,7 +86,7 @@ pub struct Metrics {
 
 impl Face {
     /// The font at a place of a file, which is a plain sfnt: none where the bytes are no such.
-    pub fn read(bytes: Arc<[u8]>, place: u16) -> Option<Face> {
+    pub fn read(bytes: Data, place: u16) -> Option<Face> {
         let bytes = match unpack::unpacked(&bytes) {
             Some(own) => own.into(),
             None => bytes,
