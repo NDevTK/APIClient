@@ -11,7 +11,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostArguments, hostSession, report } from './host_session.mjs';
-import { RELOAD, TOP, command, go } from './window_places.mjs';
+import { RELOAD, TOP, command, go, tab as at } from './window_places.mjs';
 
 const args = hostArguments('window_dialogs_native.mjs', ['host'], ' [--pictures <dir>] [--log <file>]');
 // A click asks for the next one of a page; the colour is the page's own.
@@ -60,7 +60,7 @@ const key = (name, code, number) => `key ${name} ${code} ${number}`;
 const letter = (of) => key(of, `Key${of.toUpperCase()}`, of.toUpperCase().charCodeAt(0));
 const typed = (of) => `${letter(of)} ${of}`;
 const ENTER = key('Enter', 'Enter', 13), ESCAPE = key('Escape', 'Escape', 27);
-const tab = (place, tabs) => click(8 + (place + 0.4) * Math.min(260, (1400 - 16 - 34) / tabs), 20);
+const tab = (place, tabs) => [at(place, tabs).on, 'press', 'release'];
 const page = click(700, TOP + 650);
 /* A button of a box with so many lines of text, and a field: how far its middle is below the page's top. */
 const ok = (n, field) => click(700 + 225 - 20 - 34, TOP - 5 + 20 + 30 + 21 * n + (field ? 56 : 0) + 18 + 19);

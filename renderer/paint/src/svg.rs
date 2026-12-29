@@ -728,7 +728,7 @@ fn show(
             let size = crate::broken::SIZE.map(|side| side as f32);
             (Source::Own(crate::broken::sign()), size)
         }
-        Pictured::Nothing | Pictured::Document => return,
+        Pictured::Nothing | Pictured::Unbuilt(_) | Pictured::Document => return,
     };
     if size.iter().any(|side| *side <= 0.0) {
         return;

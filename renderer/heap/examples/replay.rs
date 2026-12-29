@@ -184,7 +184,7 @@ impl Replay {
             return false;
         };
         let known = &self.known;
-        self.world.slim_holding(&|whole| known.held(whole));
+        self.world.collect_holding(&|whole| known.held(whole));
         self.side().young.clear();
         let before = processor();
         let old = self.world.switch(root);

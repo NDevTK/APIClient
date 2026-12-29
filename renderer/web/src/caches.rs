@@ -4,7 +4,7 @@
 mod acts;
 pub mod does;
 
-pub use acts::{Caches, Queue, answered, changed, does_done, of_request, reply_of};
+pub use acts::{Caches, Queue, answered, changed, does_done, of_request, of_response, reply_of};
 
 use crate::body::{self, Response, Whose};
 use crate::coming::{self, Whole};
@@ -315,6 +315,8 @@ fn unfit(store: &Store, mem: &Mem, r: Ref<Request>) -> Option<String> {
     (method != "GET").then(|| format!("Request method '{method}' is unsupported"))
 }
 
+const IS_PART: &str = "Partial response (status code 206) is unsupported";
+
 /// Why a response is not one that a cache keeps.
 fn unkept(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Option<&'static str> {
     let headers = body::headers(mem, r);
@@ -324,7 +326,7 @@ fn unkept(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Option<&'static str
         return Some("Vary header contains *");
     }
     if mem.get(r).status == 206 {
-        return Some("Partial response (status code 206) is unsupported");
+        return Some(IS_PART);
     }
     let is_taken = Whose::Response(r).is_taken(mem);
     is_taken.then_some("Response body is already used")

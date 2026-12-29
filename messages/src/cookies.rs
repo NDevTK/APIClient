@@ -87,8 +87,9 @@ choice! {
         /// A set-cookie-string, which has no answer. What is asked behind it knows of it.
         Sets { place: Place, source: Source, cookie: Bytes<{ 1 << 20 }>, now: u64, } = 4,
         Lists { now: u64, } = 5,
-        /// Those of a site go, or all, those in its frames and those that others have in it with them. The answer is the file without them.
-        Removes { site: Option<SiteName>, drawn: [u32; 8], now: u64, } = 6,
+        /// Those of a site go, or all, those in its frames and those that others have in it with them. `within`: a server of the site has them go, so that
+        /// they are those that are not partitioned and those that are by these pages. The answer is the file without them.
+        Removes { site: Option<SiteName>, within: Option<Partition>, drawn: [u32; 8], now: u64, } = 6,
         /// The file as it is to be now. `drawn`: numbers that nobody can guess, others each time, by which its keys and nonces are made.
         Seals { drawn: [u32; 8], now: u64, } = 7,
     }

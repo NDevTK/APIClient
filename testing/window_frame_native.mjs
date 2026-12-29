@@ -21,14 +21,14 @@ const { step, seen, ends } = await scripted(args.host, (pathname, res) => {
 }, [], { size: [1000, 700] });
 
 /* How far each of the buttons is from the right edge, and a place of the strip that no tab and no button has. */
-const LESS = 85, LARGE = 51, CLOSE = 17, GRIP = 700;
+const LESS = 80, LARGE = 48, CLOSE = 16, GRIP = 700;
 const does = (what, window = '') => `[window${window}] @FRAMES ${what}`;
 const drag = (x, y, far) => [`move ${x} ${y}`, 'press', `move ${x + far} ${y}`];
 
 await step('the first page', [], ['first loads 1000']);
 await step('a frame of the system leaves the strip alone', [...drag(GRIP, 18, 20), 'release', ...click(1000 - CLOSE, 18)], [], [does('moves')]);
 await step('the browser draws its own', ['unframed'], []);
-await seen('with its buttons', ['drawn'], [[1000 - CLOSE, 19], [1000 - LARGE, 19]], '1000x700 202124 d3e3fd');
+await seen('with its buttons', ['drawn'], [[1000 - CLOSE, 19], [1000 - LARGE, 19]], '1000x700 5f6368 d3e3fd');
 await step('the strip moves the window once it is dragged', drag(GRIP, 18, 8), [], [does('moves')]);
 await step('so far', [`move ${GRIP + 9} 18`], [does('moves')]);
 await step('a tab that is alone does so too', drag(60, 18, 20), [does('moves')]);

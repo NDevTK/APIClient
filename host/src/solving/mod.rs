@@ -27,6 +27,7 @@ mod questions;
 mod replay;
 mod requests;
 mod rows;
+mod serving;
 mod shapes;
 mod silent;
 mod sockets;
@@ -34,6 +35,9 @@ mod standing;
 mod streams;
 mod windows;
 mod worker_replay;
+
+#[cfg(test)]
+pub use requests::tests::document as a_document;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -44,16 +48,18 @@ use apiclient_messages::caches::{self, Does, Of};
 use apiclient_messages::picture::{Frame, Wanted};
 use apiclient_messages::ports::Does as PortDoes;
 use apiclient_messages::records::Long;
+use apiclient_messages::service_workers;
 use apiclient_messages::sockets::{Hears, Says};
 use apiclient_messages::streams::Wants;
+use apiclient_messages::timing::Delivery;
 use apiclient_messages::visit::{
     Act as OfPointer, Bounds, Choice, Clip, Content, Did, Input, Key as OfKey, LONGEST, Opens,
     Owner, Permits, Permitted, Place, Saved, Size, Stores, Target, Window, Zoom,
 };
 use apiclient_messages::windows::{Change, Name, Navigable, Post, To as PostTo};
 use apiclient_messages::{
-    Bytes, Cache, Destination, Document, Field, List, On, Paths, Request, Str, ToHost, ToRenderer,
-    Waits,
+    Bytes, Cache, Client, Destination, Document, Field, List, Mode, On, Paths, Redirect, Request,
+    Str, ToHost, ToRenderer, Waits,
 };
 use apiclient_net::NetProcess;
 use apiclient_net::stream::FromStream;
@@ -71,10 +77,11 @@ use fetch_metadata::{Origin, potentially_trustworthy};
 use url::Url;
 
 use crate::accelerators::Command;
+use crate::document_place::DocumentPlace;
 use crate::embedder_policy;
 use crate::fetch::{
-    DocumentRecord, FetchId, Outcome, Response, ZoneFetch, address_of, origin_of_url,
-    serialized_origin, stated_policy,
+    Brought, DocumentRecord, FetchId, Navigation, Outcome, Response, ZoneFetch, address_of,
+    origin_of_url, serialized_origin, stated_policy,
 };
 use crate::file_chooser;
 use crate::find_bar::ToNext;
@@ -101,6 +108,8 @@ use questions::Told;
 use replay::{Came, Has, Replay};
 use requests::Namer;
 use rows::{AskedFor, Solved};
+pub use serving::Named;
+use serving::Services;
 use silent::Pinged;
 use sockets::{Socket, Sockets};
 pub use standing::Begins;
@@ -138,7 +147,7 @@ fn share(machine: u64, free: u64) -> u64 {
 const TOLD: u64 = 64 << 20;
 
 /// Whether a script may have made it, or had it of an address that no server answers.
-fn is_a_scripts(head: &caches::Head) -> bool {
+pub fn is_a_scripts(head: &caches::Head) -> bool {
     let is_made = matches!(head.kind, caches::Kind::Default | caches::Kind::Error);
     let mut here = ["data:", "blob:"].iter();
     head.status < 1000 && (is_made || here.any(|of| head.address.starts_with(of)))
@@ -353,7 +362,7 @@ struct Worker {
     renderer: Renderer,
     state: State,
     /// The zone's records of the documents that its frames have here, and of its workers.
-    frames: HashMap<Document, DocumentRecord>,
+    frames: BTreeMap<Document, DocumentRecord>,
     /// Of a solver: the documents that stand beside its first, themselves and those of their frames, each with the outermost that it is in.
     beside: HashMap<Document, Document>,
     /// How much work it did until it rested last, and how many inputs of the person it had.
@@ -460,10 +469,10 @@ struct Visited {
     replay: Replay,
     sockets: Sockets,
     streams: Streams,
-    /// What its documents do to their caches, which the session was not told yet.
+    /// What its documents ask of what the session has: their caches, their service workers and the scripts of one. It was not told of these yet.
     keeps: VecDeque<Owed>,
     /// The last replies that the visit's scripts had, by request, as a cache keeps them, and the bodies that no script may read.
-    heads: BTreeMap<u32, caches::Head>,
+    heads: BTreeMap<u32, Had>,
     opaque_bodies: OpaqueBodies,
     /// The send that the bytes of its document still come of.
     stream: Option<u64>,
@@ -514,6 +523,10 @@ struct Visited {
     workers: worker_replay::Asks,
     /// Whether it is a page of the browser's own, which asks for nothing.
     is_own: bool,
+    /// Whether it is there for a service worker.
+    is_service: bool,
+    /// What this one was told of the requests that it is to answer, by the numbers of their events.
+    events: BTreeMap<u32, serving::Told>,
     /// Those of its documents that a tab shows or whose containers are in other renderers, and of those of its frames which of its own they are in.
     roots: BTreeMap<Document, Shown>,
     inner: BTreeMap<Document, Document>,
@@ -530,6 +543,14 @@ struct Visited {
     went: Vec<(Navigable, Shows)>,
     /// What the requests of its visit led to for whose frame another renderer has the document, or none does.
     far: BTreeMap<Request, Far>,
+}
+
+/// All of a reply but its body.
+struct Had {
+    head: caches::Head,
+    brought: Brought,
+    /// Whether its last address is of another origin than the document that asked.
+    is_far: bool,
 }
 
 /// A request of a page that the zone's fetch is out for.
@@ -549,6 +570,22 @@ impl Owed {
 
     pub fn is_of_visit(&self) -> bool {
         self.who.is_visits
+    }
+
+    pub fn address(&self) -> &str {
+        &self.asked.address
+    }
+
+    /// Whether it asks for the document of a frame.
+    pub fn brings_frame(&self) -> bool {
+        self.asked.frame.is_some()
+    }
+
+    /// Whether what it asks for has an origin that is no one else's, by its container's word or since the one that asks has.
+    pub fn is_apart(&self) -> bool {
+        let frame = self.asked.frame.as_ref();
+        let is_alone = frame.is_some_and(|of| Flags::held(of.sandbox).is_alone());
+        is_alone || self.asked.client == Client::Data
     }
 
     /// Whether it is this one of that renderer.
@@ -575,6 +612,24 @@ impl Owed {
     pub fn is_visits(&self, page: PageId) -> bool {
         self.who.page == page && self.place.is_some()
     }
+}
+
+/// What a document asks that no server is asked for.
+pub struct Keeps {
+    pub owed: Owed,
+    pub document: DocumentRecord,
+    /// The site of its tab.
+    pub site: Site,
+    pub what: Asks,
+}
+
+pub enum Asks {
+    /// What it does to its caches, or what comes of it where that is known already. `Solving::caches_did` is owed.
+    Caches(Result<Does, caches::Done>),
+    /// The same of its service workers: `Solving::workers_did`.
+    Workers(service_workers::Does),
+    /// A service worker asks for a script of its own at this address: `Solving::answered`, or `imports` first.
+    Script(String),
 }
 
 /// One of the renderers of a page.
@@ -628,6 +683,7 @@ pub struct Solving {
     pub has_tabs: bool,
     windows: Windows,
     standing: Workers,
+    services: Services,
     /// How many navigations of frames it told renderers of.
     goes: u32,
     /// How many requests it had made again.
@@ -847,7 +903,7 @@ impl Worker {
         Ok(Worker {
             renderer,
             state: State::Runs,
-            frames: HashMap::new(),
+            frames: BTreeMap::new(),
             beside: HashMap::new(),
             done: 0,
             holds: 0,
@@ -967,11 +1023,11 @@ impl Worker {
             };
             let own = address_of(by.origin());
             let record = DocumentRecord {
-                place: by.place.at(address),
+                place: DocumentPlace::new(address, by.origin().clone()),
                 referrer_policy: policy,
                 is_worker: matches!(
                     asked.destination,
-                    Destination::Worker | Destination::SharedWorker
+                    Destination::Worker | Destination::SharedWorker | Destination::ServiceWorker
                 ),
                 sandbox: sandbox.with(stated),
                 embedder: embedder.unwrap_or(by.embedder),
@@ -1380,7 +1436,7 @@ impl Solving {
             cookies: List::new(Vec::new()).expect("none"),
         };
         let record = DocumentRecord {
-            place: document.place.at("about:blank".to_owned()),
+            place: DocumentPlace::new("about:blank".to_owned(), document.origin().clone()),
             is_cross_site: false,
             // Its opener is in no sandbox, or in one that windows escape.
             sandbox: Flags::NONE,
@@ -1633,6 +1689,8 @@ impl Solving {
             is_frozen: false,
             workers: worker_replay::Asks::default(),
             is_own: false,
+            is_service: false,
+            events: BTreeMap::new(),
             roots: BTreeMap::from([(DOCUMENT, shown)]),
             inner: BTreeMap::new(),
             stands: left::Stands::default(),
@@ -2656,7 +2714,13 @@ impl Solving {
     /// Gives a document for a frame to the renderer that has those of its origin, or to one of its own, where all documents that the frames of
     /// the page show have room for one more. `room`: how many bytes the machine has left. Whether it is there: if not, its container shows
     /// nothing and is told that it is loaded.
-    pub fn frame(&mut self, pump: &Pump, framed: Framed, mut opens: Opens, room: u64) -> bool {
+    pub fn frame(
+        &mut self,
+        pump: &Pump,
+        framed: Framed,
+        mut opens: Opens,
+        room: u64,
+    ) -> Option<Root> {
         let Framed {
             around, document, ..
         } = framed;
@@ -2672,7 +2736,7 @@ impl Solving {
         if !self.pages.get(&of).is_some_and(is_wanted)
             || self.windows.frame(of, window) != Some(around.place)
         {
-            return false;
+            return None;
         }
         self.windows.empties_at(of, window);
         self.lets_gone();
@@ -2696,7 +2760,7 @@ impl Solving {
             let is = Far::Is((page, number), Some(Instant::now()));
             let container = self.pages.get_mut(&of).expect("it asked for it");
             container.far.insert(request, is);
-            return true;
+            return Some((page, number));
         }
         let has_room = self.has_room(of, room);
         let id = PageId(self.last + 1);
@@ -2736,7 +2800,7 @@ impl Solving {
         if begun.is_none() {
             container.far_is_loaded(request, 0);
         }
-        begun.is_some()
+        begun.map(|page| (page, DOCUMENT))
     }
 
     /// The document of this window stands beside those of a page, which has their origin. Its number there.
@@ -2845,8 +2909,13 @@ impl Solving {
         {
             return self.windows.refuses(page, &post);
         }
-        let is_acted = self.pages.get(&page).is_some_and(|of| of.pressed.is_some());
+        let is_acted = self.is_acted(page);
         self.windows.posts(page, post, is_acted);
+    }
+
+    /// Whether the person did something in the page.
+    fn is_acted(&self, page: PageId) -> bool {
+        self.pages.get(&page).is_some_and(|of| of.pressed.is_some())
     }
 
     /// It does something with a port that the zone knows.
@@ -3222,7 +3291,7 @@ impl Solving {
                     Has::Answer(answer, took, namer) => {
                         let place = (false, asked.request.0);
                         page.namers.extend(namer.map(|namer| (place, namer)));
-                        page.answers(false, &asked, answer, took);
+                        page.answers(false, &asked, *answer, took);
                     }
                     Has::More => {
                         if let Some(solver) = &mut page.solver {
@@ -3245,20 +3314,22 @@ impl Solving {
         owed
     }
 
-    /// What documents do to their caches, for each of which `caches_did` is owed: with the document that does, the site of its tab, and what it does, where
-    /// that names no reply that nobody has.
-    pub fn keeps(&mut self) -> Vec<(Owed, DocumentRecord, Site, Option<Does>)> {
+    /// What documents ask of what the session has.
+    pub fn keeps(&mut self) -> Vec<Keeps> {
         let mut all = Vec::new();
         for page in self.pages.values_mut() {
             while let Some(owed) = page.keeps.pop_front() {
                 let does = owed.asked.kept.as_ref();
-                let does = does.expect("it asks for that alone");
-                if page.waits_for_body(does) {
+                if does.is_some_and(|does| page.waits_for_body(does)) {
                     // Those behind it come behind it.
                     page.keeps.push_front(owed);
                     break;
                 }
-                let does = page.with_heads(does);
+                let what = match (does, &owed.asked.serves) {
+                    (Some(does), _) => Asks::Caches(page.with_heads(does)),
+                    (None, Some(does)) => Asks::Workers(does.clone()),
+                    (None, None) => Asks::Script(owed.asked.address.clone()),
+                };
                 let worker = match owed.who.is_visits {
                     true => page.visit.as_ref(),
                     false => page.solver.as_ref(),
@@ -3268,7 +3339,12 @@ impl Solving {
                 };
                 let document = owed.asked.document;
                 let record = worker.record(document, &page.document).clone();
-                all.push((owed, record, page.site(document).clone(), does));
+                all.push(Keeps {
+                    owed,
+                    document: record,
+                    site: page.site(document).clone(),
+                    what,
+                });
             }
         }
         all
@@ -3292,7 +3368,8 @@ impl Solving {
     }
 
     /// The fetch for a request ended.
-    pub fn answered(&mut self, owed: Owed, outcome: Outcome, zone: &mut Zone<'_>) {
+    /// The document that it brings the visit's renderer, where it is one.
+    pub fn answered(&mut self, owed: Owed, outcome: Outcome, zone: &mut Zone<'_>) -> Option<Root> {
         let Some(page) = self.pages.get_mut(&owed.who.page) else {
             if let Outcome::Response(Response {
                 stream: Some(stream),
@@ -3301,10 +3378,11 @@ impl Solving {
             {
                 zone.fetch.drop_stream(zone.net, stream);
             }
-            return;
+            return None;
         };
         if owed.asked.wants != Wants::Whole {
-            return page.begins(owed, outcome, zone);
+            page.begins(owed, outcome, zone);
+            return None;
         }
         let mut outcome = outcome;
         if let Some(place) = owed.place.filter(|_| owed.asked.frame.is_some()) {
@@ -3343,7 +3421,8 @@ impl Solving {
                     };
                     let took = took(owed.since);
                     let asked = (&*owed.asked, place, address);
-                    return page.shows_far(owed.who, asked, came, took);
+                    page.shows_far(owed.who, asked, came, took);
+                    return None;
                 }
             }
         }
@@ -3362,7 +3441,11 @@ impl Solving {
             }
             page.replay.answered(place, answer.clone(), took, namer);
         }
-        page.answers(owed.who.is_visits, &owed.asked, answer, took);
+        let is_visits = owed.who.is_visits;
+        let document = page.answers(is_visits, &owed.asked, answer, took);
+        document
+            .filter(|_| is_visits)
+            .map(|document| (owed.who.page, document))
     }
 
     /// The fetch of a request that its page gave up was ended. What its server would have said to another path is not known.
@@ -3746,7 +3829,7 @@ impl Visited {
         }
         match last.is_some() {
             true => self.roots.get_mut(&document).expect("just seen").stream = None,
-            false => zone.net.stream_taken(send, bytes.len()),
+            false => zone.fetch.stream_taken(zone.net, send, bytes.len()),
         }
     }
 
@@ -3759,7 +3842,7 @@ impl Visited {
         }
     }
 
-    /// The number of the document that it brings to the solver, where it is one.
+    /// The number of the document that it brings, where it is one.
     fn answers(
         &mut self,
         is_visits: bool,
@@ -3798,7 +3881,7 @@ impl Visited {
             let by = asked.document;
             (self.stands).comes(frame.window, by, document, Instant::now());
         }
-        None
+        document
     }
 
     /// The outcome of a request of the visit's, whose reply a script may have a cache keep.
@@ -3807,7 +3890,27 @@ impl Visited {
             return;
         }
         if let Some(head) = requests::kept_head(&owed.asked, outcome) {
-            self.heads.insert(owed.asked.request.0, head);
+            let brought = match outcome {
+                Outcome::Response(of) => Brought {
+                    is_credentialed: of.is_credentialed,
+                    is_far: of.timing.is_far(),
+                    delivery: of.timing.delivery(),
+                },
+                _ => Brought {
+                    is_credentialed: true,
+                    is_far: false,
+                    delivery: Delivery::Server,
+                },
+            };
+            let own = self.visit.as_ref();
+            let own = own.map(|of| of.record(owed.asked.document, &self.document).origin());
+            let from = Url::parse(&head.address, None).map(|of| origin_of_url(&of));
+            let had = Had {
+                is_far: own != from.as_ref(),
+                head,
+                brought,
+            };
+            self.heads.insert(owed.asked.request.0, had);
             if self.heads.len() > HEADS {
                 self.heads.pop_first();
             }
@@ -3825,16 +3928,26 @@ impl Visited {
         })
     }
 
-    /// The same with the zone's own word of each reply in it, or none where it has none.
-    fn with_heads(&self, does: &Does) -> Option<Does> {
+    /// The same with the zone's own word of each reply in it. Nothing is kept of what names one that it has none of.
+    fn with_heads(&self, does: &Does) -> Result<Does, caches::Done> {
         let Does::Puts { cache, entries } = does else {
-            return Some(does.clone());
+            return Ok(does.clone());
         };
+        let is_part = |new: &caches::New| match &new.of {
+            Of::Reply { request } => {
+                let head = self.heads.get(&request.0).map(|had| &had.head);
+                head.is_some_and(|of| of.kind == caches::Kind::Opaque && of.status == 206)
+            }
+            _ => false,
+        };
+        if entries.iter().any(is_part) {
+            return Err(caches::Done::IsPart);
+        }
         let new = |new: &caches::New| {
             let mut body = new.body.clone();
             let of = match &new.of {
                 Of::Reply { request } => {
-                    let head = self.heads.get(&request.0)?.clone();
+                    let head = self.heads.get(&request.0)?.head.clone();
                     if head.kind == caches::Kind::Opaque {
                         let Opaque::Is(bytes) = self.opaque_bodies.of(request.0) else {
                             return None;
@@ -3855,11 +3968,10 @@ impl Visited {
                 body,
             })
         };
-        let entries = entries.iter().map(new).collect::<Option<Vec<_>>>()?;
-        Some(Does::Puts {
-            cache: *cache,
-            entries: List::new(entries)?,
-        })
+        let entries = entries.iter().map(new).collect::<Option<Vec<_>>>();
+        let entries = entries.and_then(List::new).ok_or(caches::Done::Apart)?;
+        let cache = *cache;
+        Ok(Does::Puts { cache, entries })
     }
 
     /// The visit wants the socket of this request no more.
@@ -3904,7 +4016,7 @@ impl Visited {
         if let Some(length) = last {
             (self.stream, self.length) = (None, length);
         } else {
-            zone.net.stream_taken(send, bytes.len());
+            zone.fetch.stream_taken(zone.net, send, bytes.len());
         }
     }
 
@@ -4078,7 +4190,7 @@ impl Visited {
             }
             Event::Said(ToHost::Taken { request, bytes }) => {
                 if let Some(send) = self.streams.of(request) {
-                    zone.net.stream_taken(send, bytes as usize);
+                    zone.fetch.stream_taken(zone.net, send, bytes as usize);
                 }
                 return None;
             }
@@ -4350,6 +4462,9 @@ impl Visited {
         if self.is_own {
             return Err("a page of the browser's own asks for nothing".to_owned());
         }
+        if asked.mode == Mode::Navigate && asked.frame.is_none() && !self.may_navigate(&asked) {
+            return Err(format!("a navigation of nothing to {}", asked.address));
+        }
         let frame = asked.frame.as_ref().filter(|_| who.is_visits);
         let goes = frame.map(|of| (of.window, of.goes)).filter(|of| of.1 != 0);
         let is_frames = frame.is_some();
@@ -4395,7 +4510,7 @@ impl Visited {
             self.workers.waits.push(replay::summed(&asked));
             return Ok(None);
         }
-        if asked.kept.is_some() {
+        if asked.kept.is_some() || asked.serves.is_some() {
             // Of what it would put there no more is needed than what tells it from another: a solver keeps nothing.
             self.replay.asks(Box::new(replay::summed(&asked)));
             return Ok(None);
@@ -4438,7 +4553,12 @@ impl Visited {
         place: Option<usize>,
         zone: &mut Zone<'_>,
     ) -> Result<Option<(FetchId, Owed)>, String> {
-        if asked.kept.is_some() {
+        let is_script = match asked.destination {
+            Destination::ServiceWorker => true,
+            Destination::Script => asked.mode == Mode::NoCors,
+            _ => false,
+        };
+        if asked.kept.is_some() || asked.serves.is_some() || self.is_service && is_script {
             self.keeps.push_back(Owed {
                 who,
                 asked,
@@ -4447,6 +4567,25 @@ impl Visited {
             });
             return Ok(None);
         }
+        self.asks_server((who, by), asked, place, zone)
+    }
+
+    /// Fetch §5.4 "new Request(input, init)" has no page make a request of this mode: a service worker has that of a navigation in its scope, and may
+    /// ask for it as it was, which goes nowhere but to its own origin.
+    fn may_navigate(&self, asked: &Asked) -> bool {
+        let is_own = |url: Url| origin_of_url(&url) == *self.document.origin();
+        self.is_service
+            && asked.redirect != Redirect::Follow
+            && Url::parse(&asked.address, None).is_some_and(is_own)
+    }
+
+    fn asks_server(
+        &mut self,
+        (who, by): (Who, Option<DocumentRecord>),
+        asked: Box<Asked>,
+        place: Option<usize>,
+        zone: &mut Zone<'_>,
+    ) -> Result<Option<(FetchId, Owed)>, String> {
         if !who.is_visits && requests::is_far(&asked, &self.document) {
             // It is recorded, and nobody loads it.
             self.answers(false, &asked, Answer::Elsewhere, 0);
@@ -4491,6 +4630,31 @@ impl Visited {
         let from = (by.as_ref().unwrap_or(record), self.namer_of(who, &asked)?);
         let request = requests::request(&asked, from, who.is_visits, since, zone.opaque())?;
         let mut request = request;
+        let is_told = |of: &&String| self.events.values().any(|told| told.referrer == **of);
+        if let Some(referrer) = asked.referrer.as_ref().filter(is_told) {
+            request.referrer = Some(referrer.clone());
+        }
+        let told = self.events.values().flat_map(|told| &told.headers);
+        for (name, value) in told {
+            let is_it = |(own, of, _): &(Vec<u8>, Vec<u8>, _)| {
+                own.eq_ignore_ascii_case(name.as_bytes()) && of == value
+            };
+            request.page_headers.retain(|of| !is_it(of));
+        }
+        let mut told = self.events.values().filter_map(|of| of.navigation.as_ref());
+        let is_it = |of: &&Navigation| of.is(&asked.method, &asked.address);
+        let is_navigation = asked.mode == Mode::Navigate && asked.frame.is_none();
+        if let Some(navigation) = told.find(is_it).filter(|_| is_navigation) {
+            let how = (request.streams, since);
+            let fetch = zone.fetch.begin_navigation(zone.net, navigation, how);
+            let owed = Owed {
+                who,
+                asked,
+                place,
+                since,
+            };
+            return Ok(Some((fetch, owed)));
+        }
         // Chrome's FrameLoadType::kReloadBypassingCache, whose documents ask for all with FetchCacheMode::kBypassCache until they are loaded.
         if self.is_anew && who.is_visits && request.cache_mode == CacheMode::Default {
             request.cache_mode = CacheMode::Reload;

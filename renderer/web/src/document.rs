@@ -15,6 +15,7 @@ use crate::loading;
 use crate::member::{Act, Built, NEW, attribute, does, steps};
 use crate::node::{clone, document_element, name_of};
 use crate::platform;
+use crate::reopen;
 use crate::script::child_text;
 use crate::tasks::{self, Ready};
 use crate::tree::{self, Mode, PIECE, or_null};
@@ -278,10 +279,11 @@ pub const LOADING: &[Built] = &[
     does("readyState", |call| {
         let is_ours = call.this_node() == window::document(call.interpreter, call.mem);
         let all = tasks::of(call.interpreter, call.mem);
+        let r = call.this_node();
         let ready = if is_ours {
             call.mem.get(all).ready.into()
         } else {
-            Ready::Complete as u32
+            reopen::apart(call.interpreter, call.mem, r).0 as u32
         };
         Ok(name(call, Ready::text(ready)))
     }),

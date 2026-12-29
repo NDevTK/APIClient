@@ -489,7 +489,7 @@ pub(crate) struct Held {
     pub(crate) is_open: bool,
     /// Its element has a filter, whose group is in it.
     pub(crate) is_filtered: bool,
-    /// An animation changes its opacity.
+    /// Its opacity changes without another painting: by an animation, or as the caret blinks.
     pub(crate) is_faded: bool,
     /// filter-effects-2 §3.2 Backdrop Root Triggers: nothing in it is laid on what is below by a filter of that.
     pub(crate) is_root: bool,
@@ -1143,6 +1143,7 @@ impl Drawing {
         let opacity = if page.is_lit { 1.0 } else { 0.0 };
         let space = self.faded(unit.space, unit.clip, opacity);
         self.isolate(space.group);
+        self.held[space.group.expect("just made") as usize].is_faded = true;
         self.painted.caret = space.group;
         self.put((space, unit.clip), Shape::Rect(rect), caret.color);
     }
@@ -1962,12 +1963,13 @@ impl Drawing {
             (Some(Some(own)), _) => Source::Own(own.clone()),
             (None, Pictured::Image(image)) => Source::Named(image),
             (None, Pictured::Broken) => Source::Own(crate::broken::sign()),
-            (None, Pictured::Nothing) => {
+            (None, Pictured::Nothing) => return,
+            (None, Pictured::Unbuilt(what)) => {
                 // Its box is all that a check box shows.
                 let shown = unit.shown(laid);
                 let look = (page.look)(shown.of, shown.drawn);
                 if !look.is_some_and(|look| control::is_own(look.kind, style)) {
-                    self.painted.gaps.insert("what a replaced element shows");
+                    self.painted.gaps.insert(what);
                 }
                 return;
             }

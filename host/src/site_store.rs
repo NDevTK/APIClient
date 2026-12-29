@@ -2,8 +2,8 @@
 //! Workers §5.5 are there. A page asks for it by a request that never leaves (`Destination::Kept`), and `disk` has the files, on a thread of its own:
 //! no page waits for another's, and the session for none.
 //!
-//! Residual. Not covered: databases and registrations. The next diff builds: the registrations of service workers, beside the caches of
-//! their key. Absence shows as: a page that finds nothing of what it stored before the browser was closed.
+//! Residual. Not covered: databases. The next diff builds: these, beside the caches of their key. Absence shows as: a page that finds nothing of what it
+//! stored in one before the browser was closed.
 
 mod disk;
 
@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 
-use apiclient_messages::caches::{Does, Done};
+use apiclient_messages::caches::{Does, Done, Head};
 use apiclient_sandbox::os_crypt::StoreKey;
 use apiclient_sandbox::pump::Waker;
 
@@ -35,8 +35,21 @@ pub enum Kept {
     Body(Option<Vec<u8>>),
 }
 
+pub enum Answer {
+    /// To `asks`, of this number.
+    Kept(u64, Kept),
+    /// To `asks_reply`: all of the reply that the entry has, for whom no page hears of it.
+    Reply(u64, Option<(Head, Vec<u8>)>),
+    /// To `asks_workers` of this key: what `service_workers::kept` made of its registrations, or none where it has none.
+    Workers(String, Option<Vec<u8>>),
+}
+
 enum Ask {
     Does(u64, Asks),
+    Reply(u64, String, u32),
+    Workers(String),
+    /// The registrations of the key are these from now on.
+    KeepsWorkers(String, Option<Vec<u8>>),
     /// The person takes away all that the keys have of which this is true.
     Removes(Box<dyn Fn(&str) -> bool + Send>),
     Lists(Sender<Lists>),
@@ -56,7 +69,7 @@ pub struct Lists {
 pub struct SiteStore {
     /// None once the session is over.
     asks: Option<Sender<Ask>>,
-    answers: Receiver<(u64, Kept)>,
+    answers: Receiver<Answer>,
     thread: Option<JoinHandle<()>>,
     last: u64,
 }
@@ -69,6 +82,11 @@ impl SiteStore {
         let (answered, answers) = channel();
         let run = move || {
             let mut disk = Disk::at(at, key);
+            let answers = |answer| {
+                // The session may have ended.
+                let _ = answered.send(answer);
+                session.wake();
+            };
             while let Some(ask) = next(&asked, &mut disk) {
                 match ask {
                     Ask::Removes(is_its) => disk.removes(is_its),
@@ -81,10 +99,14 @@ impl SiteStore {
                         });
                         session.wake();
                     }
-                    Ask::Does(number, asks) => {
-                        // The session may have ended.
-                        let _ = answered.send((number, disk.does(asks)));
-                        session.wake();
+                    Ask::KeepsWorkers(key, bytes) => disk.keeps_workers(&key, bytes.as_deref()),
+                    Ask::Does(number, asks) => answers(Answer::Kept(number, disk.does(asks))),
+                    Ask::Reply(number, key, entry) => {
+                        answers(Answer::Reply(number, disk.reply(&key, entry)));
+                    }
+                    Ask::Workers(key) => {
+                        let bytes = disk.workers(&key);
+                        answers(Answer::Workers(key, bytes));
                     }
                 }
             }
@@ -104,6 +126,21 @@ impl SiteStore {
         self.last += 1;
         self.says(Ask::Does(self.last, asks));
         self.last
+    }
+
+    /// The reply of this entry whole. The number that it has.
+    pub fn asks_reply(&mut self, key: String, entry: u32) -> u64 {
+        self.last += 1;
+        self.says(Ask::Reply(self.last, key, entry));
+        self.last
+    }
+
+    pub fn asks_workers(&self, key: String) {
+        self.says(Ask::Workers(key));
+    }
+
+    pub fn keeps_workers(&self, key: String, bytes: Option<Vec<u8>>) {
+        self.says(Ask::KeepsWorkers(key, bytes));
     }
 
     /// All goes that the keys have of which this is true, once what was asked before is done.
@@ -128,7 +165,7 @@ impl SiteStore {
         asks.send(ask).expect("the thread ends behind the session");
     }
 
-    pub fn answers(&self) -> impl Iterator<Item = (u64, Kept)> + '_ {
+    pub fn answers(&self) -> impl Iterator<Item = Answer> + '_ {
         self.answers.try_iter()
     }
 }

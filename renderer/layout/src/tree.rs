@@ -133,9 +133,11 @@ pub struct Natural {
 /// What a replaced element shows.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub enum Pictured {
-    /// Nothing that can be drawn.
+    /// Nothing, as in Chrome: an image that is on its way or was never named, or a canvas on which nothing is drawn.
     #[default]
     Nothing,
+    /// Nothing yet, though Chrome draws something: what that is.
+    Unbuilt(&'static str),
     /// An image, by the number that who draws it knows it by.
     Image(u32),
     /// Another document.
@@ -2462,7 +2464,8 @@ impl Filled {
     }
 }
 
-/// HTML §4.12.5 The canvas element and SVG 2 §8.6 The viewBox attribute: the size of what an element shows that its attributes say.
+/// What an element shows that has no picture of a file: its size by its attributes (HTML §4.12.5 The canvas element, SVG 2 §8.6 The viewBox
+/// attribute), and what is not built of it.
 pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
     let of = |name: &str| drawing::attribute(store, mem, element, name);
     let number = |name: &str| {
@@ -2470,6 +2473,10 @@ pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
         let given = given.trim_ascii().trim_end_matches("px");
         let given = given.parse::<f32>().ok()?;
         (given >= 0.0).then(|| LayoutUnit::of(given))
+    };
+    let unbuilt = |what| Natural {
+        shows: Pictured::Unbuilt(what),
+        ..Natural::default()
     };
     match store
         .text(mem.get(element).name().local())
@@ -2505,7 +2512,13 @@ pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
             shows: Pictured::Document,
             ..Natural::default()
         },
-        _ => Natural::default(),
+        // Without its controls a video that has no picture is as clear as its background.
+        "video" if of("controls").is_none() => Natural::default(),
+        "video" => unbuilt("the controls of a `video`"),
+        "audio" => unbuilt("the controls of an `audio`"),
+        "embed" => unbuilt("what an `embed` shows"),
+        "object" => unbuilt("what an `object` shows"),
+        _ => unbuilt("what a replaced element of no known name shows"),
     }
 }
 

@@ -2,7 +2,7 @@
 //! has. The host lays them out and draws them itself, so that they stand and say the truth whatever a page's process does.
 
 use apiclient_window::{Buttons, Frame};
-use raster::path::{Path, Point, Rect};
+use raster::path::{Path, Point, Rect, Step};
 
 use url::Url;
 
@@ -12,6 +12,7 @@ use crate::marker;
 use crate::own_text::{OwnTexts, Writer};
 use crate::record_row::counted;
 use crate::screen::{Above, Act, BLUE, CHOSEN, FAINT, INK, MUTED, PAPER, RED, Shown, TabShown};
+use crate::signs::{CROSS, GLOBE, PLUS};
 use crate::window_frame::{self, Part};
 use crate::zoom_levels::Zooms;
 
@@ -28,22 +29,39 @@ const FIELD: u32 = 0x00ed_f1f7;
 /// The ground of what the solver has, once it proved something.
 const ALARM: u32 = 0x00fc_e8e6;
 
-/// In logical pixels: how high the strip and the toolbar are, how far a button is from the next, and how wide a tab may be.
+/// In logical pixels: how high the strip and the toolbar are, and how far a button is from the next.
 pub const STRIP_HEIGHT: f32 = 40.0;
 const BAR_HEIGHT: f32 = 44.0;
 const STEP: f32 = 34.0;
-const TAB_WIDTH: f32 = 260.0;
-/// The least that a tab is given, and as wide as one has to be for its cross where it does not stand before the person.
-const LEAST_TAB: f32 = 36.0;
-const WITH_CROSS: f32 = 90.0;
-/// The room that a tab's cross has at its right.
-const CROSS: f32 = 28.0;
 
-/// The size of a title's letters, and how far they are from the left and the right side of the tab, in logical pixels.
-const TITLE: f32 = 12.5;
-const BESIDE: [f32; 2] = [32.0, CROSS];
-/// How far a tab is below the window's upper edge.
+/// Chromium's tab_style.cc and layout_constants.cc, in logical pixels: how wide a tab is with all the room that it can use, how far it is from the next,
+/// how far below the window's upper edge, how round it is above, and how far its foot reaches out below, in the arc of a circle.
+const TAB_WIDTH: f32 = 232.0;
+const APART: f32 = 6.0;
 const ABOVE: f32 = 6.0;
+const ROUND: f32 = 10.0;
+const FOOT: f32 = 12.0;
+/// The middle of what stands on a tab and beside it.
+const MIDDLE: f32 = 20.0;
+/// The line between two tabs that stand behind.
+const LINE: [f32; 2] = [2.0, 16.0];
+/// How far what a tab has is from its sides, how large its signs are, and how far those are from the title. The one that closes is pressed in a square that is
+/// wider at each side.
+const INSIDE: f32 = 8.0;
+const SIGN: f32 = 16.0;
+const BESIDE: f32 = 8.0;
+const AROUND: f32 = 4.0;
+/// The least that a tab is given, and as wide as one has to be for its cross where it does not stand before the person.
+const LEAST_TAB: f32 = 30.0;
+const WITH_CROSS: f32 = 84.0;
+/// The button that opens a tab.
+const NEW_TAB: f32 = 28.0;
+
+/// The size of a title's letters: Chrome's 12 of the system's face are as high.
+const TITLE: f32 = 12.5;
+/// A title that stands behind with its cross, and the line there (`kColorTabForegroundInactiveFrameActive` and `GetTabSeparatorColor`).
+const BEHIND: u32 = 0x0047_4747;
+const BETWEEN: u32 = 0x00a8_c7fa;
 
 /// How high the address of a popup is, in logical pixels. Chrome 159 on Linux has as much above its page, and so an engine takes it for a window
 /// that nobody has seen yet.
@@ -59,22 +77,22 @@ pub fn height(above: Above, scale: f64) -> u32 {
     (own * scale).round() as u32
 }
 
-/// How wide each of so many tabs is in a window so wide, in logical pixels: beside them is room for the button that opens one.
+/// How far each of so many tabs is from the next in a window so wide, in logical pixels: beside them is room for the button that opens one.
 fn wide(width: f32, count: usize) -> f32 {
-    let room = width - 16.0 - STEP;
-    (room / count.max(1) as f32).clamp(LEAST_TAB, TAB_WIDTH)
+    let room = width - FOOT - NEW_TAB - 2.0 * APART;
+    (room / count.max(1) as f32).clamp(LEAST_TAB + APART, TAB_WIDTH + APART)
 }
 
 /// The left and the right side of the tab at a place among so many.
 fn tab(width: f32, (at, count): (usize, usize)) -> [f32; 2] {
     let own = wide(width, count);
-    let left = 8.0 + at as f32 * own;
-    [left, (left + own).min(width - 8.0).max(left)]
+    let left = FOOT + at as f32 * own;
+    [left, (left + own - APART).min(width - FOOT).max(left)]
 }
 
 pub fn tab_at(width: u32, scale: f64, x: f64, count: usize) -> usize {
     let own = wide((f64::from(width) / scale) as f32, count);
-    let at = ((x / scale) as f32 - 8.0) / own;
+    let at = ((x / scale) as f32 - FOOT + APART / 2.0) / own;
     (at.max(0.0) as usize).min(count.saturating_sub(1))
 }
 
@@ -120,11 +138,11 @@ const STOP: Sign = &[
 ];
 const LESS: Sign = &[&[[-1.0, 0.9], [1.0, 0.9]]];
 const LARGE: Sign = &[&[
-    [-0.9, -0.9],
-    [0.9, -0.9],
-    [0.9, 0.9],
-    [-0.9, 0.9],
-    [-0.9, -0.9],
+    [-1.0, -1.0],
+    [1.0, -1.0],
+    [1.0, 1.0],
+    [-1.0, 1.0],
+    [-1.0, -1.0],
 ]];
 /// One before another.
 const BOTH: Sign = &[
@@ -192,7 +210,7 @@ const NO_MARKER: Sign = &[
 /// How wide each side of what has the zoom is.
 const SIDE: f32 = 26.0;
 const MINUS: Sign = &[&[[-1.0, 0.0], [1.0, 0.0]]];
-const PLUS: Sign = &[&[[0.0, -1.0], [0.0, 1.0]], &[[-1.0, 0.0], [1.0, 0.0]]];
+const MORE: Sign = &[&[[0.0, -1.0], [0.0, 1.0]], &[[-1.0, 0.0], [1.0, 0.0]]];
 /// The head of the arrow that goes around.
 const HEAD: Sign = &[&[[0.95, -0.95], [0.95, -0.3], [0.3, -0.3]]];
 
@@ -316,7 +334,7 @@ impl Bar<'_> {
             let left = right - at * wide;
             // The last one goes to the window's edge.
             let area = self.area([left, 0.0, left + wide, bottom]);
-            self.sign([left + wide / 2.0, bottom / 2.0], 5.0, sign, 1.4, INK);
+            self.sign([left + wide / 2.0, bottom / 2.0], 5.0, sign, 1.3, MUTED);
             self.laid.frame.push((area, part));
         }
     }
@@ -416,50 +434,84 @@ impl Bar<'_> {
         let count = shown.tabs.len();
         for (at, of) in shown.tabs.iter().enumerate() {
             let sides = tab(right, (at, count));
-            let is_front = of.id == shown.active;
+            let is_front = |of: &TabShown| of.id == shown.active;
             // One beside that before the person has no line there.
-            let is_near = |at: usize| {
-                let next = shown.tabs.get(at);
-                next.is_none_or(|of| of.id == shown.active)
-            };
-            if !is_front && !is_near(at + 1) {
-                let line = [sides[1] - 1.0, ABOVE + 7.0, sides[1], STRIP_HEIGHT - 7.0];
-                self.fill(line, FAINT);
+            if !is_front(of) && !shown.tabs.get(at + 1).is_some_and(is_front) {
+                let [wide, high] = LINE;
+                let left = sides[1] + (APART - wide) / 2.0;
+                let area = [left, MIDDLE - high / 2.0, left + wide, MIDDLE + high / 2.0];
+                let (area, radius) = (self.area(area), wide / 2.0 * self.scale);
+                self.sheet.fill_round(area, [radius; 2], BETWEEN);
             }
-            self.tab(of, is_front, sides);
+            self.tab(of, is_front(of), sides);
         }
-        let left = tab(right, (count - 1, count))[1];
-        let middle = (ABOVE + STRIP_HEIGHT) / 2.0;
-        self.sign([left + STEP / 2.0, middle], 5.5, PLUS, 1.6, INK);
-        self.act([left, 0.0, left + STEP, STRIP_HEIGHT], Act::NewTab);
+        let left = tab(right, (count - 1, count))[1] + APART;
+        self.icon([left + NEW_TAB / 2.0, MIDDLE], &PLUS, BEHIND);
+        let from = left - APART / 2.0;
+        self.act([from, 0.0, left + NEW_TAB, STRIP_HEIGHT], Act::NewTab);
+    }
+
+    /// The ground of the tab before the person, which goes over into the toolbar below it (`HorizontalTabStyleViews::GetPath`).
+    fn ground(&mut self, sides: [f32; 2]) {
+        /// The weight of the conic that is a quarter of a circle.
+        const QUARTER: f32 = std::f32::consts::FRAC_1_SQRT_2;
+        let [left, to] = sides;
+        let round = ROUND.min((to - left + 2.0 * (FOOT - ROUND)) / 3.0) * self.scale;
+        let area = self.area([left, ABOVE, to, STRIP_HEIGHT]);
+        let foot = FOOT * self.scale;
+        let Rect { top, bottom, .. } = area;
+        let mut path = Path::new();
+        path.move_to(Point::new(area.left - foot, bottom));
+        let mut corner = |line: [f32; 2], around: [f32; 2], to: [f32; 2]| {
+            let [line, around, to] = [line, around, to].map(|[x, y]| Point::new(x, y));
+            path.line_to(line);
+            path.go(Step::Conic([around, to], QUARTER));
+        };
+        let (left, right) = (area.left, area.right);
+        corner([left - foot, bottom], [left, bottom], [left, bottom - foot]);
+        corner([left, top + round], [left, top], [left + round, top]);
+        corner([right - round, top], [right, top], [right, top + round]);
+        corner(
+            [right, bottom - foot],
+            [right, bottom],
+            [right + foot, bottom],
+        );
+        path.close();
+        self.sheet.fill_path(path, PAPER);
     }
 
     /// The title of a tab's page, or its address where it has none, behind a mark while a document is on its way.
+    ///
+    /// Residual. Not covered: the pointer over a tab that stands behind, which has a ground of its own in Chrome. The next diff builds: the tab under the
+    /// pointer told to `lay_out`. Absence shows as: a tab that does not change before it is pressed.
     fn tab(&mut self, of: &TabShown, is_front: bool, [left, to]: [f32; 2]) {
-        let area = self.area([left, ABOVE, to, STRIP_HEIGHT]);
         if is_front {
-            let radius = 9.0 * self.scale;
-            self.sheet.fill_round(area, [radius, 0.0], PAPER);
+            self.ground([left, to]);
         }
-        self.act([left, 0.0, to, STRIP_HEIGHT], Act::Tab(of.id));
-        let middle = (ABOVE + STRIP_HEIGHT) / 2.0;
+        let ink = if is_front { INK } else { BEHIND };
+        let half = APART / 2.0;
+        self.act([left - half, 0.0, to + half, STRIP_HEIGHT], Act::Tab(of.id));
+        let closes = to - INSIDE - SIGN / 2.0;
         if is_front || to - left >= WITH_CROSS {
-            self.sign([to - CROSS / 2.0, middle], 4.0, STOP, 1.4, MUTED);
-            let sides = [to - CROSS + 4.0, middle - 10.0, to - 4.0, middle + 10.0];
+            self.icon([closes, MIDDLE], &CROSS, ink);
+            let around = SIGN / 2.0 + AROUND;
+            let [above, below] = [MIDDLE - around, MIDDLE + around];
+            let sides = [closes - around, above, closes + around, below];
             self.act(sides, Act::CloseTab(of.id));
         }
-        if to - left < LEAST_TAB + CROSS {
+        if to - left < 2.0 * (INSIDE + SIGN) {
             return;
         }
+        let middle = [left + INSIDE + SIGN / 2.0, MIDDLE];
         match (of.is_loading, of.marker) {
-            (true, _) => self.turning([left + 18.0, middle], 5.5, BLUE),
+            (true, _) => self.turning(middle, 5.5, BLUE),
             (false, Some(colour)) => {
-                let sides = [left + 12.5, middle - 5.5, left + 23.5, middle + 5.5];
-                let disc = self.area(sides);
+                let [x, y] = middle;
+                let disc = self.area([x - 5.5, y - 5.5, x + 5.5, y + 5.5]);
                 let radius = (disc.bottom - disc.top) / 2.0;
                 self.sheet.fill_round(disc, [radius; 2], colour.strong());
             }
-            (false, None) => self.leaf([left + 18.0, middle]),
+            (false, None) => self.icon(middle, &GLOBE, MUTED),
         }
         let address = of.address.as_ref().map_or("", Url::as_str);
         let title = match (&of.title[..], address) {
@@ -468,31 +520,35 @@ impl Bar<'_> {
             (title, _) => title,
         };
         let own = self.of(TITLE);
-        let room = to - left - BESIDE[0] - BESIDE[1];
-        let from = (left + BESIDE[0]) * self.scale;
-        let within = Rect {
-            left: from,
-            right: from + room.max(0.0) * self.scale,
-            ..area
-        };
-        let ink = if is_front { INK } else { MUTED };
+        let from = left + INSIDE + SIGN + BESIDE;
+        let sides = [
+            from,
+            ABOVE,
+            closes - SIGN / 2.0 - BESIDE,
+            2.0 * MIDDLE - ABOVE,
+        ];
+        let within = self.area(sides);
         let texts = &mut *self.texts;
         texts.says((self.sheet, own), Writer::Page, within, (title, ink));
     }
 
-    /// A page with a corner turned down.
-    fn leaf(&mut self, [x, y]: [f32; 2]) {
-        let edge: &[[f32; 2]] = &[
-            [1.5, -6.0],
-            [-4.5, -6.0],
-            [-4.5, 6.0],
-            [4.5, 6.0],
-            [4.5, -3.0],
-            [1.5, -6.0],
-            [1.5, -3.0],
-            [4.5, -3.0],
-        ];
-        self.sign([x, y], 1.0, &[edge], 1.1, MUTED);
+    /// One of signs.rs around this place.
+    fn icon(&mut self, [x, y]: [f32; 2], sign: &[Step], color: u32) {
+        let corner = [x, y].map(|at| ((at - SIGN / 2.0) * self.scale).round());
+        let place = |p: Point| {
+            let [left, top] = corner;
+            Point::new(left + p.x * self.scale, top + p.y * self.scale)
+        };
+        let mut path = Path::new();
+        for step in sign {
+            match *step {
+                Step::Move(p) => path.move_to(place(p)),
+                Step::Line(p) => path.line_to(place(p)),
+                Step::Cubic(all) => path.go(Step::Cubic(all.map(place))),
+                _ => unreachable!("signs.rs has no other"),
+            }
+        }
+        self.sheet.fill_path(path, color);
     }
 
     /// The most of a circle.
@@ -598,7 +654,7 @@ impl Bar<'_> {
         let radius = (area.bottom - area.top) / 2.0;
         self.sheet.fill_round(area, [radius; 2], CHOSEN);
         let middle = f32::midpoint(top, bottom);
-        for (from, sign, does) in [(ends[0], MINUS, Zooms::Out), (ends[2], PLUS, Zooms::In)] {
+        for (from, sign, does) in [(ends[0], MINUS, Zooms::Out), (ends[2], MORE, Zooms::In)] {
             self.sign([from + SIDE / 2.0, middle], 4.5, sign, 1.6, BLUE);
             self.act([from, top, from + SIDE, bottom], Act::Zoom(does));
         }
