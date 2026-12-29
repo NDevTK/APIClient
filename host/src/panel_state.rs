@@ -3,6 +3,8 @@
 
 use apiclient_view::surface::{Construct, RowKey};
 
+use apiclient_view::endpoint::Sender;
+
 use crate::fetch::pace::Fetched;
 use crate::record_detail::{CopyForm, DetailLine};
 
@@ -120,15 +122,13 @@ pub struct Field {
     pub among: Option<(usize, usize)>,
 }
 
-/// What became of a request.
+/// Who had the request sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Mark {
-    /// The person's page sent it, with what came back, each kind once.
-    Sent(Vec<String>),
-    /// The page's code sends it, and did not on this visit.
-    Unsent,
-    /// It stands behind a check that this visit did not pass.
-    Checked,
+    /// The first of the senders in the order of `Sender`, with what came back, each kind once.
+    Sent(Sender, Vec<String>),
+    /// Nobody did yet: `Send` does.
+    NotYet,
 }
 
 /// One row, and what it is.

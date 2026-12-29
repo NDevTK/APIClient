@@ -705,6 +705,7 @@ impl RecordList {
                 let own = row.map(|r| record_detail::lines(r, self.opened, adds, &offers));
                 l.extend(own.unwrap_or_default());
                 let of = self.selected.as_ref().and_then(|k| feed.get(k));
+                l.splice(0..0, of.map(record_detail::sent).unwrap_or_default());
                 l.splice(0..0, of.map(record_detail::guesses).unwrap_or_default());
                 l
             }
@@ -1156,7 +1157,7 @@ mod tests {
     use crate::panel_state::Mark;
     use apiclient_view::endpoint::{
         Answerer, Basis, GroupParam, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome,
-        Part,
+        Part, Sender,
     };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
@@ -1864,7 +1865,7 @@ mod tests {
         let shown = view(&l, &feed);
         assert_eq!(mains(&shown)[1..], ["/orders", "/orders", "/orders/"]);
         assert_eq!(shown.selected, Some(3), "the row that holds the request");
-        let is_sent = |row: &RowView| matches!(row.mark, Some(Mark::Sent(_)));
+        let is_sent = |row: &RowView| matches!(row.mark, Some(Mark::Sent(..)));
         let sent: Vec<bool> = shown.rows[1..].iter().map(is_sent).collect();
         assert_eq!(
             sent.iter().filter(|of| **of).count(),
@@ -2031,7 +2032,59 @@ mod tests {
         l.act(PanelIntent::List, &shown).unwrap();
         let shown = view(&l, &feed);
         assert_eq!(mains(&shown)[1..], ["/gql query 01234567\u{2026}"]);
-        assert_eq!(shown.rows[1].mark, Some(panel_state::Mark::Checked));
+        assert_eq!(shown.rows[1].mark, Some(panel_state::Mark::NotYet));
+        assert_eq!(shown.rows[1].sub, "behind a check \u{B7} with cookies");
+    }
+
+    /// A row says who had its request sent, the page before the person and the person before the solver, and what came back. The detail has the others.
+    #[test]
+    fn a_row_says_who_sent_it() {
+        use apiclient_view::endpoint::Sent;
+        let (mut feed, mut l) = (Feed::default(), api_list());
+        let row = api(1, "/cart");
+        let Row::Api(a) = &row else { unreachable!() };
+        let key = RowKey::Group(endpoint_of(a));
+        put(&mut feed, row);
+        let says = |by, status| Sent {
+            by,
+            outcome: Outcome::Answered {
+                status,
+                by: Answerer::Server,
+                mime: "application/json".to_owned(),
+            },
+            at: 1,
+        };
+        let failed = Sent {
+            outcome: Outcome::NetworkError("it was reset".to_owned()),
+            ..says(Sender::Solver, 0)
+        };
+        let kept = Sent {
+            outcome: Outcome::Unsent("it is on your network".to_owned()),
+            ..says(Sender::Solver, 0)
+        };
+        let cases = [
+            (vec![], "not sent yet"),
+            (vec![kept], "not sent yet"),
+            (vec![failed], "the solver sent it, no answer"),
+            (
+                vec![says(Sender::Person, 201), says(Sender::Solver, 200)],
+                "you sent it, 201",
+            ),
+        ];
+        for (sent, wanted) in cases {
+            feed.edit(&key, |row| {
+                let Row::Group(g) = row else { unreachable!() };
+                g.sent = sent.clone();
+            });
+            l.fold(&feed);
+            let mark = view(&l, &feed).rows[1].mark.clone().expect("a request");
+            assert_eq!(record_row::marked(&mark), wanted);
+        }
+        let shown = view(&l, &feed);
+        l.act(PanelIntent::Row(1), &shown).unwrap();
+        let lines = view(&l, &feed).detail.expect("it is open").lines;
+        let said = format!("{lines:?}");
+        assert!(said.contains("the solver sent it") && said.contains("200, application/json"));
     }
 
     /// Of the requests of an endpoint the first is the one whose path went on with what the visit held.

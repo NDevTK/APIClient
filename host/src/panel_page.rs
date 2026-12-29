@@ -450,9 +450,8 @@ fn row(page: &mut Page, number: u64, row: &RowView, is_on: bool) {
         None => put!(page, "<div></div>"),
         Some(mark) => {
             let class = match mark {
-                Mark::Sent(_) => "sent",
-                Mark::Unsent => "unsent",
-                Mark::Checked => "checked",
+                Mark::Sent(..) => "sent",
+                Mark::NotYet => "unsent",
             };
             put!(
                 page,
@@ -759,6 +758,7 @@ mod tests {
     use super::*;
     use crate::panel_state::{Heading, RowRef, Section, Site};
     use crate::record_detail;
+    use apiclient_view::endpoint::Sender;
 
     fn request(main: &str) -> RowView {
         RowView {
@@ -770,7 +770,7 @@ mod tests {
             }),
             lead: "GET".to_owned(),
             main: main.to_owned(),
-            mark: Some(Mark::Sent(vec!["200".to_owned()])),
+            mark: Some(Mark::Sent(Sender::Page, vec!["200".to_owned()])),
             sub: String::new(),
             tone: RowTone::Plain,
         }

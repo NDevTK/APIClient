@@ -22,8 +22,8 @@ export function tab(place, tabs, width = 1400) {
   return { on: at(left + 0.4 * own), cross: at(left + own - 22) };
 }
 
-// The panel of a window so wide: its edge, its four tabs, and the first button of a detail (host/src/panel_page/panel.html).
+// The panel of a window so wide: its edge, its three tabs, and the first button of a detail (host/src/panel_page/panel.html).
 export function panel(width) {
   const left = width - PANEL, at = (x, y) => click(left + x, TOP + y);
-  return { edge: left - 1, tabs: { findings: at(40, 20), api: at(115, 20), held: at(185, 20), gaps: at(270, 20) }, first: at(40, 120) };
+  return { edge: left - 1, tabs: { findings: at(40, 20), api: at(115, 20), gaps: at(185, 20) }, first: at(40, 120) };
 }
