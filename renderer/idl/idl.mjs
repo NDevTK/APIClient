@@ -340,6 +340,7 @@ const INTERFACES = `
   TrustedTypePolicyFactory
   UIEvent
   URL
+  URLPattern
   URLSearchParams
   UserActivation
   ValidityState
