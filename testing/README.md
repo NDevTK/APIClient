@@ -120,6 +120,7 @@ them, `window_typing_native` what they type and paste into fields, `window_compo
 way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
 `wire_mixed_native` compares what an `https:` page and its frames ask plain HTTP for.
+`wire_opaque_native` compares what elements have of blocked answers of another origin, straight, by a service worker and by its cache.
 `wire_strict_native` compares which hosts are never asked by plain HTTP.
 `wire_clear_site_data_native` compares what a server has the browser take away of its site.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the

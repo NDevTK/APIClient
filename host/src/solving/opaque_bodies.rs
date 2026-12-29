@@ -3,6 +3,11 @@
 
 use std::collections::BTreeMap;
 
+use apiclient_messages::List;
+
+use super::Had;
+use crate::fetch::{blocked_as_opaque, headers_of};
+
 /// How many bytes a page has of them at most.
 const MOST: usize = 64 << 20;
 
@@ -56,6 +61,22 @@ impl OpaqueBodies {
         }
     }
 
+    /// A service worker answers with such a one, straight or from a cache, what an element asked for, whose renderer is to have no byte of it that
+    /// opaque-response blocking keeps from it. So Chrome 159 has one that is blocked empty from the start, without its headers, and the `fetch()` that
+    /// asked for it hears nothing of that.
+    pub(super) fn judges(&mut self, request: u32, had: &mut Had) {
+        let Some(of) = self.all.get_mut(&request).filter(|of| of.is_whole) else {
+            return;
+        };
+        let status = u16::try_from(had.head.status).unwrap_or(0);
+        let is_blocked =
+            had.is_far && blocked_as_opaque(status, &headers_of(&had.head), &of.bytes).is_some();
+        if is_blocked {
+            self.size -= std::mem::take(&mut of.bytes).len();
+            had.head.headers = List::new(Vec::new()).expect("none");
+        }
+    }
+
     pub fn of(&self, request: u32) -> Has<'_> {
         match self.all.get(&request) {
             Some(of) if of.is_whole => Has::Is(&of.bytes),
@@ -68,6 +89,9 @@ impl OpaqueBodies {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fetch::Brought;
+    use apiclient_messages::caches::{Head, Header, Kind};
+    use apiclient_messages::{Bytes, Str};
 
     #[test]
     fn a_page_has_so_many_of_the_last() {
@@ -87,5 +111,46 @@ mod tests {
         all.goes_on(3, &[0]);
         all.ends(3, true);
         assert_eq!((all.of(3), all.size), (Has::Nothing, 0));
+    }
+
+    #[test]
+    fn nobody_has_a_byte_of_one_that_is_blocked() {
+        let json = &b"{\"secret\": 1}"[..];
+        let rows = [
+            (true, "application/json", json, false),
+            (true, "text/plain", json, false),
+            (true, "text/html", b"<!doctype html>secret", false),
+            (true, "text/css", b"i { color: red }", true),
+            (true, "image/png", b"\x89PNG\r\n\x1a\n", true),
+            (false, "application/json", json, true),
+        ];
+        for (is_far, kind, body, stays) in rows {
+            let header = Header {
+                name: Str::cut("content-type"),
+                value: Bytes::new(kind.as_bytes()).unwrap(),
+            };
+            let mut had = Had {
+                head: Head {
+                    kind: Kind::Opaque,
+                    address: Str::cut("https://b.test/"),
+                    redirected: false,
+                    status: 200,
+                    status_text: Bytes::new(Vec::new()).unwrap(),
+                    headers: List::new(vec![header]).unwrap(),
+                },
+                brought: Brought::MADE,
+                is_far,
+            };
+            let mut all = OpaqueBodies::default();
+            all.begins(1);
+            all.goes_on(1, body);
+            all.judges(1, &mut had);
+            assert_eq!(all.of(1), Has::Comes, "it is judged once it is whole");
+            all.ends(1, true);
+            all.judges(1, &mut had);
+            let (left, count) = if stays { (body, 1) } else { (&[][..], 0) };
+            assert_eq!(all.of(1), Has::Is(left), "{kind}");
+            assert_eq!((had.head.headers.len(), all.size), (count, left.len()));
+        }
     }
 }

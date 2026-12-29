@@ -3385,9 +3385,16 @@ impl Session {
                     continue;
                 }
             };
-            let (Some(key), Some(does)) = (key, does) else {
-                self.solving.caches_did(owed, Kept::Done(Done::Apart));
-                continue;
+            let (key, does) = match (key, does) {
+                (Some(key), Ok(does)) => (key, does),
+                (Some(_), Err(done)) => {
+                    self.solving.caches_did(owed, Kept::Done(done));
+                    continue;
+                }
+                (None, _) => {
+                    self.solving.caches_did(owed, Kept::Done(Done::Apart));
+                    continue;
+                }
             };
             let is_visits = owed.is_of_visit();
             let asks = Asks {
