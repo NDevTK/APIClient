@@ -103,6 +103,7 @@ mod navigation;
 pub mod node;
 pub mod notification;
 mod number_input;
+pub mod observable_array;
 pub mod observer;
 pub mod others;
 pub mod own_page;
