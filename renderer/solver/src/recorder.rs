@@ -19,7 +19,7 @@ use renderer_content::code::Compare;
 use renderer_heap::Value;
 use renderer_js::assumed::words;
 use renderer_js::reads;
-use renderer_js::spot::Sort;
+use renderer_js::spot::{Sort, is_of_code};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_page::source::replied_to;
@@ -243,6 +243,8 @@ struct Told<'w> {
     is_page: bool,
     /// The path has no method for it, or no name for one of its headers. What such a word is says no other place of the run, so it does not go.
     is_nameless: bool,
+    /// Which of its headers nobody gave the name of.
+    open_names: Vec<usize>,
 }
 
 impl<'w> Told<'w> {
@@ -323,8 +325,9 @@ impl<'w> Told<'w> {
         alike.says(self.is_page);
         alike.method(&self.method);
         alike.address(&self.address);
-        for (name, runs) in &self.headers {
-            alike.header(name, runs);
+        for (at, (name, runs)) in self.headers.iter().enumerate() {
+            let is_given = !self.open_names.contains(&at);
+            alike.header(is_given.then_some(name), runs);
         }
         if let Some(body) = &self.body {
             alike.body(body);
@@ -995,8 +998,11 @@ impl Explorer<'_> {
         // What a pattern of the page is asked with in the place of one may be none.
         let mut is_nameless =
             has_none(&method) || !is_method(&text::whole(store, mem, parts.method).to_string());
-        for (name, _) in &parts.headers {
-            is_nameless |= text::has_parts(store, mem, *name) && has_none(&runs(*name));
+        let mut names = Vec::new();
+        for (at, (name, _)) in parts.headers.iter().enumerate() {
+            if text::has_parts(store, mem, *name) {
+                names.push((at, runs(*name)));
+            }
             is_nameless |= is_none(&text::whole(store, mem, *name).to_string());
         }
         let headers = parts.headers.into_iter();
@@ -1038,6 +1044,16 @@ impl Explorer<'_> {
                 }],
             })
         });
+        // One of those that an object nobody gave may have has a letter for a name, which is nobody's either.
+        let is_given = |place: &Place| {
+            let source = named.names[place.source as usize];
+            is_of_code(&store.text(source).to_string())
+        };
+        let is_open = |run: &Run| run.text.is_none() || run.from.iter().any(is_given);
+        let open_names = names.into_iter();
+        let open_names = open_names.filter(|(_, runs)| runs.iter().any(is_open));
+        let open_names: Vec<usize> = open_names.map(|(at, _)| at).collect();
+        is_nameless |= !open_names.is_empty();
         Told {
             named,
             method,
@@ -1047,6 +1063,7 @@ impl Explorer<'_> {
             texts,
             is_page: parts.is_page,
             is_nameless,
+            open_names,
         }
     }
 
@@ -1069,6 +1086,7 @@ impl Explorer<'_> {
             texts: _,
             is_page,
             is_nameless: _,
+            open_names: _,
         } = told;
         let (needs, given) = self.chain(&mut named, way);
         let mut record = Record {

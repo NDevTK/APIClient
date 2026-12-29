@@ -653,6 +653,23 @@ fn a_list_of_any_length_is_one_request() {
     assert_eq!(records(script), expected);
 }
 
+/// Nor is how many members an object has that the page goes through, whatever it makes of them.
+#[test]
+fn an_object_of_any_size_is_one_request() {
+    let script = "window.api = {
+        query(o) { const all = new URLSearchParams(); for (const key in o.query) all.set(key, o.query[key]); fetch('query?' + all); },
+        body(o) { const all = {}; for (const key in o.data) all[key] = o.data[key]; fetch('body', { method: 'POST', body: JSON.stringify(all) }); },
+        headers(o) { fetch('headers', { headers: Object.fromEntries(Object.entries(o.headers)) }); },
+    };";
+    let all: Vec<String> = run(1 << 33, script).iter().map(spelled).collect();
+    let count = |of: &str| all.iter().filter(|one| one.contains(of)).count();
+    let counts = [" query?", " body", " headers"].map(count);
+    assert!(
+        counts.iter().all(|count| (2..=3).contains(count)),
+        "{all:#?}"
+    );
+}
+
 /// An object that nobody gave has a text of its own where it is made one, and its JSON is not known, be it that nothing was asked of its members.
 #[test]
 fn an_object_that_nobody_gave_is_not_known_as_a_text() {
