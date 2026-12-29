@@ -145,6 +145,20 @@ fn share(machine: u64, free: u64) -> u64 {
     (machine / PART).min(free)
 }
 
+/// How many of the bytes that all of so many solvers have are one's: half for that of the page that the person sees, and as much for each of the others.
+/// `seen`: whether it is that one, or `None` where that page has none.
+///
+/// A placeholder: docs/scheduler-policy.md.
+fn part(all: u64, live: usize, seen: Option<bool>) -> u64 {
+    let others = live as u64 - u64::from(seen.is_some());
+    match seen {
+        None => all / others,
+        Some(true) if others == 0 => all,
+        Some(true) => all / 2,
+        Some(false) => all / 2 / others,
+    }
+}
+
 /// How much of the messages that a visit hears its solver keeps for its paths, by `Post::weight`: a page may post for as long as it is there.
 const TOLD: u64 = 64 << 20;
 
@@ -158,9 +172,10 @@ pub fn is_a_scripts(head: &caches::Head) -> bool {
 /// How many replies of a page the zone says something of where a script has a cache keep them.
 const HEADS: usize = 4096;
 
-/// How many solvers go on within so many bytes.
+/// How many solvers go on within so many bytes, each with the least at least: one, and as many more as the half has beside that one.
 fn most(all: u64) -> usize {
-    usize::try_from(all / LEAST).unwrap_or(usize::MAX)
+    let others = all / 2 / LEAST;
+    usize::try_from(others + u64::from(all >= LEAST)).unwrap_or(usize::MAX)
 }
 
 /// How much work the solver of a page that its own script left goes on for without anything new: it is worth less than the page that the
@@ -250,8 +265,8 @@ pub enum Standing {
     Gone,
     /// It was ended for the room it held.
     Paused,
-    /// It ended with more paths left than there is memory for.
-    Full,
+    /// It ended with more paths left than there is memory for, as it had so many bytes.
+    Full(u64),
     /// It has nothing left that leads anywhere.
     Done,
 }
@@ -521,8 +536,8 @@ struct Visited {
     told: u64,
     /// How many cookies it set, by its visit's word, whose moment has come.
     written: u32,
-    /// Whether the solver ended for want of memory.
-    is_full: bool,
+    /// How many bytes the solver had as it ended for want of more.
+    full: Option<u64>,
     /// Whether the visit has no work for now, whatever is due in it: see `standing`.
     is_frozen: bool,
     /// What the SharedWorkers ask that its solver has beside it.
@@ -1698,7 +1713,7 @@ impl Solving {
             reached: page.reached,
             told: 0,
             written: 0,
-            is_full: false,
+            full: None,
             is_frozen: false,
             workers: worker_replay::Asks::default(),
             is_own: false,
@@ -3639,10 +3654,12 @@ impl Solving {
         })
     }
 
-    /// Gives a page that is ready its next slice, where the machine has `room` left for the solvers.
-    pub fn solve(&mut self, page: PageId, room: u64) {
+    /// Gives a page that is ready its next slice, where the machine has `room` left for the solvers. `shown`: the page that the person sees.
+    pub fn solve(&mut self, page: PageId, shown: Option<PageId>, room: u64) {
         let (live, all) = self.all(room);
-        let memory = all / live as u64;
+        let has_shown = shown.and_then(|page| self.pages.get(&page)?.solver.as_ref());
+        let has_shown = has_shown.is_some_and(|of| of.state != State::Ends);
+        let memory = part(all, live, has_shown.then_some(Some(page) == shown));
         let page = self.pages.get_mut(&page).expect("a page that is ready");
         let at = page.at(Instant::now());
         let solver = page.solver.as_mut();
@@ -3663,8 +3680,10 @@ impl Solving {
                 true => Standing::Done,
                 false => Standing::Works,
             },
-            _ if page.is_some_and(|page| page.is_full) => Standing::Full,
-            _ => Standing::Gone,
+            _ => match page.and_then(|page| page.full) {
+                Some(memory) => Standing::Full(memory),
+                None => Standing::Gone,
+            },
         }
     }
 
@@ -4189,7 +4208,9 @@ impl Visited {
                 ..
             }) => {
                 if waits == Waits::Memory {
-                    self.is_full |= !is_visits;
+                    if !is_visits {
+                        self.full = Some(memory);
+                    }
                     let worker = self.worker(is_visits).as_mut().expect("just seen");
                     worker.end();
                     return Some("its paths take all the memory that there is for them".into());
@@ -4738,7 +4759,7 @@ impl Visited {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settled, Waits, most, share};
+    use super::{LEAST, Settled, Waits, most, part, share};
 
     #[test]
     fn a_page_with_a_frame_due_without_end_is_through_with_a_press_too() {
@@ -4764,7 +4785,20 @@ mod tests {
         const GIB: u64 = 1 << 30;
         assert_eq!(share(32 * GIB, 30 * GIB), 16 * GIB);
         assert_eq!(share(32 * GIB, 2 * GIB), 2 * GIB);
-        assert_eq!(most(2 * GIB), 32);
-        assert_eq!(most(GIB / 32), 0);
+        assert_eq!(most(2 * GIB), 17);
+        assert_eq!([GIB / 16, GIB / 32].map(most), [1, 0]);
+    }
+
+    #[test]
+    fn the_solver_of_the_page_in_view_has_half() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(part(4 * GIB, 1, Some(true)), 4 * GIB);
+        assert_eq!(part(4 * GIB, 5, Some(true)), 2 * GIB);
+        assert_eq!(part(4 * GIB, 5, Some(false)), GIB / 2);
+        assert_eq!(part(4 * GIB, 4, None), GIB);
+        for all in [LEAST, 3 * LEAST, 5 * GIB / 3] {
+            let live = most(all);
+            assert!(live == 1 || part(all, live, Some(false)) >= LEAST);
+        }
     }
 }
