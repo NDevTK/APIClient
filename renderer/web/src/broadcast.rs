@@ -57,17 +57,18 @@ pub const CHANNEL: &[Built] = &[
 ];
 
 /// The worker of a `data:` address whose origin this realm has, which is no one else's. None: it has that of the partition's documents.
-fn alone(interpreter: &Interpreter<'_>, mem: &Mem, realm: Ref<Realm>) -> Option<Ref<Realm>> {
-    let worker = worker::of_realm(mem, realm)?;
-    if worker::client(interpreter.store, mem, worker) != Client::Data {
-        return None;
+fn alone(interpreter: &Interpreter<'_>, mem: &Mem, mut realm: Ref<Realm>) -> Option<Ref<Realm>> {
+    while let Some(worker) = worker::of_realm(mem, realm)
+        && worker::client(interpreter.store, mem, worker) == Client::Data
+    {
+        let window = window::of_realm(mem, realm);
+        let protocol = window::held_by(mem, window, "location.protocol");
+        if text::whole(interpreter.store, mem, protocol).to_string() == "data:" {
+            return Some(realm);
+        }
+        realm = worker::owner(mem, worker);
     }
-    let window = window::of_realm(mem, realm);
-    let protocol = window::held_by(mem, window, "location.protocol");
-    match &text::whole(interpreter.store, mem, protocol).to_string()[..] {
-        "data:" => Some(realm),
-        _ => alone(interpreter, mem, worker::owner(mem, worker)),
-    }
+    None
 }
 
 /// The channels of this name in the partition of the realm that runs.
