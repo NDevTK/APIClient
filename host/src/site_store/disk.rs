@@ -1,5 +1,6 @@
 //! The files of a site store, sealed (host/seal). `Sites` has a `Shelf` for each storage key, by the store's own key. The directory of its number has
-//! `Caches`, a log of what became of the caches, and the body of each entry in a file named by the number of that, all by the key that the shelf has.
+//! `Caches`, a log of what became of the caches, the body of each entry in a file named by the number of that, and `Workers`, the registrations of
+//! service workers as they are, all by the key that the shelf has.
 //! No name is of a site's own making. What a crash left half written is gone at the next start: the end of a log, and files that no shelf names.
 
 use std::collections::{BTreeMap, HashSet};
@@ -20,6 +21,7 @@ use crate::solving::random;
 
 const SITES: &str = "Sites";
 const CACHES: &str = "Caches";
+const WORKERS: &str = "Workers";
 /// More than `Sites`, and more than a log or a body has: what is longer is none of ours, and is not read.
 const MOST_SITES: usize = 256 << 20;
 const MOST: usize = 1 << 30;
@@ -49,6 +51,8 @@ struct Site {
     key: Option<SiteKey>,
     /// None until something is asked of it in this session.
     caches: Option<Caches>,
+    /// How many of the bytes the registrations take, once that is read.
+    workers: u64,
 }
 
 #[derive(Default)]
@@ -257,7 +261,9 @@ impl Disk {
         let dir = self.dir.join(site.number.to_string());
         if site.caches.is_none() {
             let caches = site.reads_log(&dir);
-            (site.used, site.bytes) = (now(), caches.bytes());
+            let workers = std::fs::metadata(dir.join(WORKERS));
+            site.workers = workers.map_or(0, |of| of.len());
+            (site.used, site.bytes) = (now(), caches.bytes() + site.workers);
             site.caches = Some(caches);
             self.is_behind = true;
         }
@@ -296,37 +302,87 @@ impl Disk {
         }
     }
 
+    /// Has a place for a key that keeps nothing yet. False where none is to be kept: there is no key to seal by, or what it keeps is behind a lock.
+    fn adds(&mut self, key: &str) -> std::io::Result<bool> {
+        let own = SiteKey::drawn();
+        let entry = own.entry(key);
+        // No server has an address so long that an entry has none.
+        if self.key.is_none() || self.sites.contains_key(key) || entry.site.is_none() {
+            return Ok(false);
+        }
+        let numbers: HashSet<u32> = self.sites.values().map(|of| of.number).collect();
+        let number = (1..)
+            .find(|of| !numbers.contains(of))
+            .expect("a free number");
+        let site = Site {
+            number,
+            used: now(),
+            bytes: 0,
+            entry,
+            key: Some(own),
+            caches: Some(Caches::default()),
+            workers: 0,
+        };
+        std::fs::create_dir_all(self.dir.join(number.to_string()))?;
+        self.sites.insert(key.to_owned(), site);
+        self.is_behind = true;
+        // Before anything stands in it, which the next start would take for one that nobody has.
+        self.settles();
+        Ok(true)
+    }
+
+    /// All of the reply that this entry has.
+    pub fn reply(&mut self, key: &str, entry: u32) -> Option<(Head, Vec<u8>)> {
+        let (dir, site) = self.known(key)?;
+        let entry = site.caches().entry(entry)?.clone();
+        let body = match entry.has_body {
+            true => site.opens(&dir, &entry.number.to_string())?,
+            false => Vec::new(),
+        };
+        Some((entry.head, body))
+    }
+
+    pub fn workers(&mut self, key: &str) -> Option<Vec<u8>> {
+        let (dir, site) = self.known(key)?;
+        site.opens(&dir, WORKERS)
+    }
+
+    /// Writes them over the old ones by a rename. More than the site may keep is none of what the next session finds.
+    pub fn keeps_workers(&mut self, key: &str, bytes: Option<&[u8]>) {
+        let written = self.writes_workers(key, bytes);
+        if let Err(why) = written {
+            says("the service workers of a site", &why);
+        }
+    }
+
+    fn writes_workers(&mut self, key: &str, bytes: Option<&[u8]>) -> std::io::Result<()> {
+        if self.known(key).is_none() && (bytes.is_none() || !self.adds(key)?) {
+            return Ok(());
+        }
+        let size = bytes.map_or(0, |bytes| bytes.len() as u64);
+        let has_room = size <= self.sites[key].workers || self.has_room(key, size)?;
+        let (dir, site) = self.known(key).expect("it is there now");
+        let to = dir.join(WORKERS);
+        match bytes.filter(|_| has_room) {
+            Some(bytes) => {
+                replaces(&to, &site.seals(WORKERS, bytes))?;
+                site.workers = size;
+            }
+            None => {
+                if site.workers > 0 {
+                    std::fs::remove_file(&to)?;
+                }
+                site.workers = 0;
+            }
+        }
+        site.bytes = site.caches().bytes() + site.workers;
+        self.is_behind = true;
+        Ok(())
+    }
+
     fn changes(&mut self, key: &str, does: Does) -> std::io::Result<Done> {
-        if self.known(key).is_none() {
-            // One behind a lock is there, and is not this one's to change.
-            let is_new = self.key.is_some() && !self.sites.contains_key(key);
-            if !is_new || !matches!(does, Does::Opens { .. }) {
-                return Ok(Done::Apart);
-            }
-            let own = SiteKey::drawn();
-            let entry = own.entry(key);
-            if entry.site.is_none() {
-                // No server has an address so long.
-                return Ok(Done::Apart);
-            }
-            let numbers: HashSet<u32> = self.sites.values().map(|of| of.number).collect();
-            let number = (1..)
-                .find(|of| !numbers.contains(of))
-                .expect("a free number");
-            let site = Site {
-                number,
-                used: now(),
-                bytes: 0,
-                entry,
-                key: Some(own),
-                caches: Some(Caches::default()),
-            };
-            let dir = self.dir.join(number.to_string());
-            std::fs::create_dir_all(&dir)?;
-            self.sites.insert(key.to_owned(), site);
-            self.is_behind = true;
-            // Before anything stands in it, which the next start would take for one that nobody has.
-            self.settles();
+        if self.known(key).is_none() && (!matches!(does, Does::Opens { .. }) || !self.adds(key)?) {
+            return Ok(Done::Apart);
         }
         let (dir, site) = self.known(key).expect("it is there now");
         let mut bodies = Vec::new();
@@ -401,7 +457,7 @@ impl Disk {
         log.write_all(&record)?;
         site.caches().place = place;
         let gone = site.caches().takes(&change, &sizes);
-        site.bytes = site.caches().bytes();
+        site.bytes = site.caches().bytes() + site.workers;
         for number in gone {
             let _ = std::fs::remove_file(dir.join(number.to_string()));
         }
@@ -447,6 +503,7 @@ fn site(of: &Shelf) -> Option<(String, Site)> {
         entry: of.entry.clone(),
         key,
         caches: None,
+        workers: 0,
     };
     Some((of.entry.site.as_ref()?.to_string(), site))
 }
@@ -905,10 +962,18 @@ mod tests {
             ("https://a.test/2", Kind::Basic, b"b-secret"),
         ];
         let (_, numbers) = filled(&mut disk, KEY, &all);
+        disk.keeps_workers(KEY, Some(b"w-secret"));
         disk.settles();
         let site = dir.0.join("1");
+        assert_eq!(dir.disk().workers(KEY).unwrap(), b"w-secret");
         let [one, two] = [0, 1].map(|at: usize| site.join(numbers[at].to_string()));
-        for file in [dir.0.join(SITES), site.join(CACHES), one.clone()] {
+        let workers = site.join(WORKERS);
+        for file in [
+            dir.0.join(SITES),
+            site.join(CACHES),
+            workers.clone(),
+            one.clone(),
+        ] {
             let bytes = std::fs::read(&file).unwrap();
             for word in ["a.test", "secret", "v1"] {
                 let is_there = bytes.windows(word.len()).any(|of| of == word.as_bytes());
@@ -922,8 +987,11 @@ mod tests {
             std::fs::write(&one, other).unwrap();
             assert_eq!(body(&mut disk, KEY, numbers[0]), None, "{at}");
         }
-        std::fs::copy(&two, &one).unwrap();
+        for to in [&one, &workers] {
+            std::fs::copy(&two, to).unwrap();
+        }
         assert_eq!(body(&mut disk, KEY, numbers[0]), None, "it is another's");
+        assert_eq!(disk.workers(KEY), None, "it is another's");
         std::fs::write(&one, &bytes).unwrap();
         assert_eq!(body(&mut disk, KEY, numbers[0]).unwrap(), b"a-secret");
         let log = std::fs::read(site.join(CACHES)).unwrap();
@@ -957,6 +1025,8 @@ mod tests {
                 let name = Str::cut("v2");
                 let opens = does(&mut disk, site, Does::Opens { name });
                 assert!(matches!(opens, Kept::Done(Done::Apart)), "{site}");
+                disk.keeps_workers(site, Some(b"w"));
+                assert_eq!(disk.workers(site), None, "{site}");
             }
             disk.removes(|_| true);
             disk.settles();

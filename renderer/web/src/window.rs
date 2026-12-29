@@ -25,6 +25,7 @@ use crate::request::Client;
 use crate::root::{self, Root};
 use crate::scheme;
 use crate::security_policy::Container;
+use crate::service_workers;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
 use crate::visibility;
@@ -109,6 +110,8 @@ record! {
         creator: Ref<Window>,
         /// The worker whose global object it stands for, whose document no script finds: it has the address of the worker. Else none.
         pub worker: Ref<Worker>,
+        /// What its document knows of service workers, once it asked or was served by one.
+        pub services: Ref<service_workers::Container>,
     }
 }
 
@@ -680,6 +683,7 @@ fn stays_for(
     (of.document, of.held, of.past) = (document, held, past);
     (of.address, of.refresh, of.body) = (Value::HOLE, Value::HOLE, Ref::NONE);
     (of.creator, of.fonts, of.container) = (Ref::NONE, Ref::NONE, Ref::NONE);
+    of.services = Ref::NONE;
     of.policy = 0;
     let tasks = of.tasks;
     tasks::begins_again(interpreter.store, mem, tasks);

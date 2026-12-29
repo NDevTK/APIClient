@@ -21,6 +21,7 @@ use crate::member::{Built, NEW, does, next_type_error, steps, type_error, web};
 use crate::platform;
 use crate::request::{Filter, Reply, Request};
 use crate::search_params;
+use crate::service_workers::acts;
 use crate::streams::body as stream;
 use crate::tasks;
 use crate::url_record;
@@ -72,6 +73,8 @@ record! {
         pub by_entry: u32,
         /// The row of `load_timing` of the request that brought it, of one that is the document of a frame, or none.
         pub load: Ref<Row>,
+        /// `service_workers::acts::row_of` of the registration that serves the document that it is, or a hole.
+        pub served: Value,
     }
 }
 
@@ -155,6 +158,17 @@ fn spells(store: &Store, mem: &mut Mem, body: Value, bytes: &[u8], of: Encoding)
     }
 }
 
+impl Response {
+    /// "Type".
+    pub fn filter(&self) -> Filter {
+        FILTERS[usize::from(self.kind)]
+    }
+
+    pub fn is_redirected(&self) -> bool {
+        self.redirected != 0
+    }
+}
+
 /// What came over the network, as `request::answer` takes it. Its body is a name of the store, so that all paths which it came to share the
 /// bytes, and the text that they spell.
 pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: &Reply) -> Value {
@@ -170,7 +184,10 @@ pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: &Reply) -> Val
     );
     let body = Text::Latin1(reply.body.clone().into());
     let body = Value::name(store.intern(body).0);
+    let served = reply.served.as_deref();
+    let served = served.map_or(Value::HOLE, |of| acts::row_of(mem, of));
     let (r, new) = mem.make::<Response>(0);
+    new.served = served;
     (new.kind, new.status) = (reply.kind as u16, reply.status.into());
     (new.url, new.status_text, new.body) = (url, status_text, body);
     (new.headers, new.headers_object) = (headers, Value::HOLE);
@@ -266,6 +283,7 @@ pub fn copy(mem: &mut Mem, r: Ref<Response>, body: Value) -> Ref<Response> {
     let (by_request, by_entry) = (of.by_request, of.by_entry);
     let headers = Headers::copy(mem, headers);
     let (r, new) = mem.make::<Response>(0);
+    new.served = Value::HOLE;
     (new.kind, new.status, new.url, new.status_text) = (kind, status, url, status_text);
     (new.headers, new.redirected, new.body) = (headers, redirected, body);
     (new.headers_object, new.status_read) = (Value::HOLE, status_read);
@@ -592,10 +610,12 @@ impl Whose {
 
     /// Whether nobody else can have its body: it is used, or a stream that is locked.
     pub fn is_taken(self, mem: &Mem) -> bool {
-        let is_locked = self
-            .stream(mem)
-            .is_some_and(|of| stream::is_locked(mem, of));
-        self.body(mem) != Value::NULL && self.is_used(mem) || is_locked
+        self.body(mem) != Value::NULL && self.is_used(mem) || self.is_locked(mem)
+    }
+
+    pub fn is_locked(self, mem: &Mem) -> bool {
+        let stream = self.stream(mem);
+        stream.is_some_and(|of| stream::is_locked(mem, of))
     }
 
     /// The reason of the signal that ended the reply while its body came, or before it was read.
@@ -1064,6 +1084,7 @@ pub const RESPONSE: &[Built] = &[
         let (url, status_text, source, text) = (of.url, of.status_text, of.source, of.text);
         let coming = of.coming;
         let status_read = of.status_read;
+        let by = (of.by_request, of.by_entry);
         let headers = Headers::copy(s.mem, of.headers);
         let (r, new) = s.mem.make::<Response>(0);
         (new.kind, new.status, new.redirected) = (kind, status, redirected);
@@ -1071,6 +1092,8 @@ pub const RESPONSE: &[Built] = &[
         (new.headers, new.headers_object) = (headers, Value::HOLE);
         (new.source, new.text, new.coming) = (source, text, coming);
         new.status_read = status_read;
+        // Who has it by one of these has all of it, whatever a script reads of either.
+        (new.by_request, new.by_entry) = by;
         Next::Return(Value::object(object(s.interpreter, s.mem, r)))
     }),
 ];

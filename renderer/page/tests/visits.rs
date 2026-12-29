@@ -972,6 +972,7 @@ fn a_port_goes_to_another_renderer() {
             let to = match post.to {
                 To::Port(number) => number,
                 To::Window { .. } => 0,
+                to => panic!("{to:?}"),
             };
             Some(Ok((to, ports.collect::<Vec<_>>())))
         }

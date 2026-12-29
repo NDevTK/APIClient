@@ -318,6 +318,10 @@ impl Container<'_> {
             is_for_own_site: false,
             timing: crate::fetch_timing::FetchTiming::now(),
             length,
+            served: None,
+            fetch: None,
+            is_by_worker: false,
+            is_credentialed: false,
         };
         let base = if is_srcdoc || is_blank {
             by.url().to_owned()
@@ -432,6 +436,8 @@ impl Container<'_> {
             computed_type: response.computed_type,
             body: response.body,
             stream: response.stream,
+            served: response.served.filter(|_| !is_alone),
+            fetch: response.fetch,
         };
         Came::Far(Box::new(Framed {
             around,

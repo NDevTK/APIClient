@@ -39,6 +39,7 @@ use crate::root;
 use crate::scheme;
 use crate::script;
 use crate::security_policy;
+use crate::service_workers;
 use crate::tasks::{self, Ready};
 use crate::tree::is_connected;
 use crate::visit::{self, Framing, Happened};
@@ -1735,6 +1736,10 @@ fn comes_in(
         if let Some(reply) = mem.get(frame).reply.some() {
             if let Some(load) = mem.get(reply).load.some() {
                 load_timing::follows(interpreter, mem, load);
+            }
+            let served = mem.get(reply).served;
+            if served != Value::HOLE {
+                service_workers::acts::is_served_by(interpreter, mem, served);
             }
             security_policy::of_reply(interpreter, mem, reply);
             reporting::of_reply(interpreter, mem, reply);

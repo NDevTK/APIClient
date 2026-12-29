@@ -23,10 +23,13 @@ names=(
   wire_ports
   wire_reports
   wire_scripts
+  wire_service_workers
   wire_shared_workers
   wire_strict
   wire_timing
   wire_websocket
+  wire_worker_policies
+  wire_workers_kept
 )
 for name in "${names[@]}"; do
   said="$(timeout 600 node "testing/${name}_native.mjs" --chrome "$chrome" --host "$host" 2>&1)" && { echo "PASS $name"; continue; }

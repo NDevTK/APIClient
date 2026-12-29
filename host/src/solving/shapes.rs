@@ -38,7 +38,8 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
         | Destination::Json
         | Destination::Text
         | Destination::Worker
-        | Destination::SharedWorker => true,
+        | Destination::SharedWorker
+        | Destination::ServiceWorker => true,
         Destination::None
         | Destination::Track
         | Destination::Frame
@@ -47,6 +48,7 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
         | Destination::Socket
         | Destination::Events
         | Destination::Kept
+        | Destination::Serves
         | Destination::Report => false,
     };
     if asked.by.is_some() && !is_named {
@@ -58,6 +60,7 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
         Destination::Frame => is_form(method, &asked.headers, asked.body.is_some()),
         // It never leaves.
         Destination::Kept => asked.kept.is_some(),
+        Destination::Serves => asked.serves.is_some(),
         Destination::Report => {
             let is_its = |(name, value): &(String, Vec<u8>)| {
                 let kind = match asked.mode {
@@ -68,9 +71,11 @@ pub fn lie(asked: &Asked, sandbox: Flags) -> Option<&'static str> {
             };
             method == "POST" && matches!(&asked.headers[..], [of] if is_its(of))
         }
-        Destination::Json | Destination::Text | Destination::Worker | Destination::SharedWorker => {
-            has_none && asked.mode != Mode::NoCors
-        }
+        Destination::Json
+        | Destination::Text
+        | Destination::Worker
+        | Destination::SharedWorker
+        | Destination::ServiceWorker => has_none && asked.mode != Mode::NoCors,
         Destination::Script
         | Destination::Image
         | Destination::ImageSet
