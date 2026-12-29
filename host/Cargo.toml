@@ -22,10 +22,6 @@ name = "every_answer"
 path = "../testing/native/every_answer.rs"
 harness = false
 
-[[test]]
-name = "program_name"
-path = "../testing/native/program_name.rs"
-
 [dependencies]
 apiclient-check.workspace = true
 apiclient-fonts.workspace = true

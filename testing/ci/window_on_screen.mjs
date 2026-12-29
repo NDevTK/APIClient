@@ -2,16 +2,14 @@
 // that is there and closes the window as the system does. For a runner's screen, or one of Xvfb's: Windows has PowerShell for each of that, macOS
 // osascript and screencapture, and X11 xdotool and ImageMagick.
 //
-// Whether it started is what it passes by. How it ended goes to a file.
-//
-//   node testing/ci/window_on_screen.mjs <apiclient-host> <picture.png> <ended>
+//   node testing/ci/window_on_screen.mjs <apiclient-host> <picture.png>
 "use strict";
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-const [program, picture, how] = process.argv.slice(2).map((of) => resolve(of));
+const [program, picture] = process.argv.slice(2).map((of) => resolve(of));
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 const run = (command, ...args) => {
   const { stdout, stderr, status } = spawnSync(command, args, { encoding: 'utf8', timeout: 60000 });
@@ -58,5 +56,4 @@ await ended;
 clearTimeout(late);
 console.log(`its profile is ${isKept ? 'there' : `not there: ${readdirSync(data)}`}, the picture is ${existsSync(picture) ? 'taken' : 'not taken'}, and it ended with ${code}`);
 rmSync(data, { recursive: true, force: true });
-writeFileSync(how, `${code}\n`);
-process.exit(there && wasThere && isKept && existsSync(picture) ? 0 : 1);
+process.exit(there && wasThere && isKept && existsSync(picture) && code === 0 ? 0 : 1);
