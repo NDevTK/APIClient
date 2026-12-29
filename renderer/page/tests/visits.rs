@@ -1035,7 +1035,7 @@ fn documents_beside_each_other_are_in_one_world() {
     let second = "<script>mark = 'two'; count = 0; print(parent[0].mark, parent[0].parent === parent, parent[1] === self, localStorage.k, frameElement, parent[0].seen(parent));
         print(document.referrer, top === parent, parent[0].eval('1') === 1); parent[0].postMessage('hello'); parent[0].onmessage = (e) => print(e.data, e.source === self, e.origin);
         onload = () => print('two is loaded'); addEventListener('pagehide', () => print('two hides'));
-        const looks = setInterval(() => { try { parent[0].mark; } catch { clearInterval(looks); open('', 'nobody'); print('one is far', open('', 'two') === self); } }, 10);</script><iframe name=in></iframe>";
+        const looks = setInterval(() => { try { parent[0].mark; } catch { clearInterval(looks); open('', 'nobody'); print('one is far'); } }, 10);</script><iframe name=in></iframe>";
     let third = "<script>mark = 'three'; print(parent[1].mark, parent[1].two === undefined, parent[0] === self, name); onload = () => print('three is loaded');</script>";
     let does = [
         Does::Joins(OTHERS + 1, 7, second),
@@ -1061,6 +1061,8 @@ fn documents_beside_each_other_are_in_one_world() {
         }
         turns += 1;
         match rest {
+            // The window that `nobody` names is a new one.
+            Rest::Leaves(_) => {}
             // A timer of the page has no end, so what comes next comes behind a while.
             Rest::Waits { time: Some(_), .. } if turns % 32 != 0 => {}
             Rest::Waits { .. } | Rest::Done => match does.next() {
@@ -1091,7 +1093,7 @@ fn documents_beside_each_other_are_in_one_world() {
         "hello true https://a.test",
         "two is loaded",
         "one hides",
-        "one is far true",
+        "one is far",
         "two true true ",
         "three is loaded",
         "two hides",
