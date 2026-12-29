@@ -339,10 +339,11 @@ fn main() {
                 })
             };
             // Who decodes pictures and films is another process, which there is none of here.
-            let is_shown = matches!(
-                ask.sent.destination,
-                Destination::Image | Destination::Audio | Destination::Video
-            );
+            let is_shown = ask.sent.destination.is_image()
+                || matches!(
+                    ask.sent.destination,
+                    Destination::Audio | Destination::Video
+                );
             let is_sent =
                 !ask.marks.forced && !ask.marks.pinned || file.is_some() && !is_visits_alone;
             let answer = match file {
