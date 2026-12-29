@@ -4809,7 +4809,6 @@ impl Session {
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
                                        "provenance": format!("{:?}", row.provenance),
-                                       "attacked": row.attacked.as_ref().map(|run| stated(&run.steps)),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
@@ -4819,6 +4818,20 @@ impl Session {
                 };
                 let speaker = numbered(&mut self.speakers, speaker);
                 self.store.solved(*row, speaker);
+            }
+            solving::Said::Unled(record, by_person) => {
+                eprintln!(
+                    "[host] @UNLED {}",
+                    json_object!("url": document.url(), "identity": record.to_string(), "byPerson": by_person)
+                );
+                (self.store).unled(&serialized_origin(document.origin()), record, by_person);
+            }
+            solving::Said::Attacked(record, run) => {
+                eprintln!(
+                    "[host] @REACHED {}",
+                    json_object!("url": document.url(), "identity": record.to_string(), "attack": stated(&run.steps))
+                );
+                (self.store).attacked(&serialized_origin(document.origin()), record, *run);
             }
             solving::Said::Gap(construct, on) => {
                 let partition = serialized_origin(document.origin());

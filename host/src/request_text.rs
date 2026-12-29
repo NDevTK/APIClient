@@ -12,6 +12,7 @@ use apiclient_view::body::{ByteSpan, Composed, Encoding, Leaf, LeafKind, Node, N
 use apiclient_view::endpoint::ObservedRequest;
 use apiclient_view::surface::{ApiRow, Body, BodyContent, Domain, Header, Location, Param};
 use apiclient_view::unknown::{Span, Stands, Unknown, Why};
+use apiclient_zone::json_fields::{is_unset, laid};
 
 use crate::person_send::Adds;
 use crate::{plain_words, wire_body};
@@ -234,6 +235,8 @@ pub struct RequestText {
     pub body_lines: Vec<Line>,
     /// The members of a body that has some, and else nothing.
     pub members: Vec<Member>,
+    /// Whether the body is a message that is written as a list.
+    pub is_message: bool,
     pub inputs: Vec<Input>,
     /// What the browser has beside that, where a document is known that it is of.
     pub adds: Option<Adds>,
@@ -413,7 +416,14 @@ impl RequestText {
             let (holder, count, _) = around.last_mut().expect("the body holds each");
             let (holder, at) = (holder.clone(), std::mem::replace(count, *count + 1));
             let (name, wanted) = self.name_of(n, &holder);
-            let name = name.or_else(|| wire_body::label(n));
+            if is_unset(n) || matches!(n.wire, Some(Wire::Within)) {
+                around.push((holder, 0, false));
+                continue;
+            }
+            let name = match n.wire {
+                Some(_) => wire_body::label(n),
+                None => name,
+            };
             let mut one = Member {
                 at: Some(node),
                 depth: n.depth.saturating_sub(1),
@@ -440,6 +450,7 @@ impl RequestText {
                 | NodeValue::Fields(k)
                 | NodeValue::Message(k)
                 | NodeValue::Frames(k) => (one.kind, one.value) = ("object", count(*k)),
+                NodeValue::Quoted => one.kind = "text of JSON",
                 NodeValue::Array(k) => (one.kind, one.value) = ("list", count(*k)),
                 NodeValue::Bytes(spans) => {
                     (one.kind, one.value) = bytes_read(n, spans);
@@ -491,6 +502,8 @@ impl RequestText {
             left: usize,
             close: char,
             name: String,
+            /// Where the text begins that the JSON in it is written as.
+            quoted: Option<usize>,
         }
         let mut open: Vec<Open> = Vec::new();
         let (mut lines, mut whole) = (Vec::new(), String::new());
@@ -508,9 +521,10 @@ impl RequestText {
             }
             let mut mark = None;
             let container = match &n.value {
+                NodeValue::Quoted => Some((1, '"', '"')),
                 NodeValue::Object(k) | NodeValue::Fields(k) => Some((*k, '{', '}')),
                 NodeValue::Array(k) => Some((*k, '[', ']')),
-                // JSON text holds none of these, and their encodings are written elsewhere.
+                // JSON holds none of these, and their encodings are written elsewhere.
                 NodeValue::Bytes(_) | NodeValue::Message(_) | NodeValue::Frames(_) => None,
                 NodeValue::Leaf(leaf) => {
                     let (s, m) = self.json_leaf(leaf, &wanted);
@@ -531,6 +545,7 @@ impl RequestText {
                         left: k,
                         close: end,
                         name: wanted,
+                        quoted: matches!(n.value, NodeValue::Quoted).then_some(whole.len()),
                     });
                     lines.push(Line { mark, text });
                     continue;
@@ -544,6 +559,10 @@ impl RequestText {
             while open.last().is_some_and(|o| o.left == 0) {
                 let o = open.pop().expect("one is open");
                 let mut text = "  ".repeat(open.len());
+                if let Some(begin) = o.quoted {
+                    let own = whole.split_off(begin);
+                    whole.push_str(&json_inner(&own));
+                }
                 text.push(o.close);
                 whole.push(o.close);
                 if open.last().is_some_and(|p| p.left > 0) {
@@ -721,6 +740,7 @@ impl RequestText {
 
     fn compose_body(&mut self, b: &Composed, mime: Option<&str>) {
         self.members = self.members(b);
+        self.is_message = laid(&b.nodes).contains(&Vec::new());
         let table = |entries: &[(String, String, Mark, &Node)]| -> Vec<Line> {
             entries
                 .iter()
@@ -951,6 +971,7 @@ impl RequestText {
             body: None,
             body_lines: Vec::new(),
             members: Vec::new(),
+            is_message: false,
             inputs: Vec::new(),
             adds: None,
             known,

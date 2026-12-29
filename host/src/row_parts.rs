@@ -1,13 +1,13 @@
-//! What a row of a request shows at a glance: each part of it that has a name with one value that can be sent there, and what an attacker can
-//! do with it. The detail (record_detail.rs) has every value and what each has to be.
+//! What a row of a request shows at a glance: each part of it that has a name with one value that can be sent there, and what of
+//! an attacker's reaches it. The detail (record_detail.rs) has every value and what each has to be.
 
 use apiclient_view::endpoint::{Basis, GroupParam, GroupRow, ObservedRow};
-use apiclient_view::surface::{ApiRow, AttackerRoots, PartKind, RecordClass};
+use apiclient_view::surface::{ApiRow, AttackerRoots};
 
 use apiclient_view::unknown::Span;
 
 use crate::field_values::FieldValues;
-use crate::panel_state::{Attack, Field};
+use crate::panel_state::Field;
 use crate::plain_words;
 use crate::send_form::{self, parts_of, parts_sent};
 
@@ -22,7 +22,7 @@ fn joined(all: impl Iterator<Item = Field>) -> Vec<Field> {
         match one.iter_mut().find(is_it) {
             None => one.push(field),
             Some(held) => {
-                held.is_attackers |= field.is_attackers;
+                held.attacker = held.attacker.take().or(field.attacker);
                 // One that somebody has is a better example.
                 if held.example.is_none() || held.is_made && field.example.is_some() {
                     (held.example, held.is_made) = (field.example, field.is_made);
@@ -68,7 +68,7 @@ fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator
         part: field.part,
         name: field.name,
         example: field.value.filter(|_| !field.is_left_out),
-        is_attackers: field.attacker,
+        attacker: field.attacker,
         is_made: field.is_made,
         is_open: field.is_open,
         is_left_out: field.is_left_out,
@@ -80,7 +80,7 @@ fn shown((fields, fixed): (Vec<send_form::Field>, Vec<String>)) -> impl Iterator
         part: "body",
         name,
         example: Some("a file or bytes".to_owned()),
-        is_attackers: false,
+        attacker: None,
         is_made: false,
         is_open: false,
         is_left_out: false,
@@ -98,20 +98,36 @@ pub fn of(a: &ApiRow) -> Vec<Field> {
 fn marked(mut fields: Vec<Field>, records: &[&ApiRow]) -> Vec<Field> {
     let has = |fields: &[Field], parts: &[&str]| {
         let mut all = fields.iter();
-        all.any(|field| field.is_attackers && parts.contains(&field.part))
+        all.any(|field| field.attacker.is_some() && parts.contains(&field.part))
     };
     let roots = || records.iter().filter_map(|a| a.attacker.as_ref());
-    let body = roots().any(|roots| !roots.body.is_empty()) && !has(&fields, &["body"]);
-    let address =
-        roots().any(|roots| !roots.address.is_empty()) && !has(&fields, &["path", "query"]);
+    let origin = records.first().map_or("", |a| &a.partition[..]);
+    let short = |names: &[String]| {
+        let mut all: Vec<String> = Vec::new();
+        for of in names
+            .iter()
+            .map(|name| plain_words::short_source(name, origin))
+        {
+            if !all.contains(&of) {
+                all.push(of);
+            }
+        }
+        (!all.is_empty()).then(|| all.join(", "))
+    };
+    let body = roots().find_map(|roots| short(&roots.body));
+    let body = body.filter(|_| !has(&fields, &["body"]));
+    let address = roots().find_map(|roots| short(&roots.address));
+    let address = address.filter(|_| !has(&fields, &["path", "query"]));
     // An address that is an attacker's from where it begins has no part with a name.
     let mut aimed = records.iter().filter_map(|a| aims(a));
-    if address && let Some((name, example)) = aimed.next() {
+    if let Some(by) = &address
+        && let Some((name, example)) = aimed.next()
+    {
         let whole = Field {
             part: "address",
             name,
             example,
-            is_attackers: true,
+            attacker: Some(by.clone()),
             is_made: false,
             is_open: false,
             is_left_out: false,
@@ -121,15 +137,15 @@ fn marked(mut fields: Vec<Field>, records: &[&ApiRow]) -> Vec<Field> {
         };
         fields.insert(0, whole);
     }
-    let address = address && !has(&fields, &["address"]);
-    let parts = [body.then_some("body"), address.then_some("address")];
-    for part in parts.into_iter().flatten() {
+    let address = address.filter(|_| !has(&fields, &["address"]));
+    let parts = [("body", body), ("address", address)];
+    for (part, by) in parts.into_iter().filter_map(|(part, by)| Some((part, by?))) {
         let at = fields.iter().position(|field| field.part == part);
         let whole = Field {
             part,
             name: String::new(),
             example: None,
-            is_attackers: true,
+            attacker: Some(by),
             is_made: false,
             is_open: false,
             is_left_out: false,
@@ -162,11 +178,13 @@ pub fn endpoint(
         all.map(|p| p.name.as_str()).collect()
     };
     let is_path = |field: &Field| field.part == "path";
-    let attackers: Vec<&str> = own
+    let attackers: Vec<(&str, &String)> = own
         .iter()
         .flat_map(|fields| fields.iter().filter(|f| is_path(f)).enumerate())
-        .filter(|(_, field)| field.is_attackers)
-        .filter_map(|(k, _)| computed.get(k).or(computed.last()).copied())
+        .filter_map(|(k, field)| {
+            let name = computed.get(k).or(computed.last()).copied();
+            Some((name?, field.attacker.as_ref()?))
+        })
         .collect();
     // Where no path had a value, what stands for one in a record of it.
     let stands = |of: &GroupParam| {
@@ -182,7 +200,10 @@ pub fn endpoint(
         Field {
             part: "path",
             name: p.name.clone(),
-            is_attackers: attackers.contains(&p.name.as_str()),
+            attacker: attackers
+                .iter()
+                .find(|(name, _)| *name == p.name)
+                .map(|(_, by)| (*by).clone()),
             is_made: p.values.is_empty() && example.is_some(),
             example,
             is_open: false,
@@ -217,34 +238,32 @@ pub fn endpoint(
     )
 }
 
-/// `a`, `b` and `c`.
-fn listed(all: &[String]) -> String {
-    match all {
-        [] => String::new(),
-        [one] => one.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    }
-}
-
-/// What an attacker can do with a request, and through what: shape parts of it, or make the page send it. That is what the runs of the
-/// page's code show, and no attack was run.
-pub fn attack(a: &ApiRow) -> Option<Attack> {
-    choice(a).map(|of| of.attack)
-}
-
-/// The same of the requests of one endpoint, without those that say no more than another does.
-pub fn attacks(all: &[&ApiRow]) -> Vec<Attack> {
-    let mut most: Vec<Choice> = Vec::new();
-    for of in all.iter().filter_map(|a| choice(a)) {
-        if !most.iter().any(|other| other.has_all(&of)) {
-            most.retain(|other| !of.has_all(other));
-            most.push(of);
+/// Whether an attacker has the page make one of these requests of an endpoint that it does not make by itself, and by what they put where.
+pub fn reach(all: &[&ApiRow]) -> Option<String> {
+    let runs: Vec<_> = all.iter().filter_map(|a| Some((a, a.reached()?))).collect();
+    let mut through: Vec<String> = Vec::new();
+    for (a, (source, text)) in runs
+        .iter()
+        .flat_map(|(a, run)| run.through.iter().map(move |of| (a, of)))
+    {
+        let said = plain_words::put_in(source, text, &a.partition);
+        if !through.contains(&said) {
+            through.push(said);
         }
     }
-    most.into_iter().map(|of| of.attack).collect()
+    let (first, others) = through.split_first()?;
+    let others = match others.len() {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    let act = match runs.iter().all(|(a, _)| a.needs_person()) {
+        true => ", once the person acts on the page",
+        false => "",
+    };
+    Some(format!("Attacker reachable, through {first}{others}{act}"))
 }
 
-/// How many parts of the request an attacker chooses.
+/// How many parts of the request an attacker's input reaches.
 pub fn count_chosen(a: &ApiRow) -> usize {
     let of = |roots: &AttackerRoots| {
         usize::from(!roots.address.is_empty())
@@ -255,7 +274,7 @@ pub fn count_chosen(a: &ApiRow) -> usize {
 }
 
 /// What an attacker aims the request with, behind no more of the page's own than a scheme, and what stood there in a run: such a one goes to their server too.
-fn aims(a: &ApiRow) -> Option<(String, Option<String>)> {
+pub fn aims(a: &ApiRow) -> Option<(String, Option<String>)> {
     let mut spans = a.address.iter();
     let is_scheme = |of: &&Span| {
         of.unknown.is_none()
@@ -272,95 +291,4 @@ fn aims(a: &ApiRow) -> Option<(String, Option<String>)> {
         None => plain_words::short_source(&read.source, &a.partition),
     };
     Some((name, first.text.clone()))
-}
-
-struct Choice {
-    attack: Attack,
-    /// None where an attacker does no more than have the page send it.
-    parts: Vec<String>,
-    through: Vec<String>,
-    waits: bool,
-}
-
-impl Choice {
-    /// Whether it says all that the other does.
-    fn has_all(&self, other: &Choice) -> bool {
-        let of = |all: &[String], some: &[String]| some.iter().all(|one| all.contains(one));
-        self.attack.is_relevant >= other.attack.is_relevant
-            && self.waits <= other.waits
-            && of(&self.parts, &other.parts)
-            && of(&self.through, &other.through)
-    }
-}
-
-fn choice(a: &ApiRow) -> Option<Choice> {
-    let is_relevant = a.class == RecordClass::SecurityApi;
-    let short = |names: &[String]| {
-        let mut all: Vec<String> = Vec::new();
-        for of in names {
-            let of = plain_words::short_source(of, &a.partition);
-            if !all.contains(&of) {
-                all.push(of);
-            }
-        }
-        all
-    };
-    let through = |all: &[String]| match all.is_empty() {
-        true => String::new(),
-        false => format!(", through {}", all.join(", ")),
-    };
-    // What the page asks for by itself too is no attacker's for being asked for.
-    let is_own = a.sent_here.method.as_deref() == Some(&a.method.spelled());
-    if a.part.part == PartKind::Triggered && is_own {
-        return None;
-    }
-    if a.part.part == PartKind::Triggered {
-        let names = a.input_class.iter().flatten();
-        let names: Vec<String> = names.map(|input| input.source.clone()).collect();
-        let no_change = match a.safe_method {
-            true => ". Its method asks for no change",
-            false => "",
-        };
-        let names = short(&names);
-        let said = format!("An attacker can trigger this{}{no_change}", through(&names));
-        return Some(Choice {
-            attack: Attack { said, is_relevant },
-            parts: Vec::new(),
-            through: names,
-            waits: false,
-        });
-    }
-    let roots = a.attacker.as_ref()?;
-    let address = (!roots.address.is_empty()).then(|| "address".to_owned());
-    let headers = roots
-        .headers
-        .iter()
-        .map(|(name, _)| format!("header {name}"));
-    let body = (!roots.body.is_empty()).then(|| "body".to_owned());
-    let parts: Vec<String> = address.into_iter().chain(headers).chain(body).collect();
-    let headers = roots.headers.iter().flat_map(|(_, names)| names);
-    let names = roots.address.iter().chain(headers).chain(&roots.body);
-    let names: Vec<String> = names.cloned().collect();
-    let names = short(&names);
-    let act = match roots.victim_act {
-        true => ", once the person acts on the page",
-        false => "",
-    };
-    let said = match aims(a).is_some() {
-        true => format!(
-            "An attacker picks where it goes, their own server too{}{act}",
-            through(&names)
-        ),
-        false => format!(
-            "An attacker can shape its {}{}{act}",
-            listed(&parts),
-            through(&names)
-        ),
-    };
-    Some(Choice {
-        attack: Attack { said, is_relevant },
-        parts,
-        through: names,
-        waits: roots.victim_act,
-    })
 }
