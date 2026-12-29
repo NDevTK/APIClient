@@ -39,7 +39,7 @@ record! {
         ran: u16,
         /// Its number, and that of its registration.
         number: u32,
-        registration: u32,
+        pub registration: u32,
         /// 1 where the script ended by an exception.
         threw: u32,
         /// What it is told before that.
@@ -144,7 +144,7 @@ pub fn stands(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: &Runs) {
 }
 
 /// The worker that the page is there for.
-fn the_one(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Worker>> {
+pub fn the_one(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Worker>> {
     let mut all = worker::all(interpreter, mem).into_iter();
     all.find(|r| !mem.get(*r).service.is_none() && !mem.get(*r).is_closing())
 }
@@ -220,8 +220,7 @@ fn begins(
     service: Ref<Service>,
     (event, extended): (Ref<Object>, Ref<Extended>),
 ) {
-    let events = std::mem::take(&mut mem.edit(service).events).push(mem, value(extended));
-    mem.edit(service).events = events;
+    is_open(mem, service, extended);
     let machine = web(interpreter.store).service_event;
     let held = tasks::hold(interpreter, mem, machine, [Value::object(event)]);
     if mem.get(service).ran != 0 {
@@ -229,6 +228,12 @@ fn begins(
     }
     let all = std::mem::take(&mut mem.edit(service).held).push(mem, held);
     mem.edit(service).held = all;
+}
+
+/// The worker has this event until it is over.
+pub fn is_open(mem: &mut Mem, service: Ref<Service>, extended: Ref<Extended>) {
+    let events = std::mem::take(&mut mem.edit(service).events).push(mem, value(extended));
+    mem.edit(service).events = events;
 }
 
 /// That event is one that who runs the page waits for.
