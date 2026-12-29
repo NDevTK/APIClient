@@ -98,6 +98,8 @@ pub(crate) struct Rank {
     pub brought: bool,
     /// In how many turns in a row it went on by its own clock, or by one more answer to the same request, and came to nothing new.
     pub ticks: u32,
+    /// It asked for a script that no path had asked for, and has not come to rest behind that.
+    pub loads: bool,
     /// The arm of the call on its path that nothing in the page made.
     pub call: Option<Arm>,
     /// How many questions its path was asked.
@@ -109,7 +111,7 @@ pub(crate) struct Rank {
     pub turns: u32,
     /// When it was put here first.
     came: Option<u64>,
-    /// It is in what the page does at an act of others: when that began, and how many turns it had.
+    /// It is in what the page does at an act of others, or in what loads a new script: when that began, and how many turns it had.
     pub goes_on: bool,
     began: Option<u64>,
     acted: u32,
