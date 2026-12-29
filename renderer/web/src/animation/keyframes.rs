@@ -9,10 +9,12 @@ use renderer_css::effects::{Composite, Layer};
 use renderer_css::keyframes::Frame;
 use renderer_css::motion;
 use renderer_css::properties::{LONGHANDS, Property};
-use renderer_heap::{Mem, Value};
+use renderer_heap::{Era, Mem, Value};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 /// The cells of a keyframe's row: its offset, or null, the computed one, the texts of its easing and of its composite operation, and a row
 /// of its properties.
@@ -80,19 +82,43 @@ pub(super) fn composite(store: &Store, mem: &Mem, name: Value) -> Option<Composi
     }
 }
 
+type Said = Rc<[(Of, Points)]>;
+
+thread_local! {
+    /// That of the effects of an era, by their keyframes, whose rows are never written again, and their composite operation.
+    static SAID: RefCell<(Era, HashMap<[Value; 2], Said>)> = RefCell::default();
+}
+
+/// See `member::lets_go`.
+#[cfg(debug_assertions)]
+pub fn lets_go() {
+    SAID.take();
+}
+
 /// What the keyframes of an effect say of each longhand and custom property.
-pub(super) fn points(store: &Store, mem: &Mem, of: Value) -> Vec<(Of, Points)> {
+pub(super) fn points(store: &Store, mem: &Mem, of: Value) -> Said {
+    let by = [effect::KEYFRAMES, effect::COMPOSITE].map(|at| cell(mem, of, at));
+    SAID.with_borrow_mut(|(era, said)| {
+        if *era != mem.era() {
+            *era = mem.era();
+            said.clear();
+        }
+        let new = || read_points(store, mem, by).into();
+        said.entry(by).or_insert_with(new).clone()
+    })
+}
+
+fn read_points(store: &Store, mem: &Mem, [frames, composite]: [Value; 2]) -> Vec<(Of, Points)> {
     let mut longhands: BTreeMap<u16, Points> = BTreeMap::new();
     let mut customs: Vec<(Name, Points)> = Vec::new();
     let pairs = logical(Flow::default());
-    let whole = composite(store, mem, cell(mem, of, effect::COMPOSITE));
-    let whole = whole.unwrap_or(Composite::Replace);
-    let keyframes = items(mem, cell(mem, of, effect::KEYFRAMES)).into_iter();
+    let whole = self::composite(store, mem, composite).unwrap_or(Composite::Replace);
+    let keyframes = items(mem, frames).into_iter();
     for (of_all, keyframe) in keyframes.enumerate() {
         let place = item(mem, keyframe, frame::COMPUTED).as_number();
         let place = place.expect("a number");
         let easing = item(mem, keyframe, frame::EASING);
-        let own = composite(store, mem, item(mem, keyframe, frame::COMPOSITE));
+        let own = self::composite(store, mem, item(mem, keyframe, frame::COMPOSITE));
         let composite = own.unwrap_or(whole);
         let mut values: Vec<(Option<Property>, String, Value)> = Vec::new();
         for value in items(mem, item(mem, keyframe, frame::VALUES)).chunks(EACH) {
@@ -153,11 +179,11 @@ pub(super) fn layers(
     is_transition: bool,
     to: &mut Vec<Layer>,
 ) {
-    for (of, frames) in points(store, mem, of) {
-        let ([from, until], share) = between(store, mem, &frames, progress);
+    for (of, frames) in &*points(store, mem, of) {
+        let ([from, until], share) = between(store, mem, frames, progress);
         let composite = |of: Option<&Point>| of.map_or(Composite::Replace, |of| of.composite);
         to.push(Layer {
-            of,
+            of: *of,
             composites: [composite(from), composite(until)],
             from: from.and_then(|of| of.text.clone()),
             to: until.and_then(|of| of.text.clone()),

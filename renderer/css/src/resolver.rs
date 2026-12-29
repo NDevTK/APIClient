@@ -267,6 +267,20 @@ impl Resolver {
         all.into_iter().any(|found| found.pseudo == Some((name, 0)))
     }
 
+    /// css-pseudo-4 §4.1 Generated Content Pseudo-elements: whether a rule about this one of an element that has its own style declares its
+    /// `content`. Without such a rule it computes to `none`, and there is no box.
+    pub fn has_content(&self, rules: &Scopes, element: Ref<Node>, name: Element) -> bool {
+        let entry = self.entries.get(element).expect("the element's style");
+        let all = entry.pseudo.iter().flat_map(|all| all.iter());
+        let mut own = all.filter(|found| found.pseudo == Some((name, 0)));
+        own.any(|found| {
+            rules
+                .get(found.set)
+                .get(found.rule)
+                .is_some_and(|rule| rule.has_content)
+        })
+    }
+
     /// Which of these longhands the rules about a pseudo-element of an element declare.
     pub fn declares<const N: usize>(
         &self,

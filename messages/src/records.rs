@@ -30,6 +30,9 @@ choice! {
         Composed { number: u32, end: Composed, } = 8,
         /// The request of a record that was said before, with a value in each part of it that an attacker chooses.
         Attacked { record: u32, run: Attacked, } = 9,
+        /// The page asks for that of a record that was said before with nothing of an attacker's: by itself as it is opened, or as the person does
+        /// something there.
+        Unled { record: u32, by_person: bool, } = 10,
     }
 }
 
@@ -585,36 +588,37 @@ choice! {
 }
 
 impl Record {
-    /// Its runs by their numbers: the method's, the address's, those of the headers, and of the body, a name's before its value's and that before
-    /// a file's name.
+    /// Its runs by their numbers, those of all its `values`.
     pub fn runs(&self) -> Vec<&Run> {
-        let headers = self.headers.iter().flat_map(|of| of.value.iter());
-        let mut all: Vec<&Run> = self
-            .method
-            .iter()
-            .chain(self.address.iter())
-            .chain(headers)
-            .collect();
+        self.values().into_iter().flatten().collect()
+    }
+
+    /// Its texts, each by its runs: the method, the address, those of the headers, and of the body, a name before its value and that before a file's
+    /// name.
+    pub fn values(&self) -> Vec<&[Run]> {
+        let headers = self.headers.iter().map(|of| &of.value[..]);
+        let mut all: Vec<&[Run]> = [&self.method[..], &self.address[..]].into();
+        all.extend(headers);
         match &self.body {
-            Some(Content::Text { runs, .. }) => all.extend(runs.iter()),
+            Some(Content::Text { runs, .. }) => all.push(runs),
             Some(Content::Json { nodes, .. }) => {
                 for node in nodes.iter() {
-                    all.extend(node.name.iter().flat_map(|name| name.iter()));
+                    all.extend(node.name.iter().map(|name| &name[..]));
                     if let Value::Leaf { runs, .. } = &node.value {
-                        all.extend(runs.iter());
+                        all.push(runs);
                     }
                 }
             }
             Some(Content::Form { entries, .. }) => {
                 for of in entries.iter() {
-                    let file = of.file.iter().flat_map(|name| name.iter());
-                    all.extend(of.name.iter().chain(of.value.iter()).chain(file));
+                    all.extend([&of.name[..], &of.value[..]]);
+                    all.extend(of.file.iter().map(|name| &name[..]));
                 }
             }
             Some(Content::Wire { fields, .. }) => {
                 for of in fields.iter() {
                     if let Holds::Leaf { runs, .. } | Holds::Bytes { runs } = &of.value {
-                        all.extend(runs.iter());
+                        all.push(runs);
                     }
                 }
             }

@@ -1,0 +1,178 @@
+//! What the browser says of the site of a page, by the button at its address, in a box of the zone's own (page_dialog.rs): whose the page is by the
+//! zone's record of its document, how it came here, and a row for each thing that the person can say of it, which is what holds and what a press on
+//! the row does. It is made anew each time that the window shows it, so that it says what holds then.
+
+use apiclient_messages::visit::{Permission, Permitted};
+use apiclient_zone::request_referrer::url_potentially_trustworthy;
+
+use crate::marker::Marker;
+use crate::own_text::Writer;
+use crate::page_dialog::{End, Row, Rows, Shown, Sign};
+use crate::permission_store::PermittedOrigin;
+use crate::removal;
+use crate::site::Site;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SiteRow {
+    /// What the origin may have, which the person takes back, or says before they are asked.
+    May(Permission),
+    /// See `isolation`.
+    Isolated,
+    /// See `marker`.
+    Marker,
+    /// What the site keeps in the profile, of whatever origin of it.
+    Keeps,
+}
+
+/// From the top.
+pub const ROWS: [SiteRow; 4] = [
+    SiteRow::May(Permission::ClipboardRead),
+    SiteRow::Isolated,
+    SiteRow::Marker,
+    SiteRow::Keeps,
+];
+
+/// What there is to say.
+pub struct About<'a> {
+    pub origin: &'a PermittedOrigin,
+    pub site: &'a Site,
+    pub may: &'a dyn Fn(Permission) -> Permitted,
+    pub is_isolated: bool,
+    pub marker: Option<&'a Marker>,
+    /// The host of the site, and what it keeps in words, which are empty for nothing, or none while that is not known.
+    pub keeps: (&'a str, Option<&'a str>),
+    /// See `removal`.
+    pub asks: bool,
+}
+
+impl About<'_> {
+    /// How its pages come, which their origin says: no page comes from another server than the one whose certificate names it.
+    fn came(&self) -> String {
+        let origin = self.origin.to_string();
+        if origin.starts_with("https:") {
+            return "The connection is secure: the server proved that it is this site, and nobody on the way there can read or change what is sent.".to_owned();
+        }
+        match url_potentially_trustworthy(&origin) {
+            true => "It comes from this computer.".to_owned(),
+            false => "Not secure: it comes without encryption, so whoever is on the way there can read and change it, with all that you write into it.".to_owned(),
+        }
+    }
+
+    fn row(&self, row: SiteRow) -> Row {
+        let of = |name: String, act: &'static str| Row {
+            name,
+            writer: Writer::Page,
+            end: End::Act(act),
+            sign: None,
+            mark: None,
+        };
+        match row {
+            SiteRow::May(what) => {
+                let (holds, act) = match (self.may)(what) {
+                    Permitted::Allowed => ("It may see", "Ask again"),
+                    Permitted::Blocked => ("It may not see", "Ask again"),
+                    Permitted::Asks => ("It has to ask before it sees", "Block"),
+                };
+                let what = match what {
+                    Permission::ClipboardRead => "the text that you copied",
+                };
+                of(format!("{holds} {what}"), act)
+            }
+            SiteRow::Isolated => Row {
+                mark: Some(self.is_isolated),
+                ..of(format!("Isolate {} and all below it", self.site), "")
+            },
+            SiteRow::Marker => match self.marker {
+                Some(marker) => Row {
+                    writer: Writer::Person,
+                    sign: Some(Sign::Colour(marker.colour)),
+                    ..of(marker.text.clone(), "Change marker")
+                },
+                None => of("This origin has no marker".to_owned(), "Write one"),
+            },
+            SiteRow::Keeps if self.asks => of(removal::QUESTION.to_owned(), "Remove"),
+            SiteRow::Keeps => match self.keeps {
+                (host, Some("")) => of(format!("{host} keeps nothing here"), ""),
+                (host, Some(all)) => of(format!("{host} keeps here: {all}"), "Remove"),
+                (host, None) => of(format!("What {host} keeps here"), "Remove"),
+            },
+        }
+    }
+
+    /// `at`: the row that the keys are at.
+    pub fn shown(&self, at: usize) -> Shown {
+        let isolated = match self.is_isolated {
+            true => {
+                "No other site can open it, show it or ask it for anything. Its open pages begin anew once you close this."
+            }
+            false => "Other sites can open it and send it requests as you.",
+        };
+        Shown {
+            title: "This site".to_owned(),
+            said: format!("{}\n{}\n{isolated}", self.origin, self.came()),
+            ok: "Close".into(),
+            cancel: None,
+            is_question: false,
+            on: None,
+            fields: Vec::new(),
+            at: 0,
+            rows: Some(Rows {
+                all: ROWS.map(|row| self.row(row)).into(),
+                at,
+                first: 0,
+                other: None,
+            }),
+            covers: false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(origin: &str, may: Permitted, keeps: Option<&str>) -> Shown {
+        let of = PermittedOrigin::read(origin).expect("an origin");
+        let url = url::Url::parse(origin, None).expect("an address");
+        About {
+            origin: &of,
+            site: &Site::of_url(&url),
+            may: &|_| may,
+            is_isolated: false,
+            marker: None,
+            keeps: ("a.test", keeps),
+            asks: false,
+        }
+        .shown(1)
+    }
+
+    #[test]
+    fn it_says_how_the_page_came() {
+        for (origin, word) in [
+            ("https://a.test", "The connection is secure"),
+            ("http://a.test", "Not secure"),
+            ("http://localhost:81", "It comes from this computer"),
+        ] {
+            let of = shown(origin, Permitted::Asks, None).said;
+            let line = of.strip_prefix(&format!("{origin}\n"));
+            assert!(line.is_some_and(|line| line.starts_with(word)), "{of}");
+        }
+    }
+
+    #[test]
+    fn a_row_has_an_act_where_a_press_on_it_does_something() {
+        let acts = |may, keeps| {
+            let rows = shown("https://a.test", may, keeps)
+                .rows
+                .expect("it has some");
+            assert_eq!((rows.at, rows.all.len()), (1, ROWS.len()));
+            [0, 3].map(|at| match rows.all[at].end {
+                End::Act(act) => act,
+                End::Note(_) => panic!("none of these"),
+            })
+        };
+        assert_eq!(acts(Permitted::Allowed, None), ["Ask again", "Remove"]);
+        assert_eq!(acts(Permitted::Blocked, Some("")), ["Ask again", ""]);
+        assert_eq!(acts(Permitted::Asks, Some("1 cookie")), ["Block", "Remove"]);
+    }
+}

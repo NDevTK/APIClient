@@ -1,0 +1,22 @@
+<!doctype html>
+<style>
+body { margin: 0; font: 10px/10px Ahem }
+div { float: left; clear: both }
+.said { content: "xx" }
+.all::before { all: inherit; float: none }
+.inherits::before { content: inherit }
+.plain::before { color: red; padding: 5px }
+.none::before { content: none; padding: 5px }
+.given { --c: "xxx" }
+.given::after { content: var(--c) }
+.last::before { content: "xxxx" }
+.last::before { content: normal }
+</style>
+<div class="said">a</div>
+<div class="said all">a</div>
+<div class="all">a</div>
+<div class="said inherits">a</div>
+<div class="said plain">a</div>
+<div class="none">a</div>
+<div class="given">a</div>
+<div class="last">a</div>

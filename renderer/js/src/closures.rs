@@ -5,10 +5,11 @@ use crate::machine::{self, A, B, C, D, Machine};
 use crate::object::{Class, Object, ObjectValue, Row, flag, function};
 use crate::property::Key;
 use crate::store::{DICTIONARY, Name, Store};
+use renderer_base::hash::Numbered;
 use renderer_content::code::{self, Op};
 use renderer_content::tree::FunctionKind;
 use renderer_heap::{Mem, Ref, Stack, Value, World};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 /// A function, with what a call of it finds: the object that holds it as a property, or one that inherits it from that where there is
@@ -31,16 +32,6 @@ impl Closure {
         }
     }
 
-    /// The same in a world that may have made its records itself, if a function of the code stands there. One that ran as the other did has
-    /// them at the same places in a release build, and only what it did since may be another; else they are looked for.
-    pub fn found_in(&self, world: &World) -> Option<Closure> {
-        if self.is_in(&world.mem) {
-            return Some(self.clone());
-        }
-        let (all, _) = closures(world, 0, |code| code == self.code);
-        all.into_iter().next()
-    }
-
     /// Whether the function stands there in this world, and its `this` as `closures` finds one.
     pub fn is_in(&self, mem: &Mem) -> bool {
         let function = Value::object(self.function);
@@ -57,6 +48,38 @@ impl Closure {
     }
 }
 
+/// What walks of whole worlds found, the last first: of each code the first function. Worlds that parted behind the place of one have the same
+/// functions where it found them, so that one walk answers for all of them.
+#[derive(Default)]
+pub struct Walks(VecDeque<HashMap<u32, Closure>>);
+
+/// How many walks are kept.
+const WALKS: usize = 8;
+
+impl Walks {
+    /// The function of the code of `of` in a world that may have made its records itself, if one stands there. One that ran as the world of
+    /// `of` did has it at the same place in a release build, and only what it did since may be another; else it is looked for.
+    pub fn find(&mut self, world: &World, of: &Closure) -> Option<Closure> {
+        if of.is_in(&world.mem) {
+            return Some(of.clone());
+        }
+        let there = |walk: &HashMap<u32, Closure>| {
+            let found = walk.get(&of.code)?;
+            found.is_in(&world.mem).then(|| found.clone())
+        };
+        let known = self.0.iter().enumerate();
+        if let Some((at, found)) = known.filter_map(|(at, of)| Some((at, there(of)?))).next() {
+            self.0.swap(0, at);
+            return Some(found);
+        }
+        let (all, _) = closures(world, 0, |_| true);
+        let all = all.into_iter().map(|found| (found.code, found));
+        self.0.push_front(all.collect());
+        self.0.truncate(WALKS);
+        there(&self.0[0])
+    }
+}
+
 /// The first function of each code that is wanted, in the order in which they were made, and how many records were looked at. `from`: of those
 /// made since the world gave this for `World::now`, or 0.
 pub fn closures(
@@ -65,7 +88,17 @@ pub fn closures(
     is_wanted: impl Fn(u32) -> bool,
 ) -> (Vec<Closure>, usize) {
     let (mut all, mut met) = (Vec::new(), HashSet::new());
-    let mut places = HashMap::new();
+    let is_one = |object: &Object| {
+        let code = object
+            .is(Class::Function)
+            .then(|| object.own_cell(function::CODE));
+        code.and_then(Value::as_int)
+            .is_some_and(|code| is_wanted(code as u32))
+    };
+    if from > 0 && !world.may_have_since(from, &is_one) {
+        return (all, 0);
+    }
+    let mut places: Numbered<Value, usize> = Numbered::default();
     let mut looked = world.each_since::<Object>(from, &mut |r, object| {
         // Residual. Not covered: the functions of a frame and of a worker. The next diff builds: a call in the realm and on the stack of the
         // agent whose function it is. Absence shows as: a worker's script of which nothing is called that it does not call itself.
@@ -88,7 +121,7 @@ pub fn closures(
     }
     let mem = &world.mem;
     // The first object under each other.
-    let mut heirs = HashMap::new();
+    let mut heirs: Numbered<u64, Ref<Object>> = Numbered::default();
     looked += world.each_since::<Object>(from, &mut |r, object| {
         if let Some(above) = object.prototype.some() {
             heirs.entry(above.number()).or_insert(r);

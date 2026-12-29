@@ -2,7 +2,7 @@
 
 use renderer_heap::{Counting, taken};
 use renderer_page::Visit;
-use renderer_solver::{Explorer, Waits};
+use renderer_solver::{Came, Explorer, Waits};
 
 #[global_allocator]
 static MEMORY: Counting = Counting;
@@ -141,4 +141,53 @@ fn a_world_is_made_again_from_the_last_station_on_its_way() {
     assert_eq!(short, free);
     // Each of the twenty would do all that the page did.
     assert!(again > 0 && again < page * 5);
+}
+
+/// The sides of questions that lie apart, each with a world of its own, come to the same requests though nearly all of them went and were made again.
+#[test]
+fn what_went_comes_to_the_same() {
+    let store = renderer_page::asked_store();
+    let asks = (0..6).map(|i| {
+        format!("if (unknown('h{i}', '') === 'a{i}') of.push({i}); for (n = 0; n < 3000; n++) all[n % 5000 + {i}] = n;")
+    });
+    let asks: String = asks.collect();
+    let markup =
+        format!("<script>var n, all = [], of = []; {asks} fetch('/of?' + of.join());</script>");
+    let run = |limit: Option<usize>| {
+        let mut explorer = Explorer::new(
+            &store,
+            &markup,
+            &Visit::of(&[("location.href", "https://a.test/")]),
+        );
+        explorer.calls_uncalled = false;
+        let mut turns = 0;
+        loop {
+            turns += 1;
+            if let Some(most) = limit.filter(|_| turns % 500 == 0) {
+                explorer.limit(1);
+                explorer.limit(most);
+            }
+            let waits = explorer.turn(1000);
+            let asks = explorer.asks();
+            if asks.is_empty() && matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+                break;
+            }
+            for ask in asks {
+                explorer.came(ask.number, Came::Unsent);
+            }
+        }
+        let mut all: Vec<_> = explorer
+            .records
+            .iter()
+            .map(|of| format!("{:?}", of.address))
+            .collect();
+        all.sort();
+        (all, explorer.counts.again)
+    };
+    let (free, again) = run(None);
+    assert_eq!((free.len(), again), (1 << 6, 0));
+    let (short, again) = run(Some(1 << 30));
+    println!("{again} units again");
+    assert!(again > 0);
+    assert_eq!(short, free);
 }
