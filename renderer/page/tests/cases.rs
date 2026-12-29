@@ -1858,6 +1858,11 @@ fn a_page_hears_which_boxes_moved() {
 }
 
 #[test]
+fn a_page_hears_which_boxes_moved_in_one_that_stands_as_it_did() {
+    check("layout-shifts-lines");
+}
+
+#[test]
 fn a_page_hears_which_boxes_moved_in_one_that_carries_them() {
     check("layout-shifts-carried");
 }
