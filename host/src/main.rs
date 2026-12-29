@@ -39,6 +39,7 @@ mod history_store;
 mod hover;
 mod isolation;
 mod lettering;
+mod local_storage;
 mod marker;
 mod navigation_controller;
 mod opener_policy;
@@ -73,6 +74,7 @@ mod send_form;
 mod session;
 mod session_store;
 mod site;
+mod site_data_page;
 mod site_store;
 mod solving;
 mod suggestions;
@@ -464,7 +466,7 @@ fn host_main(
     let grants = grant_store::GrantStore::open(&profile.egress_grants());
     let says = link.as_ref().map(|((link, _), _)| &link.say);
     let keys = profile_keys(&profile, says);
-    let key = keys.map(|keys| keys.of(cookie_process::STORE));
+    let key = os_crypt::key_of(&keys, cookie_process::STORE);
     let cookies = CookieStore::start(profile.cookies(), key, has("--restore-last-session"));
     let mut zone = fetch::ZoneFetch::new(grants, cookies);
     zone.isolation = isolation::Isolation::at(&profile.isolated_sites());
@@ -480,8 +482,14 @@ fn host_main(
     let permissions = permission_store::PermissionStore::at(&profile.permissions());
     let markers = marker::MarkerStore::at(&profile.markers());
     let kept = (zooms, visited, windows, engine, permissions, markers);
-    let sites = site_store::SiteStore::start(profile.site_storage(), pump.waker());
-    let mut session = Session::new(pump, net, zone, store, (fonts, sites), downloads, kept);
+    let key = os_crypt::key_of(&keys, site_store::STORE).ok();
+    let sites = site_store::SiteStore::start(profile.site_storage(), key, pump.waker());
+    let key = os_crypt::key_of(&keys, local_storage::STORE);
+    let local = local_storage::LocalStorage::at(profile.local_storage(), key, pump.waker());
+    // The key of all of them is overwritten.
+    drop(keys);
+    let own = (fonts, sites, local, profile.key());
+    let mut session = Session::new(pump, net, zone, store, own, downloads, kept);
     // A test switch: pages run as the person has them and nothing solves them (testing/wpt).
     if has("--disable-solver") {
         session.disable_solver();

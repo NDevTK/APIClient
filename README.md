@@ -25,7 +25,8 @@ takes words and a colour of yours for that exact origin, which stand before its 
 at the address isolates a site, with all below its domain: no other site can open it, show it or ask it for anything from then on, and you reach it as ever. The count at the right of the address, or
 F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it wider. The page
 stands beside it and takes clicks, the wheel and the keys, once you have clicked in it: select, copy and paste, find words with
-Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. Of images it draws PNG, JPEG, GIF,
+Ctrl+F, zoom with Ctrl and +, - or the wheel, the menu of the second button, downloads, and the shortcuts of Chrome. You stay signed in to a site
+from one start to the next; Ctrl+Shift+Delete lists the sites that keep something, and takes it away for one or for all. Of images it draws PNG, JPEG, GIF,
 WebP, AVIF, JPEG XL, BMP, ICO and SVG, the first picture of an animation alone.
 
 | Tab | What it lists |
@@ -90,7 +91,8 @@ xattr -dr com.apple.quarantine .
 
 The profile is kept in `~/.local/share/apiclient`, `%LOCALAPPDATA%\APIClient` or `~/Library/Application Support/APIClient`; `APICLIENT_DATA`
 moves it. Behind a proxy that reads TLS, `APICLIENT_CA_BUNDLE` names a PEM file with its CA, which is added as Chrome's enterprise policy
-would. The file `REVISION` says what it was built from, and `apiclient-host --sandbox-selftest` whether the sandbox holds here. Each build presents
+would. The logins in it (what the sites keep: cookies, local storage, caches) are sealed with a key that your system keeps, so a copied profile does not sign anybody in; on a Linux
+without a keyring that key is a file beside them, which only you can read. The file `REVISION` says what it was built from, and `apiclient-host --sandbox-selftest` whether the sandbox holds here. Each build presents
 itself as Chrome 159 on the system it runs on; on a system with no measured Chrome, such as an Intel Mac or Windows on Arm, it refuses to
 start and says what is missing.
 
