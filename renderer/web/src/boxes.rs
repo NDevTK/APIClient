@@ -19,7 +19,7 @@ use crate::sheets::{self, Styled};
 use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
-use crate::{image, platform, rendering, svg_files, window};
+use crate::{image, intersection, platform, rendering, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
@@ -52,6 +52,7 @@ use renderer_layout::lines::{Faces, There};
 use renderer_layout::order;
 pub use renderer_layout::place::Rect;
 use renderer_layout::place::{self, Advances, Laid, Own};
+use renderer_layout::stood::Known;
 use renderer_layout::store::{BoxId, Contents};
 use renderer_layout::style::{
     BAR, BOTTOM, BoxStyle, Float, Holds, LEFT, Length, Outer, Overflow, PageFaces, Position, RIGHT,
@@ -318,6 +319,7 @@ impl Making {
                         scrolled: &|_| Point::default(),
                         base: Point::default(),
                         is_resting: true,
+                        known: &Known::default(),
                     };
                     let own = place::container(laid, r);
                     let Some((id, size)) = own else {
@@ -890,6 +892,8 @@ pub struct View<'a> {
     /// `visit::Window::zoom`.
     zoom: f64,
     laid: Laid<'a>,
+    /// `Laid::known` of the places at rest.
+    at_rest: &'a Known,
     store: &'a Store,
     document: Ref<Node>,
     scrolled: Name,
@@ -926,6 +930,7 @@ pub fn view<R>(
     let file = |r| svg_files::document(store, mem, r, drawing);
     let named = |near, id: &str| styled.named(&answers, near, id);
     let natural = |r| image::in_drawing(store, mem, r, image);
+    let [known, at_rest] = [(); 2].map(|()| Known::default());
     let view = View {
         zoom,
         laid: Laid {
@@ -944,7 +949,9 @@ pub fn view<R>(
             scrolled: &kept,
             base: Point::default(),
             is_resting: false,
+            known: &known,
         },
+        at_rest: &at_rest,
         store,
         document,
         scrolled,
@@ -1126,7 +1133,7 @@ pub fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: 
     let zoom = window::sizes(interpreter, mem).zoom;
     let [left, top] = to.map(LayoutUnit::pixels);
     let to = [left, top, zoom].map(Value::number);
-    rendering::cross_again(interpreter, mem);
+    intersection::is_scrolled(interpreter, mem);
     let frames = rendering::of(interpreter, mem);
     let frames = mem.edit(frames);
     frames.scrolled = frames.scrolled.wrapping_add(1);
@@ -1217,6 +1224,7 @@ impl<'a> View<'a> {
     pub fn resting(&self) -> Laid<'a> {
         Laid {
             is_resting: true,
+            known: self.at_rest,
             ..self.laid
         }
     }

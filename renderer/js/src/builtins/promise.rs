@@ -7,13 +7,13 @@ use crate::interpret::Interpreter;
 use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{self, Machine, Next, Step};
 use crate::need;
-use crate::object::{Class, Object, ObjectValue, Row};
+use crate::object::{self, Class, Object, ObjectValue, Row};
 use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic::{self, *};
-use crate::realm::realm_value;
+use crate::realm::{Realm, realm_value};
 use crate::store::{CONFIGURABLE, Name, PLAIN};
-use renderer_heap::{List, Mem, Ref, Value};
+use renderer_heap::{Cells, List, Mem, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
     steps(Global, "Promise", 1, 4, construct).constructor(PromiseConstructor, PromisePrototype),
@@ -373,16 +373,30 @@ impl Interpreter<'_> {
             Some(row) => row,
             None => Row::of(mem, List::default()),
         };
-        Row::push(mem, row, promise);
+        for v in [realm_value(self.realm), promise] {
+            Row::push(mem, row, v);
+        }
         row
     }
 
     /// ECMAScript §27.2.1.9 HostPromiseRejectionTracker ( promise, operation ), as lists of what happened since this was asked last: the
     /// promises that were rejected without a handler, of which some may have one by now, and those whose handler came after
-    /// [`tell_rejected`]. Each a `Row`, or none.
-    pub fn take_rejected(&self, mem: &mut Mem) -> [Ref<Row>; 2] {
+    /// [`tell_rejected`]. Each beside the realm that ran as it happened.
+    pub fn take_rejected(&self, mem: &mut Mem) -> [Vec<(Ref<Realm>, Value)>; 2] {
         let path = mem.edit(self.path);
-        [&mut path.rejected, &mut path.handled_late].map(|row| std::mem::replace(row, Ref::NONE))
+        let rows = [&mut path.rejected, &mut path.handled_late];
+        let rows = rows.map(|row| std::mem::replace(row, Ref::NONE));
+        rows.map(|row| {
+            let cells = row
+                .some()
+                .map_or(Cells::default(), |row| *mem.get(row).cells);
+            let part = |i| cells.get(mem, i).expect("a realm and a promise");
+            let pairs = (0..cells.len()).step_by(2);
+            let realm = |v: Value| v.as_handle::<{ object::tag::STATE }, Realm>();
+            pairs
+                .map(|i| (realm(part(i)).expect("the realm"), part(i + 1)))
+                .collect()
+        })
     }
 
     /// ECMAScript §27.2.1.3 CreateResolvingFunctions ( promise ): the two share whether one of them was called.

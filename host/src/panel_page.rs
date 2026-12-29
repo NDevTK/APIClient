@@ -8,12 +8,14 @@ use std::sync::Arc;
 
 use apiclient_sandbox::pump::Pump;
 
+use crate::field_values::Known;
 use crate::own_page::{OwnPage, Part, Plain, Written};
 use crate::panel_state::{
     Detail, Field, Mark, PanelIntent, PanelState, RowRef, RowTone, RowView, Solver, Sort, TABS, Tab,
 };
-use crate::record_detail::{Act, COPY_FORMS, DetailLine, Tone};
+use crate::record_detail::{COPY_FORMS, Choices, DetailLine, Tone};
 use crate::record_row::marked;
+use crate::request_text::MADE_TEXT;
 use crate::solving::Solving;
 
 const ADDRESS: &str = "https://panel.invalid/";
@@ -106,8 +108,13 @@ fn asks_as(one: &PanelState, other: &PanelState) -> bool {
         let Some(of) = &state.detail else {
             return (state.sort.is_some(), state.attacker.is_some(), None);
         };
-        let acts: Vec<Option<Act>> = of.lines.iter().map(|line| line.act).collect();
-        let offers = (of.send, of.form, of.open, of.grant.clone());
+        let choices = |line: &DetailLine| {
+            let all = line.choices.iter().flat_map(|of| &of.all);
+            all.map(|of| of.act).collect::<Vec<_>>()
+        };
+        let lines = of.lines.iter();
+        let acts: Vec<_> = lines.map(|line| (line.act, choices(line))).collect();
+        let offers = (of.send, of.compose, of.form, of.open, of.grant.clone());
         let of = (
             (of.of.clone(), of.title.clone()),
             offers,
@@ -166,11 +173,17 @@ fn word(of: PanelIntent) -> String {
             format!("copy{}", at.expect("each form has a button"))
         }
         PanelIntent::Send => "send".to_owned(),
+        PanelIntent::Compose => "compose".to_owned(),
         PanelIntent::Line(k) => format!("line{k}"),
+        PanelIntent::Choice(k, of) => format!("choice{k}.{of}"),
     }
 }
 
 fn intent(word: &str) -> Option<PanelIntent> {
+    if let Some(places) = word.strip_prefix("choice") {
+        let (line, of) = places.split_once('.')?;
+        return Some(PanelIntent::Choice(line.parse().ok()?, of.parse().ok()?));
+    }
     let at = word.find(|c: char| c.is_ascii_digit());
     let (name, number) = word.split_at(at.unwrap_or(word.len()));
     let number: Option<usize> = number.parse().ok();
@@ -183,6 +196,7 @@ fn intent(word: &str) -> Option<PanelIntent> {
         PanelIntent::Grant,
         PanelIntent::Open,
         PanelIntent::Send,
+        PanelIntent::Compose,
     ];
     let tabs = TAB_WORDS.map(|(tab, _)| PanelIntent::Tab(tab));
     match (name, number) {
@@ -272,23 +286,27 @@ fn tabs(page: &mut Page, state: &PanelState) {
             "<a class='tab{on}{alarm}' href='{link}'>{name}<span class=count>{count}</span></a>"
         );
     }
-    let (class, says) = match state.solver {
-        Solver::Running => ("works", "the solver works"),
-        Solver::Done => ("done", "the solver is done"),
-        Solver::Stopped => ("stopped", "the solver stopped"),
-        Solver::Paused => ("stopped", "the solver is paused"),
-        Solver::Full => ("stopped", "solver out of memory"),
+    let says = match state.solver {
+        Solver::None => None,
+        Solver::Running => Some(("works", "the solver works")),
+        Solver::Done => Some(("done", "the solver is done")),
+        Solver::Stopped => Some(("stopped", "the solver stopped")),
+        Solver::Paused => Some(("stopped", "the solver is paused")),
+        Solver::Full => Some(("stopped", "solver out of memory")),
     };
-    put!(
-        page,
-        "<div class='stands {class}'><span class=dot></span>{says}</div></div>"
-    );
+    if let Some((class, says)) = says {
+        put!(
+            page,
+            "<div class='stands {class}'><span class=dot></span>{says}</div>"
+        );
+    }
+    put!(page, "</div>");
 }
 
 /// Why the solver ended before it had run what it could reach, if it did.
 fn ended(solver: Solver) -> Option<&'static str> {
     match solver {
-        Solver::Running | Solver::Done => None,
+        Solver::None | Solver::Running | Solver::Done => None,
         Solver::Stopped => Some("The solver\u{2019}s engine ended before it was done."),
         Solver::Paused => Some("The solver gave its memory back before it was done."),
         Solver::Full => Some("The solver ran out of memory before it was done."),
@@ -459,6 +477,25 @@ fn fields(page: &mut Page, fields: &[Field]) {
             match &field.example {
                 _ if field.is_left_out => put!(page, " <i>may be left out</i></span>"),
                 _ if field.is_open => put!(page, " <i>its fields are not known</i></span>"),
+                _ if !field.values.is_empty() => {
+                    let values = field.values.iter().map(|of| match of.is_empty() {
+                        true => "<i>empty</i>".to_owned(),
+                        false => Plain(&short(of)).to_string(),
+                    });
+                    let values: Vec<String> = values.collect();
+                    let between = match field.is_list {
+                        true => "<i>,</i> ",
+                        false => " <i>|</i> ",
+                    };
+                    put!(page, " {}", values.join(between));
+                    if field.more > 0 {
+                        put!(page, " <i>+{}</i>", field.more);
+                    }
+                    put!(page, "</span>");
+                }
+                Some(example) if field.is_made && *example == MADE_TEXT => {
+                    put!(page, " <i>text</i></span>");
+                }
                 Some(example) if example.is_empty() => put!(page, " <i>empty</i></span>"),
                 Some(example) => put!(page, " {}</span>", Plain(&short(example))),
                 None => put!(page, " <i>no value known</i></span>"),
@@ -504,8 +541,15 @@ fn title(page: &mut Page, state: &PanelState, detail: &Detail) {
 fn details(page: &mut Page, detail: &Detail) -> Vec<String> {
     let mut all = Vec::with_capacity(detail.lines.len() + 1);
     put!(page, "<div class=acts>");
-    if let Some(word) = detail.send {
-        page.button(word, "first", PanelIntent::Send);
+    let mut buttons = [
+        detail.send.map(|word| (word, PanelIntent::Send)),
+        detail.compose.map(|of| (of.0, PanelIntent::Compose)),
+    ];
+    if detail.compose.is_some_and(|of| of.1) {
+        buttons.reverse();
+    }
+    for (at, (word, does)) in buttons.into_iter().flatten().enumerate() {
+        page.button(word, if at == 0 { "first" } else { "" }, does);
     }
     if detail.open {
         page.button("Open it", "first", PanelIntent::Open);
@@ -519,8 +563,8 @@ fn details(page: &mut Page, detail: &Detail) -> Vec<String> {
         }
     }
     put!(page, "<span class=said>{}</span>", Plain(&detail.said));
-    if let Some(warning) = detail.warning {
-        put!(page, "<span class=warning>{warning}</span>");
+    if let Some(warning) = &detail.warning {
+        put!(page, "<div class=warning>{}</div>", Plain(warning));
     }
     put!(page, "</div>");
     all.push(page.takes());
@@ -584,10 +628,57 @@ fn line(page: &mut Page, k: usize, of: &DetailLine) {
         Some(_) => format!("{class} part"),
         None => class.to_owned(),
     };
+    // What a line offers are links of their own, which none is in.
+    if of.choices.is_some() {
+        put!(page, "<div>");
+    }
     match of.act {
         None => put!(page, "<div class='line{class}'>{inner}</div>"),
         Some(_) => put!(page, "<a class='line{class}' href='{link}'>{inner}</a>"),
     }
+    if let Some(choices) = &of.choices {
+        self::choices(page, k, choices);
+        put!(page, "</div>");
+    }
+}
+
+/// The values of a field in all requests of its endpoint, those that are known in one way together, and what they bring along.
+fn choices(page: &mut Page, k: usize, of: &Choices) {
+    put!(page, "<div class=choices><i>{}</i>", of.how);
+    let (mut at, mut last) = (0, None);
+    for alike in of.all.chunk_by(|a, b| a.known == b.known) {
+        let said = match (last, alike[0].known) {
+            (_, Known::Sent) => "the page sent",
+            (Some(Known::Sent), Known::Computed) => "its code computes",
+            (_, Known::Offered) => "its control offers",
+            (_, Known::Compared) => "its code compares it with",
+            _ => "",
+        };
+        last = Some(alike[0].known);
+        if !said.is_empty() {
+            put!(page, "<i>{said}</i>");
+        }
+        for one in alike {
+            let text = match one.text.is_empty() {
+                true => "(empty)".to_owned(),
+                false => Plain(&short(&one.text)).to_string(),
+            };
+            let link = page.link(PanelIntent::Choice(k, at));
+            match one.act.filter(|_| !one.is_shown) {
+                Some(_) => put!(page, "<a class=choice href='{link}'>{text}</a>"),
+                None if one.is_shown => put!(page, "<span class='choice on'>{text}</span>"),
+                None => put!(page, "<span class=choice>{text}</span>"),
+            }
+            at += 1;
+        }
+    }
+    if of.more > 0 {
+        put!(page, "<i>and {} more</i>", of.more);
+    }
+    for brings in &of.brings {
+        put!(page, "<div class=from>{}</div>", Plain(brings));
+    }
+    put!(page, "</div>");
 }
 
 /// What a list without a row says: whether the solver is still looking, never that the page is safe.
@@ -596,6 +687,7 @@ fn empty(panel: &PanelState) -> String {
         return format!("Nothing here holds \"{}\".", panel.filter);
     }
     let said = match (panel.tab, panel.solver) {
+        (_, Solver::None) => "There is no page in this tab yet.",
         (Tab::Findings, Solver::Running) => "Nothing proven yet. The solver is still looking.",
         (Tab::Api, Solver::Running) => "No request found yet. The solver is still looking.",
         (Tab::Findings, Solver::Stopped | Solver::Paused | Solver::Full) => {
@@ -665,6 +757,9 @@ mod tests {
             is_made: false,
             is_open: false,
             is_left_out: false,
+            values: Vec::new(),
+            more: 0,
+            is_list: false,
         }];
         (state.filter, state.typing) = (bad.to_owned(), Some((bad.to_owned(), bad.to_owned())));
         let list = markup(&state);
@@ -682,12 +777,14 @@ mod tests {
                     kind: "text",
                     from: bad.to_owned(),
                 }),
+                choices: None,
             }],
             gone: false,
             grant: None,
             copies: Vec::new(),
             lists: Vec::new(),
             send: None,
+            compose: None,
             form: false,
             open: false,
             said: bad.to_owned(),
@@ -699,6 +796,37 @@ mod tests {
             assert!(
                 of.contains("&lt;/a&gt;&lt;a href=&#39;#1-send&#39; onclick=x&gt;&quot;&amp;lt;")
             );
+        }
+    }
+
+    /// The items of a list are no choice, and a text that nobody has is no value.
+    #[test]
+    fn a_field_says_what_its_values_are() {
+        let field = |name: &str, example: &str, values: &[&str]| Field {
+            part: "body",
+            name: name.to_owned(),
+            example: Some(example.to_owned()),
+            is_attackers: false,
+            is_made: values.is_empty(),
+            is_open: false,
+            is_left_out: false,
+            values: values.iter().map(|of| (*of).to_owned()).collect(),
+            more: 0,
+            is_list: name == "tags",
+        };
+        let mut state = PanelState::of(Tab::Api, vec![request("/a")]);
+        state.rows[0].fields = vec![
+            field("tags", "new", &["new", "trial"]),
+            field("role", "guest", &["guest", "admin"]),
+            field("email", MADE_TEXT, &[]),
+        ];
+        let of = markup(&state);
+        for said in [
+            "<b>tags</b> new<i>,</i> trial<",
+            "<b>role</b> guest <i>|</i> admin<",
+            "<b>email</b> <i>text</i><",
+        ] {
+            assert!(of.contains(said), "{of}");
         }
     }
 
@@ -758,6 +886,9 @@ mod tests {
         let mut panel = PanelState::of(Tab::Findings, Vec::new());
         panel.solver = Solver::Done;
         assert!(empty(&panel).contains("does not make the page safe"));
+        panel.solver = Solver::None;
+        assert_eq!(empty(&panel), "There is no page in this tab yet.");
+        assert!(!markup(&panel).contains("solver"));
         panel.filter = "a".to_owned();
         assert_eq!(empty(&panel), "Nothing here holds \"a\".");
     }

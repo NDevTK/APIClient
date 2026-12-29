@@ -5,6 +5,7 @@ use raster::path::{Area, Path, Point, Rect};
 
 use crate::downloads::Line;
 use crate::lettering::{Sheet, plain};
+use crate::own_text::{OwnTexts, Writer};
 use crate::page_view::Place;
 use crate::screen::{FAINT, INK, MUTED, PAPER};
 
@@ -25,7 +26,7 @@ const APART: f32 = 12.0;
 const MOST: usize = 4;
 
 impl Layout {
-    pub fn of(all: &[Line], page: Place, scale: f64) -> Option<Layout> {
+    pub fn of(all: &[Line], page: Place, scale: f64, texts: &mut OwnTexts) -> Option<Layout> {
         if all.is_empty() {
             return None;
         }
@@ -53,8 +54,14 @@ impl Layout {
         let mut signs = Vec::new();
         let mut at = top + 6.0 * by;
         for line in shown {
-            let name = own.cut(&line.name, room);
-            sheet.text(own, [from, own.baseline(at, at + 26.0 * by)], &name, INK);
+            let within = Rect {
+                left: from,
+                top: at,
+                right: from + room,
+                bottom: at + 26.0 * by,
+            };
+            let name = (&line.name[..], INK);
+            texts.says((&mut sheet, own), Writer::Page, within, name);
             let said = small.cut(&line.said, room);
             let below = [from, small.baseline(at + 22.0 * by, at + 42.0 * by)];
             sheet.text(small, below, &said, MUTED);
@@ -148,10 +155,10 @@ mod tests {
             said: "1.0 KB".to_owned(),
             is_running: true,
         };
-        assert!(Layout::of(&[], page, 1.0).is_none());
+        assert!(Layout::of(&[], page, 1.0, &mut OwnTexts::default()).is_none());
         for (count, seen) in [(1, 1), (4, 4), (9, 4)] {
             let all: Vec<Line> = (1..=count).map(Some).map(line).collect();
-            let of = Layout::of(&all, page, 1.0).expect("there are some");
+            let of = Layout::of(&all, page, 1.0, &mut OwnTexts::default()).expect("there are some");
             let on = |k: usize| {
                 let (area, _) = &of.signs[k];
                 of.at((f64::from(area.left + 9.0), f64::from(area.top + 9.0)))

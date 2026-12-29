@@ -2,13 +2,19 @@
 free, by an element: srcdoc body, plain.html body
 free, by a header: refreshes.html body, plain.html body
 free, the focus: srcdoc body; then srcdoc input
+free, a video: srcdoc body
 held, by an element: srcdoc body
 held, by a header: refreshes.html body, plain.html body
 held, the focus: srcdoc body; then srcdoc body
+held, a video: srcdoc body
 runs, by an element: srcdoc body, plain.html body
 runs, by a header: refreshes.html body, plain.html body
 runs, the focus: srcdoc body; then srcdoc body
+runs, a video: srcdoc body
 from a sandbox: srcdoc body
 to a free one: srcdoc body, plain.html body
 from a free one: srcdoc body
 to a sandbox: srcdoc body
+free, a video: played, ready 4
+held, a video: held, ready 4
+runs, a video: played, ready 4

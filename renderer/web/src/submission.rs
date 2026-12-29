@@ -269,7 +269,7 @@ fn plan(
         Some(text::whole(store, s.mem, target).to_string())
     });
     let mut aim = activation::aim_of(s, form, target);
-    aim.download = None;
+    (aim.download, aim.is_of_form) = (None, true);
     // §4.10.22.3 step 24.
     aim.replaces = !tasks::is_loaded(s.interpreter, s.mem) && aim.window.is_empty();
     let r = history::request(s.interpreter, s.mem, address, &aim);

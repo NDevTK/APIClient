@@ -117,7 +117,7 @@ pub fn request(
     if asked.body.is_some() && matches!(&asked.method[..], "GET" | "HEAD") {
         return Err(format!("a body with the method {}", asked.method));
     }
-    if let Some(why) = shapes::lie(asked) {
+    if let Some(why) = shapes::lie(asked, document.sandbox) {
         let (method, address, mode) = (&asked.method, &asked.address, &asked.mode);
         return Err(format!(
             "{why}: {method} {address:?} for {:?}, {mode:?}",
@@ -313,7 +313,7 @@ impl Namer {
         };
         let above = match asked.destination {
             Destination::Style => None,
-            Destination::Script | Destination::Worker => {
+            Destination::Script | Destination::Worker | Destination::SharedWorker => {
                 by.and_then(|by| by.policy).or(stated(asked))
             }
             _ => return None,
@@ -352,6 +352,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Track => To::Track,
         Destination::Frame => To::IFrame,
         Destination::Worker => To::Worker,
+        Destination::SharedWorker => To::SharedWorker,
         Destination::Report => To::Report,
         Destination::Audio => To::Audio,
         Destination::Video => To::Video,
@@ -629,6 +630,7 @@ pub mod tests {
             },
             is_worker: false,
             is_cross_site: false,
+            is_without_same_site: false,
             sandbox: Flags::NONE,
             embedder: crate::embedder_policy::Policy::UnsafeNone,
             is_secure: true,

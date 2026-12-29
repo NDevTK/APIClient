@@ -28,8 +28,10 @@ mod rows;
 mod shapes;
 mod silent;
 mod sockets;
+mod standing;
 mod streams;
 mod windows;
+mod worker_replay;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -82,7 +84,7 @@ use crate::site_store::Kept;
 use crate::visit;
 use apiclient_zone::chrome_request::CacheMode;
 
-pub use composing::Composed;
+pub use composing::{Composed, Renewed, Set};
 pub use frames::Framed;
 use frames::{Around, Container, Far, Going};
 use history::Coming;
@@ -97,6 +99,8 @@ use requests::Namer;
 use rows::{AskedFor, Solved};
 use silent::Pinged;
 use sockets::{Socket, Sockets};
+pub use standing::Begins;
+use standing::Workers;
 use streams::Streams;
 use windows::{Goes, Windows};
 pub use windows::{Id as WindowId, Steps};
@@ -500,6 +504,10 @@ struct Visited {
     written: u32,
     /// Whether the solver ended for want of memory.
     is_full: bool,
+    /// Whether the visit has no work for now, whatever is due in it: see `standing`.
+    is_frozen: bool,
+    /// What the SharedWorkers ask that its solver has beside it.
+    workers: worker_replay::Asks,
     /// Whether it is a page of the browser's own, which asks for nothing.
     is_own: bool,
     /// Those of its documents that a tab shows or whose containers are in other renderers, and of those of its frames which of its own they are in.
@@ -615,6 +623,7 @@ pub struct Solving {
     /// Whether a page may open a tab.
     pub has_tabs: bool,
     windows: Windows,
+    standing: Workers,
     /// How many navigations of frames it told renderers of.
     goes: u32,
     /// How many requests it had made again.
@@ -951,7 +960,10 @@ impl Worker {
             let record = DocumentRecord {
                 place: by.place.at(address),
                 referrer_policy: policy,
-                is_worker: asked.destination == Destination::Worker,
+                is_worker: matches!(
+                    asked.destination,
+                    Destination::Worker | Destination::SharedWorker
+                ),
                 sandbox: sandbox.with(stated),
                 embedder: embedder.unwrap_or(by.embedder),
                 is_secure,
@@ -1429,6 +1441,11 @@ impl Solving {
         of.map_or(page, |again| again.of)
     }
 
+    /// The number that its records have for it: see `MadeBy`.
+    pub fn number(&self, page: PageId) -> u64 {
+        self.solves(page).0
+    }
+
     /// How many bytes one more solver has where the machine has `room` left for them, for which the oldest end where they are too many. None
     /// where there is no room for one at all, or for the document of a frame beside the others: it is no reason to end the page around it.
     fn makes_room(&mut self, room: u64, is_framed: bool) -> Option<u64> {
@@ -1552,6 +1569,8 @@ impl Solving {
             told: 0,
             written: 0,
             is_full: false,
+            is_frozen: false,
+            workers: worker_replay::Asks::default(),
             is_own: false,
             roots: BTreeMap::from([(DOCUMENT, shown)]),
             inner: BTreeMap::new(),
@@ -3060,6 +3079,7 @@ impl Solving {
 
     /// Gives the solvers what is known by now of the requests of their visits' paths.
     pub fn replay(&mut self, zone: &mut Zone<'_>) -> Vec<(FetchId, Owed)> {
+        self.answers_workers();
         let mut owed = Vec::new();
         for (id, page) in &mut self.pages {
             page.lets_go(zone);
@@ -3630,7 +3650,14 @@ impl Visited {
         }
     }
 
-    fn answers(&mut self, is_visits: bool, asked: &Asked, answer: Answer, took: u32) {
+    /// The number of the document that it brings to the solver, where it is one.
+    fn answers(
+        &mut self,
+        is_visits: bool,
+        asked: &Asked,
+        answer: Answer,
+        took: u32,
+    ) -> Option<Document> {
         let page = self.document.clone();
         if let Some((_, fate)) = self.fates.get_mut(&(is_visits, asked.request.0)) {
             *fate = match &answer {
@@ -3653,7 +3680,7 @@ impl Visited {
         let worker = self.worker(is_visits).as_mut();
         let document = worker.and_then(|worker| worker.answer(asked, answer, took, (&page, root)));
         if !is_visits {
-            return;
+            return document;
         }
         if let Some(document) = document {
             self.inner.insert(document, root);
@@ -3662,6 +3689,7 @@ impl Visited {
             let by = asked.document;
             (self.stands).comes(frame.window, by, document, Instant::now());
         }
+        None
     }
 
     /// The outcome of a request of the visit's, whose reply a script may have a cache keep.
@@ -3827,7 +3855,9 @@ impl Visited {
     /// Whether a solver goes the ways of the visit after it, or may come to.
     fn has_solver(&self) -> bool {
         let is_open = |again: &Again| again.unless.is_some();
-        self.solver.is_some() || self.solved_with.as_ref().is_some_and(is_open)
+        self.solver.is_some()
+            || self.replay.is_kept()
+            || self.solved_with.as_ref().is_some_and(is_open)
     }
 
     fn worker(&mut self, is_visits: bool) -> &mut Option<Worker> {
@@ -4033,9 +4063,6 @@ impl Visited {
                     Some(composed) => Said::Composed(number, composed),
                     None => return self.breaks(is_visits, "a request that nobody has made again"),
                 },
-                // Residual: another example of a record is not shown. The store is to add it to the row's; it shows as a
-                // parameter with one value where the page compares it with several.
-                Long::Sighting { .. } => return None,
                 Long::Text { text } => {
                     worker.told.entry(document).or_default().text(&text);
                     return None;
@@ -4133,7 +4160,8 @@ impl Visited {
     /// When the visit would go on with more work, by the page's clock, where the zone has room for what it does.
     fn due(&self) -> Option<u32> {
         let has_room = self.acts.len() < AHEAD && self.acts_size < AHEAD_BYTES / 2;
-        self.visit.as_ref().filter(|_| has_room)?.due()
+        let visit = self.visit.as_ref();
+        visit.filter(|_| has_room && !self.is_frozen)?.due()
     }
 
     /// When the page's own clock has so many milliseconds.
@@ -4173,6 +4201,9 @@ impl Visited {
             let headers: Vec<_> = headers.map(|of| (&of.name[..], &of.value[..])).collect();
             if !shapes::is_form(&to.method, &headers, to.body.is_some()) {
                 return Err(format!("a navigation by {:?} with {headers:?}", to.method));
+            }
+            if shapes::posts_in_sandbox(&to.method, record.sandbox) {
+                return Err("a form that the sandbox forbids".to_owned());
             }
         }
         let record = record.clone();
@@ -4249,6 +4280,11 @@ impl Visited {
         self.asked.insert(asked.request.0, of);
         if asked.way.forced || asked.way.pinned {
             return self.fetches((who, None), asked, None, zone);
+        }
+        let is_workers = asked.destination == Destination::SharedWorker;
+        if is_workers || self.workers.of.contains_key(&asked.document) {
+            self.workers.waits.push(replay::summed(&asked));
+            return Ok(None);
         }
         if asked.kept.is_some() {
             // Of what it would put there no more is needed than what tells it from another: a solver keeps nothing.

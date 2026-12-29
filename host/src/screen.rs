@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 
+use apiclient_window::Frame;
 use raster::path::{Area, Rect};
 
 use url::Url;
@@ -14,6 +15,8 @@ use crate::edit_line::{EditLine, Field};
 use crate::find_bar;
 use crate::hover;
 use crate::lettering::{Sheet, plain};
+use crate::marker::{self, Colour};
+use crate::own_text::OwnTexts;
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
 use crate::solving::Root;
@@ -21,6 +24,7 @@ use crate::suggestions;
 use crate::tab_strip_model::TabId;
 use crate::text_edit::TextEdit;
 use crate::toolbar;
+use crate::window_frame;
 use crate::zoom_levels::Zooms;
 
 /// What the window shows.
@@ -61,6 +65,8 @@ pub struct Shown {
     pub find: Option<find_bar::Shown>,
     /// Whether the page is of a site that the person can allow something.
     pub has_site: bool,
+    /// What stands before the address for the page's origin, where it has one.
+    pub marker: Option<marker::Shown>,
     /// How large the site before the person is, in hundredths of what it is by itself.
     pub zoom: u32,
     /// How many attacks and how many requests the solver has.
@@ -80,9 +86,9 @@ pub struct TabShown {
     pub is_insecure: bool,
     /// The page's own title, which is text that it wrote.
     pub title: String,
-    /// Which of the lines that another process draws has that, since the toolbar's faces cannot.
-    pub line: Option<usize>,
     pub is_loading: bool,
+    /// That of the marker of its page's origin.
+    pub marker: Option<Colour>,
 }
 
 impl Shown {
@@ -129,6 +135,10 @@ pub enum Act {
     TogglePanel,
     /// Shows what the person allows the site.
     Site,
+    /// Has the marker of the page's origin be written, in its place, and by a colour for it.
+    Marker,
+    MarkerField,
+    MarkerColour(Colour),
     /// Ends the download of this number, or takes the line of one that is over away, or that of a text that was copied.
     EndsLine(Option<u32>),
     /// Acts in the bar that finds words.
@@ -199,6 +209,8 @@ pub struct Parts {
     /// The first pixel of the panel's edge, and how wide that is. The page ends before it, and the panel begins behind it.
     edge: u32,
     line: u32,
+    /// Who draws the window's frame.
+    pub frame: Frame,
 }
 
 impl Parts {
@@ -217,17 +229,15 @@ impl Parts {
             top: toolbar::height(above, scale).min(height),
             edge: edge.saturating_sub(line),
             line,
+            frame: Frame::default(),
         }
-    }
-
-    /// Where the title of a tab stands, by its place among so many.
-    pub fn title(self, at: usize, count: usize) -> Place {
-        toolbar::title(self.width, self.scale, (at, count))
     }
 
     /// The place among so many tabs that the pointer is over there, or beside which of the outer ones.
     pub fn tab_at(self, x: f64, count: usize) -> usize {
-        toolbar::tab_at(self.width, self.scale, x, count)
+        let buttons = toolbar::buttons(self.frame, self.scale);
+        let width = self.width.saturating_sub(buttons);
+        toolbar::tab_at(width, self.scale, x, count)
     }
 
     /// The page's area.
@@ -264,14 +274,13 @@ impl Parts {
 /// The window laid out.
 pub struct Screen {
     parts: Parts,
-    /// The places of the toolbar.
-    bar: toolbar::Places,
-    address: Option<EditLine>,
+    bar: toolbar::Laid,
     sheet: Sheet,
     dialog: Option<page_dialog::Layout>,
     downloads: Option<download_box::Layout>,
     find: Option<find_bar::Layout>,
     suggestions: Option<suggestions::Layout>,
+    marker: Option<marker::Layout>,
     hover: hover::Layout,
     /// Its pixels, once they were made.
     drawn: RefCell<Option<Vec<u32>>>,
@@ -279,28 +288,29 @@ pub struct Screen {
 
 impl Screen {
     /// `pointer`: where that is, in the window's pixels.
-    pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64)) -> Screen {
+    pub fn of(shown: &Shown, parts: Parts, pointer: (f64, f64), texts: &mut OwnTexts) -> Screen {
         let mut sheet = Sheet::default();
-        let (bar, address) = toolbar::lay_out(shown, parts.width, parts.scale, &mut sheet);
+        let whole = (parts.width, parts.frame);
+        let bar = toolbar::lay_out(shown, whole, parts.scale, &mut sheet, texts);
         let mut screen = Screen {
             parts,
             bar,
-            address,
             sheet,
             dialog: None,
             downloads: None,
             find: None,
             suggestions: None,
+            marker: None,
             hover: hover::Layout::default(),
             drawn: RefCell::default(),
         };
         let page = parts.page(shown.is_panel_open);
         let said = [&shown.link, &shown.tip].map(Option::as_deref);
-        screen.hover = hover::Layout::of(said, (page, pointer), parts.scale);
+        screen.hover = hover::Layout::of(said, (page, pointer), parts.scale, texts);
         let dialog = shown.dialog.as_ref();
-        screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale));
+        screen.dialog = dialog.map(|of| page_dialog::Layout::of(of, page, parts.scale, texts));
         let find = shown.find.as_ref();
-        screen.downloads = download_box::Layout::of(&shown.downloads, page, parts.scale);
+        screen.downloads = download_box::Layout::of(&shown.downloads, page, parts.scale, texts);
         // Beside what is said of the downloads.
         let beside = screen
             .downloads
@@ -310,12 +320,20 @@ impl Screen {
             width: page.width.saturating_sub(beside),
             ..page
         };
-        let mut bar = screen.bar.iter();
-        let below = bar.find(|(_, act)| *act == Act::Address);
+        let area_of = |act: Act| {
+            let mut bar = screen.bar.places.iter();
+            bar.find(|(_, own)| *own == act)
+        };
+        if let Some(marker::Shown::Written(_, colour)) = shown.marker
+            && let Some((below, _)) = area_of(Act::MarkerField)
+        {
+            screen.marker = Some(marker::Layout::of(colour, *below, parts.scale));
+        }
+        let below = area_of(Act::Address);
         let suggestions = shown.suggestions.as_ref().zip(below);
-        screen.suggestions =
-            suggestions.map(|(of, (area, _))| suggestions::Layout::of(of, *area, parts.scale));
-        screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale));
+        screen.suggestions = suggestions
+            .map(|(of, (area, _))| suggestions::Layout::of(of, *area, parts.scale, texts));
+        screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale, texts));
         let (title, said) = match &shown.page {
             Page::None | Page::Runs | Page::History => ("", String::new()),
             Page::Crashed => (
@@ -370,6 +388,9 @@ impl Screen {
         if let Some(suggestions) = suggestions.filter(|of| of.holds((x, y))) {
             return suggestions.at((x, y)).map(Act::Suggestion);
         }
+        if let Some(colours) = self.marker.as_ref().filter(|of| of.holds((x, y))) {
+            return colours.at((x, y)).map(Act::MarkerColour);
+        }
         if let Some(find) = self.find.as_ref().filter(|of| of.holds((x, y))) {
             return find.at((x, y)).map(Act::Find);
         }
@@ -385,18 +406,27 @@ impl Screen {
             Some(Part::Cross) => return Some(Act::DialogCloses),
             None => {}
         }
-        let holds = |area: &Rect| {
-            (f64::from(area.left)..f64::from(area.right)).contains(&x)
-                && (f64::from(area.top)..f64::from(area.bottom)).contains(&y)
-        };
-        let on = self.bar.iter().rfind(|(area, _)| holds(area));
+        let places = &self.bar.places;
+        let on = places.iter().rfind(|(area, _)| holds(area, (x, y)));
         on.map(|(_, act)| *act)
+    }
+
+    /// What of the window's own frame is there.
+    pub fn frame_at(&self, at: (f64, f64)) -> Option<window_frame::Part> {
+        let frame = &self.bar.frame;
+        let on = frame.iter().rfind(|(area, _)| holds(area, at));
+        let part = on.map(|(_, part)| *part)?;
+        match part {
+            window_frame::Part::Grip if self.at(at).is_some() => None,
+            part => Some(part),
+        }
     }
 
     /// The line that the person writes in at this window pixel.
     pub fn field_at(&self, at: (f64, f64)) -> Option<Field> {
         match self.at(at)? {
             Act::Address => Some(Field::Address),
+            Act::MarkerField => Some(Field::Marker),
             Act::Find(find_bar::Part::Field) => Some(Field::Find),
             Act::DialogField(place) => Some(Field::Dialog(place)),
             _ => None,
@@ -406,7 +436,7 @@ impl Screen {
     fn lines(&self) -> impl Iterator<Item = &EditLine> {
         let dialog = self.dialog.iter().flat_map(|of| &of.lines);
         let find = self.find.iter().filter_map(|of| of.line.as_ref());
-        self.address.iter().chain(find).chain(dialog)
+        self.bar.lines.iter().chain(find).chain(dialog)
     }
 
     /// Which char of its text is there.
@@ -429,6 +459,7 @@ impl Screen {
             || self.downloads.is_some()
             || self.find.is_some()
             || self.suggestions.is_some()
+            || self.marker.is_some()
             || !self.hover.is_empty()
     }
 
@@ -437,6 +468,7 @@ impl Screen {
         self.downloads.as_ref().is_some_and(|of| of.holds(at))
             || self.find.as_ref().is_some_and(|of| of.holds(at))
             || self.suggestions.as_ref().is_some_and(|of| of.holds(at))
+            || self.marker.as_ref().is_some_and(|of| of.holds(at))
     }
 
     /// Draws what stands over the page over what is there.
@@ -453,6 +485,9 @@ impl Screen {
         }
         if let Some(suggestions) = &self.suggestions {
             suggestions.paint(target, self.parts.width);
+        }
+        if let Some(colours) = &self.marker {
+            colours.paint(target, self.parts.width);
         }
     }
 
@@ -474,6 +509,11 @@ impl Screen {
         });
         target.copy_from_slice(pixels);
     }
+}
+
+fn holds(area: &Rect, (x, y): (f64, f64)) -> bool {
+    (f64::from(area.left)..f64::from(area.right)).contains(&x)
+        && (f64::from(area.top)..f64::from(area.bottom)).contains(&y)
 }
 
 fn area(of: Place) -> Rect {
@@ -501,8 +541,8 @@ mod tests {
             address: Url::parse("https://a.test/", None),
             is_insecure: false,
             title: "caf\u{e9}".to_owned(),
-            line: None,
             is_loading: false,
+            marker: None,
         };
         Shown {
             tabs: tabs.tabs().into_iter().map(of).collect(),
@@ -521,6 +561,7 @@ mod tests {
             is_panel_gone: false,
             is_panel_written: false,
             has_site: false,
+            marker: None,
             zoom: 100,
             dialog: None,
             link: Some("https://c.test/".to_owned()),
@@ -539,6 +580,7 @@ mod tests {
             &shown(),
             Parts::of([1200, 800], 1.0, None, Above::Tabs),
             (0.0, 0.0),
+            &mut OwnTexts::default(),
         );
         let bar = |x: f64| screen.at((x, 58.0));
         assert_eq!(bar(20.0), Some(Act::Back));
@@ -607,6 +649,7 @@ mod tests {
                 &shown,
                 Parts::of(size, scale, None, Above::Tabs),
                 (9.0, 700.0),
+                &mut OwnTexts::default(),
             );
             let mut target = vec![0; (size[0] * size[1]) as usize];
             screen.paint(&mut target);

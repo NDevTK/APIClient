@@ -3,8 +3,8 @@
 
 use apiclient_messages::Credentials;
 use apiclient_messages::records::{
-    self, Bound, Class, Content, Finding, Form, Holds, Key, Place, Record, Run, SourceOf, Step,
-    Tag, Value, Words,
+    self, Bound, Class, Content, Finding, Form, Holds, Key, Offers, Place, Record, Run, SourceOf,
+    Step, Tag, Value, Words,
 };
 use apiclient_view::attack;
 use apiclient_view::body::{
@@ -17,7 +17,7 @@ use apiclient_view::surface::{
     Example, FindingRow, Header, InputClass, LeftRequest, Location, Param, PartKind, Provenance,
     Reached, RecordClass, RequestOf, RequestPart, SentHere, SourceInput, UrlAuthority,
 };
-use apiclient_view::unknown::{Read, Span, Stands, Unknown, Why, spelled};
+use apiclient_view::unknown::{How, Read, Span, Stands, Unknown, Why, spelled};
 use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{groups, operation, sent_body};
 use crypto::digest::EvpMd;
@@ -648,6 +648,24 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         body_shape.as_bytes(),
     ];
     fields.extend(names);
+    // Another example of a record is known by its texts too.
+    let texts: Vec<&[u8]> = runs
+        .iter()
+        .filter(|run| record.example_of.is_some() && !run.from.is_empty())
+        .map(|run| run.text.as_deref().unwrap_or_default().as_bytes())
+        .collect();
+    fields.extend(texts);
+    let kind = match asked {
+        Some(asked) if asked.is_prefetch => RequestKind::Asset,
+        Some(asked) if asked.destination == Destination::Frame => match record.body {
+            Some(_) => RequestKind::Call,
+            None => RequestKind::Page,
+        },
+        Some(asked) if asked.destination != Destination::None => RequestKind::Asset,
+        _ if record.is_page => RequestKind::Page,
+        _ => RequestKind::Call,
+    };
+    fields.extend(record.is_page.then_some(&b"page"[..]));
     let is_attacked = is_shaped || is_triggered;
     let mut row = ApiRow {
         partition: page.partition.to_owned(),
@@ -657,12 +675,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         } else {
             RecordClass::PlainApi
         },
-        kind: match asked {
-            Some(asked) if asked.is_prefetch || asked.destination != Destination::None => {
-                RequestKind::Asset
-            }
-            _ => RequestKind::Call,
-        },
+        kind,
         method,
         address: address.spans,
         resolved: resolved.map(|url| url.as_str().to_owned()),
@@ -672,6 +685,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
         made_up: record.made_up.iter().map(|of| of.to_string()).collect(),
         uncalled: record.uncalled.as_ref().map(|of| of.to_string()),
         is_cut: *is_cut,
+        written: record.written.iter().map(|of| of.to_string()).collect(),
         strays: record.sources.iter().filter(|of| !of.is_visits).count() as u32 + record.given,
         asked: told.trail(record.needs),
         made: None,
@@ -713,10 +727,44 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>, told
             .run_of(record.number)
             .and_then(|run| attacked(page, run)),
     };
+    offers(record, &mut row);
     if row.kind == RequestKind::Call && !groups::is_determined(&row) {
         row.kind = RequestKind::Undetermined;
     }
     row
+}
+
+/// Has each value that a person gives a control say what that offers.
+fn offers(record: &Record, row: &mut ApiRow) {
+    let of = |unknown: Option<&Unknown>| {
+        let [read] = &unknown?.reads[..] else {
+            return None;
+        };
+        let is_it = |of: &&SourceOf| *of.name == *read.source;
+        let offers = record.sources.iter().find(is_it)?.offers.as_ref();
+        offers.filter(|_| read.how != How::Made && read.path.is_empty())
+    };
+    let put = |domain: &mut Domain, offers: &Offers| {
+        let options = offers.options.iter();
+        let options = options.map(|of| (of.value.to_string(), of.label.to_string()));
+        (domain.options, domain.is_free) = (options.collect(), offers.is_free);
+    };
+    for param in &mut row.params {
+        if let Some(offers) = of(param.unknown.as_ref()) {
+            put(&mut param.domain, offers);
+        }
+    }
+    let Some(BodyContent::Composed(composed)) = row.body.as_mut().map(|of| &mut of.content) else {
+        return;
+    };
+    for node in &mut composed.nodes {
+        if let NodeValue::Leaf(leaf) = &mut node.value
+            && let [span] = &leaf.spans[..]
+            && let Some(offers) = of(span.unknown.as_ref())
+        {
+            put(&mut leaf.domain, offers);
+        }
+    }
 }
 
 /// Its runs by their numbers, those that no path had with what may stand there.
@@ -977,6 +1025,7 @@ mod tests {
             }),
             bound: Bound::Nothing,
             reply_to: None,
+            offers: None,
         };
         let of = |text: &str| {
             let from = held.find(text).unwrap() as u32;
@@ -1012,6 +1061,7 @@ mod tests {
         let one = |run: Run| List::new(vec![run]).unwrap();
         let record_of = |given: u32| Record {
             number: 0,
+            example_of: None,
             asked: None,
             sources: List::new(vec![SourceOf {
                 name: Str::new("location.hash").unwrap(),
@@ -1020,6 +1070,7 @@ mod tests {
                 texts: None,
                 bound: Bound::Nothing,
                 reply_to: None,
+                offers: None,
             }])
             .unwrap(),
             method: one(run("POST", vec![])),
@@ -1030,6 +1081,8 @@ mod tests {
             .unwrap(),
             headers: List::new(vec![]).unwrap(),
             body: None,
+            is_page: false,
+            written: List::new(vec![]).unwrap(),
             holes: List::new(vec![]).unwrap(),
             at: None,
             needs: None,

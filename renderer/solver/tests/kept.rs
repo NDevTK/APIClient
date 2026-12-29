@@ -1,7 +1,7 @@
 //! The page as a visitor has it who was here before.
 
 use renderer_page::Visit;
-use renderer_solver::{Came, Explorer};
+use renderer_solver::{Came, Explorer, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -140,4 +140,20 @@ fn a_path_that_waited_finds_another_ahead() {
     let last = records.map(|of| of.address.last().unwrap().text.clone().unwrap());
     let last: Vec<String> = last.filter(|of| of.contains("then")).collect();
     assert_eq!(last.len(), 3, "{last:?}");
+}
+
+/// Who drives the page stops where nothing waits: a page that only the visitor has something to do on is no such.
+#[test]
+fn a_page_ends_behind_its_visitor() {
+    let store = renderer_page::asked_store();
+    let markup =
+        "<!doctype html><body><script>if (localStorage.getItem('seen')) fetch('session')</script>";
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    while explorer.turn(1000) != Waits::Nothing {
+        for ask in explorer.asks() {
+            explorer.came(ask.number, Came::Unsent);
+        }
+    }
+    assert_eq!(explorer.records.len(), 1);
 }

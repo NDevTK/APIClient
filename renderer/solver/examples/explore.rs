@@ -1,7 +1,9 @@
 //! Explores a saved document as the solver does and says how its paths ended:
-//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [%<cookie>]... [!<gone>] [visit] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
+//! `explore <file> [name=text]... [@<list>] [^<directory>] [+<memory>] [%<cookie>]... [!<gone>] [~<seed>] [visit] [json] [<work>]`, with the sources and the list of `visit`, and as much work in
 //! millions of units, in turns as long as the product's. What the list does not name fails, and what is only a forced path's does not leave.
 //! With a directory, the document's origin serves the files of that to every path, or with `visit` to the visit alone, and refuses whatever else the visit asks for with a 401.
+//! What comes of a request comes behind some work, as in the product, and of two that are asked one after the other the second may come first: in
+//! another order with another seed.
 //! The memory is in megabytes, and a cookie is as `Set-Cookie` has it. `json` has each record as a line of JSON: the work until it, of each run of its method, address, headers and body what it says
 //! and the sources that it is from, and what may stand in those that say nothing; and what may stand there better, once that is known.
 
@@ -11,12 +13,61 @@ mod ahem;
 use renderer_js::store::Store;
 use renderer_page::Visit;
 use renderer_solver::record::{Body, Field, Hole, Node, Record, Runs, Value, Why, Wired};
-use renderer_solver::{Answer, Came, Destination, Explorer, Reply, Waits};
+use renderer_solver::{Answer, Ask, Came, Destination, Explorer, Reply, Waits};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 /// How much work the product gives each turn: `QUANTUM` of renderer_process.
 const QUANTUM: u32 = 1000;
+
+/// How much work the product does in a millisecond: 180M units in 60 seconds, as docs/scheduler-policy.md states of live sites.
+const MILLISECOND: u64 = 3000;
+
+/// What came of the requests, the first to come first, by the work that is done by then and the number of the request.
+///
+/// How long a reply takes is a placeholder: from 10 to 400 milliseconds, evenly by its logarithm, drawn by a digest of the address, so that a
+/// request has the same with another order of the paths. What settles it is how long those of live sites take.
+#[derive(Default)]
+struct Late {
+    all: BTreeMap<(u64, u32), Came>,
+    seed: u64,
+    /// The time that went by while nothing was to be done, as work.
+    idle: u64,
+}
+
+impl Late {
+    /// It is said behind so much work.
+    fn puts(&mut self, done: u64, ask: &Ask, answer: Option<Answer>) {
+        let mut digest = DefaultHasher::new();
+        (self.seed, &ask.sent.address).hash(&mut digest);
+        let part = (digest.finish() >> 32) as f64 / f64::from(u32::MAX);
+        let (took, came) = match answer {
+            Some(answer) => {
+                let took = (10.0 * math::pow(40.0, part)).round();
+                (took as u64, Came::Answer { answer, took })
+            }
+            // Who refuses to send it says so at once, in another process.
+            None => (1, Came::Unsent),
+        };
+        let due = done + self.idle + took * MILLISECOND;
+        self.all.insert((due, ask.number), came);
+    }
+
+    /// The next that is there once so much work is done, or without any more of it where nothing else is to be done.
+    fn takes(&mut self, done: u64, is_idle: bool) -> Option<(u32, Came)> {
+        let first = self.all.first_entry()?;
+        let due = first.key().0;
+        if due > done + self.idle {
+            if !is_idle {
+                return None;
+            }
+            self.idle = due - done;
+        }
+        let ((_, number), came) = first.remove_entry();
+        Some((number, came))
+    }
+}
 
 /// A text of a record, with what stands for each part that no example is known of.
 fn whole(runs: &Runs) -> String {
@@ -133,8 +184,11 @@ fn in_json(record: &Record, at: u64) -> String {
         format!("[{},{value}]", quoted(name))
     }));
     let number = record.number;
+    let example_of = record
+        .example_of
+        .map_or("null".to_owned(), |of| of.to_string());
     format!(
-        "{{\"at\":{at},\"number\":{number},\"method\":{method},\"address\":{address},\"headers\":{headers},\"body\":{body},\"holes\":{holes},\"uncalled\":{uncalled},\"made_up\":{made_up}}}"
+        "{{\"at\":{at},\"number\":{number},\"example_of\":{example_of},\"method\":{method},\"address\":{address},\"headers\":{headers},\"body\":{body},\"holes\":{holes},\"uncalled\":{uncalled},\"made_up\":{made_up}}}"
     )
 }
 
@@ -191,6 +245,7 @@ fn main() {
     let (mut sources, mut files, mut most) = (Vec::new(), HashMap::new(), u64::MAX);
     let (mut directory, mut memory, mut says_json) = (None, None, false);
     let (mut is_visits_alone, mut cookies, mut gone) = (false, Vec::new(), None);
+    let mut late = Late::default();
     for given in given {
         if let Some(list) = given.strip_prefix('@') {
             let list = std::fs::read_to_string(list).expect("a list that is read");
@@ -202,6 +257,8 @@ fn main() {
             memory = Some(megabytes.parse::<usize>().expect("a number") << 20);
         } else if let Some(millions) = given.strip_prefix('!') {
             gone = Some(millions.parse::<u64>().expect("a number") * 1_000_000);
+        } else if let Some(seed) = given.strip_prefix('~') {
+            late.seed = seed.parse().expect("a number");
         } else if let Some(cookie) = given.strip_prefix('%') {
             cookies.push(cookie.to_owned());
         } else if given == "json" {
@@ -251,7 +308,7 @@ fn main() {
         let waits = explorer.turn(QUANTUM);
         done += explorer.spent();
         let asks = explorer.asks();
-        let is_idle = asks.is_empty()
+        let mut is_idle = asks.is_empty()
             && matches!(
                 waits,
                 Waits::Nothing | Waits::Answers | Waits::Time(_) | Waits::Again(4..)
@@ -304,14 +361,11 @@ fn main() {
                 }
                 None => Answer::Failed,
             };
-            explorer.came(
-                ask.number,
-                if is_sent {
-                    Came::Answer { answer, took: 5.0 }
-                } else {
-                    Came::Unsent
-                },
-            );
+            late.puts(done, &ask, is_sent.then_some(answer));
+        }
+        while let Some((number, came)) = late.takes(done, is_idle) {
+            explorer.came(number, came);
+            is_idle = false;
         }
         for (threw, is_visits) in explorer.threw.drain(..) {
             println!("threw {threw}, on the visit: {is_visits}");
@@ -352,6 +406,11 @@ fn main() {
     println!("{} files asked for, {} given", asked.len(), came.len());
     if says_json {
         say_functions(&store, &explorer.called, &came);
+        let all = (0..count).filter_map(|of| Some((of, explorer.callers_of(of as u32)?)));
+        for (record, (callers, member)) in all {
+            let member = member.map_or("null".to_owned(), |of| quoted(&of));
+            println!("{{\"callers\":{callers},\"of\":{record},\"member\":{member}}}");
+        }
     }
     println!("it ended as {end}");
     println!("{count} records, {done} work");

@@ -169,3 +169,41 @@ fn a_message_keeps_the_source_of_what_it_holds() {
     printed.sort();
     assert_eq!(printed, ["another", "its name"]);
 }
+
+/// A SharedWorker of a path is in its world, with the page and all that the page says to it: what nobody asks it for is found as in the page itself.
+#[test]
+fn a_shared_worker_is_in_the_world_of_its_page() {
+    let store = renderer_page::asked_store();
+    let page = "<!doctype html><script>
+        const { port } = new SharedWorker('w.js', 'its name');
+        port.onmessage = e => { print(e.data); port.close(); };
+        port.postMessage({ name });
+        </script>";
+    let worker = "onconnect = ({ source }) => {
+        source.onmessage = e => {
+            if (e.data.name === 'a') { fetch('a'); source.postMessage('its name'); } else source.postMessage('another');
+        };
+    };";
+    let mut explorer = Explorer::new(&store, page, &visit(false));
+    explorer.calls_uncalled = false;
+    let mut asked = Vec::new();
+    for turn in 0.. {
+        assert!(turn < 10_000, "it does not end");
+        let waits = explorer.turn(5000);
+        for ask in explorer.asks() {
+            asked.push((
+                ask.sent.address.trim_start_matches(ADDRESS).to_owned(),
+                ask.marks,
+            ));
+            explorer.came(ask.number, came(&ask, worker));
+        }
+        if matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+            break;
+        }
+    }
+    assert_eq!(explorer.threw, []);
+    let printed = explorer.ended.iter().flat_map(|end| &end.printed);
+    let mut printed: Vec<_> = printed.cloned().collect();
+    printed.sort();
+    assert_eq!(printed, ["another", "its name"], "{asked:?}");
+}

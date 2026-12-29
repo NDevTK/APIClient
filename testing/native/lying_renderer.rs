@@ -15,6 +15,7 @@ use apiclient_messages::picture::{
 use apiclient_messages::ports::{Goes, Port};
 use apiclient_messages::records::Long;
 use apiclient_messages::sockets::Says;
+use apiclient_messages::standing::{self, Connects, Script, Stands};
 use apiclient_messages::streams::Wants;
 use apiclient_messages::visit::{
     Act as PointerAct, Delta, Did, Disposition, Header, How, Input, Menu, Opens, Owner, Place,
@@ -314,6 +315,8 @@ fn drawn(number: u32) -> ToHost {
             track: 0,
             holds: none(),
             writes: None,
+            lines: List::new(Vec::new()).expect("none"),
+            letters: List::new(Vec::new()).expect("none"),
             ground: 0,
             scrollers: none(),
             layers: none(),
@@ -398,6 +401,52 @@ fn by_next(mut message: ToHost) -> Act {
 fn sets_cookie() -> ToHost {
     let cookie = Str::new("a=1; Path=/").expect("it is short");
     did_of(Did::Cookie { cookie })
+}
+
+/// It makes a SharedWorker of this address, whose port is one that the zone gave, or not.
+fn connects(address: &str, script: Option<Script>, port: Goes) -> ToHost {
+    let worker = Stands {
+        address: Str::new(address).expect("it is short"),
+        name: Str::new("").expect("none"),
+        is_module: false,
+        credentials: Credentials::Include,
+        is_without_same_site: false,
+        extended_lifetime: true,
+        policies: List::new(Vec::new()).expect("none"),
+        script,
+    };
+    did_of(Did::Connects {
+        to: Connects { worker, port },
+    })
+}
+
+/// Workers that it may not have, one with a port that is none, and words of a worker that it is not.
+fn connects_what_it_may_not(own: &str, far: &str) -> Vec<Act> {
+    let port = |port, is_new| Goes {
+        port: Port(port),
+        is_new,
+        heard: 7,
+    };
+    let script = Script {
+        kind: Str::new("text/javascript").expect("short"),
+        bytes: Bytes::new(*b"close()").expect("short"),
+    };
+    let said = [
+        connects(far, None, port(1, true)),
+        connects(own, Some(script), port(2, true)),
+        connects(&format!("blob:{own}"), None, port(3, true)),
+        connects("x", None, port(4, true)),
+        connects(own, None, port(5, false)),
+        connects(own, None, port(u32::MAX, true)),
+        did_of(Did::Worker {
+            does: standing::Does::Fails,
+        }),
+        did_of(Did::Worker {
+            does: standing::Does::Closes,
+        }),
+    ];
+    let behind = [asks(ask(1, own)), Hears(1)];
+    said.into_iter().map(asks).chain(behind).collect()
 }
 
 struct Lie {
@@ -748,6 +797,11 @@ fn lies(own: &str) -> Vec<Lie> {
             "has a cache keep what is not there",
             true,
             keeps_what_is_not_there(),
+        ),
+        (
+            "connects to workers that it may not have",
+            true,
+            connects_what_it_may_not(&own("shared"), &far("shared")),
         ),
         (
             "reports what is no report",
@@ -1714,7 +1768,7 @@ fn asks_by_itself(
 }
 
 /// It leads to `/next`, or is to be closed, and does what it should not as it hears so. `what`: `goes` for a page that goes back then, `sets` for one
-/// that is in a sandbox and wrote a cookie before, or the port of a server of sockets, whose connection it gives up and says nothing more.
+/// that is in a sandbox and wrote a cookie before, `form` for one in a sandbox that leaves by one, or the port of a server of sockets, whose connection it gives up and says nothing more.
 fn does_as_it_is_left(
     channel: &mut Channel,
     mut reader: Reader<ToRenderer>,
@@ -1739,6 +1793,13 @@ fn does_as_it_is_left(
             let cookie = Str::new("left=1; Path=/; SameSite=None; Secure").expect("it is short");
             did_so(channel, Did::Cookie { cookie });
             did_so(channel, next_page.clone());
+        }
+        "form" => {
+            let to = Target {
+                method: Str::new("POST").expect("it is short"),
+                ..to(&format!("{own}/behind"))
+            };
+            did_so(channel, Did::Leaves { to });
         }
         port => {
             let asked = for_socket(ask(1, &format!("ws://localhost:{port}/")));
@@ -1822,6 +1883,29 @@ fn closes_all_the_same(programs: &Programs) -> Result<(), String> {
     }
     host.stop()?;
     Err("it is there still".to_owned())
+}
+
+/// A form of a document whose sandbox has none goes nowhere, and its renderer is one that lies.
+fn a_sandboxed_page_posts_no_form(programs: &Programs) -> Result<(), String> {
+    let server: Server = Arc::new(|_: &Asked| {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Security-Policy: sandbox allow-scripts allow-same-origin\r\nContent-Length: 3\r\n\r\nabc";
+        Sends {
+            bytes: head.into(),
+            closes: false,
+        }
+    });
+    let path = "/left-by/form";
+    let mut host = Host::start(programs, "form", server, path, Has::default());
+    loop {
+        match host.next(Duration::from_secs(20)) {
+            None => return Err(host.states("nothing came of it".to_owned())),
+            Some(Seen::Asked(path)) if path == "/behind" => {
+                return Err("the form was sent".to_owned());
+            }
+            Some(Seen::Ended(status)) => return host.is_well(status),
+            Some(_) => {}
+        }
+    }
 }
 
 /// A document whose origin is no one's writes no cookie for the host that it came from.
@@ -2348,6 +2432,9 @@ fn main() {
     }));
     if let Err(why) = closes_all_the_same(&programs) {
         failed.push(format!("a page that goes back as its window closes: {why}"));
+    }
+    if let Err(why) = a_sandboxed_page_posts_no_form(&programs) {
+        failed.push(format!("a page in a sandbox that posts a form: {why}"));
     }
     if let Err(why) = a_sandboxed_page_sets_no_cookie(&programs) {
         failed.push(format!("a page in a sandbox that sets a cookie: {why}"));

@@ -172,7 +172,8 @@ record! {
         grants: u32,
         /// How often the page left a text that an input method had under way: see `composition::leaves`.
         pub composed: u32,
-        gap: u32,
+        /// How often it was given what it holds, as a page of the browser's own: see `own_page`.
+        pub fills: u32,
     }
 }
 
@@ -578,7 +579,7 @@ pub fn begin_worker(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     above: Ref<Window>,
-    worker: Ref<Worker>,
+    (worker, home): (Ref<Worker>, Home),
     [name, address]: [Value; 2],
 ) {
     let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
@@ -611,7 +612,7 @@ pub fn begin_worker(
     (new.browser, new.hints, new.site, new.extent) = (browser, hints, site, extent);
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     let value = Value::handle::<{ tag::STATE }, _>(state);
-    platform::set(mem, global, Home::DedicatedWorkerGlobalScope, value);
+    platform::set(mem, global, home, value);
     let location = platform::make(interpreter, mem, Home::WorkerLocation, Value::HOLE);
     mem.edit(state).location = Value::object(location);
     node::set_address(mem, document, address);

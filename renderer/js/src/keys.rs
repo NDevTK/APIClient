@@ -246,6 +246,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
         7 => {
             let out = *s.mem.get(s.row(OUT)).cells;
             let known: Vec<Value> = (0..out.len()).filter_map(|i| out.get(s.mem, i)).collect();
+            s.work.charge(spot::price_of_further(s.mem, r, known.len()));
             let given = spot::further(s.interpreter, s.mem, r, &known).map_err(Next::Ask);
             let mut keys: Vec<Value> = need!(given);
             keys.retain(|key| !known.contains(key));

@@ -473,5 +473,6 @@ pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
         policy,
         download: get(r, "download"),
         other: 0,
+        is_of_form: false,
     }
 }

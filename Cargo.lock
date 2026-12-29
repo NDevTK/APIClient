@@ -196,6 +196,10 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation 0.2.2",
  "softbuffer",
+ "wayland-client",
+ "wayland-cursor",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
  "windows-sys 0.61.2",
  "winit",
  "x11rb",
@@ -1449,6 +1453,7 @@ name = "renderer-solver"
 version = "0.0.0"
 dependencies = [
  "fonts",
+ "math",
  "raster",
  "renderer-base",
  "renderer-compile",

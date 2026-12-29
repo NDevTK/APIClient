@@ -47,7 +47,7 @@ const PAGES = {
 <script>c.innerHTML = Array.from({ length: 40 }, (_, i) => "<option>number " + i).join("");</script>`,
   dates: `<!doctype html><title>dates</title><style>body { margin: 0; font: 16px Arial; background: #eef } input { position: absolute }</style><body>${NOTES}
 <input id=a type=date value=2024-02-29 style="left:20px;top:20px"><input id=b type=time value=13:05 style="left:260px;top:20px"><input id=c type=month value=2024-02 min=2023-04 style="left:460px;top:20px">
-<input id=d type=datetime-local value=2024-02-29T13:05 style="left:20px;top:60px"><input id=e type=week value=2024-W09 style="left:500px;top:60px;font:20px Arial;padding:4px"><input id=f type=date value=2024-02-10 min=2024-02-05 max=2024-03-20 step=2 style="left:640px;top:20px;color-scheme:dark">`,
+<input id=d type=datetime-local value=2024-02-29T13:05 style="left:20px;top:60px"><input id=e type=week value=2024-W09 style="left:500px;top:60px;font:20px Arial;padding:4px"><input id=f type=date value=2024-02-10 min=2024-02-05 max=2024-03-20 step=2 style="left:260px;top:100px;color-scheme:dark">`,
   colours: `<!doctype html><title>colours</title><style>body { margin: 0; font: 16px Arial; background: #eef } input { position: absolute }</style><body>${NOTES}
 <input id=a type=color value=#3366cc style="left:40px;top:40px"><input id=b type=color style="left:140px;top:40px" list=l><input id=c type=color value=#123456 disabled style="left:240px;top:40px">
 <input id=d type=color value=#ff0000 style="left:340px;top:40px;color-scheme:dark"><input id=e type=color value=#abcdef style="left:440px;top:40px;width:120px;height:60px;border-radius:9px;padding:0;border:3px solid green">
@@ -58,37 +58,37 @@ const PAGES = {
 <datalist id=n><option value=1><option value=10 label=ten><option value=25><option value=100></datalist><datalist id=m><option value="a@b.example"><option value="c@d.example"></datalist>`,
   inner: `<!doctype html><body style="margin:0;background:#fed">${NOTES}<select id=g style="left:20px;top:20px;position:absolute"><option>in a frame<option>over what is around it<option>and more</select>`,
 };
-/* What the person does before each picture. */
+/* What the person does before each picture. `opens`: until the picker is there, however long that takes. */
 const SUITES = { page: [
   ['as it is', []],
-  ['a list', ['move 60 50', 'press', 'release']],
+  ['a list', ['move 60 50', 'press', 'release', 'opens']],
   ['over an option', ['move 80 120']],
   ['over one that is disabled', ['move 80 150']],
   ['chosen', ['move 80 210', 'press', 'release']],
-  ['the same again', ['move 60 50', 'press', 'release']],
+  ['the same again', ['move 60 50', 'press', 'release', 'opens']],
   ['by the keys', ['key ArrowUp', 'key ArrowUp']],
   ['taken', ['key Enter']],
-  ['opened by a key', ['key Space']],
+  ['opened by a key', ['key Space', 'opens']],
   ['left', ['key Escape']],
-  ['dragged into', ['press', 'move 80 90', 'move 80 100']],
+  ['dragged into', ['press', 'opens', 'move 80 90', 'move 80 100']],
   ['and let go', ['release']],
-  ['colours', ['move 400 55', 'press', 'release', 'move 400 90']],
-  ['a press on the button', ['move 80 480', 'press', 'release']],
+  ['colours', ['move 400 55', 'press', 'release', 'opens', 'move 400 90']],
+  ['a press on the button', ['move 80 480', 'press', 'release', 'opens']],
   ['the button held', ['press']],
-  ['a long one', ['release', 'move 700 55', 'press', 'release', 'key End']],
+  ['a long one', ['release', 'move 700 55', 'press', 'release', 'opens', 'key End']],
   ['turned', ['move 700 150', 'wheel 0 -120']],
   ['a turn elsewhere', ['move 200 300', 'wheel 0 120']],
-  ['a dark one', ['move 590 110', 'press', 'release']],
-  ['from right to left', ['key Escape', 'move 730 110', 'press', 'release']],
+  ['a dark one', ['move 590 110', 'press', 'release', 'opens']],
+  ['from right to left', ['key Escape', 'move 730 110', 'press', 'release', 'opens']],
   ['a letter', ['key t']],
-  ['one in a frame', ['key Tab', 'move 340 230', 'press', 'release']],
+  ['one in a frame', ['key Tab', 'move 340 230', 'press', 'release', 'opens']],
   ['chosen in it', ['move 340 290', 'press', 'release']],
   ['a last press', ['move 200 300', 'press', 'release']],
 ], dates: [
   ['dates', []],
   ['a field with the focus', ['move 45 30', 'press', 'release']],
   ['written in', ['key 1', 'key 3']],
-  ['its calendar', ['move 134 30', 'press', 'release']],
+  ['its calendar', ['move 134 30', 'press', 'release', 'opens']],
   ['over a day', ['move 60 150']],
   ['another by a key', ['key ArrowLeft']],
   // Chrome shows the name of a button beside a pointer that rests on it.
@@ -97,28 +97,28 @@ const SUITES = { page: [
   ['another year', ['move 100 290', 'press', 'release']],
   ['a month of it', ['move 100 128', 'press', 'release']],
   ['a day of it', ['move 100 200', 'press', 'release']],
-  ['a time', ['move 352 32', 'press', 'release']],
+  ['a time', ['move 352 32', 'press', 'release', 'opens']],
   ['an hour', ['move 290 140', 'press', 'release']],
   ['the minutes', ['key ArrowRight', 'key ArrowDown', 'key ArrowDown']],
   ['taken by a key', ['key Enter']],
-  ['months', ['move 604 30', 'press', 'release']],
+  ['months', ['move 604 30', 'press', 'release', 'opens']],
   ['the last of the year', ['key End']],
   ['over a month', ['move 500 120']],
   ['no month', ['move 500 230', 'press', 'release']],
-  ['a week', ['move 706 78', 'press', 'release']],
+  ['a week', ['move 683 78', 'press', 'release', 'opens']],
   ['over a week', ['move 600 200']],
   ['taken', ['press', 'release']],
-  ['a day and a time', ['move 220 70', 'press', 'release']],
+  ['a day and a time', ['move 220 70', 'press', 'release', 'opens']],
   ['with Tab', ['key Tab', 'key Tab', 'key Tab', 'key ArrowUp']],
   ['left with a press', ['move 400 500', 'press', 'release']],
-  ['a dark one', ['move 754 30', 'press', 'release']],
-  ['over a day of it', ['move 720 180']],
+  ['a dark one', ['move 358 110', 'press', 'release', 'opens']],
+  ['over a day of it', ['move 340 230']],
   ['left', ['key Escape']],
 ], colours: [
   ['colours', []],
   ['over a colour', ['move 60 52']],
   ['pressed', ['press']],
-  ['its picker', ['release']],
+  ['its picker', ['release', 'opens']],
   ['a shade', ['move 100 120', 'press']],
   ['dragged', ['move 150 150']],
   ['dragged out of it', ['move 700 20']],
@@ -135,13 +135,13 @@ const SUITES = { page: [
   ['its digits', ['key Tab', 'key Tab', 'key Tab', 'key a']],
   ['as before', ['key Escape']],
   ['left', ['key Escape']],
-  ['swatches', ['move 160 52', 'press', 'release']],
+  ['swatches', ['move 160 52', 'press', 'release', 'opens']],
   ['over one', ['move 172 104']],
   // Chrome shows the digits of a swatch beside a pointer that rests on it, and beside one that has the focus by a key.
   ['all others', ['move 230 130', 'key ArrowRight', 'key ArrowDown', 'move 172 156', 'press', 'release']],
   ['one of them', ['move 260 90', 'press', 'release', 'key Enter']],
-  ['a swatch', ['move 160 52', 'press', 'release', 'move 198 104', 'press', 'release']],
-  ['a dark one', ['move 360 52', 'press', 'release']],
+  ['a swatch', ['move 160 52', 'press', 'release', 'opens', 'move 198 104', 'press', 'release']],
+  ['a dark one', ['move 360 52', 'press', 'release', 'opens']],
   ['a last press', ['move 200 500', 'press', 'release']],
 ], suggestions: [
   ['suggestions', []],
@@ -199,9 +199,27 @@ await pointer.move(0, 0);
 await send('Page.navigate', { url: seed });
 await nap(3000);
 const chrome = new Map();
+// Of each step that opens a picker, a place that only the picker covers: the one farthest from the pointer.
+const covered = new Map(), opener = (acts) => Math.max(0, acts.lastIndexOf('press', acts.indexOf('opens')), acts.indexOf('key Space'));
+let since = 0;
+const opens = async (before, [x, y]) => {
+  for (const end = Date.now() + 10000; Date.now() < end; await nap(100)) {
+    const now = await pointer.picture(...corner, ...SIZE), all = [];
+    for (let p = SIZE[0] * 8; p < SIZE[0] * SIZE[1]; p++) if ([0, 1, 2].some((k) => Math.abs(now[p * 3 + k] - before[p * 3 + k]) > 14)) all.push([p % SIZE[0], Math.floor(p / SIZE[0])]);
+    // A field with the focus has a ring, which is less.
+    if (all.length > 3000) return [...all.reduce((a, b) => Math.hypot(b[0] - x, b[1] - y) > Math.hypot(a[0] - x, a[1] - y) ? b : a), Date.now() - since];
+  }
+  return null;
+};
+let at = [0, 0];
 for (const [name, acts] of steps) {
-  for (const act of acts) {
+  let before = null;
+  for (const [i, act] of acts.entries()) {
+    if (acts.includes('opens') && i === opener(acts)) before = await pointer.picture(...corner, ...SIZE);
     const [kind, a, b] = act.split(' ');
+    if (kind === 'opens') { covered.set(name, await opens(before, at)); continue; }
+    if (kind === 'move') at = [Number(a), Number(b)];
+    since = Date.now();
     if (kind === 'move') await pointer.move(Number(a) + corner[0], Number(b) + corner[1]);
     if (kind === 'press' || kind === 'release') await pointer.button(1, kind === 'press');
     if (kind === 'wheel') { const of = Number(b) < 0 ? 4 : 5; await pointer.button(of, true); await pointer.button(of, false); }
@@ -229,13 +247,22 @@ const moved = (act) => {
   const text = { Enter: '\\r', Space: '\\s' }[a] ?? TEXTS[a] ?? '';
   return `key ${a === 'Space' ? '\\s' : a} ${codeOf(a)} ${KEYS[a]} ${text}`.trim();
 };
-const lines = steps.flatMap(([, acts], i) => [...acts.flatMap((act) => [moved(act), 'wait 300']), 'wait 1000', `picture ${file(i)}`]);
+const lines = steps.flatMap(([name, acts], i) => {
+  const [x, y] = covered.get(name) ?? [];
+  const own = acts.flatMap((act, i) => act === 'opens' ? ['changed'] : [...i === opener(acts) ? [`look ${x} ${y + TOP} 1 1`] : [], moved(act), 'wait 300']);
+  return [...own.filter((act) => x !== undefined || !/^(look|changed)/.test(act)), 'wait 1000', `picture ${file(i)}`];
+});
 writeFileSync(script, ['wait 500', 'key F12 F12 123', 'wait 8000', ...lines, 'key q KeyQ 81 q', 'wait 60000'].join('\n') + '\n');
 last = await hostSession(args, seed, { done: ended, ms: 90000, extra: ['--scripted-window', script, `--window-size=${SIZE[0]},${SIZE[1] + TOP}`] });
 
+// How long the host's took behind the act that opened each.
+const came = [...last.text.matchAll(/@CAME (\d+)/g)].map((of) => Number(of[1])), waited = new Map();
+for (const [name, acts] of steps) if (covered.get(name)) waited.set(name, came.shift() - 300 * (acts.indexOf('opens') - 1 - opener(acts)));
+
 const save = (i, ...both) => both.forEach((of, who) => writeFileSync(join(args.pictures, `${page}-${i}-${['chrome', 'host'][who]}.ppm`), Buffer.concat([Buffer.from(`P6\n${SIZE.join(' ')}\n255\n`), of])));
-for (const [i, [name]] of steps.entries()) {
-  if (!existsSync(file(i))) { rows.push([`${page}: ${name}`, false, 'no picture']); continue; }
+for (const [i, [name, acts]] of steps.entries()) {
+  if (covered.get(name) === null) rows.push([`${page}: ${name}`, false, "Chrome's picker did not come"]);
+  if (!existsSync(file(i))) { rows.push([`${page}: ${name}`, false, acts.includes('opens') ? "no picture: the host's picker did not come" : 'no picture']); continue; }
   const bytes = readFileSync(file(i)), head = /^P6\s(\d+)\s(\d+)\s255\s/.exec(bytes.subarray(0, 40).toString('latin1'));
   const own = bytes.subarray(head[0].length + SIZE[0] * TOP * 3);
   const [few, little] = FEW[page] ?? FEW.others;
@@ -258,7 +285,7 @@ for (const [i, [name]] of steps.entries()) {
     if (args.pictures) save(i, want, own);
     continue;
   }
-  rows.push([`${page}: ${name}`, differs === 0 || differs <= few && most <= little, `${differs} pixels differ, by at most ${most}${first ? `, from ${first} to ${last}` : ''}`]);
+  rows.push([`${page}: ${name}`, differs === 0 || differs <= few && most <= little, `${differs} pixels differ, by at most ${most}${first ? `, from ${first} to ${last}` : ''}${covered.get(name) ? `; the host's picker came after ${waited.get(name)} ms, Chrome's within ${covered.get(name)[2]}` : ''}`]);
   if (differs && args.pictures) save(i, want, own);
 }
 rmSync(dir, { recursive: true, force: true });

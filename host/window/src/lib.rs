@@ -10,6 +10,10 @@ mod input_method;
 mod keys;
 mod scripted;
 #[cfg(target_os = "linux")]
+mod wayland;
+#[cfg(target_os = "linux")]
+mod wayland_rim;
+#[cfg(target_os = "linux")]
 mod x11_key_code;
 
 use std::sync::Arc;
@@ -56,6 +60,28 @@ pub struct Display {
     pub scale_factor: f64,
     /// Bits of colour per pixel, alpha excluded.
     pub depth: u32,
+    pub frame: Frame,
+}
+
+/// Who draws a window's frame: its title and its buttons, and what the person moves it by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Frame {
+    #[default]
+    System,
+    /// The shell, within the inner area, which tells `Waker::frames` what the person does there. `is_large`: maximised.
+    Shell { is_large: bool },
+}
+
+/// What the person does to a window by its frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Frames {
+    /// The pointer, a button of which is down, takes the window along from now on.
+    Moves,
+    Minimises,
+    /// It is maximised, or as large again as it was before that.
+    Enlarges,
+    /// The system's menu for it opens there, in window pixels.
+    Menu(f64, f64),
 }
 
 /// A pointer button, in the order UI Events §5.2.1.1 numbers `MouseEvent.button`.
@@ -235,6 +261,7 @@ enum Told {
     Raise,
     FillsScreen(bool),
     Stands(Rect),
+    Frames(Frames),
     Named(String),
     Close,
 }
@@ -301,6 +328,11 @@ impl Waker {
     /// Has the window, with its frame, stand there and be so large, as far as the system lets it.
     pub fn stands(&self, bounds: Rect) -> bool {
         (self.tell)(Told::Stands(bounds))
+    }
+
+    /// Does what the person asks of a frame that the shell draws (`Frame::Shell`), while their input for it is the last one.
+    pub fn frames(&self, does: Frames) -> bool {
+        (self.tell)(Told::Frames(does))
     }
 
     /// Gives it a title, by which the system's list of windows has it.

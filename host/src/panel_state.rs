@@ -108,6 +108,11 @@ pub struct Field {
     pub part: &'static str,
     pub name: String,
     pub example: Option<String>,
+    /// Where it is known to have several values, the first of them, and how many more there are.
+    pub values: Vec<String>,
+    pub more: usize,
+    /// Each request may have several of them at once.
+    pub is_list: bool,
     pub is_attackers: bool,
     /// Nobody has that value: see `unknown::Why::Made`.
     pub is_made: bool,
@@ -173,6 +178,8 @@ pub struct Detail {
     pub copies: Vec<CopyForm>,
     /// The Send button's word; None hides it.
     pub send: Option<&'static str>,
+    /// The word of the button that has the page's own code make the request again, or stops that, and whether it is the first.
+    pub compose: Option<(&'static str, bool)>,
     /// Whether the detail shows the Send form, which goes back to the request.
     pub form: bool,
     /// Whether its proof is an address the person's page can be taken to.
@@ -180,7 +187,7 @@ pub struct Detail {
     /// What the last copy did, or empty.
     pub said: String,
     /// What is wrong with a request that the person may send all the same.
-    pub warning: Option<&'static str>,
+    pub warning: Option<String>,
 }
 
 /// How many rows a tab holds, and how many of them the filter passes.
@@ -210,6 +217,8 @@ pub struct PanelState {
 /// Where the work on the page in view stands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Solver {
+    /// The tab has no page that one could solve.
+    None,
     Running,
     /// The solver ran what it could reach.
     Done,
@@ -224,7 +233,7 @@ pub enum Solver {
 impl Solver {
     /// Whether it ended before it had run what it could reach.
     pub fn is_early(self) -> bool {
-        !matches!(self, Solver::Running | Solver::Done)
+        !matches!(self, Solver::None | Solver::Running | Solver::Done)
     }
 }
 
@@ -238,7 +247,7 @@ impl PanelState {
             _ => return false,
         };
         let line = |of: &Detail| match intent {
-            PanelIntent::Line(k) => of.lines.get(k).cloned(),
+            PanelIntent::Line(k) | PanelIntent::Choice(k, _) => of.lines.get(k).cloned(),
             _ => None,
         };
         self.tab == now.tab && (&was.of, was.form) == (&is.of, is.form) && line(was) == line(is)
@@ -285,6 +294,10 @@ pub enum PanelIntent {
     Copy(CopyForm),
     /// The Send form opened, or its request sent.
     Send,
+    /// The page's own code makes the form's request again, or stops with it.
+    Compose,
     /// The act of a detail's line, by its place.
     Line(usize),
+    /// That of one of the values that a line offers, by the places of both.
+    Choice(usize, usize),
 }

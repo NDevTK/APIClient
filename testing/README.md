@@ -35,6 +35,9 @@ row that does not hold yet says with `lacks` what is missing, and fails once it 
 `testing/window_sends_native.mjs` finds a request of the solver panel by the filter, opens it, writes a value into its Send form, takes the send
 back once and confirms it once, and compares what the server was asked with that.
 
+`testing/window_composes_native.mjs` changes a value of a request that the page signs. Its server refuses what was changed by hand, and takes what
+the page's own code made again by "Compose".
+
 `testing/window_tabs_native.mjs` does the same with several pages in one window: it opens, switches, moves and closes them, and looks which one
 stands before the person, what the server was asked and what each page knows of whether it is seen.
 
@@ -49,7 +52,12 @@ what becomes of the page that they exit.
 
 `testing/window_popups_native.mjs` has a page open popups, move, size, raise and close them, and does with each window what a person does, so that
 one goes on when another is closed and the session ends with the last. `testing/window_browsers_native.mjs` opens windows as the person does, takes a tab
-off its strip and into that of another window, and looks that its page goes on as it stood.
+off its strip and into that of another window, and looks that its page goes on as it stood. It begins with no address, as the desktop's menu starts it.
+`testing/window_frame_native.mjs` has a window that the system draws no frame for, whose buttons and strip the person uses.
+`testing/window_marker_native.mjs` gives an origin a marker, and looks for it before its address, on its tab and in its popup, and before no other address.
+
+`testing/window_clipboard_native.mjs` copies and pastes beside the system's own programs, under X11 on Linux. `cargo test -p apiclient-window --test wayland`
+has another program beside a window in a session of Wayland, whose compositor, a `sway` without a screen, it starts itself.
 
 `testing/window_dialogs_native.mjs` answers what pages ask with `alert()`, `confirm()` and `prompt()`, and leaves a page that asks without end by
 another tab, by closing its own, by a reload and by an address, each without an answer. It leaves a page that wants the person to be asked before
@@ -97,9 +105,10 @@ window without a screen, `window_history_native` where Back and Forward lead in 
 and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of
 the pointer, `pickers_native` the lists that selects drop down, `window_keys_native` what the browser's own keys do and what a page hears of
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
-way, and `window_zoom_native` what a page has of the zoom that the person gives it.
+way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
-`wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again.
+`wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
+workers that several documents have together, with a solver beside them that asks the server nothing.
 `testing/ci/wire_beside_chrome.sh` runs all of these, as `programs.yml` does for each landing on main, and for a lane's revision by
 `node tools/ghtest.mjs <rev> --lane <name> --chrome`.
 
@@ -136,7 +145,9 @@ node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/
 `testing/apps.mjs` measures how much of an app's API the solver learns logged out: it fetches published apps whose archive holds the built front
 end and the server's endpoints, serves the files and refuses everything else with 401, and says after 20, 60 and 200 million units of work how
 many of the endpoints it named, how many of them with usable values, how many requests are whole without a value that the tool made up, and
-which requests no endpoint takes. The archives, by their addresses and
+which requests no endpoint takes. It says also how many of the scripts that came ran, and how many of their functions some path called, since
+what stands behind a screen that no path draws is in none of the other numbers. A reply comes behind some work and not in the order of the
+requests, as in the product; `--seed` draws another order. The archives, by their addresses and
 hashes, stand in the file, and stay in the directory that `--dir` names.
 
 ```
