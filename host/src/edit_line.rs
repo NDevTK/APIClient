@@ -14,6 +14,8 @@ const SELECTED: u32 = 0x00b9_d6fb;
 pub enum Field {
     Address,
     Find,
+    /// The marker of the page's origin.
+    Marker,
     /// Of the dialog over the page, by its place.
     Dialog(usize),
 }
@@ -22,7 +24,7 @@ impl Field {
     /// What stands in a dialog is a page's as well: it gives the answer of a prompt that the person changes.
     fn whose(self) -> Writer {
         match self {
-            Field::Address | Field::Find => Writer::Person,
+            Field::Address | Field::Find | Field::Marker => Writer::Person,
             Field::Dialog(_) => Writer::Page,
         }
     }
