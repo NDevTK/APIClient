@@ -15,7 +15,7 @@ type Server = fn(&Ask) -> Came;
 fn reply(status: u16, body: &str, took: f64) -> Came {
     let answer = Answer::Reply(Reply {
         status,
-        body: body.as_bytes().to_vec(),
+        body: body.as_bytes().into(),
         ..Reply::default()
     });
     Came::Answer { answer, took }

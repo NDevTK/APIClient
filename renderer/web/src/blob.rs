@@ -337,7 +337,7 @@ pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, address: &str) -> Opt
                 text::whole(store, mem, kind).to_string(),
             ),
         ],
-        body,
+        body: body.into(),
         ..Reply::default()
     })
 }

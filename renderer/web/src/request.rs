@@ -52,6 +52,7 @@ use renderer_js::text;
 use renderer_layout::style::Float;
 use renderer_layout::tree::{Natural, Pictured};
 use renderer_layout::unit::LayoutUnit;
+use std::sync::Arc;
 use url::{Url, percent};
 
 record! {
@@ -638,7 +639,8 @@ pub struct Reply {
     pub status: u16,
     pub status_text: String,
     pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
+    /// Shared by all paths that it comes to.
+    pub body: Arc<[u8]>,
     /// Whether a redirect led there.
     pub redirected: bool,
     pub kind: Filter,
@@ -1073,7 +1075,7 @@ fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option
         None => Value::NULL,
         Some(reply) if purpose.gets() == Gets::Image => {
             let drawn = reply.is_drawing().then(|| fragment_of(&address));
-            let file = reads.and_then(|reads| reads.read(reply.body, drawn));
+            let file = reads.and_then(|reads| reads.read(reply.body.to_vec(), drawn));
             let now = mem.get(interpreter.path).time;
             file.map_or(Value::NULL, |file| image(mem, &file, now))
         }
@@ -1119,7 +1121,7 @@ fn of_data(address: &str) -> Option<Reply> {
         status: 200,
         status_text: "OK".to_owned(),
         headers: vec![("content-type".to_owned(), kind)],
-        body,
+        body: body.into(),
         ..Reply::default()
     })
 }

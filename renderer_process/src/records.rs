@@ -362,7 +362,7 @@ pub fn renewed(of: &Renewed) -> renderer_solver::Renewed {
             headers: headers
                 .map(|of| (of.name.to_string(), of.value.to_string()))
                 .collect(),
-            body: of.body.to_vec(),
+            body: of.body[..].into(),
             ..renderer_solver::Reply::default()
         },
     }
