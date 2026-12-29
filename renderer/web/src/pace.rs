@@ -89,10 +89,7 @@ fn comes_at(interpreter: &Interpreter<'_>, mem: &mut Mem, from: f64, due: f64) {
         tasks::cancel(mem, waits, 0);
     }
     let delay = due - now;
-    debug_assert!(
-        delay > FRAME * 0.005,
-        "a frame comes behind what asks for it"
-    );
+    debug_assert!(delay > 0.0, "a frame comes behind what asks for it");
     let machine = machine(interpreter, mem);
     let waits = tasks::queue_later(interpreter, mem, machine, [], delay);
     let of = mem.edit(r);

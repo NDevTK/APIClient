@@ -522,19 +522,18 @@ whether it hears `fetch`; and the caches. The jobs of a scope (register, update,
 
 | To the zone | From | What the zone checks, by its own records |
 |---|---|---|
-| `Registers`: number, script, scope, type, how the cache is used | a document | that the document is a secure context of an origin that is not opaque; that script and scope are of that origin; that the script comes without a redirect, as JavaScript, and that the scope is below its directory or what `Service-Worker-Allowed` says |
-| `Registration`: number, and what is asked of one: for this address, all, update, unregister | a document or its worker | that it is of the same storage key |
+| `Does` as the body of a request that never leaves (`Destination::Serves`), answered with a `Done`: `Registers`, `Updates`, `Unregisters`, `Preloads`, `SetsPreload`, and `Finds`, which there are | a document or a worker | that it is a secure context with a storage key, whose registrations alone it finds; of `Registers` that script and scope are of its origin, that the script comes without a redirect, as JavaScript, and that the scope is below its directory or what `Service-Worker-Allowed` says |
+| `SkipsWaiting`, `Claims`, `Names` and `Matches` of its clients | a worker | that a worker asks, and of `Claims` that it is the active version; what it is told of a client is what the zone has, and only those of its key |
 | `Kept`, a request: open, delete, put, take out, and the body of an entry | either | the key and its quota; of a put, below |
-| `Post` to a worker, or to a client by its id | either | that both are of one key; the origin is the zone's stamp, as for windows |
-| `Answers`: which event, then the head and the body in pieces; or that it leaves the request alone | a worker | that this event waits in it, and once |
-| `Extended`: which event, and whether what it waited for came to be | a worker | the same |
-| `Clients`, `Claims`, `SkipsWaiting` | a worker | that it is the active or the waiting version; what it is told of a client is what the zone has, and only those of its key |
+| `Post` to a `Worker` by its number, to a `Client` by its id, or to a `Channel` of a name | either | that both are of one key; the origin is the zone's stamp, as for windows, and so is who sent it |
+| `Says` of an event by its number: `Answers`, then `Body` and `Whole`; `Passes` or `FailsFor`; and `Ends`, whether what it waited for came to be | a worker | that this event waits in it, and once |
 
 | From the zone | To |
 |---|---|
-| `Registered`, `Clients`: what came of the asking of this number | who asked |
-| `Registration`: its versions and their states have changed; `Controller`: this version has the document from now on | each document of the key that knows of it |
-| `Extends`: an event of this number: `install`, `activate`, `fetch` with the request and the ids of its clients, `message`, `connect` for the other kind | the worker, begun for it where it does not run |
+| `Change` of a registration: it `Is` so, its workers' `State`, whom it `Serves` or `Claims`, that it `Goes` | each document of the key; `Answered`, behind which `Done` the next ones come, the page that has it |
+| `Event` by a number of the zone's: `Installs`, `Activates`, `Fetches` with the request and the ids of its clients; how much of an answer is taken (`Takes`), and that nobody wants it (`Drops`) | the worker, begun for it where it does not run |
+| `Posted` from a `Client` or a `Fellow`, as an event of such a number | the same |
+| `Posted` from a `Worker` to a window, and from a `Channel` | the document, and one renderer after the other that has a document of the key |
 
 **The caches.** What stands in them, but the bodies, a path asks for as it first needs it, and has in its own world from then on, and it is told of
 each change of another before anything that this one says later. So one algorithm finds an entry, on every path. A change, and a body that a script
@@ -552,22 +551,26 @@ visit's answers as it has all others, and the change of another path is not made
 
 **Which requests a worker has.** The zone decides it, by its record of the client and never by what a renderer says: for a navigation the active
 version of the longest scope that the address begins with, unless the person loads it past the cache; for all else of a document the version that
-controls it, and of a dedicated worker that of its own address. None has a request of a service worker itself, nor a script or an import of
-one, a socket, a request of the solver, or one that the person sends from the panel.
+controls it, and of a dedicated worker that of its own address. Where a worker redirects one it is asked for the next address too, and behind a
+server's redirect none is but for a document or a worker. None has a request of a service worker itself, nor a script or an import of one, a socket,
+a request of a worker of a `data:` address or of the solver, or one that the person sends from the panel.
 - One that the worker answers never leaves. It is judged by no egress policy, has no cookie, and stands in the records at the page's
   endpoint, which says so in a field of its own; where the worker asks the same endpoint of the server, that is one with both facts. A document so
   answered has its origin and address by the request, and its policies by the head that the worker gave.
 - One that it leaves alone goes on as if there were no worker, from the zone's own copy. So it does where the worker does not begin, or there is
   no room for it; where the worker breaks behind the event, it fails.
 - One that the worker sends is the worker's, whatever it was made from: judged by the worker's record, with the referrer of the request that it
-  passes on where that is of its own origin. What Chrome sends then (`Sec-Fetch-*`, cookies with SameSite, the referrer) is measured first.
+  passes on where that is of its own origin. A navigation that it passes on is that one itself, from the zone's copy: its client, its cookies and
+  the redirects before it are what they were, and no script can make another. What Chrome sends then (`Sec-Fetch-*`, cookies with SameSite, the referrer) is measured first.
 - So requests leave with no tab of that site open: `waitUntil` goes on behind an event, and an update is looked for after a navigation. They are the
   page's own acts on its unforced run, since an event that a client of the visit caused began them, and end with the time of that event. A worker
   that nothing woke sends nothing. The script is asked for again, past the HTTP cache once that was a day ago, on `register`, on `update`, and
   behind a navigation below the scope, and at no other time (`service_worker_consts.h`).
 - What the person takes away takes these along: "Remove all" of the history, and what they remove of one site, ends the workers of those keys and
   deletes their registrations and caches, before it says that it is done.
-- An event has five minutes, an idle worker 30 seconds, a new one five minutes to begin (`service_worker_version.h`, 159.0.8154.112).
+- An event has five minutes, an idle worker 30 seconds, a new one five minutes to begin (`service_worker_version.h`, 159.0.8154.112). What a worker posts to
+  another, or to itself, lasts no longer than what it does itself, and one that serves nobody and asks for its own update waits 30 seconds before the
+  second, a minute and two before the next, and then has none. So with no document of the key open no worker keeps itself there.
 
 **On a path.** All of these come from the visit's unforced run (`Did`), and the conversation refuses them from a renderer of all paths, so what a
 forced path registers, stores or answers stays in its world.
