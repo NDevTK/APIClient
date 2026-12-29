@@ -492,8 +492,7 @@ fn remove_replaced(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
 
 /// What animations make of the element is another.
 fn moves(mem: &mut Mem, element: Ref<Node>) {
-    Changes::note(mem, element);
-    Changes::is_of_style(mem, element);
+    Changes::note_animated(mem, element);
 }
 
 /// Puts the animations of an element, and all of the document, in the order that they have by now.

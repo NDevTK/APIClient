@@ -116,7 +116,7 @@ pub(crate) struct Entry {
     pub is_host: bool,
     /// How many elements are around it.
     pub depth: u32,
-    /// Each state of it that a rule asks for others than itself, and whether it was in that when its last change was followed up.
+    /// Each state of it that a rule asks, and whether it was in that when its last change was followed up.
     pub states: Arc<[(Simple, bool)]>,
     /// Its style asked for its place among its siblings.
     pub placed: bool,

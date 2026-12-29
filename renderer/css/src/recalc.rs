@@ -5,7 +5,7 @@
 //! children against those that it had when its style was made. An element that left the tree is forgotten with all that was in it.
 
 use crate::containers;
-use crate::invalidation::{Above, Asks, Counted, Reach, Subjects, Ways};
+use crate::invalidation::{Above, Asks, Counted, Invalidation, Reach, Subjects, Ways};
 use crate::matching::Matching;
 use crate::memo::Own;
 use crate::motion;
@@ -79,8 +79,9 @@ const TOLD: usize = 1 << 14;
 /// What of the changes was not followed up yet.
 #[derive(Clone, Default)]
 pub(crate) struct Round {
-    /// Those that a change was of.
+    /// Those that a change was of, and those of which nothing but whether the pointer is there is another.
     nodes: Vec<Ref<Node>>,
+    pointed: Vec<Ref<Node>>,
     /// Those that left their place, each with what was in it.
     gone: Vec<Ref<Node>>,
     walks: Vec<Walk>,
@@ -263,6 +264,7 @@ impl Round {
 
     fn is_done(&self) -> bool {
         self.nodes.is_empty()
+            && self.pointed.is_empty()
             && self.asked.is_empty()
             && self.gone.is_empty()
             && self.walks.is_empty()
@@ -301,6 +303,33 @@ impl Resolver {
             self.round.tell(r);
             self.mark(r, false);
         }
+    }
+
+    /// Of these nothing changed but whether the pointer is over them or presses them. Where no rule goes up from what it is in, only those are
+    /// matched again whose rules ask for that, and whom it reaches by it.
+    pub fn pointed(
+        &mut self,
+        (store, mem): (&Store, &Mem),
+        rules: &Scopes,
+        document: Ref<Node>,
+        nodes: impl IntoIterator<Item = Ref<Node>>,
+    ) {
+        let goes_up = |of: &Invalidation| {
+            !(of.above.is_empty() && of.before.is_empty() && of.anywhere.is_empty())
+        };
+        let is_mere = !node::has_shadows(mem, document) && !rules.document().ways().any(goes_up);
+        let is_one = |r: &Ref<Node>| {
+            is_mere
+                && mem.stands(*r)
+                && self.entries.get(*r).is_some()
+                && !is_of_control(store, mem, *r)
+        };
+        let (own, others): (Vec<_>, Vec<_>) = nodes.into_iter().partition(is_one);
+        if !others.is_empty() {
+            self.changed(others);
+        }
+        self.now = None;
+        self.round.pointed.extend(own);
     }
 
     /// The document goes by these rules from now on, which differ by that from those before.
@@ -481,6 +510,11 @@ impl Resolver {
             if let Some(r) = self.round.nodes.pop() {
                 if of.mem.stands(r) {
                     self.look(rules, of, r);
+                }
+                work.charge(8);
+            } else if let Some(r) = self.round.pointed.pop() {
+                if of.mem.stands(r) && self.entries.get(r).is_some() {
+                    self.look_by_states(rules, of, r);
                 }
                 work.charge(8);
             } else if let Some(r) = self.round.asked.pop() {
