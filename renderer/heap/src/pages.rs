@@ -679,11 +679,29 @@ mod tests {
     use crate::Counting;
     use std::sync::MutexGuard;
 
-    /// The tests are one after the other, since some count the regions: this many are there, of threads that ended.
-    fn alone() -> (MutexGuard<'static, ()>, usize) {
+    /// The tests are one after the other, since some count the regions.
+    struct Alone(#[expect(dead_code, reason = "it is held")] MutexGuard<'static, ()>);
+
+    /// With how many regions there are, of threads that ended with blocks.
+    fn alone() -> (Alone, usize) {
         static ONE: Mutex<()> = Mutex::new(());
         let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-        (one, regions())
+        (Alone(one), regions())
+    }
+
+    /// The thread of a test ends, and nothing of it stays unless a block does.
+    impl Drop for Alone {
+        fn drop(&mut self) {
+            rests();
+            let own = OWN.get();
+            // SAFETY: with no page it is nobody's owner.
+            unsafe {
+                if !own.is_null() && (*own).first.iter().all(|first| first.get().is_null()) {
+                    OWN.set(ptr::null());
+                    System.dealloc(own.cast_mut().cast(), Layout::new::<Own>());
+                }
+            }
+        }
     }
 
     fn regions() -> usize {
