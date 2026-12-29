@@ -272,7 +272,8 @@ impl Container<'_> {
                 && embedder_policy::may_have((self.record.origin(), policy), &own, true)
     }
 
-    /// What comes of an address that no server is asked for: a `data:` one, or `about:srcdoc`, whose text the container's renderer gives.
+    /// What comes of an address that no server is asked for: a `data:` one, or `about:srcdoc` or one of a `blob:`, whose bytes the container's
+    /// renderer gives.
     pub fn has_itself(&self, asked: &Asked, opaque: u64) -> Came {
         let frame = asked.frame.as_ref().expect("it is for a frame");
         let mut around = self.holds(asked.request, frame);
@@ -286,6 +287,7 @@ impl Container<'_> {
                 Some(("text/html;charset=utf-8".to_owned(), body))
             }
             false if is_blank => Some(("text/html;charset=utf-8".to_owned(), Vec::new())),
+            false if asked.address.starts_with("blob:") => blob_of(asked, by.origin()),
             false => data_url::read(&asked.address),
         };
         let Some((kind, body)) = found else {
@@ -465,4 +467,21 @@ impl TryFrom<&Framed> for Within {
             own: Str::new(&of.around.own[..]).ok_or(())?,
         })
     }
+}
+
+/// The type and the bytes of a `blob:` address, which only documents of the origin within it have.
+fn blob_of(asked: &Asked, origin: &Origin) -> Option<(String, Vec<u8>)> {
+    let (own, _) = asked.address.strip_prefix("blob:")?.rsplit_once('/')?;
+    let is_its = match origin {
+        Origin::Opaque(_) => own == "null",
+        _ => own == serialized_origin(origin),
+    };
+    let body = asked
+        .body
+        .as_ref()
+        .filter(|_| is_its && asked.method == "GET")?;
+    let mut kinds = asked.headers.iter();
+    let kind = kinds.find(|of| of.0.eq_ignore_ascii_case("content-type"));
+    let kind = kind.map(|of| String::from_utf8_lossy(&of.1).into_owned());
+    Some((kind.unwrap_or_default(), body.clone()))
 }

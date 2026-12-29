@@ -146,15 +146,16 @@ pub fn request(
         url.is_some_and(|url| origin_of_url(&url) == *document.origin())
     };
     let named = asked.referrer.as_deref().filter(is_own);
+    let named = named.filter(|_| asked.client != Client::Data);
     let client = DocumentRecord {
         place: match asked.client {
-            Client::Itself | Client::Blob => document.place.clone(),
+            Client::Itself | Client::Blob | Client::Frame => document.place.clone(),
             Client::Data => {
                 let alone = Origin::Opaque(opaque);
                 DocumentPlace::new(document.url().to_owned(), alone)
             }
         },
-        is_worker: document.is_worker || !is_itself,
+        is_worker: document.is_worker || matches!(asked.client, Client::Blob | Client::Data),
         ..document.clone()
     };
     let role = if own { Role::Person } else { Role::Solving };
@@ -177,7 +178,7 @@ pub fn request(
             Mode::WebSocket => fetch_metadata::Mode::Websocket,
         },
         credentials: asked.credentials.clone(),
-        referrer: is_itself.then(|| named.unwrap_or(referrer).to_owned()),
+        referrer: named.or(is_itself.then_some(referrer)).map(str::to_owned),
         referrer_policy: match (stated(asked), namer) {
             (Some(policy), None) => policy,
             (None, None) => document.referrer_policy,
@@ -852,7 +853,8 @@ pub mod tests {
         };
         let origin = document().origin().clone();
         assert_eq!(of(Client::Itself), (true, origin.clone(), false));
-        assert_eq!(of(Client::Blob), (false, origin, true));
+        assert_eq!(of(Client::Blob), (false, origin.clone(), true));
+        assert_eq!(of(Client::Frame), (false, origin, false));
         assert_eq!(of(Client::Data), (false, Origin::Opaque(7), true));
     }
 

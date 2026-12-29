@@ -6,7 +6,8 @@ use crate::clone;
 use crate::exception;
 use crate::given::Given;
 use crate::member::{Built, NEW, does, steps, web};
-use crate::{event, frames, others, platform, root, tasks, window};
+use crate::request::Client;
+use crate::{event, frames, others, platform, root, tasks, window, worker};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
@@ -55,6 +56,20 @@ pub const CHANNEL: &[Built] = &[
     }),
 ];
 
+/// The worker of a `data:` address whose origin this realm has, which is no one else's. None: it has that of the partition's documents.
+fn alone(interpreter: &Interpreter<'_>, mem: &Mem, realm: Ref<Realm>) -> Option<Ref<Realm>> {
+    let worker = worker::of_realm(mem, realm)?;
+    if worker::client(interpreter.store, mem, worker) != Client::Data {
+        return None;
+    }
+    let window = window::of_realm(mem, realm);
+    let protocol = window::held_by(mem, window, "location.protocol");
+    match &text::whole(interpreter.store, mem, protocol).to_string()[..] {
+        "data:" => Some(realm),
+        _ => alone(interpreter, mem, worker::owner(mem, worker)),
+    }
+}
+
 /// The channels of this name in the partition of the realm that runs.
 fn named(interpreter: &Interpreter<'_>, mem: &mut Mem, name: &str) -> Vec<Value> {
     let store = interpreter.store;
@@ -91,16 +106,21 @@ fn post(s: &mut Step<'_, '_>) -> Next {
             let name = cell(s.mem, this, NAME);
             let own = text::whole(s.interpreter.store, s.mem, name).to_string();
             let mut others = named(s.interpreter, s.mem, &own);
-            others.retain(|other| *other != Value::object(this));
+            let of = |mem: &Mem, channel| alone(s.interpreter, mem, realm_of(mem, channel));
+            let own = of(s.mem, Value::object(this));
+            others.retain(|other| *other != Value::object(this) && of(s.mem, *other) == own);
             let others = List::default().extend(s.mem, others);
             let others = Row::value(Row::of(s.mem, others));
             s.set(REST, others);
-            let from = others::own_number(s.interpreter, s.mem);
-            let to = channel::to_channels(s.mem, from, name);
-            let ports = Row::value(Row::of(s.mem, List::default()));
-            let message = List::default().extend(s.mem, [to, s.at(DATA), ports]);
-            let message = Row::value(Row::of(s.mem, message));
-            return s.run(web(s.interpreter.store).leaves_page, [message], COPY, 2);
+            // Nobody has an origin that is one worker's but who is in it.
+            if own.is_none() {
+                let from = others::own_number(s.interpreter, s.mem);
+                let to = channel::to_channels(s.mem, from, name);
+                let ports = Row::value(Row::of(s.mem, List::default()));
+                let message = List::default().extend(s.mem, [to, s.at(DATA), ports]);
+                let message = Row::value(Row::of(s.mem, message));
+                return s.run(web(s.interpreter.store).leaves_page, [message], COPY, 2);
+            }
         }
         2 => {}
         _ => {
@@ -136,6 +156,9 @@ fn brings_to(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: Value, data: 
 pub fn has_message(interpreter: &mut Interpreter<'_>, mem: &mut Mem, name: &str, value: &[u8]) {
     for to in named(interpreter, mem, name) {
         let realm = realm_of(mem, to);
+        if alone(interpreter, mem, realm).is_some() {
+            continue;
+        }
         let read = |interpreter: &mut Interpreter<'_>, mem: &mut Mem| {
             channel::read(interpreter, mem, value, &[]).0
         };

@@ -1810,9 +1810,12 @@ impl Session {
     fn connects(&mut self, by: Root, to: Connects, document: DocumentRecord) {
         let site = self.solving.site(by);
         let key = site.and_then(|site| Session::storage_key(&document, &site));
-        let Some(begins) = self.solving.connects(by, to, (document, key)) else {
+        let Some(mut begins) = self.solving.connects(by, to, (document, key)) else {
             return;
         };
+        if begins.of.address.starts_with("data:") {
+            begins.is_alone(self.zone.opaque());
+        }
         let opens = Session::opens_worker(&begins);
         let room = platform::commit_room().saturating_sub(RESERVE);
         self.solving.begins_worker(&self.pump, begins, opens, room);

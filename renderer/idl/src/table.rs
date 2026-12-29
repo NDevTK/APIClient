@@ -1414,7 +1414,6 @@ pub enum T {
     FrozenOfResponse,
     FrozenOfServiceWorkerRegistration,
     FrozenOfTaskAttributionTiming,
-    FrozenOfUSVString,
     FrozenOfUnsignedLong,
     FullscreenKeyboardLock,
     FullscreenNavigationUI,
@@ -2513,7 +2512,6 @@ pub static TYPES: &[Type] = &[
     Frozen(T::Response as _),
     Frozen(T::ServiceWorkerRegistration as _),
     Frozen(T::TaskAttributionTiming as _),
-    Frozen(T::USVString as _),
     Frozen(T::UnsignedLong as _),
     Enumeration("FullscreenKeyboardLock", &["browser", "none"]),
     Enumeration("FullscreenNavigationUI", &["auto", "show", "hide"]),
@@ -12722,7 +12720,6 @@ Interface {
     members: &[
         Member { name: "visibilityState", flags: 0, what: Attribute(&[(T::DocumentVisibilityState as _, Required)], Never, None) },
         Member { name: "focused", flags: 0, what: Attribute(&[(T::Boolean as _, Required)], Never, None) },
-        Member { name: "ancestorOrigins", flags: flag::SAME_OBJECT, what: Attribute(&[(T::FrozenOfUSVString as _, Required)], Never, None) },
         Member { name: "focus", flags: flag::NEW_OBJECT, what: Operation(&[Signature { takes: &[], gives: T::PromiseOfWindowClient as _ }]) },
         Member { name: "navigate", flags: flag::NEW_OBJECT, what: Operation(&[Signature { takes: &[(T::USVString as _, Required)], gives: T::PromiseOfWindowClientOrNull as _ }]) },
     ],
