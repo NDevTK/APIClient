@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 use apiclient_messages::caches::{Does, Done, Head};
 use apiclient_messages::databases::{Commit, Listed as InDatabases, Units};
 use apiclient_messages::own::Weighs;
+use apiclient_messages::service_workers::Asked;
 use apiclient_sandbox::os_crypt::StoreKey;
 use apiclient_sandbox::pump::Waker;
 
@@ -39,7 +40,7 @@ pub enum Kept {
 pub enum Answer {
     /// To `asks`, of this number.
     Kept(u64, Kept),
-    /// To `asks_reply`: all of the reply that the entry has, for whom no page hears of it.
+    /// To `asks_reply` and `finds`: all of the reply that the entry has, for whom no page hears of it.
     Reply(u64, Option<(Head, Vec<u8>)>),
     /// To `lists_databases`.
     Databases(u64, Vec<InDatabases>),
@@ -56,6 +57,7 @@ pub enum Answer {
 enum Ask {
     Does(u64, Asks),
     Reply(u64, String, u32),
+    Finds(u64, String, Option<String>, Box<Asked>),
     Workers(String),
     Databases(u64, String),
     Database(u64, String, Units),
@@ -117,6 +119,11 @@ impl SiteStore {
                     Ask::Reply(number, key, entry) => {
                         answers(Answer::Reply(number, disk.reply(&key, entry)));
                     }
+                    Ask::Finds(number, key, name, asked) => {
+                        let entry = disk.found(&key, name.as_deref(), &asked);
+                        let reply = entry.and_then(|entry| disk.reply(&key, entry));
+                        answers(Answer::Reply(number, reply));
+                    }
                     Ask::Weighs(number, key) => {
                         answers(Answer::Weighs(number, disk.weighs(&key)));
                     }
@@ -158,6 +165,13 @@ impl SiteStore {
     pub fn asks_reply(&mut self, key: String, entry: u32) -> u64 {
         self.last += 1;
         self.says(Ask::Reply(self.last, key, entry));
+        self.last
+    }
+
+    /// The reply to this request that the cache of this name has, or the first of all that has one. The number that it has.
+    pub fn finds(&mut self, key: String, name: Option<String>, asked: Asked) -> u64 {
+        self.last += 1;
+        self.says(Ask::Finds(self.last, key, name, Box::new(asked)));
         self.last
     }
 
