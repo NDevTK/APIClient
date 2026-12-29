@@ -1004,8 +1004,6 @@ pub mod tests {
                 thumb: 0,
                 track: 0,
                 writes: None,
-                lines: Few::new(Vec::new()).expect("none"),
-                letters: Few::new(Vec::new()).expect("none"),
                 holds: Few::new(holds).expect("a few"),
                 ground: 0x00AB_CDEF,
                 scrollers: Few::new(Vec::new()).expect("none"),

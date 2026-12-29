@@ -15,7 +15,6 @@ mod runs;
 
 use fonts::shape::{Feature, Placed, Run};
 use fonts::{Face, Made};
-use renderer_base::dfail;
 use renderer_base::hash::Seeded;
 use renderer_layout::lines::{Drawn, Faces, Metrics, Others, There, Units, is_nothing};
 use renderer_layout::style::{Family, Float, Font as Asked, PageFace, TextStyle};
@@ -136,8 +135,6 @@ pub struct FaceTable {
     /// The same at these values.
     placed: HashMap<(u64, Axes, Made), Arc<Face>, Seeded>,
     asks: Vec<Ask>,
-    /// See `lacks`.
-    is_late: bool,
 }
 
 /// The table of a process, which each of its pages measures with.
@@ -214,8 +211,7 @@ impl Look {
 impl FaceTable {
     /// Whether all faces are there that the text needs. What is not there is asked for, and the text is to come again behind an answer.
     pub fn has(&mut self, style: &TextStyle, units: &[u16]) -> bool {
-        let parts = self.parts(&style.font, units, 0..units.len());
-        parts.is_ok_and(|(_, is_whole)| is_whole)
+        self.parts(&style.font, units, 0..units.len()).is_ok()
     }
 
     /// What was asked since this was called last.
@@ -411,14 +407,14 @@ impl FaceTable {
         Ok(own)
     }
 
-    /// A range of a text cut where another face or another script begins, and whether each face of it is there. A character that has a glyph
-    /// nowhere stands in the first face, whose box it shows, and so does one whose face is not there.
+    /// A range of a text cut where another face or another script begins. A character that has a glyph nowhere stands in the first face,
+    /// whose box it shows.
     fn parts(
         &mut self,
         font: &Asked,
         units: &[u16],
         range: Range<usize>,
-    ) -> Result<(Vec<Part>, bool), Waits> {
+    ) -> Result<Vec<Part>, Waits> {
         let fonts = self.fonts(font)?;
         let first = self.first_of(&fonts)?;
         let wish = Wish::of(font, None);
@@ -472,22 +468,16 @@ impl FaceTable {
                 }),
             }
         }
-        Ok((parts, !waits))
+        match waits {
+            true => Err(Waits),
+            false => Ok(parts),
+        }
     }
+}
 
-    /// A text is measured or drawn whose faces nobody asked for: they are asked for now, and it has the first face that is there until then.
-    fn lacks(&mut self) {
-        dfail!("a text is measured once its faces are there: ask for those of all of it before");
-        self.is_late = true;
-    }
+const THERE: &str = "a text is measured once its faces are there";
 
-    /// Whether something was drawn since this was asked last with a face that is on its way: it is to be drawn again once that came.
-    pub fn takes_late(&mut self) -> bool {
-        let is_open = |file: &File| matches!(file, File::Comes(_));
-        std::mem::take(&mut self.is_late)
-            && (self.answers.values().any(Option::is_none) || self.files.values().any(is_open))
-    }
-
+impl FaceTable {
     /// Each glyph of units of a text from the left on, with how far the next one is from it. The parts that they are of come in the order of
     /// the text.
     fn shape(
@@ -503,10 +493,6 @@ impl FaceTable {
         let text = &text[from..text.len().min(range.end + runs::NEAR)];
         let range = range.start - from..range.end - from;
         let parts = self.parts(&style.font, text, range);
-        let (mut parts, is_whole) = parts.unwrap_or_default();
-        if !is_whole {
-            self.lacks();
-        }
         let features = style.font.features.iter().map(|(tag, value)| Feature {
             tag: *tag,
             value: *value,
@@ -514,6 +500,7 @@ impl FaceTable {
         });
         let features: Vec<Feature> = features.collect();
         let shown = runs::shown(text);
+        let mut parts = parts.unwrap_or_else(|Waits| panic!("{THERE}"));
         let count = parts.len();
         for at in 0..count {
             let part = &parts[if is_rtl { count - 1 - at } else { at }];
@@ -598,10 +585,7 @@ impl Faces for FaceTable {
         let first = self
             .fonts(&style.font)
             .and_then(|fonts| self.first_of(&fonts));
-        first.unwrap_or_else(|Waits| {
-            self.lacks();
-            None
-        })
+        first.unwrap_or_else(|Waits| panic!("{THERE}"))
     }
 
     fn glyphs(&mut self, style: &TextStyle, text: &[u16], units: Units) -> Vec<Drawn> {

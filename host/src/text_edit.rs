@@ -64,14 +64,6 @@ impl TextEdit {
         }
     }
 
-    /// An edit of `text` with the caret before it.
-    pub fn from_start(text: &str) -> TextEdit {
-        TextEdit {
-            text: text.to_owned(),
-            ..TextEdit::default()
-        }
-    }
-
     /// An edit of `text` with all of it selected.
     pub fn of_all(text: &str) -> TextEdit {
         TextEdit {
@@ -116,9 +108,11 @@ impl TextEdit {
         self.caret != self.mark
     }
 
-    /// What an input method has under way, from which char to which.
-    pub fn under_way(&self) -> Option<[usize; 2]> {
-        self.composed.as_ref().map(|(under, _)| *under)
+    /// The text before what an input method has under way, and that.
+    pub fn under_way(&self) -> Option<[&str; 2]> {
+        let ([from, to], _) = self.composed.as_ref()?;
+        let [from, to] = [*from, *to].map(|c| self.at(c));
+        Some([&self.text[..from], &self.text[from..to]])
     }
 
     /// Takes what an input method does. A text under way is no change that can be undone, and one that is written is.
@@ -642,7 +636,7 @@ mod tests {
             (&e.text[..], e.caret, e.has_selected()),
             ("aに🙂c", 3, false)
         );
-        assert_eq!(e.under_way(), Some([1, 3]));
+        assert_eq!(e.under_way(), Some(["a", "に🙂"]));
         for name in ["Process", "Shift"] {
             assert!(!e.key(&key(name, "")));
         }

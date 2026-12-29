@@ -172,8 +172,7 @@ record! {
         grants: u32,
         /// How often the page left a text that an input method had under way: see `composition::leaves`.
         pub composed: u32,
-        /// How often it was given what it holds, as a page of the browser's own: see `own_page`.
-        pub fills: u32,
+        gap: u32,
     }
 }
 

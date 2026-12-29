@@ -650,52 +650,6 @@ impl<'a> Laid<'a> {
         }
     }
 
-    /// From where to where across the page each unit of a text goes, as `Rect` has it, and whether that is from the right. A letter's whole width
-    /// is with the first of its units, and nothing with one that the lines leave out.
-    pub fn letters(self, r: Ref<Node>, advances: Advances<'_>) -> Vec<([f64; 2], bool)> {
-        let mut all = Vec::new();
-        for found in self.finds(r, Asks::Own) {
-            let Found::Inline(areas, _, texts) = found else {
-                continue;
-            };
-            let items = self.boxes.items(r);
-            let Some(places) = items.and_then(|items| text_places(self, r, texts.of, items)) else {
-                continue;
-            };
-            let (first, last) = (places[0], places[places.len() - 1]);
-            // By the units of the lines, of which several of the text may be one.
-            let mut there = vec![([0.0; 2], false); (last - first) as usize];
-            for (piece, [at, _]) in texts.pieces.iter().zip(areas) {
-                let item = &texts.of.items[piece.item as usize];
-                let (Shows::Text(start, _), Item::Text(.., style)) = (piece.shows, item) else {
-                    continue;
-                };
-                let widths = advances(style, &texts.of.units, piece.units());
-                let widths = widened(texts.lines, start, widths);
-                let is_rtl = piece.is_rtl();
-                let whole: f32 = widths.iter().sum();
-                let mut pen = 0.0;
-                for (width, unit) in widths.iter().zip(start - first..) {
-                    let ends = [pen, pen + width];
-                    let [left, right] = match is_rtl {
-                        true => [whole - ends[1], whole - ends[0]],
-                        false => ends,
-                    };
-                    pen += width;
-                    if let Some(own) = there.get_mut(unit as usize) {
-                        let on_page = |side: f32| at[0].pixels() + f64::from(side);
-                        *own = ([on_page(left), on_page(right)], is_rtl);
-                    }
-                }
-            }
-            all.extend(places.windows(2).map(|ends| match ends[0] < ends[1] {
-                true => there[(ends[0] - first) as usize],
-                false => Default::default(),
-            }));
-        }
-        all
-    }
-
     /// The first letter of a text where that floats, as `Found::Inline` and `text_places` have what is in the lines.
     fn floating_letter(self, r: Ref<Node>) -> Option<Placed<'a>> {
         let first = self.boxes.items(r).map(|items| items.start);

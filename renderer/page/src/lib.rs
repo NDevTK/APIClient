@@ -5,7 +5,6 @@
 #![forbid(unsafe_code)]
 
 pub mod drawing;
-pub mod own_lines;
 pub mod picture;
 mod selected;
 pub mod source;

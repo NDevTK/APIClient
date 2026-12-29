@@ -483,11 +483,11 @@ pub fn extract(
 pub fn by_tag_name(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let name = call.name_of(0);
     if call.store().text(name).units().eq([0x2A]) {
-        return collection::live(call, Filter::All, [Value::HOLE; 2]);
+        return collection::live(call, Filter::All, [Value::HOLE; 2], &[]);
     }
     let lower = lowered(call.store(), name);
     let names = [Value::name(name.0), Value::name(lower.0)];
-    collection::live(call, Filter::Qualified, names)
+    collection::live(call, Filter::Qualified, names, &[])
 }
 
 /// "List of elements with namespace and local name".
@@ -504,18 +504,19 @@ pub fn by_tag_name_ns(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         }
     };
     let names = [any(call, 0), any(call, 1)];
-    collection::live(call, Filter::Named, names)
+    collection::live(call, Filter::Named, names, &[])
 }
 
 /// "List of elements with class names".
 pub fn by_class_name(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let units = text::units(call.store(), call.mem, call.given(0));
-    let intern = |token: &[u16]| call.store().intern(Text::from_units(token));
-    let classes: Vec<Name> = collection::tokens(&units).map(intern).collect();
-    if classes.is_empty() {
-        return collection::live(call, Filter::Static, [Value::HOLE; 2]);
-    }
-    collection::of_classes(call, &classes)
+    let intern = |token: &[u16]| Value::name(call.store().intern(Text::from_units(token)).0);
+    let classes: Vec<Value> = collection::tokens(&units).map(intern).collect();
+    let filter = match classes.is_empty() {
+        true => Filter::Static,
+        false => Filter::Classes,
+    };
+    collection::live(call, filter, [Value::HOLE; 2], &classes)
 }
 
 /// "Insert adjacent" what `make` gives once the place is known.

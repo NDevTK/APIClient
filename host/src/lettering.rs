@@ -2,18 +2,18 @@
 //! host reads no font of the machine (docs/spec/host.md).
 //!
 //! A character that both faces lack is a hollow box, and none is joined with the next or put in an order. What a page wrote is asked about
-//! first (`draws`), and is drawn by a renderer where it needs more (own_text.rs).
+//! first (`draws`), and is a document of its own where it needs more (title_page.rs).
+//!
+//! Residual. Not covered: such a text while the person types it in the toolbar, the find bar or a dialog. The next diff builds: the line as
+//! such a document too, with its caret and selection. Absence shows as: a search in Chinese that is a row of boxes in the toolbar.
 
 use std::sync::{Arc, OnceLock};
 
 use fonts::{Drawing, Face, Piece};
-use raster::image::Pixels;
 use raster::list::{self, Item, List, Paint, Picture, Place, Shape};
-use raster::matrix::Matrix;
 use raster::mode::Mode;
 use raster::path::{Area, Path, Point, Radii, Rect, Rule, Step};
 use raster::stroke::{Cap, Join, Pen};
-use raster::tiled::Tiled;
 
 /// A face and a size in window pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,16 +144,16 @@ pub struct Sheet {
 
 impl Sheet {
     fn put(&mut self, shape: Shape, paint: Paint) {
-        self.put_as(shape, paint, Mode::SrcOver);
-    }
-
-    fn put_as(&mut self, shape: Shape, paint: Paint, mode: Mode) {
         self.list.put(
             Place {
                 clip: self.clip,
                 ..Place::default()
             },
-            Item { shape, paint, mode },
+            Item {
+                shape,
+                paint,
+                mode: Mode::SrcOver,
+            },
         );
     }
 
@@ -211,28 +211,6 @@ impl Sheet {
         }
         self.lettering(path, color);
         x
-    }
-
-    /// A picture from this pixel on, whose colours are multiplied by those below it.
-    pub fn picture(&mut self, image: &Arc<Pixels>, [left, top]: [f32; 2]) {
-        let [width, height] = image.size.map(|side| side as f32);
-        if image.pixels.is_empty() {
-            return;
-        }
-        let shape = Shape::Rect(Rect {
-            left,
-            top,
-            right: left + width,
-            bottom: top + height,
-        });
-        let paint = Paint::Tiled(Box::new(Tiled {
-            image: image.clone(),
-            repeats: [false; 2],
-            matrix: Matrix::shift(left, top),
-            is_smooth: false,
-            alpha: 255,
-        }));
-        self.put_as(shape, paint, Mode::Multiply);
     }
 
     /// The same with each character in a cell of its own.
