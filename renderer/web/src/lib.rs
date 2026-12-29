@@ -44,6 +44,7 @@ mod drag;
 pub mod editing;
 pub mod element;
 pub mod encoding;
+pub mod estimate;
 pub mod event;
 pub mod event_source;
 pub mod event_timing;

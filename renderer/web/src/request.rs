@@ -8,6 +8,7 @@ use crate::body;
 use crate::caches;
 use crate::caches::does::Done;
 use crate::coming::{self, Coming};
+use crate::estimate::{self, Weighs};
 use crate::event_source;
 use crate::exchange;
 use crate::fonts;
@@ -210,6 +211,8 @@ pub enum Use {
     Databases,
     /// The same of its locks: see `locks`.
     Locks,
+    /// What its storage key keeps: see `estimate`.
+    Weighs,
 }
 
 /// What a page does with a socket that is open, or with any request ([`Says::Drops`]).
@@ -256,7 +259,7 @@ impl Use {
     }
 }
 
-const USES: [Use; 38] = [
+const USES: [Use; 39] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -295,6 +298,7 @@ const USES: [Use; 38] = [
     Use::Serves,
     Use::Databases,
     Use::Locks,
+    Use::Weighs,
 ];
 
 /// What record answers a request.
@@ -1341,6 +1345,19 @@ pub fn asks_own(
     send(interpreter, mem, r, false);
 }
 
+/// So much its storage key keeps, which the page asked for by the request of this number.
+pub fn weighed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, of: Weighs) {
+    let r = by_number(interpreter, mem, id);
+    if mem.get(r).answer != Value::HOLE {
+        return;
+    }
+    answer(interpreter, mem, id, Value::TRUE);
+    let realm = mem.get(r).realm;
+    frames::within(interpreter, mem, realm, |interpreter, mem| {
+        estimate::did(interpreter, mem, r, of);
+    });
+}
+
 /// This came of what the page does to its service workers by the request of this number.
 pub fn served(
     interpreter: &mut Interpreter<'_>,
@@ -1537,6 +1554,12 @@ fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Val
                 locks::did(interpreter, mem, r, &locks::does::Done::Apart);
             }
         }
+        Use::Weighs => {
+            mem.edit(r).answer = answer;
+            if answer != Value::TRUE {
+                estimate::did(interpreter, mem, r, Weighs::NOTHING);
+            }
+        }
         Use::Serves => {
             mem.edit(r).answer = answer;
             // Nobody had anything to say of it.
@@ -1701,6 +1724,8 @@ pub enum Own {
     Workers(service_workers::Does),
     Databases(indexed_db::does::Does),
     Locks(locks::does::Does),
+    /// How much its storage key keeps.
+    Weighs,
 }
 
 /// Who asks, of those that are one document to who sends it: HTML §10.2.4 Processing model, steps "set up a worker environment settings
@@ -1905,7 +1930,8 @@ impl Sent {
                 .map(Own::Caches)
                 .or_else(|| service_workers::acts::of_request(store, mem, r).map(Own::Workers))
                 .or_else(|| keeping::of_request(interpreter, mem, r).map(Own::Databases))
-                .or_else(|| locks::of_request(interpreter, mem, r).map(Own::Locks)),
+                .or_else(|| locks::of_request(interpreter, mem, r).map(Own::Locks))
+                .or_else(|| (of.purpose() == Use::Weighs).then_some(Own::Weighs)),
             ahead_of: of.ahead_of(),
             referrer: (of.purpose() == Use::Fetch)
                 .then_some(of.referrer)
@@ -1926,7 +1952,9 @@ impl Sent {
                     Destination::None
                 }
                 Use::Report => Destination::Report,
-                Use::Kept | Use::Serves | Use::Databases | Use::Locks => Destination::Own,
+                Use::Kept | Use::Serves | Use::Databases | Use::Locks | Use::Weighs => {
+                    Destination::Own
+                }
                 Use::Socket | Use::Says => Destination::Socket,
                 Use::Events => Destination::Events,
                 Use::Worker => worker::destination(mem, worker::for_whom(mem, r)),
