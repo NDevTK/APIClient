@@ -215,6 +215,8 @@ pub struct PanelState {
 /// Where the work on the page in view stands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Solver {
+    /// The tab has no page that one could solve.
+    None,
     Running,
     /// The solver ran what it could reach.
     Done,
@@ -229,7 +231,7 @@ pub enum Solver {
 impl Solver {
     /// Whether it ended before it had run what it could reach.
     pub fn is_early(self) -> bool {
-        !matches!(self, Solver::Running | Solver::Done)
+        !matches!(self, Solver::None | Solver::Running | Solver::Done)
     }
 }
 

@@ -285,23 +285,27 @@ fn tabs(page: &mut Page, state: &PanelState) {
             "<a class='tab{on}{alarm}' href='{link}'>{name}<span class=count>{count}</span></a>"
         );
     }
-    let (class, says) = match state.solver {
-        Solver::Running => ("works", "the solver works"),
-        Solver::Done => ("done", "the solver is done"),
-        Solver::Stopped => ("stopped", "the solver stopped"),
-        Solver::Paused => ("stopped", "the solver is paused"),
-        Solver::Full => ("stopped", "solver out of memory"),
+    let says = match state.solver {
+        Solver::None => None,
+        Solver::Running => Some(("works", "the solver works")),
+        Solver::Done => Some(("done", "the solver is done")),
+        Solver::Stopped => Some(("stopped", "the solver stopped")),
+        Solver::Paused => Some(("stopped", "the solver is paused")),
+        Solver::Full => Some(("stopped", "solver out of memory")),
     };
-    put!(
-        page,
-        "<div class='stands {class}'><span class=dot></span>{says}</div></div>"
-    );
+    if let Some((class, says)) = says {
+        put!(
+            page,
+            "<div class='stands {class}'><span class=dot></span>{says}</div>"
+        );
+    }
+    put!(page, "</div>");
 }
 
 /// Why the solver ended before it had run what it could reach, if it did.
 fn ended(solver: Solver) -> Option<&'static str> {
     match solver {
-        Solver::Running | Solver::Done => None,
+        Solver::None | Solver::Running | Solver::Done => None,
         Solver::Stopped => Some("The solver\u{2019}s engine ended before it was done."),
         Solver::Paused => Some("The solver gave its memory back before it was done."),
         Solver::Full => Some("The solver ran out of memory before it was done."),
@@ -675,6 +679,7 @@ fn empty(panel: &PanelState) -> String {
         return format!("Nothing here holds \"{}\".", panel.filter);
     }
     let said = match (panel.tab, panel.solver) {
+        (_, Solver::None) => "There is no page in this tab yet.",
         (Tab::Findings, Solver::Running) => "Nothing proven yet. The solver is still looking.",
         (Tab::Api, Solver::Running) => "No request found yet. The solver is still looking.",
         (Tab::Findings, Solver::Stopped | Solver::Paused | Solver::Full) => {
@@ -841,6 +846,9 @@ mod tests {
         let mut panel = PanelState::of(Tab::Findings, Vec::new());
         panel.solver = Solver::Done;
         assert!(empty(&panel).contains("does not make the page safe"));
+        panel.solver = Solver::None;
+        assert_eq!(empty(&panel), "There is no page in this tab yet.");
+        assert!(!markup(&panel).contains("solver"));
         panel.filter = "a".to_owned();
         assert_eq!(empty(&panel), "Nothing here holds \"a\".");
     }
