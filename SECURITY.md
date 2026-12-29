@@ -41,11 +41,14 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 
 ## The person's logins on the disk
 
-- The file of the cookies is sealed with AES-256-GCM (`host/cookies/src/sealed.rs`), by a key drawn for them alone from one that the person's own system keeps: Windows by their login,
-  macOS in the Keychain, Linux in the service of `org.freedesktop.secrets` (`host/sandbox/src/os_crypt.rs`). Where a Linux system has no such service the key
-  is a file of the profile that the person alone can read, and who copies the whole profile then has both. The browser goes on without what it cannot
-  open, says so, and leaves the file as it is or puts it aside.
-- A program that runs as the person can ask the system for that key as the browser does. This is no wall against it.
+- What the sites keep is on the disk sealed alone, by AES-256-GCM: their cookies (`host/cookies/src/sealed.rs`), and their local storage and caches
+  (`host/seal`), whose names and storage keys are in the seal too. Each store has a key of its own, drawn from one that the person's own system keeps:
+  Windows by their login, macOS in the Keychain, Linux in the service of `org.freedesktop.secrets` (`host/sandbox/src/os_crypt.rs`). Where a Linux
+  system has no such service that key is a file of the profile that the person alone can read, and who copies the whole profile then has both. The
+  browser goes on without what it cannot open, says so, writes nothing beside it and leaves it as it is, until the person removes all.
+- A sealed record opens in its own file and at its own place alone. A whole file that is put back as it was earlier is not noticed.
+- A program that runs as the person can ask the system for that key as the browser does, and a script in a page of the site reads what the site keeps.
+  This is no wall against either. The history, the tabs of the last session and what the solver learned are not sealed yet.
 - A request whose cookies are not to be had does not leave (`host/cookies/src/cookie_store.rs`), and a site whose cookies end that process again and again
   has none until the next start.
 
