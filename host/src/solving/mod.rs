@@ -219,6 +219,8 @@ pub struct Page {
     pub is_anew: bool,
     /// See `fetch::Response::is_for_own_site`.
     pub is_for_own_site: bool,
+    /// See `visit::Document::is_unstored`.
+    pub is_unstored: bool,
     pub reached: Reached,
 }
 
@@ -402,6 +404,8 @@ pub type Root = (PageId, Document);
 struct Shown {
     /// None of one that a tab shows.
     around: Option<Around>,
+    /// See `Page::is_unstored`.
+    is_unstored: bool,
     /// The site of the outermost document of its tab.
     site: Site,
     /// The number of its window in its own renderer, and how large it was told that this is.
@@ -1336,6 +1340,7 @@ impl Solving {
         if let Some(id) = self.cluster(tab, page.document.origin()) {
             let shown = Shown {
                 around: None,
+                is_unstored: page.is_unstored,
                 site: page.top_level_site,
                 window: Navigable::OWN,
                 sizes: page.opens.window.clone(),
@@ -1434,6 +1439,7 @@ impl Solving {
         };
         let shown = Shown {
             around: None,
+            is_unstored: false,
             site: Site::of_origin(document.origin()),
             window,
             sizes: sizes.clone(),
@@ -1643,6 +1649,7 @@ impl Solving {
         let is_of_frame = around.is_some();
         let shown = Shown {
             around,
+            is_unstored: page.is_unstored,
             site: page.top_level_site.clone(),
             window: Navigable::OWN,
             sizes: page.opens.window.clone(),
@@ -2753,6 +2760,7 @@ impl Solving {
         if let Some(page) = self.cluster(place, document.record.origin()) {
             let shown = Shown {
                 around: Some(around),
+                is_unstored: document.is_unstored,
                 site: framed.top_level_site,
                 window: Navigable::OWN,
                 sizes,
@@ -2791,6 +2799,7 @@ impl Solving {
             length: document.length,
             is_anew: self.pages.get(&around.page).is_some_and(|of| of.is_anew),
             is_for_own_site: document.is_for_own_site,
+            is_unstored: document.is_unstored,
             reached: document.reached,
         };
         let nothing = page_view::first([0; 2]);
