@@ -92,16 +92,11 @@ const LESS: [i32; 2] = [120, 14];
 const LARGE: [i32; 2] = [170, 14];
 const CLOSE: [i32; 2] = [215, 14];
 
-fn found(title: &str) -> Window {
+pub fn holds(title: &str, waker: &Waker, heard: &mut Heard) {
     let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
     // SAFETY: a title that ends.
     let own = Window(unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) });
     assert!(!own.0.is_null(), "the window has its title");
-    own
-}
-
-pub fn holds(title: &str, waker: &Waker, heard: &mut Heard) {
-    let own = found(title);
 
     let first = own.stands();
     let [outer, inner] = first;
@@ -172,10 +167,4 @@ pub fn holds(title: &str, waker: &Waker, heard: &mut Heard) {
     let closes = |of: &&String| of.contains("Closes");
     let count = heard.all.iter().filter(closes).count();
     assert_eq!(count, 1, "and by that alone");
-}
-
-/// The middle of the inner area of the window of this title, on the screen.
-pub fn middle(title: &str) -> [i32; 2] {
-    let [_, [left, top, right, bottom]] = found(title).stands();
-    [(left + right) / 2, (top + bottom) / 2]
 }

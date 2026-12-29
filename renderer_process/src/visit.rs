@@ -982,7 +982,6 @@ fn happened(of: Happened) -> Option<Did> {
             }
         }
         Happened::DragIs { act, effect } => Did::DragIs { act, effect },
-        Happened::DropOpens(act) => Did::DropOpens { act },
         Happened::HadPing(number) => Did::HadPing { number },
         Happened::FrameSettled(number) => Did::FrameSettled { number },
         Happened::LeavesWheel(act) => Did::LeavesWheel { act },

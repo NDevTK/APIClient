@@ -5,15 +5,18 @@
 //! wayland-client and the protocols' declarations are the versions that winit has locked. A client of our own could not share that
 //! connection, whose reading libwayland parts among its queues. They go as the window's input becomes this crate's own, with winit's.
 //!
-//! What is dragged over a window comes to the same device, "wl_data_device: drag-and-drop", which winit leaves alone: see drop_forms.rs for the
-//! forms of it that are read.
+//! What is dragged over a window comes to the same device, "wl_data_device: drag-and-drop", which winit leaves alone: files are taken, by their list
+//! as `text/uri-list` (RFC 2483 §5), and nothing else.
 
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
@@ -37,8 +40,8 @@ use wayland_protocols::wp::primary_selection::zv1::client::{
 use super::{
     Contents, Done, MOST, MOST_CUSTOM, MOST_MARKUP, MOST_PICTURE, Markup, Picture, Selection, Stamp,
 };
-use crate::drag_over::{self, Carried, Does, Said, Tells, effect};
-use crate::drop_forms::{NAMES, wanted};
+use crate::files_over::{Does, Said};
+use crate::wayland::Tells;
 
 /// How long the program that holds a selection may send nothing before it is given up, as x11_selection.rs has it.
 const SILENCE: Duration = Duration::from_secs(5);
@@ -63,6 +66,7 @@ const TEXTS: [&str; 5] = [
 const HTML: &str = "text/html";
 const PNG: &str = "image/png";
 const CUSTOM: &str = "chromium/x-web-custom-data";
+const FILES: &str = "text/uri-list";
 
 /// What a selection has, as the program that has it names its forms.
 #[derive(Clone)]
@@ -71,9 +75,9 @@ enum Offer {
     Primary(primary_offer::ZwpPrimarySelectionOfferV1),
 }
 
-/// The forms of an offer, which come one by one, and what the program allows that has it dragged, as bits of `DndAction`.
+/// The forms of an offer, which come one by one.
 #[derive(Default)]
-struct Forms(Mutex<Vec<String>>, AtomicU32);
+struct Forms(Mutex<Vec<String>>);
 
 /// How many of them are kept: no program has so many.
 const FORMS: usize = 256;
@@ -136,40 +140,19 @@ struct State {
 
 struct Over {
     offer: wl_data_offer::WlDataOffer,
-    serial: u32,
     surface: usize,
-    /// The loop has it, as far as it could be read.
+    /// The loop has the files, or there are none that could be read.
     is_read: bool,
     falls: bool,
-    /// What the compositor heard that it does, of `effect`.
-    told: u32,
 }
 
 impl Over {
-    /// It fell, and the other program hears that it was taken, which is an error of the protocol where the compositor heard before that it is not.
+    /// It fell, and the other program hears that it was taken.
     fn is_through(&self, tells: &Tells) {
-        let (window, does) = (self.surface, Does::Falls);
-        tells(Said { window, does });
-        if self.told != 0 {
-            self.offer.finish();
-        }
+        let (surface, does) = (self.surface, Does::Falls);
+        tells(Said { surface, does });
+        self.offer.finish();
         self.offer.destroy();
-    }
-
-    /// "wl_data_offer: accept" and "set_actions".
-    fn answers(&mut self, does: u32) {
-        let action = match does {
-            effect::COPY => DndAction::Copy,
-            effect::MOVE => DndAction::Move,
-            _ => DndAction::None,
-        };
-        self.told = if action.is_empty() { 0 } else { does };
-        // Which form is named says nothing but that it is taken.
-        let form = self.offer.data::<Forms>();
-        let form = form.and_then(|forms| lock(&forms.0).first().cloned());
-        self.offer
-            .accept(self.serial, form.filter(|_| self.told != 0));
-        self.offer.set_actions(action, action);
     }
 }
 
@@ -396,58 +379,29 @@ impl Link {
         Some(found)
     }
 
-    /// Reads what is dragged over a window and tells the loop of it, in a thread of its own, since its program takes its time.
-    fn reads_over(&'static self, over: &wl_data_offer::WlDataOffer, surface: usize) {
+    /// Reads the files that are dragged over a window and tells the loop of them, in a thread of its own, since their program takes its time.
+    fn reads_files(&'static self, over: &wl_data_offer::WlDataOffer, surface: usize) {
+        let offer = Offer::Clipboard(over.clone());
         let over = over.clone();
         let of = move || {
-            let offer = Offer::Clipboard(over.clone());
-            let actions = over.data::<Forms>();
-            let actions = actions.map_or(0, |of| of.1.load(Ordering::Relaxed));
-            let mut carried = Carried::default();
-            for (action, its) in [
-                (DndAction::Copy, effect::COPY),
-                (DndAction::Move, effect::MOVE),
-            ] {
-                if actions & u32::from(action) != 0 {
-                    carried.allowed |= its;
-                }
-            }
-            for at in wanted(|at| offer.has(NAMES[at].0)) {
-                let (name, form) = NAMES[at];
-                match self.takes(&offer, name, form.most()) {
-                    Ok(Some(bytes)) => carried.takes(form, bytes),
-                    Ok(None) => {}
-                    Err(Silent) => break,
-                }
-            }
-            carried.is_whole();
+            let list = self.takes(&offer, FILES, MOST).ok().flatten();
+            let files = files(&list.unwrap_or_default());
             let mut state = lock(&self.state);
             let Some(own) = state.over.as_mut().filter(|own| own.offer == over) else {
                 return;
             };
             own.is_read = true;
-            let (window, does) = (surface, Does::Comes(carried));
-            (self.tells)(Said { window, does });
+            let does = Does::Comes(files);
+            (self.tells)(Said { surface, does });
             if own.falls
                 && let Some(own) = state.over.take()
             {
                 own.is_through(&self.tells);
             }
         };
-        let thread = std::thread::Builder::new().name("drops".to_owned());
-        // Where there is none, nothing is said of it.
+        let thread = std::thread::Builder::new().name("files over".to_owned());
+        // Where there is none, nothing is said of them.
         let _ = thread.spawn(of);
-    }
-
-    /// `drag_over::does` is another now.
-    pub fn is_answered(&self) {
-        let does = drag_over::does();
-        let mut state = lock(&self.state);
-        if let Some(over) = state.over.as_mut().filter(|of| !of.falls) {
-            over.answers(does);
-            // The connection has ended with the compositor, or takes it.
-            let _ = self.flush();
-        }
     }
 
     /// The bytes of a form, or none where they are more than that.
@@ -479,6 +433,30 @@ fn taken(mut from: UnixStream, most: usize) -> Result<Option<Vec<u8>>, Silent> {
             Err(_) => return Err(Silent),
         }
     }
+}
+
+/// The files of a `text/uri-list`, whose lines are addresses or begin with `#`. Those of this machine, by their paths.
+fn files(list: &[u8]) -> Vec<PathBuf> {
+    let lines = list.split(|byte| matches!(byte, b'\r' | b'\n'));
+    let paths = lines.filter_map(|line| {
+        let rest = line.strip_prefix(b"file://")?;
+        // A host stands before the path, or none.
+        let path = &rest[rest.iter().position(|byte| *byte == b'/')?..];
+        let mut bytes = Vec::with_capacity(path.len());
+        let mut all = path.iter();
+        while let Some(byte) = all.next() {
+            let hex = |at: usize| char::from(*all.as_slice().get(at)?).to_digit(16);
+            match (*byte, hex(0), hex(1)) {
+                (b'%', Some(high), Some(low)) => {
+                    bytes.push((high * 16 + low) as u8);
+                    all.nth(1);
+                }
+                _ => bytes.push(*byte),
+            }
+        }
+        (!bytes.contains(&0)).then(|| PathBuf::from(OsString::from_vec(bytes)))
+    });
+    paths.collect()
 }
 
 /// The names of what is offered.
@@ -665,41 +643,37 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for Listener {
                 y,
                 id: Some(offer),
             } => {
-                let Some(link) = link() else {
+                let has_files = Offer::Clipboard(offer.clone()).has(FILES);
+                let Some(link) = link().filter(|_| has_files) else {
+                    // Nothing else is taken, which a destroyed offer says.
                     return offer.destroy();
                 };
+                offer.accept(serial, Some(FILES.to_owned()));
+                offer.set_actions(DndAction::Copy, DndAction::Copy);
                 let surface = surface.id().as_ptr() as usize;
                 let (does, over) = (Does::Moves(x, y), offer.clone());
-                drag_over::begins();
-                (link.tells)(Said {
-                    window: surface,
-                    does,
-                });
-                let mut own = lock(&own.state);
-                let over_now = own.over.insert(Over {
+                (link.tells)(Said { surface, does });
+                lock(&own.state).over = Some(Over {
                     offer,
-                    serial,
                     surface,
                     is_read: false,
                     falls: false,
-                    told: 0,
                 });
-                over_now.answers(0);
-                drop(own);
-                link.reads_over(&over, surface);
+                link.reads_files(&over, surface);
             }
             wl_data_device::Event::Motion { x, y, .. } => {
                 if let (Some(over), Some(link)) = (&lock(&own.state).over, link()) {
-                    let (window, does) = (over.surface, Does::Moves(x, y));
-                    (link.tells)(Said { window, does });
+                    let does = Does::Moves(x, y);
+                    let surface = over.surface;
+                    (link.tells)(Said { surface, does });
                 }
             }
             wl_data_device::Event::Leave => {
                 // It leaves what it fell on too, which has it by then.
                 let over = lock(&own.state).over.take_if(|over| !over.falls);
                 if let (Some(over), Some(link)) = (over, link()) {
-                    let (window, does) = (over.surface, Does::Leaves);
-                    (link.tells)(Said { window, does });
+                    let (surface, does) = (over.surface, Does::Leaves);
+                    (link.tells)(Said { surface, does });
                     over.offer.destroy();
                 }
             }
@@ -730,12 +704,8 @@ impl Dispatch<wl_data_offer::WlDataOffer, Forms> for Listener {
         _: &Connection,
         _: &QueueHandle<Listener>,
     ) {
-        match event {
-            wl_data_offer::Event::Offer { mime_type } => forms.add(mime_type),
-            wl_data_offer::Event::SourceActions { source_actions } => {
-                forms.1.store(source_actions.into(), Ordering::Relaxed);
-            }
-            _ => {}
+        if let wl_data_offer::Event::Offer { mime_type } = event {
+            forms.add(mime_type);
         }
     }
 }
@@ -835,6 +805,13 @@ mod tests {
         assert_eq!(sends(b"abc", 3), Ok(Some(b"abc".to_vec())));
         assert_eq!(sends(b"", 3), Ok(Some(Vec::new())));
         assert_eq!(sends(b"abcd", 3), Ok(None));
+    }
+
+    #[test]
+    fn a_list_has_the_files_of_this_machine() {
+        let list = b"# from a manager\r\nfile:///a%20b/%c3%a9%2x\r\nhttp://a.test/c\r\nfile://localhost/d\r\nfile:///e%00\r\n";
+        let paths = ["/a b/\u{e9}%2x", "/d"].map(PathBuf::from);
+        assert_eq!(files(list), paths);
     }
 
     #[test]

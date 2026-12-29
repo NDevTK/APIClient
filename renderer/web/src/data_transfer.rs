@@ -334,7 +334,7 @@ fn is_text_of(store: &Store, mem: &Mem, entry: Value, kind: &str) -> bool {
 }
 
 /// The first address of a `text/uri-list`: RFC 2483 §5 The text/uri-list Internet Media Type.
-pub fn address(all: &str) -> &str {
+fn address(all: &str) -> &str {
     let mut lines = all.split('\n').map(str::trim);
     let is_one = |line: &&str| !line.starts_with('#') && Url::parse(line, None).is_some();
     lines.find(is_one).unwrap_or("")

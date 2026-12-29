@@ -50,8 +50,7 @@ pub use effect::MOVE as MOVES;
 record! {
     /// What the windows of a page have of a drag together.
     pub struct Drag = 185 {
-        /// Whether what the last act over the page came to is that the browser opens its link.
-        opens: u16,
+        gap: u16,
         press: u32,
         /// What the source allows, of a drag that comes over the page.
         allowed: u32,
@@ -73,8 +72,6 @@ record! {
         /// Of a drag that comes over the page, a `Row` of each type with its text, and of each file as `DataTransfer` has it.
         texts: Value,
         files: Value,
-        /// Markup of a link that came without one.
-        link: Value,
     }
 }
 
@@ -95,7 +92,6 @@ fn of_page(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Drag> {
     let of = mem.make::<Drag>(0).0;
     let own = mem.edit(of);
     (own.transfer, own.texts, own.files) = (Value::NULL, Value::NULL, Value::NULL);
-    own.link = Value::NULL;
     mem.edit(site).drag = of;
     of
 }
@@ -498,21 +494,9 @@ pub fn comes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, own: &Carried<'_>
     }
     let cells = List::default().extend(mem, cells);
     let files = Row::value(Row::of(mem, cells));
-    let link = of_link(own.texts).map_or(Value::NULL, |link| text::of_str(mem, &link));
     let of = of_page(interpreter, mem);
     let of = mem.edit(of);
-    of.link = link;
     (of.texts, of.files, of.allowed) = (texts, files, own.allowed);
-}
-
-/// Blink's CreateFragmentFromDragData: a link without markup is written by its address, and says the text that came with it.
-fn of_link(texts: &[[String; 2]]) -> Option<String> {
-    let of = |kind: &str| texts.iter().find(|of| of[0] == kind && !of[1].is_empty());
-    let address = of("text/uri-list").filter(|_| of("text/html").is_none())?;
-    let address = data_transfer::address(&address[1]);
-    let said = of("text/plain").map_or(address, |of| &of[1][..]);
-    let [to, said] = [address, said].map(context_menu::quoted);
-    (!address.is_empty()).then(|| format!("<a href=\"{to}\">{said}</a>"))
 }
 
 /// The pairs that a `Row` of the drag has.
@@ -526,16 +510,14 @@ fn pairs(mem: &Mem, row: Value) -> Vec<[Value; 2]> {
 
 /// The text and the markup of what is dropped, each null where there is none.
 pub fn forms(interpreter: &Interpreter<'_>, mem: &Mem) -> [Value; 2] {
-    let (texts, link) =
-        found(interpreter, mem).map_or((Value::NULL, Value::NULL), |of| (of.texts, of.link));
+    let texts = found(interpreter, mem).map_or(Value::NULL, |of| of.texts);
     let texts = pairs(mem, texts);
     let of = |kind: &str| {
         let kind = Value::name(interpreter.store.name(kind).0);
         let found = texts.iter().find(|[own, _]| *own == kind);
         found.map_or(Value::NULL, |[_, own]| *own)
     };
-    let [text, html] = ["text/plain", "text/html"].map(of);
-    [text, if html == Value::NULL { link } else { html }]
+    ["text/plain", "text/html"].map(of)
 }
 
 /// The DataTransfer of an event at what the drag is over.
@@ -622,11 +604,6 @@ pub fn over(s: &mut Step<'_, '_>) -> Next {
             }
             match (old, new) {
                 (None, None) => done(s),
-                (_, Some(_)) if act.act == Act::Drop && opens(s) => {
-                    // No document hears of the drop, as in Chrome 159.
-                    happened(s.interpreter, s.mem, || Happened::DropOpens(act.number));
-                    done(s)
-                }
                 (_, Some(new)) if act.act == Act::Drop => match inside(s, Some(new)) {
                     Some(realm) => {
                         let at = need!(at_in(s, new, act.at));
@@ -735,8 +712,6 @@ pub fn over(s: &mut Step<'_, '_>) -> Next {
             tells(s, ("dragover", new), &act, given, [GOT, DONE as usize])
         }
         DONE => {
-            let page = of_page(s.interpreter, s.mem);
-            s.mem.edit(page).opens = 0;
             if !takes(s, [GOT, DATA, EFFECT]) {
                 let new = own(s, NEW).expect("it is over something");
                 let by_itself = need!(by_itself(s, new, &act));
@@ -765,14 +740,6 @@ pub fn over(s: &mut Step<'_, '_>) -> Next {
                 let files = blob::list(s.interpreter, s.mem, &files);
                 let given = [Value::object(new), files];
                 return s.run(web(s.interpreter.store).files_chosen, given, GOT, ENDS);
-            }
-            let [text, html] = forms(s.interpreter, s.mem);
-            let is_field = typing::is_open(states, new);
-            let is_none = text == Value::NULL && (is_field || html == Value::NULL);
-            // A page that took the drag and leaves what falls to the browser, or a field that has no use for a link.
-            if written(s, new).is_none() || is_none && has_link(s.interpreter, s.mem) {
-                happened(s.interpreter, s.mem, || Happened::DropOpens(act.number));
-                return done(s);
             }
             if forms(s.interpreter, s.mem) == [Value::NULL; 2] {
                 return done(s);
@@ -826,20 +793,7 @@ fn written(s: &Step<'_, '_>, at: Ref<Node>) -> Option<Ref<Node>> {
     }
 }
 
-/// Whether the browser opens it where it falls now, which the last act over the page came to.
-fn opens(s: &Step<'_, '_>) -> bool {
-    found(s.interpreter, s.mem).is_some_and(|of| of.opens != 0)
-}
-
-/// Whether what is dragged has an address.
-fn has_link(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
-    let kind = Value::name(interpreter.store.name("text/uri-list").0);
-    let texts = found(interpreter, mem).map_or(Value::NULL, |of| of.texts);
-    pairs(mem, texts).iter().any(|[own, _]| *own == kind)
-}
-
-/// DragController::TryDocumentDrag and `OperationForLoad`: what the browser does with a drag that no listener took. A link that another page or program
-/// had opens in a tab of its own, wherever nothing is written in. Files go to a field for them, where it takes so many. A
+/// DragController::TryDocumentDrag: what the browser does with a drag that no listener took. Files go to a field for them, where it takes so many. A
 /// text goes into what is written in, and one that is dragged from what is written in the same document goes from there, but where Control is down; on
 /// the text itself it does nothing. Files are taken there too, and nothing comes of them.
 ///
@@ -864,18 +818,8 @@ fn by_itself(s: &mut Step<'_, '_>, at: Ref<Node>, act: &Pointer) -> Early<u32> {
             effect::NONE
         });
     }
-    if texts + files == 0 {
+    if texts + files == 0 || written(s, at).is_none() {
         return Ok(effect::NONE);
-    }
-    if written(s, at).is_none() {
-        let is_link = !is_own && has_link(s.interpreter, s.mem);
-        let own = of_page(s.interpreter, s.mem);
-        s.mem.edit(own).opens = is_link.into();
-        return Ok(if is_link {
-            effect::COPY & allowed
-        } else {
-            effect::NONE
-        });
     }
     let source = own.source.some().filter(|_| is_own);
     let is_text = source.is_some() && own.of == Of::Text as u32;
@@ -977,7 +921,6 @@ pub fn ended(s: &mut Step<'_, '_>) -> Next {
     own.press = NOTHING;
     (own.source, own.scrolls) = (Ref::NONE, Ref::NONE);
     (own.transfer, own.texts, own.files) = (Value::NULL, Value::NULL, Value::NULL);
-    own.link = Value::NULL;
     Next::Return(Value::UNDEFINED)
 }
 

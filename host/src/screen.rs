@@ -253,12 +253,6 @@ impl Parts {
         toolbar::tab_at(width, self.scale, x, count)
     }
 
-    /// See `toolbar::drop_at`.
-    pub fn drop_at(self, x: f64, count: usize) -> (usize, bool) {
-        let buttons = toolbar::buttons(self.frame, self.scale);
-        toolbar::drop_at(self.width.saturating_sub(buttons), self.scale, x, count)
-    }
-
     /// The page's area.
     pub fn page(self, is_panel_open: bool) -> Place {
         Place {

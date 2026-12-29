@@ -2,11 +2,10 @@
 
 use wayland_client::Connection;
 
-use super::wayland_selection as wayland;
-pub use super::wayland_selection::link;
+use super::wayland_selection::{self as wayland, link};
 use super::x11_selection as x11;
 use super::{Contents, Done, Selection, Stamp};
-use crate::drag_over::Tells;
+use crate::wayland::Tells;
 
 /// The windows have this connection to a Wayland compositor.
 pub fn follow(connection: Connection, tells: Tells) {

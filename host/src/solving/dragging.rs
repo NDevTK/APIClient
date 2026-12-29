@@ -4,37 +4,22 @@
 //!
 //! As in Chrome 159 a drag that begins in a page goes to no document of another origin in the same tab: `DragSecurityInfo::IsValidDragTarget`.
 //!
-//! What the person drags out of another program comes over any document that the pointer is over, by the same rule: that hears the types while it is
-//! over it, and has the texts and the files themselves once they are let go there. No record of the solver has any of it.
+//! Files that the person drags out of another program come over any document that the pointer is over. Of those it hears the media types while they are
+//! over it, and has the files themselves once they are let go there, and no others.
 //!
-//! Residual. Not covered: a drag to another program. The next diff builds: the source's side of the system's drags in `host/window`, which goes on where
-//! the pointer leaves this program's windows. Absence shows as: a link of a page that cannot be dropped on the desktop.
+//! Residual. Not covered: a drag to another program, and a text or a link from one. The next diff builds: the system's own drags in `host/window` in
+//! place of winit's, which knows files alone. Absence shows as: a link of a page that cannot be dropped on the desktop.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use apiclient_messages::visit::{
-    Act, CLIPBOARD, DragText, Dragged, Input, Keys, Place, Pointer, Stores, effect,
-};
-use apiclient_messages::{List, Str, custom_data};
-use apiclient_window::Carried;
-use url::Url;
+use apiclient_messages::visit::{Act, Dragged, Input, Keys, Place, Pointer, Stores, effect};
+use apiclient_messages::{List, Str};
 
 use super::pointing::Space;
 use super::{PageId, Root, Solving};
 use crate::download_name::kind_of;
-use crate::site::Site;
-
-/// The window has the same numbers.
-const _: () = {
-    use apiclient_window::effect as window;
-    assert!(
-        effect::COPY == window::COPY
-            && effect::LINK == window::LINK
-            && effect::MOVE == window::MOVE
-    );
-};
 
 /// How often a drag that stands still is told again: OLE's DD_DEFDRAGINTERVAL on Windows, and elsewhere kRepeatMouseMoveTimeout of Chromium's
 /// x11_drag_drop_client, where the person's system has no such.
@@ -62,7 +47,7 @@ struct Source {
 }
 
 pub struct Drag {
-    /// None of what comes from another program.
+    /// None of files that come from another program.
     source: Option<Source>,
     data: Dragged,
     files: Vec<PathBuf>,
@@ -96,92 +81,6 @@ pub struct Given {
     data: Dragged,
     pointer: Pointer,
     at: [f64; 2],
-    /// The document that it came from, if it was one.
-    source: Option<Root>,
-}
-
-/// A link that fell on a document.
-pub struct Fell {
-    over: Root,
-    act: u32,
-    list: Str<CLIPBOARD>,
-    /// The site that it was dragged from. None: another program.
-    pub from: Option<Site>,
-}
-
-impl Fell {
-    pub fn address(&self) -> Option<Url> {
-        first(&self.list)
-    }
-}
-
-/// What the browser itself takes of a drag.
-pub enum Taken {
-    /// An address of a server.
-    Link(Url),
-    Text(String),
-}
-
-pub struct ForBrowser {
-    pub taken: Taken,
-    /// Of `effect`.
-    pub does: u32,
-    /// The document that it was dragged from. None: another program.
-    pub source: Option<Root>,
-}
-
-/// The first address of a list, if a server has it.
-pub fn first(list: &str) -> Option<Url> {
-    let line = list
-        .lines()
-        .find(|line| !line.is_empty() && !line.starts_with('#'))?;
-    Url::parse(line, None).filter(|url| matches!(url.scheme(), "http" | "https"))
-}
-
-/// An address as a page may have it, where Chrome's `ChildProcessSecurityPolicyImpl::CanRequestURL` lets it know the like.
-fn link(address: &str) -> Option<String> {
-    let of = Url::parse(address, None)?;
-    let is_kept = matches!(
-        of.scheme(),
-        "about" | "chrome" | "file" | "javascript" | "view-source"
-    );
-    let address = of.as_str().to_owned();
-    Some(match is_kept && address != "about:blank" {
-        true => "about:blank#blocked".to_owned(),
-        false => address,
-    })
-}
-
-/// What another program has the person drag, as a page has it.
-fn data(of: &Carried) -> Dragged {
-    let custom = of.contents.custom.as_deref().and_then(custom_data::read);
-    let custom = custom.unwrap_or_default().into_iter().map(|pair| {
-        let [kind, text] = pair.map(|units| String::from_utf16_lossy(&units));
-        (kind, Some(text))
-    });
-    let html = of.contents.html.as_ref().map(|html| html.text.clone());
-    let texts = [
-        ("text/plain", of.contents.text.clone()),
-        ("text/uri-list", of.address.as_deref().and_then(link)),
-        ("text/html", html),
-    ];
-    let texts = texts.map(|(kind, text)| (kind.to_owned(), text));
-    let texts = texts.into_iter().chain(custom).filter_map(|(kind, text)| {
-        Some(DragText {
-            kind: Str::new(kind)?,
-            text: Str::new(text?)?,
-        })
-    });
-    let kinds = of.files.iter().map(|file| {
-        let name = file.file_name().unwrap_or_default().to_string_lossy();
-        Str::cut(kind_of(&name))
-    });
-    Dragged {
-        texts: List::new(texts.take(64).collect()).expect("no more than those"),
-        files: List::new(kinds.collect()).expect("so many were left"),
-        allowed: of.allowed & effect::EVERY,
-        is_dropped: false,
-    }
 }
 
 /// The data without what they are.
@@ -236,24 +135,6 @@ impl Drag {
         self.effect
     }
 
-    /// The first address of a `text/uri-list` (RFC 2483 §5 The text/uri-list Internet Media Type), or else the text, and the document that it
-    /// came from. None where neither is there, or its source lets nobody have a copy of it.
-    pub fn for_browser(&self) -> Option<ForBrowser> {
-        let texts = self.data.texts.iter();
-        let of = |kind: &str| Some(texts.clone().find(|of| of.kind[..] == *kind)?.text.clone());
-        let link = of("text/uri-list").and_then(|list| first(&list));
-        let text = || of("text/plain").filter(|text| !text.trim().is_empty());
-        let taken = link
-            .map(Taken::Link)
-            .or_else(|| Some(Taken::Text(text()?.to_string())))?;
-        let mut both = [effect::COPY, effect::LINK].into_iter();
-        Some(ForBrowser {
-            taken,
-            does: both.find(|of| self.data.allowed & of != 0)?,
-            source: self.root(),
-        })
-    }
-
     /// The document of the tab before the person.
     pub fn tab(&self) -> Root {
         self.tab
@@ -291,18 +172,27 @@ impl Solving {
         Some(corner)
     }
 
-    /// The person has this over a tab, from another program, or nothing any more.
-    pub fn carries(&mut self, tab: Root, of: Option<Carried>) {
+    /// The person has these files of theirs over a tab, from another program, or none any more.
+    pub fn carries(&mut self, tab: Root, mut files: Vec<PathBuf>) {
         let is_other = self.drag.as_ref().is_some_and(|drag| drag.source.is_some());
         if is_other {
             return;
         }
         self.drag_ends();
-        let Some(mut of) = of else {
+        if files.is_empty() {
             return;
+        }
+        files.truncate(4096);
+        let kinds = files.iter().map(|file| {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            Str::cut(kind_of(&name))
+        });
+        let data = Dragged {
+            texts: List::new(Vec::new()).expect("none"),
+            files: List::new(kinds.collect()).expect("so many were left"),
+            allowed: effect::EVERY,
+            is_dropped: false,
         };
-        of.files.truncate(4096);
-        let data = data(&of);
         let keys = self
             .last_pointer
             .as_ref()
@@ -316,10 +206,10 @@ impl Solving {
             buttons: 1,
             keys: keys.unwrap_or(NO_KEYS),
         };
-        self.drag = Some(Drag::of(None, (data, of.files), (tab, at)));
+        self.drag = Some(Drag::of(None, (data, files), (tab, at)));
     }
 
-    /// The person let go of it.
+    /// The person let go of the files.
     pub fn lets_fall(&mut self) {
         let Some(drag) = self.drag.as_mut().filter(|drag| drag.source.is_none()) else {
             return;
@@ -327,25 +217,6 @@ impl Solving {
         drag.dropped = Some(Instant::now());
         if drag.asked.is_none() {
             self.drops();
-        }
-    }
-
-    /// Another tab is before the person, over which another program goes on to drag.
-    pub fn drag_follows(&mut self, tab: Root) {
-        if let Some(drag) = self.drag.as_mut().filter(|drag| !drag.is_own()) {
-            (drag.tab, drag.at.at) = (tab, NOWHERE);
-        }
-    }
-
-    /// The browser itself took what was dragged: its source hears what became of it, and no page of the rest.
-    pub fn is_taken(&mut self) {
-        if let Some(mut drag) = self.drag.take() {
-            let does = drag.for_browser().map_or(0, |of| of.does);
-            if let Some(over) = drag.over {
-                self.leaves(over, &drag.at);
-            }
-            drag.effect = does;
-            self.is_dragged(drag);
         }
     }
 
@@ -610,7 +481,6 @@ impl Solving {
                     data,
                     pointer,
                     at: drag.there,
-                    source: drag.root(),
                 });
                 if drag.files.is_empty() {
                     let given = self.falls.take().expect("just made");
@@ -628,22 +498,8 @@ impl Solving {
 
     /// The document has its files, if there are any, and what the person let go falls on it.
     pub fn falls_on(&mut self, given: Given) {
-        let mut texts = given.data.texts.iter();
-        let link = texts.find(|of| &of.kind[..] == "text/uri-list");
-        let link = link.map(|of| of.text.clone());
         self.has_drag(given.root, given.data);
-        let act = self.acts(given.root, Act::Drop, &given.pointer, given.at);
-        self.fell = act.zip(link).map(|(act, list)| Fell {
-            over: given.root,
-            act,
-            list,
-            from: given.source.and_then(|(page, _)| self.own_site(page)),
-        });
-    }
-
-    /// The document has no use for the link that fell on it by this act: what that is, by what was dragged and not by what the document says. Once.
-    pub fn opens_fallen(&mut self, root: Root, act: u32) -> Option<Fell> {
-        self.fell.take_if(|of| (of.over, of.act) == (root, act))
+        self.acts(given.root, Act::Drop, &given.pointer, given.at);
     }
 
     /// The source hears that the drag is over, and what is under the pointer hears of that again.
