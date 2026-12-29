@@ -3439,6 +3439,7 @@ impl Session {
             Some(history_page::Asked::Turns) => {}
             Some(history_page::Asked::Clears) => {
                 self.visited.clears();
+                self.zone.strict.clears();
                 self.kept.forgets_last();
                 self.sites.clears();
                 self.solving.forget_caches();

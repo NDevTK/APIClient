@@ -42,6 +42,7 @@ use apiclient_zone::egress_policy::{
 use apiclient_zone::egress_url::{NoAddress, origin_serialization, widenable};
 use apiclient_zone::observed;
 use apiclient_zone::orb;
+use apiclient_zone::strict_transport::StrictTransport;
 use apiclient_zone::subresource_integrity::Integrity;
 
 use crate::answer_record::AnswerRecord;
@@ -54,6 +55,7 @@ use crate::opener_policy::{self, SentOn};
 use crate::site::{self, Site};
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Partition, Place, Retrieval, Source, Uri};
+use csp::mixed_content::{self, Mixed};
 use csp::permissions::Policy as Permissions;
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
@@ -80,6 +82,8 @@ pub struct DocumentRecord {
     pub embedder: embedder_policy::Policy,
     /// HTML §8.1.3.6 "secure context": its origin and those of all documents around it are potentially trustworthy.
     pub is_secure: bool,
+    /// Mixed Content §4.3 "Does settings prohibit mixed security contexts?": it came by `https:`, or a document around it did.
+    pub prohibits_mixed: bool,
     pub permissions: Arc<Permissions>,
 }
 
@@ -185,6 +189,8 @@ pub struct FetchRequest {
     pub guards: Arc<[(bool, csp::Guard)]>,
     /// Fetch §2.2.5's keepalive: the person's world's request goes on after its fetch group ended.
     pub keepalive: bool,
+    /// Mixed Content §4.1: a picture, a sound or a video, but one of a source set.
+    pub is_upgradeable: bool,
 }
 
 /// A reply: the final response, its URL list, its filtered type and computed MIME type.
@@ -233,6 +239,8 @@ pub enum Outcome {
     },
     /// A navigation that another site begins, to one that the person isolated: nothing was sent there.
     Walled(Box<Stopped>),
+    /// The document of a frame that `mixed_content` blocks: Chrome 159 leaves the one there that was, as if there were no navigation.
+    Mixed,
     /// A network error, since an address behind a redirect did not match these of the request's guards, of which one is enforced.
     Forbidden(Vec<u32>),
     Response(Response),
@@ -260,9 +268,15 @@ pub struct Paused {
 #[derive(Clone, Debug)]
 pub enum Stop {
     Declined(String),
-    NetworkError { why: String },
-    Lost { why: String },
+    NetworkError {
+        why: String,
+    },
+    Lost {
+        why: String,
+    },
     Walled(Box<Stopped>),
+    /// Of a frame.
+    Mixed,
 }
 
 impl Stop {
@@ -272,7 +286,17 @@ impl Stop {
             Stop::NetworkError { why } => Outcome::NetworkError { why },
             Stop::Lost { why } => Outcome::Lost { why },
             Stop::Walled(of) => Outcome::Walled(of),
+            Stop::Mixed => Outcome::Mixed,
         }
+    }
+}
+
+/// Mixed Content §4.4: what becomes of a hop to this address. The person's own send goes where they saw that it does, and so does a tab.
+fn mixed(r: &FetchRequest, current: &Url) -> Mixed {
+    let is_prohibited = r.client.as_ref().is_some_and(|of| of.prohibits_mixed);
+    match is_prohibited && r.destination != Destination::Document && r.asker != Asker::PersonSend {
+        true => mixed_content::becomes(current, r.is_upgradeable),
+        false => Mixed::Goes,
     }
 }
 
@@ -809,6 +833,8 @@ struct Fetch {
     doc: DocRecord,
     navigation: bool,
     url_list: Vec<Url>,
+    /// Which of these the browser went to by itself from the one before, as `strict` has it. Nobody led there.
+    secured: Vec<usize>,
     method: String,
     body: Option<Vec<u8>>,
     body_class: Body,
@@ -867,6 +893,24 @@ impl Fetch {
         is_forbidden
     }
 
+    /// Fetch §4.1 Main fetch: the use-CORS-preflight flag, or a method that is not CORS-safelisted or a CORS-unsafe request-header name. The unsafe-request
+    /// flag, which has the standard look at these, is one that only what asks with neither lacks: `solving::shapes`. The person's send is the one
+    /// request they were shown, so it asks no permission first.
+    fn is_unsafe(&self) -> bool {
+        let pairs = self.page.iter().map(|h| (h.0.clone(), h.1.clone()));
+        self.r.asker != Asker::PersonSend
+            && (self.r.use_cors_preflight
+                || !safelisted_method(&self.method)
+                || has_unsafe_request_header(&pairs.collect::<Vec<_>>()))
+    }
+
+    /// The addresses that somebody led to, each in the place of the one that `strict` has it go to.
+    fn led(&self) -> Vec<Url> {
+        let all = self.url_list.iter().enumerate();
+        let all = all.filter(|(place, _)| !self.secured.contains(&(place + 1)));
+        all.map(|(_, url)| url.clone()).collect()
+    }
+
     /// `r`, whose URL is `first`, before its first hop.
     fn new(r: FetchRequest, top_level: Option<Site>, first: Url) -> Fetch {
         let navigation = r.destination.is_navigation();
@@ -888,6 +932,7 @@ impl Fetch {
             doc,
             navigation,
             url_list: vec![first],
+            secured: Vec::new(),
             method: r.method.clone(),
             body: r.body.clone(),
             body_class: r.body_class,
@@ -1085,6 +1130,8 @@ pub struct ZoneFetch {
     grants: GrantStore,
     pub jar: Jar,
     pub isolation: Isolation,
+    /// The hosts that are asked by `https:` alone.
+    pub strict: StrictTransport,
     cache: HttpCache,
     /// Fetch §4.9 CORS-preflight cache, the observed world's.
     preflights: PreflightCache,
@@ -1138,6 +1185,7 @@ impl ZoneFetch {
             grants,
             jar: Jar::new(),
             isolation: Isolation::default(),
+            strict: StrictTransport::default(),
             opaque: 0,
             cache: HttpCache::new(platform::machine_memory()),
             preflights: PreflightCache::new(),
@@ -1298,10 +1346,14 @@ impl ZoneFetch {
     }
 
     fn previewed(&mut self, mut f: Fetch) -> Result<Preview, String> {
+        let outcome = self.secures(&mut f);
+        debug_assert!(outcome.is_none(), "the person's send goes on by itself");
         let (hop, preflight) = self.hop_facts(&mut f).map_err(|s| match s {
             Stop::Declined(t) => t,
             Stop::NetworkError { why } | Stop::Lost { why } => why,
-            Stop::Walled(_) => unreachable!("the person's send is no navigation"),
+            Stop::Walled(_) | Stop::Mixed => {
+                unreachable!("the person's send is no navigation")
+            }
         })?;
         debug_assert!(preflight.is_none(), "the person's send asks a preflight");
         if let Some(refusal) = &hop.refusal {
@@ -2332,6 +2384,10 @@ impl ZoneFetch {
             .fetches
             .remove(&id)
             .expect("a hop begins on a fetch being made");
+        if let Some(outcome) = self.secures(&mut f) {
+            self.finished.push_back((id, outcome));
+            return;
+        }
         match self.hop_facts(&mut f) {
             Err(s) => {
                 let outcome = s.outcome();
@@ -2346,6 +2402,64 @@ impl ZoneFetch {
                 }
             }
         }
+    }
+
+    /// RFC 6797 §8.3 "URI Loading and Port Mapping", by a redirect of the browser's own before anything is asked, as net::URLRequestHttpJob::Create has
+    /// it: the page sees one that no server sent. What `mixed_content` blocks or has go by `https:` is no such. An outcome is that of who follows none.
+    fn secures(&mut self, f: &mut Fetch) -> Option<Outcome> {
+        let current = f.url_list.last().expect("it is never empty");
+        if mixed(&f.r, current) != Mixed::Goes {
+            return None;
+        }
+        let to = self.strict.secures(current, now().unsigned_abs())?;
+        // Fetch §4.7 "CORS-preflight fetch" goes to no other address.
+        if f.r.mode == Mode::Cors && origin_of_url(current) != f.request_origin && f.is_unsafe() {
+            return Some(Outcome::NetworkError {
+                why: format!("the question whether {current} may be asked would be led elsewhere"),
+            });
+        }
+        let is_asked = f.r.asks_redirects && !f.is_websocket() && f.r.asker != Asker::PersonSend;
+        let response = is_asked.then(|| {
+            let header = |name: &str, value: &str| Header {
+                name: name.as_bytes().to_vec(),
+                value: value.as_bytes().to_vec(),
+            };
+            Response {
+                status: 307,
+                status_text: b"Internal Redirect".to_vec(),
+                headers: vec![
+                    header("Location", to.as_str()),
+                    header("Non-Authoritative-Reason", "HSTS"),
+                ],
+                is_posted: false,
+                is_for_own_site: false,
+                url_list: f.url_list.iter().map(Url::to_string).collect(),
+                sent_on: Box::default(),
+                came_back: None,
+                body: Vec::new(),
+                stream: None,
+                tainting: f.tainting.word(),
+                computed_type: String::new(),
+                referrer: None,
+                violates: Box::default(),
+                timing: f.timing.clone(),
+                length: 0,
+            }
+        });
+        let target = to.to_string();
+        f.secured.push(f.url_list.len());
+        f.url_list.push(to);
+        f.timing.redirects();
+        if let Some(response) = response {
+            return Some(Outcome::Redirect(Box::new(Paused {
+                f: f.clone(),
+                target,
+                resumable: true,
+                response,
+            })));
+        }
+        f.is_forbidden()
+            .then(|| Outcome::Forbidden(std::mem::take(&mut f.violates)))
     }
 
     /// Fetch §4.6 HTTP-network-or-cache fetch of the hop's actual request.
@@ -2372,8 +2486,9 @@ impl ZoneFetch {
     /// there from where the site itself led may be.
     fn walls(&mut self, f: &mut Fetch, current: &Url) -> Option<Stopped> {
         let r = &f.r;
-        if let Some(of) = r.travels.as_ref().filter(|_| f.url_list.len() > 1) {
-            self.isolation.is_sent_on(of, &f.url_list);
+        let led = f.led();
+        if let Some(of) = r.travels.as_ref().filter(|_| led.len() > 1) {
+            self.isolation.is_sent_on(of, &led);
         }
         let is_isolated =
             site::host(current).is_some() && self.isolation.has(&Site::of_url(current));
@@ -2386,17 +2501,17 @@ impl ZoneFetch {
                 .map(|of| Site::of_origin(of.origin()))
                 .collect()
         };
-        let way = match f.url_list.len() {
+        let way = match led.len() {
             0 | 1 if r.asker == Asker::PersonSend => Way::default(),
             0 | 1 if r.way.is_empty() => client(),
             0 | 1 => r.way.clone(),
-            count => [Site::of_url(&f.url_list[count - 2])].into(),
+            count => [Site::of_url(&led[count - 2])].into(),
         };
         let stopped = self.isolation.stops(&way, current);
         let around = r.around.iter().map(Site::of_origin);
         let stopped =
             stopped.or_else(|| { around }.find_map(|by| self.isolation.stops(&[by], current)))?;
-        let index = f.url_list.len() - 1;
+        let index = led.len() - 1;
         let place = Some(u8::try_from(index).expect("no request is sent on so often"));
         if f.came_back == place {
             return None;
@@ -2423,6 +2538,20 @@ impl ZoneFetch {
             .last()
             .expect("a request's URL list is never empty")
             .clone();
+        let current = match mixed(&f.r, &current) {
+            Mixed::Goes => current,
+            Mixed::Upgraded => {
+                let to = f.url_list.last_mut().expect("just seen");
+                to.set_protocol("https");
+                to.clone()
+            }
+            Mixed::Blocked if f.r.destination.is_navigation() => return Err(Stop::Mixed),
+            Mixed::Blocked => {
+                return Err(Stop::NetworkError {
+                    why: format!("{current} is mixed content"),
+                });
+            }
+        };
         if let Some(of) = self.walls(f, &current) {
             let (by, to) = (of.by.key(), of.to.as_str());
             let destination = f.r.destination;
@@ -2459,13 +2588,7 @@ impl ZoneFetch {
         } else if r.mode == Mode::NoCors {
             Tainting::Opaque
         } else {
-            // Fetch §4.1 Main fetch: the use-CORS-preflight flag, or a method that is not CORS-safelisted or a CORS-unsafe request-header name. The
-            // unsafe-request flag, which has the standard look at these, is one that only what asks with neither lacks: `solving::shapes`.
-            // The person's send is the one request they were shown, so it asks no permission first.
-            preflight = r.asker != Asker::PersonSend
-                && (r.use_cors_preflight
-                    || !safelisted_method(&f.method)
-                    || has_unsafe_request_header(&pairs));
+            preflight = f.is_unsafe();
             Tainting::Cors
         };
         // Fetch §3.7: "cross-origin-embedder-policy allows credentials".
@@ -2751,6 +2874,13 @@ impl ZoneFetch {
         // The bytes of one that was validated are the HTTP cache's.
         let sent = network.as_ref().filter(|sent| sent.status == reply.status);
         let length = sent.map_or(reply.body.len() as u64, |sent| sent.encoded_length);
+        let sent = network.iter().flat_map(|sent| &sent.headers);
+        let mut stated =
+            sent.filter(|of| of.name.eq_ignore_ascii_case(b"strict-transport-security"));
+        if let Some(stated) = stated.next() {
+            let now = now().unsigned_abs();
+            self.strict.states(&h.current, &stated.value, now);
+        }
         // Fetch §4.7 HTTP-network fetch: a request that included credentials stores the reply's cookies.
         if let (true, Some(reply)) = (h.include_credentials, &network) {
             for c in reply
@@ -3230,6 +3360,7 @@ pub(crate) mod tests {
             sandbox: Flags::NONE,
             embedder: embedder_policy::Policy::UnsafeNone,
             is_secure: true,
+            prohibits_mixed: true,
             permissions: Arc::default(),
         });
         p.f = Fetch::new(r, Some(site("https://a.test")), p.f.url_list[0].clone());
@@ -3338,6 +3469,7 @@ pub(crate) mod tests {
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
+                prohibits_mixed: true,
                 permissions: Arc::default(),
             });
             f.request_origin = origin_of_url(&seen);
@@ -3372,6 +3504,7 @@ pub(crate) mod tests {
             sandbox: Flags::NONE,
             embedder: embedder_policy::Policy::UnsafeNone,
             is_secure: true,
+            prohibits_mixed: true,
             permissions: Arc::default(),
         });
         f.request_origin = origin_of_url(&seen);
@@ -3541,6 +3674,7 @@ pub(crate) mod tests {
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
+                prohibits_mixed: true,
                 permissions: Arc::default(),
             });
             z.preview(r, site(of)).expect("it would leave")
