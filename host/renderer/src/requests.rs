@@ -111,7 +111,7 @@ impl Asking {
                 }
                 _ => !is_frames,
             }
-            && (!is_frames || client == Client::Itself)
+            && (!is_frames || matches!(client, Client::Itself | Client::Frame))
             && (destination == Destination::Socket) == (mode == Mode::WebSocket)
             && match destination {
                 Destination::None | Destination::Serves => true,
