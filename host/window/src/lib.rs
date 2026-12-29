@@ -173,6 +173,12 @@ pub enum Input {
     Files(Vec<std::path::PathBuf>),
     /// They let go of them where the pointer is.
     Falls,
+    /// The person leaves the machine, whose screen locks or which goes to sleep.
+    ///
+    /// Residual. Not covered: Linux and macOS, and a sleep that begins before this was heard. The next diff builds: `Lock` and `PrepareForSleep` of
+    /// logind over the system's bus, with its delay for the second, and NSWorkspace's notes. Absence shows as: a site behind a password that is open
+    /// still behind a lid that was closed there.
+    Away,
 }
 
 /// A key the person pressed or released, in the terms UI Events §3.5.1 Interface KeyboardEvent states it.
