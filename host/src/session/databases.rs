@@ -2,6 +2,7 @@
 
 use apiclient_messages::List;
 use apiclient_messages::databases::{Does, Done, Units};
+use apiclient_messages::own::Weighs;
 use apiclient_messages::visit::Stores;
 
 use super::Session;
@@ -15,12 +16,22 @@ pub(super) enum OnDisk {
     /// What the database of this storage key has, by whom it is owed, and the number of the turn, which is 0 for a path that no other page hears of.
     Reads(String, Units, u32, Owed),
     Keeps(String, Commits<PageId, Owed>),
+    /// What all that the key has weighs.
+    Weighs(Owed),
 }
 
 /// Those of each storage key that a page has something to do with.
 pub(super) type All = std::collections::HashMap<String, Databases<PageId, Owed>>;
 
 impl Session {
+    pub(super) fn asks_weight(&mut self, owed: Owed, key: Option<String>) {
+        let Some(key) = key else {
+            return self.solving.weighed(owed, &Weighs::NOTHING);
+        };
+        let number = self.sites.weighs(key);
+        self.on_disk.insert(number, OnDisk::Weighs(owed));
+    }
+
     pub(super) fn asks_database(&mut self, owed: Owed, key: Option<String>, does: Does) {
         let Some(key) = key else {
             return self.solving.databases_did(owed, &Done::Apart);
@@ -83,6 +94,7 @@ impl Session {
                 let done = List::new(all).map_or(Done::Apart, |all| Done::Lists { all });
                 self.solving.databases_did(owed, &done);
             }
+            (OnDisk::Weighs(owed), Answer::Weighs(_, of)) => self.solving.weighed(owed, &of),
             (OnDisk::Reads(_, _, 0, owed), Answer::Database(_, found)) => {
                 let done = Done::Turn { turn: 0, found };
                 self.solving.databases_did(owed, &done);
