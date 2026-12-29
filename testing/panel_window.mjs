@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { killsLate } from './host_session.mjs';
 
-export const BLUE = 0x1a73e8, FIELD = 0xedf1f7, CHECKED = 0xfef3d6;
+export const BLUE = 0x1a73e8, FIELD = 0xedf1f7, UNSENT = 0xeceff3;
 export const nap = (time) => new Promise((r) => setTimeout(r, time));
 export const until = async (done, time = 15000) => { let found; for (const end = Date.now() + time; !(found = await done()) && Date.now() < end;) await nap(50); return found; };
 
