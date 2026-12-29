@@ -311,6 +311,7 @@ impl Container<'_> {
                 .filter(|_| !matches!(by.origin(), Origin::Opaque(_))),
             violates: Box::default(),
             sent_on: Box::default(),
+            came_back: None,
             is_posted: false,
             is_for_own_site: false,
             timing: crate::fetch_timing::FetchTiming::now(),

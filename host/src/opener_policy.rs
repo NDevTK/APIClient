@@ -38,8 +38,17 @@ pub fn opens_alone(page: &Stands, origin: &Origin) -> bool {
 }
 
 /// §7.1.3.2 "enforce a response's opener policy", for each response on the way and for that of the document: whether a tab that goes from one
-/// document to another leaves the tabs that it was opened from or that it opened.
-pub fn parts(from: &Stands, way: &[SentOn], (to, origin): (Policy, &Origin)) -> bool {
+/// document to another leaves the tabs that it was opened from or that it opened. `is_walled`: `isolation` keeps the new one from what stood there, or
+/// from what stands in one of these.
+pub fn parts(
+    from: &Stands,
+    way: &[SentOn],
+    (to, origin): (Policy, &Origin),
+    is_walled: bool,
+) -> bool {
+    if is_walled {
+        return true;
+    }
     let way = way.iter().map(|of| (of.policy, &of.origin));
     let mut from = from.clone();
     way.chain([(to, origin)]).any(|(policy, origin)| {
@@ -104,7 +113,7 @@ mod tests {
                 origin: origin("a.test"),
                 is_initial,
             };
-            parts(&from, &[], (to, &origin(host)))
+            parts(&from, &[], (to, &origin(host)), false)
         };
         for is_initial in [true, false] {
             assert!(!goes(is_initial, UnsafeNone, UnsafeNone, "b.test"));
@@ -147,7 +156,7 @@ mod tests {
                 origin: origin.clone(),
                 policy: by,
             };
-            parts(&from, &[way], (to, &origin))
+            parts(&from, &[way], (to, &origin), false)
         };
         assert!(!goes(UnsafeNone, UnsafeNone, UnsafeNone));
         assert!(goes(UnsafeNone, SameOrigin, UnsafeNone));

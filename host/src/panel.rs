@@ -62,7 +62,9 @@ fn sent_outcome(o: &Outcome) -> Sent {
         Outcome::Declined(why) | Outcome::NetworkError { why } | Outcome::Lost { why } => {
             Sent::Failed(why.clone())
         }
-        Outcome::Forbidden(_) => unreachable!("nothing guards what the person sends"),
+        Outcome::Forbidden(_) | Outcome::Walled(_) => {
+            unreachable!("nothing guards what the person sends, which is no navigation")
+        }
         Outcome::Redirect(p) => Sent::Redirected {
             reply: reply(&p.response),
             target: p.target.clone(),
