@@ -708,8 +708,8 @@ impl<'s> Document<'s> {
         let of_paths = explorer.of_paths();
         let ended = explorer.ended.drain(..);
         // Nothing of the page runs behind that, so an empty result is none that says something of it.
-        let waits = "the page waits for good for a request that did not leave";
-        let gap = |end: &End| end.gap.or((end.waits && end.is_visits).then_some(waits));
+        let held_up = "the page waits for good for a request that did not leave";
+        let gap = |end: &End| end.gap.or((end.waits && end.is_visits).then_some(held_up));
         let gaps = ended.filter_map(|end| Some((gap(&end)?.to_owned(), end.is_visits)));
         let mut gaps: Vec<_> = gaps.collect();
         // The analysis is not whole there, as at what is not built.
