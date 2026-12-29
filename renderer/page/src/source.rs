@@ -33,6 +33,9 @@ pub struct Source {
 const PATH: &str = "^(?:\\/(?:\\.{3,}|\\.*(?:[!$&-,\\-0-;=@A-\\[\\]_a-z~]|%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF]))\
 (?:[!$&-.0-;=@A-\\[\\]_a-z~]|%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF]))*)?)+$";
 
+/// A path behind the slash of a scope, but for one with a segment that begins with a dot.
+const BELOW: &str = "^(?:(?:[!$&-\\-0-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})(?:[!$&-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})*)?$";
+
 /// The origins that an attacker may have: a host whose name before the last dot begins as one that is theirs, so that it is no other's to
 /// register, whatever stands before and behind that.
 const ORIGIN: &str = "^https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.[a-z]{2,}$";
@@ -108,6 +111,13 @@ pub fn source(name: &str) -> Source {
         name if name.starts_with("message ") => match name.ends_with(" origin") {
             true => (Class::Attacker, Some(ORIGIN)),
             false => (Class::Attacker, None),
+        },
+        // Service Workers §3.1.5 postMessage(): any data, of a document of the worker's own site, which no other site's page has it post.
+        name if name.starts_with("posted ") => (Class::Other, None),
+        // What a link below the scope of a worker says.
+        name if name.starts_with("request ") => match name.ends_with(" query") {
+            true => (Class::Address, Some("^(?:\\?[!$-&(-;=?-~]+)?$")),
+            false => (Class::Address, Some(BELOW)),
         },
         // HTML §8.9.1 Simple dialogs: whether a person says OK, and what they write is any text.
         name if name.starts_with("answer ") => (Class::Other, Some("^(?:true|false)$")),
