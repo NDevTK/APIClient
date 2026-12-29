@@ -63,5 +63,3 @@ pub use renderer_page::{
 };
 pub use renderer_page::{caches, databases, locks};
 pub use step::{Key, Step};
-
-pub use stand::says_room;

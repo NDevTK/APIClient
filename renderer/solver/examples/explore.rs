@@ -308,7 +308,7 @@ fn main() {
     let mut asked = BTreeSet::new();
     let (mut ended, mut thrown) = (0, 0);
     let (mut taken, mut done, mut count, mut times) = (0, 0, 0, 0);
-    let mut end = "the work that it was given is done"; let mut mark = 0;
+    let mut end = "the work that it was given is done";
     while done < most {
         taken += 1;
         if gone.is_some_and(|each| done >= each * (times + 1)) {
@@ -319,9 +319,6 @@ fn main() {
         }
         let waits = explorer.turn(QUANTUM + late.seed as u32);
         done += explorer.spent();
-        if done >= mark { mark = done + 5_000_000;
-            let hwm = std::fs::read_to_string("/proc/self/status").unwrap(); let rss: Vec<_> = hwm.lines().filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS")).map(|l| l.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap() >> 10).collect();
-            println!("TIME {} M, {} again, counted {} heap {} rss {rss:?}, {}; {}", done / 1_000_000, explorer.counts.again / 1_000_000, renderer_heap::taken() >> 20, explorer.heap_taken() >> 20, explorer.says_queue(), renderer_solver::says_room()); }
         let asks = explorer.asks();
         let mut is_idle = asks.is_empty()
             && matches!(
@@ -434,7 +431,5 @@ fn main() {
     println!("it ended as {end}");
     let again = explorer.counts.again;
     println!("{again} units of work to come back to worlds that had gone");
-    let hwm = std::fs::read_to_string("/proc/self/status").unwrap(); let hwm = hwm.lines().find(|l| l.starts_with("VmHWM")).unwrap().to_owned();
-    println!("MEMORY {} MB counted at the end, {} of the heap, {hwm}; {}", renderer_heap::taken() >> 20, explorer.heap_taken() >> 20, explorer.says_queue());
     println!("{count} records, {done} work");
 }
