@@ -10,6 +10,7 @@
 
 use crate::address::{self, Resolved};
 use crate::exception;
+use crate::frames;
 use crate::given::Given;
 use crate::image;
 use crate::member::{Built, FACTORY, attribute, does, thread, web};
@@ -595,7 +596,10 @@ fn autoplays(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let of = player(interpreter, mem, r);
     let of = mem.get(of);
     let (is_muted, to) = (of.has(flag::MUTED), of.address);
-    let is_eligible = of.ready == ENOUGH && of.has(flag::AUTOPLAYS) && !of.has(flag::PLAYS);
+    let is_eligible = of.ready == ENOUGH
+        && of.has(flag::AUTOPLAYS)
+        && !of.has(flag::PLAYS)
+        && frames::flags(interpreter, mem).acts_alone();
     if !is_eligible || !has(interpreter, mem, r, "autoplay") || !may_play(interpreter, mem, r) {
         return;
     }
