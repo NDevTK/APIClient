@@ -4,9 +4,9 @@
 //!
 //! Of it only the reader's splits of an endpoint's guesses outlive the session (splits.rs), which who opens it keeps.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use apiclient_view::endpoint::GroupKey;
+use apiclient_view::endpoint::{GroupKey, Sender, Sent};
 use apiclient_view::identity::Identity;
 use apiclient_view::surface::{
     ApiRow, Attacked, Body, BodyContent, Construct, Feed, FindingRow, GapRow, Row, RowKey, SentHere,
@@ -31,6 +31,8 @@ pub struct RecordStore {
     groups: Groups,
     /// The endpoints the person's page sent requests to.
     observed: HashMap<GroupKey, Endpoint>,
+    /// Who had a request sent to each address, and what came of the last.
+    sent: HashMap<GroupKey, BTreeMap<Sender, Sent>>,
     /// Which lists of the bodies sent to an address are read by their places (json_fields.rs), by the address, its method and no operation.
     laid: HashMap<GroupKey, BTreeSet<Way>>,
     /// The documents each API record was seen in, by the session's numbers for the zone's records of them.
@@ -47,6 +49,7 @@ impl RecordStore {
             has_split: false,
             groups: Groups::default(),
             observed: HashMap::new(),
+            sent: HashMap::new(),
             laid: HashMap::new(),
             seen_in: HashMap::new(),
         }
@@ -111,6 +114,39 @@ impl RecordStore {
             times: 1,
         };
         self.sent(&sent, |_| true)
+    }
+
+    /// This came of a request that `by` had sent, whoever that is.
+    pub fn is_sent(&mut self, x: &Exchange, by: Sender, at: i64) {
+        for part in observed::read(x, &self.splits) {
+            let outcome = x.outcome.clone();
+            let of = self.sent.entry(part.key.clone()).or_default();
+            of.insert(by, Sent { by, outcome, at });
+            if let Some(group) = self.groups.closest(&part.key) {
+                let sent = self.sent_to(&group);
+                self.feed.edit(&RowKey::Group(group), |row| {
+                    if let Row::Group(row) = row {
+                        row.sent = sent;
+                    }
+                });
+            }
+        }
+    }
+
+    /// The last of each sender to the addresses that this endpoint takes.
+    fn sent_to(&self, group: &GroupKey) -> Vec<Sent> {
+        let mut last: BTreeMap<Sender, &Sent> = BTreeMap::new();
+        let its = self
+            .sent
+            .iter()
+            .filter(|(of, _)| self.groups.is_of(of, group));
+        for of in its.flat_map(|(_, of)| of.values()) {
+            let known = last.entry(of.by).or_insert(of);
+            if of.at > known.at {
+                *known = of;
+            }
+        }
+        last.into_values().cloned().collect()
     }
 
     /// `sent` added to each endpoint it was sent to that `to` takes; those where it is the first of its shape.
@@ -398,6 +434,7 @@ impl RecordStore {
         };
         let sent = self.observed.iter().filter(is_sent);
         let sent: Vec<GroupKey> = sent.map(|(key, _)| key.clone()).collect();
+        self.sent.retain(|key, _| !is_its(&key.origin));
         for key in sent {
             self.observed.remove(&key);
             self.laid.remove(&key);
@@ -417,7 +454,10 @@ impl RecordStore {
         }
         for (key, group) in moved.groups {
             match group {
-                Some(g) => self.feed.upsert(Row::Group(Box::new(g))),
+                Some(mut g) => {
+                    g.sent = self.sent_to(&key);
+                    self.feed.upsert(Row::Group(Box::new(g)));
+                }
                 None => self.feed.remove(&RowKey::Group(key)),
             }
         }

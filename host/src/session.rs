@@ -32,7 +32,7 @@ use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_seal::profile_files::{ProfileFiles, Standing, StoreFile};
 use apiclient_view::attack::{Gesture, Place, Step};
-use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
+use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part, Sender};
 use apiclient_view::surface::{ApiRow, BROWSER, BodyContent, Construct, Param, Row, RowKey};
 use apiclient_view::unknown::{Unknown, spelled};
 use apiclient_window::clipboard::{self, Contents, Markup, Selection, Stamp};
@@ -6942,10 +6942,14 @@ fn hints(of: &followed_chromium::Hints) -> Option<Hints> {
     })
 }
 
-/// The person's world's exchanges the zone recorded since the last fold, added to `store`'s observed rows beside the
+/// The exchanges the zone recorded since the last fold: whose each was, and the visit's added to `store`'s observed rows beside the
 /// solver's rows, each request of a shape its endpoint had not seen as one `[host] @OBSERVED <json>` line.
 fn fold_passive(store: &mut RecordStore, zone: &mut ZoneFetch, speakers: &mut Vec<Speaker>) {
     for s in zone.take_passive() {
+        store.is_sent(&s.exchange, s.by, s.at);
+        if s.by != Sender::Page {
+            continue;
+        }
         let speaker = s.sender.as_ref().and_then(sender);
         let document = speaker.map(|d| numbered(speakers, d));
         for key in store.observed(s.exchange, document) {

@@ -1230,6 +1230,7 @@ mod tests {
                 grades: [1, 0, 0],
                 params: vec![],
                 observed: vec![],
+                sent: Vec::new(),
                 split: vec![],
             })));
         }
@@ -1914,6 +1915,7 @@ mod tests {
             grades: [3, 0, 0],
             params: vec![],
             observed: vec![],
+            sent: Vec::new(),
             split: vec![],
         };
         all.into_iter().for_each(|a| feed.upsert(Row::Api(a)));
@@ -1998,6 +2000,7 @@ mod tests {
             grades: [1, 0, 0],
             params: vec![],
             observed: vec![],
+            sent: Vec::new(),
             split: vec![],
         };
         let (cart, user) = (
@@ -2052,6 +2055,7 @@ mod tests {
             grades: [2, 0, 0],
             params: vec![],
             observed: vec![],
+            sent: Vec::new(),
             split: vec![],
         };
         let leaves = { rows.iter() }
@@ -2102,6 +2106,7 @@ mod tests {
                 values: vec!["2024".to_owned(), "2025".to_owned()],
             }],
             observed: vec![],
+            sent: Vec::new(),
             split: vec![],
         };
         feed.upsert(Row::Api(a));

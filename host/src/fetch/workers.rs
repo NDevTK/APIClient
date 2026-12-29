@@ -1,5 +1,5 @@
-//! Fetch §4.4 HTTP fetch, the steps for a request whose "service-workers mode" is "all": a service worker may answer it. The fetch stops there, before
-//! the egress decision, since what a worker answers goes to nobody; the session has the workers and says how it goes on. One that no worker answers
+//! Fetch §4.4 HTTP fetch, the steps for a request whose "service-workers mode" is "all": a service worker may answer it. The fetch stops there: what a worker
+//! answers goes to nobody; the session has the workers and says how it goes on. One that no worker answers
 //! is a request as any other from there on.
 
 use apiclient_messages::caches::{self, Head, Kind};

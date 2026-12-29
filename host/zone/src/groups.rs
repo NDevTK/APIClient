@@ -368,9 +368,16 @@ impl Groups {
         judged.collect()
     }
 
+    /// Whether `group` is the one that takes this address.
+    pub fn is_of(&self, address: &GroupKey, group: &GroupKey) -> bool {
+        let is_shaped = (address.template.len(), &address.method, &address.origin)
+            == (group.template.len(), &group.method, &group.origin);
+        is_shaped && self.closest(address).as_ref() == Some(group)
+    }
+
     /// The closest group that takes `address`: its own key's, else one of its operation before one that states none, and
     /// of those the closer template.
-    fn closest(&self, address: &GroupKey) -> Option<GroupKey> {
+    pub fn closest(&self, address: &GroupKey) -> Option<GroupKey> {
         if self.groups.contains_key(address) {
             return Some(address.clone());
         }
@@ -491,6 +498,7 @@ fn row(g: &Group, split: Vec<usize>) -> GroupRow {
         ],
         params: params.collect(),
         observed: g.observed.iter().cloned().collect(),
+        sent: Vec::new(),
         split,
     }
 }

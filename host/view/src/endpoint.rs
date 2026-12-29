@@ -176,6 +176,24 @@ pub enum Outcome {
     NetworkError(String),
 }
 
+/// Who had a request sent.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Sender {
+    Page,
+    /// From the panel.
+    Person,
+    Solver,
+}
+
+/// The last request of a sender's to an endpoint, and what came of it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Sent {
+    pub by: Sender,
+    pub outcome: Outcome,
+    /// When that was, in microseconds since the epoch.
+    pub at: i64,
+}
+
 /// The requests of one endpoint that carry the same query, header and body names, by the last one the page sent. A
 /// param's examples and a body leaf's `others` hold what earlier ones sent there, the latest first.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -241,6 +259,8 @@ pub struct GroupRow {
     pub params: Vec<GroupParam>,
     /// What the person's page sent here, by its own addresses' endpoints, which stand as their own rows.
     pub observed: Vec<GroupKey>,
+    /// Who had one sent here, each once, in the order of `Sender`. Nobody did where it is empty.
+    pub sent: Vec<Sent>,
     /// The segments that are their own bytes because the reader split the guess that grouped them.
     pub split: Vec<usize>,
 }

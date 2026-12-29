@@ -29,7 +29,7 @@ use apiclient_net_stack::base::auth::{AuthChallengeInfo, AuthCredentials};
 use apiclient_net_stack::base::request_priority::RequestPriority;
 use apiclient_net_stack::json_object;
 use apiclient_sandbox::platform;
-use apiclient_view::endpoint::{Answerer as By, Outcome as ObservedOutcome};
+use apiclient_view::endpoint::{Answerer as By, Outcome as ObservedOutcome, Sender};
 use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, SUBPROTOCOLS, WebSocketComposition,
     compose, compose_preflight, compose_websocket,
@@ -625,10 +625,12 @@ pub struct SentBy {
     pub top_level_site: Option<Site>,
 }
 
-/// One request of the person's world and its answer: Passive discovery, shown beside the solver's rows and never merged
+/// One request and its answer. That of the visit is Passive discovery, shown beside the solver's rows and never merged
 /// into them.
 #[derive(Clone, Debug)]
 pub struct PassiveSend {
+    pub by: Sender,
+    pub at: i64,
     pub exchange: observed::Exchange,
     /// None for a navigation the person typed.
     pub sender: Option<SentBy>,
@@ -1422,14 +1424,10 @@ impl ZoneFetch {
         self.server_auth.forgets(is_at);
     }
 
-    /// The request that fetch `id`'s exchange `x`, the person's world's, is of, recorded as answered by `outcome`. A
+    /// The request that fetch `id`'s exchange `x` is of, recorded as answered by `outcome`. A
     /// CORS-preflight request is the browser's own: one that passes is no record, and one that fails is its request's
     /// failure.
     fn record_passive(&mut self, id: FetchId, leg: Leg, x: &Exchange, outcome: ObservedOutcome) {
-        debug_assert!(
-            x.asker == Asker::Person,
-            "a passive record of an exchange the visit did not make"
-        );
         let f = self
             .fetches
             .get(&id)
@@ -1472,14 +1470,12 @@ impl ZoneFetch {
                     && self.fetches[&out.fetch].r.last_event_id.is_none() =>
             {
                 let a = Answer::of_reply(&reply);
-                if out.x.asker == Asker::Person {
-                    let answered = ObservedOutcome::Answered {
-                        status: a.status,
-                        by: By::Server,
-                        mime: computed_type(&a.headers, &[]),
-                    };
-                    self.record_passive(out.fetch, out.leg, &out.x, answered);
-                }
+                let answered = ObservedOutcome::Answered {
+                    status: a.status,
+                    by: By::Server,
+                    mime: computed_type(&a.headers, &[]),
+                };
+                self.record_passive(out.fetch, out.leg, &out.x, answered);
                 let writing = Writing {
                     x: out.x,
                     cached: out.cached,
@@ -1504,14 +1500,12 @@ impl ZoneFetch {
                     net.drop_stream(send);
                     self.keep_answer(&out.x, &a);
                 }
-                if out.x.asker == Asker::Person {
-                    let answered = ObservedOutcome::Answered {
-                        status: a.status,
-                        by: By::Server,
-                        mime: computed_type(&a.headers, &a.body),
-                    };
-                    self.record_passive(out.fetch, out.leg, &out.x, answered);
-                }
+                let answered = ObservedOutcome::Answered {
+                    status: a.status,
+                    by: By::Server,
+                    mime: computed_type(&a.headers, &a.body),
+                };
+                self.record_passive(out.fetch, out.leg, &out.x, answered);
                 self.release_behind(net, &out.x.act);
                 self.answered(net, out.fetch, out.leg, Ok((a, Some(reply))));
             }
@@ -1617,12 +1611,10 @@ impl ZoneFetch {
             self.cache.abandon(c.tx);
             self.release(net, key);
         }
-        if x.asker == Asker::Person {
-            let why = match &e {
-                SendError::Refused(why) | SendError::Network(why) => why.clone(),
-            };
-            self.record_passive(id, leg, &x, ObservedOutcome::NetworkError(why));
-        }
+        let why = match &e {
+            SendError::Refused(why) | SendError::Network(why) => why.clone(),
+        };
+        self.record_passive(id, leg, &x, ObservedOutcome::NetworkError(why));
         let stop = match e {
             SendError::Refused(why) => Stop::NetworkError { why },
             SendError::Network(why) => Stop::Lost { why },
@@ -2150,9 +2142,7 @@ impl ZoneFetch {
                     self.actual(net, id);
                 }
                 Err(s) => {
-                    if let (Asker::Person, Stop::NetworkError { why } | Stop::Lost { why }) =
-                        (f.r.asker, &s)
-                    {
+                    if let Stop::NetworkError { why } | Stop::Lost { why } = &s {
                         let failed = ObservedOutcome::NetworkError(preflight_failed(why));
                         self.passive.push(passive_send(&f, Vec::new(), failed));
                     }
@@ -3080,6 +3070,12 @@ fn passive_send(f: &Fetch, cookies: Vec<String>, outcome: ObservedOutcome) -> Pa
         outcome,
     };
     PassiveSend {
+        by: match f.r.asker {
+            Asker::Person => Sender::Page,
+            Asker::Send => Sender::Person,
+            Asker::Solver => Sender::Solver,
+        },
+        at: now_micros(),
         exchange,
         sender: f.r.client.clone().map(|record| SentBy {
             record,
