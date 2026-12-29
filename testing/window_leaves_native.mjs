@@ -52,26 +52,17 @@ async function heard(run) {
   return [all, last];
 }
 
-const dir = mkdtempSync(join(tmpdir(), 'leaves-'));
-/* The browser goes on until the last page is there and the request that no server takes is given up, and is closed then. */
-const observed = [];
-const isOver = (name) => observed.some((of) => of.includes(name));
-let isGivenUp = false;
-const [ours, last] = await heard((address) => hostSession(args, address, {
-  done: () => false, ms: 90000,
-  line: (name, of) => { if (name === '@OBSERVED') observed.push(JSON.stringify(of)); },
-  acts: async (does) => {
-    for (const end = Date.now() + 45000; !(isOver('/mute') && isOver('/there')) && Date.now() < end;) await new Promise((r) => setTimeout(r, 100));
-    isGivenUp = isOver('/mute');
-    does('close');
-  },
-}));
+const dir = mkdtempSync(join(tmpdir(), 'leaves-')), script = join(dir, 'script');
+writeFileSync(script, ['wait 6000', 'close', 'wait 20000'].join('\n') + '\n');
+const [ours, last] = await heard((address) => hostSession(args, address, { done: () => false, ms: 60000, extra: ['--scripted-window', script] }));
 const seen = [];
 const compare = (who, all, wanted) => {
   seen.push([`${who}: what the pages sent as they were left`, [...all].sort().join() === [...wanted].sort().join(), all.join(', ')]);
 };
 compare('this browser', ours, wanted);
-seen.push(['what no server takes is given up while the browser goes on', isGivenUp, 'within 45 s']);
+const observed = (name) => last.text.split('\n').findIndex((line) => line.includes('@OBSERVED') && line.includes(name));
+const [given, there] = [observed('/mute'), observed('/there')];
+seen.push(['what no server takes is given up while the browser goes on', given >= 0 && given < there, `line ${given}, before ${there}`]);
 seen.push(['the host ends', /@PROFILERELEASED/.test(last.text) && last.code === '0', `status ${last.code}`]);
 if (args.chrome) {
   const [chrome] = await heard(async (address, all) => {

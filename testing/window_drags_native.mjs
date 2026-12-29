@@ -87,12 +87,15 @@ async function drives({ opens, does, names }) {
   const server = createServer((req, res) => {
     if (req.url === '/said') { let body = ''; req.on('data', (d) => { body += d; }).on('end', () => { said.push(...JSON.parse(body).map((of) => [...of, at])); res.end(); }); return; }
     if (req.url === '/i.svg') { res.writeHead(200, { 'content-type': 'image/svg+xml' }).end('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><rect width="60" height="40"/></svg>'); return; }
-    res.writeHead(200, { 'content-type': 'text/html' }).end(req.url.split('?')[0] === '/f' ? FRAME : `${PAGE}<script>addEventListener("load", () => { try { for (const of of [self, frames[0]]) of.postMessage(${JSON.stringify(CASES[req.url.slice(1)]?.[0] ?? '')}, "*"); } catch (e) { says(e.message); } });</script>`);
+    res.writeHead(200, { 'content-type': 'text/html' }).end(req.url.split('?')[0] === '/f' ? FRAME : `${PAGE}<script>addEventListener("load", () => { try { for (const of of [self, frames[0]]) of.postMessage(${JSON.stringify(CASES[req.url.slice(1)]?.[0] ?? '')}, "*"); } catch (e) { says(e.message); } says("ready"); });</script>`);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const all = {};
   for (const name of names) {
+    said = [];
     await opens(`http://a.test:${server.address().port}/${name}`);
+    // The first start of a browser may take long.
+    for (const end = Date.now() + 40000; !said.some(([, line]) => line === 'page ready') && Date.now() < end;) await nap(100);
     await nap(1500);
     await does([650, 20]);
     await nap(300);
@@ -169,7 +172,6 @@ async function hosts() {
       own.stdin.on('error', () => { /* it ended, which `close` reads */ });
       own.ended = new Promise((r) => own.on('close', (code, signal) => r(signal ?? String(code))));
       host = own;
-      await nap(1500);
     },
     does: (step) => host.stdin.write(`${Array.isArray(step) ? `move ${step[0]} ${step[1] + TOP}` : step.startsWith('CARRIES') ? ['files', ...carried(step)].join(' ') : { ESCAPE: 'key Escape Escape 27', DOWN: 'press', UP: 'release', FALLS: 'fall' }[step]}\n`),
   });
