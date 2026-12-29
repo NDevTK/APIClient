@@ -5,12 +5,13 @@
 //! transitions behind all. What a keyframe names, a custom property or the size of the font, may move as well and is found first.
 
 use crate::block::{Block, Declaration, Of};
-use crate::cascade::Origin;
+use crate::cascade::{Origin, is_logical};
 use crate::interpolate::Way;
 use crate::properties::{Property, longhand};
 use crate::registered::has_font_unit;
-use crate::resolver::{How, Maker, Subject};
+use crate::resolver::{self, How, Maker, Subject};
 use crate::style::{Computed, Style};
+use crate::styles::is_apart;
 use crate::value::Values;
 use renderer_base::Text;
 use renderer_base::hash::Seeded;
@@ -228,7 +229,41 @@ impl Maker {
                 now = None;
             }
         }
-        self.made_over(subject, &declared(&moving), How::Once).0
+        self.put_over(subject, plain, &moving)
+            .unwrap_or_else(|| self.made_over(subject, &declared(&moving), How::Once).0)
+    }
+
+    /// The same where each value is put in beside all others, and none where one goes by another or an important declaration may stand over it.
+    fn put_over(
+        &mut self,
+        subject: &Subject<'_>,
+        plain: &Style,
+        moving: &[Moving],
+    ) -> Option<Arc<Style>> {
+        let value = |one: &Moving| match one.of {
+            Of::Property(Property(at)) if is_apart(at) => Some((at, one.value.clone())),
+            _ => None,
+        };
+        let values: Vec<_> = moving.iter().map(value).collect::<Option<_>>()?;
+        let is_over = |of: &Declaration| {
+            let is_same = |one: &Moving| !one.is_transition && one.of == of.of;
+            let may_be = matches!(of.of, Of::Property(Property(at)) if is_logical(at));
+            of.important && (may_be || moving.iter().any(is_same))
+        };
+        let own = self.own_block(subject);
+        let own = own.iter().flat_map(|own| own.declarations.iter());
+        let found = resolver::declared(subject.rules, subject.found);
+        let found = found.iter().filter(|of| of.important);
+        if found.flat_map(|of| of.declarations).chain(own).any(is_over) {
+            return None;
+        }
+        let style = Arc::new(self.styles.over(plain, &values));
+        if cfg!(debug_assertions) {
+            let mut whole = Style::clone(&self.made_over(subject, &declared(moving), How::Once).0);
+            whole.takes |= style.takes;
+            debug_assert!(style.is(&whole), "a value of {values:?} is another alone");
+        }
+        Some(style)
     }
 
     /// What a layer makes of a property that is so by the layers beneath it, or by the style where there is none. `over`: what is in the

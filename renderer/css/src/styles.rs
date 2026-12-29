@@ -132,6 +132,43 @@ fn ids() -> &'static Ids {
     })
 }
 
+/// Whether no other computed value of an element goes by that of the longhand, nor what else its style says of it.
+pub(crate) fn is_apart(at: u16) -> bool {
+    static ALL: OnceLock<HashSet<u16>> = OnceLock::new();
+    const NAMES: [&str; 28] = [
+        "opacity",
+        "transform",
+        "translate",
+        "rotate",
+        "scale",
+        "filter",
+        "backdrop-filter",
+        "clip-path",
+        "offset-distance",
+        "background-color",
+        "box-shadow",
+        "fill",
+        "stroke",
+        "stroke-dashoffset",
+        "top",
+        "right",
+        "bottom",
+        "left",
+        "width",
+        "height",
+        "min-width",
+        "min-height",
+        "max-width",
+        "max-height",
+        "margin-top",
+        "margin-right",
+        "margin-bottom",
+        "margin-left",
+    ];
+    let all = ALL.get_or_init(|| NAMES.into_iter().map(longhand).collect());
+    all.contains(&at)
+}
+
 /// The custom properties that are registered.
 pub type Registry = HashMap<Name, Registered, Seeded>;
 
@@ -344,6 +381,20 @@ impl Styles {
             None => Some(value.clone()),
         };
         own.as_deref() == value.as_ref()
+    }
+
+    /// The style with these computed values, each of a longhand that `is_apart`.
+    pub(crate) fn over(&mut self, style: &Style, values: &[(u16, Computed)]) -> Style {
+        let mut style = style.clone();
+        for (longhand, value) in values {
+            debug_assert!(is_apart(*longhand), "another value may go by this one");
+            let (row, place) = places()[usize::from(*longhand)];
+            let row = usize::from(row);
+            let mut own = Row::clone(&style.rows[row]);
+            own.set(usize::from(place), value.clone());
+            style.rows[row] = self.rows.put(row, own);
+        }
+        style
     }
 
     pub fn initial(&self) -> &Arc<Style> {
