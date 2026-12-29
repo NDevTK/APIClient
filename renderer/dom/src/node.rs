@@ -1480,12 +1480,15 @@ impl Changes {
     }
 
     /// Notes that a state of `r` changed, or that what it shows was loaded.
+    #[track_caller]
     pub fn note(mem: &mut Mem, r: Ref<Node>) {
         Changes::note_as(mem, r, Change::State);
     }
 
+    #[track_caller]
     fn note_as(mem: &mut Mem, r: Ref<Node>, what: Change) {
         let changes = Changes::of(mem, mem.get(r).owner());
+        renderer_base::says(1_000_000 + what as u64);
         let new = mem.edit(changes);
         new.count = new.count.wrapping_add(1);
         let (count, log) = (new.count, *new.log);
@@ -1504,6 +1507,7 @@ impl Changes {
 
     /// The last change, which was of `r`, was of its `style` attribute or of its animations alone: no selector may see it but by the name of
     /// that attribute.
+    #[track_caller]
     pub fn is_of_style(mem: &mut Mem, r: Ref<Node>) {
         let changes = Changes::of(mem, mem.get(r).owner());
         let of = mem.edit(changes);
@@ -1566,6 +1570,7 @@ impl Changes {
     }
 
     /// Notes that the children of `r` changed.
+    #[track_caller]
     pub fn note_children(mem: &mut Mem, r: Ref<Node>) {
         Changes::note_tree(mem, r);
         let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
@@ -1573,6 +1578,7 @@ impl Changes {
     }
 
     /// The same by the parser.
+    #[track_caller]
     pub fn note_parsed(mem: &mut Mem, r: Ref<Node>) {
         Changes::note_children(mem, r);
         let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
@@ -1581,6 +1587,7 @@ impl Changes {
 
     /// Whether the document changed since the path last asked this for a style, or with `is_laid` for a place or a size, and how many of the
     /// changes it is charged for: those of the parser are not among them, so the number goes by the path and not by its turns.
+    #[track_caller]
     pub fn come(mem: &mut Mem, document: Ref<Node>, is_laid: bool) -> Option<u32> {
         let changes = mem.get(Changes::of(mem, document));
         let now = u64::from(changes.count) << 32 | u64::from(changes.parsed);
@@ -1593,7 +1600,9 @@ impl Changes {
         };
         let was = std::mem::replace(seen, now);
         let since = |now: u64, was: u64| (now as u32).wrapping_sub(was as u32);
-        (was != now).then(|| since(now >> 32, was >> 32).wrapping_sub(since(now, was)))
+        let found = (was != now).then(|| since(now >> 32, was >> 32).wrapping_sub(since(now, was)));
+        renderer_base::says(2_000_000 + u64::from(is_laid) * 1_000_000 + found.map_or(0, |of| 1 + u64::from(of)));
+        found
     }
 
     /// The attributes by which a live collection has an element, but for those of forms, which go by states too.
@@ -1649,6 +1658,7 @@ impl Changes {
     }
 
     /// Notes that the attributes or the text of `r` changed, or its children.
+    #[track_caller]
     fn note_tree(mem: &mut Mem, r: Ref<Node>) {
         Changes::note_as(mem, r, Change::Tree);
         let changes = mem.edit(Changes::of(mem, mem.get(r).owner()));
