@@ -583,6 +583,11 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
         },
         "opaque" if asked.destination == Destination::None => Reply {
             violates: whole.violates,
+            // A link that asked for the next page hears whether it came.
+            status: match asked.is_prefetch && (200..300).contains(&whole.status) {
+                true => 200,
+                false => 0,
+            },
             ..nothing()
         },
         "opaque" => Reply {
@@ -945,6 +950,15 @@ pub mod tests {
         assert_eq!(names(&cors), ["Content-Type"]);
         assert_eq!(cors.body, b"body");
         assert_eq!(sent(&asked(), "opaque"), nothing());
+        let ahead = Asked {
+            is_prefetch: true,
+            ..asked()
+        };
+        let came = Reply {
+            status: 200,
+            ..nothing()
+        };
+        assert_eq!(sent(&ahead, "opaque"), came);
         let script = Asked {
             destination: Destination::Script,
             ..asked()

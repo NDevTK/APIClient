@@ -3305,6 +3305,7 @@ pub(crate) mod tests {
                 Url::parse(&r.url, None).unwrap(),
                 Url::parse(target, None).unwrap(),
             ],
+            secured: Vec::new(),
             method: r.method.clone(),
             body: None,
             body_class: Body::None,
