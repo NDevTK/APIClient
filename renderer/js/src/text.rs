@@ -674,10 +674,7 @@ pub fn same_rows(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<bool> {
         }
         (Some(a), None) => (a, b.as_name()?),
         (None, Some(b)) => (b, a.as_name()?),
-        (None, None) => {
-            let names = a.as_name().is_some() && b.as_name().is_some();
-            return names.then_some(a == b);
-        }
+        (None, None) => return None,
     };
     let text = store.text(Name(name));
     let Text::Latin1(bytes) = text else {
