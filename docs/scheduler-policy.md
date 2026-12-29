@@ -116,8 +116,8 @@ Of Directus's 24.5M units 14M are 32,000 calls of the `cloneDeep` that it does b
 
 **What had the fewest turns comes first in a lane.** An answer at a place in the page's code is an arm, and so is a click on an element of a kind (its name and its classes), one behind an entry in the fields beside it, and a message to the page. What waits is there for an arm: a search for its text, the path that was led to it, and what goes on from there. Its place is
 
-1. whether the arm never had a turn, or the path came in its last turn to a function that no path had called or made a request that none had made,
-2. then how many turns its arm had,
+1. how many turns its arm had, and none where the path came in its last turn to a function that no path had called, made a request that none had made or gave one a value that none had,
+2. then what the arms of its kind brought that had as many turns (`purpose.rs`, `tally.rs`): how often one of these three came of how much work, by the stages that point 5 below has. The kind of an answer is how the question asks (the truth of a value, its type, a comparison, a pattern) and whose the value is (an argument of a call that nobody made, a reply, an item of the storage, one that the page computed, one of the visit). A path that came to something new is a kind too. A kind of which nothing is known goes before the others,
 3. then how many questions its path was asked and how many arms it was led to on its way, the fewest first,
 4. then its age.
 

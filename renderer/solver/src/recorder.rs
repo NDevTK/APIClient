@@ -851,6 +851,7 @@ impl Explorer<'_> {
                 };
                 self.keeps_recipe(here, asked, &record);
                 self.records.push(record);
+                self.has_brought = true;
             }
             return false;
         }

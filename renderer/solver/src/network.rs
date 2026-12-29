@@ -591,7 +591,7 @@ impl Explorer<'_> {
                 self.has_asked(here);
             }
             self.asked_new += u64::from(is_new && is_of_a_script(asked.purpose));
-            here.brings |= is_new;
+            self.finds(here, is_new);
         }
         if let Some(entry) = entry {
             if names {
@@ -725,7 +725,8 @@ impl Explorer<'_> {
                 }
                 if leaves(&sent) && !here.is_made_again() {
                     self.assumes(here);
-                    here.brings |= self.record(here, asked, None);
+                    let is_new = self.record(here, asked, None);
+                    self.finds(here, is_new);
                 }
                 Left::To {
                     sent: Box::new(sent),

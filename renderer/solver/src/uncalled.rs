@@ -636,7 +636,7 @@ impl Explorer<'_> {
         }
         // Without that one it would not be there.
         if let Some(stage) = called.by {
-            self.queue.tally.counts_request(stage);
+            self.queue.tally.counts_new(stage);
         }
         self.uncalled.in_place.has_asked(called);
         let to = called.to();
