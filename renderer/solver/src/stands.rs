@@ -378,8 +378,9 @@ fn filler_value(name: Option<&str>, sort: Option<Sort>) -> (Kind, String) {
         Some(Sort::Object | Sort::Members) => return is(Kind::Json, "{}"),
         Some(Sort::Nothing) | None => {}
     }
-    const NUMBERS: [&str; 10] = [
+    const NUMBERS: [&str; 16] = [
         "count", "limit", "offset", "page", "size", "total", "index", "number", "skip", "port",
+        "width", "height", "amount", "price", "duration", "timeout",
     ];
     const TRUTHS: [&str; 12] = [
         "enabled", "disabled", "active", "archived", "pinned", "public", "deleted", "stream",
@@ -669,6 +670,7 @@ fn keys(at: &At, called: Option<&str>, path: &str) -> Vec<String> {
         [format!("{path} {name}"), format!("{about} {name}")]
     };
     match at {
+        At::Member(name) if key(name).is_empty() => Vec::new(),
         At::Member(name) => of(name).into(),
         At::Segment(before) => {
             let mut all = vec![format!("{before} /")];
@@ -703,7 +705,9 @@ fn state(name: &str) -> Option<String> {
 /// Where a value is looked for that is the same wherever this server is sent one of the name.
 fn key_of_server(server: &str, at: &At) -> Option<String> {
     match at {
-        At::Member(name) if !server.is_empty() => Some(format!("{server} {}", key(name))),
+        At::Member(name) if !server.is_empty() && !key(name).is_empty() => {
+            Some(format!("{server} {}", key(name)))
+        }
         _ => None,
     }
 }
