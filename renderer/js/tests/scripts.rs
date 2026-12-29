@@ -192,6 +192,27 @@ fn a_turn_ends_with_what_an_instruction_costs() {
     assert!(most < 100 + one, "{most} units, where a pattern is {one}");
 }
 
+/// What a built-in does in one step where it may is what its machine does, in as much work and in the same turns.
+#[test]
+fn a_built_in_of_one_step_does_what_its_machine_does() {
+    let source = include_str!("texts/quick.js");
+    let expected: Vec<&str> = include_str!("texts/quick.txt").lines().collect();
+    let store = Store::new();
+    for quantum in [1 << 16, 1000, 7] {
+        let [ours, machines] = [false, true].map(|by_machines| {
+            let mut interpreter = Interpreter::new(&store);
+            // What each run finds made is the same.
+            turns_of(&mut interpreter, source, 1 << 16);
+            interpreter.printed.clear();
+            interpreter.by_machines = by_machines;
+            let turns = turns_of(&mut interpreter, source, quantum);
+            assert_eq!(lines(&interpreter), expected, "in turns of {quantum}");
+            turns
+        });
+        assert_eq!(ours, machines, "in turns of {quantum}");
+    }
+}
+
 /// A queue is emptied in as much work for each element however many it has.
 #[test]
 fn taking_the_first_element_costs_the_same_of_any_array() {
