@@ -87,6 +87,8 @@ choice! {
         Blob = 2,
         /// One of a `data:` address, or a worker that such a one made, whose origin is no one else's.
         Data = 3,
+        /// The document of a frame at a `blob:` address, which has the origin of the one around it and no referrer.
+        Frame = 4,
     }
 }
 

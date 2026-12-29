@@ -50,6 +50,8 @@ const answers = (name, { url, req, text }) => {
     return text('text/html', pageOf(name, page(name), { helps: HELPS, next }), { ...embedder(name), 'cross-origin-opener-policy': 'same-origin' });
   }
   if (name.startsWith('w/')) return text('text/javascript', SCRIPTS[name.slice(2)], { ...embedder(url.search.slice(1)), 'service-worker-allowed': '/' });
+  // The icon of the page's own site comes at any time.
+  if (name === 'favicon.ico') return text('text/plain', 'x');
   const cookie = { 'set-cookie': 'their=1; SameSite=None; Secure' };
   if (name === 'corp') return text('text/plain', 'x', { ...cookie, 'cross-origin-resource-policy': 'cross-origin' });
   if (name === 'cors') return text('text/plain', 'x', { ...cookie, 'access-control-allow-origin': req.headers.origin ?? '*', 'access-control-allow-credentials': 'true' });
