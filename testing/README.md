@@ -61,6 +61,9 @@ off its strip and into that of another window, and looks that its page goes on a
 `testing/window_marker_native.mjs` gives an origin a marker, and looks for it before its address, on its tab and in its popup, and before no other address.
 `testing/window_isolated_native.mjs` isolates a site and has others open it, frame it, ask it and hold its window in each way there is, and the site lead out and be
 come back to; each row has the same act without the isolation beside it, where it does reach the site.
+`testing/window_cookies_native.mjs` has two tabs of one site read what the other set, ends the process that has the cookies, and starts the browser again. Then the person takes away what the site keeps, and
+the next request, the open page and the next start find nothing.
+`testing/window_drags_native.mjs` drags elements, links and texts in a page and its frame, and files from outside, beside Chrome's window, and compares what each document hears.
 `testing/window_full_screen_native.mjs` has elements of a page, and of one in its frames, take the whole screen, and looks at who gets it, what the browser
 says over it and what ends it.
 
@@ -107,7 +110,7 @@ when each part of its loads was done and how large they were. `wire_websocket_na
 `wire_events_native` its event streams, its cache modes and the requests that it gives up, `wire_pieces_native` what it sees of itself and of
 replies as they come, `wire_reports_native` what its documents report of themselves and when, `wire_scripts_native` what its modules and its workers ask for and see, `wire_frames_native` what documents of
 other origins in its frames find and ask for, `wire_frame_goes_native` where such documents go and have others go, `wire_clusters_native` how
-those of one origin reach each other, `wire_images_native` which of them has an image that both ask for, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
+those of one origin reach each other, `wire_ports_native` what comes to the MessagePorts that they send each other, `frame_acts_native`
 where the focus and the keys go among them, and of those of the window, which `testing/window_tests.mjs` runs, `window_openers_native` what a page and the windows that it opens find of each other, by clicks in a
 window without a screen, `window_history_native` where Back and Forward lead in a page with frames and what each document finds of the one history,
 and on Linux `frame_pictures_native` the pixels of the window that shows them and what each hears of

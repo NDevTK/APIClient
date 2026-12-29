@@ -17,6 +17,7 @@ use crate::full_screen;
 use crate::hover;
 use crate::lettering::{Sheet, plain};
 use crate::marker::{self, Colour};
+use crate::own_list::OwnList;
 use crate::own_text::OwnTexts;
 use crate::page_dialog::{self, Part};
 use crate::page_view::Place;
@@ -113,8 +114,8 @@ pub enum Page {
     None,
     /// It runs, or has run.
     Runs,
-    /// The list of the pages that the person visited.
-    History,
+    /// One of the lists of what the profile keeps.
+    List(OwnList),
     /// Its renderer ended before its work was done.
     Crashed,
     /// Why the address shows none.
@@ -352,7 +353,7 @@ impl Screen {
             .map(|(of, (area, _))| suggestions::Layout::of(of, *area, parts.scale, texts));
         screen.find = find.map(|of| find_bar::Layout::of(of, room, parts.scale, texts));
         let (title, said) = match &shown.page {
-            Page::None | Page::Runs | Page::History => ("", String::new()),
+            Page::None | Page::Runs | Page::List(_) => ("", String::new()),
             Page::Crashed => (
                 "This page stopped",
                 "The process that ran it ended. Reload to try again.".to_owned(),

@@ -14,9 +14,11 @@
 //! record of the click. Absence shows as: an address of a stranger's choice opened in the site after a press on a link that a stranger wrote there.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use apiclient_sandbox::os_crypt::{Keys, NoKey};
+use apiclient_seal::profile_files::{Standing, StoreFile, With};
 use url::Url;
 
 use crate::opener_policy::SentOn;
@@ -26,11 +28,9 @@ use crate::tab_strip_model::TabId;
 
 const MAGIC: &str = "apiclient-isolated-sites/1";
 
-/// Those of the profile, in one file, a line for each, written over by rename so a crash leaves the old ones or the new ones.
-#[derive(Default)]
+/// Those of the profile, in one file (apiclient_seal::profile_files), a line for each.
 pub struct Isolation {
-    /// None for one that nothing is kept of.
-    path: Option<PathBuf>,
+    file: StoreFile,
     /// By `Site::key`.
     sites: BTreeSet<String>,
     /// The one of these that a tab came from.
@@ -119,24 +119,44 @@ fn read(text: &str) -> Option<String> {
 }
 
 impl Isolation {
-    /// Those kept at `path`, which need not exist yet. A file that this host did not write in this format is a corrupt profile, which the host
-    /// refuses to start on.
-    pub fn at(path: &Path) -> Isolation {
-        let text = match std::fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("{MAGIC}\n"),
-            Err(e) => panic!("{} cannot be read: {e}", path.display()),
+    /// Those kept at `path`, which need not exist yet.
+    pub fn at(path: PathBuf, with: With<'_>) -> Isolation {
+        let reads = |text: &str| {
+            let mut lines = text.lines();
+            lines.next().filter(|first| *first == MAGIC)?;
+            lines.map(read).collect::<Option<_>>()
         };
-        let mut lines = text.lines();
-        let is_own = lines.next() == Some(MAGIC);
-        let sites = lines.map(read).collect::<Option<_>>().filter(|_| is_own);
+        let (file, sites) = StoreFile::open(path, with, reads);
         Isolation {
-            path: Some(path.to_owned()),
-            sites: sites.unwrap_or_else(|| {
-                panic!("{} holds no isolated sites of this host", path.display())
-            }),
+            file,
+            sites: sites.unwrap_or_default(),
             came_from: BTreeMap::new(),
         }
+    }
+
+    /// One that has no site and keeps nothing.
+    pub fn none() -> Isolation {
+        Isolation {
+            file: StoreFile::nowhere(),
+            sites: BTreeSet::new(),
+            came_from: BTreeMap::new(),
+        }
+    }
+
+    /// Each by `Site::key`.
+    pub fn all(&self) -> impl Iterator<Item = &str> {
+        self.sites.iter().map(|of| &of[..])
+    }
+
+    /// No site is isolated any more.
+    pub fn clears(&mut self, keys: &Result<Keys, NoKey>) {
+        self.sites.clear();
+        self.came_from.clear();
+        self.file.clears(keys);
+    }
+
+    pub fn standing(&self) -> Standing {
+        self.file.standing()
     }
 
     pub fn has(&self, site: &Site) -> bool {
@@ -226,15 +246,9 @@ impl Isolation {
     }
 
     fn keep(&self) {
-        let Some(path) = &self.path else {
-            return;
-        };
         let sites = self.sites.iter().map(|site| format!("{site}\n"));
-        let text = format!("{MAGIC}\n{}", sites.collect::<String>());
-        let beside = path.with_extension("new");
-        std::fs::write(&beside, text)
-            .and_then(|()| std::fs::rename(&beside, path))
-            .unwrap_or_else(|e| panic!("{} cannot be written: {e}", path.display()));
+        self.file
+            .is(format!("{MAGIC}\n{}", sites.collect::<String>()));
     }
 }
 
@@ -243,6 +257,7 @@ mod tests {
     use super::*;
     use crate::fetch::origin_of_url;
     use crate::opener_policy::Policy;
+    use crate::test_sessions::Sessions;
     use fetch_metadata::Origin;
 
     fn url(of: &str) -> Url {
@@ -259,7 +274,7 @@ mod tests {
 
     #[test]
     fn a_stranger_reaches_no_isolated_site() {
-        let mut of = Isolation::default();
+        let mut of = Isolation::none();
         let [bank, own, evil, plain] =
             [BANK, "https://www.bank.test:8/", EVIL, "http://bank.test/"].map(site);
         assert!(of.reaches(&evil, &bank) && of.holds(&bank, &evil));
@@ -275,7 +290,7 @@ mod tests {
 
     #[test]
     fn a_way_is_as_good_as_each_step_of_it() {
-        let mut of = Isolation::default();
+        let mut of = Isolation::none();
         let [bank, evil] = [BANK, EVIL].map(site);
         of.isolates(&bank, true);
         let to = url("https://bank.test/x");
@@ -311,7 +326,7 @@ mod tests {
 
     #[test]
     fn a_tab_comes_back_once_and_a_popup_as_often_as_it_does() {
-        let mut of = Isolation::default();
+        let mut of = Isolation::none();
         let [bank, evil] = [BANK, EVIL].map(site);
         of.isolates(&bank, true);
         let (own, popup) = (travels(false, false), travels(true, false));
@@ -332,7 +347,7 @@ mod tests {
 
     #[test]
     fn a_redirect_that_the_clicked_link_asked_for_gives_no_way_back() {
-        let mut of = Isolation::default();
+        let mut of = Isolation::none();
         let bank = site(BANK);
         of.isolates(&bank, true);
         let mut sends = |is_of_link, addresses: &[&str]| {
@@ -361,16 +376,32 @@ mod tests {
 
     #[test]
     fn they_are_there_again() {
-        let path = std::env::temp_dir().join(format!("isolated-{}", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let mut sessions = Sessions::new("isolated");
         let [bank, plain] = [BANK, "http://127.0.0.1:81/"].map(site);
-        let mut first = Isolation::at(&path);
+        let mut first = sessions.next(Isolation::at);
         first.isolates(&bank, true);
         first.isolates(&plain, true);
-        let mut again = Isolation::at(&path);
+        let mut again = sessions.next(Isolation::at);
         assert!(again.has(&bank) && again.has(&plain));
         again.isolates(&plain, false);
-        assert!(!Isolation::at(&path).has(&plain));
-        std::fs::remove_file(&path).expect("it is ours");
+        assert!(!sessions.next(Isolation::at).has(&plain));
+    }
+
+    #[test]
+    fn the_walls_of_a_version_before_are_taken_over_once() {
+        let mut sessions = Sessions::new("walls-before");
+        let of = |site: &str| format!("{MAGIC}\n{site}\n");
+        std::fs::write(sessions.file(), of("https://bank.test")).expect("a file");
+        for _ in 0..2 {
+            assert!(sessions.next(Isolation::at).has(&site(BANK)));
+        }
+        sessions.ends();
+        // Who takes the walls away by an open file has them stand as lost, and is not believed.
+        std::fs::write(sessions.file(), of("https://evil.test")).expect("a file");
+        let after = sessions.next(Isolation::at);
+        assert_eq!(
+            (after.all().count(), after.standing()),
+            (0, Standing::Unopened)
+        );
     }
 }

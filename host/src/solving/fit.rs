@@ -540,7 +540,7 @@ mod tests {
 
     #[test]
     fn no_record_ends_the_host() {
-        let (mut groups, splits) = (Groups::default(), Splits::none());
+        let (mut groups, splits) = (Groups::default(), Splits::default());
         for seed in 1..=20_000u64 {
             let mut liar = Liar(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
             let record = liar.record();
@@ -635,7 +635,7 @@ mod tests {
             let row = row(&record);
             assert!(row.is_cut);
             assert_eq!(shown(&row).members.len(), members);
-            Groups::default().put(&row, &Splits::none());
+            Groups::default().put(&row, &Splits::default());
         }
     }
 

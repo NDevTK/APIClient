@@ -12,7 +12,6 @@ use crate::fonts;
 use crate::frames;
 use crate::gauges;
 use crate::hits::{Drawings, Hits};
-use crate::image::{self, Images};
 use crate::member::thread;
 use crate::picker::suggestions;
 use crate::select::Answers;
@@ -20,7 +19,7 @@ use crate::sheets::{self, Styled};
 use crate::shown;
 use crate::state::States;
 use crate::tree::is_connected;
-use crate::{intersection, platform, rendering, svg_files, window};
+use crate::{image, intersection, platform, rendering, svg_files, window};
 use renderer_base::Work;
 use renderer_css::containers;
 use renderer_css::counter_style::CounterStyles;
@@ -36,6 +35,7 @@ use renderer_dom::{Kind as Node_, QName, Tree, flag, pointed, raised};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
+use renderer_js::map::Map;
 use renderer_js::object::ObjectValue;
 use renderer_js::object::Row;
 use renderer_js::property;
@@ -1119,8 +1119,13 @@ pub fn look(store: &Store, mem: &Mem, r: Ref<Node>, part: Option<Drawn>) -> Opti
     })
 }
 
+/// The images that were asked for in the page.
+pub fn images(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Map> {
+    mem.get(window::site(interpreter, mem)).images
+}
+
 /// An image that a style names, and whether it was asked for by CORS. One that is on its way shows nothing yet.
-pub fn image(store: &Store, mem: &Mem, images: Images, address: (&str, bool)) -> Option<Natural> {
+pub fn image(store: &Store, mem: &Mem, images: Ref<Map>, address: (&str, bool)) -> Option<Natural> {
     if image::comes(store, mem, images, address) {
         return Some(Natural::default());
     }
