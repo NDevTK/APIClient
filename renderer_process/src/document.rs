@@ -755,7 +755,10 @@ impl<'s> Document<'s> {
             },
             renderer_solver::Waits::Nothing => Waits::Nothing,
             renderer_solver::Waits::Answers => Waits::Answers,
-            renderer_solver::Waits::Full => Waits::Memory,
+            renderer_solver::Waits::Full => {
+                debug_assert!(self.paths == Paths::All, "a visit has no paths that wait");
+                Waits::Memory
+            }
             renderer_solver::Waits::Time(at) => Waits::Time {
                 at: at.ceil() as u32,
             },
