@@ -268,6 +268,7 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Finding { finding } => said.findings.push(finding),
                 Long::Better { .. } => {}
                 Long::Attacked { run, .. } => said.attacked.push(run),
+                Long::Unled { .. } => {}
                 Long::Question { question } => said.questions.push(question),
                 Long::Text { text } => said.texts.push(text.text),
                 Long::Composed { number, end } => said.composed.push((number, end)),

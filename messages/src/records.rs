@@ -30,6 +30,9 @@ choice! {
         Composed { number: u32, end: Composed, } = 8,
         /// The request of a record that was said before, with a value in each part of it that an attacker chooses.
         Attacked { record: u32, run: Attacked, } = 9,
+        /// The page asks for that of a record that was said before with nothing of an attacker's: by itself as it is opened, or as the person does
+        /// something there.
+        Unled { record: u32, by_person: bool, } = 10,
     }
 }
 

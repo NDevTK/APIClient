@@ -122,6 +122,8 @@ pub enum Asked {
     Turns,
     /// Another list is to be shown.
     To(OwnList),
+    /// They saw what stands there before the first page, which may come now.
+    GoesOn,
 }
 
 impl ListPage {
@@ -203,6 +205,7 @@ impl ListPage {
                 self.turned = Turned::default();
                 return Some(Asked::RemovesAll);
             }
+            "on" => return Some(Asked::GoesOn),
             "newer" => self.turned.first = self.given.newer?,
             "older" => self.turned.first = self.given.older?,
             _ => {

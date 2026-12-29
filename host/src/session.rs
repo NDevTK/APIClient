@@ -354,6 +354,15 @@ enum Named {
     Otherwise,
 }
 
+/// Whether the sites that the person isolated are known. Where their file does not open no page comes before the person saw that.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walls {
+    Stand,
+    Lost,
+    /// The list that says so stands in this window.
+    Told(BrowserId),
+}
+
 /// The documents of the browser's own that a window has.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OwnOf {
@@ -456,8 +465,7 @@ pub struct Session {
     /// The thread that writes the files of these stores.
     profile_files: ProfileFiles,
     visited: HistoryStore,
-    /// The file of the isolated sites did not open, and the person was not told of it yet.
-    lacks_walls: bool,
+    walls: Walls,
     permissions: PermissionStore,
     markers: MarkerStore,
     /// The sites that the person had be isolated, of which the open pages are to begin anew: see `begins_anew`.
@@ -484,6 +492,8 @@ pub struct Session {
     /// Where the key of the stores stands, for one that takes the place of one that is lost.
     key_file: PathBuf,
     waiting: BTreeMap<FetchId, Then>,
+    /// Of these, what documents asked for that are over, each with when it is given up at the latest: see `gives_up_written`.
+    orphans: BTreeMap<FetchId, Instant>,
     /// The navigations that wait for the first bytes of a body, by its send.
     heads: BTreeMap<u64, Head>,
     /// The documents that a record was seen in, which the person's send may speak as.
@@ -857,7 +867,10 @@ impl Session {
             splits_file,
             framed: Vec::new(),
             files_dir: None,
-            lacks_walls: zone.isolation.standing() == Standing::Unopened,
+            walls: match zone.isolation.standing() {
+                Standing::Unopened => Walls::Lost,
+                _ => Walls::Stand,
+            },
             giving: Vec::new(),
             pump,
             net,
@@ -886,6 +899,7 @@ impl Session {
             searches: 0,
             local,
             waiting: BTreeMap::new(),
+            orphans: BTreeMap::new(),
             heads: BTreeMap::new(),
             speakers: Vec::new(),
             refused_seen: 0,
@@ -968,6 +982,11 @@ impl Session {
     /// The next diff builds: a wait for the size that a window opened maximised is told of last.
     /// Absence shows as: a first page that is laid out twice on X11, first for another size.
     pub fn starts(&mut self, address: Option<String>) {
+        // Nobody would see it, so nothing begins.
+        assert!(
+            self.walls == Walls::Stand || !self.views.is_empty(),
+            "the sites that were isolated in this profile cannot be read, so nothing is opened: start the browser with its window to see why"
+        );
         let tab = self.tabs.active(self.tabs.front());
         let why = match address.as_deref().map(omnibox::classify) {
             None => return self.names_address(tab),
@@ -984,6 +1003,45 @@ impl Session {
         assert!(!self.views.is_empty(), "nothing is to be opened: {why}");
         self.tabs[tab].refused = Some(why);
         self.is_changed(tab);
+    }
+
+    /// The pages that the start is for come in this window: the tabs of the last session, and the address in this tab or beside those.
+    fn opens_first(&mut self, at: BrowserId, tab: TabId) {
+        let address = self.first.take();
+        if self.restores_last && self.opens_last(at) {
+            if let Some(address) = address {
+                let tab = self.opens_empty(at);
+                self.goes_to(tab, &address, Named::Program);
+            }
+        } else if let Some(address) = address {
+            self.goes_to(tab, &address, Named::Program);
+        }
+    }
+
+    /// Nothing of a start stood before the person but that their walls are lost. They went on from there, or left it: what the start is for comes.
+    fn begins_without_walls(&mut self) {
+        let is_list =
+            |(id, of): (TabId, &Tab)| (of.page == Page::List(OwnList::SiteSettings)).then_some(id);
+        let Walls::Told(at) = self.walls else {
+            return;
+        };
+        self.walls = Walls::Stand;
+        let is_there = self.views.contains_key(&at);
+        if self.first.is_none() && !self.restores_last || !is_there {
+            return;
+        }
+        let empty = |(id, of): (TabId, &Tab)| {
+            let is_empty = of.page == Page::None && of.history.current_url().is_none();
+            (is_empty && !of.history.is_loading()).then_some(id)
+        };
+        let own = self.tabs.strip(at).all().find_map(empty);
+        let tab = own.unwrap_or_else(|| self.opens_empty(at));
+        self.goes_before(tab);
+        let list = self.tabs.strip(at).all().find_map(is_list);
+        if let Some(list) = list {
+            self.closed(list);
+        }
+        self.opens_first(at, tab);
     }
 
     /// The window begins with the tabs of the last one, beside the first page: Chromium's `--restore-last-session`.
@@ -1958,7 +2016,7 @@ impl Session {
     }
 
     /// HTML §7.5.11 Aborting a document load, which the end of a page's documents comes to: what is on its way has nobody who waits for it.
-    /// `may_leave`: what it asked for as it went still does, as Chrome 159 mostly has sent it by then.
+    /// `may_leave`: what it asked for as it went still does, as Chrome 159 mostly has sent it by then, and is given up behind that.
     fn gives_up_of(&mut self, page: solving::PageId, may_leave: bool) {
         let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.is_visits(page) && !owed.is_keepalive());
         let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
@@ -1971,9 +2029,29 @@ impl Session {
         fetches.retain(
             |fetch| matches!(&self.waiting[fetch], Then::Solving(owed) if !owed.is_socket()),
         );
-        for fetch in fetches {
-            self.gives_up(fetch);
+        match may_leave {
+            true => {
+                let until = Instant::now() + page_leave::HELD;
+                self.orphans
+                    .extend(fetches.into_iter().map(|fetch| (fetch, until)));
+            }
+            false => fetches.into_iter().for_each(|fetch| self.gives_up(fetch)),
         }
+    }
+
+    /// Gives up what documents asked for that are over: each once the network process has written it, which wakes the pump, or once its time is
+    /// over, as a server that takes no connection would keep it for ever. When the next one's is.
+    fn gives_up_written(&mut self, now: Instant) -> Option<Instant> {
+        let mut orphans = std::mem::take(&mut self.orphans);
+        orphans.retain(|fetch, _| self.waiting.contains_key(fetch));
+        for (fetch, until) in orphans {
+            if until > now && self.zone.is_unwritten(&self.net, fetch) {
+                self.orphans.insert(fetch, until);
+            } else {
+                self.gives_up(fetch);
+            }
+        }
+        self.orphans.values().min().copied()
     }
 
     /// Every page from now on has its visit and nobody who solves it.
@@ -3582,6 +3660,7 @@ impl Session {
             (own_list::Asked::Goes(address), _) => return self.navigate(tab, &address),
             (own_list::Asked::To(list), _) => return self.opens_list(at, list),
             (own_list::Asked::Turns, _) => {}
+            (own_list::Asked::GoesOn, _) => return self.begins_without_walls(),
             (own_list::Asked::Removes(address), OwnList::History) => self.visited.forgets(&address),
             (own_list::Asked::RemovesAll, OwnList::History) => {
                 let keys = os_crypt::keys_anew(&self.key_file);
@@ -3599,6 +3678,7 @@ impl Session {
     /// What the person set for sites.
     fn site_settings(&self) -> SiteSettings {
         let mut all = SiteSettings::default();
+        all.waits = self.walls != Walls::Stand;
         for site in self.zone.isolation.all() {
             all.is_isolated(site);
         }
@@ -3624,8 +3704,11 @@ impl Session {
         for (host, hundredths) in self.zooms.all() {
             all.has(host, format!("zoom {hundredths}%"));
         }
+        match self.zone.isolation.standing() {
+            Standing::Unopened => all.lacks_walls = true,
+            standing => all.stands("isolated sites", standing),
+        }
         for (what, standing) in [
-            ("isolated sites", self.zone.isolation.standing()),
             ("markers", self.markers.standing()),
             ("permissions", self.permissions.standing()),
             ("what the solver may send", standing),
@@ -4568,7 +4651,6 @@ impl Session {
                     json_object!("url": document.url(), "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
                                        "method": row.method.spelled(), "address": spelled(&row.address), "resolved": row.resolved.as_ref(),
                                        "provenance": format!("{:?}", row.provenance),
-                                       "attacked": row.attacked.as_ref().map(|run| stated(&run.steps)),
                                        "endpoints": groups::endpoints(&row).iter().map(ToString::to_string).collect::<Vec<_>>())
                 );
                 let speaker = Speaker {
@@ -4578,6 +4660,20 @@ impl Session {
                 };
                 let speaker = numbered(&mut self.speakers, speaker);
                 self.store.solved(*row, speaker);
+            }
+            solving::Said::Unled(record, by_person) => {
+                eprintln!(
+                    "[host] @UNLED {}",
+                    json_object!("url": document.url(), "identity": record.to_string(), "byPerson": by_person)
+                );
+                (self.store).unled(&serialized_origin(document.origin()), record, by_person);
+            }
+            solving::Said::Attacked(record, run) => {
+                eprintln!(
+                    "[host] @REACHED {}",
+                    json_object!("url": document.url(), "identity": record.to_string(), "attack": stated(&run.steps))
+                );
+                (self.store).attacked(&serialized_origin(document.origin()), record, *run);
             }
             solving::Said::Gap(construct, on) => {
                 let partition = serialized_origin(document.origin());
@@ -4699,7 +4795,15 @@ impl Session {
                 self.local.settles(),
             ];
             let next_kept = next_kept.into_iter().flatten().min();
-            self.take_second_starts();
+            if self.walls == Walls::Stand {
+                self.take_second_starts();
+            } else if let Walls::Told(_) = self.walls {
+                let list = Page::List(OwnList::SiteSettings);
+                let is_there = self.tabs.all().any(|(_, of)| of.page == list);
+                if !is_there {
+                    self.begins_without_walls();
+                }
+            }
             self.walls_go_on();
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
@@ -4713,6 +4817,7 @@ impl Session {
             for page in self.solving.ends_hidden(Instant::now()) {
                 self.gives_up_of(page, true);
             }
+            let next_orphan = self.gives_up_written(Instant::now());
             let next_worker = self.solving.sweeps_workers(Instant::now());
             self.begins_next();
             self.solving.run_visits(Instant::now());
@@ -4768,6 +4873,7 @@ impl Session {
                 next_run,
                 next_drag,
                 next_leave,
+                next_orphan,
                 next_kept,
                 next_key,
                 next_silent,
@@ -5177,21 +5283,14 @@ impl Session {
             PersonAct::Display(display) => view.display = Some(display),
             PersonAct::Areas(sizes) => view.areas = sizes,
             PersonAct::Texts(asked) => view.text_pages[asked.whose as usize].asks(asked),
-            PersonAct::Painted => {
-                let address = self.first.take();
-                if self.restores_last && self.opens_last(at) {
-                    if let Some(address) = address {
-                        let tab = self.opens_empty(at);
-                        self.goes_to(tab, &address, Named::Program);
-                    }
-                } else if let Some(address) = address {
-                    self.goes_to(tab, &address, Named::Program);
-                }
-                // Walls that the person set are not there: they hear of it before they go anywhere.
-                if std::mem::take(&mut self.lacks_walls) {
+            PersonAct::Painted => match self.walls {
+                Walls::Stand => self.opens_first(at, tab),
+                Walls::Lost => {
                     self.opens_list(at, OwnList::SiteSettings);
+                    self.walls = Walls::Told(at);
                 }
-            }
+                Walls::Told(_) => {}
+            },
             PersonAct::Sees(sees) => self.solving.sees(&sees),
             PersonAct::Draws(root, number) => self.solving.draws(root, number),
             PersonAct::Picker(act) => self.solving.picked(act),

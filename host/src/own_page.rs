@@ -243,6 +243,7 @@ impl OwnPage {
                 sandbox: Flags::stated(std::iter::once(POLICY)),
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
+                prohibits_mixed: false,
                 permissions: Arc::default(),
             },
             opens,

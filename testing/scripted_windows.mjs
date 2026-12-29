@@ -13,6 +13,7 @@ const nap = (ms) => new Promise((r) => setTimeout(r, ms));
     page. `isSolved`: with solvers. `isSeeded`: at that address, or else at none. `size`: of the first window as it opens, which a page may be loaded in
     before any act of the script. */
 export async function scripted(program, answer, more = [], { isSolved = false, isSeeded = true, name = '127.0.0.1', size = [1400, 900] } = {}) {
+  if (more.some((of) => of.startsWith('--window-size'))) throw new Error('the first of two sizes is the one that the host has: give it as `size`');
   const told = [], rows = [];
   const server = createServer((req, res) => {
     const { pathname, search } = new URL(req.url, 'http://a.test');

@@ -90,12 +90,14 @@ fn block(key: &str, (value, count, is_text): (&[u8], usize, bool), inner: &[Vec<
     all
 }
 
-/// VS_VERSIONINFO with the program's name, in US English and Unicode.
+/// VS_VERSIONINFO with the program's name, in US English and Unicode, with each string that "VERSIONINFO resource" of Microsoft Learn requires:
+/// .NET's FileVersionInfo has none of them where there is no FileVersion.
 fn version(revision: &str) -> Vec<u8> {
     const NOTHING: (&[u8], usize, bool) = (&[], 0, true);
     let texts = [
         ("CompanyName", "APIClient"),
         ("FileDescription", "APIClient"),
+        ("FileVersion", revision),
         ("InternalName", "apiclient-host"),
         ("OriginalFilename", "apiclient-host.exe"),
         ("ProductName", "APIClient"),

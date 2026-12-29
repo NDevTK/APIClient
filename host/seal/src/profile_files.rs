@@ -2,7 +2,10 @@
 //! store begins, and written by a thread that has the keys of all of them, so that no frame of the window waits for the disk. A file that does not
 //! open stays as it is, and nothing is written in its place until the person has it go.
 //!
-//! A file that is no sealed one and reads as the text of its store is of a version that kept it open: it is taken as it is, and sealed at once.
+//! A version before kept them open and had no key. So an open file is taken as it is, and sealed at once, in the start that makes the key, and in no other:
+//! from then on it was put there by somebody who cannot seal, and does not open. Two limits: on Windows, and where a file of the profile is the key, who
+//! deletes that and all that is sealed has made a profile of a version before; and on macOS, and on Linux with a keyring, one key is of all profiles of the
+//! person, so the open files of a second one do not open.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -185,8 +188,12 @@ enum Found<T> {
     Unopened,
 }
 
-/// `reads`: what a text is to the store, or none where it is none of its own.
-fn found<T>(path: &Path, key: Option<&StoreKey>, reads: impl Fn(&str) -> Option<T>) -> Found<T> {
+/// `is_first`: it may be open. `reads`: what a text is to the store, or none where it is none of its own.
+fn found<T>(
+    path: &Path,
+    (key, is_first): (Option<&StoreKey>, bool),
+    reads: impl Fn(&str) -> Option<T>,
+) -> Found<T> {
     let bytes = match crate::read(path, MOST) {
         Ok(bytes) if bytes.is_empty() => return Found::Nothing,
         Ok(bytes) => bytes,
@@ -205,13 +212,17 @@ fn found<T>(path: &Path, key: Option<&StoreKey>, reads: impl Fn(&str) -> Option<
         Some((text, !records.is_whole(), records.place()))
     };
     let sealed = key.and_then(|key| by_either(key, opens));
-    let (text, is_old, place) = match sealed {
-        Some(((text, is_cut, place), is_before)) => (text, is_cut || is_before, place),
-        None => (bytes, true, None),
+    let text = match sealed {
+        Some(((text, is_cut, place), is_before)) => Some((text, is_cut || is_before, place)),
+        None if is_first => Some((bytes, true, None)),
+        None => None,
     };
-    let text = String::from_utf8_lossy(&text).into_owned();
-    match reads(&text) {
-        Some(of) => Found::Is(of, text, is_old, place),
+    let own = text.and_then(|(text, is_old, place)| {
+        let text = String::from_utf8_lossy(&text).into_owned();
+        Some((reads(&text)?, text, is_old, place))
+    });
+    match own {
+        Some((of, text, is_old, place)) => Found::Is(of, text, is_old, place),
         None => {
             says(path, "it does not open");
             Found::Unopened
@@ -227,7 +238,8 @@ impl StoreFile {
         reads: impl Fn(&str) -> Option<T>,
     ) -> (StoreFile, Option<T>) {
         let key = key_of(keys, name(&path));
-        let found = found(&path, key.as_ref().ok(), reads);
+        let is_first = keys.as_ref().is_ok_and(|keys| keys.is_new);
+        let found = found(&path, (key.as_ref().ok(), is_first), reads);
         let mut file = StoreFile {
             path,
             to: files.to.clone(),
@@ -426,19 +438,22 @@ mod tests {
     }
 
     #[test]
-    fn a_file_of_before_is_sealed_and_another_is_not_touched() {
-        let (dir, keys) = (Dir::new("before"), Ok(Keys::of_session()));
+    fn an_open_file_is_taken_in_the_start_that_makes_the_key_alone() {
+        let (dir, mut first) = (Dir::new("before"), Keys::of_session());
+        first.is_new = true;
+        let mut keys = Ok(first);
         std::fs::create_dir_all(&dir.0).expect("a directory");
         std::fs::write(dir.path(), "one of before").expect("a file");
         for _ in 0..2 {
             let (found, ..) = dir.session(&keys, |_| {});
             assert_eq!(found.as_deref(), Some("one of before"));
             assert!(!dir.bytes().starts_with(b"one"));
+            keys.as_mut().expect("they are there").is_new = false;
         }
-        std::fs::write(dir.path(), "another").expect("a file");
+        std::fs::write(dir.path(), "one of somebody").expect("a file");
         let (found, before, _) = dir.session(&keys, |file| file.is("one".to_owned()));
         assert_eq!((found, before), (None, Standing::Unopened));
-        assert_eq!(dir.bytes(), b"another");
+        assert_eq!(dir.bytes(), b"one of somebody");
         std::fs::write(dir.path(), "").expect("a file");
         assert_eq!(dir.session(&keys, |_| {}), (None, KEPT, KEPT));
     }

@@ -25,15 +25,15 @@ use crate::poc_steps;
 use crate::record_detail::{
     self, Act, COPY_FORMS, Choice, Choices, CopyForm, DetailLine, Lines, Opened, Spot,
 };
-use crate::record_row::{self, Record};
+use crate::record_row::{self, Asker, Record};
 use crate::request_text::RequestText;
 use crate::send_form::{Asks, Goes, Reply, SendForm, SendView, Sent};
 use crate::site;
 use crate::text_filter::Words;
 
-/// A row's place in the list: its heading, whether its address says nothing (where that sorts), whether it rests on a claim about the server and whether it waits for the person, its sort value (its address where
+/// A row's place in the list: its heading, who has the page make it (where that sorts), whether its address says nothing (where that sorts), whether it rests on a claim about the server and whether it waits for the person, its sort value (its address where
 /// that sorts, and the order the product learned it in), and the row.
-type Place = (Heading, [bool; 3], (String, u64), RowKey);
+type Place = (Heading, (Option<Asker>, [bool; 3]), (String, u64), RowKey);
 
 /// Of a part of an endpoint's path, by its place, the endpoint that likely lists its values: `RecordStore::list_of`.
 pub type ListOf<'a> = &'a dyn Fn(&GroupKey, usize) -> Option<GroupKey>;
@@ -96,7 +96,7 @@ pub struct RecordList {
     /// And the rows each endpoint holds.
     held: HashMap<GroupKey, Vec<RowKey>>,
     words: Words,
-    /// Whether only what an attacker chooses a part of is listed.
+    /// Whether only what an attacker reaches is listed.
     attacker: bool,
     sort: Sort,
     /// The rows the filter passes, in list order.
@@ -157,7 +157,7 @@ fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
     };
     RowView {
         fields: Vec::new(),
-        attacks: Vec::new(),
+        reach: None,
         key: RowRef::Section(h.clone()),
         lead: n.to_string(),
         main: name,
@@ -188,7 +188,7 @@ impl RecordList {
             held: HashMap::new(),
             words: Words::default(),
             attacker: false,
-            sort: Sort::Address,
+            sort: Sort::Asker,
             list: BTreeSet::new(),
             // What names no endpoint is a heading with its count until the person looks
             // into it.
@@ -252,7 +252,8 @@ impl RecordList {
 
     /// The row's place under the current sort. A finding stands where it was learned.
     fn place(&self, key: &RowKey, r: &Record) -> Place {
-        let is_by_address = self.tab == Tab::Api && self.sort == Sort::Address;
+        let is_by_address = self.tab == Tab::Api && self.sort != Sort::Learned;
+        let asker = (self.tab == Tab::Api && self.sort == Sort::Asker).then_some(r.asker);
         let by = match is_by_address {
             true => format!("{}\n{}", r.view.main, r.view.lead),
             false => String::new(),
@@ -261,7 +262,7 @@ impl RecordList {
         let h = self.heading_of(key, r);
         (
             h,
-            [says_nothing, r.not_asked, r.waits],
+            (asker, [says_nothing, r.not_asked, r.waits]),
             (by, r.learned),
             key.clone(),
         )
@@ -269,7 +270,7 @@ impl RecordList {
 
     /// Whether the person's filter and the attacker's one let `r` stand in the list.
     fn passes(&self, r: &Record) -> bool {
-        self.words.pass(&r.text) && (!self.attacker || r.attacker)
+        self.words.pass(&r.text) && (!self.attacker || r.asker == Asker::Attacker)
     }
 
     /// The list rebuilt from the rows, after the filter or the sort changed; the view returns to the top.
@@ -568,7 +569,7 @@ impl RecordList {
                 };
                 let mut what = vec![address];
                 what.extend(row.view.mark.as_ref().map(record_row::marked));
-                what.extend(row.view.attacks.into_iter().map(|of| of.said));
+                what.extend(row.view.reach);
                 what.extend(row.said);
                 let what = what.join(" \u{B7} ");
                 let own = fields(m);
@@ -1015,8 +1016,9 @@ impl RecordList {
             }
             PanelIntent::Sort => {
                 self.sort = match self.sort {
+                    Sort::Asker => Sort::Address,
                     Sort::Address => Sort::Learned,
-                    Sort::Learned => Sort::Address,
+                    Sort::Learned => Sort::Asker,
                 };
                 self.rebuild();
             }
@@ -1126,8 +1128,8 @@ mod tests {
     };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
-        ApiRow, AttackerPart, AttackerRoots, Domain, Example, FindingRow, LeftRequest, Location,
-        Param, PartKind, Provenance, RecordClass, RequestOf, RequestPart, UrlAuthority,
+        ApiRow, Attacked, AttackerRoots, Cookies, Domain, Example, FindingRow, LeftRequest,
+        Location, Param, Provenance, Reached, RecordClass, RequestOf, RequestPart, UrlAuthority,
     };
     use apiclient_view::unknown::{Span, spelled};
     use apiclient_zone::sent_body;
@@ -1145,7 +1147,6 @@ mod tests {
                 kind: Kind::Endpoint,
                 digest,
             },
-            class: RecordClass::PlainApi,
             kind: RequestKind::Call,
             method: Span::own("GET"),
             address: vec![Span::own(address)],
@@ -1164,14 +1165,13 @@ mod tests {
             made: None,
             replies: Vec::new(),
             door: "fetch".to_owned(),
+            is_default: false,
+            is_persons: false,
+            is_reachable: false,
             attacker: None,
             credentials: vec![Some("include".to_owned())],
             destinations: vec![],
             url_authority: UrlAuthority::Unknown,
-            part: apiclient_view::surface::AttackerPart {
-                part: apiclient_view::surface::PartKind::Opened,
-                victim_act: Some(false),
-            },
             safe_method: true,
             input_class: None,
             params: vec![],
@@ -1196,7 +1196,6 @@ mod tests {
                 kind: a.kind,
                 records: vec![(a.partition.clone(), a.identity)],
                 grades: [1, 0, 0],
-                security: 0,
                 params: vec![],
                 observed: vec![],
                 split: vec![],
@@ -1497,8 +1496,21 @@ mod tests {
         assert_eq!(l.count(Section::Proven), (2, 2));
     }
 
-    /// The attacker's filter leaves the requests an attacker chooses a part of or makes the page send, under what the person typed, and gives the
-    /// rest back.
+    /// What a run says where an attacker put the text into the source.
+    fn reached_through(source: &str, text: &str) -> Attacked {
+        Attacked {
+            through: vec![(source.to_owned(), text.to_owned())],
+            steps: Vec::new(),
+            method: "GET".to_owned(),
+            url: "https://a.test/chosen".to_owned(),
+            body: None,
+            length: 0,
+            cookies: Cookies::None,
+            reached: Reached::default(),
+        }
+    }
+
+    /// The attacker's filter leaves the requests that an attacker reaches, under what the person typed, and gives the rest back.
     #[test]
     fn what_an_attacker_has_a_part_in_is_a_filter() {
         let (mut feed, mut l) = (Feed::default(), api_list());
@@ -1510,79 +1522,59 @@ mod tests {
             address: vec!["location.hash".to_owned()],
             headers: vec![],
             body: vec![],
-            victim_act: false,
         });
-        (a.part.part, a.class) = (PartKind::Shaped, RecordClass::SecurityApi);
+        (a.is_reachable, a.attacked) = (true, Some(reached_through("location.hash", "#x")));
         put(&mut feed, Row::Api(a));
-        let Row::Api(mut a) = api(3, "/sent") else {
+        let Row::Api(mut a) = api(3, "/by-default") else {
             unreachable!()
         };
-        a.part = AttackerPart {
-            part: PartKind::Triggered,
-            victim_act: None,
-        };
-        (a.safe_method, a.class) = (false, RecordClass::SecurityApi);
-        let said: Vec<String> =
-            record_detail::lines(&Row::Api(a.clone()), Opened::default(), None, &|_, _| None)
-                .iter()
-                .map(|l| format!("{} {}", l.label, l.value))
-                .collect();
-        for line in [
-            " An attacker can trigger this",
-            "method GET may change something on the server",
-        ] {
-            assert!(said.iter().any(|s| s == line), "{line} in {said:?}");
-        }
+        (a.is_default, a.attacked) = (true, Some(reached_through("window.name", "x")));
         put(&mut feed, Row::Api(a));
         assert!(l.fold(&feed));
         let v = view(&l, &feed);
         assert_eq!((v.attacker, v.rows.len()), (Some(false), 4));
         l.act(PanelIntent::Attacker, &v).unwrap();
         let v = view(&l, &feed);
-        assert_eq!((v.attacker, v.rows.len()), (Some(true), 3));
-        assert!(v.rows[1].main.contains("/chosen"));
-        let said = |k: usize| {
-            let all = v.rows[k].attacks.iter();
-            all.map(|of| (of.said.clone(), of.is_relevant))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(said(2), [("An attacker can trigger this".to_owned(), true)]);
-        let through = "through # text";
-        let shapes = format!("An attacker can shape its address, {through}");
-        assert_eq!(said(1), [(shapes, true)]);
-        l.filter(&Words::of("after shape"));
+        assert_eq!((v.attacker, v.rows.len()), (Some(true), 2));
+        let said: Vec<_> = v
+            .rows
+            .iter()
+            .filter_map(|row| row.reach.as_deref())
+            .collect();
+        assert_eq!(said, ["Attacker reachable, through #x"]);
+        let row = &v.rows[1];
+        assert!(row.main.contains("/chosen"));
+        let by: Vec<_> = row.fields.iter().map(|of| of.attacker.as_deref()).collect();
+        assert_eq!(by, [Some("# text")]);
+        l.filter(&Words::of("after reachable #x"));
         assert_eq!(view(&l, &feed).rows.len(), 2);
         l.filter(&Words::default());
         l.act(PanelIntent::Attacker, &v).unwrap();
         assert_eq!(view(&l, &feed).rows.len(), 4);
     }
 
-    /// Of two requests of one endpoint, the one where the attacker left a part out says nothing that the other does not.
+    /// What a visit sends stands behind what an attacker has the page send, and what no input is known to lead to is last.
     #[test]
-    fn an_endpoint_says_once_what_an_attacker_chooses() {
-        let through = vec!["message 1".to_owned()];
-        let of = |body: Vec<String>| {
-            let Row::Api(mut a) = api(1, "/chosen") else {
+    fn requests_stand_by_who_has_the_page_send_them() {
+        let (mut feed, mut l) = (Feed::default(), api_list());
+        let mut puts = |digest: u128, address: &str, change: &dyn Fn(&mut ApiRow)| {
+            let Row::Api(mut a) = api(digest, address) else {
                 unreachable!()
             };
-            a.attacker = Some(AttackerRoots {
-                address: through.clone(),
-                headers: vec![],
-                body,
-                victim_act: false,
-            });
-            (a.part.part, a.class) = (PartKind::Shaped, RecordClass::SecurityApi);
-            a
+            change(&mut a);
+            put(&mut feed, Row::Api(a));
         };
-        let [less, more] = [of(vec![]), of(through.clone())];
-        for all in [[&*less, &*more], [&*more, &*less]] {
-            let said = crate::row_parts::attacks(&all);
-            let said: Vec<&str> = said.iter().map(|of| &of.said[..]).collect();
-            assert_eq!(
-                said,
-                ["An attacker can shape its address and body, through message"]
-            );
-        }
+        puts(1, "/a", &|a| a.provenance = Provenance::Forced);
+        puts(2, "/b", &|a| a.provenance = Provenance::Derived);
+        puts(3, "/c", &|a| a.is_default = true);
+        puts(4, "/d", &|a| {
+            (a.is_reachable, a.attacked) = (true, Some(reached_through("window.name", "x")));
+        });
+        l.fold(&feed);
+        let v = view(&l, &feed);
+        assert_eq!(mains(&v)[1..], ["/d", "/c", "/b", "/a"]);
+        l.act(PanelIntent::Sort, &v).unwrap();
+        assert_eq!(mains(&view(&l, &feed))[1..], ["/a", "/b", "/c", "/d"]);
     }
 
     /// Rows sort by address, or in the order learned; a replaced row keeps its place in that order, and a removed one
@@ -1608,6 +1600,7 @@ mod tests {
         );
         gone(&mut feed, api(4, "/"));
         l.act(PanelIntent::Sort, &shown).unwrap();
+        l.act(PanelIntent::Sort, &view(&l, &feed)).unwrap();
         put(&mut feed, api(1, "/z"));
         gone(&mut feed, api(2, "/a"));
         l.fold(&feed);
@@ -1786,7 +1779,6 @@ mod tests {
                 kind: RequestKind::Call,
                 records: records.iter().map(of).collect(),
                 grades: [0; 3],
-                security: 0,
                 params: vec![],
                 observed,
                 split: vec![],
@@ -1885,7 +1877,6 @@ mod tests {
                 .map(|a| (a.partition.clone(), a.identity))
                 .collect(),
             grades: [3, 0, 0],
-            security: 0,
             params: vec![],
             observed: vec![],
             split: vec![],
@@ -1974,7 +1965,6 @@ mod tests {
             kind: RequestKind::Call,
             records: vec![(a.partition.clone(), a.identity)],
             grades: [1, 0, 0],
-            security: 0,
             params: vec![],
             observed: vec![],
             split: vec![],
@@ -2029,7 +2019,6 @@ mod tests {
                 .map(|a| (a.partition.clone(), a.identity))
                 .collect(),
             grades: [2, 0, 0],
-            security: 0,
             params: vec![],
             observed: vec![],
             split: vec![],
@@ -2075,7 +2064,6 @@ mod tests {
             kind: RequestKind::Call,
             records: vec![(a.partition.clone(), a.identity)],
             grades: [1, 0, 0],
-            security: 0,
             params: vec![GroupParam {
                 name: "y id".to_owned(),
                 basis: Basis::Likely,

@@ -85,7 +85,7 @@ pub(crate) fn keys(file: &Path, asks: bool) -> Result<Keys, NoKey> {
     // SAFETY: a setting of this process.
     unsafe { SecKeychainSetUserInteractionAllowed(asks.into()) };
     match found()? {
-        Some(key) => beside_file(Some(key), file),
+        Some(key) => beside_file(Some((key, false)), file),
         None => added(file),
     }
 }
@@ -131,7 +131,7 @@ fn added(file: &Path) -> Result<Keys, NoKey> {
         )
     };
     match status {
-        0 => beside_file(Some(key), file),
+        0 => beside_file(Some((key, true)), file),
         status => Err(NoKey::now(format!(
             "the Keychain does not take a key: {status}"
         ))),

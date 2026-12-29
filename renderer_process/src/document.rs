@@ -638,6 +638,11 @@ impl<'s> Document<'s> {
         std::mem::take(&mut self.solver().attacked)
     }
 
+    /// See `Explorer::unled`, since this was asked last.
+    pub fn unled(&mut self) -> Vec<(u32, bool)> {
+        std::mem::take(&mut self.solver().unled)
+    }
+
     /// A font came, or the answer that names one. Whether its next turn is due now and was not before.
     pub fn goes_on(&mut self) -> bool {
         let Some(explorer) = &mut self.explorer else {
@@ -672,14 +677,23 @@ impl<'s> Document<'s> {
         self.heard(number, Comes::Ends(how), took);
     }
 
-    /// Goes on for as much work and says what came of it. What waits behind that.
-    pub fn turn(&mut self, quantum: u32, say: &mut dyn FnMut(Said)) -> Waits {
-        let told = self.told.filter(|_| self.is_visits());
+    /// How many milliseconds old the page of the person's visit is now, once the zone said how old it was.
+    pub fn time(&self) -> Option<f64> {
+        let (at, since) = self.told.filter(|_| self.is_visits())?;
+        Some(f64::from(at) + since.elapsed().as_secs_f64() * 1000.0)
+    }
+
+    /// Goes on for as much work and says what came of it, by this time if one is given. What waits behind that.
+    pub fn turn(
+        &mut self,
+        (quantum, time): (u32, Option<f64>),
+        say: &mut dyn FnMut(Said),
+    ) -> Waits {
         let explorer = self.explorer.as_mut();
         let explorer = explorer.expect("a document runs once enough of it came");
         // The person's clock goes on while the page works.
-        if let Some((at, since)) = told {
-            explorer.clock(f64::from(at) + since.elapsed().as_secs_f64() * 1000.0);
+        if let Some(time) = time {
+            explorer.clock(time);
         }
         let waits = explorer.turn(quantum);
         let spent = u32::try_from(explorer.price()).unwrap_or(u32::MAX);

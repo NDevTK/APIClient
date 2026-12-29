@@ -58,6 +58,7 @@ use crate::site::{self, Site};
 use apiclient_cookies::{Carried, CookieStore};
 use apiclient_messages::cookies::{Partition, Place, Sent, Source};
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
+use csp::mixed_content::{self, Mixed};
 use csp::permissions::Policy as Permissions;
 use csp::sandbox::Flags;
 use fetch_metadata::{Destination, Mode, Origin, potentially_trustworthy};
@@ -84,6 +85,8 @@ pub struct DocumentRecord {
     pub embedder: embedder_policy::Policy,
     /// HTML §8.1.3.6 "secure context": its origin and those of all documents around it are potentially trustworthy.
     pub is_secure: bool,
+    /// Mixed Content §4.3 "Does settings prohibit mixed security contexts?": it came by `https:`, or a document around it did.
+    pub prohibits_mixed: bool,
     pub permissions: Arc<Permissions>,
 }
 
@@ -189,6 +192,8 @@ pub struct FetchRequest {
     pub guards: Arc<[(bool, csp::Guard)]>,
     /// Fetch §2.2.5's keepalive: the person's world's request goes on after its fetch group ended.
     pub keepalive: bool,
+    /// Mixed Content §4.1: a picture, a sound or a video, but one of a source set.
+    pub is_upgradeable: bool,
 }
 
 /// A reply: the final response, its URL list, its filtered type and computed MIME type.
@@ -237,6 +242,8 @@ pub enum Outcome {
     },
     /// A navigation that another site begins, to one that the person isolated: nothing was sent there.
     Walled(Box<Stopped>),
+    /// The document of a frame that `mixed_content` blocks: Chrome 159 leaves the one there that was, as if there were no navigation.
+    Mixed,
     /// A network error, since an address behind a redirect did not match these of the request's guards, of which one is enforced.
     Forbidden(Vec<u32>),
     Response(Response),
@@ -264,9 +271,15 @@ pub struct Paused {
 #[derive(Clone, Debug)]
 pub enum Stop {
     Declined(String),
-    NetworkError { why: String },
-    Lost { why: String },
+    NetworkError {
+        why: String,
+    },
+    Lost {
+        why: String,
+    },
     Walled(Box<Stopped>),
+    /// Of a frame.
+    Mixed,
 }
 
 impl Stop {
@@ -276,7 +289,17 @@ impl Stop {
             Stop::NetworkError { why } => Outcome::NetworkError { why },
             Stop::Lost { why } => Outcome::Lost { why },
             Stop::Walled(of) => Outcome::Walled(of),
+            Stop::Mixed => Outcome::Mixed,
         }
+    }
+}
+
+/// Mixed Content §4.4: what becomes of a hop to this address. The person's own send goes where they saw that it does, and so does a tab.
+fn mixed(r: &FetchRequest, current: &Url) -> Mixed {
+    let is_prohibited = r.client.as_ref().is_some_and(|of| of.prohibits_mixed);
+    match is_prohibited && r.destination != Destination::Document && r.asker != Asker::PersonSend {
+        true => mixed_content::becomes(current, r.is_upgradeable),
+        false => Mixed::Goes,
     }
 }
 
@@ -1288,7 +1311,9 @@ impl ZoneFetch {
         let (hop, preflight) = self.hop_facts(&mut f).map_err(|s| match s {
             Stop::Declined(t) => t,
             Stop::NetworkError { why } | Stop::Lost { why } => why,
-            Stop::Walled(_) => unreachable!("the person's send is no navigation"),
+            Stop::Walled(_) | Stop::Mixed => {
+                unreachable!("the person's send is no navigation")
+            }
         })?;
         debug_assert!(preflight.is_none(), "the person's send asks a preflight");
         if let Some(refusal) = &hop.refusal {
@@ -1859,6 +1884,12 @@ impl ZoneFetch {
     /// Whether a request of this fetch is on its way.
     pub fn is_out(&self, id: FetchId) -> bool {
         self.sends.values().any(|of| of.fetch == id)
+    }
+
+    /// Whether a request of this fetch is on its way that the network process has not written to its connection yet.
+    pub fn is_unwritten(&self, net: &NetProcess, id: FetchId) -> bool {
+        let mut sends = self.sends.iter().filter(|(_, of)| of.fetch == id);
+        sends.any(|(&send, _)| !net.written(send))
     }
 
     /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them. The others stay
@@ -2443,6 +2474,20 @@ impl ZoneFetch {
             .last()
             .expect("a request's URL list is never empty")
             .clone();
+        let current = match mixed(&f.r, &current) {
+            Mixed::Goes => current,
+            Mixed::Upgraded => {
+                let to = f.url_list.last_mut().expect("just seen");
+                to.set_protocol("https");
+                to.clone()
+            }
+            Mixed::Blocked if f.r.destination.is_navigation() => return Err(Stop::Mixed),
+            Mixed::Blocked => {
+                return Err(Stop::NetworkError {
+                    why: format!("{current} is mixed content"),
+                });
+            }
+        };
         if let Some(of) = self.walls(f, &current) {
             let (by, to) = (of.by.key(), of.to.as_str());
             let destination = f.r.destination;
@@ -3243,6 +3288,7 @@ pub(crate) mod tests {
             sandbox: Flags::NONE,
             embedder: embedder_policy::Policy::UnsafeNone,
             is_secure: true,
+            prohibits_mixed: true,
             permissions: Arc::default(),
         });
         p.f = Fetch::new(r, Some(site("https://a.test")), p.f.url_list[0].clone());
@@ -3349,6 +3395,7 @@ pub(crate) mod tests {
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
+                prohibits_mixed: true,
                 permissions: Arc::default(),
             });
             f.request_origin = origin_of_url(&seen);
@@ -3383,6 +3430,7 @@ pub(crate) mod tests {
             sandbox: Flags::NONE,
             embedder: embedder_policy::Policy::UnsafeNone,
             is_secure: true,
+            prohibits_mixed: true,
             permissions: Arc::default(),
         });
         f.request_origin = origin_of_url(&seen);
@@ -3552,6 +3600,7 @@ pub(crate) mod tests {
                 sandbox: Flags::NONE,
                 embedder: embedder_policy::Policy::UnsafeNone,
                 is_secure: true,
+                prohibits_mixed: true,
                 permissions: Arc::default(),
             });
             z.preview(r, site(of)).expect("it would leave")

@@ -386,4 +386,22 @@ mod tests {
         again.isolates(&plain, false);
         assert!(!sessions.next(Isolation::at).has(&plain));
     }
+
+    #[test]
+    fn the_walls_of_a_version_before_are_taken_over_once() {
+        let mut sessions = Sessions::new("walls-before");
+        let of = |site: &str| format!("{MAGIC}\n{site}\n");
+        std::fs::write(sessions.file(), of("https://bank.test")).expect("a file");
+        for _ in 0..2 {
+            assert!(sessions.next(Isolation::at).has(&site(BANK)));
+        }
+        sessions.ends();
+        // Who takes the walls away by an open file has them stand as lost, and is not believed.
+        std::fs::write(sessions.file(), of("https://evil.test")).expect("a file");
+        let after = sessions.next(Isolation::at);
+        assert_eq!(
+            (after.all().count(), after.standing()),
+            (0, Standing::Unopened)
+        );
+    }
 }

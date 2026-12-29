@@ -62,7 +62,7 @@ jobs:
           }
           said="$RUNNER_TEMP/apps/$APP/said.txt"
           { echo "# $APP at $(git rev-parse HEAD)"; echo; echo '```'; } > "$RUNNER_TEMP/table"
-          run --at "40,100,250,$MILLIONS" >> "$RUNNER_TEMP/table" || rc=$?
+          run --seed 0,1 --at "40,100,250,$MILLIONS" >> "$RUNNER_TEMP/table" || rc=$?
           grep -a -m1 -A2 panicked "$said" >> "$RUNNER_TEMP/table" || true
           gzip -c "$said" > "$RUNNER_TEMP/said.txt.gz"
           echo "With its worlds made again:" >> "$RUNNER_TEMP/table"

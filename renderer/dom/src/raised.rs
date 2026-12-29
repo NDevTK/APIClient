@@ -35,7 +35,8 @@ record! {
         pub screen_asks: List<Value>,
         /// An element that had the screen left the document, which is still to give it back.
         pub is_screen_left: u32,
-        gap: u32,
+        /// How many rows were put into the `screen_asks` of this document and of those below it, where none is around it here.
+        pub screen_count: u32,
     }
 }
 

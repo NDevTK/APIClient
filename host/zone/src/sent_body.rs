@@ -6,27 +6,43 @@
 use apiclient_net_stack::base::json::json_reader::ABSOLUTE_MAX_DEPTH;
 use apiclient_view::body::{Composed, Encoding, Leaf, LeafKind, MOST_NODES, Name, Node, NodeValue};
 use apiclient_view::surface::{Body, BodyContent, Domain};
-use apiclient_view::unknown::Span;
+use apiclient_view::unknown::{Span, Stands};
 use mime_sniff::MimeType;
+use std::fmt::Write as _;
+
+use crate::json_fields;
 
 /// What the page wrote as a leaf: no part of it is an unknown.
 fn leaf(kind: LeafKind, text: String) -> NodeValue {
+    leaf_of(kind, vec![Span::own(text)])
+}
+
+fn leaf_of(kind: LeafKind, spans: Vec<Span>) -> NodeValue {
     NodeValue::Leaf(Box::new(Leaf {
         kind,
         example_kind: None,
-        spans: vec![Span::own(text)],
+        spans,
         domain: Domain::default(),
         others: Vec::new(),
     }))
 }
 
 fn node(depth: usize, name: Option<String>, value: NodeValue) -> Node {
+    let spans = Vec::new;
+    named(
+        depth,
+        name.map(|text| Name {
+            text,
+            spans: spans(),
+        }),
+        value,
+    )
+}
+
+fn named(depth: usize, name: Option<Name>, value: NodeValue) -> Node {
     Node {
         depth,
-        name: name.map(|text| Name {
-            text,
-            spans: Vec::new(),
-        }),
+        name,
         wire: None,
         member: None,
         packed: Vec::new(),
@@ -39,13 +55,81 @@ fn node(depth: usize, name: Option<String>, value: NodeValue) -> Node {
     }
 }
 
+/// `text`, which is a part of what the span has there.
+fn piece(of: &Span, text: String) -> Span {
+    let (text, stands) = match (&of.text, &of.stands) {
+        (None, Some(stands)) => (
+            None,
+            Some(Stands {
+                text,
+                why: stands.why.clone(),
+            }),
+        ),
+        _ => (Some(text), of.stands.clone()),
+    };
+    Span {
+        text,
+        stands,
+        ..of.clone()
+    }
+}
+
 /// A cursor over JSON text (RFC 8259 §2 JSON Grammar).
 struct Json<'a> {
     s: &'a str,
     at: usize,
+    /// What the text is made of, each with where it begins there. Empty where all of it is the page's own.
+    of: Vec<(usize, &'a Span)>,
+    /// Of the string that was read last, where each of its characters stands in the text and in the string.
+    places: Vec<(usize, usize)>,
 }
 
-impl Json<'_> {
+impl<'a> Json<'a> {
+    fn new(s: &'a str, spans: &'a [Span]) -> Json<'a> {
+        let mut end = 0;
+        let begins = |of: &'a Span| {
+            let begin = end;
+            end += of.value().map_or(0, str::len);
+            (begin, of)
+        };
+        let is_own = matches!(spans, [of] if of.unknown.is_none() && of.stands.is_none());
+        Json {
+            s,
+            at: 0,
+            of: match is_own {
+                true => Vec::new(),
+                false => spans.iter().map(begins).collect(),
+            },
+            places: Vec::new(),
+        }
+    }
+
+    /// The parts of `text`, which was read last and stands in the text since `from`.
+    fn parts(&self, from: usize, text: String) -> Vec<Span> {
+        if self.of.is_empty() {
+            return vec![Span::own(text)];
+        }
+        let at = |place: usize| {
+            let next = self.places.partition_point(|of| of.0 < place);
+            self.places.get(next).map_or(text.len(), |of| of.1)
+        };
+        let ends = self.of.iter().skip(1).map(|of| of.0).chain([self.s.len()]);
+        let all = self.of.iter().zip(ends).filter_map(|((begin, of), end)| {
+            if end < from || *begin > self.at {
+                return None;
+            }
+            let own = &text[at(*begin)..at(end)];
+            // One that nothing stands in is said all the same.
+            let is_there = !own.is_empty() || *begin == end && of.unknown.is_some();
+            is_there.then(|| piece(of, own.to_owned()))
+        });
+        let all: Vec<Span> = all.collect();
+        match all.is_empty() {
+            true => vec![Span::own(text)],
+            false => all,
+        }
+    }
+
     fn peek(&mut self) -> Option<u8> {
         let b = self.s.as_bytes();
         while matches!(b.get(self.at), Some(b' ' | b'\t' | b'\n' | b'\r')) {
@@ -70,9 +154,13 @@ impl Json<'_> {
     /// RFC 8259 §7 Strings. None also for an escaped lone surrogate, which no text states.
     fn string(&mut self) -> Option<String> {
         self.take(b'"')?;
+        self.places.clear();
         let mut out = String::new();
         loop {
             let c = self.s[self.at..].chars().next()?;
+            if !self.of.is_empty() {
+                self.places.push((self.at, out.len()));
+            }
             self.at += c.len_utf8();
             match c {
                 '"' => return Some(out),
@@ -145,7 +233,14 @@ impl Json<'_> {
         Some(self.s[from..self.at].to_owned())
     }
 
+    /// What was read since `from`, which is written as it is.
+    fn plain(&mut self, from: usize, kind: LeafKind) -> NodeValue {
+        self.places = (from..self.at).map(|at| (at, at - from)).collect();
+        leaf_of(kind, self.parts(from, self.s[from..self.at].to_owned()))
+    }
+
     fn scalar(&mut self) -> Option<NodeValue> {
+        let from = self.at;
         for (word, kind) in [
             ("true", LeafKind::Boolean),
             ("false", LeafKind::Boolean),
@@ -153,19 +248,97 @@ impl Json<'_> {
         ] {
             if self.s[self.at..].starts_with(word) {
                 self.at += word.len();
-                return Some(leaf(kind, word.to_owned()));
+                return Some(self.plain(from, kind));
             }
         }
         match self.peek()? {
-            b'"' => self.string().map(|s| leaf(LeafKind::String, s)),
-            _ => self.number().map(|s| leaf(LeafKind::Number, s)),
+            b'"' => {
+                let text = self.string()?;
+                Some(leaf_of(LeafKind::String, self.parts(from, text)))
+            }
+            _ => {
+                self.number()?;
+                Some(self.plain(from, LeafKind::Number))
+            }
         }
     }
 }
 
+/// A text as the JSON object or list that `JSON.stringify()` makes it of, each value of it with what it was read from. None where a part of it has no
+/// text.
+pub fn json_of(spans: &[Span]) -> Option<Vec<Node>> {
+    if !spans.first()?.value()?.starts_with(['{', '[']) {
+        return None;
+    }
+    let text: Option<String> = spans.iter().map(Span::value).collect();
+    let text = text?;
+    let nodes = json(&text, spans)?;
+    (spelled(&nodes) == text).then_some(nodes)
+}
+
+/// `JSON.stringify()` of what has no more in it than JSON (ECMAScript §25.5.2.3 QuoteJSONString), its numbers as they are written.
+fn spelled(nodes: &[Node]) -> String {
+    let mut out = String::new();
+    // What ends each container that is open, how many it has left, and whether it had one.
+    let mut open: Vec<(char, usize, bool)> = Vec::new();
+    for node in nodes {
+        if let Some((_, left, has_one)) = open.last_mut() {
+            if std::mem::replace(has_one, true) {
+                out.push(',');
+            }
+            *left -= 1;
+        }
+        if let Some(name) = &node.name {
+            quotes(&name.text, &mut out);
+            out.push(':');
+        }
+        match &node.value {
+            NodeValue::Object(count) => {
+                out.push('{');
+                open.push(('}', *count, false));
+            }
+            NodeValue::Array(count) => {
+                out.push('[');
+                open.push((']', *count, false));
+            }
+            NodeValue::Leaf(of) => {
+                let text = of.spans.iter().filter_map(Span::value).collect::<String>();
+                match of.kind {
+                    LeafKind::String => quotes(&text, &mut out),
+                    _ => out.push_str(&text),
+                }
+            }
+            other => unreachable!("JSON has no {other:?}"),
+        }
+        while let Some((end, 0, _)) = open.last() {
+            out.push(*end);
+            open.pop();
+        }
+    }
+    out
+}
+
+fn quotes(text: &str, out: &mut String) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c < ' ' => _ = write!(out, "\\u{:04x}", u32::from(c)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
 /// `s` as a JSON object or array, or None where it is neither, no text states what it holds, or it is more than is read into nodes.
-fn json(s: &str) -> Option<Vec<Node>> {
-    let mut j = Json { s, at: 0 };
+fn json(s: &str, spans: &[Span]) -> Option<Vec<Node>> {
+    let mut j = Json::new(s, spans);
     let mut nodes: Vec<Node> = Vec::new();
     // Each container that is open: its node, and whether it is an object.
     let mut open: Vec<(usize, bool)> = Vec::new();
@@ -176,9 +349,14 @@ fn json(s: &str) -> Option<Vec<Node>> {
         let name = match open.last() {
             Some((_, true)) => {
                 j.peek()?;
-                let n = j.string()?;
+                let from = j.at;
+                let text = j.string()?;
+                let mut spans = j.parts(from, text.clone());
+                if spans.iter().all(|of| of.unknown.is_none()) {
+                    spans = Vec::new();
+                }
                 j.take(b':')?;
-                Some(n)
+                Some(Name { text, spans })
             }
             _ => None,
         };
@@ -196,13 +374,13 @@ fn json(s: &str) -> Option<Vec<Node>> {
             } else {
                 NodeValue::Array(0)
             };
-            nodes.push(node(depth, name, value));
+            nodes.push(named(depth, name, value));
             if !matches!(j.peek()?, b'}' | b']') {
                 continue;
             }
         } else {
             let value = j.scalar()?;
-            nodes.push(node(depth, name, value));
+            nodes.push(named(depth, name, value));
             count(&mut nodes, open.last());
         }
         // Every container that ends here, then the next member or the end of the text.
@@ -272,8 +450,8 @@ fn form(s: &str) -> Option<Vec<Node>> {
     Some(nodes)
 }
 
-/// The body `bytes` sent under the `Content-Type` value `mime`: a form's entries under a form's type, a JSON object or
-/// array whatever the type says, since a page that avoids a CORS preflight sends JSON as `text/plain`, else one text
+/// The body `bytes` sent under the `Content-Type` value `mime`: a JSON object or array whatever the type says, since a page that avoids a CORS
+/// preflight sends JSON as `text/plain` or as a form, a form's entries under a form's type, else one text
 /// where the bytes are UTF-8 with no control character but white space, else the bytes.
 pub fn read(mime: Option<&str>, bytes: &[u8]) -> Body {
     let essence = mime
@@ -284,13 +462,15 @@ pub fn read(mime: Option<&str>, bytes: &[u8]) -> Body {
         .ok()
         .filter(|s| !s.chars().any(|c| c.is_control() && !c.is_whitespace()));
     let structure = text.map(|s| {
-        let entries = (essence == "application/x-www-form-urlencoded")
-            .then(|| form(s))
-            .flatten();
-        let (encoding, nodes) = match entries {
-            Some(n) => (Encoding::Form, n),
-            None => match json(s) {
-                Some(n) => (Encoding::Json, n),
+        let entries = || {
+            let is_form = essence == "application/x-www-form-urlencoded";
+            is_form.then(|| form(s)).flatten()
+        };
+        // A page sends JSON under a form's type, since that needs no preflight.
+        let (encoding, nodes) = match (json(s, &[]), entries) {
+            (Some(nodes), _) => (Encoding::Json, nodes),
+            (None, entries) => match entries() {
+                Some(nodes) => (Encoding::Form, nodes),
                 None => {
                     let one = leaf(LeafKind::String, s.to_owned());
                     (Encoding::Text, vec![node(0, None, one)])
@@ -299,10 +479,12 @@ pub fn read(mime: Option<&str>, bytes: &[u8]) -> Body {
         };
         BodyContent::Composed(Composed { encoding, nodes })
     });
-    Body {
+    let mut body = Body {
         mime: mime.map(str::to_owned),
         content: structure.unwrap_or_else(|| BodyContent::Sent(bytes.to_vec())),
-    }
+    };
+    json_fields::read(&mut body);
+    body
 }
 
 #[cfg(test)]

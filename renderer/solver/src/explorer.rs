@@ -527,6 +527,8 @@ pub struct Explorer<'s> {
     pub(crate) sites: Sites,
     /// The requests that an attacker has a part in, each once.
     pub attacked: Vec<Attacked>,
+    /// The records that the page asks for with nothing of an attacker's: as it is opened, or as the person does something there, which is said of each.
+    pub unled: Vec<(u32, bool)>,
     pub(crate) attacks_on: Attacks,
     /// The address of the page on the visit.
     pub(crate) address: String,
@@ -670,6 +672,7 @@ impl<'s> Explorer<'s> {
             attacks: 0,
             sites: Sites::default(),
             attacked: Vec::new(),
+            unled: Vec::new(),
             attacks_on: Attacks::default(),
             address,
             listens: HashSet::new(),

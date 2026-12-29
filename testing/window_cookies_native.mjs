@@ -8,7 +8,7 @@
 //   node testing/window_cookies_native.mjs --host <apiclient-host>
 "use strict";
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -118,10 +118,12 @@ if (process.platform !== 'win32') {
   const does = (what) => new Promise((r) => spawn('sh', ['-c', what, 'sh', file, kept]).on('close', r));
   await does('cat "$2" > "$1"');
   await does('cat "$2" > "$1"');
-  await does('cat "$1" > /dev/null');
+  // It opens the file once more to say when it was used, for which a pipe has to have a reader.
+  const reader = spawn('sh', ['-c', 'exec sleep 60 <> "$1"', 'sh', file]);
   holds('and the page has its items as they come', 'again kept=secret-1 {"left":"here"}', await comes(told, (of) => of.startsWith('again ')));
   told.length = 0;
   await slow.ends();
+  reader.kill();
   rmSync(file, { force: true });
   renameSync(kept, file);
 }
@@ -149,6 +151,18 @@ holds('its next request has no cookie', '/again ', await comes(asked, (of) => of
 holds('and it finds nothing', 'again  {}', await comes(told, (of) => of.startsWith('again ')));
 await removes.ends();
 holds('nor is anything in the profile of the site that the list had not', 0, late());
+/* The file of the isolated sites is one that does not open. */
+const walls = join(profile, 'Default', 'Isolated Sites');
+writeFileSync(walls, 'apiclient-isolated-sites/1\n');
+asked.length = 0;
+const lost = starts('/again', '--restore-last-session');
+await nap(4000);
+holds('without the walls that the person set nothing is asked for', 0, asked.length);
+lost.acts([...TABS, ENTER]);
+holds('until they saw that and went on', '/again ', await comes(asked, (of) => of.startsWith('/again')));
+await lost.ends();
+holds('and the file stands as it was', 'apiclient-isolated-sites/1\n', readFileSync(walls, 'latin1'));
+rmSync(walls);
 asked.length = told.length = 0;
 const empty = starts('/again', '--restore-last-session');
 holds('nor does the next start', 'again  {}', await comes(told, (of) => of.startsWith('again ')));

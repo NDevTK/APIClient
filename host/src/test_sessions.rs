@@ -11,6 +11,13 @@ pub struct Sessions {
     files: ProfileFiles,
 }
 
+/// Keys that were made now.
+fn first() -> Keys {
+    let mut keys = Keys::of_session();
+    keys.is_new = true;
+    keys
+}
+
 impl Sessions {
     /// Those of the test of this name, over a file that is not there yet.
     pub fn new(name: &str) -> Sessions {
@@ -20,7 +27,7 @@ impl Sessions {
         std::fs::create_dir_all(&dir).expect("a directory of the test's own");
         Sessions {
             dir,
-            keys: Ok(Keys::of_session()),
+            keys: Ok(first()),
             files: ProfileFiles::start(),
         }
     }
@@ -38,7 +45,11 @@ impl Sessions {
     pub fn next<T>(&mut self, at: impl FnOnce(PathBuf, With<'_>) -> T) -> T {
         self.ends();
         self.files = ProfileFiles::start();
-        at(self.file(), (&self.files, &self.keys))
+        let store = at(self.file(), (&self.files, &self.keys));
+        if let Ok(keys) = &mut self.keys {
+            keys.is_new = false;
+        }
+        store
     }
 
     /// The keys of the sessions from now on are these. Those of before.

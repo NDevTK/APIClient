@@ -62,7 +62,8 @@ use apiclient_net_stack::json_object;
 use apiclient_renderer::{Answer, Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Exit, Refused, platform};
-use apiclient_view::surface::{ApiRow, Construct, FindingRow, Reached};
+use apiclient_view::identity::Identity;
+use apiclient_view::surface::{ApiRow, Attacked, Construct, FindingRow, Reached};
 use apiclient_window::Cursor;
 use apiclient_window::clipboard::{self, Selection, Stamp};
 use csp::permissions::{Inherited, Policy as Permissions, To};
@@ -250,6 +251,10 @@ pub enum Standing {
 pub enum Said {
     Found(Box<FindingRow>),
     Record(Box<ApiRow>),
+    /// The page asks for that of a record with nothing of an attacker's: as it is opened, or, where that is said, as the person does something there.
+    Unled(Identity, bool),
+    /// An attacker had it ask for that of a record.
+    Attacked(Identity, Box<Attacked>),
     Gap(Construct, On),
     /// A script threw this and nothing caught it.
     Threw(String, On),
@@ -2077,15 +2082,16 @@ impl Solving {
     /// Whether this document has the keys that what `hearer` names hears.
     pub fn is_hearer(&self, hearer: Hearer, (page, document): Root) -> bool {
         let root = hearer.at.ok().and_then(|window| self.root_at(page, window));
-        // A frame whose document its page's renderer has too is no root: the renderer knows which of its own has the focus.
-        hearer.page == page && root.is_none_or(|root| root == document)
+        // Of the documents that one renderer has it knows itself which has the focus.
+        let outer = self.pages.get(&page).map(|of| of.outer_of(document));
+        hearer.page == page && root.is_none_or(|root| Some(root) == outer)
     }
 
     /// What is on the clipboard, for the document's read of this number, or nothing where it may not have it.
     pub fn has_clipboard(&mut self, (page, document): Root, number: u32, clip: Option<&Clip>) {
         match clip {
             Some(clip) => {
-                self.does(page, |renderer, at| {
+                self.does_in((page, document), |renderer, document, at| {
                     renderer.pastes(document, at, Some(number), clip);
                 });
             }
@@ -2406,7 +2412,10 @@ impl Solving {
                 && is_hidden
             {
                 // Chromium's ImageLoader, whose requests outlive a document that asks for them as it goes: what pages count their visits by.
-                asked.keepalive |= asked.destination == Destination::Image;
+                asked.keepalive |= matches!(
+                    asked.destination,
+                    Destination::Image | Destination::ImageSet
+                );
             }
             // Behind what broke it, nothing that it says is done.
             let is_heard = !is_left && heard.gone.is_none();
@@ -2558,7 +2567,7 @@ impl Solving {
         page.visit.as_mut().expect("it asks").open += 1;
         page.replay.passes(asked.at);
         let place = page.replay.makes(asked.clone());
-        let answer = requests::stays(asked);
+        let answer = requests::stays(asked, None);
         page.replay.answered(place, answer.clone(), 0, None);
         page.answers(true, asked, answer, 0);
     }
@@ -2981,9 +2990,20 @@ impl Solving {
 
     /// Something is done to a document of the page, now. Whether there is a visit that takes it.
     fn tells(&mut self, page: PageId, document: Document, input: Input) -> bool {
-        self.does(page, |renderer, at| {
+        self.does_in((page, document), |renderer, document, at| {
             renderer.input(document, at, input);
         })
+    }
+
+    /// The renderer hears it as said to the outermost of its documents that this one is in. It knows by the number of what it asked who that was.
+    fn does_in(
+        &mut self,
+        (page, document): Root,
+        says: impl FnOnce(&mut Renderer, Document, u32),
+    ) -> bool {
+        let of = self.pages.get(&page);
+        let outer = of.map_or(document, |of| of.outer_of(document));
+        self.does(page, |renderer, at| says(renderer, outer, at))
     }
 
     /// Another document is to take the place of the one in the tab, or none: it and those in its frames are asked whether they want the person to be
@@ -3005,7 +3025,7 @@ impl Solving {
 
     /// Gives a document the next piece of the files that the person chose for it. Whether it is there.
     pub fn gives(&mut self, (page, document): Root, piece: file_chooser::Piece) -> bool {
-        self.does(page, |renderer, _| {
+        self.does_in((page, document), |renderer, document, _| {
             renderer.say(&match piece {
                 file_chooser::Piece::File {
                     name,
@@ -3322,7 +3342,7 @@ impl Solving {
                     let came = match came {
                         frames::Came::File(response) => {
                             self.kept.push((owed.who.page, response));
-                            frames::Came::Stays
+                            frames::Came::Stays(None)
                         }
                         came => came,
                     };
@@ -3692,13 +3712,13 @@ impl Visited {
             framed.state = back.map_or(Arc::default(), |of| of.state.clone());
         }
         match came {
-            frames::Came::Stays => _ = self.coming.remove(&asked.request),
+            frames::Came::Stays(_) => _ = self.coming.remove(&asked.request),
             _ => self.has_come(asked.request, address),
         }
         let (answer, far) = match came {
             frames::Came::Far(framed) => (Answer::Elsewhere, Some(Far::Comes(framed))),
             frames::Came::Nothing => (Answer::Failed, None),
-            frames::Came::Stays => (requests::stays(asked), None),
+            frames::Came::Stays(load) => (requests::stays(asked, load), None),
             frames::Came::Near(_) | frames::Came::File(_) => unreachable!("it was taken before"),
         };
         self.far.extend(far.map(|far| (asked.request, far)));
@@ -4145,13 +4165,12 @@ impl Visited {
                     Said::Record(self.said_by(who, document, &record, row))
                 }
                 Long::Attacked { record, run } => {
-                    let told = worker.told.get_mut(&document);
-                    let record = told.and_then(|told| told.attacked(record, run).cloned())?;
-                    let asked = record.asked.and_then(|number| self.asked.get(&number));
-                    let worker = if is_visits { &self.visit } else { &self.solver };
-                    let told = &worker.as_ref().expect("just seen").told[&document];
-                    let row = self.solved(|of| rows::record(of, &record, asked, told));
-                    Said::Record(self.said_by(who, document, &record, row))
+                    let row = worker.told.get(&document)?.row_of(record)?;
+                    let run = self.solved(|of| rows::attacked(of, &run))?;
+                    Said::Attacked(row, Box::new(run))
+                }
+                Long::Unled { record, by_person } => {
+                    Said::Unled(worker.told.get(&document)?.row_of(record)?, by_person)
                 }
                 Long::Composed { number, end } => match self.composed(document, number, &end) {
                     Some(composed) => Said::Composed(number, composed),
@@ -4345,7 +4364,7 @@ impl Visited {
             let Some(going) = going.filter(|of| of.number == number) else {
                 // It goes to another place by now.
                 self.replay.makes((*asked).clone());
-                self.answers(true, &asked, requests::stays(&asked), 0);
+                self.answers(true, &asked, requests::stays(&asked, None), 0);
                 return Ok(None);
             };
             how.0 |= going.to.replaces || going.is_reload;
@@ -4470,6 +4489,7 @@ impl Visited {
         let among = self.among.get(&asked.request);
         let by = among.map(|among| DocumentRecord {
             is_cross_site: worker.record(among.root, &self.document).is_cross_site,
+            prohibits_mixed: worker.record(among.root, &self.document).prohibits_mixed,
             ..by.as_ref().unwrap_or(record).clone()
         });
         let from = (by.as_ref().unwrap_or(record), self.namer_of(who, &asked)?);

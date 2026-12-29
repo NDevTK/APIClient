@@ -35,6 +35,8 @@ pub struct Keys {
     pub(crate) key: Key,
     pub keeper: Keeper,
     pub(crate) before: Option<Key>,
+    /// It was made now: nothing was ever sealed for this profile.
+    pub is_new: bool,
 }
 
 impl Drop for Keys {
@@ -60,6 +62,7 @@ impl Keys {
             key: drawn(),
             keeper: Keeper::File,
             before: None,
+            is_new: false,
         }
     }
 
@@ -147,9 +150,9 @@ pub(crate) fn drawn() -> Key {
     key
 }
 
-/// `system`: the key that the system has, where it keeps any.
+/// `system`: the key that the system has, where it keeps any, and whether it was made now.
 #[cfg(unix)]
-pub(crate) fn beside_file(system: Option<Key>, file: &Path) -> Result<Keys, NoKey> {
+pub(crate) fn beside_file(system: Option<(Key, bool)>, file: &Path) -> Result<Keys, NoKey> {
     let wrong = |why| format!("the key of the profile, {}, {why}", file.display());
     let kept = match std::fs::read(file) {
         Ok(kept) => match Key::try_from(kept) {
@@ -161,13 +164,15 @@ pub(crate) fn beside_file(system: Option<Key>, file: &Path) -> Result<Keys, NoKe
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => None,
         Err(why) => return Err(NoKey::now(wrong(format!("cannot be read: {why}")))),
     };
-    if let Some(key) = system {
+    if let Some((key, is_new)) = system {
         return Ok(Keys {
             key,
             keeper: Keeper::System,
+            is_new: is_new && kept.is_none(),
             before: kept,
         });
     }
+    let is_new = kept.is_none();
     let key = match kept {
         Some(key) => key,
         None => {
@@ -181,6 +186,7 @@ pub(crate) fn beside_file(system: Option<Key>, file: &Path) -> Result<Keys, NoKe
         key,
         keeper: Keeper::File,
         before: None,
+        is_new,
     })
 }
 
@@ -196,16 +202,23 @@ mod tests {
         let file = dir.join("Key");
         let first = beside_file(None, &file).expect("a key");
         assert_eq!((first.keeper, first.before), (Keeper::File, None));
+        assert!(first.is_new && !beside_file(None, &file).expect("a key").is_new);
         let mode = std::fs::metadata(&file).expect("it is there").permissions();
         assert_eq!(mode.mode() & 0o777, 0o600);
         assert_eq!(beside_file(None, &file).expect("a key").key, first.key);
-        let of_system = beside_file(Some([7; 32]), &file).expect("a key");
+        let of_system = beside_file(Some(([7; 32], true)), &file).expect("a key");
         assert_eq!((of_system.keeper, of_system.key), (Keeper::System, [7; 32]));
         assert_eq!(of_system.before, Some(first.key));
+        assert!(
+            !of_system.is_new,
+            "something was sealed by that of the file"
+        );
         std::fs::write(&file, b"short").expect("it is ours");
         assert!(beside_file(None, &file).is_err_and(|no| no.is_lost));
         assert_eq!(
-            beside_file(Some([7; 32]), &file).expect("a key").key,
+            beside_file(Some(([7; 32], true)), &file)
+                .expect("a key")
+                .key,
             [7; 32]
         );
         assert_eq!(format!("{of_system:?}"), "a key by System");

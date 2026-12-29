@@ -841,7 +841,7 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             continue;
         }
         match convert::now(call.interpreter, call.mem, to, v) {
-            Now::Is(v) => converted.push(v),
+            Now::Is(v) if !convert::is_in_pieces(store, call.mem, to, v) => converted.push(v),
             Now::Wrong(why) => {
                 // Web IDL §3.7.6 Attributes: a text that is no value of an enumeration changes nothing.
                 if bound.side == Side::Set && convert::is_enumeration(to) {
@@ -852,7 +852,7 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             }
             Now::Gap(gap) => return Err(Stop::Gap(gap)),
             // Nothing of the page has run, so the machine begins anew.
-            Now::Runs | Now::Asks(_) => {
+            Now::Is(_) | Now::Runs | Now::Asks(_) => {
                 let given = List::default().extend(call.mem, call.arguments.iter().copied());
                 let given = Row::value(Row::of(call.mem, given));
                 let callee = Value::object(call.callee);

@@ -47,8 +47,11 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   engine say nothing of a site and are open. Each store has a key of its own, drawn from one that the person's own system keeps:
   Windows by their login, macOS in the Keychain, Linux in the service of `org.freedesktop.secrets` (`host/sandbox/src/os_crypt.rs`). Where a Linux
   system has no such service that key is a file of the profile that the person alone can read, and who copies the whole profile then has both. The
-  browser goes on without what it cannot open, says so, writes nothing beside it and leaves it as it is, until the person removes all. A
-  start that cannot open the isolated sites shows that before anything else, since none of those walls holds then.
+  browser goes on without what it cannot open, says so, writes nothing beside it and leaves it as it is, until the person removes all. An
+  open file of a version before is taken in the start that makes the key and in no other: later it is one that somebody else put there.
+  Where the key is a file of the profile, as on Windows, who deletes it with every sealed file has made what a version before left, and is believed. Where
+  the system has one key for all profiles of the person, as on macOS and by a keyring of Linux, the open files of a second profile are refused. A start that cannot
+  open the isolated sites says first that they are not isolated, and loads no page before the person went on from there; without a window it ends.
 - A sealed record opens in its own file and at its own place alone. A whole file that is put back as it was earlier is not noticed.
 - A program that runs as the person can ask the system for that key as the browser does, and a script in a page of the site reads what the site keeps.
   This is no wall against either. What the solver learned of requests is in memory alone.

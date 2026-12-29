@@ -118,6 +118,7 @@ the pointer, `pickers_native` the lists that selects drop down, `window_keys_nat
 them, `window_typing_native` what they type and paste into fields, `window_composing_native` a letter of two keys and what an input method has under
 way, `window_lines_native` the browser's own lines with texts that a renderer draws for it, and `window_zoom_native` what a page has of the zoom that the person gives it.
 `wire_partitioned_native` compares which cookies a page has under which others.
+`wire_mixed_native` compares what an `https:` page and its frames ask plain HTTP for.
 `wire_caches_native` compares what a page has kept in its caches, in frames and once the browser was started again, and `wire_shared_workers_native` the
 workers that several documents have together, with a solver beside them that asks the server nothing.
 `testing/ci/wire_beside_chrome.sh` runs all of these but those of the window, as `programs.yml` does for each landing on main, and for a lane's revision by
@@ -150,6 +151,18 @@ node testing/sites.mjs out <results> --chrome /opt/chrome-for-testing-<version>/
 ```
 
 `testing/usecounters.mjs` ranks what is not built by Chrome's use counters.
+
+## What the main thread of a page costs
+
+`testing/heard.mjs` keeps all that the renderer of a visit hears in the host's window until the page rests: each message, and each look at the clock.
+`heard_renderer --again <file>` runs that visit by itself, with no host, no sandbox and nothing by chance, so valgrind counts its instructions, and two builds
+are compared by one number that no load of the machine moves. The file has the pages of who serves them, so it stays out of the repository.
+
+```
+cargo build --release -p apiclient-renderer-process --example heard_renderer
+node testing/heard.mjs out target/release/examples/heard_renderer <file> https://example.com/
+valgrind --tool=callgrind target/release/examples/heard_renderer --again <file>
+```
 
 ## Published apps, against what their servers state
 

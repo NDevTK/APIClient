@@ -78,7 +78,7 @@ const PAGES = {
     frame.remove();
     await wait(300);
     say('its next one', await has('/worker.js?a', 'of the frame').next());`,
-  inner: `say('inner', await has('/worker.js?a', 'of the frame').next()); parent.postMessage(1, '*');`,
+  inner: `say('inner', await has('/worker.js?a', 'of the frame').next(), await has('/missing.js?inner').next()); parent.postMessage(1, '*');`,
   policy: `say('own', await has('/worker.js?policy').asks('fetch'));
     say('its page has it', await has(URL.createObjectURL(new Blob(["onconnect = (e) => fetch(origin + '/api?blocked').then(() => e.source.postMessage('fetched'), () => e.source.postMessage('refused'))"]))).next());
     say('elsewhere', await has('data:text/javascript,1').next(500));`,

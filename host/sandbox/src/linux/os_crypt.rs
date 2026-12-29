@@ -15,8 +15,8 @@ const NO_KEY: &str = "what it has of ours is no key";
 /// How long the person has to give the password of a keyring that is locked.
 const PERSON: Duration = Duration::from_secs(60);
 
-/// None where the person's bus has no such service. `is_new`: in place of the one that it has.
-fn of_system(asks: bool, is_new: bool) -> Result<Option<Key>, NoKey> {
+/// The key, and whether it was made now. None where the person's bus has no such service. `is_new`: in place of the one that it has.
+fn of_system(asks: bool, is_new: bool) -> Result<Option<(Key, bool)>, NoKey> {
     let Some(bus) = Bus::of_person() else {
         return Ok(None);
     };
@@ -105,7 +105,7 @@ impl Service {
         object(&made)?.ok_or_else(odd)
     }
 
-    fn key(&mut self, is_new: bool) -> Result<Key, Failed> {
+    fn key(&mut self, is_new: bool) -> Result<(Key, bool), Failed> {
         let plain = Value::Text("plain".to_owned());
         let nothing = Value::Variant(Box::new(Value::Text(String::new())));
         let call = "org.freedesktop.Secret.Service.OpenSession";
@@ -134,7 +134,8 @@ impl Service {
                 return Err(odd());
             };
             let secret = secret.bytes().ok_or_else(odd)?;
-            return of_text(&secret).ok_or_else(|| Failed::Said(NO_KEY.to_owned()));
+            let key = of_text(&secret).ok_or_else(|| Failed::Said(NO_KEY.to_owned()))?;
+            return Ok((key, false));
         }
         let collection = self.collection()?;
         let key = drawn();
@@ -152,7 +153,7 @@ impl Service {
         // The last word has it take the place of one with the same attributes.
         let said = self.calls(&collection, call, &[properties, secret, Value::Bool(true)])?;
         self.prompted(said.get(1).ok_or_else(odd)?)?;
-        Ok(key)
+        Ok((key, true))
     }
 }
 

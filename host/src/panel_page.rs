@@ -357,6 +357,7 @@ fn tools(page: &mut Page, state: &PanelState) {
     }
     if let Some(sort) = state.sort {
         let word = match sort {
+            Sort::Asker => "By who sends it",
             Sort::Address => "By address",
             Sort::Learned => "As found",
         };
@@ -414,8 +415,6 @@ fn row(page: &mut Page, number: u64, row: &RowView, is_on: bool) {
         put!(page, "</a>");
         return;
     }
-    let is_relevant = row.attacks.iter().any(|of| of.is_relevant);
-    let attacked = if is_relevant { " attacked" } else { "" };
     // The method is a word of the page's own where it is none that everybody has.
     let method = match row.lead.bytes().all(|b| b.is_ascii_uppercase()) {
         true => &row.lead[..],
@@ -423,7 +422,7 @@ fn row(page: &mut Page, number: u64, row: &RowView, is_on: bool) {
     };
     put!(
         page,
-        "<a class='row{on}{attacked}'{id} href='{link}'><div class='method {method}'>{lead}</div><div class=main>{main}</div>"
+        "<a class='row{on}'{id} href='{link}'><div class='method {method}'>{lead}</div><div class=main>{main}</div>"
     );
     match &row.mark {
         None => put!(page, "<div></div>"),
@@ -441,9 +440,8 @@ fn row(page: &mut Page, number: u64, row: &RowView, is_on: bool) {
             );
         }
     }
-    for attack in &row.attacks {
-        let class = if attack.is_relevant { "attack" } else { "sub" };
-        put!(page, "<div class={class}>{}</div>", Plain(&attack.said));
+    if let Some(reach) = &row.reach {
+        put!(page, "<div class=reach>{}</div>", Plain(reach));
     }
     fields(page, &row.fields);
     below(page);
@@ -458,16 +456,17 @@ fn fields(page: &mut Page, fields: &[Field]) {
         put!(page, "<div class=fields><i>{}</i>", of[0].part);
         for field in &of[..of.len().min(SHOWN)] {
             if field.name.is_empty() {
+                let by = Plain(field.attacker.as_deref().unwrap_or_default());
                 put!(
                     page,
-                    "<span class='of own'><i>an attacker\u{2019}s, which part is not known</i></span>"
+                    "<span class='of theirs'><i>a part of it, by {by}</i></span>"
                 );
                 continue;
             }
-            let class = match (field.is_attackers, field.is_made) {
-                (true, _) => " own",
-                (false, true) => " made",
-                (false, false) => "",
+            let class = match (&field.attacker, field.is_made) {
+                (Some(_), _) => " theirs",
+                (None, true) => " made",
+                (None, false) => "",
             };
             put!(
                 page,
@@ -475,8 +474,8 @@ fn fields(page: &mut Page, fields: &[Field]) {
                 Plain(&field.name)
             );
             match &field.example {
-                _ if field.is_left_out => put!(page, " <i>may be left out</i></span>"),
-                _ if field.is_open => put!(page, " <i>its fields are not known</i></span>"),
+                _ if field.is_left_out => put!(page, " <i>may be left out</i>"),
+                _ if field.is_open => put!(page, " <i>its fields are not known</i>"),
                 _ if !field.values.is_empty() => {
                     let values = field.values.iter().map(|of| match of.is_empty() {
                         true => "<i>empty</i>".to_owned(),
@@ -491,15 +490,18 @@ fn fields(page: &mut Page, fields: &[Field]) {
                     if field.more > 0 {
                         put!(page, " <i>+{}</i>", field.more);
                     }
-                    put!(page, "</span>");
                 }
                 Some(example) if field.is_made && *example == MADE_TEXT => {
-                    put!(page, " <i>text</i></span>");
+                    put!(page, " <i>text</i>");
                 }
-                Some(example) if example.is_empty() => put!(page, " <i>empty</i></span>"),
-                Some(example) => put!(page, " {}</span>", Plain(&short(example))),
-                None => put!(page, " <i>no value known</i></span>"),
+                Some(example) if example.is_empty() => put!(page, " <i>empty</i>"),
+                Some(example) => put!(page, " {}", Plain(&short(example))),
+                None => put!(page, " <i>no value known</i>"),
             }
+            if let Some(by) = &field.attacker {
+                put!(page, " <i>by {}</i>", Plain(by));
+            }
+            put!(page, "</span>");
         }
         if of.len() > SHOWN {
             put!(page, "<i>and {} more</i>", of.len() - SHOWN);
@@ -598,6 +600,7 @@ fn line(page: &mut Page, k: usize, of: &DetailLine) {
     let class = match of.tone {
         Tone::Plain => "",
         Tone::Attacker => " attackers",
+        Tone::Proven => " proven",
         Tone::Unknown if of.act.is_some() => " input unknown",
         Tone::Unknown => " unknown",
         Tone::Made if of.act.is_some() => " input made",
@@ -721,13 +724,13 @@ fn empty(panel: &PanelState) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel_state::{Attack, Heading, RowRef, Section, Site};
+    use crate::panel_state::{Heading, RowRef, Section, Site};
     use crate::record_detail;
 
     fn request(main: &str) -> RowView {
         RowView {
             fields: Vec::new(),
-            attacks: Vec::new(),
+            reach: None,
             key: RowRef::Section(Heading {
                 section: Section::Requests,
                 site: Site::Own,
@@ -751,15 +754,12 @@ mod tests {
         let bad = "</a><a href='#1-send' onclick=x>\"&lt;";
         let mut state = PanelState::of(Tab::Api, vec![request(bad)]);
         (state.rows[0].lead, state.rows[0].sub) = (bad.to_owned(), bad.to_owned());
-        state.rows[0].attacks = vec![Attack {
-            said: bad.to_owned(),
-            is_relevant: true,
-        }];
+        state.rows[0].reach = Some(bad.to_owned());
         state.rows[0].fields = vec![Field {
             part: "query",
             name: bad.to_owned(),
             example: Some(bad.to_owned()),
-            is_attackers: true,
+            attacker: Some(bad.to_owned()),
             is_made: false,
             is_open: false,
             is_left_out: false,
@@ -805,6 +805,37 @@ mod tests {
         }
     }
 
+    /// Each part says whose input reaches it.
+    #[test]
+    fn a_part_says_by_what_an_attacker_reaches_it() {
+        let field = |name: &str, by: Option<&str>| Field {
+            part: "query",
+            name: name.to_owned(),
+            example: Some("1".to_owned()),
+            attacker: by.map(str::to_owned),
+            is_made: false,
+            is_open: false,
+            is_left_out: false,
+            values: Vec::new(),
+            more: 0,
+            is_list: false,
+        };
+        let mut state = PanelState::of(Tab::Api, vec![request("/a")]);
+        state.rows[0].fields = vec![
+            field("", Some("# text")),
+            field("q", Some("?q=")),
+            field("n", None),
+        ];
+        let of = markup(&state);
+        for said in [
+            "<span class='of theirs'><i>a part of it, by # text</i></span>",
+            "<span class='of theirs'><b>q</b> 1 <i>by ?q=</i></span>",
+            "<span class='of'><b>n</b> 1</span>",
+        ] {
+            assert!(of.contains(said), "{of}");
+        }
+    }
+
     /// The items of a list are no choice, and a text that nobody has is no value.
     #[test]
     fn a_field_says_what_its_values_are() {
@@ -812,7 +843,7 @@ mod tests {
             part: "body",
             name: name.to_owned(),
             example: Some(example.to_owned()),
-            is_attackers: false,
+            attacker: None,
             is_made: values.is_empty(),
             is_open: false,
             is_left_out: false,

@@ -369,5 +369,11 @@ mod tests {
         sessions.ends();
         let bytes = std::fs::read(sessions.file()).expect("it was written");
         assert!(!bytes.windows(6).any(|of| of == b"a.test"));
+        // The same in place of the sealed one is somebody else's.
+        let text = format!("{MAGIC}\nvisit\t5\thttps://b.test/\n");
+        std::fs::write(sessions.file(), text).expect("a file");
+        let store = sessions.next(|path, with| HistoryStore::at(path, with, 6));
+        assert_eq!(store.pages().count(), 0);
+        assert_eq!(store.standing(), Standing::Unopened);
     }
 }

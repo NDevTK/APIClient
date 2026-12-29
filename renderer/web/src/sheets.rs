@@ -1724,9 +1724,9 @@ impl Styled {
         Some((style, said))
     }
 
-    /// Whether a rule is about the `::first-letter` of an element that has its style.
-    pub fn has_letter(&self, element: Ref<Node>) -> bool {
-        held(&self.resolver).has_pseudo(element, Pseudo::FirstLetter)
+    /// Whether a rule is about this pseudo-element of an element that has its style.
+    pub fn has_pseudo(&self, element: Ref<Node>, pseudo: Pseudo) -> bool {
+        held(&self.resolver).has_pseudo(element, pseudo)
     }
 
     /// The style of that, whose text is in an element that has the other style.

@@ -16,6 +16,10 @@ pub struct SiteSettings {
     /// How each file of them is kept that is not as it should be, with what it has.
     wrong: Vec<(&'static str, Standing)>,
     has_isolated: bool,
+    /// The file of the isolated sites did not open.
+    pub lacks_walls: bool,
+    /// Every page waits for the person to have seen that.
+    pub waits: bool,
 }
 
 impl SiteSettings {
@@ -36,7 +40,7 @@ impl SiteSettings {
     }
 
     fn has_unopened(&self) -> bool {
-        self.wrong.iter().any(|(_, of)| *of == Standing::Unopened)
+        self.lacks_walls || self.wrong.iter().any(|(_, of)| *of == Standing::Unopened)
     }
 }
 
@@ -61,6 +65,14 @@ const TROUBLES: [(Standing, &str, &str); 3] = [
 
 pub fn body(settings: &SiteSettings, Turned { is_asking, .. }: Turned) -> Given {
     let mut body = OwnList::SiteSettings.head();
+    if settings.lacks_walls {
+        body.push_str("<div class='how wrong'><b>The sites that you isolated are NOT isolated now.</b> The file with their names could not be opened, so other sites reach them. If the key comes back, so do they. \u{201c}Remove all\u{201d} deletes the file, and you can isolate them anew.</div>");
+    }
+    if settings.waits {
+        body.push_str(&format!(
+            "<p>No page was opened yet.</p><div class=pages><a href='#{MARK}-on'>Go on</a></div>"
+        ));
+    }
     for (kind, before, behind) in TROUBLES {
         let its = settings.wrong.iter().filter(|(_, of)| *of == kind);
         let its: Vec<_> = its.map(|(what, _)| *what).collect();
@@ -115,11 +127,25 @@ mod tests {
         let mut all = SiteSettings::default();
         assert!(!asks(&all, false).body.contains("-all'"));
         all.stands("markers", Standing::Kept);
-        all.stands("isolated sites", Standing::Unopened);
+        all.stands("zoom", Standing::Unopened);
         let words = asks(&all, false).body;
         assert!(words.contains("none of them holds now") && words.contains("-all'"));
-        assert!(words.contains("isolated sites") && !words.contains("markers"));
+        assert!(words.contains("zoom") && !words.contains("markers"));
         assert!(!asks(&all, true).body.contains("can be reached"));
+        for (lacks_walls, waits) in [(true, true), (true, false), (false, true)] {
+            let lost = SiteSettings {
+                lacks_walls,
+                waits,
+                ..SiteSettings::default()
+            };
+            let words = asks(&lost, false).body;
+            let first = words.find("are NOT isolated now");
+            assert_eq!(first.is_some(), lacks_walls);
+            assert!(first < words.find("<p>").or(Some(words.len())));
+            assert_eq!(words.contains("-on'"), waits);
+            assert_eq!(words.contains("-all'"), lacks_walls);
+            assert_eq!(words.contains("You set nothing"), !lacks_walls);
+        }
         all.has("https://a.test", "marked \u{201c}<b>\u{201d}".to_owned());
         all.is_isolated("https://a.test");
         all.has("a.test", "zoom 110%".to_owned());

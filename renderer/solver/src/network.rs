@@ -8,6 +8,7 @@
 //! an answer is no sooner than, as a visit has it (`person`). It shows as a page with a long poll whose forced paths rest while their
 //! timers are due.
 
+use crate::attacked::Lead;
 use crate::breakout::NOTHING;
 use crate::explorer::{Did, Explorer, Here, Item, Waiting};
 use crate::queue::{Rank, To};
@@ -558,9 +559,8 @@ impl Explorer<'_> {
                 self.sends(here, written);
             }
         }
-        let attacked = self
-            .may_be_attacked(here, &sent.method)
-            .then(|| sent.clone());
+        let lead = self.led_by(here);
+        let led = (lead == Some(Lead::Attacker)).then(|| sent.clone());
         let marks = Marks::of(&here.way);
         let name = self.without_query(&sent);
         let behind = Behind::of(asked.purpose, sent.mode);
@@ -578,8 +578,12 @@ impl Explorer<'_> {
         if asks && is_served && !here.is_made_again() && asked.purpose != Use::FrameLoads {
             self.assumes(here);
             let is_new = self.record(here, asked, entry) && self.is_another(name);
-            if let Some(sent) = attacked {
-                self.attacked(here, asked, sent);
+            match led {
+                Some(sent) => self.attacked(here, asked, sent),
+                None if lead.is_some() => {
+                    self.asked_unled(here, asked, lead == Some(Lead::Person));
+                }
+                None => {}
             }
             // Where the page goes on with what such a function gave, it asks for what it asks for anyway.
             let is_placed = here
