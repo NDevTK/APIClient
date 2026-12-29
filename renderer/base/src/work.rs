@@ -1,6 +1,11 @@
 //! Work, the scheduler's one currency: an instruction of the interpreter is one unit, and everything else is charged in
 //! units by its input. A charge is a function of the path alone, never of what the instance had made already.
 
+thread_local! {
+    pub static LOGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub static LOG: std::cell::RefCell<Vec<(u64, u64, &'static std::panic::Location<'static>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// What the driver gave a step, and what is left of it. A machine charges for a piece as it does it and rests, its
 /// state complete, once nothing is left; a piece may cost more than was left, and the rest is taken from the next turn.
 #[derive(Debug)]
@@ -32,9 +37,10 @@ impl Work {
         (self.rests && left > 0).then_some(left)
     }
 
-    #[inline(always)]
+    #[track_caller]
     pub fn charge(&mut self, units: u64) {
         self.left = self.left.saturating_sub_unsigned(units);
+        if LOGS.get() { let at = std::panic::Location::caller(); let c = self.charged(); LOG.with(|log| log.borrow_mut().push((c, units, at))); }
     }
 
     /// So much of what is left, for a step that ends sooner, and then what that charged.
@@ -87,4 +93,9 @@ mod tests {
         assert!(work.is_done());
         assert_eq!(work.charged(), 109);
     }
+}
+
+#[track_caller]
+pub fn says(units: u64) {
+    if LOGS.get() { let at = std::panic::Location::caller(); LOG.with(|log| { let mut log = log.borrow_mut(); let c = log.last().map_or(0, |of| of.0); log.push((c, units, at)); }); }
 }
