@@ -1230,6 +1230,7 @@ fn what_a_link_names_is_fetched_as_in_chrome() {
 #[test]
 fn a_rejection_that_nobody_handles_is_told_as_in_chrome() {
     check("rejections");
+    check("rejections-in-frames");
 }
 
 #[test]

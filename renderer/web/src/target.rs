@@ -6,6 +6,7 @@ use crate::activation;
 use crate::event::{self, ITEM, Occurrence, flag as event_flag};
 use crate::event_timing;
 use crate::exception;
+use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::handler;
 use crate::indexed_db;
@@ -30,7 +31,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
 use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::operate;
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{HIDDEN, Name, Store};
 use renderer_js::text;
 
@@ -982,17 +983,28 @@ pub fn checkpoint(s: &mut Step<'_, '_>) -> Next {
             Some(None) => s.to(0),
             None => {
                 let [rejected, handled] = s.interpreter.take_rejected(s.mem);
-                for (row, is_late) in [(handled, true), (rejected, false)] {
-                    if let Some(row) = row.some() {
-                        let given = [Row::value(row), Value::boolean(is_late)];
-                        let rejections = web(s.interpreter.store).rejections;
-                        tasks::queue(s.interpreter, s.mem, rejections, given);
-                    }
+                for (all, is_late) in [(handled, true), (rejected, false)] {
+                    queue_rejections(s, all, is_late);
                 }
                 indexed_db::cleanup(s.interpreter, s.mem);
                 Next::Return(Value::UNDEFINED)
             }
         },
+    }
+}
+
+/// HTML §8.1.4.7 "notify about rejected promises": a task for each global object, in whose list the promises are.
+fn queue_rejections(s: &mut Step<'_, '_>, mut all: Vec<(Ref<Realm>, Value)>, is_late: bool) {
+    while let Some((realm, _)) = all.first().copied() {
+        let (own, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|of| of.0 == realm);
+        all = others;
+        let list = List::default().extend(s.mem, own.into_iter().map(|of| of.1));
+        let row = Row::of(s.mem, list);
+        let given = [Row::value(row), Value::boolean(is_late)];
+        frames::within(s.interpreter, s.mem, realm, |interpreter, mem| {
+            let rejections = web(interpreter.store).rejections;
+            tasks::queue(interpreter, mem, rejections, given);
+        });
     }
 }
 
