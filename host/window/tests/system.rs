@@ -271,7 +271,10 @@ fn drives(windows: &Windows<Says>) {
     {
         windows_frame::holds(&titled('B'), &b, &mut heard);
         let place = windows_frame::middle(&titled('B'));
+        // Over the windows of who runs the tests.
+        heard.types_in('B', &b);
         windows_drops::falls(place, &mut heard);
+        heard.types_in('B', &b);
         windows_drags::goes(place, &b, &mut heard);
     }
     #[cfg(target_os = "linux")]
